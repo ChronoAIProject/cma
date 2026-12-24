@@ -359,6 +359,7 @@ async fn concurrent_requests_through_the_service_settle_on_one_grant() {
     let service = Arc::new(GuildLaunchGrantService::new(
         shares.clone(),
         grants.clone(),
+        Arc::new(MongoGuildLaunchUseStore::handles(&database)),
         Arc::new(Standing),
         GuildLaunchPolicy {
             enabled: true,

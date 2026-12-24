@@ -313,6 +313,10 @@ impl MongoSandboxStore {
         MongoGuildLaunchUseStore::handles(&self.guild_share_database())
     }
 
+    pub(crate) fn guild_launch_ending(&self) -> guild_launch::MongoGuildLaunchEndingStore {
+        guild_launch::MongoGuildLaunchEndingStore::handles(&self.guild_share_database())
+    }
+
     /// The limits a start under a launch grant is counted against. Unset,
     /// no start is taken.
     pub(crate) fn with_guild_launch(

@@ -3,12 +3,16 @@ use axum::Router;
 use layer2_core::{
     account_deletion::AccountStanding,
     guild_shares::{
-        launch::{GuildLaunchCommandAuthorizer, GuildLaunchGrantService, GuildLaunchService},
+        launch::{
+            GuildLaunchCommandAuthorizer, GuildLaunchEnding, GuildLaunchGrantService,
+            GuildLaunchService,
+        },
         GuildShareService, StoredAgents,
     },
     sandbox::agent_io::{AgentCommandAuthorizer, AgentCommandService},
 };
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
+use tokio::{sync::watch, task::JoinHandle};
 
 fn shares(
     config: &Config,
@@ -23,18 +27,15 @@ fn shares(
     ))
 }
 
-/// Judges queued commands before they run. One admitted under a launch grant
-/// is judged by that grant's records; every other command goes to `others`
-/// exactly as before. Nothing here admits a launch: no interface does yet,
-/// and configuration refuses to enable launches, so no such command exists.
-pub(super) fn command_authorizer(
+/// What judges, starts and stops work under launch grants. Built once: the
+/// command path and the ending rounds read the same records through it.
+pub(super) fn launches(
     config: &Config,
     stores: &MongoStores,
     standing: Arc<dyn AccountStanding>,
     commands: Arc<AgentCommandService>,
-    others: Arc<dyn AgentCommandAuthorizer>,
-) -> Arc<dyn AgentCommandAuthorizer> {
-    let launches = Arc::new(GuildLaunchService::new(
+) -> Arc<GuildLaunchService> {
+    Arc::new(GuildLaunchService::new(
         shares(config, stores, standing.clone()),
         Arc::new(stores.sandbox_model.guild_launch_grants()),
         Arc::new(stores.sandbox_model.guild_launch_uses()),
@@ -42,13 +43,58 @@ pub(super) fn command_authorizer(
         commands,
         stores.sandbox_model.clone(),
         config.guild_launch,
-    ));
+    ))
+}
+
+/// Judges queued commands before they run. One admitted under a launch grant
+/// is judged by that grant's records; every other command goes to `others`
+/// exactly as before. Nothing here admits a launch: no interface does yet.
+pub(super) fn command_authorizer(
+    launches: Arc<GuildLaunchService>,
+    others: Arc<dyn AgentCommandAuthorizer>,
+) -> Arc<dyn AgentCommandAuthorizer> {
     Arc::new(GuildLaunchCommandAuthorizer::new(launches, others))
 }
 
-/// The routes are always mounted. With the switch off the service admits no
-/// new share, while reading and cancelling existing ones stay available. No
-/// launch grant can be given: configuration refuses to enable launches.
+/// Time between two ending rounds of one replica.
+const ENDING_PAUSE: Duration = Duration::from_secs(5);
+
+/// The rounds that end launch grants and stop what they started. Every
+/// replica runs them; their writes are conditional, so replicas do not
+/// need to take turns.
+pub(crate) struct GuildLaunchEndingWorker(GuildLaunchEnding);
+
+impl GuildLaunchEndingWorker {
+    pub(crate) fn spawn(self, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
+        tokio::spawn(async move {
+            self.0
+                .run(ENDING_PAUSE, crate::shutdown::signalled(shutdown))
+                .await;
+        })
+    }
+}
+
+/// Composed whenever shares are enabled, whether or not launches are: work
+/// that began must stay stoppable after launches are switched off. With
+/// shares off their collections are not verified at startup, so nothing
+/// reads them.
+pub(super) fn ending(
+    config: &Config,
+    stores: &MongoStores,
+    launches: Arc<GuildLaunchService>,
+) -> Option<GuildLaunchEndingWorker> {
+    config.features.guild_shares.then(|| {
+        GuildLaunchEndingWorker(GuildLaunchEnding::new(
+            launches,
+            Arc::new(stores.sandbox_model.guild_launch_ending()),
+            stores.sandbox_model.clone(),
+        ))
+    })
+}
+
+/// The routes are always mounted. With the shares switch off the service
+/// admits no new share, and with the launch switch off it gives no launch
+/// grant; reading, cancelling and revoking stay available either way.
 pub(super) fn router(
     config: &Config,
     stores: &MongoStores,
@@ -58,6 +104,7 @@ pub(super) fn router(
     let grants = Arc::new(GuildLaunchGrantService::new(
         shares.clone(),
         Arc::new(stores.sandbox_model.guild_launch_grants()),
+        Arc::new(stores.sandbox_model.guild_launch_uses()),
         standing,
         config.guild_launch,
     ));

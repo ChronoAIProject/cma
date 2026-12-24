@@ -17,11 +17,14 @@ use super::{records, ApplyError};
 pub(super) use bulk_write::try_ordered_writes;
 use bulk_write::{CommandInsert, OrderWrite, ReservationWrites};
 use fences::{read_reservation_parent, require_admission_fence};
+pub(in crate::store) use guild_turn::guild_turn;
+pub(super) use guild_turn::steers_guild_turn;
 
 mod bulk_write;
 pub(super) mod direct;
 mod direct_snapshot;
 pub(super) mod fences;
+mod guild_turn;
 mod snapshot;
 mod snapshot_stages;
 
@@ -122,12 +125,22 @@ async fn apply_reservation(
         ReservationGuard::Control { replacement, .. } => replacement,
         _ => None,
     };
-    // A launch grant admits through its own guard and nowhere else.
+    // A launch grant admits its message through its own guard, and the
+    // interrupt of that message's turn as a control whose target was proved
+    // to be a turn of the same grant. Its authority reserves nothing else.
     let launch = match guard {
         ReservationGuard::GuildLaunch(admission) => Some(admission),
         _ => None,
     };
-    if launch.is_some() != request.envelope.has_guild_launch_authority()
+    let stop = matches!(
+        guard,
+        ReservationGuard::Control {
+            replacement: None,
+            queued: None,
+            ..
+        }
+    ) && request.envelope.command == AgentCommand::Interrupt;
+    if launch.is_some() != (request.envelope.has_guild_launch_authority() && !stop)
         || replacement.is_some_and(|message| message.envelope.has_guild_launch_authority())
     {
         return Err(CommandLedgerError::NotAdmissible.into());
@@ -581,45 +594,6 @@ async fn apply_reservation(
     )
     .await?;
     Ok((CommandReservationResult::Created(Box::new(record)), message))
-}
-
-/// Whether `command` would add input to a running turn that was begun for
-/// Guild. Such a turn stays the task Guild sent; it can still be interrupted.
-///
-/// Only a Steer against a running turn asks, and it asks the server one
-/// thing: whether an unfinished command admitted under a launch grant began
-/// that turn. No command row is read back, so a row that has nothing to do
-/// with Guild, readable or not, cannot change what the Steer does.
-pub(super) async fn steers_guild_turn(
-    store: &MongoSandboxStore,
-    agent: &Agent,
-    command: &AgentCommand,
-    session: &mut ClientSession,
-) -> mongodb::error::Result<bool> {
-    let (AgentCommand::Steer { .. }, Some(turn)) = (command, agent.conversation.active_turn) else {
-        return Ok(false);
-    };
-    // A turn a stored command began is within range. Any other is not Guild's.
-    let Ok(turn) = i64::try_from(turn) else {
-        return Ok(false);
-    };
-    // Quoted, so the prefix is matched as it is written.
-    let granted = format!(
-        "^\\Q{}\\E",
-        layer2_core::sandbox::agent_io::GUILD_LAUNCH_AUTHORITY_PREFIX
-    );
-    Ok(store
-        .agent_commands
-        .find_one(doc! {
-            "agent_id": agent.id.as_str(),
-            "status": {"$in": records::UNFINISHED},
-            "record.work.dispatch.turn_sequence": turn,
-            "record.receipt.envelope.authorization.authority_id": {"$regex": granted},
-        })
-        .projection(doc! {"_id": 1})
-        .session(session)
-        .await?
-        .is_some())
 }
 
 fn next_order(

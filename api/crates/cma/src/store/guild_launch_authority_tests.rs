@@ -4,7 +4,10 @@ use super::tests::grant;
 use super::*;
 use crate::store::guild_shares::{ready, MongoGuildShareStore};
 use layer2_core::guild_shares::{
-    launch::{GuildLaunchUse, GuildLaunchUseStore as _},
+    launch::{
+        GuildArchiveTodo, GuildLaunchEndPhase, GuildLaunchEndingStore as _, GuildLaunchUse,
+        GuildLaunchUseStore as _, REFUSALS_KEPT, REFUSAL_KEPT_SECONDS,
+    },
     GuildShare, GuildShareState, GuildShareStore as _,
 };
 use mongodb::{
@@ -135,6 +138,49 @@ pub(in crate::store) async fn verify_runtime() {
     let (read, clock) = read.expect("the role reads a grant and the clock in a transaction");
     assert_eq!(read, revoked);
     assert!(layer2_core::seconds_from_rfc3339(&clock).is_some());
+
+    // What the ending rounds do under the same role: their three scans,
+    // the one notice a grant leaves, and the ending marked complete.
+    let ending = MongoGuildLaunchEndingStore::handles(&served);
+    let in_progress = ending.stopping(None, 10).await.unwrap();
+    assert_eq!((in_progress.rows.len(), in_progress.unreadable), (2, 0));
+    assert_eq!(ending.active(None, 10).await.unwrap().rows, vec![]);
+    assert_eq!(ending.open_uses(None, 10).await.unwrap().rows, vec![]);
+    let notice = GuildArchiveTodo::owed(&revoked, &now).unwrap();
+    ending.owe(&notice).await.unwrap();
+    ending.owe(&notice).await.unwrap();
+    let notices = database.collection::<Document>(ARCHIVE_TODOS);
+    assert_eq!(notices.count_documents(doc! {}).await.unwrap(), 1);
+    ending.exhaust(&revoked, 1).await.unwrap();
+    ending.finish(&revoked.grant_id).await.unwrap();
+    let finished = grants.get(&revoked.grant_id).await.unwrap().unwrap();
+    assert_eq!(
+        finished.end.map(|end| (end.reason, end.phase)),
+        Some((GuildLaunchEndReason::Revoked, GuildLaunchEndPhase::Done))
+    );
+    assert_eq!(ending.stopping(None, 10).await.unwrap().rows.len(), 1);
+
+    // The owner's page of a grant's runs, and the room a full share makes
+    // for a new refusal by dropping its oldest one.
+    assert_eq!(
+        uses.list(&revoked.grant_id, None, 10).await.unwrap().len(),
+        1
+    );
+    for index in 1..REFUSALS_KEPT {
+        let key = format!("kept-{index}");
+        let kept = GuildLaunchUse::refused(&cancelled, Some(&revoked), &key, "refused", &now);
+        assert_eq!(uses.refuse(&kept).await, Ok(kept));
+    }
+    let day_later = seconds + REFUSAL_KEPT_SECONDS + 1;
+    let day_later = layer2_core::rfc3339_at(UNIX_EPOCH + Duration::from_secs(day_later));
+    let newest =
+        GuildLaunchUse::refused(&cancelled, Some(&revoked), "newest", "refused", &day_later);
+    assert_eq!(uses.refuse(&newest).await, Ok(newest));
+    let stored = database.collection::<Document>(USES);
+    assert_eq!(
+        stored.count_documents(doc! {}).await.unwrap(),
+        REFUSALS_KEPT as u64
+    );
 
     // Take the role's grant on the collection away: the store is refused and
     // serving would be too, while the clock still reads.

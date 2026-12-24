@@ -9,7 +9,10 @@ use axum::{
 use layer2_core::{
     account_deletion::{AccountDeletionError, AccountStanding},
     guild_shares::{
-        launch::{GuildLaunchGrantStore, GuildLaunchPolicy, InMemoryGuildLaunchGrantStore},
+        launch::{
+            GuildLaunchGrantStore, GuildLaunchPolicy, GuildLaunchUseStore,
+            InMemoryGuildLaunchGrantStore, InMemoryGuildLaunchUseStore,
+        },
         AgentFacts, AgentPresence, GuildShare, GuildShareAgents, GuildShareId, GuildShareState,
         GuildShareStore, InMemoryGuildShareStore, MAX_AGENT_LINEAGE,
     },
@@ -132,7 +135,8 @@ async fn seeded(shares: Vec<GuildShare>) -> Arc<dyn GuildShareStore> {
 
 fn router(store: Arc<dyn GuildShareStore>, admission: bool, erasing: bool) -> Router {
     let grants = Arc::new(InMemoryGuildLaunchGrantStore::default());
-    launch_router(store, grants, launch_policy(), admission, erasing)
+    let uses = Arc::new(InMemoryGuildLaunchUseStore::default());
+    launch_router(store, grants, uses, launch_policy(), admission, erasing)
 }
 
 /// Launches on, with both limits configured.
@@ -147,6 +151,7 @@ fn launch_policy() -> GuildLaunchPolicy {
 fn launch_router(
     store: Arc<dyn GuildShareStore>,
     grants: Arc<dyn GuildLaunchGrantStore>,
+    uses: Arc<dyn GuildLaunchUseStore>,
     policy: GuildLaunchPolicy,
     admission: bool,
     erasing: bool,
@@ -160,6 +165,7 @@ fn launch_router(
     let grants = Arc::new(GuildLaunchGrantService::new(
         shares.clone(),
         grants,
+        uses,
         Arc::new(Standing { erasing }),
         policy,
     ));
@@ -271,6 +277,14 @@ fn operations() -> Vec<(&'static str, String, Option<Value>)> {
             "POST",
             format!(
                 "/api/v1/guild-shares/{SHARE}/launch-grants/{}/revoke",
+                launch::GRANT
+            ),
+            None,
+        ),
+        (
+            "GET",
+            format!(
+                "/api/v1/guild-shares/{SHARE}/launch-grants/{}/uses",
                 launch::GRANT
             ),
             None,
@@ -532,8 +546,9 @@ pub(crate) async fn contract_scenario(name: &str) -> Option<Scenario> {
     } else {
         seeded(seeds).await
     };
-    let (grants, policy) = launch::contract_records(mode).await;
-    let mut router = launch_router(store, grants, policy, mode != "disabled", mode == "erasing");
+    let (grants, uses, policy) = launch::contract_records(mode).await;
+    let (admission, erasing) = (mode != "disabled", mode == "erasing");
+    let mut router = launch_router(store, grants, uses, policy, admission, erasing);
     if mode == "binding" {
         router = router.layer(Extension(AuthMethod::BindingKey {
             binding_id: "binding-fixture".into(),

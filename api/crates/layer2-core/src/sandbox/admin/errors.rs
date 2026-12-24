@@ -16,6 +16,7 @@ impl OperatorError {
             }
             SandboxStoreError::AccountDeletionInProgress
             | SandboxStoreError::Conflict
+            | SandboxStoreError::AuthorityEnded
             | SandboxStoreError::CheckpointInProgress
             | SandboxStoreError::LifecycleBusy { .. }
             | SandboxStoreError::Duplicate

@@ -114,6 +114,29 @@ pub(in crate::store) async fn admit(
     Ok(())
 }
 
+/// Whether an answer to a pending approval may be taken. An answer lets the
+/// turn that asked go on with the call it asked about, and a turn begun
+/// under a launch grant goes on only while that grant stands: once it has
+/// ended or run out, no answer is taken, whoever gives it, and the call
+/// waits for the turn to be stopped. Read in the transaction that would
+/// record the answer, before anything is sent to the runtime.
+pub(in crate::store) async fn answerable(
+    store: &MongoSandboxStore,
+    agent: &layer2_core::sandbox::Agent,
+    session: &mut ClientSession,
+) -> Result<bool, ApplyError> {
+    let Some(id) = crate::store::agent_commands::reserve::guild_turn(store, agent, session).await?
+    else {
+        return Ok(true);
+    };
+    let database = store.guild_share_database();
+    let Some((grant, now)) = grant_now(&database, &id, session).await? else {
+        return Ok(false);
+    };
+    let share = share(&database, &grant.share_id, session).await?;
+    Ok(share.is_some_and(|share| grant.open_at(&share, &now)))
+}
+
 /// Dispatch: taking the start is part of beginning the turn. The share's
 /// current document and the grant are read here, the model decides whether
 /// the grant still covers the share and has a start left on the server's

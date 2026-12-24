@@ -12,15 +12,15 @@
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],
       "restart": "service_rollout",
-      "allowed_values": [false],
-      "dependencies": [],
+      "allowed_values": [false, true],
+      "dependencies": ["CHRONO_GUILD_SHARES_ENABLED"],
       "rollback_class": "restore_input",
       "issues": [6720],
       "expiry_policy": "not_supported",
       "exposure": "safe",
       "read_contract": {"origin": "rust", "default_sources": ["am-flag"], "boundary": "read"},
       "status": "active",
-      "default_test": {"path": "api/crates/cma/src/config/tests.rs", "symbol": "guild_launches_cannot_be_enabled_in_this_version"}
+      "default_test": {"path": "api/crates/cma/src/config/tests.rs", "symbol": "guild_launches_are_off_unless_configured_and_need_guild_shares"}
     }
   ]
 }

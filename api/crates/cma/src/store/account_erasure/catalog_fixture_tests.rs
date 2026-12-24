@@ -234,8 +234,17 @@ async fn audited_owner_and_linked_fixtures_are_erased_without_touching_other_own
         )
         .await;
     }
+    // What a launch grant leaves for Guild names no owner and no Agent, so
+    // it is nobody's to erase: it goes by its own deadline.
+    let notices = crate::store::guild_launch::ARCHIVE_TODOS;
+    let notice = doc! {"_id":"ggr_a","document_schema_version":1_i64,"share_id":"gsh_a",
+    "guild_workspace_id":"gws_a","state":"archived","owed_at":"2026-12-24T00:00:00Z",
+    "expire_at":mongodb::bson::DateTime::from_millis(1_800_000_000_000)};
+    put(&db, notices, notice.clone()).await;
     let deleted = drain(&db, "acct:a", &mut ErasureInventory::default()).await;
     assert_eq!(deleted, expected);
+    let kept = db.collection::<Document>(notices).find_one(doc! {}).await;
+    assert_eq!(kept.unwrap(), Some(notice));
     for (collection, row) in &other {
         let actual = db
             .collection::<Document>(collection)

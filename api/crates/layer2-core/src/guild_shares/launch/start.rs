@@ -90,10 +90,9 @@ impl GuildLaunchGrant {
         }
     }
 
-    /// Whether `envelope` is the one kind of command this grant admits: a
-    /// plain text message appended to the bound Agent's queue in the owner's
-    /// name. Nothing with priority, a target turn or a continuation.
-    pub fn admits(&self, envelope: &AgentCommandEnvelope) -> bool {
+    /// Whether `envelope` carries this grant's authority, for the bound
+    /// Agent and in the owner's name, with no continuation.
+    pub(super) fn speaks_in(&self, envelope: &AgentCommandEnvelope) -> bool {
         envelope.authorization == self.command_authority()
             && envelope.agent_id == self.agent_id
             && envelope.owner
@@ -107,6 +106,13 @@ impl GuildLaunchGrant {
                 })
             && envelope.source.kind == AgentSourceKind::Api
             && envelope.continuation.is_none()
+    }
+
+    /// Whether `envelope` is the one kind of command this grant admits: a
+    /// plain text message appended to the bound Agent's queue in the owner's
+    /// name. Nothing with priority, a target turn or a continuation.
+    pub fn admits(&self, envelope: &AgentCommandEnvelope) -> bool {
+        self.speaks_in(envelope)
             && matches!(&envelope.command, AgentCommand::Message { input, order: AgentInputOrder::Append, metadata }
                 if metadata.is_empty()
                     && input.task_acceptance.is_none()

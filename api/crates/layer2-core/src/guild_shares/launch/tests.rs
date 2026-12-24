@@ -211,6 +211,7 @@ fn over(
     GuildLaunchGrantService::new(
         Arc::new(world.service(Arc::new(AvailableAccounts), true)),
         Arc::new(store),
+        Arc::new(InMemoryGuildLaunchUseStore::default()),
         standing,
         policy,
     )

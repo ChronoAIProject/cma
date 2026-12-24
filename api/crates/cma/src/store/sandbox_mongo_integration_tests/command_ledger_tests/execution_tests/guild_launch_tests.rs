@@ -86,18 +86,31 @@ struct Process {
 
 impl Process {
     async fn open(client: &Client, name: &str, agent: &Agent, policy: GuildLaunchPolicy) -> Self {
+        Self::heard(client, name, agent, policy, None).await
+    }
+
+    /// As `open`. With `input`, the runtime can be interrupted and passes
+    /// on to it everything it is sent.
+    async fn heard(
+        client: &Client,
+        name: &str,
+        agent: &Agent,
+        policy: GuildLaunchPolicy,
+        input: Option<ConversationInputSender>,
+    ) -> Self {
         let store = Arc::new(
             MongoSandboxStore::open(client, name)
                 .await
                 .unwrap()
                 .with_guild_launch(policy),
         );
+        let interruptible = input.is_some();
         let (base, personal, sends) = command_execution(
             &store,
             agent,
             Arc::new(FixedSandboxCredentialPrerequisite::Ready),
-            None,
-            false,
+            input,
+            interruptible,
         );
         let standing: Arc<dyn AccountStanding> = Arc::new(AvailableAccounts);
         let launches = Arc::new(GuildLaunchService::new(
@@ -239,6 +252,8 @@ struct World {
     grant: GuildLaunchGrant,
     policy: GuildLaunchPolicy,
     process: Process,
+    /// Where every process of this world passes on what its runtime is sent.
+    input: Option<ConversationInputSender>,
 }
 
 impl World {
@@ -250,6 +265,15 @@ impl World {
         prefix: &str,
         policy: GuildLaunchPolicy,
         controls: &[RuntimeCapability],
+    ) -> Self {
+        Self::heard(prefix, policy, controls, None).await
+    }
+
+    async fn heard(
+        prefix: &str,
+        policy: GuildLaunchPolicy,
+        controls: &[RuntimeCapability],
+        input: Option<ConversationInputSender>,
     ) -> Self {
         let (client, name) = database(prefix).await;
         let (seeded, mut agent, parent, _, _, _) = composed(&client, &name).await;
@@ -271,7 +295,7 @@ impl World {
         let database = client.database(&name);
         crate::store::prepare_guild_shares_for_test(&database).await;
         crate::store::prepare_guild_launch_for_test(&database).await;
-        let process = Process::open(&client, &name, &agent, policy).await;
+        let process = Process::heard(&client, &name, &agent, policy, input.clone()).await;
         let owner = Caller::new(
             agent.owner.clone(),
             Authorization::new([Capability::UseOwnSandboxes]),
@@ -282,6 +306,7 @@ impl World {
         let grants = GuildLaunchGrantService::new(
             shares.clone(),
             Arc::new(process.store.guild_launch_grants()),
+            Arc::new(process.store.guild_launch_uses()),
             Arc::new(AvailableAccounts),
             policy,
         );
@@ -308,12 +333,14 @@ impl World {
             grant: view.grant,
             policy,
             process,
+            input,
         }
     }
 
     /// Another process over the same records, as after a restart.
     async fn restarted(&self, policy: GuildLaunchPolicy) -> Process {
-        Process::open(&self.client, &self.name, &self.agent, policy).await
+        let input = self.input.clone();
+        Process::heard(&self.client, &self.name, &self.agent, policy, input).await
     }
 
     async fn admit(&self, key: &str) -> Result<GuildLaunchUse, GuildLaunchStartError> {
@@ -1562,8 +1589,8 @@ async fn an_owners_steer_is_decided_without_reading_any_command_back() {
     world.admit("run-1").await.unwrap();
 
     // Only a Steer at a running turn asks whether Guild began that turn,
-    // and it asks the database, once, for no more than whether such a
-    // command is there.
+    // and it asks the database, once, for no more than the authority of
+    // such a command if one is there. No command is read back.
     let watched = Watched::open(&world).await;
     let created = |result: Result<CommandReservationResult, CommandLedgerError>| {
         assert!(
@@ -1605,7 +1632,7 @@ async fn an_owners_steer_is_decided_without_reading_any_command_back() {
     );
     assert_eq!(
         asked[0].get_document("projection").unwrap(),
-        &doc! {"_id": 1}
+        &doc! {"_id": 0, AUTHORITY: 1}
     );
     assert_eq!(
         asked[0]
@@ -1732,3 +1759,6 @@ async fn a_launch_wakes_its_paused_sandbox_without_taking_a_start() {
     other.discard().await;
     world.discard().await;
 }
+
+#[path = "guild_launch_ending_tests.rs"]
+mod ending;

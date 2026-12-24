@@ -44,7 +44,7 @@ const launchGrant = object({
   state: enumeration('active', 'ended'),
   end: nullable(
     object({
-      reason: enumeration('revoked', 'expired', 'share_changed'),
+      reason: enumeration('revoked', 'expired', 'share_changed', 'exhausted'),
       at: text,
       phase: enumeration('stopping', 'done'),
     }),
@@ -59,6 +59,17 @@ const launchGrant = object({
   resets_at: text,
 });
 const launchGrantPage = object({ items: array(launchGrant), next: nullable(text) });
+const launchUse = object({
+  use_id: text,
+  grant_id: text,
+  use_key: text,
+  state: enumeration('admitted', 'started', 'ended', 'stopped', 'refused'),
+  refusal: nullable(text),
+  admitted_at: text,
+  started_at: nullable(text),
+  settled_at: nullable(text),
+});
+const launchUsePage = object({ items: array(launchUse), next: nullable(text) });
 const launchGranting = object({
   expected_version: positiveInteger,
   access: text,
@@ -87,6 +98,12 @@ export interface GuildShareReplacement extends GuildShareVersion {
  */
 export type GuildLaunchGrant = Output<typeof launchGrant>;
 export type GuildLaunchGrantPage = Output<typeof launchGrantPage>;
+/**
+ * One run Guild asked for under a grant. `refused` never started and never
+ * will; `stopped` was interrupted. The task Guild sent is not part of it.
+ */
+export type GuildLaunchUse = Output<typeof launchUse>;
+export type GuildLaunchUsePage = Output<typeof launchUsePage>;
 /** `expires_at` is a UTC time such as `2026-12-31T00:00:00Z`, at most 30 days ahead. */
 export interface GuildLaunchGranting extends GuildShareVersion {
   readonly access: 'owner';
@@ -186,6 +203,13 @@ export class GuildShares {
   ): Promise<GuildLaunchGrant> {
     const path = `/api/v1/guild-shares/${segment(id)}/launch-grants/${segment(grantId)}/revoke`;
     return read(this.config, path, launchGrant, { ...options, method: 'POST' });
+  }
+
+  /** The runs Guild asked for under one launch grant, in use id order. */
+  launchUses(id: string, grantId: string, options: PageOptions = {}): Promise<GuildLaunchUsePage> {
+    const { cursor, limit, ...operation } = options;
+    const path = `/api/v1/guild-shares/${segment(id)}/launch-grants/${segment(grantId)}/uses`;
+    return read(this.config, query(path, { limit, cursor }), launchUsePage, operation);
   }
 
   private change(

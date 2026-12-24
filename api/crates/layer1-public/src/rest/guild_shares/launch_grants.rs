@@ -21,6 +21,7 @@ pub(super) fn routes(service: Arc<GuildLaunchGrantService>) -> Router {
     Router::new()
         .route(GRANTS, get(list).post(grant))
         .route(REVOKE, post(revoke))
+        .route(super::launch_uses::USES, get(super::launch_uses::list))
         .with_state(service)
 }
 
@@ -45,6 +46,8 @@ pub(crate) enum GuildLaunchEndReasonView {
     Expired,
     /// The share was cancelled, restored, closed or given another Agent.
     ShareChanged,
+    /// Every start the grant allowed was taken and the last one finished.
+    Exhausted,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -113,6 +116,7 @@ impl From<Grant> for GuildLaunchGrantView {
                     GuildLaunchEndReason::Revoked => GuildLaunchEndReasonView::Revoked,
                     GuildLaunchEndReason::Expired => GuildLaunchEndReasonView::Expired,
                     GuildLaunchEndReason::ShareChanged => GuildLaunchEndReasonView::ShareChanged,
+                    GuildLaunchEndReason::Exhausted => GuildLaunchEndReasonView::Exhausted,
                 },
                 at: end.at,
                 phase: match end.phase {

@@ -18,6 +18,10 @@ pub enum SandboxStoreError {
     Duplicate,
     #[error("record revision changed")]
     Conflict,
+    /// The running turn was begun under an authority that has since ended.
+    /// Unlike a conflict, trying again cannot succeed.
+    #[error("the authority this turn began under has ended")]
+    AuthorityEnded,
     #[error("sandbox checkpoint is in progress; input was not admitted")]
     CheckpointInProgress,
     #[error("sandbox lifecycle is busy: {status:?} ({reason:?})")]

@@ -146,6 +146,7 @@ fn error_class(error: &SandboxStoreError) -> &'static str {
         NotFound => "NotFound",
         Duplicate => "Duplicate",
         Conflict => "Conflict",
+        AuthorityEnded => "AuthorityEnded",
         CheckpointInProgress => "CheckpointInProgress",
         LifecycleBusy { .. } => "LifecycleBusy",
         SequenceConflict => "SequenceConflict",

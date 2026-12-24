@@ -222,5 +222,6 @@
   {"operation":"POST /api/v1/guild-shares/{id}/replace-agent","positive":"guild-share-replace-agent","negative":"guild-share-replace-agent-foreign","proof":"probe"},
   {"operation":"GET /api/v1/guild-shares/{id}/launch-grants","positive":"guild-launch-grant-list","negative":"guild-launch-grant-list-foreign","proof":"probe"},
   {"operation":"POST /api/v1/guild-shares/{id}/launch-grants","positive":"guild-launch-grant-give","negative":"guild-launch-grant-give-foreign","proof":"probe"},
-  {"operation":"POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke","positive":"guild-launch-grant-revoke","negative":"guild-launch-grant-revoke-foreign","proof":"probe"}
+  {"operation":"POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke","positive":"guild-launch-grant-revoke","negative":"guild-launch-grant-revoke-foreign","proof":"probe"},
+  {"operation":"GET /api/v1/guild-shares/{id}/launch-grants/{grant_id}/uses","positive":"guild-launch-grant-uses","negative":"guild-launch-grant-uses-foreign","proof":"probe"}
 ]

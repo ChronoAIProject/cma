@@ -16,4 +16,6 @@ export const guildShareDispatch: Record<string, Dispatch> = {
     c.client.guildShares.grantLaunch(c.param('id'), c.body, c.command),
   'POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke': (c) =>
     c.client.guildShares.revokeLaunchGrant(c.param('id'), c.param('grant_id')),
+  'GET /api/v1/guild-shares/{id}/launch-grants/{grant_id}/uses': (c) =>
+    c.client.guildShares.launchUses(c.param('id'), c.param('grant_id'), c.options),
 };

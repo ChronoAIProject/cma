@@ -944,7 +944,9 @@ Every operation requires a verified personal sign-in. Agent keys, delegated toke
 | `POST /api/v1/guild-shares/{id}/restore` | Share the same Agent with the same workspace again under the same id. |
 | `POST /api/v1/guild-shares/{id}/replace-agent` | Declare that another of the caller's Agents continues the shared one. Refused with 409 `guild_share_handover_pending` while the Agent replaced last still has a turn running or input waiting. |
 
-A launch grant is the owner's decision to let Guild start the shared Agent. It is bound to the share as it stood when the owner decided: the same Agent and the same `mapping_version`. Any change to the share (cancel, restore, another Agent, closure) ends the grant, and so do revocation and expiry. An ended grant never becomes active again; the owner gives a new one. A share holds one active grant. The only `access` is `owner`: Guild acts under the Agent's own settings and gets no further permission. This version cannot switch Guild launches on, so giving a grant answers 503 `guild_launch_disabled` everywhere; listing and revoking stay available.
+A launch grant is the owner's decision to let Guild start the shared Agent. It is bound to the share as it stood when the owner decided: the same Agent and the same `mapping_version`. Any change to the share (cancel, restore, another Agent, closure) ends the grant, and so do revocation and expiry. An ended grant never becomes active again; the owner gives a new one. A share holds one active grant. The only `access` is `owner`: Guild acts under the Agent's own settings and gets no further permission. Guild launches are off unless a deployment switches them on, and giving a grant then answers 503 `guild_launch_disabled`; listing, reading runs and revoking stay available.
+
+A grant also ends with reason `exhausted` once every start it allowed has been taken and the last of them has finished. While `end.phase` is `stopping`, work the grant started may still be running; `done` means none is left.
 
 A grant reads back `daily_limit`, `total_limit`, `used_today`, `used_total`, `usage_day` and `resets_at`. The daily count returns to zero at 00:00 UTC, not at midnight in the owner's or Guild's time zone: `usage_day` is the current UTC date and `resets_at` the next 00:00 UTC. A limit that is not configured reads as null, and nothing can start.
 
@@ -953,8 +955,9 @@ A grant reads back `daily_limit`, `total_limit`, `used_today`, `used_total`, `us
 | `GET /api/v1/guild-shares/{id}/launch-grants` | Page every grant of one share, newest first, ended ones included. `limit` and `cursor` work as for shares; an invalid page request gets 400 `guild_share_invalid`. |
 | `POST /api/v1/guild-shares/{id}/launch-grants` | Give a grant until `expires_at`, at most 30 days ahead. Requires `Idempotency-Key` and the share's `mapping_version` as `expected_version`. 201 when the grant is given; 200 with the grant that key already created, as it stands. 422 `guild_launch_grant_invalid` for another `access` or an `expires_at` that is past or too far ahead; 409 `guild_launch_grant_active` while the share has an active grant; 503 `guild_launch_limits_unconfigured` while either limit is not configured. |
 | `POST /api/v1/guild-shares/{id}/launch-grants/{grant_id}/revoke` | End a grant now. It needs no version and no switch, and repeating it returns the grant as it stands. A grant of another share answers 404 `guild_launch_grant_not_found`. |
+| `GET /api/v1/guild-shares/{id}/launch-grants/{grant_id}/uses` | Page the runs Guild asked for under one grant, in use id order: Guild's own key for the run, its state (`admitted`, `started`, `ended`, `stopped`, `refused`), the refusal code and its times. The task Guild sent is not returned. `limit` and `cursor` work as for shares. A grant of another share answers 404 `guild_launch_grant_not_found`. |
 
-SDK surface: TypeScript `client.guildShares` exposes list/create/read/cancel/restore/replaceAgent/launchGrants/grantLaunch/revokeLaunchGrant.
+SDK surface: TypeScript `client.guildShares` exposes list/create/read/cancel/restore/replaceAgent/launchGrants/grantLaunch/revokeLaunchGrant/launchUses.
 
 
 

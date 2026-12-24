@@ -1,6 +1,7 @@
 //! Owner management of Guild shares and their launch grants. The rules live
 //! in Layer 2.
 mod launch_grants;
+mod launch_uses;
 mod reads;
 mod shapes;
 #[cfg(test)]
@@ -22,6 +23,7 @@ pub(crate) use launch_grants::{
     GuildLaunchEndReasonView, GuildLaunchEndView, GuildLaunchGrantPage, GuildLaunchGrantStateView,
     GuildLaunchGrantView,
 };
+pub(crate) use launch_uses::{GuildLaunchUsePage, GuildLaunchUseStateView, GuildLaunchUseView};
 use layer2_core::{
     account_deletion::OwnerSessionAuthority,
     guild_shares::{launch::GuildLaunchGrantService, GuildShareError, GuildShareService},
@@ -140,7 +142,8 @@ impl IntoResponse for GuildShareProblem {
         writes::replace_agent,
         launch_grants::list,
         launch_grants::grant,
-        launch_grants::revoke
+        launch_grants::revoke,
+        launch_uses::list
     ),
     components(schemas(
         GuildShareView,
@@ -156,7 +159,10 @@ impl IntoResponse for GuildShareProblem {
         GuildLaunchEndView,
         GuildLaunchEndReasonView,
         GuildLaunchEndPhaseView,
-        GrantGuildLaunchRequest
+        GrantGuildLaunchRequest,
+        GuildLaunchUseView,
+        GuildLaunchUsePage,
+        GuildLaunchUseStateView
     ))
 )]
 struct GuildShareApi;

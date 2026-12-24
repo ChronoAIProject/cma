@@ -263,22 +263,23 @@ impl ControlPlaneComposition {
             adapter.clone(),
         )?;
         let cancel_wake = media::cancel_wake(config, ownership.is_some());
+        let guild_launches = guild_shares::launches(
+            config,
+            &stores,
+            standing.clone(),
+            layer2_core::sandbox::agent_io::AgentCommandService::new(
+                stores.sandbox_model.clone(),
+                resource_access.clone(),
+                auth.clone(),
+            )
+            .with_model_credit_required(config.features.model_credit_required)
+            .with_model_funding(adapters.model_funding.clone()),
+        );
+        let guild_launch_ending = guild_shares::ending(config, &stores, guild_launches.clone());
         let command_scheduler = media::commands(
             crate::commands::ProductionCommandDependencies {
                 source_guard: media::guard(&media),
-                authority: guild_shares::command_authorizer(
-                    config,
-                    &stores,
-                    standing.clone(),
-                    layer2_core::sandbox::agent_io::AgentCommandService::new(
-                        stores.sandbox_model.clone(),
-                        resource_access.clone(),
-                        auth.clone(),
-                    )
-                    .with_model_credit_required(config.features.model_credit_required)
-                    .with_model_funding(adapters.model_funding.clone()),
-                    auth.clone(),
-                ),
+                authority: guild_shares::command_authorizer(guild_launches, auth.clone()),
                 access: resource_access.clone(),
                 store: stores.sandbox_model.clone(),
                 operations: projections.operations(),
@@ -458,6 +459,7 @@ impl ControlPlaneComposition {
             workers,
             document_reclaimer,
             account_erasure,
+            guild_launch_ending,
             worker_observations: runtime::worker_observations(config, &stores),
             router: agent_manager::internal_router(&relay, &agent_manager, router),
             agent_manager,

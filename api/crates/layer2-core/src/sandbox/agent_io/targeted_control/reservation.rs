@@ -174,6 +174,7 @@ impl TargetedControlReservation {
         if response.status.is_terminal()
             || agent.conversation.active_turn != Some(self.target.turn_sequence)
             || !steerable(&self.command.envelope.command, response)
+            || !self.within_grant(response)
         {
             return Err(CommandLedgerError::NotAdmissible);
         }
@@ -185,6 +186,19 @@ impl TargetedControlReservation {
             return Err(CommandLedgerError::Conflict);
         }
         Ok(())
+    }
+
+    /// A launch grant's own authority controls one thing: it interrupts a
+    /// turn that a command of the same grant began. It reaches no turn of
+    /// the owner's and none begun under another grant.
+    fn within_grant(&self, started_by: &AdmittedAgentCommand) -> bool {
+        match self.command.envelope.guild_launch_grant() {
+            None => true,
+            Some(grant) => {
+                matches!(self.command.envelope.command, AgentCommand::Interrupt)
+                    && started_by.receipt.envelope.guild_launch_grant() == Some(grant)
+            }
+        }
     }
 
     pub fn validate_approval(&self, pending: &[AgentLogEntry]) -> Result<(), CommandLedgerError> {

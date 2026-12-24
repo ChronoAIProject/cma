@@ -48,6 +48,9 @@ pub enum GuildLaunchEndReason {
     Expired,
     /// The share was cancelled, restored, closed or given another Agent.
     ShareChanged,
+    /// Every start the grant allowed was taken and the last of them has
+    /// finished. Nothing is stopped for this reason.
+    Exhausted,
 }
 
 impl GuildLaunchEndReason {
@@ -56,6 +59,7 @@ impl GuildLaunchEndReason {
             Self::Revoked => "revoked",
             Self::Expired => "expired",
             Self::ShareChanged => "share_changed",
+            Self::Exhausted => "exhausted",
         }
     }
 }

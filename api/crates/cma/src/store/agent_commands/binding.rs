@@ -430,7 +430,12 @@ pub(in crate::store) async fn bind(
         mutation,
         &layer2_core::now_rfc3339(),
     )?;
-    if command.receipt.envelope.has_guild_launch_authority() {
+    if command.receipt.envelope.has_guild_launch_authority()
+        && matches!(
+            command.receipt.envelope.command,
+            AgentCommand::Message { .. }
+        )
+    {
         // The start is taken, and counted, in the transaction that begins
         // the turn. If it cannot be taken the turn does not begin.
         super::super::guild_launch::start::start(store, &command, &dispatch, session).await?;

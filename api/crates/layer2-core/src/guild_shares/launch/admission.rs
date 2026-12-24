@@ -84,13 +84,13 @@ pub mod refusal {
 }
 
 pub struct GuildLaunchService {
-    shares: Arc<GuildShareService>,
-    grants: Arc<dyn GuildLaunchGrantStore>,
-    uses: Arc<dyn GuildLaunchUseStore>,
+    pub(super) shares: Arc<GuildShareService>,
+    pub(super) grants: Arc<dyn GuildLaunchGrantStore>,
+    pub(super) uses: Arc<dyn GuildLaunchUseStore>,
     standing: Arc<dyn AccountStanding>,
-    commands: Arc<AgentCommandService>,
-    ledger: Arc<dyn AgentCommandStore>,
-    policy: GuildLaunchPolicy,
+    pub(super) commands: Arc<AgentCommandService>,
+    pub(super) ledger: Arc<dyn AgentCommandStore>,
+    pub(super) policy: GuildLaunchPolicy,
 }
 
 impl GuildLaunchService {
@@ -292,7 +292,9 @@ impl GuildLaunchService {
         self.settled(record, &command, &now).await
     }
 
-    async fn settle(
+    /// The record brought up to date with its command: settled once the
+    /// command has finished, unchanged while it has not.
+    pub(super) async fn settle(
         &self,
         record: GuildLaunchUse,
         now: &str,
@@ -386,7 +388,12 @@ impl GuildLaunchService {
         access: &ResourceAccessService,
         command: &AdmittedAgentCommand,
     ) -> Result<QueuedCommandAuthorization, ResourceCommandAuthorizationError> {
-        let grant = self.standing(&command.receipt.envelope).await?;
+        let envelope = &command.receipt.envelope;
+        let grant = if envelope.command == AgentCommand::Interrupt {
+            self.stopping(command).await?
+        } else {
+            self.standing(envelope).await?
+        };
         Ok(access
             .authorize_queued_guild_launch(&grant.owner, command)
             .await?)
