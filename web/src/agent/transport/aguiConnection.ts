@@ -11,34 +11,45 @@ import { readAgentDetails } from './projections';
 /** The older protocol of a tab that has kept it. The answer to a message carries its events. */
 export function aguiConnection(client: CmaWebClient, agentId: string): Connection {
   const hydration = new HydrationEvents();
-  /** One recorded entry consists of several events, and only the last one carries its position. */
+  /** The reader whose events of an unfinished entry are already shown. */
+  let writer: StreamPosition | undefined;
+  /**
+   * One recorded entry consists of several events, and only the last one carries its position. One
+   * reader shows them as they come. Another one beside it keeps them until it knows the position.
+   */
   const events = (from: ConversationState, report: (fact: StreamFact) => void) => {
     const position: StreamPosition = { cursor: from.cursor };
-    let entry: AgentLiveEvent[] = [];
-    return (event: AgentLiveEvent) => {
-      // Unrecorded pieces stand alone, and so does the start of an answer, which has no position.
-      const alone =
-        event['cma:live'] === true || (event.cursor === undefined && event.type === 'RUN_STARTED');
-      const parts = alone ? [event] : [...entry, event];
-      if (!alone) {
-        entry = event.cursor === undefined ? parts : [];
-        if (event.cursor === undefined) return;
-      }
+    let waiting: AgentLiveEvent[] = [];
+    return (event: AgentLiveEvent) =>
       report({
         type: 'event',
         change(current, held) {
-          // Another stream was faster. Its entry is the same one.
-          if (event.cursor !== undefined && event.cursor <= current.cursor) {
-            position.cursor = Math.max(position.cursor, event.cursor);
+          const apply = (state: ConversationState, part: AgentLiveEvent) =>
+            hydration.apply(state, part, agentId, held !== 'complete', position);
+          const { cursor } = event;
+          // Unrecorded pieces stand alone, and so does the start of an answer, without a position.
+          if (event['cma:live'] === true || (cursor === undefined && event.type === 'RUN_STARTED'))
+            return apply(current, event);
+          if (cursor === undefined) {
+            const mayBeKnown = position.cursor < current.cursor;
+            if (waiting.length || mayBeKnown || (writer && writer !== position)) {
+              waiting.push(event);
+              return current;
+            }
+            writer = position;
+            return apply(current, event);
+          }
+          const entry = [...waiting, event];
+          waiting = [];
+          // Another reader was faster. Its entry is the same one.
+          if (cursor <= current.cursor) {
+            position.cursor = Math.max(position.cursor, cursor);
             return current;
           }
-          return parts.reduce(
-            (state, part) => hydration.apply(state, part, agentId, held !== 'complete', position),
-            current,
-          );
+          writer = undefined;
+          return entry.reduce(apply, current);
         },
       });
-    };
   };
   return {
     answer: events,

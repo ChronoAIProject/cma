@@ -366,7 +366,26 @@ describe('the new protocol', () => {
     expect(holder.conversation.activeRunId).toBe('5');
   });
 
-  it('applies a message as a whole, also if two readers of the older protocol alternate', async () => {
+  it('shows the parts of a message as they come, and completes it after a new connection', async () => {
+    const { connection, holder, load } = await open('v1');
+    await load();
+    const run = { threadId: AGENT, runId: '5' };
+    const message = { ...run, messageId: 'msg_6' };
+    const first = connection.answer!(holder.conversation, holder.report);
+    first({ type: 'RUN_STARTED', ...run, cursor: 5 });
+    first({ type: 'TEXT_MESSAGE_START', ...message, role: 'assistant' });
+    first({ type: 'TEXT_MESSAGE_CONTENT', ...message, delta: 'The sec' });
+    expect(holder.texts().at(-1)).toBe('The sec');
+    const second = connection.answer!(holder.conversation, holder.report);
+    second({ type: 'TEXT_MESSAGE_START', ...message, role: 'assistant' });
+    second({ type: 'TEXT_MESSAGE_CONTENT', ...message, delta: 'The second answer' });
+    expect(holder.texts().at(-1)).toBe('The sec');
+    second({ type: 'TEXT_MESSAGE_END', ...message, cursor: 6 });
+    expect(holder.texts().at(-1)).toBe('The second answer');
+    expect(holder.texts()).toHaveLength(3);
+  });
+
+  it('shows a message once, also if two readers of the older protocol alternate', async () => {
     const { connection, holder, load } = await open('v1');
     await load();
     const readers = [0, 1].map(() => connection.answer!(holder.conversation, holder.report));
