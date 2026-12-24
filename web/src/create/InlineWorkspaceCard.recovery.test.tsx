@@ -335,6 +335,7 @@ function DialogOnPage({ onCreated }: { readonly onCreated: () => void }) {
   return (
     <>
       <NewWorkspaceResult sandboxId="sandbox-1" onCreated={onCreated} />
+      <button onClick={() => setCreating(true)}>Open again</button>
       {creating ? (
         <InlineWorkspaceCard
           sandboxId="sandbox-1"
@@ -389,6 +390,29 @@ it.each(['the request', 'the look'])(
     expect(screen.queryByText('The Workspace was created.')).not.toBeInTheDocument();
   },
 );
+
+it('says it in the dialog and on the page if the dialog is open again when the answer comes', async () => {
+  const user = userEvent.setup();
+  const transport = restTransport();
+  let answer!: (response: Response) => void;
+  transport.fetch.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  const onCreated = vi.fn();
+  show(<DialogOnPage onCreated={onCreated} />, transport);
+  await user.click(button('Create workspace'));
+  await waitFor(() => expect(writes(transport)).toHaveLength(1));
+  const dialog = () => within(screen.getByRole('dialog'));
+  await user.click(dialog().getByText('Close', { selector: 'button' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  await user.click(button('Open again'));
+  expect(screen.getByLabelText('Workspace name')).toBeDisabled();
+
+  await act(async () => answer(new Response(JSON.stringify(WIRE_WORKSPACE), { status: 201 })));
+  // The form can be used again, so it has to say why.
+  expect(dialog().getByText('The Workspace was created.')).toBeVisible();
+  expect(screen.getAllByText('The Workspace was created.')).toHaveLength(2);
+  expect(screen.getByLabelText('Workspace name')).toBeEnabled();
+  expect(onCreated).toHaveBeenCalledOnce();
+});
 
 it('stays open for the next Workspace if it shows that an earlier one was created', async () => {
   const user = userEvent.setup();

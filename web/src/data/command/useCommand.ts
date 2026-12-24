@@ -17,7 +17,7 @@ import {
   type Sent,
   type Uncertain,
 } from './attempt';
-import { openCommands } from './openCommands';
+import { openCommands, type Restarted } from './openCommands';
 import type { CommandSpec } from './spec';
 
 const NOT_SENT = 'This was not sent, and nothing changed. Try again.';
@@ -98,9 +98,10 @@ export interface OnResult<Input, T> {
   /** For a form that marks the field that the server did not accept. */
   readonly onRefused?: (refusal: Refused, input: Input) => void;
   /**
-   * The component that asked is gone, and this one is the next that names the command. It shows
-   * the sentence by itself. `onDone` does not run, because it could clear or close a form that
-   * contains something else by now. The value can be older than what the page has read since.
+   * The component that asked is gone. Every open component that names the command shows the
+   * sentence by itself and runs this once. `onDone` does not run, because it could clear or close
+   * a form that contains something else by now. The value can be older than what the page has read
+   * since.
    */
   readonly onLate?: (value: T) => void;
 }
@@ -108,7 +109,7 @@ export interface OnResult<Input, T> {
 /**
  * The only way for a component to change something on the server. Every component that names the
  * same command and target sees the same open question. A result reaches a person even if the
- * component that asked is gone: it waits for the next one, which shows it.
+ * component that asked is gone: all the others show it, and it waits if there is none.
  *
  * Nothing is sent while the account is checked or nobody is signed in. Such a press is dropped. A
  * request that is already on its way goes on, and its answer waits for the same account.
@@ -150,7 +151,7 @@ export function useCommand<Input, T>(
     return () =>
       // React can run this and mount the same component again at once. Then it keeps its result.
       queueMicrotask(() => {
-        if (mounted.current?.id !== id) commands.dropResult(id, self);
+        if (mounted.current?.id !== id) commands.leaveResult(id, self);
       });
   }, [commands, id, leaving, self]);
 
@@ -167,12 +168,17 @@ export function useCommand<Input, T>(
     }
   };
   const entry = useSyncExternalStore(commands.subscribe, () => commands.get(id, restore));
-  const waits = !leaving && entry?.result !== undefined && entry.result.by === undefined;
+  const late = entry?.result?.late && !leaving ? entry.result : undefined;
+  const heard = useRef<object>(undefined);
   useLayoutEffect(() => {
-    const answer = waits ? commands.claimResult(id, self) : undefined;
-    if (answer?.state === 'done') mounted.current?.onLate?.(answer.value as T);
-  }, [commands, id, self, waits]);
-  const result = waits || entry?.result?.by === self ? entry?.result : undefined;
+    if (!late) return;
+    commands.show(id, self);
+    // React can run this twice for the same result.
+    if (heard.current === late) return;
+    heard.current = late;
+    if (late.answer.state === 'done') mounted.current?.onLate?.(late.answer.value as T);
+  }, [commands, id, late, self]);
+  const result = late ?? (entry?.result?.shownBy.has(self) ? entry.result : undefined);
   // `RetryButton` waits by itself. This holds back `run` and `clear`, for a form with its own button.
   const waiting = useRetryCooldown(
     result?.answer.state === 'refused' ? result.answer.retryAt : undefined,
@@ -219,8 +225,9 @@ export function useCommand<Input, T>(
     }
     const here = mounted.current?.id === id ? mounted.current : undefined;
     const doubted = question !== undefined;
-    const result = { by: here && self, input: sent.input, answer, news: doubted || !here };
-    commands.set(id, { result });
+    const shownBy = new Set(here ? [self] : []);
+    const news = doubted || !here;
+    commands.set(id, { result: { late: !here, shownBy, input: sent.input, answer, news } });
     if (answer.state === 'done') here?.onDone?.(answer.value, sent.input, doubted);
     else here?.onRefused?.(answer, sent.input);
   };
@@ -228,13 +235,17 @@ export function useCommand<Input, T>(
   // A handler from before a change of account or resource must not act for the new one.
   const mayAct = () => mounted.current?.id === id && commands.mayAct();
 
+  const showHere = (input: Input, answer: Refused | Restarted) =>
+    commands.set(id, {
+      result: { late: false, shownBy: new Set([self]), input, answer, news: false },
+    });
+
   const run = (input: Input) => {
     // Without an account nobody could find the record of this command again.
     if (!mayAct() || commands.get(id)?.open || (keep && !owner)) return;
     const refuse = (message: string, billing?: string) => {
       const about = billing === undefined ? undefined : { scope: funding?.scope, message: billing };
-      const answer = { state: 'refused', message, billing: about } as const;
-      commands.set(id, { result: { by: self, input, answer, news: false } });
+      showHere(input, { state: 'refused', message, billing: about });
     };
     if (spec.spends && funding && !funding.canSpend()) {
       const restricted = funding.blocked && !funding.unavailable;
@@ -267,8 +278,7 @@ export function useCommand<Input, T>(
       console.warn(`Could not remove the kept command ${spec.name}.`);
     }
     commands.abandon(id, sent.key);
-    const answer = { state: 'idle', message: RESTARTED } as const;
-    commands.set(id, { result: { by: self, input: sent.input, answer, news: false } });
+    showHere(sent.input, { state: 'idle', message: RESTARTED });
   };
 
   const { subject } = spec;

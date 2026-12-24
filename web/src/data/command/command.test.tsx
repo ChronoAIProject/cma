@@ -716,7 +716,7 @@ it('forgets a refusal when its dialog closes', async () => {
   expect(open().now.state).toBe('idle');
 });
 
-it('shows a success to the next component if its dialog closed before the answer', async () => {
+it('shows a late success in every open component, until a person has read it', async () => {
   const answer = deferred<Note>();
   send.mockReturnValueOnce(answer.promise);
   const [onDone, onLate] = [vi.fn(), vi.fn()];
@@ -733,11 +733,18 @@ it('shows a success to the next component if its dialog closed before the answer
   expect(onDone).not.toHaveBeenCalled();
   expect(onLate).toHaveBeenCalledExactlyOnceWith({ id: 'note-1' });
 
-  // It is shown once, until the person has read it.
-  expect(open().now.state).toBe('idle');
-  act(() => reopened.now.clear());
-  expect(reopened.now.state).toBe('idle');
-  expect(open().now.state).toBe('idle');
+  const onLateToo = vi.fn();
+  const page = open('doc-1', onDone, addNote, undefined, onLateToo);
+  expect(page.now).toMatchObject(added);
+  expect(onLateToo).toHaveBeenCalledExactlyOnceWith({ id: 'note-1' });
+  expect(onLate).toHaveBeenCalledOnce();
+  // One of them can close, and the other still shows it.
+  reopened.close();
+  await act(async () => undefined);
+  expect(page.now).toMatchObject(added);
+  const list = open();
+  act(() => page.now.clear());
+  expect([page.now.state, list.now.state, open().now.state]).toEqual(['idle', 'idle', 'idle']);
 });
 
 it('keeps a success for the next component if nobody shows the command', async () => {
@@ -757,6 +764,7 @@ it('keeps a success for the next component if nobody shows the command', async (
   expect(next.now).toMatchObject({ state: 'done', message: 'The note was added.' });
   expect(onLate).toHaveBeenCalledOnce();
   next.close();
+  await act(async () => undefined);
   expect(open().now.state).toBe('idle');
   expect(send).toHaveBeenCalledOnce();
 });
@@ -812,7 +820,7 @@ it.each([
   expect(onLate).toHaveBeenCalledTimes(state === 'done' ? 1 : 0);
 });
 
-it('shows a refusal once if its dialog closed before the answer', async () => {
+it('shows a late refusal everywhere, until all that showed it are gone', async () => {
   const onRefused = vi.fn();
   const refuseLate = async (text: string) => {
     const answer = deferred<Note>();
@@ -829,20 +837,21 @@ it('shows a refusal once if its dialog closed before the answer', async () => {
     await refuseLate('Too long')
   )();
   const [first, second] = [open(), open()];
-  expect(first.now).toMatchObject(refused);
-  expect(second.now.state).toBe('idle');
+  expect([first.now, second.now]).toEqual(Array(2).fill(expect.objectContaining(refused)));
   expect(open('doc-2').now.state).toBe('idle');
   first.close();
-  expect(second.now.state).toBe('idle');
-  expect(open().now.state).toBe('idle');
+  second.close();
+  await act(async () => undefined);
+  const [page, list] = [open(), open()];
+  expect([page.now.state, list.now.state]).toEqual(['idle', 'idle']);
 
-  // A component that is still there shows it at once. The next command ends it.
+  // Components that are still there show it at once. The next command ends it for all of them.
   await (
     await refuseLate('Too long')
   )();
-  expect(second.now).toMatchObject(refused);
-  await second.run('Short');
-  expect(second.now.state).toBe('done');
+  expect([page.now, list.now]).toEqual(Array(2).fill(expect.objectContaining(refused)));
+  await page.run('Short');
+  expect([page.now.state, list.now.state]).toEqual(['done', 'idle']);
   expect(onRefused).not.toHaveBeenCalled();
 });
 

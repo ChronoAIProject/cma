@@ -12,18 +12,19 @@ interface Entry {
   readonly open?: Sent<unknown>;
   /** A person asked what became of the open command, and the answer is on its way. */
   readonly working?: true;
-  /** The result, for one component. */
   readonly result?: {
     /**
-     * The component that shows the result. It is missing if the component that asked is gone.
-     * Then the result waits for the next one, because nothing else would show it.
+     * The component that asked was gone when the result arrived. So it belongs to nobody, and
+     * every component that names the command shows it. It waits if there is none.
      */
-    readonly by?: string;
+    readonly late: boolean;
+    /** The components that show it. The result ends with the last of them. */
+    readonly shownBy: Set<string>;
     readonly input: unknown;
     readonly answer: Exclude<Answer<unknown>, Uncertain> | Restarted;
     /**
-     * A success needs a sentence, because it was in doubt or because the component that asked is
-     * gone. In every other case the page itself shows what changed.
+     * A success needs a sentence, because it was in doubt or because it is late. In every other
+     * case the page itself shows what changed.
      */
     readonly news: boolean;
   };
@@ -94,28 +95,23 @@ class OpenCommands {
     for (const listener of [...this.listeners]) listener();
   }
 
-  /**
-   * The first component that shows a waiting result keeps it to itself. It gets the answer here,
-   * once, even if React runs its effects twice.
-   */
-  claimResult(id: string, by: string) {
-    const result = this.entries.get(id)?.result;
-    if (!result || result.by !== undefined) return undefined;
-    this.set(id, { result: { ...result, by } });
-    return result.answer;
+  /** The component shows the late result from now on. */
+  show(id: string, by: string) {
+    this.entries.get(id)?.result?.shownBy.add(by);
   }
 
   /** A person has read the result, or changes what was refused. */
   forgetResult(id: string, by: string) {
-    if (this.entries.get(id)?.result?.by === by) this.set(id, undefined);
+    if (this.entries.get(id)?.result?.shownBy.has(by)) this.set(id, undefined);
   }
 
   /**
-   * A closed dialog starts afresh when it opens again, unless a question is still open. No other
-   * component shows its result, so nobody has to hear about this.
+   * A closed dialog starts afresh when it opens again, unless a question is still open. If it was
+   * the last to show the result, no other component has to hear about this.
    */
-  dropResult(id: string, by: string) {
-    if (this.entries.get(id)?.result?.by === by) this.entries.delete(id);
+  leaveResult(id: string, by: string) {
+    const shownBy = this.entries.get(id)?.result?.shownBy;
+    if (shownBy?.delete(by) && shownBy.size === 0) this.entries.delete(id);
   }
 
   /** A person started again, so the next command must not get the key of this one. */
@@ -133,7 +129,7 @@ class OpenCommands {
    */
   changeAccount() {
     for (const [id, { result }] of [...this.entries])
-      if (result?.answer.state === 'refused' && result.by === undefined) this.entries.delete(id);
+      if (result?.late && result.answer.state === 'refused') this.entries.delete(id);
     this.account.controller.abort(new DOMException('The account changed.', 'AbortError'));
     this.account = commandRequest();
     this.release();
