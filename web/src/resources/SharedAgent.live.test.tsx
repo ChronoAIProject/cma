@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, createClient } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
+import { createAgentTransport } from '../agent/transport/client';
 import type { AgentEvent, AgentLiveEvent, AgentTranscript, ResourcePage } from '../api/types';
 import { agentClient, AGENT_TRANSCRIPT } from '../test/agent';
 import { animateArrival } from '../ui/arrivalMotion';
@@ -115,6 +116,10 @@ function fixture({
   const readAgentEvents = vi.fn(() => activity.promise);
   const web = agentClient({
     resourceViews: client,
+    agentTransport: createAgentTransport(sdk, {
+      storage: sessionStorage,
+      currentUser: async () => 'reader',
+    }),
     replayAgent,
     readAgentTranscript,
     readAgentEvents,
@@ -123,7 +128,13 @@ function fixture({
   const show = () =>
     render(
       <CmaClientProvider client={web}>
-        <SharedAgent client={client} web={web} detail={detail} onAccessChanged={onAccessChanged} />
+        <SharedAgent
+          viewerId="reader"
+          client={client}
+          web={web}
+          detail={detail}
+          onAccessChanged={onAccessChanged}
+        />
       </CmaClientProvider>,
     );
   return {

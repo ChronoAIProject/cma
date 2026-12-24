@@ -10,7 +10,7 @@ import {
 export interface StoredAttachment {
   readonly key: string;
   readonly description: AttachmentDescription;
-  readonly uploaded?: UploadedAttachment;
+  readonly uploaded?: DraftAttachment['uploaded'];
 }
 
 function bounded(value: unknown, maximum: number): value is string {

@@ -28,6 +28,8 @@ export interface SentFrom {
   readonly signIn: string;
   /** The last event of the conversation that this tab had. */
   readonly after: number;
+  /** Until then the server knows the key after a new sign-in too. Not every route does that. */
+  readonly keptUntil?: number;
 }
 
 /** Why nobody can find out any more whether a message arrived. */
@@ -38,11 +40,19 @@ export type UnknownReason =
   | 'moved-on'
   /** The server has a request with this key and cannot say what became of it. */
   | 'key-taken'
-  /** A tab of an older version saved it without its position. */
+  /** An older version saved it or was open since then, or the browser refused to keep its copy. */
   | 'not-recorded';
 
 /** How a message can end that the server had and the conversation never shows. */
-export type EndedInput = 'expired' | 'unsent' | 'failed' | 'uncertain' | 'access' | 'setup';
+export type EndedInput =
+  | 'expired'
+  | 'unsent'
+  | 'failed'
+  | 'uncertain'
+  | 'access'
+  | 'setup'
+  /** Somebody took it out of the queue. If this tab did, nothing is left to say about it. */
+  | 'cancelled';
 
 export interface AdmittedInput {
   /** The older protocol names its turn instead of a command. */
@@ -172,12 +182,16 @@ export interface Settled {
    * could say whether it still waits, so a list of the server shows it again.
    */
   readonly hidden?: 'for-good' | 'until-listed';
+  /** Somebody took it out of the queue. An answer can still say that this tab had sent it. */
+  readonly cancelled?: true;
 }
 
 export interface Input {
   readonly blocked?: InputBlock;
   /** The time the server named. No message is sent before it, whatever its kind. */
   readonly retryAt?: number;
+  /** The same for the questions about accepted messages. A new page has to ask to learn it. */
+  readonly statusRetryAt?: number;
   readonly messages: readonly InputMessage[];
   /** The message whose text is back in the message box. Sending the box settles it. */
   readonly inBox?: string;
@@ -195,7 +209,8 @@ export const noInput: Input = {
 
 /** How a request or a check ended. `retryAt` is the time the server named. */
 export type MessageResult =
-  | ({ readonly state: 'accepted' } & AdmittedInput)
+  /** A route that names no command leaves nothing to follow, so the message ends here. */
+  | ({ readonly state: 'accepted' } & (AdmittedInput | { readonly commandId?: undefined }))
   | { readonly state: 'unconfirmed'; readonly reason?: string; readonly retryAt?: number }
   | { readonly state: 'unknown'; readonly because: UnknownReason }
   | { readonly state: 'refused'; readonly reason?: string; readonly retryAt?: number };
@@ -240,6 +255,8 @@ export type InputEvent =
    * the server's list of reviews. Without a notice there is nothing special about it.
    */
   | { readonly type: 'observed'; readonly commandId: string; readonly notice?: Notice }
+  /** The server named a time in the answer to such a question. Of several the latest counts. */
+  | { readonly type: 'status-held'; readonly until: number }
   /**
    * The server's last word on an accepted message. On the older protocol nobody can ask for it.
    * There a message ends as `ran` when it starts, and a suggested answer when it is accepted.
@@ -247,7 +264,7 @@ export type InputEvent =
   | {
       readonly type: 'ended';
       readonly commandId: string;
-      readonly outcome: EndedInput | 'removed' | 'ran';
+      readonly outcome: EndedInput | 'ran';
     }
   | {
       readonly type: 'pressed';
@@ -308,14 +325,15 @@ const replaced = (input: Input, message: InputMessage, next: InputMessage): Inpu
 function without(
   input: Input,
   message: InputMessage,
-  { commandId = commandOf(message), hidden }: Partial<Settled> = {},
+  { commandId = commandOf(message), hidden, cancelled }: Partial<Settled> = {},
 ): Input {
   const messages = input.messages.filter((row) => row !== message);
   if (commandId === undefined) return { ...input, messages };
   const others = input.settled.filter((row) => row.commandId !== commandId);
   // The list can have named it again after it was put away. It is still from this tab then.
   const own = isOwn(message) || attributed(input, commandId);
-  return { ...input, messages, settled: [...others, { commandId, own, hidden }].slice(-200) };
+  const settled = [...others, { commandId, own, hidden, cancelled }].slice(-200);
+  return { ...input, messages, settled };
 }
 
 /**
@@ -341,6 +359,10 @@ function afterEvent(input: Input, event: InputEvent, now: number): Input {
       return afterList(input, event.rows);
     case 'observed':
       return afterStatus(input, event);
+    case 'status-held':
+      return event.until > (input.statusRetryAt ?? 0)
+        ? { ...input, statusRetryAt: event.until }
+        : input;
     case 'ended':
       return afterEnd(input, event);
     case 'pressed': {
@@ -460,8 +482,11 @@ const canReturn = (input: Input, message: InputMessage) =>
 
 function afterAnswer(input: Input, message: OwnMessage, result: MessageResult): Input {
   const { delivery } = message;
-  if (result.state === 'accepted')
-    return commandOf(message) === undefined ? admitted(input, message, result) : input;
+  if (result.state === 'accepted') {
+    if (commandOf(message) !== undefined) return input;
+    if (result.commandId === undefined) return without(input, message);
+    return admitted(input, message, result);
+  }
   // An answer that comes late cannot take back what is known.
   if (!onItsWay(delivery)) return input;
   if (result.state === 'unknown') {
@@ -481,10 +506,13 @@ function admitted(input: Input, message: OwnMessage, by: AdmittedInput): Input {
   const { commandId, controlId } = by;
   // It ended before this answer came, and nothing was left to say about it. If the person put it
   // away as one from elsewhere, this message still says what became of it, with its text.
-  if (input.settled.some((row) => row.commandId === commandId && !row.hidden))
+  const settled = input.settled.find((row) => row.commandId === commandId);
+  if (settled && !settled.hidden && !settled.cancelled)
     return without(input, message, { commandId });
   const listed = withCommand(input, commandId);
-  const known = listed?.delivery as Accepted | Ended | undefined;
+  const known = settled?.cancelled
+    ? ({ phase: 'ended', commandId, outcome: 'cancelled' } as const)
+    : (listed?.delivery as Accepted | Ended | undefined);
   const delivery: Accepted | Ended =
     known?.phase === 'ended' ? known : { ...known, phase: 'accepted', commandId, controlId };
   const next = replaced(input, message, {
@@ -593,14 +621,26 @@ function afterStatus(
   return replaced(input, message, { ...message, delivery: { ...delivery, notice, waiting } });
 }
 
+/** Whether this tab asked for its removal and was not refused. */
+const removedHere = ({ changes }: Input, removed: string) =>
+  changes.some(
+    ({ commandId, text, phase }) =>
+      commandId === removed && text === undefined && phase !== 'refused',
+  );
+
 function afterEnd(
   input: Input,
   { commandId, outcome }: Extract<InputEvent, { type: 'ended' }>,
 ): Input {
   const message = withCommand(input, commandId);
   if (message?.delivery.phase !== 'accepted') return input;
-  if (outcome === 'removed' || outcome === 'ran') return without(input, message);
+  if (outcome === 'ran') return without(input, message);
   if (message.delivery.started && outcome !== 'uncertain') return without(input, message);
+  if (outcome === 'cancelled') {
+    if (removedHere(input, commandId)) return without(input, message);
+    if (!isOwn(message) && !attributed(input, commandId))
+      return without(input, message, { cancelled: true });
+  }
   const delivery: Ended = { phase: 'ended', commandId, outcome };
   return replaced(input, message, { ...message, delivery });
 }
@@ -660,16 +700,23 @@ function applied(
 
 /**
  * Whether the identical request may go out again after the server said it does not know the
- * key. The order is: ask the server, read the conversation, call this, send.
+ * key. The order is: ask the server, read the conversation, call this, send. A route that keeps
+ * the key for the person needs neither until its time is over.
  *
  * Within one sign-in the server admits a key once, so there it is always safe. The case behind
  * the conversation is a sign-in with another browser. It starts a new sign-in on the server, this
  * tab does not notice, and the server no longer finds the first copy. If that copy ran, the
  * conversation shows it. If it still waited, the server ended it together with its sign-in.
  */
-export function repeatable(input: Input, id: string, signIn: string): true | UnknownReason {
+export function repeatable(
+  input: Input,
+  id: string,
+  signIn: string,
+  now: number,
+): true | UnknownReason {
   const message = input.messages.filter(isOwn).find((row) => row.id === id);
   if (!message?.from) return 'not-recorded';
+  if (message.from.keptUntil !== undefined && now < message.from.keptUntil) return true;
   if (message.from.signIn !== signIn) return 'signed-in-again';
   const { after } = message.from;
   return input.conversation.some((row) => row.sequence > after && !attributed(input, row.commandId))
@@ -706,13 +753,17 @@ export interface Composer {
   readonly text?: string;
 }
 
+/** A screen gives no `now`, because `useCurrentInput` has already taken out what is over. */
+const isAhead = (time: number | undefined, now = -Infinity): time is number =>
+  time !== undefined && now < time;
+
 /** Whether another message can be sent. One without a known answer never prevents it. */
-export function composer({ blocked, messages, retryAt }: Input, now: number): Composer {
+export function composer({ blocked, messages, retryAt }: Input, now?: number): Composer {
   if (blocked) return { canSend: false, because: 'blocked' };
   if (messages.some(underWay)) return { canSend: false, because: 'under-way' };
-  return retryAt === undefined || now >= retryAt
-    ? { canSend: true }
-    : { canSend: false, because: 'wait', retryAt, text: retrySentence(retryAt) };
+  return isAhead(retryAt, now)
+    ? { canSend: false, because: 'wait', retryAt, text: retrySentence(retryAt) }
+    : { canSend: true };
 }
 
 /**
@@ -735,6 +786,8 @@ export function onScreen(input: Input) {
 }
 
 export interface MessageView {
+  /** Whether the text stands nowhere else on the page. */
+  readonly showsText: boolean;
   /** The word under the message. */
   readonly status: string;
   /** Stands at the message, so that nobody can take it for another one. */
@@ -751,14 +804,47 @@ const unknownReasons: Record<UnknownReason, string> = {
   'signed-in-again': 'You signed in again after sending it.',
   'moved-on': 'The conversation has other messages since then.',
   'key-taken': 'The server may already have received it.',
-  'not-recorded': 'It was sent from an earlier version of this page.',
+  'not-recorded': 'This tab has no complete record of it.',
+};
+
+/** The other words are those of the list of waiting messages. */
+const outcomeText: Readonly<Record<EndedInput | Notice, string>> = {
+  ...queuedOutcomeText,
+  cancelled: 'Removed before it started',
+  uncertain:
+    'We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
 };
 
 /** The message can still run, so this must not look like taking it back. */
 const dismissal = '“Dismiss” hides it here and does not take it back.';
 
 /** Everything a screen says and offers about one message. */
-export function messageView(input: Input, message: InputMessage, now: number): MessageView {
+export function messageView(input: Input, message: InputMessage, now?: number): MessageView {
+  return {
+    showsText: input.inBox !== message.id && !perhapsRepeated(input, message),
+    ...outcome(input, message, now),
+  };
+}
+
+/**
+ * Since the press, the text of an accepted message has come into the conversation, without the
+ * command it is from. Until that is known, a second copy would look like a message that was sent
+ * twice. If this tab had no conversation at the press, nobody knows what came later.
+ */
+function perhapsRepeated({ conversation }: Input, message: InputMessage) {
+  if (!isOwn(message) || message.delivery.phase !== 'accepted' || !message.from?.after)
+    return false;
+  const { text, from } = message;
+  return conversation.some(
+    (row) => row.text === text && row.commandId === undefined && row.sequence > from.after,
+  );
+}
+
+function outcome(
+  input: Input,
+  message: InputMessage,
+  now: number | undefined,
+): Omit<MessageView, 'showsText'> {
   const { delivery } = message;
   const discard = { type: 'discarded', label: 'Dismiss', enabled: true } as const;
   // A text that is back in the message box can be sent, changed or deleted there.
@@ -773,15 +859,21 @@ export function messageView(input: Input, message: InputMessage, now: number): M
     case 'sending':
       return { status: 'Sending…', actions: [] };
     case 'checking':
-      return { status: 'Checking your message receipt', text: delivery.reason, actions: [] };
-    case 'accepted':
-      return delivery.notice
-        ? {
-            status: queuedOutcomeText[delivery.notice],
-            text: dismissal,
-            actions: [{ type: 'status', label: 'Refresh status', enabled: true }, discard],
-          }
-        : { status: delivery.waiting ? 'Queued' : 'Sent', actions: [] };
+      return {
+        status: 'Checking whether your message arrived…',
+        text: delivery.reason,
+        actions: [],
+      };
+    case 'accepted': {
+      if (!delivery.notice) return { status: delivery.waiting ? 'Queued' : 'Sent', actions: [] };
+      const { statusRetryAt } = input;
+      const held = isAhead(statusRetryAt, now);
+      return {
+        status: outcomeText[delivery.notice],
+        text: held ? `${retrySentence(statusRetryAt)} ${dismissal}` : dismissal,
+        actions: [{ type: 'status', label: 'Refresh status', enabled: !held }, discard],
+      };
+    }
     case 'unconfirmed': {
       const ask = {
         type: 'asked',
@@ -810,7 +902,7 @@ export function messageView(input: Input, message: InputMessage, now: number): M
         actions: decide,
       };
     case 'ended':
-      return { status: queuedOutcomeText[delivery.outcome], actions: decide };
+      return { status: outcomeText[delivery.outcome], actions: decide };
     default:
       return delivery satisfies never;
   }

@@ -138,7 +138,9 @@ describe('when the tab belongs to another account by now', () => {
     expect(seen).toEqual([['Hello'], []]);
     expect(store.state()).toEqual(noInput);
     expect(restore).not.toHaveBeenCalled();
-    expect(store.request({ type: 'pressed', ...press, id: 'key-2' })).toBe(false);
+    // The next press says why nothing happens, and the screen can show it.
+    const next = () => store.request({ type: 'pressed', ...press, id: 'key-2' });
+    expect(next).toThrow(IdentityChangedError);
   });
 
   it('takes no press', () => {

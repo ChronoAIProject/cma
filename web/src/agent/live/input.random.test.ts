@@ -47,7 +47,7 @@ const statuses: Record<Command['state'], object> = {
   parked: { status: 'in_progress', delivery: 'dispatch_fenced', review_required: true },
   ran: { status: 'completed', delivery: 'execution_observed' },
   lost: failed('runtime_lost'),
-  removed: { status: 'cancelled' },
+  removed: { status: 'cancelled', turn_sequence: null },
   expired: failed('queue_timeout'),
   revoked: failed('authority_revoked'),
 };
@@ -101,6 +101,8 @@ function world(seed: number) {
   const changes = new Map<string, 'applied' | 'refused'>();
   /** Every command that this tab has known, because it follows those to their end. */
   const known = new Set<string>();
+  /** The commands that this tab has asked to remove. */
+  const removals = new Set<string>();
   /** The new key of a press whose first key was refused, by that first key. */
   const rekeyed = new Map<string, string>();
   let pending: Pending[] = [];
@@ -155,8 +157,10 @@ function world(seed: number) {
       return command !== undefined && removedBy(event, before) === command;
     if (event.type === 'discarded') return event.id === id;
     if (event.type === 'pressed') return before.inBox === id;
-    if (event.type === 'answered' && event.result.state === 'accepted')
-      return event.id === id && over.has(event.result.commandId);
+    if (event.type === 'answered' && event.result.state === 'accepted') {
+      const { commandId } = event.result;
+      return event.id === id && commandId !== undefined && over.has(commandId);
+    }
     if (event.type === 'conversation' && message.delivery.phase === 'ended')
       return event.messages.some(({ commandId }) => commandId === command);
     // The one guess: the very next message with the same text is taken for the interruption.
@@ -417,6 +421,7 @@ function world(seed: number) {
     const row = oneOf(onScreen(input).waiting);
     if (!row) return;
     const key = `change-${String((changeCount += 1))}`;
+    if (text === undefined) removals.add(commandOf(row)!);
     report({ type: 'changed', key, commandId: commandOf(row)!, text });
     const change = input.changes.find((next) => next.key === key);
     if (change) sendChange(change);
@@ -575,6 +580,7 @@ function world(seed: number) {
       takenBack,
       hidden,
       rekeyed,
+      removals,
       changes,
       known,
       violations,
@@ -654,13 +660,16 @@ it('sends one message under one key and only after a press', async () => {
 });
 
 it('loses no message', async () => {
-  await everyStep((before, { input, commands, takenBack, hidden, rekeyed }, story) => {
+  await everyStep((before, { input, commands, takenBack, hidden, rekeyed, removals }, story) => {
     for (const message of before.input.messages) {
       const id = rekeyed.get(message.id) ?? message.id;
       if (input.messages.some((row) => row.id === id)) continue;
       if (takenBack.has(message.id) || hidden.has(message.id)) continue;
       const own = commands.filter((row) => row.key === id || row.id === commandOf(message));
-      if (own.some(({ state }) => state === 'ran' || state === 'removed')) continue;
+      const quiet = (command: Command) =>
+        command.state === 'ran' ||
+        (command.state === 'removed' && (removals.has(command.id) || !message.request));
+      if (own.some(quiet)) continue;
       if (input.messages.some((row) => own.some((command) => command.id === commandOf(row))))
         continue;
       expect.fail(`${id} is gone. ${story()}`);
@@ -698,14 +707,24 @@ it('gives a text back only if it did not run, or if the message says that nobody
 
 it('comes to the truth, whatever was lost on the way and in whatever order it is read', async () => {
   const seen = new Set<string>();
-  await everyStep(nothing, ({ input, commands, known, takenBack, changes }, story) => {
+  await everyStep(nothing, (last, story) => {
+    const { input, commands, known, takenBack, changes, removals, rekeyed } = last;
+    /** Whether this tab sent the command, knows that, and did not put it away. */
+    const missed = ({ id, key }: Command) => {
+      const first = [...rekeyed].find(([, next]) => next === key)?.[0] ?? key;
+      const open = input.messages.some((row) => row.id === first || row.id === key);
+      const settledHere = [first, key].some((name) => takenBack.has(name));
+      const has = input.messages.some((row) => row.request && commandOf(row) === id);
+      return has || (key.startsWith('key-') && !open && !settledHere && !takenBack.has(id));
+    };
     const { waiting, others } = onScreen(input);
     const queue = commands.filter(({ state }) => state === 'waiting');
     expect(
       waiting.map((row) => [commandOf(row), row.text, row.waiting.revision]),
       story(),
     ).toEqual(queue.map(({ id, text, revision }) => [id, text, revision]));
-    for (const { id, text, texts, state } of commands) {
+    for (const command of commands) {
+      const { id, text, texts, state } = command;
       const records = input.messages.filter((message) => commandOf(message) === id);
       const notice = others.filter((message) => commandOf(message) === id);
       if (records.length > 1) expect.fail(`${id} is there twice. ${story()}`);
@@ -713,9 +732,14 @@ it('comes to the truth, whatever was lost on the way and in whatever order it is
       // One that the person dismissed as from elsewhere can turn out to be of this tab.
       const own = records.some(({ id: key, request }) => request && !takenBack.has(key));
       const hasNotice =
-        ['lost', 'expired', 'revoked', 'parked'].includes(state) && (own || !takenBack.has(id));
+        state === 'removed'
+          ? missed(command)
+          : ['lost', 'expired', 'revoked', 'parked'].includes(state) && (own || !takenBack.has(id));
       if (own && takenBack.has(id)) seen.add('dismissed as from elsewhere');
-      if (notice.length !== Number(hasNotice)) expect.fail(`${id} is ${state}. ${story()}`);
+      // This tab can have asked for the removal, and does not always know who was first.
+      const unclear = state === 'removed' && removals.has(id);
+      if (!unclear && notice.length !== Number(hasNotice))
+        expect.fail(`${id} is ${state}. ${story()}`);
       // The conversation shows the last text. Without it, the tab has the last one that it read.
       const shown = input.conversation.some(({ commandId }) => commandId === id);
       for (const message of records) {
@@ -729,7 +753,7 @@ it('comes to the truth, whatever was lost on the way and in whatever order it is
         if (shown && message.text !== kept)
           expect.fail(`${id} keeps “${message.text}”. ${story()}`);
       }
-      if (hasNotice) seen.add(state);
+      if (hasNotice && !unclear) seen.add(state);
     }
     // An edit or a removal is only open while its message is.
     for (const { key, commandId, text, phase } of input.changes) {
@@ -756,6 +780,7 @@ it('comes to the truth, whatever was lost on the way and in whatever order it is
     'expired',
     'lost',
     'parked',
+    'removed',
     'revoked',
   ]);
 });

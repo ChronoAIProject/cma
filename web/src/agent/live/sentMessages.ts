@@ -1,0 +1,190 @@
+import { serverDelay, type V2CommandStatus } from '@cma/client';
+import type { ConversationState } from '../conversation';
+import type { ConversationMessage } from '../model';
+import { DueRead } from './dueRead';
+import { commandOf, perhapsShown } from './input';
+import { askForEnd, type StatusServer } from './inputDelivery';
+import type { InputStore } from './InputStore';
+
+/**
+ * A worker of the server writes the end of a message a moment after its turn or its time to wait is
+ * over. It can also wait for a person for hours, so the pauses grow.
+ */
+const FIRST_PAUSE_MS = 5000;
+const LONGEST_PAUSE_MS = 60_000;
+
+type SeenConversation = Pick<ConversationState, 'messages' | 'cursor' | 'activeRunId'>;
+
+/** Whoever pressed waits for the answers. */
+interface Press {
+  readonly questions: StatusServer;
+  readonly answered: () => void;
+}
+
+/**
+ * Finds out what became of the messages that this tab sent.
+ *
+ * A conversation does not always name the command of a message. The status of a command names its
+ * turn, so the message of that turn is the one that this tab sent. Its text proves nothing, because
+ * two people can send the same one.
+ */
+export class SentMessages {
+  private readonly rows = new Map<number, ConversationMessage>();
+  private readonly turns = new Map<string, string>();
+  /** How often a status was read without an end since the last thing that explained why. */
+  private readonly asked = new Map<string, number>();
+  private last = 0;
+  private running?: string;
+  private readonly status = new DueRead((signal) => this.askAll(signal));
+  private readonly presses: Press[] = [];
+
+  constructor(
+    private readonly store: InputStore,
+    /** For the questions that nobody asked for. A route that names no command has none. */
+    private readonly questions: StatusServer | undefined,
+    /** The conversation has a message that can be this one, which has no answer yet. */
+    private readonly onPerhapsShown: (id: string) => void,
+  ) {}
+
+  /** The last event of the conversation that this tab has seen. */
+  get cursor() {
+    return this.last;
+  }
+
+  /** Before the first permission nothing is asked. What becomes due without one is asked later. */
+  permit(permitted: boolean) {
+    this.status.permit(permitted);
+  }
+
+  close() {
+    this.permit(false);
+    for (const { answered } of this.presses.splice(0)) answered();
+  }
+
+  /**
+   * Called for every change of the conversation, also for each part of an answer. The live updates
+   * and a new reading both come here, and one of them can be behind the other. So a message that was
+   * seen once stays, and only the newer one of the two says what is running.
+   */
+  showConversation({ messages, cursor, activeRunId }: SeenConversation) {
+    const newer = cursor >= this.last;
+    let changed = false;
+    for (const row of messages) {
+      const { role, status, sequence } = row;
+      if (role !== 'user' || status !== 'complete' || sequence === undefined) continue;
+      const known = this.rows.get(sequence);
+      if (known === row || (known && !newer)) continue;
+      this.rows.set(sequence, row);
+      changed = true;
+    }
+    if (newer) {
+      changed ||= activeRunId !== this.running;
+      this.last = cursor;
+      this.running = activeRunId;
+    }
+    if (!changed) return;
+    this.report();
+    this.follow();
+  }
+
+  /**
+   * Asks what became of the accepted messages: now, when a turn starts or ends, and again later
+   * while the server has no end for one.
+   */
+  follow() {
+    if (this.questions) this.status.request();
+  }
+
+  /** The same for a person. Ends with the answers. */
+  ask(questions: StatusServer): Promise<void> {
+    return new Promise((answered) => {
+      this.presses.push({ questions, answered });
+      this.status.request();
+    });
+  }
+
+  private async askAll(signal: AbortSignal): Promise<number | undefined> {
+    const presses = this.presses.splice(0);
+    const questions = presses.at(-1)?.questions ?? this.questions;
+    let next = Infinity;
+    for (const { delivery } of this.store.state().messages) {
+      if (!questions || signal.aborted) break;
+      if (delivery.phase !== 'accepted') continue;
+      // The server has just named a time, and the other questions wait for it too.
+      const again = this.status.held ? 0 : await this.askAbout(questions, delivery.commandId);
+      next = Math.min(next, again);
+    }
+    for (const { answered } of presses) answered();
+    return Number.isFinite(next) ? next - Date.now() : undefined;
+  }
+
+  /** Gives the time at which to ask again. A change of the conversation asks before that. */
+  private async askAbout(questions: StatusServer, commandId: string): Promise<number> {
+    const { store } = this;
+    let known: V2CommandStatus | undefined;
+    const timed: StatusServer = {
+      check: () => this.timed(() => questions.check()),
+      readable: () => this.timed(() => questions.readable()),
+      status: async () => {
+        known = await this.timed(() => questions.status(commandId));
+        this.learnTurn(known);
+        return known;
+      },
+    };
+    await askForEnd(store, timed, commandId);
+    const message = store.state().messages.find((row) => commandOf(row) === commandId);
+    const ended = message?.delivery.phase !== 'accepted';
+    const turn = known?.turn_sequence ?? undefined;
+    if (ended || (turn !== undefined && String(turn) === this.running)) {
+      this.asked.delete(commandId);
+      return Infinity;
+    }
+    const expiry = known && turn === undefined ? Date.parse(known.queue_deadline) : 0;
+    if (expiry > Date.now()) {
+      this.asked.delete(commandId);
+      return expiry + FIRST_PAUSE_MS;
+    }
+    const count = this.asked.get(commandId) ?? 0;
+    this.asked.set(commandId, count + 1);
+    return Date.now() + Math.min(FIRST_PAUSE_MS * 2 ** count, LONGEST_PAUSE_MS);
+  }
+
+  /**
+   * If the server names a time in any answer on the way to a status, all questions wait for it, and
+   * so does the button of a person.
+   */
+  private async timed<T>(request: () => Promise<T>): Promise<T> {
+    try {
+      return await request();
+    } catch (error) {
+      const delay = serverDelay(error);
+      if (delay !== undefined) {
+        const until = Date.now() + delay;
+        this.status.holdUntil(until);
+        this.store.report({ type: 'status-held', until });
+      }
+      throw error;
+    }
+  }
+
+  private learnTurn({ receipt, turn_sequence: turn }: V2CommandStatus) {
+    if (turn === null) return;
+    this.turns.set(String(turn), receipt.command_id);
+    this.report();
+  }
+
+  private report() {
+    const before = this.store.state();
+    this.store.report({
+      type: 'conversation',
+      messages: [...this.rows.entries()]
+        .sort(([one], [other]) => one - other)
+        .map(([sequence, { content, commandId, runId = '' }]) => ({
+          sequence,
+          text: content,
+          commandId: commandId ?? this.turns.get(runId),
+        })),
+    });
+    for (const id of perhapsShown(before, this.store.state())) this.onPerhapsShown(id);
+  }
+}

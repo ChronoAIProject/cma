@@ -82,6 +82,24 @@ function accessIssue(error: unknown): string | undefined {
   if (error.status === 403) return deniedAccess;
 }
 
+/** The server explains these to a program. A person needs to know what to do with the message. */
+const messageProblems: Readonly<Record<string, string>> = {
+  invalid_response_input:
+    'The Agent can’t take this message. It may be too long. Change it, then send it again.',
+  agent_command_not_admissible:
+    'The Agent didn’t take this message. Check its status and the conversation, then try again.',
+  agent_command_admission_conflict: 'The Agent changed while your message was on its way.',
+  agent_command_key_conflict:
+    'CMA may already have received this message. Check the conversation before you send it again.',
+  response_not_found: 'You can’t reach this Agent right now. Check your access, then try again.',
+};
+
+/** Only for a message. Stop, approvals and the live updates can get the same codes. */
+export function messageError(error: unknown): string {
+  const problem = error instanceof ApiError ? messageProblems[error.code ?? ''] : undefined;
+  return problem ?? errorMessage(error);
+}
+
 export function errorMessage(error: unknown): string {
   if (error instanceof SandboxFundingError) return 'The Agent operation did not complete.';
   const approval = approvalBaselineMessage(error);

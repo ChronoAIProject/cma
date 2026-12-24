@@ -32,7 +32,9 @@ export interface AttachmentDescription {
 
 export type DraftAttachment = {
   readonly key: string;
-  readonly uploaded?: UploadedAttachment;
+  /** A file that comes back with an earlier message has only what the message says about it. */
+  readonly uploaded?: Pick<UploadedAttachment, 'path' | 'size' | 'mediaType'> &
+    Partial<UploadedAttachment>;
   readonly error?: string;
 } & (
   | { readonly file: File; readonly status: 'queued' | 'uploading' | 'ready' | 'error' }
@@ -131,4 +133,21 @@ export function attachmentMessage(content: string, items: readonly DraftAttachme
   const manifest = items.map(toMessageAttachment);
   if (manifest.includes(undefined)) return '';
   return `${content.trim() || attachmentOnlyPrompt}${attachmentMarker}${JSON.stringify(manifest, null, 2)}`;
+}
+
+/** What was in the message box before `attachmentMessage`. The files are still in the Sandbox. */
+export function messageDraft(message: string): {
+  readonly content: string;
+  readonly attachments: readonly DraftAttachment[];
+} {
+  const { text, files = [] } = splitAttachmentMessage(message) ?? { text: message };
+  return {
+    content: files.length > 0 && text === attachmentOnlyPrompt ? '' : text,
+    attachments: files.map(({ name, path, media_type: mediaType, size_bytes: size }, index) => ({
+      key: `${String(index)}:${path}`,
+      status: 'ready',
+      description: { name, size, mediaType },
+      uploaded: { path, size, mediaType },
+    })),
+  };
 }
