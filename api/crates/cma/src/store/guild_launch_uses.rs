@@ -5,7 +5,7 @@ use layer2_core::{
     guild_shares::{
         launch::{
             GuildLaunchGrantId, GuildLaunchUse, GuildLaunchUseId, GuildLaunchUseState,
-            GuildLaunchUseStore,
+            GuildLaunchUseStore, REFUSALS_KEPT,
         },
         GuildShareError, GuildShareId,
     },
@@ -120,6 +120,36 @@ impl MongoGuildLaunchUseStore {
             .map(UseRecord::decode)
             .transpose()
     }
+
+    /// Keeps the share within `REFUSALS_KEPT` refusals that never had a
+    /// command. At that number the oldest gives way, but only once it has
+    /// stood its time; otherwise the new one is not recorded. The count is
+    /// read, not locked: writers racing here can leave a few more.
+    async fn make_room(&self, refused: &GuildLaunchUse) -> Result<(), GuildShareError> {
+        let kept = u64::try_from(REFUSALS_KEPT).map_err(|_| GuildShareError::Unavailable)?;
+        let mut bare = doc! {"share_id":refused.share_id.as_str(),
+        "state":GuildLaunchUseState::Refused.as_str(),"command_id":{"$exists":false}};
+        let held = self
+            .records
+            .count_documents(bare.clone())
+            .limit(kept)
+            .await
+            .map_err(unavailable)?;
+        if held < kept {
+            return Ok(());
+        }
+        let before = refused.outlasts().ok_or(GuildShareError::Unavailable)?;
+        bare.insert("admitted_at", doc! {"$lt":before});
+        // Read as a plain document, so one that cannot be decoded still goes.
+        self.records
+            .clone_with_type::<Document>()
+            .find_one_and_delete(bare)
+            .sort(doc! {"admitted_at":1})
+            .await
+            .map_err(unavailable)?
+            .map(drop)
+            .ok_or(GuildShareError::Unavailable)
+    }
 }
 
 #[async_trait::async_trait]
@@ -140,6 +170,14 @@ impl GuildLaunchUseStore for MongoGuildLaunchUseStore {
     async fn refuse(&self, refused: &GuildLaunchUse) -> Result<GuildLaunchUse, GuildShareError> {
         if refused.state != GuildLaunchUseState::Refused {
             return Err(GuildShareError::Unavailable);
+        }
+        if refused.bare_refusal() {
+            // A key that has its answer keeps it and costs no room.
+            let answered = self.for_key(&refused.share_id, &refused.use_key).await?;
+            if let Some(answered) = answered {
+                return Ok(answered);
+            }
+            self.make_room(refused).await?;
         }
         match self.records.insert_one(UseRecord::new(refused)?).await {
             Ok(_) => Ok(refused.clone()),

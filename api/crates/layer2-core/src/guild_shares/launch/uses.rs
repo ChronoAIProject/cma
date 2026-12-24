@@ -8,8 +8,15 @@ use crate::{
     AgentId, SubjectId,
 };
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, UNIX_EPOCH};
 
 pub const MAX_USE_KEY_BYTES: usize = 255;
+/// A refusal given before any command existed costs Guild nothing to cause,
+/// so a share keeps only this many of them.
+pub const REFUSALS_KEPT: usize = 500;
+/// Such a refusal stands at least this long. A key presented again within
+/// a day gets the answer it got, however many other keys came in between.
+pub const REFUSAL_KEPT_SECONDS: u64 = 86_400;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -124,6 +131,20 @@ impl GuildLaunchUse {
         }
     }
 
+    /// A refusal that never had a command. These alone are ever forgotten:
+    /// every other record stands for a command that exists.
+    pub fn bare_refusal(&self) -> bool {
+        self.state == GuildLaunchUseState::Refused && self.command_id.is_none()
+    }
+
+    /// Bare refusals of the share recorded before this stamp have stood
+    /// long enough to make room for this one.
+    pub fn outlasts(&self) -> Option<String> {
+        let at = crate::seconds_from_rfc3339(&self.admitted_at)?;
+        let before = at.checked_sub(REFUSAL_KEPT_SECONDS)?;
+        Some(crate::rfc3339_at(UNIX_EPOCH + Duration::from_secs(before)))
+    }
+
     pub fn validate(&self) -> Result<(), GuildShareError> {
         let started = matches!(
             self.state,
@@ -199,6 +220,11 @@ pub trait GuildLaunchUseStore: Send + Sync {
     async fn open(&self, share: &GuildShareId) -> Result<Option<GuildLaunchUse>, GuildShareError>;
     /// Records a refusal unless the key already has a record, and returns
     /// the record that stands for the key afterwards.
+    ///
+    /// A share that already holds `REFUSALS_KEPT` bare refusals drops its
+    /// oldest one if that has stood for `REFUSAL_KEPT_SECONDS`. If none
+    /// has, nothing is recorded and the call fails: the key has no answer
+    /// yet and may be presented again.
     async fn refuse(&self, refused: &GuildLaunchUse) -> Result<GuildLaunchUse, GuildShareError>;
     /// Replaces an open use with its settled form, if it is still open.
     async fn settle(&self, settled: &GuildLaunchUse) -> Result<(), GuildShareError>;
@@ -265,6 +291,18 @@ mod memory {
                 .find(|row| row.share_id == refused.share_id && row.use_key == refused.use_key)
             {
                 return Ok(existing.clone());
+            }
+            let bare =
+                |row: &GuildLaunchUse| row.share_id == refused.share_id && row.bare_refusal();
+            if rows.iter().filter(|row| bare(row)).count() >= REFUSALS_KEPT {
+                let before = refused.outlasts().ok_or(GuildShareError::Unavailable)?;
+                let oldest = rows
+                    .iter()
+                    .filter(|row| bare(row) && row.admitted_at < before)
+                    .min_by(|a, b| a.admitted_at.cmp(&b.admitted_at))
+                    .map(|row| row.use_id.clone())
+                    .ok_or(GuildShareError::Unavailable)?;
+                rows.retain(|row| row.use_id != oldest);
             }
             rows.push(refused.clone());
             Ok(refused.clone())

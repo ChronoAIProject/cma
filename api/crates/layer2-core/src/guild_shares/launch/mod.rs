@@ -31,6 +31,7 @@ pub use store::{GuildLaunchGrantInsert, GuildLaunchGrantStore};
 pub use uses::InMemoryGuildLaunchUseStore;
 pub use uses::{
     valid_use_key, GuildLaunchUse, GuildLaunchUseState, GuildLaunchUseStore, MAX_USE_KEY_BYTES,
+    REFUSALS_KEPT, REFUSAL_KEPT_SECONDS,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
