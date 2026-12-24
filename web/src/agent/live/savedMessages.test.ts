@@ -600,6 +600,23 @@ describe('a message that was not answered before a rollback', () => {
     expect(await continued()).toEqual({ sent: [], phase: 'unknown' });
   });
 
+  it.each(['unconfirmed', 'refused'] as const)(
+    'does not hide what the earlier version sent, also if it is %s itself',
+    (phase) => {
+      earlierVersion();
+      open().write({ ...empty, messages: [{ ...message, delivery: { phase } }] });
+      earlierVersion().interruption.retain({
+        key: 'old-key',
+        responseId: 'response-1',
+        body: { ...cancel, text: 'Sent after the rollback' },
+        receipt: null,
+      });
+      // Twice, because what is not taken over is also removed from the older records.
+      for (const { messages } of [open().read(), open().read()])
+        expect(messages.map(({ id }) => id)).toEqual([message.id, 'old-key']);
+    },
+  );
+
   it('leaves alone what is no longer unanswered', () => {
     earlierVersion();
     const refused = { ...message, id: 'key-2', delivery: { phase: 'refused' } } as const;

@@ -86,12 +86,14 @@ function withEarlier(
   saved: SavedInput,
   earlier: Pick<SavedInput, 'messages' | 'changes'>,
 ): SavedInput {
+  // Without an answer a message has no command. Two of those are still two messages.
+  const names = (message: InputMessage) => [message.id, commandOf(message) ?? message.id];
   const known = new Set([
     ...saved.settled.map(({ commandId }) => commandId),
-    ...saved.messages.flatMap((message) => [message.id, commandOf(message)]),
+    ...saved.messages.flatMap(names),
   ]);
   const messages = earlier.messages.filter(
-    (message) => !known.has(message.id) && !known.has(commandOf(message)),
+    (message) => !names(message).some((name) => known.has(name)),
   );
   const changes = earlier.changes.filter(
     ({ commandId }) => !saved.changes.some((row) => row.commandId === commandId),
