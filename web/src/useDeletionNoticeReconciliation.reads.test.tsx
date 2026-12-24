@@ -1,11 +1,10 @@
-import { QueryClientProvider } from '@tanstack/react-query';
-import { act, renderHook } from '@testing-library/react';
+import { renderHook } from '@testing-library/react';
 import { createContext, useContext, type ReactNode } from 'react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { CmaWebClient } from './api/client';
 import { CmaReadScope } from './api/context';
 import type { AgentDetail } from './api/types';
-import { createQueryClient } from './data/queryClient';
+import { App, setUpReads, tick } from './data/read/read.test-support';
 import { defineRead } from './data/read/spec';
 import { useOutcomes } from './data/read/useOutcomes';
 import { useRead } from './data/read/useRead';
@@ -46,7 +45,6 @@ function Shell({ web, children }: { readonly web: CmaWebClient; readonly childre
 }
 
 function openAgent(readAgent: CmaWebClient['readAgent']) {
-  const cache = createQueryClient();
   const web = agentClient({ readAgent });
   const usePage = () => {
     useRead(agentRead, AGENT_DETAIL.id);
@@ -54,17 +52,15 @@ function openAgent(readAgent: CmaWebClient['readAgent']) {
   };
   return renderHook(usePage, {
     wrapper: ({ children }) => (
-      <QueryClientProvider client={cache}>
+      <App>
         <Shell web={web}>{children}</Shell>
-      </QueryClientProvider>
+      </App>
     ),
   });
 }
 
-const tick = () => act(() => vi.advanceTimersByTimeAsync(1));
-beforeEach(() => void vi.useFakeTimers());
+setUpReads();
 afterEach(() => {
-  vi.useRealTimers();
   sessionStorage.clear();
   localStorage.clear();
 });
