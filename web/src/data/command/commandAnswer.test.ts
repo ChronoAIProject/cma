@@ -65,6 +65,7 @@ const rows: readonly Row[] = [
     problem(404, 'agent_not_found'),
     problem(410, 'partition_agent_missing'),
     problem(422, 'model_mismatch'),
+    problem(503, 'request_budget_unavailable'),
     problem(429, 'rate_limited'),
     // The browser never sent it.
     new AccountCheckFailed('AccountChanged'),
@@ -129,4 +130,23 @@ it.each([
   { error: new TransportError('offline'), ended: false },
 ])('$error.status $error.code ended with an error: $ended', ({ error, ended }) => {
   expect(endedWithError(error)).toBe(ended);
+});
+
+it('lets an endpoint say what its own codes prove', () => {
+  const codes = { final: ['room_taken', 'room_broken'], early: ['reader_unknown', 'forbidden'] };
+  const proof = (status: number, code: string) =>
+    (['none', 'unanswered'] as const).map((earlier) =>
+      commandAnswer(problem(status, code), earlier, codes),
+    );
+  // The server found the key free, so an earlier request with it never arrived or got this answer.
+  expect(proof(409, 'room_taken')).toEqual(['refused', 'refused']);
+  expect(proof(402, 'room_taken')).toEqual(['refused', 'refused']);
+  // The status alone would end the question.
+  expect(proof(400, 'reader_unknown')).toEqual(['refused', 'uncertain']);
+  // The key itself still says more than any list.
+  expect(proof(409, 'idempotency_key_reused')).toEqual(['key-taken', 'key-taken']);
+  expect(proof(409, 'some_new_code')).toEqual(['uncertain', 'uncertain']);
+  // An error that proves a refusal does not need a look.
+  expect(endedWithError(problem(500, 'room_broken'))).toBe(true);
+  expect(endedWithError(problem(500, 'room_broken'), codes)).toBe(false);
 });

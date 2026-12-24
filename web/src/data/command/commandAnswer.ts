@@ -47,6 +47,14 @@ const refusedAfterLookup = new Set([
   'session_capacity_unavailable',
 ]);
 
+/** The server gives these before it looks for the key, although their status says otherwise. */
+const refusedBeforeLookup = new Set([
+  // It compares the model with the Agent's current one first.
+  'model_mismatch',
+  // It could not count the request, so the request never reached its endpoint.
+  'request_budget_unavailable',
+]);
+
 /** The browser throws these before it sends anything. */
 const notSent = new Set([
   'AccountChanged',
@@ -56,8 +64,24 @@ const notSent = new Set([
   'ValidationError',
 ]);
 
+/**
+ * What the codes of one endpoint prove beyond their status. Read them in the code of its server.
+ * A code that can come from both places belongs to neither list, so that it stays uncertain after
+ * a lost answer. So does a code that nobody has listed.
+ */
+export interface EndpointCodes {
+  /** The server gives these only after it found the key free. Nothing happened, and nothing will. */
+  readonly final: readonly string[];
+  /** The server gives these before it looks for the key, so they say nothing about an earlier attempt. */
+  readonly early?: readonly string[];
+}
+
 /** `earlier` says whether an attempt with the same key is still without an answer. */
-export function commandAnswer(error: unknown, earlier: 'none' | 'unanswered'): CommandAnswer {
+export function commandAnswer(
+  error: unknown,
+  earlier: 'none' | 'unanswered',
+  { final, early = [] }: EndpointCodes = { final: [] },
+): CommandAnswer {
   // True of this attempt only. The earlier one may have succeeded.
   const thisAttemptRefused = earlier === 'none' ? 'refused' : 'uncertain';
   if (!(error instanceof ApiError))
@@ -65,9 +89,8 @@ export function commandAnswer(error: unknown, earlier: 'none' | 'unanswered'): C
 
   const { status, code = '' } = error;
   if (keyTaken.has(code)) return 'key-taken';
-  if (refusedAfterLookup.has(code)) return 'refused';
-  // The server compares the model with the Agent's current one before it looks up the key.
-  if (code === 'model_mismatch') return thisAttemptRefused;
+  if (refusedBeforeLookup.has(code) || early.includes(code)) return thisAttemptRefused;
+  if (refusedAfterLookup.has(code) || final.includes(code)) return 'refused';
   // The same content was wrong the first time, too.
   if ([400, 413, 422].includes(status)) return 'refused';
   return [401, 402, 403, 404, 410, 429].includes(status) ? thisAttemptRefused : 'uncertain';
@@ -80,11 +103,11 @@ const lostItsWay = new Set(['agent_owner_unavailable', 'store_failed']);
  * The server stopped working on the command with an error. The general REST commands store this
  * answer and repeat it for the same key, so only a look at the resource can tell what happened.
  */
-export function endedWithError(error: unknown): boolean {
+export function endedWithError(error: unknown, codes?: EndpointCodes): boolean {
   // Another service answers about funding, so that says nothing about the command.
   if (!(error instanceof ApiError) || error instanceof SandboxFundingError) return false;
   // Without a code, the answer came from something between the browser and CMA.
   const { status, code = '' } = error;
   if (status < 500 || code === '' || lostItsWay.has(code)) return false;
-  return commandAnswer(error, 'none') === 'uncertain';
+  return commandAnswer(error, 'none', codes) === 'uncertain';
 }
