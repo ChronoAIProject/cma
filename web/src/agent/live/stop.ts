@@ -329,13 +329,16 @@ export function stopState({ target, blocked, request }: Stop): StopState {
   if (!blocked) return request;
   // Without access nothing about the request may be shown or done. Other reasons only
   // prevent a new press, so a request already made stays visible.
-  return blocked === 'checking-access' ||
-    blocked === 'denied' ||
-    request.phase === 'ready' ||
-    request.phase === 'failed' ||
-    repeatable(request)
+  return blocked === 'checking-access' || blocked === 'denied' || stopView(request).enabled
     ? unavailable[blocked]
     : request;
+}
+
+/** The Stop itself waits for a person, unlike a message whose Stop is not confirmed. */
+export function stopUnresolved(
+  state: StopState,
+): state is StopRequest & { readonly phase: 'needs_recovery'; readonly withMessage: false } {
+  return state.phase === 'needs_recovery' && !state.withMessage;
 }
 
 /** `reload` reads the conversation again. */
@@ -351,6 +354,8 @@ export interface StopView {
   readonly buttonText?: string;
   /** The text belongs beside the reply. The composer repeats it only if the reply cannot. */
   readonly atReply: boolean;
+  /** Until the message before it is confirmed, Send can do nothing. */
+  readonly replacesSend: boolean;
   /** The one step beside the text. */
   readonly next?: {
     readonly action: StopAction;
@@ -374,6 +379,7 @@ const button = {
   enabled: false,
   inProgress: false,
   atReply: false,
+  replacesSend: false,
 } as const;
 const stopping = {
   label: 'Stopping response',
@@ -381,6 +387,7 @@ const stopping = {
   inProgress: true,
   buttonText: 'Stopping…',
   atReply: true,
+  replacesSend: false,
 } as const;
 const reload = { action: 'reload', label: 'Check status' } as const;
 
@@ -412,11 +419,13 @@ export function stopView(state: StopState, replyConfirmed = true): StopView {
     case 'needs_recovery':
       return {
         ...button,
+        // The message continues in its own panel. It may never have arrived, so a Stop is offered.
+        enabled: state.withMessage,
+        replacesSend: state.withMessage,
         text: replyConfirmed
           ? 'The reply is still running.'
           : 'We couldn’t confirm the reply stopped.',
         atReply: true,
-        // The message's own panel continues the message together with its Stop.
         next: state.withMessage
           ? undefined
           : {

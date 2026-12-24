@@ -125,6 +125,7 @@ export function Composer(props: ComposerProps) {
     hasAttachments: attachments.items.length > 0,
     attachmentsBlocked: attachments.blocked,
   });
+  const showSubmit = action.showSubmit && !stopControl.replacesSend;
   const draftStatusInPlaceholder = queueWhileRunning && stopControl.inProgress;
   const messageDescription =
     [notice === undefined ? undefined : noticeId, action.draftOnly ? draftStatusId : undefined]
@@ -405,7 +406,7 @@ export function Composer(props: ComposerProps) {
           />
           <div
             className={`agent-composer__controls ${styles.controls} ${
-              action.draftOnly && !draftStatusInPlaceholder && !action.showSubmit
+              action.draftOnly && !draftStatusInPlaceholder && !showSubmit
                 ? styles.draftStopControls
                 : ''
             }`}
@@ -437,7 +438,7 @@ export function Composer(props: ComposerProps) {
                   Draft only
                 </span>
               ) : null}
-              {action.showSubmit ? (
+              {showSubmit ? (
                 <Button
                   placement="agent-composer__submit"
                   variant="primary"

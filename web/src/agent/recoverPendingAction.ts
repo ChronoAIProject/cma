@@ -1,5 +1,5 @@
 import { requireInputAvailability, startAction, type AgentActionOptions } from './actionOptions';
-import { sameResponse, savedStops, type StopEnd, type StopTarget } from './live';
+import { sameResponse, savedStops, stopUnresolved, type StopEnd, type StopTarget } from './live';
 import { serverRetryAt } from './transport/controls';
 import {
   pendingRecoveryKind,
@@ -114,8 +114,7 @@ export async function recoverPendingAgentAction({
   } catch (error) {
     endStop?.({ retryAt: serverRetryAt(error) });
     const { stop } = live.snapshot();
-    const explained =
-      stop.phase === 'needs_recovery' && !stop.withMessage && sameResponse(live.running, target);
+    const explained = stopUnresolved(stop) && sameResponse(live.running, target);
     reportFailure(error, controller.signal, explained);
   } finally {
     if (release()) setRequestRevision((value) => value + 1);

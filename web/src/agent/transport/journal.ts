@@ -432,7 +432,8 @@ export class AgentTransportJournal implements SavedCommands {
   }
 
   retainControl(control: ControlRecord, sourceCommandId?: string): ControlRecord {
-    if (this.interruption.read()?.receipt === null)
+    // A Stop may follow a message that nobody confirmed. Any other action has to wait for it.
+    if (control.body.command.type !== 'cancel' && this.interruption.read()?.receipt === null)
       throw new Error('Recover your pending interruption before requesting another action.');
     const current = this.current();
     if (current?.transport !== 'responses_v2')
