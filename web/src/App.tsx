@@ -17,7 +17,7 @@ import { RouteBoundary, RouteLoading } from './routing/RouteBoundary';
 import { RouteNavigation } from './routing/RouteNavigation';
 import { routeLoadingLabel } from './routing/routePresentation';
 import { AsyncStatus } from './ui/AsyncStatus';
-import usageLoading from './usage/UsageLoading.module.css';
+import usageLoading from './UsageLoading.module.css';
 import { isBotRoute, routePath, useAppRouter } from './routing/routes';
 import type { AppRouter, AppRoute } from './routing/routes';
 import {

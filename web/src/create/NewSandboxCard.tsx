@@ -18,7 +18,7 @@ import {
   settleSandboxCreate,
 } from '../state/sandboxCreateRecovery';
 import { SandboxFundingContext } from '../data/sandboxStanding';
-import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
+import { SandboxFundingNotice } from '../funding/SandboxFundingNotice';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';

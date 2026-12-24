@@ -37,7 +37,7 @@ import {
 } from '../../data/usage/reportOwner';
 import { invalidatesUsageReport, type MetricsFailure } from '../../data/usage/failure';
 import type { Group, Metric, MetricsClient, Selection } from '../../data/usage/model';
-import { allocationSelection } from '../../state/usageSelection';
+import { allocationSelection } from '../useUsageSelection';
 import { SelectedResourceLabels } from './selectedResourceLabel';
 import './Metrics.css';
 export function MetricsDashboard(props: Parameters<typeof MetricsDashboardContent>[0]) {

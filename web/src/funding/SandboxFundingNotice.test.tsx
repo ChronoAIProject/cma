@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SandboxStanding } from '@cma/client';
 import { SandboxFundingContext, type SandboxFunding } from '../data/sandboxStanding';
 import { SandboxFundingNotice } from './SandboxFundingNotice';
-import { UsageDialog } from './UsageDialog';
+import { UsageDialog } from '../usage/UsageDialog';
 
 beforeEach(() => {
   vi.stubEnv('VITE_CMA_NYXID_CHECKOUT_ORIGIN', 'https://identity.example');

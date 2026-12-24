@@ -15,6 +15,7 @@ const foundation = [
   ['auth'],
 ];
 const features = [
+  ['funding'],
   ['connections', 'landing', 'preview', 'profiles', 'usage'],
   ['sandbox'],
   ['preparation'],
