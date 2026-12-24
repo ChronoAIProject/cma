@@ -67,7 +67,6 @@ export function useRead<Input extends ReadInput, T>(
 ): (Reading<T> | Skipped) & Refresh {
   const account = useReadAccount();
   const { options, read } = readOptions(account, spec, input);
-  const { queryHash } = read;
   const { error: refusal, elsewhere, isRefused } = useRefusals(account, read);
   const query = useQuery({ ...options, enabled: options.enabled && !elsewhere });
   const { data, failureReason, fetchStatus, isStale } = query;
