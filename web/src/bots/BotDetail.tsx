@@ -47,6 +47,7 @@ export function BotDetail({
   const bot = consumer.state === 'ready' ? consumer.value : undefined;
   const fresh = consumer.state === 'ready' && consumer.fresh;
   const readError = deleted ? undefined : readProblem(consumer);
+  const notice = readError === undefined ? null : <Alert tone="error">{readError}</Alert>;
   useDocumentTitle(bot?.name ?? 'Consumer');
   const settled =
     bot !== undefined &&
@@ -137,7 +138,7 @@ export function BotDetail({
         />
       </div>
       <div className="bots__body">
-        {readError === undefined ? null : <Alert tone="error">{readError}</Alert>}
+        {bot === undefined ? notice : null}
         {consumer.state === 'loading' ? <SkeletonRows label="Loading consumer" /> : null}
         {!deleted ? null : (
           <AsyncStatus as="p" live="polite">
@@ -282,6 +283,7 @@ export function BotDetail({
               onConfirm={() => void run('delete')}
               failure={failure}
             />
+            {notice}
           </>
         )}
       </div>

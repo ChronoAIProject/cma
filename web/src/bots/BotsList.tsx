@@ -26,6 +26,7 @@ export function BotsList({ onNavigate }: { readonly onNavigate: (route: AppRoute
   const consumers = useRead(botList, { after: cursor });
   const page = consumers.state === 'ready' ? consumers.value : undefined;
   const error = readProblem(consumers);
+  const notice = error === undefined ? null : <Alert tone="error">{error}</Alert>;
   useDocumentTitle('Consumers');
   return (
     <section aria-labelledby="bots-title">
@@ -53,7 +54,7 @@ export function BotsList({ onNavigate }: { readonly onNavigate: (route: AppRoute
         />
       </div>
       <div className="bots__body">
-        {error === undefined ? null : <Alert tone="error">{error}</Alert>}
+        {page === undefined ? notice : null}
         <Table
           label="Your consumers"
           placement="bots__table"
@@ -119,6 +120,7 @@ export function BotsList({ onNavigate }: { readonly onNavigate: (route: AppRoute
             </Button>
           </nav>
         )}
+        {page === undefined ? null : notice}
       </div>
     </section>
   );

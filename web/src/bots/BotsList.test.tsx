@@ -1,5 +1,5 @@
 import { renderWithQueryClient as render } from '../test/query';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@cma/client';
 import { expect, it, vi } from 'vitest';
@@ -59,8 +59,11 @@ it('retains rows after a temporary outage but clears them after access denial', 
   await screen.findByRole('link', { name: 'Research assistant' });
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Refresh consumers' }));
-  await screen.findByText('The Bot store is unavailable.');
+  const notice = await screen.findByText('The Bot store is unavailable.');
   expect(screen.getByRole('link', { name: 'Research assistant' })).toBeInTheDocument();
+  // Above the table it would move the rows.
+  const table = screen.getByRole('table', { name: 'Your consumers' });
+  expect(table.compareDocumentPosition(notice)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   await user.click(screen.getByRole('button', { name: 'Refresh consumers' }));
   await screen.findByText('Reconnect your CMA account.');
   expect(screen.queryByRole('link', { name: 'Research assistant' })).not.toBeInTheDocument();
@@ -73,6 +76,34 @@ it('retains rows after a temporary outage but clears them after access denial', 
   expect(screen.queryByRole('link', { name: 'Research assistant' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Refresh consumers' }));
   await screen.findByRole('link', { name: 'Research assistant' });
+});
+
+it('says nothing about a poll that fails, unless the user asks too', async () => {
+  vi.useFakeTimers();
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  try {
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ items: [bot], next_after: 'cursor-two' })
+      .mockRejectedValue(new ApiError(503, 'The Bot store is unavailable.'));
+    render(
+      <BotReads client={botClient({ list })}>
+        <BotsList onNavigate={vi.fn()} />
+      </BotReads>,
+    );
+    await advance(1);
+    await advance(60_000);
+    expect(list.mock.calls.length).toBeGreaterThan(2);
+    expect(screen.getByRole('link', { name: 'Research assistant' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh consumers' }));
+    await advance(20_000);
+    expect(screen.getByRole('alert')).toHaveTextContent('The Bot store is unavailable.');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('draws every state as its badge tone and the last test in words', async () => {

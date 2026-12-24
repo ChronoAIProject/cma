@@ -1,5 +1,5 @@
 import { renderWithQueryClient as render } from '../test/query';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ApiError } from '@cma/client';
 import { expect, it, vi } from 'vitest';
@@ -84,6 +84,32 @@ it('shows synthetic test evidence and waits for explicit deletion confirmation a
   await screen.findByText(/Consumer deleted\./);
   expect(client.bots.delete).toHaveBeenCalledTimes(1);
 });
+it('explains below the consumer why a refresh failed, but not why a poll did', async () => {
+  vi.useFakeTimers();
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  try {
+    const get = vi
+      .fn()
+      .mockResolvedValueOnce(bot)
+      .mockRejectedValue(new ApiError(503, 'The Bot store is unavailable.'));
+    render(<Detail client={botClient({ get })} />);
+    await advance(1);
+    await advance(60_000);
+    expect(get.mock.calls.length).toBeGreaterThan(2);
+    const provider = screen.getByText('Provider');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Disable consumer' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
+    await advance(20_000);
+    const notice = screen.getByRole('alert');
+    expect(notice).toHaveTextContent('The Bot store is unavailable.');
+    expect(provider.compareDocumentPosition(notice)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it('carries the consumer state as a badge beside its title', async () => {
   let value: typeof bot = bot;
   const client = botClient({
