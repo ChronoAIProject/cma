@@ -232,8 +232,9 @@ it('explains a poll that takes too long, and does not repeat an old success afte
 it('changes nothing on the page while polls succeed', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
-    const client = botClient();
-    const view = render(<Form client={client} navigate={vi.fn()} />);
+    const ready = [{ connection_ref: 'connection-fixture', label: 'Research channel' }];
+    const connections = vi.fn<BotClient['bots']['connections']>().mockResolvedValue(ready);
+    const view = render(<Form client={botClient({ connections })} navigate={vi.fn()} />);
     const form = creationForm(view.container);
     const user = userEvent.setup({ delay: null });
     await user.type(form.getByLabelText('Consumer name'), 'Research bot');
@@ -241,25 +242,31 @@ it('changes nothing on the page while polls succeed', async () => {
     const next = form.getByRole('button', { name: 'Continue' });
     await vi.waitFor(() => expect(next).toBeEnabled());
     // Every answer takes a while, so that the page can show that a poll is running.
-    client.bots.connections.mockImplementation(async () => {
+    connections.mockImplementation(async () => {
       await new Promise((resolve) => setTimeout(resolve, 1_000));
-      return [{ connection_ref: 'connection-fixture', label: 'Research channel' }];
+      return ready;
     });
     // The closed list of the picker may still be tidying up.
     await act(() => vi.advanceTimersByTimeAsync(2_000));
-    const before = client.bots.connections.mock.calls.length;
-    const changes: MutationRecord[] = [];
-    const observer = new MutationObserver((records) => changes.push(...records));
+    const polls = connections.mock.calls.length;
+    const before = view.container.innerHTML;
+    const changes: string[] = [];
+    // Runs after each render. React writes some attributes again although they stay the same.
+    const observer = new MutationObserver(() => {
+      if (view.container.innerHTML !== before) changes.push(view.container.innerHTML);
+    });
     observer.observe(view.container, {
       attributes: true,
       characterData: true,
       childList: true,
       subtree: true,
     });
-    await act(() => vi.advanceTimersByTimeAsync(65_000));
+    // In small steps, because `act` holds some renders back until it ends.
+    for (let passed = 0; passed < 65_000; passed += 500)
+      await act(() => vi.advanceTimersByTimeAsync(500));
     observer.disconnect();
-    expect(client.bots.connections.mock.calls.length - before).toBeGreaterThanOrEqual(10);
-    expect(changes.map(({ target, attributeName }) => [target, attributeName])).toEqual([]);
+    expect(connections.mock.calls.length - polls).toBeGreaterThanOrEqual(10);
+    expect(changes).toEqual([]);
     expect(next).toBeEnabled();
   } finally {
     vi.useRealTimers();
@@ -269,13 +276,15 @@ it('changes nothing on the page while polls succeed', async () => {
 it('says on the last step why the consumer cannot be created', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
-    const client = botClient();
-    const view = render(<Form client={client} navigate={vi.fn()} />);
+    const connections = vi
+      .fn<BotClient['bots']['connections']>()
+      .mockResolvedValue([{ connection_ref: 'connection-fixture', label: 'Research channel' }]);
+    const view = render(<Form client={botClient({ connections })} navigate={vi.fn()} />);
     const form = creationForm(view.container);
     await fill(form);
     const create = form.getByRole('button', { name: 'Create consumer' });
     await vi.waitFor(() => expect(create).toBeEnabled());
-    client.bots.connections.mockRejectedValue(new ApiError(503, 'The list is unavailable.'));
+    connections.mockRejectedValue(new ApiError(503, 'The list is unavailable.'));
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(create).toBeDisabled();
     expect(
