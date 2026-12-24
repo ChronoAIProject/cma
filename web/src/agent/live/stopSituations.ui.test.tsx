@@ -704,6 +704,29 @@ it('can stop the next response after one failed with an unanswered Stop', async 
   stage.close();
 });
 
+it('older protocol: repeats a lost Stop under its key and never for the next response', async () => {
+  const stage = await openStage({ protocol: 'v1' });
+  stage.interruptAgent.mockRejectedValue(new TypeError('connection closed'));
+  await stage.press();
+  await stage.press();
+  const event = { threadId: 'agt_1', timestamp: '2026-09-16T00:00:01Z' };
+  await stage.legacyEvent({
+    ...event,
+    type: 'RUN_FINISHED',
+    runId: '1',
+    cursor: 2,
+    outcome: { type: 'complete' },
+  });
+  await stage.legacyEvent({ ...event, type: 'RUN_STARTED', runId: '3', cursor: 3 });
+  await stage.press();
+  expect(stage.sent().filter((request) => request.startsWith('stop'))).toEqual([
+    'stop (older protocol), key-1',
+    'stop (older protocol), key-1',
+    'stop (older protocol), key-2',
+  ]);
+  stage.close();
+});
+
 it('lets a person press again as soon as the server allows another account check', async () => {
   const user = { id: 'alice', handle: 'Alice', visitor: false, capabilities: [] } as const;
   let unavailable = false;

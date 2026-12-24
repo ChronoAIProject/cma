@@ -129,7 +129,8 @@ export function useStopCommands({
         });
         return outcome.kind === 'over' ? 'over' : 'requested';
       }
-      const scope = `agent:${agentId}:interrupt`;
+      // The key names the response. The server would answer an older one without a new Stop.
+      const scope = `agent:${agentId}:interrupt:${target.turn}`;
       await client.interruptAgent(agentId, { idempotencyKey: keys.for(scope), signal });
       keys.settle(scope);
       end({ saved: { state: 'accepted' } });
