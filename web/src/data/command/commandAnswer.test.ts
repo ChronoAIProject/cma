@@ -7,8 +7,8 @@ import {
   ValidationError,
 } from '@cma/client';
 import { expect, it } from 'vitest';
-import { FundingDispatchDenied } from '../data/fundingDispatchDenied';
-import { fundingRefusal } from '../test/sandboxFunding';
+import { FundingDispatchDenied } from '../fundingDispatchDenied';
+import { fundingRefusal } from '../../test/sandboxFunding';
 import { commandAnswer, endedWithError, type CommandAnswer } from './commandAnswer';
 
 /** The check of the account names its errors like this. It runs before the request. */

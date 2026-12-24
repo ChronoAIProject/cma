@@ -1,6 +1,5 @@
 import { ApiError, CmaError, SandboxFundingError, serverDelay } from '@cma/client';
 import type { CmaWebClient } from '../../api/client';
-import { commandAnswer, endedWithError } from '../../vocabulary/commandAnswer';
 import { statusSentence } from '../../vocabulary/errors';
 import {
   limitMessage,
@@ -8,6 +7,7 @@ import {
   retryDeadline,
   retrySentence,
 } from '../../vocabulary/limits';
+import { commandAnswer, endedWithError } from './commandAnswer';
 import type { CommandSpec, Kept } from './spec';
 
 /** Nothing happened, and nothing will. */
