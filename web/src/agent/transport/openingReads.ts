@@ -16,7 +16,7 @@ export interface AuthorizedOpeningReads {
 
 interface Opening {
   readonly agent: string;
-  readonly canAdoptNavigation?: () => boolean;
+  readonly adoptNavigation: AgentOpeningPreparation['adoptNavigation'];
   readonly lineage?: AgentLoadLineage;
   readonly request: AbortController;
   readonly result: Promise<AuthorizedOpeningReads>;
@@ -115,7 +115,7 @@ export function prepareOpeningReads(
   const lease = {};
   const value: Opening = {
     agent,
-    canAdoptNavigation: preparation.canAdoptNavigation,
+    adoptNavigation: preparation.adoptNavigation,
     lineage,
     request,
     result,
@@ -131,28 +131,31 @@ export function prepareOpeningReads(
   };
 }
 
-/** Consume once in the matching load; the loader then owns abort and disposal. */
+/**
+ * Consume once in the matching load; the loader then owns abort and disposal. `connected`: the
+ * conversation is open already and only returns, so it brings its own transport.
+ */
 export function takeOpeningReads(
   client: CmaWebClient,
   agent: string,
   signal: AbortSignal,
   lineage?: AgentLoadLineage,
+  connected = false,
 ) {
   const value = openings.get(client);
   if (!value) return undefined;
   openings.delete(client);
   clearTimeout(value.expiry);
   value.leases.clear();
-  // A retained route may open its own transport. Its load must not depend on
-  // speculative reads that pointer cleanup can still abort.
+  // A load must not depend on speculative reads that pointer cleanup can still abort.
   if (
-    value.canAdoptNavigation?.() === false ||
     value.agent !== agent ||
     value.lineage?.agentId !== lineage?.agentId ||
     value.lineage?.workspaceId !== lineage?.workspaceId ||
     value.lineage?.sandboxId !== lineage?.sandboxId ||
     signal.aborted ||
-    value.request.signal.aborted
+    value.request.signal.aborted ||
+    value.adoptNavigation?.(connected) === false
   ) {
     value.request.abort();
     return undefined;
