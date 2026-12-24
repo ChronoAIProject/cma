@@ -168,6 +168,13 @@ class History {
 
 type Turn = AgentTranscript['turns'][number];
 
+export interface RecordedEvent {
+  readonly sequence: number;
+  readonly appended_at: string;
+  readonly kind: unknown;
+  readonly message_command_id?: string;
+}
+
 /**
  * `GET /api/v1/agents/{id}/transcript`, folded from the recorded events as the server does it
  * (`AgentTranscriptFold`, then `public_transcript`). A turn is in it from its start:
@@ -188,7 +195,11 @@ type Turn = AgentTranscript['turns'][number];
  *   `failure`, whose text is made safe for both (`sanitize_agent_transcript`).
  * - Not built here: `retained_output`, which both get when a turn failed because the history is full.
  */
-function transcript(agent: string, events: History, shared: boolean): AgentTranscript {
+export function transcript(
+  agent: string,
+  events: { readonly items: readonly RecordedEvent[] },
+  shared: boolean,
+): AgentTranscript {
   const turns: (Omit<Turn, 'outcome' | 'messages'> & {
     outcome: Turn['outcome'];
     messages: Turn['messages'][number][];
