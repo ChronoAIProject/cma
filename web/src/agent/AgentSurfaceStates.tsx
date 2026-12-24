@@ -168,13 +168,7 @@ export function AgentCommandNotices({
           controller={{ ...controller, pendingMessage }}
           unavailable={unavailable}
           starting={starting}
-          stopRecovery={
-            pendingMessage === undefined && stopRetry
-              ? stopRetry.statusOnly
-                ? 'check'
-                : true
-              : false
-          }
+          stop={pendingMessage === undefined ? stopRetry : undefined}
         />
       )}
       {controller.controlNotice === undefined ? null : (

@@ -4,13 +4,23 @@ import { Button } from '../ui/Button';
 import { AgentMascot } from '../brand/AgentMascot';
 import type { AgentController } from './controller';
 import { isAgentAccessIssue } from './controllerError';
+import type { StopStep } from './transport/stopOutcome';
+import { AgentRequestCooldownNotice } from './agentRequestCooldown';
+import { useProvisioningClock } from '../create/useProvisioningClock';
+import { useRetryCooldown } from '../ui/useRetryCooldown';
 import './AgentStatusPanel.css';
+
+const stopActionLabels: Record<StopStep['action'], string> = {
+  check: 'Check status',
+  send: 'Try stopping again',
+};
+const stopAvailable = 'You can try stopping again now.';
 
 export function PendingRequestPanel({
   controller,
   unavailable,
   starting,
-  stopRecovery = false,
+  stop,
 }: {
   readonly controller: Pick<
     AgentController,
@@ -26,11 +36,13 @@ export function PendingRequestPanel({
   >;
   readonly unavailable: boolean;
   readonly starting: boolean;
-  readonly stopRecovery?: boolean | 'check';
+  readonly stop?: StopStep;
 }) {
   const [copy, setCopy] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
   const message = controller.pendingMessage;
   const checking = controller.checkingInputReceipt;
+  const stopWaiting = useRetryCooldown(stop?.retryAt);
+  const now = useProvisioningClock(stopWaiting);
   const recover =
     checking && !controller.pendingControl ? null : (
       <Button
@@ -40,17 +52,18 @@ export function PendingRequestPanel({
           unavailable ||
           (controller.inputCoolingDown && !controller.pendingControl) ||
           controller.pending !== undefined ||
+          stopWaiting ||
           (starting && !controller.inputAvailability.allowed)
         }
-        onClick={() => void controller.recoverPending?.()}
+        onClick={() =>
+          void (stop ? controller.recoverPending?.(stop.action) : controller.recoverPending?.())
+        }
       >
         {controller.pendingInterruption
           ? 'Try again'
-          : stopRecovery === 'check'
-            ? 'Check status'
-            : stopRecovery
-              ? 'Try stopping again'
-              : 'Recover pending request'}
+          : stop
+            ? stopActionLabels[stop.action]
+            : 'Recover pending request'}
       </Button>
     );
   if (controller.pendingInterruption)
@@ -64,7 +77,24 @@ export function PendingRequestPanel({
         {recover}
       </div>
     );
-  if (stopRecovery) return <div className="agent-pending-panel__actions">{recover}</div>;
+  if (stop)
+    return (
+      <div className="agent-pending-panel__actions">
+        {stop.retryAt === undefined ? null : (
+          <AgentRequestCooldownNotice
+            message={
+              stopWaiting
+                ? `The server is busy. You can try stopping again in ${Math.max(1, Math.ceil((stop.retryAt - now) / 1000))}s.`
+                : stopAvailable
+            }
+            announcement={
+              stopWaiting ? 'The server is busy. You can try stopping again soon.' : stopAvailable
+            }
+          />
+        )}
+        {recover}
+      </div>
+    );
   return (
     <section className="agent-pending-panel" aria-label="Pending request">
       <span className="agent-pending-panel__icon" aria-hidden="true">

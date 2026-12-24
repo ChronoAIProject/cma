@@ -1,5 +1,6 @@
 import { parseRecord, type InputRecord, type TransportRecord } from './journalRecord';
 import type { ControlRecord } from './controlRecord';
+import type { StopStep } from './stopOutcome';
 import { IdentityChangedError } from './identity';
 import type { AnswerContext, V2AgentEventItem } from '@cma/client';
 import { QueuedCancellationJournal } from './queuedJournal';
@@ -223,8 +224,7 @@ export class AgentTransportJournal {
       (value.control?.key !== previous.key || value.control.commandId !== null)
     ) {
       try {
-        this.storage.removeItem(this.stopRequestKey('stop-recovery', previous));
-        this.storage.removeItem(this.stopRequestKey('stop-dispatch', previous));
+        this.storage.removeItem(this.stopRequestKey(previous));
       } catch {
         // A stale entry cannot match another request.
       }
@@ -276,17 +276,14 @@ export class AgentTransportJournal {
     return this.current()?.control ?? null;
   }
 
-  private stopRequestKey(
-    kind: 'stop-recovery' | 'stop-dispatch',
-    { key, responseId, body }: ControlRecord,
-  ): string {
+  private stopRequestKey({ key, responseId, body }: ControlRecord): string {
     const target = JSON.stringify([
       key,
       responseId,
       body.turn_sequence,
       body.expected_agent_revision,
     ]);
-    return `${this.key}:${kind}:${this.identity.epoch}:${encodeURIComponent(target)}`;
+    return `${this.key}:stop-recovery:${this.identity.epoch}:${encodeURIComponent(target)}`;
   }
 
   private retainsStop(control: ControlRecord): boolean {
@@ -294,50 +291,57 @@ export class AgentTransportJournal {
     return (
       current?.body.command.type === 'cancel' &&
       current.commandId === null &&
-      this.stopRequestKey('stop-recovery', current) ===
-        this.stopRequestKey('stop-recovery', control)
+      this.stopRequestKey(current) === this.stopRequestKey(control)
     );
   }
 
+  /** Record the send before it leaves. The returned callback records an answer that was not an acceptance. */
   beginStopDispatch(control: ControlRecord) {
     const saved = this.readStopRecovery(control);
     if (
       !this.retainsStop(control) ||
-      (saved && saved.phase !== 'pending') ||
-      (saved?.retryAt ?? 0) > Date.now()
+      (saved && (saved.phase !== 'pending' || (saved.retryAt ?? 0) > Date.now()))
     )
       throw new Error('The retained control changed while its receipt was being recovered.');
-    const marker = this.stopRequestKey('stop-dispatch', control);
-    this.storage.setItem(marker, '1');
+    const dispatch = this.stopRequestKey(control);
     this.writeStopRecovery(control, { ...saved, phase: 'sending' });
-    liveStopDispatches.add(marker);
+    liveStopDispatches.add(dispatch);
     return (phase?: 'pending' | 'refused', retryAt?: number) => {
-      // Revoke reload recovery before recording the answer, even if that write fails.
-      try {
-        this.storage.removeItem(marker);
-      } catch {
-        this.storage.setItem(marker, '0');
-      }
-      liveStopDispatches.delete(marker);
+      liveStopDispatches.delete(dispatch);
       if (phase && this.retainsStop(control))
         this.writeStopRecovery(control, { ...saved, phase, retryAt });
     };
   }
 
-  restoreInterruptedStop(control: ControlRecord): void {
-    const marker = this.stopRequestKey('stop-dispatch', control);
-    if (liveStopDispatches.has(marker) || this.storage.getItem(marker) !== '1') return;
+  /**
+   * No acceptance was found, so a press may send the same key and body again. The
+   * server returns the first receipt for a key it already has. False while this tab
+   * is still sending the request.
+   */
+  releaseStop(control: ControlRecord): boolean {
+    if (liveStopDispatches.has(this.stopRequestKey(control))) return false;
     const saved = this.readStopRecovery(control);
     if (saved?.phase === 'sending' && this.retainsStop(control))
       this.writeStopRecovery(control, { ...saved, phase: 'pending' });
+    return true;
+  }
+
+  /** The one next step for a saved Stop. */
+  stopStep(control: ControlRecord): StopStep {
+    const saved = this.readStopRecovery(control);
+    if (saved?.phase === 'sending') return { action: 'check' };
+    const retryAt = saved?.retryAt ?? 0;
+    return retryAt > Date.now() ? { action: 'send', retryAt } : { action: 'send' };
   }
 
   readStopRecovery(control: ControlRecord): StopRecovery | undefined {
     this.requireIdentity();
     if (control.body.command.type !== 'cancel' || control.commandId !== null) return;
-    const raw = this.storage.getItem(this.stopRequestKey('stop-recovery', control));
+    const raw = this.storage.getItem(this.stopRequestKey(control));
     if (raw === null) return;
-    const data = JSON.parse(raw) as Partial<Record<keyof StopRecovery, unknown>> | null;
+    const data = JSON.parse(raw) as Partial<
+      Record<'phase' | 'sourceCommandId' | 'retryAt', unknown>
+    > | null;
     const phase = typeof data?.phase === 'string' ? data.phase.trimEnd() : '';
     if (
       !data ||
@@ -355,9 +359,9 @@ export class AgentTransportJournal {
   }
 
   private writeStopRecovery(control: ControlRecord, recovery: StopRecovery): void {
-    // Leave enough room before dispatch to persist a Retry-After even at quota.
     this.storage.setItem(
-      this.stopRequestKey('stop-recovery', control),
+      this.stopRequestKey(control),
+      // Leave enough room before dispatch to persist a Retry-After even at quota.
       JSON.stringify({ ...recovery, retryAt: String(recovery.retryAt ?? 0).padStart(16, '0') }),
     );
   }

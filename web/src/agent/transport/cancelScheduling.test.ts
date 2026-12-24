@@ -72,7 +72,10 @@ it('uses receipt lookup before replaying an uncertain Cancel with replica recove
 
   const signal = new AbortController().signal;
   const accepted = await submitV2Control(h.session, target, command, 'original', signal);
-  expect(accepted?.control.receipt.command_id).toBe('cmd_control');
+  expect(accepted).toMatchObject({
+    kind: 'accepted',
+    control: { receipt: { command_id: 'cmd_control' } },
+  });
   expect(h.control).toHaveBeenCalledOnce();
   expect(h.controlLookup).toHaveBeenCalledOnce();
   expect(h.session.journal.readControl()?.commandId).toBe('cmd_control');

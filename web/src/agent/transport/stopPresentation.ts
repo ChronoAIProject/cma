@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { StopStep } from './stopOutcome';
 
 export const STOP_STATUS_DELAY_MS = 30_000;
 
@@ -6,7 +7,7 @@ export type StopDelivery = 'pending' | 'confirmed' | 'failed';
 export type StopPresentation = ReturnType<typeof stopPresentation> & {
   readonly onCheckStatus: () => void;
 };
-export type StopRetryPhase = { readonly phase: 'needs-recovery'; readonly statusOnly: boolean };
+export type StopRetryPhase = StopStep & { readonly phase: 'needs-recovery' };
 export type StopDisplay = StopPresentation | StopRetryPhase;
 
 export function stopStatusText(stop: StopDisplay | undefined, activeConfirmed: boolean) {

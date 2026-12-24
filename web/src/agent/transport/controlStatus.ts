@@ -10,6 +10,7 @@ import type { ConversationState } from '../model';
 import { readWithIdentity } from './privateRead';
 import { backgrounded, type StopObservation, type StopReceipt } from './stopObservation';
 import { stopPresentation, useStopDeadline, type StopDelivery } from './stopPresentation';
+import type { StopStep } from './stopOutcome';
 
 type ControlEvidence =
   | { kind: 'identity-changed'; error: unknown }
@@ -76,8 +77,7 @@ export function useControlStatus(
   let commandId: string | undefined;
   let actionKey: string | undefined;
   let stopRequest: StopRequestState | undefined;
-  let pendingStopKey: string | undefined;
-  let pendingStopReadOnly = false;
+  let pendingStop: StopStep | undefined;
   let receipt: StopReceipt | undefined;
   let observationKey: string | undefined;
   let delivery: StopDelivery = 'pending';
@@ -112,8 +112,7 @@ export function useControlStatus(
     ) {
       if (control.commandId === null) {
         stopRequest = 'checking-request';
-        pendingStopKey = control.key;
-        pendingStopReadOnly = session.journal.readStopRecovery(control)?.phase === 'sending';
+        pendingStop = session.journal.stopStep(control);
       } else {
         stopOwnsNotice =
           action?.cancel === true && !action.interruption && action.key === control.key;
@@ -341,8 +340,7 @@ export function useControlStatus(
         ? result?.text
         : undefined,
     stopRequest,
-    pendingStopKey,
-    pendingStopReadOnly,
+    pendingStop,
     stopOwnsNotice: stopOwnsNotice && !result?.unavailable,
     presentation: receipt && { receipt, ...stopPresentation(delivery, overdue) },
   };

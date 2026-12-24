@@ -392,9 +392,11 @@ it('can retry a recovered Stop again after a 503 and reload', async () => {
   expect(h.control).toHaveBeenCalledTimes(2);
   reopened.unmount();
 
-  const reloaded = mount();
-  await screen.findByRole('button', { name: 'Try stopping again' });
   vi.useFakeTimers();
+  const reloaded = mount();
+  await act(async () => {});
+  expect(screen.getByRole('button', { name: 'Try stopping again' })).toBeDisabled();
+  expect(screen.getByText('The server is busy. You can try stopping again in 30s.')).toBeVisible();
   await retryStop();
   expect(h.control).toHaveBeenCalledTimes(2);
   await act(() => vi.advanceTimersByTimeAsync(30_000));
@@ -412,7 +414,7 @@ it('can retry a recovered Stop again after a 503 and reload', async () => {
   reloaded.unmount();
 });
 
-it('can retry after storage refused to reserve the dispatch marker', async () => {
+it('can retry after storage refused to record the send', async () => {
   const { h, mount } = fixture();
   const write = Storage.prototype.setItem;
   const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
@@ -420,7 +422,8 @@ it('can retry after storage refused to reserve the dispatch marker', async () =>
     key: string,
     value: string,
   ) {
-    if (key.includes(':stop-dispatch:')) throw new DOMException('Full', 'QuotaExceededError');
+    if (key.includes(':stop-recovery:') && JSON.parse(value).phase === 'sending')
+      throw new DOMException('Full', 'QuotaExceededError');
     write.call(this, key, value);
   });
   const first = mount();
@@ -475,19 +478,20 @@ it('keeps the exact request recoverable when a conflict fills browser storage', 
   reopened.unmount();
 });
 
-it('checks status after a failed refusal write without sending the refused revision after reload', async () => {
+it('replaces a refused revision after its refusal could not be stored', async () => {
   const { h, target, mount } = fixture();
   const write = Storage.prototype.setItem;
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
+  const storage = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (
     this: Storage,
     key: string,
     value: string,
   ) {
-    if (key.includes(':stop-recovery:') && JSON.parse(value).phase.trimEnd() === 'refused')
+    if (key.includes(':stop-recovery:') && JSON.parse(value).phase === 'refused')
       throw new DOMException('Write failed', 'QuotaExceededError');
     write.call(this, key, value);
   });
-  h.control.mockResolvedValueOnce(stopConflict('response_control_not_admitted'));
+  const refusal = () => stopConflict('response_control_not_admitted');
+  h.control.mockResolvedValueOnce(refusal()).mockResolvedValueOnce(refusal());
   h.observe
     .mockResolvedValueOnce(json(observation(target.response_id, 3, 10, target.command_id)))
     .mockImplementation(async () =>
@@ -498,15 +502,25 @@ it('checks status after a failed refusal write without sending the refused revis
   await clickStop(h);
   expect(h.control).toHaveBeenCalledOnce();
   first.unmount();
+  storage.mockRestore();
   vi.useRealTimers();
 
   const reopened = mount();
-  const action = await screen.findByRole('button', { name: /^(Check status|Try stopping again)$/ });
-  const lookupCount = h.controlLookup.mock.calls.length;
-  await act(async () => fireEvent.click(action));
+  const retry = await screen.findByRole('button', { name: 'Try stopping again' });
+  // Reopening found no receipt and sent nothing.
+  expect(h.controlLookup).toHaveBeenCalledOnce();
   expect(h.control).toHaveBeenCalledOnce();
-  expect(h.controlLookup).toHaveBeenCalledTimes(lookupCount + 1);
-  expect(screen.getByRole('button', { name: 'Check status' })).toBeEnabled();
+  await act(async () => fireEvent.click(retry));
+  expect(h.control).toHaveBeenCalledTimes(3);
+  const [original, repeated, replacement] = h.control.mock.calls.map(([responseId, init]) => ({
+    responseId,
+    key: new Headers(init?.headers).get('Idempotency-Key'),
+    revision: JSON.parse(String(init?.body)).expected_agent_revision,
+  }));
+  expect(repeated).toEqual(original);
+  expect(replacement).toMatchObject({ responseId: target.response_id, revision: 13 });
+  expect(replacement!.key).not.toBe(original!.key);
+  expect(status('Stopping…')).toHaveLength(1);
   reopened.unmount();
 });
 
@@ -714,7 +728,7 @@ it('releases the next message when the old reply ends during manual Stop recover
 });
 
 it('qualifies the outcome when the current reply observation cannot be confirmed', () => {
-  expect(stopStatusText({ phase: 'needs-recovery', statusOnly: false }, false)).toBe(
+  expect(stopStatusText({ phase: 'needs-recovery', action: 'send' }, false)).toBe(
     'We couldn’t confirm the reply stopped.',
   );
 });

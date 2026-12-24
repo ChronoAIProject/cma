@@ -5,7 +5,7 @@ import type { AgentV2Session } from './client';
 import { useControlStatus } from './controlStatus';
 import { backgrounded, StopObservation } from './stopObservation';
 import type { StopRetryPhase } from './stopPresentation';
-import { checkRestoredStop } from './controls';
+import { checkStop } from './controls';
 
 export function useStopObservation(
   session: AgentV2Session | undefined,
@@ -60,8 +60,12 @@ export function useStopObservation(
       visibleSession.current = undefined;
     };
   }, [session]);
-  const { notice, stopRequest, presentation, stopOwnsNotice, pendingStopKey, pendingStopReadOnly } =
-    useControlStatus(session, binding, onIdentityChange, stop);
+  const { notice, stopRequest, presentation, stopOwnsNotice, pendingStop } = useControlStatus(
+    session,
+    binding,
+    onIdentityChange,
+    stop,
+  );
   // Only a Stop retained before this view opened needs a receipt check.
   const restored = useMemo(() => {
     try {
@@ -77,7 +81,7 @@ export function useStopObservation(
   useEffect(() => {
     if (!checkingStopReceipt || !session || !restored) return;
     const controller = new AbortController();
-    void checkRestoredStop(session, restored, controller.signal)
+    void checkStop(session, restored, { signal: controller.signal, timeoutMs: 5000 })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) onIdentityChange(error);
       })
@@ -87,8 +91,8 @@ export function useStopObservation(
     return () => controller.abort();
   }, [checkingStopReceipt, session, restored, onIdentityChange]);
   const stopRetry: StopRetryPhase | undefined =
-    pendingStopKey !== undefined && !checkingStopReceipt && pending === undefined
-      ? { phase: 'needs-recovery', statusOnly: pendingStopReadOnly }
+    pendingStop !== undefined && !checkingStopReceipt && pending === undefined
+      ? { phase: 'needs-recovery', ...pendingStop }
       : undefined;
   const stopPresentation = presentation && {
     phase: presentation.phase,

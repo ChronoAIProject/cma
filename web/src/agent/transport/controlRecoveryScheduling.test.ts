@@ -1,7 +1,7 @@
 import { beforeEach, expect, it } from 'vitest';
 import { TransportError } from '@cma/client';
 import { harness, json } from './controller.fixture';
-import { checkRestoredStop, recoverV2Control } from './controls';
+import { checkStop, recoverV2Control } from './controls';
 import { controlReceipt } from './controls.fixture';
 import { clearAgentTransport } from './journal';
 import { IdentityChangedError } from './identity';
@@ -189,7 +189,9 @@ it.each(['account', 'intent'] as const)(
         control: controlReceipt(h.intent.responseId, h.intent.body),
       });
     });
-    const receipt = checkRestoredStop(h.session, h.intent, new AbortController().signal);
+    const receipt = checkStop(h.session, h.intent, {
+      signal: new AbortController().signal,
+    });
     if (change === 'account') await expect(receipt).rejects.toBeInstanceOf(IdentityChangedError);
     else {
       await receipt;
