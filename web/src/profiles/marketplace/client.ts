@@ -50,9 +50,3 @@ export interface MarketplaceClient {
   ): Promise<ResourcePage<MarketplaceSummary>>;
   readMarketplace(kind: ProfileKind, id: string, options?: ReadOptions): Promise<MarketplaceEntry>;
 }
-
-export interface ProfileUse {
-  readonly kind: ProfileKind;
-  readonly profile: ProfileReference;
-  readonly entry: MarketplaceEntry;
-}

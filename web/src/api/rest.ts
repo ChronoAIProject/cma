@@ -33,27 +33,14 @@ import { readWorkspaceDetail } from './rest/workspaceRead';
 /** The write succeeded; a failed detail read must not release its command key. */
 export class CreatedResourceReadError extends Error {
   constructor(
-    readonly resource: 'Sandbox' | 'Workspace',
     readonly resourceId: string,
     cause: unknown,
   ) {
     super(
-      `${resource} created, but its details could not be loaded. Retry to load the existing ${resource}.`,
+      'Workspace created, but its details could not be loaded. Retry to load the existing Workspace.',
       { cause },
     );
     this.name = 'CreatedResourceReadError';
-  }
-}
-
-async function createdDetail<Value>(
-  resource: 'Sandbox' | 'Workspace',
-  id: string,
-  read: () => Promise<Value>,
-): Promise<Value> {
-  try {
-    return await read();
-  } catch (cause) {
-    throw new CreatedResourceReadError(resource, id, cause);
   }
 }
 
@@ -278,59 +265,18 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
     },
     replayAgent: (id, options) => sdk.agui.replay(id, options),
     runAgent: (request, options) => sdk.agui.run(request, options),
-    createSandbox: async (input, options) => {
-      const created = await sdk.sandboxes.create(
-        {
-          sandbox_profile: { id: input.sandboxProfile.id, revision: input.sandboxProfile.revision },
-          name: input.name,
-          trust_confirmed: input.trustConfirmed,
-          commands_digest: input.commandsDigest,
-        },
-        options,
-      );
-      return createdDetail('Sandbox', created.id, async () =>
-        sandboxDetail(await sdk.sandboxes.read(created.id, { signal: options.signal })),
-      );
-    },
-    createWorkspace: async (sandboxId, input, options) => {
-      const created = await sdk.workspaces.create(
-        sandboxId,
-        {
-          workspace_profile: {
-            id: input.workspaceProfile.id,
-            revision: input.workspaceProfile.revision,
-          },
-          trust_confirmed: input.trustConfirmed,
-          commands_digest: input.commandsDigest,
-        },
-        options,
-      );
-      return createdDetail('Workspace', created.id, async () =>
-        workspaceDetail(await sdk.workspaces.read(created.id, { signal: options.signal })),
-      );
-    },
     createInlineWorkspace: async (
       sandboxId: string,
       input: CreateInlineWorkspaceInput,
       options,
     ) => {
       const created = await sdk.workspaces.createInline(sandboxId, input, options);
-      return createdDetail('Workspace', created.id, async () =>
-        workspaceDetail(await sdk.workspaces.read(created.id, { signal: options.signal })),
-      );
+      try {
+        return workspaceDetail(await sdk.workspaces.read(created.id, { signal: options.signal }));
+      } catch (cause) {
+        throw new CreatedResourceReadError(created.id, cause);
+      }
     },
-    createAgent: async (workspaceId, input, options) =>
-      agentDetail(
-        await sdk.agents.create(
-          workspaceId,
-          {
-            agent_profile: { id: input.agentProfile.id, revision: input.agentProfile.revision },
-            title: input.title,
-            first_message: input.firstMessage,
-          },
-          options,
-        ),
-      ),
     pauseSandbox: async (id, options) => (await sdk.sandboxes.pause(id, options)).revision,
     reviveSandbox: async (id, options) => (await sdk.sandboxes.revive(id, options)).revision,
     setSandboxAlwaysOn: async (id, alwaysOn, expectedRevision, options) => {

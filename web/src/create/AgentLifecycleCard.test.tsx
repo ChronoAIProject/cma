@@ -3,7 +3,6 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { agentClient } from '../test/agent';
 import { workspaceFixture } from '../test/hierarchy';
-import { creationClient } from '../test/creation';
 import type { AgentLifecycleOperationView, CmaWebClient } from '../api/client';
 import { connectionClient, type ConnectionReport } from '../connections/client';
 import { AgentLifecycleCard } from './AgentLifecycleCard';
@@ -275,10 +274,8 @@ it('keeps contextual Agent creation in the selected workspace and recovers only 
         request={{ kind: 'new_agent', workspaceId: 'wsp_1' }}
         client={client}
         viewerId="owner"
-        catalog={creationClient()}
         onClose={vi.fn()}
         onCreated={vi.fn()}
-        onChanged={vi.fn()}
         canCreateSandbox={false}
       />,
     );
@@ -407,10 +404,8 @@ it('retains the contextual Sandbox and keeps its recovery separate from global c
         request={{ kind: 'new_agent', sandboxId: 'sbx_1' }}
         client={client}
         viewerId="owner"
-        catalog={creationClient()}
         onClose={vi.fn()}
         onCreated={vi.fn()}
-        onChanged={vi.fn()}
         canCreateSandbox={false}
       />,
     );

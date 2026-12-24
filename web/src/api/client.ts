@@ -6,10 +6,7 @@ import type {
   AgentTranscript,
   AgentUsage,
   ConfiguredSandboxCapacity,
-  CreateAgentInput,
   CreateInlineWorkspaceInput,
-  CreateSandboxInput,
-  CreateWorkspaceInput,
   ProfileReference,
   ResourcePage,
   SandboxDetail,
@@ -334,22 +331,11 @@ export interface CmaWebClient {
   readSandboxEvents(id: string, options?: PageOptions<number>): Promise<readonly SandboxEvent[]>;
   replayAgent(threadId: string, options: AgentStreamOptions): Promise<void>;
   runAgent(request: AgentRunRequest, options: AgentStreamOptions): Promise<void>;
-  createSandbox(input: CreateSandboxInput, options: CommandOptions): Promise<SandboxDetail>;
-  createWorkspace(
-    sandboxId: string,
-    input: CreateWorkspaceInput,
-    options: CommandOptions,
-  ): Promise<WorkspaceDetail>;
   createInlineWorkspace(
     sandboxId: string,
     input: CreateInlineWorkspaceInput,
     options: CommandOptions,
   ): Promise<WorkspaceDetail>;
-  createAgent(
-    workspaceId: string,
-    input: CreateAgentInput,
-    options: CommandOptions,
-  ): Promise<AgentDetail>;
   pauseSandbox(id: string, options: CommandOptions): Promise<number>;
   reviveSandbox(id: string, options: CommandOptions): Promise<number>;
   setSandboxAlwaysOn(
@@ -395,10 +381,7 @@ export const unavailableClient: CmaWebClient = {
   readSandboxEvents: unavailable,
   replayAgent: unavailable,
   runAgent: unavailable,
-  createSandbox: unavailable,
-  createWorkspace: unavailable,
   createInlineWorkspace: unavailable,
-  createAgent: unavailable,
   pauseSandbox: unavailable,
   reviveSandbox: unavailable,
   setSandboxAlwaysOn: unavailable,

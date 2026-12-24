@@ -2,7 +2,6 @@ import { verifiedEntryHeaders } from './public-entry-binding.fixture';
 import { test, expect, type Page } from '@playwright/test';
 import type { Launch, TriggerPreview } from '@cma/client';
 import { LocalStartup, recorded } from './agent-startup-fixtures';
-import { buildSandboxHarness, sandboxHarnessPath } from './credential-sandbox.fixture';
 
 // The refusal is announced by a live alert. A replaced alert can still be
 // leaving the page, hidden and inert, with the same text; role queries skip it.
@@ -11,30 +10,22 @@ const accountMismatch = (page: Page) =>
     .getByRole('alert')
     .filter({ hasText: 'Sign in with the same CMA account that made this request.' });
 
-let sandboxHarness: Awaited<ReturnType<typeof buildSandboxHarness>>;
-test.beforeAll(async () => {
-  sandboxHarness = await buildSandboxHarness();
-});
-
-for (const surface of ['sandbox', 'landing', 'review'] as const) {
+for (const surface of ['landing', 'review'] as const) {
   test(`LOCAL ${surface} credential recovery preserves choices and separates refusal from transport retry`, async ({
     page,
     baseURL,
   }, info) => {
     const boundary = new LocalStartup();
     await boundary.route(page, baseURL!);
-    if (surface === 'sandbox') await sandboxHarness(page, baseURL!);
     let launch: Launch = {
       ...recorded<Launch>('launches.json', 'launch-ready-create'),
       public_id: 'pub_credential',
       review: { needs: [{ type: 'owner_requires_review' }], can_start_now: false },
     };
     const commandPath =
-      surface === 'sandbox'
-        ? '/api/v1/sandboxes'
-        : surface === 'landing'
-          ? '/api/v2/triggers/public/pub_credential/launches'
-          : `/api/v1/launches/${launch.id}/start`;
+      surface === 'landing'
+        ? '/api/v2/triggers/public/pub_credential/launches'
+        : `/api/v1/launches/${launch.id}/start`;
     const commands: { key?: string; body: unknown; bytes: string | null }[] = [];
     const loginReturns: string[] = [];
     const entryProbes: string[] = [];
@@ -93,21 +84,16 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
             409,
           );
         if (commands.length === 2) return route.abort('connectionfailed');
-        if (surface !== 'sandbox') {
-          const started = recorded<Launch>('launches.json', 'launch-ready-start');
-          launch = {
-            ...started,
-            public_id: launch.public_id,
-            confirmations: started.confirmations.map((confirmation) => ({
-              ...confirmation,
-              surface: surface === 'landing' ? 'landing' : 'review',
-            })),
-          };
-        }
-        return reply(
-          surface === 'sandbox' ? boundary.sandbox : launch,
-          surface === 'review' ? 202 : 201,
-        );
+        const started = recorded<Launch>('launches.json', 'launch-ready-start');
+        launch = {
+          ...started,
+          public_id: launch.public_id,
+          confirmations: started.confirmations.map((confirmation) => ({
+            ...confirmation,
+            surface,
+          })),
+        };
+        return reply(launch, surface === 'review' ? 202 : 201);
       }
       if (
         url.pathname === '/api/v1/triggers/public/pub_credential/entry-intent' &&
@@ -118,12 +104,6 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
         return reply({ accepted: false });
       }
       if (request.method() !== 'GET') return route.fallback();
-      if (url.pathname === '/api/v1/sandbox-profiles') return reply({ items: [] });
-      if (url.pathname === '/api/v1/sandbox-profiles/sbp_route/revisions/1')
-        return reply({
-          ...recorded<object>('profiles.json', 'sandbox-profile-exact-revision'),
-          profile_id: 'sbp_route',
-        });
       if (url.pathname === '/api/v1/triggers/public/pub_credential')
         return reply({
           ...recorded<TriggerPreview>('triggers.json', 'triggers-preview'),
@@ -143,24 +123,9 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
       await page.addInitScript(() => {
         window.open = () => null;
       });
-    await page.goto(
-      surface === 'sandbox'
-        ? sandboxHarnessPath
-        : surface === 'landing'
-          ? '/t/pub_credential'
-          : `/launches/${launch.id}`,
-    );
-    if (surface === 'sandbox') {
-      const dialog = page.getByRole('dialog', { name: 'New sandbox', exact: true });
-      await dialog.getByRole('radio', { name: 'Default', exact: true }).check();
-      await dialog
-        .getByRole('button', { name: 'Select Deployment default Version 1', exact: true })
-        .click();
-      await dialog.getByLabel('Name (optional)', { exact: true }).fill('Preserved setup draft');
-    }
+    await page.goto(surface === 'landing' ? '/t/pub_credential' : `/launches/${launch.id}`);
     const command = page.getByRole('button', {
-      name:
-        surface === 'sandbox' ? 'Create sandbox' : surface === 'landing' ? 'Try it' : 'Continue',
+      name: surface === 'landing' ? 'Try it' : 'Continue',
       exact: true,
     });
     await expect(command).toBeEnabled();
@@ -203,7 +168,7 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
       await page.getByRole('link', { name: 'Open CMA sign-in', exact: true }).click();
     }
     await expect.poll(() => loginReturns.length).toBe(1);
-    expect(loginReturns).toEqual([surface === 'sandbox' ? '/' : '/t/pub_credential']);
+    expect(loginReturns).toEqual(['/t/pub_credential']);
     sessionSubject = 'different-owner';
     await page.getByRole('button', { name: 'Check signed-in account', exact: true }).click();
     await expect(accountMismatch(page)).toBeVisible();
@@ -213,17 +178,12 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
     await page.getByRole('button', { name: 'Check signed-in account', exact: true }).click();
     await expect(command).toBeEnabled();
     expect(commands).toHaveLength(1);
-    if (surface === 'sandbox')
-      await expect(page.getByLabel('Name (optional)', { exact: true })).toHaveValue(
-        'Preserved setup draft',
-      );
     sessionSubject = 'different-owner';
     await command.click();
     await expect(accountMismatch(page)).toBeVisible();
     expect(commands).toHaveLength(1);
     const checkedRetry = page.getByRole('button', {
-      name:
-        surface === 'sandbox' ? 'Retry creation' : surface === 'landing' ? 'Try it' : 'Try again',
+      name: surface === 'landing' ? 'Try it' : 'Try again',
       exact: true,
     });
     const recover = async () => {
@@ -237,31 +197,25 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
     await recover();
     expect(commands).toHaveLength(1);
     await checkedRetry.click();
-    const ambiguousRetry = page.getByRole('button', {
-      name: surface === 'sandbox' ? 'Retry creation' : 'Try again',
-      exact: true,
-    });
+    const ambiguousRetry = page.getByRole('button', { name: 'Try again', exact: true });
     await expect(ambiguousRetry).toBeEnabled();
     expect(commands).toHaveLength(2);
     sessionSubject = 'different-owner';
     await ambiguousRetry.click();
     await expect(accountMismatch(page)).toBeVisible();
     expect(commands).toHaveLength(2);
-    if (surface !== 'sandbox') {
-      await page.reload();
-      await expect(page.getByRole('region', { name: 'CMA sign-in required' })).toBeVisible();
-      await page.getByRole('button', { name: 'Sign in to CMA', exact: true }).click();
-      if (surface === 'review')
-        await page.getByRole('link', { name: 'Open CMA sign-in', exact: true }).click();
-      await page.getByRole('button', { name: 'Check signed-in account', exact: true }).click();
-      await expect(accountMismatch(page)).toBeVisible();
-      expect(commands).toHaveLength(2);
-    }
+    await page.reload();
+    await expect(page.getByRole('region', { name: 'CMA sign-in required' })).toBeVisible();
+    await page.getByRole('button', { name: 'Sign in to CMA', exact: true }).click();
+    if (surface === 'review')
+      await page.getByRole('link', { name: 'Open CMA sign-in', exact: true }).click();
+    await page.getByRole('button', { name: 'Check signed-in account', exact: true }).click();
+    await expect(accountMismatch(page)).toBeVisible();
+    expect(commands).toHaveLength(2);
     await recover();
     expect(commands).toHaveLength(2);
     await checkedRetry.click();
-    if (surface === 'sandbox') await page.waitForURL('/sandboxes/sbx_route');
-    else if (surface === 'landing') await page.waitForURL(`/launches/${launch.id}`);
+    if (surface === 'landing') await page.waitForURL(`/launches/${launch.id}`);
     else await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(commands).toHaveLength(3);
     expect(commands.every(({ key }) => typeof key === 'string' && key.length > 0)).toBe(true);
@@ -270,9 +224,7 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
     expect(commands[1]?.bytes).toBe(commands[0]?.bytes);
     expect(commands[2]).toEqual(commands[1]);
     await page.reload();
-    await expect(
-      page.locator(surface === 'sandbox' ? '.sandbox-page' : '.public-progress'),
-    ).toBeVisible();
+    await expect(page.locator('.public-progress')).toBeVisible();
     expect(commands).toHaveLength(3);
     expect(boundary.writes).toEqual([]);
     expect(boundary.unexpected).toEqual([]);
@@ -281,17 +233,14 @@ for (const surface of ['sandbox', 'landing', 'review'] as const) {
     await info.attach('local-credential-boundary', {
       body: JSON.stringify({
         mocked: true,
-        boundary:
-          surface === 'sandbox'
-            ? 'built_retained_component_public_http'
-            : 'built_application_public_http',
+        boundary: 'built_application_public_http',
         surface,
         providerLoginExecuted: false,
         renewableCredentialsProven: false,
         commands: 2,
         writes: 3,
         blockedDispatches: 2,
-        reloadedUnsettledCommand: surface !== 'sandbox',
+        reloadedUnsettledCommand: true,
         captures: 6,
         entryProbes: entryProbes.length,
       }),

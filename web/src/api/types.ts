@@ -340,24 +340,6 @@ export interface AgentRunRequest {
   }[];
 }
 
-export interface ProfileSelection {
-  readonly id: string;
-  readonly revision: number;
-}
-
-export interface CreateSandboxInput {
-  readonly sandboxProfile: ProfileSelection;
-  readonly name?: string;
-  readonly trustConfirmed?: boolean;
-  readonly commandsDigest?: string;
-}
-
-export interface CreateWorkspaceInput {
-  readonly workspaceProfile: ProfileSelection;
-  readonly trustConfirmed?: boolean;
-  readonly commandsDigest?: string;
-}
-
 export type InlineWorkspaceSource =
   | { readonly type: 'git_repository'; readonly url: string; readonly reference?: string }
   | { readonly type: 'empty' };
@@ -365,10 +347,4 @@ export type InlineWorkspaceSource =
 export interface CreateInlineWorkspaceInput {
   readonly source: InlineWorkspaceSource;
   readonly name?: string;
-}
-
-export interface CreateAgentInput {
-  readonly agentProfile: ProfileSelection;
-  readonly title?: string;
-  readonly firstMessage?: string;
 }
