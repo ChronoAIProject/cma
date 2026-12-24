@@ -1,0 +1,101 @@
+import type { AgentDetail, AgentLiveEvent, WorkspaceDetail } from '../../api/types';
+import type { ConversationState } from '../model';
+import type { AgentV2Session } from '../transport/client';
+import type { RecordPlace } from './earlierMessages';
+
+/** Where an Agent lives. It never moves, so an answer that names another place is refused. */
+export interface Place {
+  readonly workspaceId: string;
+  readonly sandboxId: string;
+}
+
+export interface Details {
+  readonly detail: AgentDetail;
+  readonly workspace: WorkspaceDetail;
+}
+
+export type History = 'loading' | 'complete' | 'unavailable';
+
+/** Applied at once to the conversation that is held at that moment, and to nothing else. */
+export type Change = (current: ConversationState, history: History) => ConversationState;
+
+export interface LoadRequest {
+  readonly signal: AbortSignal;
+  /** Workspace and Sandbox, if the check of access has named them. */
+  readonly place?: Place;
+  /**
+   * Whether to show what is there before the history is, and to end with `unavailable` if the
+   * history has a gap. Without it a load ends complete or fails.
+   */
+  readonly parts: boolean;
+  /** The account was just checked. What was read right before may be shown. */
+  readonly onChecked?: () => void;
+}
+
+export interface LoadedPart {
+  readonly details: Details;
+  readonly history: History;
+  /** The stream can start at the position of this part. */
+  readonly streamable: boolean;
+  readonly change: Change;
+}
+
+export interface FollowRequest {
+  readonly signal: AbortSignal;
+  /** The stream starts at the position of this conversation. */
+  readonly from: ConversationState;
+  /** Stops at the present end instead of waiting for more. */
+  readonly once?: boolean;
+}
+
+export type StreamFact =
+  /** The server accepted the request. It has not sent anything yet and may close at once. */
+  | { readonly type: 'accepted'; readonly change?: Change }
+  | {
+      readonly type: 'event';
+      readonly change: Change;
+      /** The Agent can take its first message, or its paused Sandbox is running again. */
+      readonly about?: { readonly news: 'prepared' | 'resumed'; readonly at: string };
+    };
+
+/**
+ * One conversation on the server, in the protocol this tab has chosen. A call makes its requests
+ * once. It never waits, repeats or shows anything, and what it reports belongs to the account
+ * that was checked right before.
+ */
+export interface Connection {
+  /** Reports each part as soon as it may be shown and ends with the last one. */
+  readonly load: (request: LoadRequest, show: (part: LoadedPart) => void) => Promise<void>;
+  readonly readDetails: (place: Place, signal: AbortSignal) => Promise<Details>;
+  /** The detail alone, for an Agent that is being prepared. */
+  readonly readDetail: (signal: AbortSignal) => Promise<AgentDetail>;
+  /** One stream. It ends when the server closes it and fails with the error otherwise. */
+  readonly follow: (request: FollowRequest, report: (fact: StreamFact) => void) => Promise<void>;
+  /**
+   * Present if the answer to a message carries its events. The stream pauses while one is sent.
+   * Takes the conversation at that moment and gives what reads the events of the answer.
+   */
+  readonly answer?: (
+    from: ConversationState,
+    report: (fact: StreamFact) => void,
+  ) => (event: AgentLiveEvent) => void;
+  /** For the places that still send with it. Part D removes it. */
+  readonly session?: AgentV2Session;
+}
+
+/** What sending needs from the check that opened the conversation. */
+export interface CheckedAccount {
+  readonly user: string;
+  /** Asks the server who is signed in, before every request that sends. Fails for another one. */
+  readonly check: (signal?: AbortSignal) => Promise<void>;
+  /** Looks only at this tab, and fails once it belongs to another account. */
+  readonly requireCurrent: () => void;
+  /** Where this tab saves the messages of this Agent. */
+  readonly record: Pick<RecordPlace, 'key' | 'epoch'>;
+}
+
+export interface Connected {
+  readonly connection: Connection;
+  /** Absent for a page that keeps no records, such as one without a sign-in. */
+  readonly account?: CheckedAccount;
+}

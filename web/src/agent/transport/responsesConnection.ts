@@ -1,0 +1,164 @@
+import type { CmaWebClient } from '../../api/client';
+import { currentTransportUser } from '../../auth/retryMetadata';
+import { foregroundAccount, type ReadRuntime } from '../../data/readRuntime';
+import type { Change, Connection, History, LoadedPart, StreamFact } from '../live/connection';
+import type { ReadyAgent } from '../loadAgent';
+import { refreshConversation } from '../reopenAgent';
+import { ApprovalBaselineRequired } from './approvalBaseline';
+import type { AgentV2Session } from './client';
+import { sameApprovalProjection, withApprovalProjection } from './externalApprovalProjection';
+import { ConversationHydration } from './hydration';
+import { loadV2Agent } from './load';
+import type { takeOpeningReads } from './openingReads';
+import { readAgentDetails } from './projections';
+import { noteTerminalProjection, terminalFrameTiming } from './terminalTiming';
+
+const noReviews = { supported: false, canReview: false };
+
+/** The rich events of the new protocol. The account is checked before and after every read. */
+export function responsesConnection(
+  client: CmaWebClient,
+  runtime: ReadRuntime,
+  session: AgentV2Session,
+  prepared?: ReturnType<typeof takeOpeningReads>,
+): Connection {
+  const agentId = session.journal.agentId;
+  const hydration = new ConversationHydration();
+  let opening = prepared;
+  let refusedReviews = 0;
+  let streams = 0;
+  let streamedAt: number | undefined;
+
+  /** The page checks the account itself when its tab returns. The first stream joins that check. */
+  const checkForStream = async (signal: AbortSignal) => {
+    const { provider, after } = foregroundAccount(runtime);
+    const returned = streamedAt !== undefined && streamedAt < after;
+    streamedAt = Date.now();
+    if (!provider || !returned) return session.authorize(signal);
+    const user = await currentTransportUser(provider, after)(signal);
+    signal.throwIfAborted();
+    session.assertOwner(user);
+  };
+
+  return {
+    session,
+    async load({ signal, place, parts, onChecked }, show) {
+      const reads = opening;
+      opening = undefined;
+      if (parts) hydration.reset();
+      const refusedBefore = refusedReviews;
+      const part = (ready: ReadyAgent, history: History): LoadedPart => ({
+        details: { detail: ready.detail, workspace: ready.workspace },
+        history,
+        streamable: ready.conversation.agentCursor !== undefined,
+        change(current, held) {
+          const next =
+            held === 'complete'
+              ? refreshConversation(current, { ...ready, durableEvents: [] })
+              : history === 'loading' && isBlank(ready)
+                ? current
+                : hydration.merge(ready.conversation, agentId, history === 'complete');
+          // This answer is older than the refusal, so it cannot bring reviews back.
+          return refusedReviews === refusedBefore ? next : withApprovalProjection(next, noReviews);
+        },
+      });
+      try {
+        const ready = await loadV2Agent(
+          client,
+          agentId,
+          signal,
+          session,
+          parts,
+          undefined,
+          place && { agentId, ...place },
+          parts ? (partial) => show(part(partial, 'loading')) : undefined,
+          onChecked,
+          reads?.read,
+        );
+        show(part(ready, ready.historyUnavailable ? 'unavailable' : 'complete'));
+      } finally {
+        reads?.dispose();
+      }
+    },
+    async readDetails(place, signal) {
+      await session.authorize(signal);
+      const details = await readAgentDetails(client, agentId, place, signal);
+      await session.authorize(signal);
+      return details;
+    },
+    async readDetail(signal) {
+      await session.authorize(signal);
+      const detail = await client.readAgent(agentId, { signal });
+      signal.throwIfAborted();
+      return detail;
+    },
+    async follow({ signal, from, once }, report) {
+      await checkForStream(signal);
+      const stream = ++streams;
+      let confirm: ReturnType<typeof terminalFrameTiming>;
+      await session.events.events(agentId, {
+        signal,
+        afterCursor: from.agentCursor,
+        follow: once ? false : undefined,
+        externalApprovals: true,
+        messageBindings: true,
+        toolOutput: true,
+        toolExitCodes: true,
+        retainedOutput: true,
+        liveTimestamps: true,
+        onExternalApprovalProjection(reviews) {
+          signal.throwIfAborted();
+          let refused = false;
+          report({
+            type: 'accepted',
+            change(current) {
+              const known = current.externalApprovalProjection;
+              refused = known !== undefined && !sameApprovalProjection(known, reviews);
+              return withApprovalProjection(current, refused ? noReviews : reviews);
+            },
+          });
+          if (!refused) return;
+          refusedReviews += 1;
+          throw new ApprovalBaselineRequired('policy');
+        },
+        onEvent(frame) {
+          signal.throwIfAborted();
+          session.journal.read();
+          confirm = terminalFrameTiming(frame, stream);
+          const change: Change = (current, held) => {
+            const next = hydration.applyV2(current, frame, agentId, held !== 'complete');
+            noteTerminalProjection(current, next, frame, signal);
+            return next;
+          };
+          report({ type: 'event', change, about: newsOf(frame) });
+        },
+        onCursor(cursor) {
+          confirm?.(cursor);
+          confirm = undefined;
+        },
+      });
+    },
+  };
+}
+
+function isBlank({ conversation }: ReadyAgent) {
+  return (
+    conversation.agentCursor === undefined &&
+    conversation.cursor === 0 &&
+    conversation.messages.length === 0
+  );
+}
+
+type Frame = Parameters<ConversationHydration['applyV2']>[1];
+
+function newsOf(frame: Frame): Extract<StreamFact, { type: 'event' }>['about'] {
+  if (frame.type !== 'cma.agent.event') return;
+  const { kind, appended_at: at } = frame.data;
+  if (kind?.type === 'conversation_available') return { news: 'prepared', at };
+  if (
+    kind?.type === 'status_changed' &&
+    kind.from === 'paused' &&
+    (kind.to === 'ready' || kind.to === 'working')
+  )
+    return { news: 'resumed', at };
+}

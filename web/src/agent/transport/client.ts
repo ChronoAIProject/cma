@@ -168,6 +168,11 @@ export class AgentV2Session {
     if (!authority.canRead()) throw new DOMException('Read unavailable', 'AbortError');
   }
 
+  /** A message must not wait for the check of a background read either. */
+  async authorizeInput(signal?: AbortSignal): Promise<void> {
+    return this.checkIdentity(this.inputUser, signal);
+  }
+
   /** Cancel must not wait for an unrelated projection's identity request. */
   async authorizeCancel(signal?: AbortSignal): Promise<void> {
     return this.checkIdentity((attempt) => this.cancelUser(attempt, { manual: true }), signal);
@@ -355,6 +360,11 @@ export class AgentV2Session {
   }
 }
 
+export interface OpenOptions extends ReadOptions {
+  /** The account that the page shows. Nothing is saved or read for another one. */
+  readonly owner?: string;
+}
+
 /** The authenticated server flag selects a new tab; retained v2 work keeps its transport. */
 export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
   const gate = createIdentityGate(options.currentUser);
@@ -368,7 +378,7 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
   const sessions = new Map<string, AgentV2Session>();
   const select = async (
     agent: string,
-    read: ReadOptions = {},
+    read: OpenOptions = {},
     expectedOwner?: string,
     onIdentity?: (session: AgentV2Session) => void,
     onFinalCheck?: () => void,
@@ -381,6 +391,7 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     checkIdentity?.();
     if (expectedOwner !== undefined && user !== expectedOwner) throw new IdentityChangedError();
     if (user === undefined) throw new Error('Sign in to open this Agent.');
+    if (read.owner !== undefined && user !== read.owner) throw new IdentityChangedError();
     const journal = agentTransportJournal(options.storage, user, agent);
     const session = new AgentV2Session(
       sdk,
@@ -395,7 +406,9 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     let enabled = false;
     if (selected === undefined) {
       try {
-        const eligibility = await sdk.agentEventsV2.readTransportEligibility(read);
+        const eligibility = await sdk.agentEventsV2.readTransportEligibility({
+          signal: read.signal,
+        });
         enabled = eligibility.enabled && eligibility.live_fragments;
       } catch (error) {
         read.signal?.throwIfAborted();
@@ -416,7 +429,7 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     sessions.set(agent, session);
     return selected === 'responses_v2' ? session : undefined;
   };
-  const open = (agent: string, read: ReadOptions = {}) => select(agent, read);
+  const open = (agent: string, read: OpenOptions = {}) => select(agent, read);
   const legacySession = (agent: string | undefined, owner: string | undefined) => {
     const session = agent === undefined ? undefined : sessions.get(agent);
     if (session?.owner !== owner) return undefined;

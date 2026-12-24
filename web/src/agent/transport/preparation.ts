@@ -1,6 +1,6 @@
 import { raceWithAbortSignal } from '@cma/client';
 import type { ReadOptions } from '../../api/client';
-import type { AgentV2Session } from './client';
+import type { AgentV2Session, OpenOptions } from './client';
 import { createIdentityHandoff, type CurrentUser } from './identityGate';
 
 export interface AgentTransportPreparation {
@@ -45,7 +45,7 @@ export function createTransportPreparation(
     onIdentity: (session: AgentV2Session) => void,
     onFinalCheck: () => void,
   ) => Promise<AgentV2Session | undefined>,
-  open: (agent: string, read: ReadOptions) => Promise<AgentV2Session | undefined>,
+  open: (agent: string, read: OpenOptions) => Promise<AgentV2Session | undefined>,
   check: CurrentUser,
 ) {
   let prepared: PreparedTransport | undefined;
@@ -172,12 +172,12 @@ export function createTransportPreparation(
           : create(agent, owner);
       return retain(value, 'opening');
     },
-    async openForLoad(agent: string, read: ReadOptions = {}): Promise<AgentV2Session | undefined> {
+    async openForLoad(agent: string, read: OpenOptions = {}): Promise<AgentV2Session | undefined> {
       read.signal?.throwIfAborted();
       const value = prepared;
       if (value === undefined || !value.transferred) return open(agent, read);
       prepared = undefined;
-      if (value.agent !== agent) {
+      if (value.agent !== agent || (read.owner !== undefined && value.owner !== read.owner)) {
         value.request.abort();
         return open(agent, read);
       }
