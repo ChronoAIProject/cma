@@ -125,8 +125,11 @@ for (const width of [390, 1600]) {
         await page
           .getByRole('button', { name: `New agent in ${fixture.workspace.name}`, exact: true })
           .click();
-        const dialog = page.getByRole('dialog', { name: 'New task', exact: true });
-        await dialog.getByRole('button', { name: 'Create agent without a task' }).click();
+        await page
+          .getByRole('dialog', { name: 'New task', exact: true })
+          .getByRole('button', { name: 'Create agent without a task' })
+          .click();
+        const dialog = page.getByRole('dialog', { name: 'New agent', exact: true });
         const label = dialog.getByText('GitHub repository (optional)', { exact: true });
         await expect(label).toHaveCSS('font-size', '12px');
         await expect(label).toHaveCSS('font-weight', '500');

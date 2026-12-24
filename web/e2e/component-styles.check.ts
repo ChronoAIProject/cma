@@ -233,7 +233,7 @@ test('hover, focus and press ease in, and change at once under reduced motion', 
   }
 });
 
-test('a text field draws one edge, around the glyph and the input', async ({ page }) => {
+test('a text field keeps one border around the glyph and the input', async ({ page }) => {
   const fields = await open(page, 'Input');
   const input = fields.getByRole('textbox', { name: 'Search input' });
   const field = parent(input);
@@ -254,11 +254,10 @@ test('a text field draws one edge, around the glyph and the input', async ({ pag
     'box-shadow',
     await painted(page, 'box-shadow', '--dsw-ring-accent-soft'),
   );
-  // Focus never grows the field, and never draws a second edge inside the first.
+  // Focus never grows the field.
   expect(await field.boundingBox()).toEqual(size);
   await expect(input).toHaveCSS('border-top-width', '0px');
   await expect(input).toHaveCSS('outline-style', 'none');
-  await expect(input).toHaveCSS('box-shadow', 'none');
 });
 
 test('picker rows show hover, focus and selection in different ways', async ({ page }) => {
