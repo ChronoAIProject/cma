@@ -30,7 +30,7 @@ export type AgentResourceState =
     }
   | ({ readonly status: 'ready' } & ReadyAgent);
 
-export type AgentCommand = 'send' | 'interrupt' | 'approval' | 'stop' | 'delete' | 'restart';
+export type AgentCommand = 'send' | 'interrupt' | 'approval' | 'restart';
 export type ApprovalDecision = 'allow' | 'deny' | 'abort';
 
 export interface AgentController {
@@ -87,9 +87,7 @@ export interface AgentController {
     onOrdinaryInput?: () => void,
   ) => Promise<void>;
   readonly approve: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
-  readonly stop: () => Promise<void>;
   readonly restart?: () => Promise<void>;
-  readonly delete: () => Promise<void>;
 }
 
 export interface AgentControllerOptions {
@@ -100,5 +98,4 @@ export interface AgentControllerOptions {
   readonly authorizedLineage?: AgentLoadLineage;
   readonly summary?: AgentSummary;
   readonly onHierarchyChange?: () => void;
-  readonly onDeleted?: () => void;
 }

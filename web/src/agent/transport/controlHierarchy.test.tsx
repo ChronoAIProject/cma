@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { AGENT_DETAIL } from '../../test/agent';
 import { useAgentController } from '../controller';
 import { binding, harness, item, json, page } from './controller.fixture';
 
@@ -47,10 +48,19 @@ it('admits paired Interrupt and Send without refreshing the resource hierarchy',
   expect(onHierarchyChange).not.toHaveBeenCalled();
 });
 
-it('refreshes the resource hierarchy after stopping the whole Agent', async () => {
-  const { h, view, onHierarchyChange } = await activeAgent();
-  h.client.stopAgent = vi.fn(async () => undefined);
-  await act(() => view.result.current.stop());
-  expect(h.client.stopAgent).toHaveBeenCalledOnce();
+it('refreshes the resource hierarchy after restarting the whole Agent', async () => {
+  const h = harness();
+  h.client.readAgent = async () => ({
+    ...AGENT_DETAIL,
+    status: 'stopped',
+    restartAvailable: true,
+  });
+  h.client.restartAgent = vi.fn(async () => undefined);
+  const onHierarchyChange = vi.fn();
+  const view = renderHook(() => useAgentController(h.client, 'agt_1', { onHierarchyChange }));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  onHierarchyChange.mockClear();
+  await act(() => view.result.current.restart!());
+  expect(h.client.restartAgent).toHaveBeenCalledOnce();
   expect(onHierarchyChange).toHaveBeenCalledOnce();
 });

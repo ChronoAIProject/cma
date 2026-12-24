@@ -490,7 +490,6 @@ it('keeps the latest transcript and input available while incomplete rich histor
     await result.current.send('Continue while activity recovers');
     await result.current.interrupt();
     await result.current.approve('approval', 'allow');
-    await result.current.stop();
   });
   expect(h.streaming).toBe(false);
   expect(h.post).toHaveBeenCalledOnce();

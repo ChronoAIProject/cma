@@ -358,7 +358,6 @@ export function useAgentController(
     setRequestRevision,
     applyLive,
     reload,
-    refreshDetail,
     errorMessage,
     onIdentityChange,
     options,

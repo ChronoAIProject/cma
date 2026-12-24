@@ -38,15 +38,9 @@ export function lifecycleCommands(
   return {
     interruptForControl: () => interrupt(true),
     interrupt: () => interrupt(false),
-    stop: () =>
-      command('stop', (id, key, signal) => client.stopAgent(id, { idempotencyKey: key, signal })),
     restart:
       restartAgent &&
       (() =>
         command('restart', (id, key, signal) => restartAgent(id, { idempotencyKey: key, signal }))),
-    delete: () =>
-      command('delete', (id, key, signal) =>
-        client.deleteAgent(id, { idempotencyKey: key, signal }),
-      ),
   };
 }
