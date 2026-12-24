@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   changeInput,
+  commandOf,
   composer,
   messageView,
+  nextKey,
   noInput,
+  onScreen,
   perhapsShown,
   repeatable,
   restoredInput,
@@ -12,7 +15,7 @@ import {
   type InputEvent,
   type InputMessage,
   type MessageResult,
-  type QueueChange,
+  type OwnMessage,
   type QueueRow,
 } from './input';
 
@@ -20,36 +23,36 @@ const NOW = 1000;
 const change = (input: Input, ...events: readonly InputEvent[]) =>
   events.reduce((state, event) => changeInput(state, event, NOW), input);
 
-const hello: Omit<InputMessage, 'delivery'> = {
+const hello: Omit<OwnMessage, 'delivery'> = {
   id: 'key-1',
   text: 'Hello',
   request: { kind: 'message' },
   from: { signIn: 'sign-in-1', after: 10 },
 };
+const expired = { phase: 'ended', commandId: 'cmd-1', outcome: 'expired' } as const;
+const lost = { phase: 'ended', commandId: 'cmd-1', outcome: 'uncertain' } as const;
+const unclear = { phase: 'unknown', because: 'signed-in-again' } as const;
 const phases = {
   sending: { ...hello, delivery: { phase: 'sending' } },
   checking: { ...hello, delivery: { phase: 'checking' } },
   'checking by itself': { ...hello, delivery: { phase: 'checking', automatic: true } },
   unconfirmed: { ...hello, delivery: { phase: 'unconfirmed' } },
-  unknown: { ...hello, delivery: { phase: 'unknown', because: 'signed-in-again' } },
-  'unknown, in the box': {
-    ...hello,
-    delivery: { phase: 'unknown', because: 'signed-in-again' },
-    inBox: true,
-  },
+  unknown: { ...hello, delivery: unclear },
+  'unknown, in the box': { ...hello, delivery: unclear },
   refused: { ...hello, delivery: { phase: 'refused' } },
-  'refused, in the box': { ...hello, delivery: { phase: 'refused' }, inBox: true },
+  'refused, in the box': { ...hello, delivery: { phase: 'refused' } },
   accepted: { ...hello, delivery: { phase: 'accepted', commandId: 'cmd-1' } },
-  ended: { ...hello, delivery: { phase: 'ended', outcome: 'expired' } },
-  'ended, in the box': {
-    ...hello,
-    delivery: { phase: 'ended', outcome: 'expired' },
-    inBox: true,
-  },
-} as const satisfies Record<string, InputMessage>;
+  started: { ...hello, delivery: { phase: 'accepted', commandId: 'cmd-1', started: true } },
+  ended: { ...hello, delivery: expired },
+  'ended, in the box': { ...hello, delivery: expired },
+  lost: { ...hello, delivery: lost },
+  'lost, in the box': { ...hello, delivery: lost },
+} as const satisfies Record<string, OwnMessage>;
 type Phase = keyof typeof phases;
 const allPhases = Object.keys(phases) as Phase[];
 const having = (...messages: readonly InputMessage[]): Input => ({ ...noInput, messages });
+const boxed = (phase: Phase) => (phase.endsWith('in the box') ? 'key-1' : undefined);
+const inPhase = (phase: Phase): Input => ({ ...having(phases[phase]), inBox: boxed(phase) });
 
 const answered = (result: MessageResult): InputEvent => ({ type: 'answered', id: 'key-1', result });
 const shown = (sequence: number, text: string, commandId?: string): InputEvent => ({
@@ -95,6 +98,7 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
       refused: 'refused, in the box',
       unknown: 'unknown, in the box',
       ended: 'ended, in the box',
+      lost: 'lost, in the box',
     },
   },
   'the person empties the box': {
@@ -103,6 +107,7 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
       'refused, in the box': 'refused',
       'unknown, in the box': 'unknown',
       'ended, in the box': 'ended',
+      'lost, in the box': 'lost',
     },
   },
   dismissed: {
@@ -115,19 +120,34 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
       'refused, in the box': 'gone',
       ended: 'gone',
       'ended, in the box': 'gone',
+      lost: 'gone',
+      'lost, in the box': 'gone',
     },
   },
   'the conversation shows its command': {
-    event: shown(11, 'Hello, edited', 'cmd-1'),
-    to: { accepted: 'gone' },
+    event: shown(11, 'Hello', 'cmd-1'),
+    to: { accepted: 'started', ended: 'gone', 'ended, in the box': 'gone' },
   },
   'the conversation shows the same text of another command': {
     event: shown(11, 'Hello', 'cmd-9'),
     to: {},
   },
+  // What the conversation shows is stronger, except that nobody knows what a lost run did.
+  'it ends without running': {
+    event: { type: 'ended', commandId: 'cmd-1', outcome: 'expired' },
+    to: { accepted: 'ended', started: 'gone' },
+  },
+  'its run is lost': {
+    event: { type: 'ended', commandId: 'cmd-1', outcome: 'uncertain' },
+    to: { accepted: 'lost', started: 'lost' },
+  },
+  'it has run': {
+    event: { type: 'ended', commandId: 'cmd-1', outcome: 'ran' },
+    to: { accepted: 'gone', started: 'gone' },
+  },
   'the waiting message was removed': {
-    event: { type: 'ended', commandId: 'cmd-1', text: 'Hello', outcome: 'removed' },
-    to: { accepted: 'gone' },
+    event: { type: 'ended', commandId: 'cmd-1', outcome: 'removed' },
+    to: { accepted: 'gone', started: 'gone' },
   },
   'access is being checked': {
     event: { type: 'availability', blocked: 'checking-access' },
@@ -138,41 +158,37 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
 describe('every phase and every event', () => {
   for (const [name, { event, to }] of Object.entries(table))
     it.each(allPhases)(`${name}: %s`, (phase) => {
-      const before = having(phases[phase]);
+      const before = inPhase(phase);
       const after = change(before, event);
       const next = to[phase] ?? phase;
       expect(after.messages).toEqual(next === 'gone' ? [] : [phases[next]]);
+      expect(after.inBox).toBe(next === 'gone' ? undefined : boxed(next));
       if (next === phase) expect(after.messages[0]).toBe(before.messages[0]);
       if (next === phase && 'id' in event) expect(after).toBe(before);
     });
 
-  it('keeps the command of a waiting message that ends, and shows one from elsewhere', () => {
-    const event = { type: 'ended', commandId: 'cmd-1', text: 'Hello', outcome: 'expired' } as const;
-    expect(change(having(phases.accepted), event).messages).toEqual([phases.ended]);
-    expect(change(noInput, event).messages).toEqual([
-      { id: 'cmd-1', text: 'Hello', delivery: phases.ended.delivery },
-    ]);
-    const dismissed = change(noInput, event, { type: 'discarded', id: 'cmd-1' });
-    expect(dismissed.messages).toEqual([]);
-    expect(change(dismissed, event)).toBe(dismissed);
-  });
-
-  it('goes on under another key only while the press is on its way', () => {
-    const event = {
-      type: 'rekeyed',
-      id: 'key-1',
-      to: 'key-2',
-      request: { kind: 'message', afterTurn: 3 },
-    } as const;
+  it('goes on under its next key only while the press is on its way', () => {
+    const request = { kind: 'message', afterTurn: 3 } as const;
     for (const phase of allPhases) {
-      const before = having(phases[phase]);
-      const after = change(before, event);
+      const before = inPhase(phase);
+      const after = change(before, { type: 'rekeyed', id: 'key-1', request });
       if (phase === 'sending')
-        expect(after.messages).toEqual([
-          { ...phases.sending, id: 'key-2', request: event.request },
-        ]);
+        expect(after.messages).toEqual([{ ...phases.sending, id: nextKey('key-1'), request }]);
       else expect(after).toBe(before);
     }
+    expect(nextKey('key-1')).toBe(nextKey('key-1'));
+    expect(nextKey('key-1')).not.toBe('key-1');
+  });
+
+  it('keeps the reason of the last answer while the page asks by itself and learns nothing', () => {
+    const reason = 'CMA did not answer.';
+    const before = having({ ...phases.unconfirmed, delivery: { phase: 'unconfirmed', reason } });
+    const after = change(
+      before,
+      { type: 'asked', id: 'key-1', automatic: true },
+      answered({ state: 'unconfirmed' }),
+    );
+    expect(after.messages).toEqual(before.messages);
   });
 });
 
@@ -187,7 +203,7 @@ const press = (id: string, text: string, box = true): InputEvent => ({
 
 describe('sending another message', () => {
   it.each(allPhases)('while one is %s', (phase) => {
-    const before = having(phases[phase]);
+    const before = inPhase(phase);
     const after = change(before, press('key-2', 'Second'));
     const busy = phase === 'sending' || phase === 'checking';
     expect(composer(before, NOW).canSend).toBe(!busy);
@@ -200,8 +216,11 @@ describe('sending another message', () => {
   });
 
   it('keeps a returned text when a suggested answer is sent instead', () => {
-    const after = change(having(phases['refused, in the box']), press('key-2', 'Yes', false));
-    expect(after.messages.map(({ id }) => id)).toEqual(['key-1', 'key-2']);
+    const after = change(inPhase('refused, in the box'), press('key-2', 'Yes', false));
+    expect([after.messages.map(({ id }) => id), after.inBox]).toEqual([
+      ['key-1', 'key-2'],
+      'key-1',
+    ]);
   });
 
   it('never takes a key twice', () => {
@@ -224,6 +243,27 @@ describe('sending another message', () => {
       expect(composer(held, NOW + 40)).toEqual({ canSend: true });
       const reloaded = restoredInput(savedInput(held));
       expect(composer(reloaded, NOW + 39)).toEqual(composer(held, NOW + 39));
+      const next = changeInput(held, press('key-2', 'Second'), NOW + 40);
+      expect(next.retryAt).toBeUndefined();
+    }
+  });
+
+  it('waits for the later of two times that the server named', () => {
+    const second = { ...phases.sending, id: 'key-2' };
+    const refusedUntil = (id: string, retryAt: number) =>
+      ({ type: 'answered', id, result: { state: 'refused', retryAt } }) as const;
+    for (const times of [
+      [40, 20],
+      [20, 40],
+    ] as const) {
+      const [first, last] = times;
+      const input = change(
+        having(phases.sending, second),
+        refusedUntil('key-1', NOW + first),
+        refusedUntil('key-2', NOW + last),
+      );
+      expect(composer(input, NOW + 39).canSend).toBe(false);
+      expect(composer(input, NOW + 40).canSend).toBe(true);
     }
   });
 });
@@ -246,16 +286,49 @@ describe('sending the same request again', () => {
     expect(seen(shown(11, 'Hello', 'cmd-9'))).toBe('moved-on');
     expect(seen(shown(11, 'Edited elsewhere', 'cmd-9'))).toBe('moved-on');
     expect(seen(shown(11, 'Something without a command'))).toBe('moved-on');
-    expect(seen({ type: 'queue', rows: [row('cmd-9', 'Hello')] })).toBe('moved-on');
-    expect(seen({ type: 'queue', rows: [row('cmd-9', 'Something else')] })).toBe(true);
+  });
+
+  it('is not stopped by an equal text that waits, because the server admits a key only once', () => {
+    expect(seen(listed(row('cmd-9', 'Hello')))).toBe(true);
   });
 
   it('is not stopped by the other messages of this tab', () => {
     const later = { ...phases.accepted, id: 'key-2', text: 'Second' };
     const both = having(phases.unconfirmed, later);
     const state = change(both, shown(11, 'Second', 'cmd-1'), { type: 'asked', id: 'key-1' });
-    expect(state.messages.map(({ id }) => id)).toEqual(['key-1']);
     expect(repeatable(state, 'key-1', 'sign-in-1')).toBe(true);
+    // Also not once they have run, and however many ran since then.
+    const over = Array.from({ length: 5 }, (_, index) => `cmd-${String(index + 1)}`);
+    const many = having(
+      phases.checking,
+      ...over.map((commandId): InputMessage => {
+        return { ...later, id: `key-${commandId}`, delivery: { phase: 'accepted', commandId } };
+      }),
+    );
+    const ran = change(
+      many,
+      {
+        type: 'conversation',
+        messages: over.map((commandId, index) => ({ sequence: 11 + index, text: 'S', commandId })),
+      },
+      ...over.map((commandId): InputEvent => ({ type: 'ended', commandId, outcome: 'ran' })),
+    );
+    expect(ran.messages).toEqual([phases.checking]);
+    expect(repeatable(ran, 'key-1', 'sign-in-1')).toBe(true);
+  });
+
+  it('is stopped by a message from elsewhere, also once that one has run', () => {
+    const events: InputEvent[] = [
+      listed(row('cmd-9', 'Hello')),
+      shown(11, 'Hello', 'cmd-9'),
+      { type: 'ended', commandId: 'cmd-9', outcome: 'ran' },
+    ];
+    expect(seen(...events)).toBe('moved-on');
+    // Unless the answer says that it was this message all along.
+    const both = having(phases.unconfirmed, { ...phases.checking, id: 'key-2' });
+    const known = change(both, ...events, answered({ state: 'accepted', commandId: 'cmd-9' }));
+    expect(known.messages.map(({ id }) => id)).toEqual(['key-2']);
+    expect(repeatable(known, 'key-2', 'sign-in-1')).toBe(true);
   });
 });
 
@@ -272,7 +345,7 @@ describe('a message whose command is not known', () => {
     ).toEqual([]);
     for (const phase of allPhases)
       if (phase !== 'unconfirmed')
-        expect(asks(having(phases[phase]), shown(11, 'Hello', 'cmd-9'))).toEqual([]);
+        expect(asks(inPhase(phase), shown(11, 'Hello', 'cmd-9'))).toEqual([]);
   });
 
   it('is not the message of this tab that just started with the same text', () => {
@@ -280,12 +353,17 @@ describe('a message whose command is not known', () => {
     expect(asks(both, shown(11, 'Hello', 'cmd-1'))).toEqual([]);
   });
 
-  const interruption: InputMessage = {
+  const interruption: OwnMessage = {
     ...phases.unconfirmed,
     request: { kind: 'interrupt', responseId: 'resp-1', turn: 9, revision: 2 },
   };
   it.each([
-    ['the next message', [shown(11, 'Hello', 'cmd-9')], []],
+    [
+      'the next message',
+      [shown(11, 'Hello', 'cmd-9')],
+      [{ ...interruption, delivery: { phase: 'accepted', commandId: 'cmd-9', started: true } }],
+    ],
+    ['the next message, without a command', [shown(11, 'Hello')], []],
     ['an earlier message', [shown(10, 'Hello', 'cmd-9')], [interruption]],
     ['another text', [shown(11, 'Other', 'cmd-9')], [interruption]],
     [
@@ -307,23 +385,240 @@ describe('a message whose command is not known', () => {
 
   it('that interrupts is one of two equal ones, so the other stays', () => {
     const twins = having(interruption, { ...interruption, id: 'key-2' });
-    expect(change(twins, shown(11, 'Hello', 'cmd-9')).messages).toMatchObject([{ id: 'key-2' }]);
+    expect(change(twins, shown(11, 'Hello', 'cmd-9')).messages).toMatchObject([
+      { id: 'key-1', delivery: { started: true } },
+      { id: 'key-2', delivery: { phase: 'unconfirmed' } },
+    ]);
   });
 });
 
 function row(commandId: string, text: string, revision = 1): QueueRow {
   return { commandId, responseId: 'resp-1', text, revision };
 }
+function listed(...rows: readonly QueueRow[]): InputEvent {
+  return { type: 'queue', rows };
+}
+/** What stands on the screen, and nothing else of the state. */
+const screen = (input: Input) => {
+  const { waiting, others } = onScreen(input);
+  return [
+    ...waiting.map(({ text, waiting: { revision } }) => `queued: ${text} (${String(revision)})`),
+    ...others.map((message) => `${messageView(input, message, NOW).status}: ${message.text}`),
+    ...input.changes.map(({ text, phase }) => `${text ? `edit “${text}”` : 'removal'}: ${phase}`),
+  ];
+};
+
+describe('the messages that wait', () => {
+  const own = having(phases.accepted);
+
+  it('are there once each, in the order of the server', () => {
+    const input = change(own, listed(row('cmd-9', 'From another tab'), row('cmd-1', 'Hello')));
+    expect(screen(input)).toEqual(['queued: From another tab (1)', 'queued: Hello (1)']);
+    expect(change(input, listed(row('cmd-9', 'From another tab'), row('cmd-1', 'Hello')))).toBe(
+      input,
+    );
+    expect(screen(change(input, listed(row('cmd-1', 'Hello'), row('cmd-9', 'Moved'))))).toEqual([
+      'queued: Hello (1)',
+      'queued: Moved (1)',
+    ]);
+    expect(screen(change(input, listed()))).toEqual(['Sent: Hello']);
+  });
+
+  it('have the text that another tab gave them, also after the end', () => {
+    const edited = change(own, listed(row('cmd-1', 'Better', 2)));
+    expect(edited.messages).toMatchObject([{ id: 'key-1', text: 'Better' }]);
+    expect(screen(change(edited, ends('expired')))).toEqual(['Expired before starting: Better']);
+  });
+
+  it('say how they ended, also those from elsewhere and after a reload', () => {
+    const both = change(own, listed(row('cmd-1', 'Hello'), row('cmd-9', 'From another tab')));
+    const reloaded = restoredInput(savedInput(both));
+    expect(screen(reloaded)).toEqual(screen(both));
+    const ended = change(
+      reloaded,
+      listed(),
+      { type: 'ended', commandId: 'cmd-1', outcome: 'expired' },
+      { type: 'ended', commandId: 'cmd-9', outcome: 'access' },
+    );
+    expect(screen(ended)).toEqual([
+      'Expired before starting: Hello',
+      'Message could not continue because access was unavailable. Review access before trying again.: From another tab',
+    ]);
+    const dismissed = change(ended, { type: 'discarded', id: 'cmd-9' });
+    expect(change(dismissed, listed(row('cmd-9', 'From another tab')))).toBe(dismissed);
+  });
+
+  it('do not come back from a list that was read before they started or ended', () => {
+    const both = change(own, listed(row('cmd-1', 'Hello'), row('cmd-9', 'From another tab')));
+    for (const [commandId, left] of [
+      ['cmd-1', 'queued: From another tab (1)'],
+      ['cmd-9', 'queued: Hello (1)'],
+    ] as const)
+      for (const events of [
+        [shown(11, 'Hello', commandId)],
+        [shown(11, 'Hello', commandId), ends('ran', commandId)],
+        [ends('removed', commandId)],
+      ]) {
+        const after = change(both, ...events);
+        expect(screen(after)).toEqual([left]);
+        const older = listed(row('cmd-1', 'Hello'), row('cmd-9', 'From another tab'));
+        expect(screen(change(after, older))).toEqual([left]);
+      }
+  });
+
+  it('still name the command that stops a response after they started', () => {
+    const admitted = { state: 'accepted', commandId: 'cmd-1', controlId: 'cmd-2' } as const;
+    const started = change(having(phases.sending), answered(admitted), shown(11, 'Hello', 'cmd-1'));
+    expect(started.messages).toMatchObject([{ delivery: { started: true, controlId: 'cmd-2' } }]);
+  });
+
+  it('are asked about until the server names their end, whatever the conversation shows', () => {
+    const started = change(own, shown(11, 'Hello', 'cmd-1'));
+    expect(screen(started)).toEqual([]);
+    expect(started.messages.map(commandOf)).toEqual(['cmd-1']);
+    expect(change(started, ends('ran')).messages).toEqual([]);
+  });
+
+  it('that lost their run say so until a person dismisses it', () => {
+    const notice =
+      'Message execution could not be confirmed. Review the conversation before trying again.';
+    const shownThenLost = change(own, shown(11, 'Hello', 'cmd-1'), ends('uncertain'));
+    expect(screen(shownThenLost)).toEqual([`${notice}: Hello`]);
+    expect(screen(restoredInput(savedInput(shownThenLost)))).toEqual([`${notice}: Hello`]);
+    const dismissed = change(shownThenLost, { type: 'discarded', id: 'key-1' });
+    expect(screen(dismissed)).toEqual([]);
+    expect(change(dismissed, ends('uncertain'))).toBe(dismissed);
+  });
+});
+
+function ends(
+  outcome: Extract<InputEvent, { type: 'ended' }>['outcome'],
+  commandId = 'cmd-1',
+): InputEvent {
+  return { type: 'ended', commandId, outcome };
+}
+
+/** Every order of the same facts. */
+const orders = <T>(facts: readonly T[]): T[][] =>
+  facts.length < 2
+    ? [[...facts]]
+    : facts.flatMap((first, index) =>
+        orders(facts.filter((_, other) => other !== index)).map((rest) => [first, ...rest]),
+      );
+
+describe('facts about one message give one result, whichever comes first', () => {
+  const waiting = change(having(phases.accepted), listed(row('cmd-1', 'Hello')));
+  const edit = change(waiting, {
+    type: 'changed',
+    key: 'change',
+    commandId: 'cmd-1',
+    text: 'Better',
+  });
+  const removal = change(waiting, { type: 'changed', key: 'change', commandId: 'cmd-1' });
+  const answer = (state: 'applied' | 'unconfirmed' | 'refused'): InputEvent => ({
+    type: 'change-answered',
+    key: 'change',
+    result: { state },
+  });
+  const end = ends('expired');
+  const lostRun = ends('uncertain');
+  const start = shown(11, 'Hello', 'cmd-1');
+  const notice =
+    'Message execution could not be confirmed. Review the conversation before trying again.: Hello';
+  const taken = answered({ state: 'accepted', commandId: 'cmd-1' });
+  const older = listed(row('cmd-1', 'Hello'));
+  const elsewhere = change(having(phases.sending), older);
+
+  it.each<[string, Input, readonly InputEvent[], readonly string[]]>([
+    ['its end and its start', waiting, [end, start], []],
+    ['a lost run and its start', waiting, [lostRun, start], [notice]],
+    ['its answer and its end', elsewhere, [taken, end], ['Expired before starting: Hello']],
+    ['its answer and its start', elsewhere, [taken, start], []],
+    ['its answer, its start and a lost run', elsewhere, [taken, start, lostRun], [notice]],
+    [
+      'its answer, its start and an earlier list',
+      having(phases.sending),
+      [taken, start, older],
+      [],
+    ],
+    [
+      'its answer and an edit in another tab',
+      having(phases.sending),
+      [taken, listed(row('cmd-1', 'Better', 2))],
+      ['queued: Better (2)'],
+    ],
+    [
+      'an applied edit and the end',
+      edit,
+      [answer('applied'), end],
+      ['Expired before starting: Better'],
+    ],
+    ['an applied edit and the start', edit, [answer('applied'), shown(11, 'Better', 'cmd-1')], []],
+    [
+      'an edit without an answer and the end',
+      edit,
+      [answer('unconfirmed'), end],
+      ['Expired before starting: Hello', 'edit “Better”: unknown'],
+    ],
+    [
+      'an edit without an answer and the list that has it',
+      edit,
+      [answer('unconfirmed'), listed(row('cmd-1', 'Better', 2))],
+      ['queued: Better (2)', 'edit “Better”: unconfirmed'],
+    ],
+    [
+      'a refused edit and the end',
+      edit,
+      [answer('refused'), end],
+      ['Expired before starting: Hello', 'edit “Better”: refused'],
+    ],
+    [
+      'an edit without an answer and the start',
+      edit,
+      [answer('unconfirmed'), start],
+      ['edit “Better”: refused'],
+    ],
+    [
+      'an edit without an answer, the start and the end of the run',
+      edit,
+      [answer('unconfirmed'), start, ends('ran')],
+      ['edit “Better”: refused'],
+    ],
+    [
+      'an edit that arrived and the start',
+      edit,
+      [answer('unconfirmed'), shown(11, 'Better', 'cmd-1')],
+      [],
+    ],
+    [
+      'a removal without an answer and the end',
+      removal,
+      [answer('unconfirmed'), end],
+      ['Expired before starting: Hello'],
+    ],
+    [
+      'a removal without an answer that arrived',
+      removal,
+      [answer('unconfirmed'), ends('removed'), older],
+      [],
+    ],
+    [
+      'a refused removal and the end',
+      removal,
+      [answer('refused'), end],
+      ['Expired before starting: Hello'],
+    ],
+    ['a removal without an answer and the start', removal, [answer('unconfirmed'), start], []],
+    ['a removal and an earlier list', removal, [answer('applied'), older], []],
+  ])('%s', (_, before, facts, expected) => {
+    for (const order of orders(facts)) expect(screen(change(before, ...order))).toEqual(expected);
+  });
+});
 
 describe('edits and removals of waiting messages', () => {
-  const waiting = change(having(phases.accepted), { type: 'queue', rows: [row('cmd-1', 'Hello')] });
+  const waiting = change(having(phases.accepted), listed(row('cmd-1', 'Hello')));
   const edit = { type: 'changed', key: 'edit-1', commandId: 'cmd-1', text: 'Better' } as const;
   const remove = { type: 'changed', key: 'remove-1', commandId: 'cmd-1' } as const;
-  const lost = (key: string): InputEvent => ({
-    type: 'change-answered',
-    key,
-    result: { state: 'unconfirmed' },
-  });
 
   it('shows the new text at once and ignores a list that was read earlier', () => {
     const edited = change(waiting, edit, {
@@ -331,10 +626,21 @@ describe('edits and removals of waiting messages', () => {
       key: 'edit-1',
       result: { state: 'applied', revision: 2 },
     });
-    expect(edited.changes).toEqual([]);
-    expect(edited.messages[0]!.text).toBe('Better');
-    expect(edited.queue).toEqual([row('cmd-1', 'Better', 2)]);
-    expect(change(edited, { type: 'queue', rows: [row('cmd-1', 'Hello')] })).toBe(edited);
+    expect(screen(edited)).toEqual(['queued: Better (2)']);
+    expect(change(edited, listed(row('cmd-1', 'Hello')))).toBe(edited);
+  });
+
+  it('keeps a text that is newer than its answer', () => {
+    const applied = {
+      type: 'change-answered',
+      key: 'edit-1',
+      result: { state: 'applied' },
+    } as const;
+    const editing = change(waiting, edit);
+    const elsewhere = change(editing, listed(row('cmd-1', 'Changed once more', 3)), applied);
+    expect(screen(elsewhere)).toEqual(['queued: Changed once more (3)']);
+    const started = change(editing, shown(11, 'Changed once more', 'cmd-1'), applied);
+    expect(started.messages).toMatchObject([{ text: 'Changed once more' }]);
   });
 
   it('does not bring a removed message back', () => {
@@ -343,22 +649,18 @@ describe('edits and removals of waiting messages', () => {
       key: 'remove-1',
       result: { state: 'applied' },
     });
-    expect([gone.messages, gone.queue, gone.changes]).toEqual([[], [], []]);
-    expect(change(gone, { type: 'queue', rows: [row('cmd-1', 'Hello')] })).toBe(gone);
+    expect(screen(gone)).toEqual([]);
+    expect(change(gone, listed(row('cmd-1', 'Hello')))).toBe(gone);
   });
 
   it('drops a removed message while another one still waits', () => {
-    const both = change(waiting, {
-      type: 'queue',
-      rows: [row('cmd-1', 'Hello'), row('cmd-2', 'Next')],
-    });
+    const both = change(waiting, listed(row('cmd-1', 'Hello'), row('cmd-2', 'Next')));
     const gone = change(both, remove, {
       type: 'change-answered',
       key: 'remove-1',
       result: { state: 'applied' },
     });
-    expect(gone.messages).toEqual([]);
-    expect(gone.queue).toEqual([row('cmd-2', 'Next')]);
+    expect(screen(gone)).toEqual(['queued: Next (1)']);
   });
 
   it('keeps its key and its time through a lost answer', () => {
@@ -377,27 +679,21 @@ describe('edits and removals of waiting messages', () => {
   it('allows one change of a message at a time and none while its state is unclear', () => {
     const editing = change(waiting, edit);
     expect(change(editing, remove)).toBe(editing);
-    const unclear = change(waiting, {
-      type: 'queue',
-      rows: [{ ...row('cmd-1', 'Hello'), notice: 'review' }],
-    });
-    expect(change(unclear, edit)).toBe(unclear);
+    const inReview = change(waiting, listed({ ...row('cmd-1', 'Hello'), notice: 'review' }));
+    expect(change(inReview, edit)).toBe(inReview);
   });
 
-  it('keeps the text of an edit that came too late and drops a late removal', () => {
-    const started = shown(11, 'Hello', 'cmd-1');
-    const tooLate: Partial<QueueChange> = { key: 'edit-1', phase: 'refused', text: 'Better' };
-    expect(change(waiting, edit, lost('edit-1'), started).changes).toMatchObject([tooLate]);
-    expect(change(waiting, edit, started, lost('edit-1')).changes).toMatchObject([tooLate]);
-    expect(change(waiting, remove, lost('remove-1'), started).changes).toEqual([]);
-    expect(change(waiting, remove, started, lost('remove-1')).changes).toEqual([]);
-    // The message started with the new text, so the edit did arrive.
-    expect(change(waiting, edit, lost('edit-1'), shown(11, 'Better', 'cmd-1')).changes).toEqual([]);
+  it('cannot be dismissed on its way, and is without an answer after a reload', () => {
+    const editing = change(waiting, edit);
+    expect(change(editing, { type: 'change-discarded', key: 'edit-1' })).toBe(editing);
+    const reloaded = restoredInput(savedInput(editing));
+    expect(reloaded.changes).toMatchObject([{ key: 'edit-1', phase: 'unconfirmed' }]);
+    expect(change(reloaded, { type: 'change-discarded', key: 'edit-1' }).changes).toEqual([]);
   });
 });
 
 describe('what a screen shows', () => {
-  const view = (phase: Phase, input = having(phases[phase])) => {
+  const view = (phase: Phase, input = inPhase(phase)) => {
     const { status, text, actions } = messageView(input, phases[phase], NOW);
     return [status, text, ...actions.map(({ label, enabled }) => (enabled ? label : `(${label})`))];
   };
@@ -431,11 +727,6 @@ describe('what a screen shows', () => {
     expect(view(phase)).toEqual(expected);
   });
 
-  it('says that a message waits', () => {
-    const input = change(having(phases.accepted), { type: 'queue', rows: [row('cmd-1', 'Hello')] });
-    expect(view('accepted', input)[0]).toBe('Queued');
-  });
-
   it('holds the button exactly as long as the composer', () => {
     const held = { ...having(phases.unconfirmed), retryAt: NOW + 40 };
     expect(view('unconfirmed', held)).toContain('(Try again)');
@@ -443,7 +734,8 @@ describe('what a screen shows', () => {
   });
 
   it('offers to restore a text only into a box without another one', () => {
-    const other = { ...phases['refused, in the box'], id: 'key-2' };
-    expect(view('refused', having(phases.refused, other))).toContain('(Restore to draft)');
+    const other = { ...phases.refused, id: 'key-2' };
+    const input = { ...having(phases.refused, other), inBox: 'key-2' };
+    expect(view('refused', input)).toContain('(Restore to draft)');
   });
 });
