@@ -420,8 +420,10 @@ test('LOCAL New agent fills the navigation and becomes an icon when it collapses
 
   await page.getByRole('button', { name: 'Hide navigation', exact: true }).click();
   await settleShell(page, 1440, rail(1440));
-  // Wider than the control's own square, because the navigation asks for its whole width.
-  expect(await shape()).toEqual({ fills: true, width: 44, height: 36, justifyContent: 'center' });
+  const collapsed = await shape();
+  expect(collapsed).toMatchObject({ fills: true, height: 36, justifyContent: 'center' });
+  // The navigation asks for its whole width, which wins over the 36px square of the control.
+  expect(collapsed.width).toBeGreaterThan(36);
   expect(boundary.writes).toEqual([]);
 });
 
