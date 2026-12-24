@@ -1,6 +1,6 @@
 import { useEffect, type ComponentProps } from 'react';
 import { useOpenController } from './agent/AgentControllerProvider';
-import { useLiveAgent } from './agent/live';
+import { useLiveAgent } from './agent';
 import { AgentSidePanel } from './agent/AgentSidePanel';
 import { desktopResumeRefresh } from './agent/DesktopWorkspace';
 import { computerAvailability } from './ConsoleComputer';
