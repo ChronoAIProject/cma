@@ -9,6 +9,7 @@ import { errorMessage } from '../controllerError';
 import { InterruptionNotSubmittedError } from '../transport/interruption';
 import {
   repeatable,
+  type AdmittedInput,
   type Input,
   type InputEvent,
   type InputMessage,
@@ -25,13 +26,13 @@ export interface InputServer {
   /** Reads the conversation and the queue to their present end and reports both. */
   readonly refresh: () => Promise<void>;
   /**
-   * Makes one request, the identical one for the same message every time, and gives its
-   * command. It fails with the answer to that request and never with the one to a question.
+   * Makes one request, the identical one for the same message every time, and gives what the
+   * server admitted. It fails with the answer to that request, never with the one to a question.
    */
   readonly submit: (
     message: InputMessage,
     rekeyed: (to: string, request: MessageRequest) => void,
-  ) => Promise<string>;
+  ) => Promise<AdmittedInput>;
 }
 
 export interface InputOwner {
@@ -109,12 +110,12 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, b
   let earlier = before;
   let result: MessageResult;
   try {
-    const commandId = await server.submit(message, (to, request) => {
+    const admitted = await server.submit(message, (to, request) => {
       owner.report({ type: 'rekeyed', id, to, request });
       id = to;
       earlier = 'none';
     });
-    result = { state: 'accepted', commandId };
+    result = { state: 'accepted', ...admitted };
   } catch (error) {
     result = refused(error, earlier) ?? (await unanswered(error, server));
   }

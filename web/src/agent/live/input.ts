@@ -43,6 +43,13 @@ export type UnknownReason =
 /** How a message can end that the server had and the conversation never shows. */
 export type EndedInput = 'expired' | 'unsent' | 'failed' | 'uncertain' | 'access' | 'setup';
 
+export interface AdmittedInput {
+  /** The older protocol names its turn instead of a command. */
+  readonly commandId: string;
+  /** The command that stops the response, if the message interrupts one. */
+  readonly controlId?: string;
+}
+
 export type Delivery =
   /** The request is on its way. */
   | { readonly phase: 'sending' }
@@ -54,8 +61,8 @@ export type Delivery =
   | { readonly phase: 'unknown'; readonly because: UnknownReason }
   /** It certainly did not arrive. */
   | { readonly phase: 'refused'; readonly reason?: string }
-  /** The server has it. The older protocol names its turn instead of a command. */
-  | { readonly phase: 'accepted'; readonly commandId: string }
+  /** The server has it. */
+  | ({ readonly phase: 'accepted' } & AdmittedInput)
   | { readonly phase: 'ended'; readonly outcome: EndedInput };
 
 export interface InputMessage {
@@ -126,7 +133,7 @@ export const noInput: Input = {
 
 /** How a request or a check ended. `retryAt` is the time the server named. */
 export type MessageResult =
-  | { readonly state: 'accepted'; readonly commandId: string }
+  | ({ readonly state: 'accepted' } & AdmittedInput)
   | { readonly state: 'unconfirmed'; readonly reason?: string; readonly retryAt?: number }
   | { readonly state: 'unknown'; readonly because: UnknownReason }
   | { readonly state: 'refused'; readonly reason?: string; readonly retryAt?: number };
@@ -302,12 +309,12 @@ function afterAnswer(
   const { phase } = message.delivery;
   if (result.state === 'accepted') {
     if (phase === 'accepted' || phase === 'ended') return input;
-    const { commandId } = result;
+    const { commandId, controlId } = result;
     // It was removed from the queue, or it ended, before this answer came.
     if (input.settled.includes(commandId))
       return { ...input, messages: input.messages.filter((row) => row !== message) };
     return settleShown(
-      replace({ delivery: { phase: 'accepted', commandId }, inBox: undefined }),
+      replace({ delivery: { phase: 'accepted', commandId, controlId }, inBox: undefined }),
       message.id,
     );
   }
@@ -331,8 +338,9 @@ function shownAs(input: Input, { text, request, from, delivery }: InputMessage) 
   if (delivery.phase === 'accepted')
     return input.conversation.find(({ commandId }) => commandId === delivery.commandId);
   // Two people or two tabs can send the same text, so only a command proves which message it is.
-  // An interruption cannot be looked up. The server runs it right after the response that it
-  // stopped, so it is the next message or it is not there.
+  // An interruption is the one exception, because the server has no way to look it up without
+  // sending it again. It runs right after the response that it stopped, so it is the very next
+  // message or it is not there. The same text from elsewhere in that place is taken for it.
   if (!uncertain(delivery) || request?.kind !== 'interrupt' || !from) return;
   const next = input.conversation.find(({ sequence }) => sequence > from.after);
   return next?.text === text && !attributed(input, next.commandId) ? next : undefined;

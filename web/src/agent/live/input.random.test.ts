@@ -218,7 +218,7 @@ function world(seed: number) {
         if (what === 1) throw failure(id);
         const command = admit(id, text, sentUnder, after);
         if (what === 2 || !command) throw new TransportError('The connection was closed');
-        return command.id;
+        return { commandId: command.id };
       });
     };
     return { owner, server };

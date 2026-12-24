@@ -99,7 +99,7 @@ function scripted(
       requests.push('read');
       owner.report({ type: 'conversation', messages: answers.conversation ?? [] });
     },
-    submit: async ({ id }) => next('send', submit, id),
+    submit: async ({ id }) => ({ commandId: next('send', submit, id) }),
   };
   return { server, requests };
 }
@@ -160,6 +160,15 @@ describe('what went wrong before', () => {
       expect(requests).toEqual(['send key-1']);
     },
   );
+
+  it('keeps the command that stops the response, because Stop follows it', async () => {
+    const page = openPage();
+    const submit = async () => ({ commandId: 'cmd-1', controlId: 'cmd-2' });
+    const { server } = scripted(page, {});
+    await sendMessage(page.owner, { ...server, submit }, pressed('key-1', 'Now', interrupt));
+    const accepted = { phase: 'accepted', commandId: 'cmd-1', controlId: 'cmd-2' };
+    expect(openPage(page.owner.state()).only().delivery).toEqual(accepted);
+  });
 
   it('settles an interruption without an answer when the conversation shows it', async () => {
     const page = openPage();
@@ -306,14 +315,14 @@ describe('a new sign-in between two attempts', () => {
         });
         page.owner.report({ type: 'conversation', messages });
       },
-      submit: async ({ id, text }) =>
-        (
-          await sdk.responsesV2.submitAgentInput(
-            agent,
-            { input: text, stream: true },
-            { idempotencyKey: id },
-          )
-        ).commandId,
+      submit: async ({ id, text }) => {
+        const { commandId } = await sdk.responsesV2.submitAgentInput(
+          agent,
+          { input: text, stream: true },
+          { idempotencyKey: id },
+        );
+        return { commandId };
+      },
     };
     return { service, page, server };
   };
