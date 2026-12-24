@@ -40,7 +40,7 @@ export type UnknownReason =
   | 'moved-on'
   /** The server has a request with this key and cannot say what became of it. */
   | 'key-taken'
-  /** A tab of an older version saved it without its position. */
+  /** An older version saved it or was open since then, or the browser refused to keep its copy. */
   | 'not-recorded';
 
 /** How a message can end that the server had and the conversation never shows. */
@@ -777,7 +777,7 @@ const unknownReasons: Record<UnknownReason, string> = {
   'signed-in-again': 'You signed in again after sending it.',
   'moved-on': 'The conversation has other messages since then.',
   'key-taken': 'The server may already have received it.',
-  'not-recorded': 'It was sent from an earlier version of this page.',
+  'not-recorded': 'This tab has no complete record of it.',
 };
 
 /** The other words are those of the list of waiting messages. */

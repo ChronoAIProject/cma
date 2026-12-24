@@ -2,7 +2,7 @@ import { attachmentMessage } from '../attachments';
 import { acceptDraftCommand, readAgentDraft } from '../draftStorage';
 import { earlierMessages, type RecordPlace } from './earlierMessages';
 import { commandOf, type InputMessage, type SavedInput } from './input';
-import { writeOlderRecords } from './olderRecords';
+import { copyIsGone, mayHaveArrived, writeOlderRecords } from './olderRecords';
 
 export interface SavedMessages {
   /** Once, when the conversation opens. */
@@ -38,7 +38,10 @@ export function savedMessages(place: RecordPlace, requireCurrent: () => void): S
       const saved = parsed(storage.getItem(key)) ?? nothing;
       let input = saved;
       try {
-        input = withEarlier(saved, earlierMessages(place));
+        const earlier = earlierMessages(place);
+        input = withEarlier(saved, earlier);
+        if (input !== saved || copyIsGone(place, saved, earlier.messages))
+          input = { ...input, messages: input.messages.map(neverRepeated) };
         if (input !== saved) write(input);
       } catch {
         console.warn('Could not take over the messages of an earlier version of this page.');
@@ -62,6 +65,20 @@ function emptyMessageBox({ user, agent, storage }: RecordPlace, messages: readon
   } catch {
     // A draft that cannot be read is not in the message box either.
   }
+}
+
+/**
+ * An earlier version was open in between, or it looks like that because the browser refused the
+ * copy. What was sent there may have been this text again, and nothing in the conversation has to
+ * show it yet. So nobody can say any more that a message is safe to repeat. The page still asks the
+ * server whether it arrived.
+ */
+function neverRepeated(message: InputMessage): InputMessage {
+  if (!message.request || !message.from || !mayHaveArrived(message)) return message;
+  // Nobody can ask the server about this one. The conversation can still show it, by its place.
+  if (message.request.kind === 'interrupt')
+    return { ...message, delivery: { phase: 'unknown', because: 'not-recorded' } };
+  return { ...message, from: undefined };
 }
 
 /** A message that is known here, by its key or by its command, is not taken over again. */

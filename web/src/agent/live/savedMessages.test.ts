@@ -16,10 +16,13 @@ import {
   restoredInput,
   type Input,
   type InputEvent,
+  type MessageRequest,
   type OwnMessage,
+  type QueueRow,
   type SavedInput,
 } from './input';
-import { checkMessage, continueMessage } from './inputDelivery';
+import { checkMessage, continueMessage, type InputServer } from './inputDelivery';
+import { InputStore } from './InputStore';
 import { savedMessages } from './savedMessages';
 
 const text = 'Check the invoices';
@@ -222,7 +225,7 @@ it.each(lost)(
       status: 'Not confirmed',
       actions: [{ label: 'Restore to draft', enabled: true }, { label: 'Dismiss' }],
     });
-    expect(view().text).toContain('It was sent from an earlier version of this page.');
+    expect(view().text).toContain('This tab has no complete record of it.');
   },
 );
 
@@ -482,6 +485,130 @@ it('also finds what an earlier version sent after a rollback', () => {
   const { messages, settled } = open().read();
   expect(messages.map((row) => row.text)).toEqual(['Sent after the rollback']);
   expect(settled).toEqual(saved.settled);
+});
+
+describe('a message that was not answered before a rollback', () => {
+  const from = { signIn: 'sign-in-1', after: 10 };
+  const interrupt = { kind: 'interrupt', responseId: 'response-1', turn: 7, revision: 2 } as const;
+  type Journal = ReturnType<typeof earlierVersion>;
+  const kinds: readonly [string, boolean, MessageRequest, (journal: Journal) => void][] = [
+    ['an ordinary message', true, { kind: 'message' }, (journal) => journal.refused('key-1')],
+    ['an answer', true, { kind: 'answer', answer }, (journal) => journal.refused('key-1')],
+    ['an interruption', true, interrupt, (journal) => journal.interruption.refused('key-1')],
+    [
+      'an answer on the older protocol',
+      false,
+      { kind: 'answer', answer },
+      (journal) => journal.legacySuggestion.refused('key-1'),
+    ],
+  ];
+
+  function leave(request: MessageRequest, newProtocol = true) {
+    earlierVersion(newProtocol);
+    const store = openStore();
+    store.report({ type: 'pressed', id: 'key-1', text, request, from, box: true });
+    store.report({ type: 'answered', id: 'key-1', result: { state: 'unconfirmed' } });
+  }
+  const openStore = () =>
+    new InputStore(
+      open(),
+      () => 'sign-in-1',
+      () => false,
+    );
+
+  /** What this version does with it after the update: it asks by itself, then a person presses. */
+  async function continued(
+    known: Readonly<Record<string, string>> = {},
+    waiting: readonly QueueRow[] = [],
+  ) {
+    const store = openStore();
+    store.report({ type: 'queue', rows: waiting });
+    const sent: string[] = [];
+    const server: InputServer = {
+      check: async () => {},
+      find: async ({ id }) => known[id],
+      // The conversation shows nothing new, because what was sent in between still waits.
+      refresh: async () => store.report({ type: 'conversation', messages: [] }),
+      submit: async ({ id }) => {
+        sent.push(id);
+        return { commandId: `command-of-${id}` };
+      },
+    };
+    await checkMessage(store, server, 'key-1');
+    await continueMessage(store, server, 'key-1');
+    const { delivery } = store.state().messages.find(({ id }) => id === 'key-1')!;
+    return { sent, phase: delivery.phase };
+  }
+
+  it.each(kinds)(
+    'is %s that the earlier version saw refused: it never goes out again',
+    async (_, newProtocol, request, refuse) => {
+      leave(request, newProtocol);
+      refuse(earlierVersion(newProtocol));
+      expect(await continued()).toEqual({ sent: [], phase: 'unknown' });
+      // Also not after another reload, when the copy for the earlier version is back.
+      expect(await continued()).toEqual({ sent: [], phase: 'unknown' });
+    },
+  );
+
+  it('goes out once if the person sent its text again there and that one still waits', async () => {
+    leave({ kind: 'message' });
+    const journal = earlierVersion();
+    journal.refused('key-1');
+    const { key } = journal.retain(text);
+    const second = { responseId: 'response-2', commandId: 'command-2' };
+    journal.accepted(key, second);
+    const seen = await continued({ [key]: 'command-2' }, [{ ...second, text, revision: 1 }]);
+    expect(seen).toEqual({ sent: [], phase: 'unknown' });
+    expect(openStore().state().messages).toMatchObject([
+      { id: 'key-1', text, delivery: { phase: 'unknown' } },
+      { id: key, text, delivery: { phase: 'accepted', commandId: 'command-2' } },
+    ]);
+  });
+
+  it.each(kinds)(
+    'is %s that nobody touched there: a press sends it again under its key',
+    async (_, newProtocol, request) => {
+      leave(request, newProtocol);
+      expect(await continued()).toEqual({ sent: ['key-1'], phase: 'accepted' });
+    },
+  );
+
+  it('is accepted when the server knows its key, also after the earlier version was open', async () => {
+    leave({ kind: 'message' });
+    earlierVersion().refused('key-1');
+    expect(await continued({ 'key-1': 'command-1' })).toEqual({ sent: [], phase: 'accepted' });
+  });
+
+  it('is no longer shown as an interruption when the conversation has it', () => {
+    leave(interrupt);
+    earlierVersion().interruption.refused('key-1');
+    const store = openStore();
+    expect(store.state().messages).toMatchObject([{ id: 'key-1', delivery: { phase: 'unknown' } }]);
+    store.report({ type: 'conversation', messages: [{ sequence: 11, text }] });
+    expect(store.state().messages).toEqual([]);
+  });
+
+  it('never goes out again when the earlier version sent something else', async () => {
+    leave({ kind: 'message' });
+    earlierVersion().interruption.retain({
+      key: 'old-key',
+      responseId: 'response-1',
+      body: { ...cancel, text },
+      receipt: null,
+    });
+    expect(await continued()).toEqual({ sent: [], phase: 'unknown' });
+  });
+
+  it('leaves alone what is no longer unanswered', () => {
+    earlierVersion();
+    const refused = { ...message, id: 'key-2', delivery: { phase: 'refused' } } as const;
+    open().write({ ...empty, messages: [message, refused] });
+    earlierVersion().refused(message.id);
+    const { messages } = open().read();
+    expect(messages).toEqual([{ ...message, from: undefined }, refused]);
+    expect(messages[1]!.from).toEqual(from);
+  });
 });
 
 it('keeps the first of two edits of one message, one from before and one after a rollback', () => {

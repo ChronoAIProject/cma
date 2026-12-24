@@ -178,7 +178,7 @@ it('writes nothing that the readers of the older version refuse', () => {
         }
 });
 
-it('goes on without the copy when the browser refuses it', () => {
+it('goes on without the copy when the browser refuses it, but repeats nothing', () => {
   const saved = records();
   saved.write(input(message('key-1', { kind: 'message' })));
   const { setItem } = Storage.prototype;
@@ -189,7 +189,8 @@ it('goes on without the copy when the browser refuses it', () => {
   });
   const next = input(message('key-2', { kind: 'message' }));
   expect(() => saved.write(next)).not.toThrow();
-  expect(saved.read()).toEqual(next);
+  // It looks as if an older version had been open, so nobody knows what was sent there.
+  expect(saved.read()).toEqual(input({ ...next.messages[0]!, from: undefined }));
   // A message that has its answer would mislead the older version more than none.
   expect(olderVersion().read()).toBeNull();
 });
