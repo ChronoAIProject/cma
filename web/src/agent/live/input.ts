@@ -103,8 +103,8 @@ export interface OwnMessage {
   /** The key of the request. It never changes while the message may have arrived. */
   readonly id: string;
   /**
-   * What the server has, as far as this tab knows. An edit changes it. It is empty once the
-   * conversation shows the message: see `textOf`.
+   * What the server has, as far as this tab knows. An edit changes it. It is empty while the
+   * conversation shows the message and the message has no end: see `textOf`.
    */
   readonly text: string;
   readonly request: MessageRequest;
@@ -277,7 +277,10 @@ const withCommand = ({ messages }: Input, command: string) =>
   messages.find((message) => commandOf(message) === command);
 const shownWith = ({ conversation }: Input, command: string) =>
   conversation.find(({ commandId }) => commandId === command);
-/** What a message says. From its start on, the conversation has the text and the record has none. */
+/**
+ * What a message says. From its start on, the conversation has the text and the record has none. A
+ * message that ended has it again, because not every conversation says which command a row is from.
+ */
 export const textOf = (input: Input, message: InputMessage) => {
   const commandId = commandOf(message);
   const shown = commandId === undefined ? undefined : shownWith(input, commandId);
@@ -380,11 +383,13 @@ function withConversation(input: Input, id: string): Input {
     if (commandId === undefined) return without(input, message);
     return withConversation(admitted(input, message, { commandId }), id);
   }
-  if (!shownWith(input, delivery.commandId)) return input;
+  const shown = shownWith(input, delivery.commandId);
+  if (!shown) return input;
   if (delivery.phase === 'ended') {
     // Only this end says something about a message that has started: nobody knows what it did.
     if (delivery.outcome !== 'uncertain') return without(input, message);
-    return message.text === '' ? input : replaced(input, message, { ...message, text: '' });
+    const { text } = shown;
+    return text === message.text ? input : replaced(input, message, { ...message, text });
   }
   if (delivery.started && message.text === '') return input;
   const { commandId, controlId } = delivery;

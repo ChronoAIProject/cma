@@ -649,7 +649,10 @@ it('comes to the truth, whatever was lost on the way and in whatever order it is
         const nameless = !message.request && said === '' && state === 'parked';
         if (!nameless && !(shown ? [text] : texts).includes(said))
           expect.fail(`${id} has another text. ${story()}`);
-        if (shown && message.text !== '') expect.fail(`${id} keeps its text. ${story()}`);
+        // Not every conversation says which command a row is from, so an end keeps the text.
+        const kept = message.delivery.phase === 'ended' ? text : '';
+        if (shown && message.text !== kept)
+          expect.fail(`${id} keeps “${message.text}”. ${story()}`);
       }
       if (hasNotice) seen.add(state);
     }
