@@ -2,7 +2,7 @@ import { serverDelay, type V2CommandStatus } from '@cma/client';
 import type { ConversationState } from '../conversation';
 import type { ConversationMessage } from '../model';
 import { DueRead } from './dueRead';
-import { commandOf, perhapsShown, type InputEvent } from './input';
+import { commandOf, perhapsShown, type InputEvent, type QueueRow } from './input';
 import { askForEnd, type StatusServer } from './inputDelivery';
 import type { InputStore } from './InputStore';
 
@@ -39,6 +39,8 @@ export class SentMessages {
   private readonly unanswered = new Set<string>();
   private readonly questions = new DueRead((signal) => this.askAll(signal));
   private readonly presses: Press[] = [];
+  /** The accepted messages that were not in the list when it was read last. */
+  private unlisted = new Set<string>();
 
   constructor(
     private readonly store: InputStore,
@@ -46,6 +48,8 @@ export class SentMessages {
     private readonly server: StatusServer | undefined,
     /** Asks whether this message arrived. It fails if the tab cannot save the question. */
     private readonly lookUp: (id: string) => Promise<void>,
+    /** Whether the page reads the list of what waits, and has not done it yet. */
+    private awaitsList = false,
   ) {}
 
   /** The last event of the conversation that this tab has seen. */
@@ -89,6 +93,24 @@ export class SentMessages {
     this.follow();
   }
 
+  /**
+   * The list was read, or it could not be (`rows` is absent). It says about its messages all that
+   * there is to say. One that was just accepted, or left it, has to be asked about.
+   */
+  showList(rows?: readonly QueueRow[]) {
+    if (rows) this.store.report({ type: 'queue', rows });
+    this.awaitsList = false;
+    const before = this.unlisted;
+    this.unlisted = new Set(
+      this.store
+        .state()
+        .messages.flatMap(({ delivery }) =>
+          delivery.phase === 'accepted' && !delivery.waiting ? [delivery.commandId] : [],
+        ),
+    );
+    if ([...this.unlisted].some((commandId) => !before.has(commandId))) this.follow();
+  }
+
   /** Asks again for every message without an answer, because the last question may have failed. */
   lookUpAll() {
     for (const { id, delivery } of this.store.state().messages)
@@ -125,8 +147,8 @@ export class SentMessages {
     const server = presses.at(-1)?.server ?? this.server;
     let next = this.unanswered.size > 0 ? Date.now() : Infinity;
     for (const { delivery } of this.store.state().messages) {
-      if (!server || signal.aborted) break;
-      if (delivery.phase !== 'accepted') continue;
+      if (!server || signal.aborted || (this.awaitsList && presses.length === 0)) break;
+      if (delivery.phase !== 'accepted' || delivery.waiting) continue;
       // The server has just named a time, and the other questions wait for it too.
       const again = this.mustWait() ? 0 : await this.askAbout(server, delivery.commandId);
       next = Math.min(next, again);
@@ -144,13 +166,16 @@ export class SentMessages {
   /** Gives the time at which to ask again. A change of the conversation asks before that. */
   private async askAbout(server: StatusServer, commandId: string): Promise<number> {
     const { store } = this;
+    const withCommand = () => store.state().messages.find((row) => commandOf(row) === commandId);
+    const { request } = withCommand() ?? {};
     let known: V2CommandStatus | undefined;
     const timed: StatusServer = {
       check: () => this.timed(() => server.check()),
       readable: () => this.timed(() => server.readable()),
       status: async () => {
         known = await this.timed(() => server.status(commandId));
-        this.learnTurn(known);
+        // The turn belongs to the message that started it, not to one that came into it.
+        if (request?.kind !== 'steer') this.learnTurn(known);
         return known;
       },
     };
@@ -160,8 +185,7 @@ export class SentMessages {
       store.report(event);
     };
     await askForEnd({ report, accountChanged: store.accountChanged }, timed, commandId);
-    const message = store.state().messages.find((row) => commandOf(row) === commandId);
-    const ended = message?.delivery.phase !== 'accepted';
+    const ended = withCommand()?.delivery.phase !== 'accepted';
     const turn = known?.turn_sequence ?? undefined;
     if (ended || (turn !== undefined && String(turn) === this.running)) {
       this.asked.delete(commandId);

@@ -7,6 +7,7 @@ import type {
   OrdinaryRequest,
   OwnMessage,
 } from './input';
+import type { ChangeServer } from './changeDelivery';
 import { FollowingRequestNotSentError, type InputServer } from './inputDelivery';
 
 type Responses = Pick<
@@ -76,6 +77,24 @@ export function messageServer(
     },
   };
 }
+
+/** The requests of an edit or a removal. */
+export const changeServer = (
+  responses: Pick<Cma['responsesV2'], 'editQueuedInput' | 'cancelQueuedResponse'>,
+  agent: string,
+): Pick<ChangeServer, 'change'> => ({
+  async change({ key, commandId, responseId, revision, text }) {
+    const source = { source_command_id: commandId, expected_command_revision: revision };
+    const options = { idempotencyKey: key };
+    if (text === undefined) {
+      await responses.cancelQueuedResponse(agent, responseId, source, options);
+      return undefined;
+    }
+    const body = { ...source, text };
+    const edited = await responses.editQueuedInput(agent, responseId, body, options);
+    return edited.command_revision;
+  },
+});
 
 /**
  * What a message has to ask for now to stop this response. If the response has ended, there is

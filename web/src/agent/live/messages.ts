@@ -1,5 +1,6 @@
 import type { ConversationState } from '../conversation';
-import { textOf, type InputBlock } from './input';
+import { changeMessage, repeatChange, type ChangeServer } from './changeDelivery';
+import { textOf, type InputBlock, type MessageRequest, type QueueRow } from './input';
 import {
   checkMessage,
   continueMessage,
@@ -18,6 +19,13 @@ export interface MessageServers {
   readonly questions?: StatusServer;
 }
 
+/** A page that shows what waits, also from elsewhere. */
+export interface MessageList {
+  readonly server: ChangeServer;
+  /** The server has just taken something, so the list is read again soon. */
+  readonly refresh: () => void;
+}
+
 /** The messages that this tab sent to one Agent, while its page is open. */
 export class AgentMessages {
   private readonly pressed: InputServer;
@@ -29,12 +37,16 @@ export class AgentMessages {
     private readonly forPress: MessageServers,
     forItself: MessageServers,
     readConversation: () => Promise<ConversationState>,
+    private readonly list?: MessageList,
   ) {
     const refresh = async () => this.showConversation(await readConversation());
     this.pressed = { ...forPress.input, refresh };
     const byItself = { ...forItself.input, refresh };
-    this.sent = new SentMessages(store, forItself.questions, (id) =>
-      checkMessage(store, byItself, id),
+    this.sent = new SentMessages(
+      store,
+      forItself.questions,
+      (id) => checkMessage(store, byItself, id),
+      list !== undefined,
     );
     this.sent.follow();
   }
@@ -55,18 +67,41 @@ export class AgentMessages {
     this.sent.close();
   }
 
-  /** `saved` is called once the message is in the record of the tab and can leave the box. */
-  async send(text: string, saved: () => void) {
+  /**
+   * Whether the press was taken. Then the message is in the record of the tab, and its text can
+   * leave the place where it was written. Fails if the text is too long or cannot be saved.
+   */
+  send(text: string, request: MessageRequest = { kind: 'message' }): boolean {
     const sending = sendMessage(this.store, this.pressed, {
       id: crypto.randomUUID(),
       text,
-      request: { kind: 'message' },
+      request,
       from: { signIn: this.store.signIn(), after: this.sent.cursor },
-      box: true,
+      // A suggested answer is pressed, not written.
+      box: request.kind !== 'answer',
     });
-    if (!sending) return;
-    saved();
-    void sending.then(() => this.sent.follow());
+    void sending?.then(() => this.accepted());
+    return sending !== undefined;
+  }
+
+  /** The same for a message that waits. Without a text it is removed. */
+  change(commandId: string, text?: string): boolean {
+    if (!this.list) return false;
+    const key = crypto.randomUUID();
+    const changing = changeMessage(this.store, this.list.server, { key, commandId, text });
+    void changing?.then(() => this.accepted());
+    return changing !== undefined;
+  }
+
+  /** Ends with the answer. */
+  async repeatChange(key: string) {
+    if (!this.list) return;
+    await repeatChange(this.store, this.list.server, key);
+    this.accepted();
+  }
+
+  discardChange(key: string) {
+    this.store.report({ type: 'change-discarded', key });
   }
 
   /** Ends with the answer to what the press has asked. */
@@ -81,7 +116,7 @@ export class AgentMessages {
       if (this.forPress.questions) await this.sent.ask(this.forPress.questions);
     } else {
       await continueMessage(this.store, this.pressed, id);
-      this.sent.follow();
+      this.accepted();
     }
   }
 
@@ -91,5 +126,16 @@ export class AgentMessages {
 
   showConversation(conversation: ConversationState) {
     this.sent.showConversation(conversation);
+  }
+
+  /** Without rows: the list could not be read. */
+  showList(rows?: readonly QueueRow[]) {
+    this.sent.showList(rows);
+  }
+
+  /** What waits now is in the list, and only the rest has to be asked for. */
+  private accepted() {
+    if (this.list) this.list.refresh();
+    else this.sent.follow();
   }
 }

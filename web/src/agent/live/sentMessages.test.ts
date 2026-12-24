@@ -39,7 +39,7 @@ const command = (given: Partial<V2CommandStatus>) =>
     ...given,
   }) as V2CommandStatus;
 
-function open(messages = [accepted]) {
+function open(messages = [accepted], awaitsList = false) {
   const store = new InputStore(
     { read: () => savedInput({ ...noInput, messages }), write: () => {} },
     () => 'sign-in-1',
@@ -53,10 +53,11 @@ function open(messages = [accepted]) {
     check: async () => {
       if (fails.check) throw fails.check;
     },
-    status: async () => {
+    status: async (commandId) => {
       asked.push((Date.now() - NOW) / 1000);
       if (fails.status) throw fails.status;
-      return answer();
+      const known = await answer();
+      return { ...known, receipt: { ...known.receipt, command_id: commandId } };
     },
     readable: async () => {
       if (fails.readable) throw fails.readable;
@@ -64,11 +65,12 @@ function open(messages = [accepted]) {
     },
   };
   const lookUp = vi.fn<(id: string) => Promise<void>>().mockResolvedValue();
-  const sent = new SentMessages(store, questions, lookUp);
+  const sent = new SentMessages(store, questions, lookUp, awaitsList);
   sent.permit(true);
   return {
     sent,
     asked,
+    questions,
     lookUp,
     report: store.report,
     says: (given: Partial<V2CommandStatus>) => void (answer = async () => command(given)),
@@ -274,6 +276,69 @@ describe('the status of a message', () => {
     expect(page.lookUp.mock.calls).toEqual([['key-2']]);
     // Also for the one that was just found.
     expect(page.asked).toEqual([0, 0]);
+  });
+
+  it('is asked for only if the list does not have the message', async () => {
+    const second = { phase: 'accepted', commandId: 'cmd-2' } as const;
+    const page = open([accepted, { ...accepted, id: 'key-2', delivery: second }], true);
+    const listed = { commandId: 'cmd-1', responseId: 'resp-1', revision: 1, text: 'Hello' };
+    const status = vi.spyOn(page.questions, 'status');
+    const asked = () => status.mock.calls.splice(0).map(([commandId]) => commandId);
+    page.says({ status: 'completed', turn_sequence: 12 });
+    page.sent.showConversation({ messages: [], cursor: 11 });
+    await settle(600_000);
+    expect(asked()).toEqual([]);
+
+    page.sent.showList([listed]);
+    await settle();
+    expect(asked()).toEqual(['cmd-2']);
+    page.sent.showConversation({ messages: [], cursor: 13, activeRunId: '12' });
+    await settle();
+    expect(asked()).toEqual(['cmd-2']);
+    // The same list again tells nothing new.
+    page.sent.showList([listed]);
+    await settle(600_000);
+    expect(asked()).toEqual([]);
+    // Neither does one that could not be read.
+    page.sent.showList();
+    await settle(600_000);
+    expect(asked()).toEqual([]);
+    page.sent.showList([]);
+    await settle();
+    expect(asked()).toEqual(['cmd-1']);
+    expect(page.messages()).toEqual([]);
+  });
+
+  it('is asked for after a first list that could not be read', async () => {
+    const page = open([accepted], true);
+    page.sent.follow();
+    await settle();
+    expect(page.asked).toEqual([]);
+    page.sent.showList();
+    await settle();
+    expect(page.asked).toEqual([0]);
+  });
+
+  it('gives the turn to the message that started it, not to one that came into it', async () => {
+    const steering: InputMessage = {
+      ...accepted,
+      id: 'key-2',
+      text: 'And this',
+      request: { kind: 'steer', responseId: 'resp-1', turn: 12, revision: 2 },
+      delivery: { phase: 'accepted', commandId: 'cmd-2' },
+    };
+    const page = open([accepted, steering]);
+    page.says({ status: 'in_progress', turn_sequence: 12 });
+    page.sent.showConversation({
+      messages: [row(13, 'Hello', '12')],
+      cursor: 13,
+      activeRunId: '12',
+    });
+    await settle();
+    expect(page.messages()).toMatchObject([
+      { id: 'key-1', text: '', delivery: { started: true } },
+      { id: 'key-2', text: 'And this' },
+    ]);
   });
 
   it('is not asked for any more after the page has closed', async () => {

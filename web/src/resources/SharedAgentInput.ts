@@ -94,7 +94,9 @@ export class SharedAgentInput {
 
   /** `saved` is called when the message is safe in the tab's record and can leave the box. */
   readonly send = (text: string, saved: () => void) =>
-    this.press(async () => (await this.open()).send(text, saved), MESSAGE_NOT_SENT);
+    this.press(async () => {
+      if ((await this.open()).send(text)) saved();
+    }, MESSAGE_NOT_SENT);
 
   readonly act: AgentMessages['act'] = (id, action) =>
     this.press(async () => this.sent?.act(id, action), NOTHING_REPEATED);

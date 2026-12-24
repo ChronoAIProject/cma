@@ -76,6 +76,8 @@ export interface Waiting {
   readonly revision: number;
   /** Its position in the list. */
   readonly place: number;
+  /** The server lets nobody change or remove it any more. */
+  readonly locked?: true;
 }
 
 /** Why a message that has not ended needs the attention of the person. */
@@ -659,7 +661,8 @@ function afterChange(input: Input, event: ChangeEvent, now: number): Input {
     const { key, commandId, text } = event;
     const delivery = withCommand(input, commandId)?.delivery;
     const waiting = delivery?.phase === 'accepted' ? delivery.waiting : undefined;
-    if (!waiting || input.changes.some((row) => row.commandId === commandId)) return input;
+    if (!waiting || waiting.locked) return input;
+    if (input.changes.some((row) => row.commandId === commandId)) return input;
     const { responseId, revision } = waiting;
     const change = { key, commandId, responseId, revision, text, phase: 'sending' } as const;
     return { ...input, changes: [...input.changes, change] };

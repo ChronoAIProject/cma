@@ -87,7 +87,10 @@ export interface InputOwner {
   readonly accountChanged: () => void;
 }
 
-export type InputPress = Extract<InputEvent, { type: 'pressed' | 'asked' }>;
+export type InputPress = Extract<
+  InputEvent,
+  { type: 'pressed' | 'asked' | 'changed' | 'change-repeated' }
+>;
 type Pressed = Omit<Extract<InputEvent, { type: 'pressed' }>, 'type'>;
 
 /**
@@ -209,7 +212,7 @@ function refused(error: unknown, earlier: Earlier, sent: boolean): MessageResult
 }
 
 /** The text and the button follow the same time. The server's own words are not for a person. */
-function stated(error: ApiError) {
+export function stated(error: ApiError) {
   const retryAt = error.retryAfterMs === undefined ? undefined : Date.now() + error.retryAfterMs;
   const text = limitMessage(error, retryAt) ?? messageError(error);
   return { reason: text === error.message ? undefined : text, retryAt };
