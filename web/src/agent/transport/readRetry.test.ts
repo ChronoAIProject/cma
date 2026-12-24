@@ -1,6 +1,8 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { ApiError, retryAfterMilliseconds } from '@cma/client';
-import { rateLimitDelay, readRetryDelay } from './readRetry';
+import { ApiError, retryAfterMilliseconds, retryDelay } from '@cma/client';
+import { rateLimitDelay } from './readRetry';
+
+const readRetryDelay = (error: unknown, failures: number) => retryDelay(error, failures, 'read');
 
 afterEach(() => vi.restoreAllMocks());
 it.each([408, 429, 500, 502, 503, 504])('honors an explicit retry floor on %s', (status) => {
