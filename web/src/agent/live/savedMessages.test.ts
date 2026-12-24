@@ -1,7 +1,18 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agentTransportJournal, clearAgentTransport } from '../transport/journal';
 import type { RecordPlace } from './earlierMessages';
-import { noInput, repeatable, restoredInput, type InputMessage, type SavedInput } from './input';
+import { readAgentDraft, saveAgentDraft, type DraftValue } from '../draftStorage';
+import {
+  changeInput,
+  composer,
+  messageView,
+  restoredInput,
+  type Input,
+  type InputEvent,
+  type InputMessage,
+  type SavedInput,
+} from './input';
+import { checkMessage, continueMessage } from './inputDelivery';
 import { savedMessages } from './savedMessages';
 
 const text = 'Check the invoices';
@@ -29,13 +40,7 @@ afterEach(() => {
 
 /** What a version before `savedMessages` does, with that version's own code. */
 function earlierVersion(newProtocol = true) {
-  let keys = 0;
-  const journal = agentTransportJournal(
-    sessionStorage,
-    'person-1',
-    'agent-1',
-    () => `old-${++keys}`,
-  );
+  const journal = agentTransportJournal(sessionStorage, 'person-1', 'agent-1', () => 'old-key');
   journal.select(newProtocol);
   return journal;
 }
@@ -47,6 +52,7 @@ function place(): RecordPlace {
   return {
     storage: sessionStorage,
     key: 'cma:agent-transport:v1:person-1:agent-1',
+    user: 'person-1',
     agent: 'agent-1',
     epoch,
   };
@@ -138,16 +144,109 @@ const lost: readonly [string, boolean, (journal: Journal) => void, InputMessage[
 it.each(lost)('takes over an unanswered %s from before the update, once', (...given) => {
   const [, newProtocol, send, request] = given;
   send(earlierVersion(newProtocol));
-  const input = open().read();
-  expect(input.messages).toEqual([
-    { id: expect.any(String), text, request, delivery: { phase: 'unconfirmed' } },
+  expect(open().read().messages).toEqual([
+    { id: 'old-key', text, request, delivery: { phase: 'unconfirmed' } },
   ]);
-  // Nobody knows where that version stood, so its message never goes out again by itself.
-  const state = { ...noInput, ...restoredInput(input) };
-  expect(repeatable(state, input.messages[0]!.id, 'sign-in-1')).toBe('not-recorded');
-
   open().write(empty);
   expect(open().read()).toEqual(empty);
+});
+
+it.each(lost)(
+  'unlocks a tab that an earlier version locked with an unanswered %s, and never sends it',
+  async (...given) => {
+    const [, newProtocol, send] = given;
+    send(earlierVersion(newProtocol));
+    let input: Input = restoredInput(open().read());
+    const requests: string[] = [];
+    const report = (event: InputEvent) => void (input = changeInput(input, event, 0));
+    const owner = {
+      state: () => input,
+      report,
+      request: (press: InputEvent) => {
+        const before = input;
+        report(press);
+        return input !== before;
+      },
+      signIn: () => 'sign-in-1',
+      restore: () => true,
+    };
+    const server = {
+      find: async () => void requests.push('look up'),
+      refresh: async () => void requests.push('read'),
+      submit: async () => {
+        requests.push('send');
+        return { commandId: 'command-1' };
+      },
+    };
+    const view = () => messageView(input, input.messages[0]!, 0);
+    expect(composer(input, 0)).toEqual({ canSend: true });
+
+    await checkMessage(owner, server, 'old-key');
+    expect(requests).toEqual(['look up']);
+    expect(composer(input, 0)).toEqual({ canSend: true });
+    expect(view()).toMatchObject({
+      status: 'Awaiting confirmation',
+      actions: [{ label: 'Try again', enabled: true }, { label: 'Dismiss' }],
+    });
+
+    // Nobody knows where that version stood, so not even a press sends it a second time.
+    await continueMessage(owner, server, 'old-key');
+    expect(requests).toEqual(['look up', 'look up', 'read']);
+    expect(composer(input, 0)).toEqual({ canSend: true });
+    expect(input.messages[0]!.text).toBe(text);
+    expect(view()).toMatchObject({
+      status: 'Not confirmed',
+      actions: [{ label: 'Restore to draft', enabled: true }, { label: 'Dismiss' }],
+    });
+    expect(view().text).toContain('It was sent from an earlier version of this page.');
+  },
+);
+
+describe('the message box that an earlier version left', () => {
+  const box = { revision: 'draft-1', content: text, attachments: [], commandKey: 'old-key' };
+  const inBox = () => readAgentDraft('person-1', 'agent-1', sessionStorage).content;
+  const leave = (draft: Partial<DraftValue> = {}) => {
+    earlierVersion().retain(text);
+    saveAgentDraft('person-1', 'agent-1', { ...box, ...draft }, sessionStorage);
+  };
+
+  it('no longer has the text of a message that is shown with this text', () => {
+    leave();
+    expect(open().read().messages).toMatchObject([
+      { id: 'old-key', text, delivery: { phase: 'unconfirmed' } },
+    ]);
+    expect(inBox()).toBe('');
+  });
+
+  it.each<[string, Partial<DraftValue>]>([
+    ['another text', { content: 'Another thought', commandKey: undefined }],
+    ['a text that differs from the message', { content: `${text}, please` }],
+    ['the text of another message', { commandKey: 'another-key' }],
+  ])('keeps %s', (_, draft) => {
+    leave(draft);
+    expect(open().read().messages).toHaveLength(1);
+    expect(inBox()).toBe(draft.content ?? text);
+  });
+
+  it('keeps the text when the message cannot be saved here', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    leave();
+    const { setItem } = Storage.prototype;
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('Full', 'QuotaExceededError');
+    });
+    expect(open().read().messages).toHaveLength(1);
+    expect(inBox()).toBe(text);
+    // Nothing can be sent before the browser saves again, and then the text is taken out first.
+    const records = open();
+    const input = records.read();
+    expect(() => records.write(input)).toThrow('Full');
+    full.mockImplementation(function (this: Storage, key, value) {
+      setItem.call(this, key, value);
+    });
+    records.write(input);
+    expect(inBox()).toBe('');
+  });
 });
 
 it('leaves an accepted message to the server, which lists it', () => {

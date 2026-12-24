@@ -2,13 +2,15 @@ import { InterruptionJournal } from '../transport/interruptionJournal';
 import { parseRecord } from '../transport/journalRecord';
 import { LegacySuggestionJournal } from '../transport/legacySuggestionJournal';
 import { QueuedInputJournal, type QueuedInputIntent } from '../transport/queuedInputJournal';
+import type { DraftStorage } from '../draftStorage';
 import type { InputMessage, MessageRequest, QueueChange, SavedInput } from './input';
 
 /** Where this tab keeps its records about one Agent. */
 export interface RecordPlace {
-  readonly storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+  readonly storage: DraftStorage;
   /** The record that names the protocol. All other names start with it. */
   readonly key: string;
+  readonly user: string;
   readonly agent: string;
   readonly epoch: string;
 }

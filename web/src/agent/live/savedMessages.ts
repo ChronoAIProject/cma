@@ -1,4 +1,6 @@
-import { earlierMessages, forgetEarlierMessages, type RecordPlace } from './earlierMessages';
+import { attachmentMessage } from '../attachments';
+import { acceptDraftCommand, readAgentDraft } from '../draftStorage';
+import { earlierMessages, type RecordPlace } from './earlierMessages';
 import type { InputMessage, QueueChange, SavedInput } from './input';
 import { writeOlderRecords } from './olderRecords';
 
@@ -21,6 +23,7 @@ export function savedMessages(place: RecordPlace): SavedMessages {
   const key = `${place.key}:messages:${place.epoch}`;
   const write = (input: SavedInput) => {
     storage.setItem(key, JSON.stringify(input));
+    emptyMessageBox(place, input.messages);
     writeOlderRecords(place, input);
   };
   return {
@@ -31,9 +34,7 @@ export function savedMessages(place: RecordPlace): SavedMessages {
         const earlier = earlierMessages(place);
         if (earlier.messages.length === 0 && earlier.changes.length === 0) return saved;
         input = withEarlier(saved, earlier);
-        storage.setItem(key, JSON.stringify(input));
-        forgetEarlierMessages(place);
-        writeOlderRecords(place, input);
+        write(input);
       } catch {
         console.warn('Could not take over the messages of an earlier version of this page.');
       }
@@ -41,6 +42,21 @@ export function savedMessages(place: RecordPlace): SavedMessages {
     },
     write,
   };
+}
+
+/**
+ * An earlier version also leaves the text of an unanswered message in the message box. There one
+ * press would send it a second time. It is taken out if it is the text of a message shown here.
+ */
+function emptyMessageBox({ user, agent, storage }: RecordPlace, messages: readonly InputMessage[]) {
+  try {
+    const { commandKey, content, attachments } = readAgentDraft(user, agent, storage);
+    const sent = messages.find(({ id }) => id === commandKey);
+    if (sent && attachmentMessage(content, attachments) === sent.text)
+      acceptDraftCommand(user, agent, sent.id, storage);
+  } catch {
+    // A draft that cannot be read is not in the message box either.
+  }
 }
 
 function withEarlier(

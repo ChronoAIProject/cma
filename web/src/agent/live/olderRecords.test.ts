@@ -31,6 +31,7 @@ function records(newProtocol = true) {
   const place: RecordPlace = {
     storage: sessionStorage,
     key: 'cma:agent-transport:v1:person-1:agent-1',
+    user: 'person-1',
     agent: 'agent-1',
     epoch,
   };
