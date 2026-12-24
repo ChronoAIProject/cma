@@ -386,10 +386,7 @@ it.each([
     const name = screen.getByLabelText('Workspace name');
     expect(name).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Create workspace' })).toHaveFocus();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toHaveAttribute(
-      'aria-disabled',
-      'false',
-    );
+    expect(screen.getByRole('button', { name: 'Cancel' })).not.toHaveAttribute('aria-disabled');
     if (code === 'workspace_name_conflict') {
       expect(name).toHaveAccessibleDescription(/already in use/);
       fireEvent.change(name, { target: { value: ' workspace ' } });
