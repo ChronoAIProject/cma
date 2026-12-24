@@ -8,13 +8,7 @@ const PREFIX: &str = "<!--cma-deliverable:v1:";
 const SUFFIX: &str = "-->";
 const MAX_REFERENCES: usize = 32;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum DeliverableResource {
-    AgentArtifact { id: String },
-    Document { id: String, revision: u64 },
-    LiveFile { path: String },
-}
+pub use cma_conversation_types::sandbox::answer_deliverables::DeliverableResource;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

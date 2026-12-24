@@ -1,9 +1,8 @@
 use super::{AgentCommand, AgentCommandEnvelope, AgentContent, AgentInput};
 use crate::sandbox::AgentOperationError;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
-pub const MAX_EXTERNAL_EVENT_BYTES: usize = 1_048_576;
+pub use cma_conversation_types::sandbox::agent_io::{external_event_key, MAX_EXTERNAL_EVENT_BYTES};
 
 /// Immutable external event data admitted with an input. The interface owns the
 /// payload schema; the core retains every field without projecting or fetching it.
@@ -82,9 +81,4 @@ impl AgentCommandEnvelope {
             )
         })
     }
-}
-pub fn external_event_key(authority: &str, conversation: &str, event: &str) -> String {
-    let bytes = serde_json::to_vec(&(authority, conversation, event))
-        .expect("string tuple is serializable");
-    format!("{:x}", Sha256::digest(bytes))
 }

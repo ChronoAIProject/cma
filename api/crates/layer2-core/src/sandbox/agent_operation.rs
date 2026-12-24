@@ -9,34 +9,7 @@ const MAX_APPROVAL_ID_BYTES: usize = 512;
 const MAX_OPERATION_FAILURE_CODE_BYTES: usize = 128;
 const MAX_OPERATION_FAILURE_DETAIL_BYTES: usize = 4 * 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentApprovalDecision {
-    Allow,
-    Deny,
-    Abort,
-}
-
-impl AgentApprovalDecision {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Allow => "allow",
-            Self::Deny => "deny",
-            Self::Abort => "abort",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AgentOperationKind {
-    SendMessage,
-    Steer,
-    Interrupt,
-    AnswerApproval,
-    UpdateSettings,
-    RefreshContext,
-}
+pub use cma_conversation_types::sandbox::{AgentApprovalDecision, AgentOperationKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
