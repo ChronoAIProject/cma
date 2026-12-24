@@ -92,7 +92,7 @@ test("missing, repeated or filtered shards and changed step bounds fail the cont
       "id: new_agent_request_second\n        if: *web_lifecycle_ready",
       "id: new_agent_request_second\n        if: success()",
     ],
-    [limit + '"', '"'],
+    [invocation + " --shard=2/2" + limit, invocation + " --shard=2/2"],
     [
       onShardFailure,
       "failure() && steps.new_agent_request.outcome == 'failure'",

@@ -281,9 +281,7 @@
     "config": "e2e/resource-lifecycle.config.ts",
     "spec": "e2e/delete-agent-navigation.check.ts",
     "projects": ["chromium"],
-    "titles": [
-      "replaces the deleted sidebar Agent address and focuses the start page"
-    ]
+    "titles": ["replaces the deleted sidebar Agent address and focuses the start page"]
   },
   {
     "config": "e2e/resource-lifecycle.config.ts",

@@ -171,7 +171,7 @@ function verifyLifecycleShards(regressions, config) {
   const rows = regressions
     .split(/^ {10}- shard: /m)
     .slice(1)
-    .map((row) => row.split(/^ {0,9}\S/m)[0])
+    .map((row) => row.split(/\n {0,9}\S/)[0])
     .filter((row) => /^ {12}config: resource-lifecycle$/m.test(row));
   const files = rows.flatMap((row) => {
     const [shard, ...settings] = row.trimEnd().split("\n");
