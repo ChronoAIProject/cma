@@ -372,6 +372,14 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     return heard === 'nothing' ? never() : lost();
   };
   const ordinary: Answer = { admitted: true, heard: 'receipt' };
+  const receiptOf = (command: Admitted) =>
+    new Response(new ReadableStream(), {
+      headers: {
+        'content-type': 'text/event-stream',
+        'x-cma-response-id': id('resp', command),
+        'x-cma-command-id': id('cmd', command),
+      },
+    });
 
   const message = (agent: string, key: string, body: { input: string }) => {
     const answer = answers.shift() ?? ordinary;
@@ -379,17 +387,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     if (known && known.sent !== body.input)
       return Promise.resolve(refusal(422, 'agent_command_key_conflict'));
     const command = answer.admitted ? admit(agent, key, body.input) : known;
-    return hear(
-      answer,
-      () =>
-        new Response(new ReadableStream(), {
-          headers: {
-            'content-type': 'text/event-stream',
-            'x-cma-response-id': id('resp', command!),
-            'x-cma-command-id': id('cmd', command!),
-          },
-        }),
-    );
+    return hear(answer, () => receiptOf(command!));
   };
   /**
    * The page of a shared Agent. This route keeps a key within one sign-in, and for a day after a
@@ -737,6 +735,15 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       if (state.shared) toSharedPage(command, 'assistant', answerTo(command));
     },
     expire: (command: Admitted) => become(command, 'expired'),
+    /** Another tab takes it out of the queue. */
+    removeElsewhere: (command: Admitted) => become(command, 'cancelled'),
+    /** Another tab changes the text of a message that waits. */
+    editElsewhere(command: Admitted, text: string) {
+      command.text = text;
+      become(command, 'queued');
+    },
+    /** The answer to its request, for a test that lets it arrive later. */
+    receiptOf,
     /** Before its turn is in the conversation, or during its turn. Nothing says so there. */
     park(command: Admitted) {
       become(command, 'parked');
