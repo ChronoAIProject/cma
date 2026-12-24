@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
 import type { CommandOptions } from '../api/client';
 import { AuthContextProvider, useAuth } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider, User } from '../auth/types';
 import { QueryAuthorityEpoch, QueryIdentityReady } from '../data/queryIdentity';
 import { usePublisherCommand } from './transaction';
@@ -167,7 +168,9 @@ it('drops another owner’s pending operation and ignores its late result', asyn
     signOut: vi.fn(),
   };
   const Wrapper = ({ children }: { children: ReactNode }) => (
-    <AuthContextProvider provider={provider}>{children}</AuthContextProvider>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
+      {children}
+    </AuthContextProvider>
   );
   const success = vi.fn();
   const operation = vi.fn<(options: CommandOptions) => Promise<string>>();

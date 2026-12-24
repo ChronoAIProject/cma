@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider } from '../auth/types';
 import { PUBLIC_RECORD, PUBLIC_TRUST, PUBLIC_USER, publicClient } from '../test/public';
 import { readDraftRecovery } from './draftRecovery';
@@ -107,7 +108,7 @@ function fixture(outcomes: Outcome[]) {
   };
   const mount = () =>
     render(
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <ReviewCard
           client={client}
           record={PUBLIC_TRUST}

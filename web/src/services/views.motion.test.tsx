@@ -4,6 +4,7 @@ import { App } from '../App';
 import { Console } from '../Console';
 import { CmaClientProvider } from '../api/context';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import { createMockAuthProvider } from '../test/mock';
 import type { AppRoute } from '../routing/routes';
 import { agentClient } from '../test/agent';
@@ -68,7 +69,10 @@ it('fades a retained Event Gateway on re-entry while preserving its form and avo
   );
   vi.stubGlobal('fetch', fetcher);
   render(
-    <AuthContextProvider provider={createMockAuthProvider({ initiallyAuthenticated: true })}>
+    <AuthContextProvider
+      tabCleanup={tabCleanup}
+      provider={createMockAuthProvider({ initiallyAuthenticated: true })}
+    >
       <CmaClientProvider client={agentClient()}>
         <App />
       </CmaClientProvider>

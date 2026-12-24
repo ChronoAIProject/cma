@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type Launch, type TriggerPreview } from '@cma/client';
 import { AuthContextProvider, useAuth } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import { PUBLIC_PREVIEW, PUBLIC_RECORD, PUBLIC_USER, publicClient } from '../test/public';
 import { PublicJourney } from './PublicJourney';
 import { createIntent, readIntent, writeIntent } from './intent';
@@ -66,7 +67,7 @@ function setup(client = publicClient(), remountOwner = true) {
   }
   const tree = (shown = true) => (
     <StrictMode>
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <Journey shown={shown} />
       </AuthContextProvider>
     </StrictMode>
@@ -158,8 +159,9 @@ it('reports failed refusal persistence and keeps the original dispatched packet'
   expect(test.navigate).not.toHaveBeenCalled();
 });
 
-async function recovery() {
+async function recovery({ always_review = true, remountOwner = true } = {}) {
   const client = publicClient();
+  vi.mocked(client.requests.preview).mockResolvedValue({ ...PUBLIC_PREVIEW, always_review });
   vi.mocked(client.requests.createOrResumeBound).mockRejectedValueOnce(
     new ApiError(409, 'Sign in again.', 'sandbox_credential_setup_required'),
   );
@@ -170,7 +172,7 @@ async function recovery() {
     location: { href: '' },
     close: vi.fn(),
   } as unknown as Window);
-  const test = setup(client);
+  const test = setup(client, remountOwner);
   await test.user.click(await screen.findByRole('button', { name: 'Open in CMA' }));
   await test.user.click(await screen.findByRole('button', { name: 'Sign in to CMA' }));
   await test.user.click(screen.getByRole('button', { name: 'Check signed-in account' }));
@@ -212,6 +214,54 @@ it('aborts the account check and leaves recovery intact across A to B to A', asy
   expect(sessionStorage.getItem(key)).toBe(retained);
   expect(screen.getByRole('button', { name: 'Open in CMA' })).toBeDisabled();
   expect(test.navigate).not.toHaveBeenCalled();
+});
+
+it('sends the request again by a press after the sign-in for a Trigger without review', async () => {
+  const test = await recovery({ always_review: false });
+  await act(async () => test.check.resolve(session()));
+  await waitFor(() => expect(test.navigate).toHaveBeenCalledOnce());
+  const calls = vi.mocked(test.client.requests.createOrResumeBound).mock.calls;
+  expect(calls).toHaveLength(2);
+  expect(calls[1]?.[1]).toEqual(calls[0]?.[1]);
+  expect(calls[1]?.[2].idempotencyKey).not.toBe(calls[0]?.[2].idempotencyKey);
+});
+
+it('offers the button again after a change of account stopped the renewed request', async () => {
+  const test = await recovery({ always_review: false, remountOwner: false });
+  const retained = sessionStorage.getItem(key);
+  await test.changeOwner('another-owner');
+  await test.changeOwner(PUBLIC_USER.id);
+  await act(async () => test.check.resolve(session()));
+  expect(test.client.requests.createOrResumeBound).toHaveBeenCalledOnce();
+  expect(sessionStorage.getItem(key)).toBe(retained);
+
+  test.fetch.mockResolvedValueOnce(session());
+  const start = screen.getByRole('button', { name: 'Open in CMA' });
+  expect(start).toBeEnabled();
+  await test.user.click(start);
+  await waitFor(() => expect(test.navigate).toHaveBeenCalledOnce());
+  expect(test.client.requests.createOrResumeBound).toHaveBeenCalledTimes(2);
+});
+
+it('offers the button again after a change of account stopped the first request', async () => {
+  createIntent(route);
+  const response = deferred<Launch>();
+  const client = publicClient();
+  vi.mocked(client.requests.preview).mockResolvedValue({ ...PUBLIC_PREVIEW, always_review: false });
+  vi.mocked(client.requests.createOrResumeBound).mockReturnValueOnce(response.promise);
+  const test = setup(client, false);
+  await waitFor(() => expect(client.requests.createOrResumeBound).toHaveBeenCalledOnce());
+  expect(screen.queryByRole('button', { name: 'Open in CMA' })).not.toBeInTheDocument();
+
+  await test.changeOwner('another-owner');
+  expect(await screen.findByRole('button', { name: 'Open in CMA' })).toBeEnabled();
+  await test.changeOwner(PUBLIC_USER.id);
+  const start = screen.getByRole('button', { name: 'Open in CMA' });
+  expect(start).toBeEnabled();
+  await test.user.click(start);
+  await act(async () => response.resolve(PUBLIC_RECORD));
+  await waitFor(() => expect(test.navigate).toHaveBeenCalledOnce());
+  expect(client.requests.createOrResumeBound).toHaveBeenCalledOnce();
 });
 
 it.each(['accepted', 'credential refusal', 'settled refusal', 'unknown'] as const)(

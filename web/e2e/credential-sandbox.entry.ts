@@ -4,6 +4,7 @@ import { createClient } from '@cma/client';
 import { createCreationClient } from '../src/api/creation';
 import { createRestWebClient } from '../src/api/rest';
 import { AuthContextProvider, useAuth } from '../src/auth/context';
+import { tabCleanup } from '../src/tabCleanup';
 import { createNyxidAuthProvider } from '../src/auth/nyxid';
 import { currentTransportUser } from '../src/auth/retryMetadata';
 import { NewSandboxCard } from '../src/create/NewSandboxCard';
@@ -40,6 +41,7 @@ createRoot(document.getElementById('root')!).render(
     StrictMode,
     null,
     createElement(AuthContextProvider, {
+      tabCleanup,
       provider: identityProvider,
       children: createElement(RetainedSandbox),
     }),
