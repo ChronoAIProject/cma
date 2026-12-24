@@ -1,5 +1,5 @@
 import { ApiError } from '@cma/client';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, expect, it, vi } from 'vitest';
 import { AgentFileError, fileBase64, type AgentFilesClient } from './api/agentFiles';
@@ -13,6 +13,7 @@ import { consoleDraftFixture } from './test/consoleDraft.fixture';
 import { returnToVisiblePage } from './test/foreground';
 import { prepareAgentRoute } from './test/renderAgentRoute';
 import { ToastRegion } from './ui/ToastRegion';
+import { renderInRouter as render } from './test/router';
 
 beforeAll(prepareAgentRoute);
 

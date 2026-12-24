@@ -1,4 +1,5 @@
 import type { DocumentView } from '../api/documents';
+import { routePath } from '../routing/routes';
 import { Button } from '../ui/Button';
 import { IconListPenOutline16 } from '../ui/icons';
 
@@ -23,7 +24,7 @@ export function DocumentGallery({
         <div className="document-gallery__item" key={document.id}>
           <a
             className="document-card"
-            href={`/artifacts/${document.id}`}
+            href={routePath({ kind: 'document', documentId: document.id })}
             onClick={(event) => {
               if (event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
                 return;

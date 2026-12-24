@@ -2,13 +2,15 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest';
 import { useLayoutEffect } from 'react';
 import { DocumentNavigationGuard } from '../documents/DocumentNavigationGuard';
-import { navigateAppPath } from './navigationGuard';
-import { useAppRouter, type AppRouter } from './routes';
+import { openAddress } from './navigation';
+import { RouterRoot } from './RouterRoot';
+import type { AppRouter } from './routes';
+import { useAppRouter } from './useRouter';
 
 const id = `doc_${'a'.repeat(32)}`;
 const path = `/artifacts/${id}`;
 let router: AppRouter;
-function Harness({ dirty = true }: { dirty?: boolean }) {
+function Pages({ dirty = true }: { dirty?: boolean }) {
   const current = useAppRouter();
   useLayoutEffect(() => {
     router = current;
@@ -26,6 +28,11 @@ function Harness({ dirty = true }: { dirty?: boolean }) {
     </>
   );
 }
+const Harness = (props: { dirty?: boolean }) => (
+  <RouterRoot>
+    <Pages {...props} />
+  </RouterRoot>
+);
 function setup(state: unknown = null) {
   history.replaceState(state, '', '/artifacts');
   const view = render(<Harness />);
@@ -54,17 +61,19 @@ it.each([false, true])(
   },
 );
 
-it('keeps one pending target and commits exactly one confirmed navigation', () => {
+it('keeps one pending target and commits exactly one confirmed navigation', async () => {
   setup();
   const push = vi.spyOn(history, 'pushState');
   act(() => {
     router.navigate({ kind: 'artifacts' });
     router.navigate({ kind: 'docs' });
-    navigateAppPath(`/artifacts/doc_${'b'.repeat(32)}`);
+    openAddress(`/artifacts/doc_${'b'.repeat(32)}`);
   });
   expect(screen.getAllByRole('dialog')).toHaveLength(1);
   expect(push).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: 'Leave without saving' }));
+  await act(async () =>
+    fireEvent.click(screen.getByRole('button', { name: 'Leave without saving' })),
+  );
   expect(location.pathname).toBe('/artifacts');
   expect(push).toHaveBeenCalledOnce();
   push.mockRestore();
@@ -73,8 +82,8 @@ it('keeps one pending target and commits exactly one confirmed navigation', () =
 it('preserves Usage background state without prompting while the editor remains mounted', async () => {
   setup();
   const input = screen.getByLabelText('Draft');
-  act(() => router.navigate({ kind: 'usage' }));
-  expect(history.state.usageBackground).toBe(path);
+  await act(async () => router.navigate({ kind: 'usage' }));
+  expect(history.state.__tempLocation.href).toBe(path);
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   expect(screen.getByLabelText('Draft')).toBe(input);
   act(() => router.closeUsage?.());
@@ -137,16 +146,13 @@ it('restores a multi-entry traversal before asking and cancels another Back whil
 it('uses the browser entry index to restore an older unindexed entry without replacing it', async () => {
   vi.stubGlobal('navigation', {
     get currentEntry() {
-      return { index: history.state?.nativeIndex ?? history.state?.cmaNavigation?.index ?? 0 };
+      return { index: ['/docs', '/artifacts', path].indexOf(location.pathname) };
     },
   });
   history.replaceState({ nativeIndex: 0, legacy: 'preserved' }, '', '/docs');
   history.pushState(null, '', '/artifacts');
   render(<Harness />);
   act(() => router.navigate({ kind: 'document', documentId: id }));
-  // The unindexed legacy entry is one browser slot before the indexed app entry.
-  history.replaceState({ ...history.state, nativeIndex: 2 }, '');
-  act(() => window.dispatchEvent(new Event('cma:protect-navigation')));
   act(() => history.go(-2));
   await screen.findByRole('dialog');
   expect(location.pathname).toBe(path);

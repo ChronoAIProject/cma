@@ -1,7 +1,7 @@
 import { ApiError } from '@cma/client';
 import { fireEvent, getRoles, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { AGENT_DETAIL, agentClient } from '../test/agent';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
@@ -16,6 +16,9 @@ import {
 import { SandboxAccess, SandboxConnectedTools } from './SandboxAccess';
 import { SandboxAlerts } from './SandboxAlerts';
 import { SandboxPage } from './SandboxPage';
+
+// The page keeps its tab in the address.
+beforeEach(() => window.history.replaceState(null, '', '/sandboxes/sbx_1'));
 
 const sentinels = [
   'agent-0123456789abcdef0123456789abcdef',

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { defaultSelection, displayQuantity, metricQuery, metricValue } from './model';
-import { readUsageSelection, usageSearch } from '../../state/usageSelection';
+import { readSearch, writeSearch } from '../../routing/addressSearch';
+import { operationsRoute, usageRoute } from '../../routing/routes';
 
 const now = Date.parse('2026-11-05T05:15:27Z');
 describe('measured usage selection', () => {
@@ -54,9 +55,12 @@ describe('measured usage selection', () => {
       sort: 'cpu_mean_cores' as const,
       order: 'asc' as const,
     };
-    expect(readUsageSelection(usageSearch(selection, true), true)).toEqual(selection);
-    expect(readUsageSelection('?owner=foreign&sort=owner&range=wrong&status=wrong', false)).toEqual(
-      defaultSelection,
+    expect(readSearch(operationsRoute, writeSearch(operationsRoute, selection))).toMatchObject(
+      selection,
     );
+    const foreign = { search: '?owner=foreign&sort=owner&range=wrong&status=wrong', hash: '' };
+    const own = readSearch(usageRoute, foreign);
+    expect(own).not.toHaveProperty('owner');
+    expect({ ...own, owner: '' }).toEqual({ ...defaultSelection, hash: '' });
   });
 });

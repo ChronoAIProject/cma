@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SandboxDetail, WorkspaceDetail } from '../api/types';
 import { CmaClientProvider } from '../api/context';
 import { deferred } from '../data/testing/deferred.test-support';
@@ -22,6 +22,8 @@ const permissions: TreePermissions = {
   exportHistory: true,
 };
 
+// The page keeps its tab in the address.
+beforeEach(() => window.history.replaceState(null, '', '/sandboxes/sbx_1'));
 afterEach(() => {
   window.history.replaceState(null, '', '/');
 });

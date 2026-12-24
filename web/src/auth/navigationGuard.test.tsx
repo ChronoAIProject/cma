@@ -1,9 +1,10 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { DocumentNavigationGuard } from '../documents/DocumentNavigationGuard';
 import { requestNavigation } from '../routing/navigationGuard';
 import { AuthContextProvider, useAuth } from './context';
 import type { AuthProvider, AuthState } from './types';
+import { renderInRouter as render } from '../test/router';
 
 const signedIn: AuthState = {
   status: 'authenticated',

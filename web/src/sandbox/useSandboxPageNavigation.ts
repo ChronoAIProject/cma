@@ -1,11 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { SandboxDetail } from '../api/types';
+import { sandboxRoute } from '../routing/routes';
+import { usePageSearch } from '../routing/useRouter';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
-import { readSandboxTab, rememberSandboxTab, type SandboxTab } from './sandboxTabRoute';
 import type { RuntimeDisclosure } from './SandboxRuntimeDisclosure';
+import type { SandboxTab } from './SandboxTabs';
+
+/** The part of a tab that takes focus when the address names it. */
+const focusTab: Readonly<Record<string, SandboxTab>> = {
+  progress: 'overview',
+  workspaces: 'machine',
+};
 
 export function useSandboxPageNavigation(
-  sandboxId: string,
   phase: 'loading' | 'error' | 'ready',
   sandbox?: SandboxDetail,
   disclosure?: RuntimeDisclosure,
@@ -14,23 +21,10 @@ export function useSandboxPageNavigation(
   const heading = useRef<HTMLHeadingElement>(null);
   const [progress, setProgress] = useState<HTMLElement | null>(null);
   const [workspaces, setWorkspaces] = useState<HTMLHeadingElement | null>(null);
-  const [initial] = useState(() => readSandboxTab(window.location.search, window.location.hash));
-  const [tab, setTab] = useState<SandboxTab>(initial.tab);
-  const pendingFocus = useRef(initial.focus);
+  const [{ tab, hash }, setSearch] = usePageSearch(sandboxRoute);
+  const pendingFocus = useRef(focusTab[hash] === tab ? hash : undefined);
   const [progressRequest, setProgressRequest] = useState(0);
   useDocumentTitle(sandbox?.name, 'task');
-
-  useEffect(() => {
-    if (!initial.legacy) return;
-    rememberSandboxTab(
-      sandboxId,
-      initial.focus === 'progress'
-        ? 'activity'
-        : initial.focus === 'workspaces'
-          ? 'workspaces'
-          : initial.tab,
-    );
-  }, [sandboxId, initial]);
 
   useLayoutEffect(() => {
     const destination = pendingFocus.current;
@@ -50,13 +44,11 @@ export function useSandboxPageNavigation(
 
   const selectTab = (next: SandboxTab) => {
     pendingFocus.current = undefined;
-    setTab(next);
-    rememberSandboxTab(sandboxId, next);
+    setSearch({ tab: next, hash: '' });
   };
   const viewProgress = () => {
     pendingFocus.current = 'progress';
-    setTab('overview');
-    rememberSandboxTab(sandboxId, 'activity');
+    setSearch({ tab: 'overview', hash: 'progress' });
     setProgressRequest((revision) => revision + 1);
   };
   return {

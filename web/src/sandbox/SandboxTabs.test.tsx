@@ -3,9 +3,8 @@ import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { stubHorizontalStripLayout } from '../test/horizontalStrip';
-import { SandboxTabs } from './SandboxTabs';
+import { SandboxTabs, type SandboxTab } from './SandboxTabs';
 import styles from './SandboxTabs.module.css';
-import type { SandboxTab } from './sandboxTabRoute';
 
 afterEach(() => {
   vi.restoreAllMocks();

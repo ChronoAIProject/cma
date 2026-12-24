@@ -11,8 +11,7 @@ export function scopeValue(organization?: string, shared?: boolean): string {
 
 export function scopeRoute(value: string): Extract<AppRoute, { kind: 'inventory' }> {
   if (value === 'shared') return { kind: 'inventory', shared: true };
-  return {
-    kind: 'inventory',
-    organization: value.startsWith('organization:') ? value.slice(13) : undefined,
-  };
+  if (value.startsWith('organization:'))
+    return { kind: 'inventory', organization: value.slice(13) };
+  return { kind: 'inventory' };
 }

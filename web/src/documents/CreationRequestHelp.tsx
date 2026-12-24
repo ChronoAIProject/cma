@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { DOCS_PATHS } from '../routing/docsRoutes';
+import { routePath } from '../routing/routes';
 import { BUILD_INFO } from '../shell/build';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
@@ -56,7 +56,7 @@ export function CreationRequestHelp({
         </Button>
         <a
           className="task-help-link"
-          href={DOCS_PATHS['find-your-outputs']}
+          href={routePath({ kind: 'docs', view: 'find-your-outputs' })}
           target="_blank"
           rel="noopener noreferrer"
         >

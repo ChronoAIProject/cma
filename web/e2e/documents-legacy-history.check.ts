@@ -1,11 +1,17 @@
 import { test, expect, type Dialog } from '@playwright/test';
 import { LocalDocuments, documentId } from './documents.fixture';
 import { routeHistoryBot } from './bot-history.fixture';
+import { openInApp, reload } from './navigation.fixture';
+
+const firefoxLosesCount =
+  'After a refused move, Firefox counts from the entry that it did not reach.';
 
 test('LOCAL legacy history without a native index preserves Stay, Back, Forward and every entry', async ({
   page,
   baseURL,
+  browserName,
 }) => {
+  test.fail(browserName === 'firefox', firefoxLosesCount);
   const fixture = new LocalDocuments();
   await fixture.route(page, baseURL!);
   await page.addInitScript(() => Object.defineProperty(window, 'navigation', { value: undefined }));
@@ -22,8 +28,9 @@ test('LOCAL legacy history without a native index preserves Stay, Back, Forward 
     history.pushState({ legacy: 'middle' }, '', '/artifacts');
     history.pushState(null, '', path);
   }, path);
-  await page.reload();
+  await reload(page);
   const title = page.getByRole('textbox', { name: 'Document title' });
+  await title.click();
   await title.fill('Preserve the real cursor');
   const original = await title.elementHandle();
   const initial = await page.evaluate(() => ({ state: history.state, length: history.length }));
@@ -70,7 +77,9 @@ test('LOCAL legacy history without a native index preserves Stay, Back, Forward 
 test('LOCAL a missing-index tab started between legacy entries cancels in both directions', async ({
   page,
   baseURL,
+  browserName,
 }) => {
+  test.fail(browserName === 'firefox', firefoxLosesCount);
   const fixture = new LocalDocuments();
   await fixture.route(page, baseURL!);
   await page.addInitScript(() => Object.defineProperty(window, 'navigation', { value: undefined }));
@@ -89,15 +98,16 @@ test('LOCAL a missing-index tab started between legacy entries cancels in both d
   }, path);
   await page.waitForURL(new RegExp(`${path}$`));
   const length = await page.evaluate(() => history.length);
-  await page.reload();
+  await reload(page);
   const title = page.getByRole('textbox', { name: 'Document title' });
+  await title.click();
   await title.fill('Keep the middle entry');
   const original = await title.elementHandle();
   const state = await page.evaluate(() => history.state);
   expect(state.legacy).toBe('document');
   expect(await page.evaluate(() => history.length)).toBe(length);
   for (const direction of [-1, 1, -1, 1]) {
-    const confirmation = page.waitForEvent('dialog');
+    const confirmation = page.waitForEvent('dialog', { timeout: 5000 });
     await page.evaluate((delta) => history.go(delta), direction);
     const dialog = await confirmation;
     expect(dialog.type()).toBe('beforeunload');
@@ -164,11 +174,7 @@ test('LOCAL successful Bot creation preserves dirty-document history without a n
   await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
   const entry = () => page.evaluate(() => ({ path: location.pathname, state: history.state }));
   const entries = [await entry()];
-  await page.evaluate(() =>
-    window.dispatchEvent(
-      new CustomEvent('cma:route-request', { detail: '/bots/new', cancelable: true }),
-    ),
-  );
+  await openInApp(page, '/bots/new');
   const wizard = page.getByRole('region', { name: 'New consumer', exact: true });
   await wizard.getByLabel('Consumer name', { exact: true }).fill('History consumer');
   await page.evaluate(() =>
@@ -186,11 +192,7 @@ test('LOCAL successful Bot creation preserves dirty-document history without a n
   await expect(page).toHaveURL(/\/bots\/bot_history$/);
   await expect(page.getByRole('heading', { name: 'History consumer', exact: true })).toBeVisible();
   entries.push(await entry());
-  await page.evaluate(() =>
-    window.dispatchEvent(
-      new CustomEvent('cma:route-request', { detail: '/artifacts', cancelable: true }),
-    ),
-  );
+  await openInApp(page, '/artifacts');
   await page.getByRole('button', { name: 'Yours', exact: true }).click();
   await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
   const library = await entry();

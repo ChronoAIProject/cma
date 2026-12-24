@@ -44,7 +44,7 @@ it('fades the existing console center between routes within Agent Manager, only 
   expect(motion.records[0]?.element).toBe(surface);
   rerender(draw({ kind: 'operations' }));
   expect(motion.records).toHaveLength(1);
-  rerender(draw({ kind: 'profiles' }));
+  rerender(draw({ kind: 'retired_profile', pathname: '/profiles' }));
   expect(motion.records).toHaveLength(2);
   expect(navigationReads).toHaveBeenCalledTimes(reads);
 });

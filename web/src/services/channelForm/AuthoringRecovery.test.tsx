@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChannelStudio } from '../studio/ChannelStudio';
 import {
@@ -8,6 +8,7 @@ import {
   enterChannelField as change,
 } from './fields.test-support';
 import { channel } from './NativeLarkSourceFields.fixtures';
+import { renderInRouter as render } from '../../test/router';
 
 const unload = () => {
   const event = new Event('beforeunload', { cancelable: true });

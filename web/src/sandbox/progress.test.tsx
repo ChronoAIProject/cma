@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { SandboxEvent } from '../api/types';
 import { AGENT_DETAIL, agentClient } from '../test/agent';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
@@ -8,6 +8,8 @@ import { SandboxPage } from './SandboxPage';
 import { readSandboxHistory } from './eventHistory';
 import { ProvisioningProgress } from './ProvisioningProgress';
 
+// The page keeps its tab in the address.
+beforeEach(() => window.history.replaceState(null, '', '/sandboxes/sbx_1'));
 afterEach(() => vi.useRealTimers());
 function event(seq: number, kind: SandboxEvent['kind']): SandboxEvent {
   return { sandboxId: 'sbx_1', seq, appendedAt: '2026-09-06T00:00:00Z', kind };

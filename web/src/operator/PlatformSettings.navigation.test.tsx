@@ -5,7 +5,7 @@ import { QueryIdentity } from '../data/queryIdentity';
 import { needsNavigationConfirmation, requestNavigation } from '../routing/navigationGuard';
 import { ServiceBody } from '../services/ServiceBody';
 import { deferred } from '../data/testing/deferred.test-support';
-import { renderWithQueryClient as render } from '../test/query';
+import { renderPageWithQueryClient as render } from '../test/query';
 import { PlatformSettings } from './PlatformSettings';
 import { openSettingsEditors } from '../test/settingsTestSupport';
 import { testBudget } from '../test/spendTestFixtures';

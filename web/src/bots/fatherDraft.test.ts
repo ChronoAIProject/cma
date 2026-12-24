@@ -76,7 +76,10 @@ it('does not capture setup data on unrelated routes or erase unrelated URL param
   clearFatherDraft(handoffGeneration());
   expect(window.location.search).toBe('?from=telegram');
   expect(window.location.hash).toBe('#review');
-  expect(window.history.state).toEqual(state);
+  expect(window.history.state).toMatchObject({ unrelated: state.unrelated });
+  // The router has replaced the fields of the release before.
+  expect(window.history.state).toMatchObject({ cmaNavigation: { session: 'router' } });
+  expect(window.history.state).not.toHaveProperty('usageBackground');
 });
 
 it.each(['expired', 'signed out elsewhere'] as const)(

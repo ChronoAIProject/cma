@@ -5,16 +5,10 @@ import {
   saveHistoryHandoff,
 } from '../state/historyHandoff';
 import { tabRecoveryScope } from '../state/recoveryScope';
+import { browserHistoryIndex, documentEntry, fields, replaceDocumentEntry } from './history';
 import { retainTaskPrefill, taskPrefillLanding } from './taskPrefill';
 
 const handoffParameter = 'cmaHistoryDocument';
-
-export function browserHistoryIndex(): number | undefined {
-  const navigation = (window as Window & { navigation?: { currentEntry?: { index: number } } })
-    .navigation;
-  const index = navigation?.currentEntry?.index;
-  return index !== undefined && index >= 0 ? index : undefined;
-}
 
 function matchingHandoff(url: URL, id: string) {
   const snapshot = readHistoryHandoff(id);
@@ -35,6 +29,7 @@ export function prepareHistoryDocument(
   replace = (destination: string) => window.location.replace(destination),
 ): boolean {
   const initial = new URL(window.location.href);
+  const entry = fields(documentEntry());
   const landing =
     import.meta.env.VITE_TASK_HOME_PREFILL_ENABLED === 'true'
       ? taskPrefillLanding(initial, handoffParameter)
@@ -43,7 +38,7 @@ export function prepareHistoryDocument(
   let prefill = landing?.prefill;
   if (landing) {
     try {
-      window.history.replaceState(window.history.state, '', url.href);
+      replaceDocumentEntry(documentEntry(), url.href);
     } catch {
       prefill = undefined;
     }
@@ -52,16 +47,17 @@ export function prepareHistoryDocument(
   const handoff = url.searchParams.get(handoffParameter);
   const indexed =
     browserHistoryIndex() !== undefined ||
-    window.history.state?.cmaNavigation?.documentBoundary === true;
+    typeof entry.__TSR_index === 'number' ||
+    fields(entry.cmaNavigation).documentBoundary === true;
   if (!tabRecoveryScope()) {
     // Without a verifiable scope, establish a new document boundary without
     // restoring any saved history. A native history index needs no replacement.
     if (handoff) {
       url.searchParams.delete(handoffParameter);
       const state = indexed
-        ? window.history.state
+        ? documentEntry()
         : { cmaNavigation: { session: crypto.randomUUID(), index: 0, documentBoundary: true } };
-      window.history.replaceState(state, '', url.href);
+      replaceDocumentEntry(state, url.href);
       return true;
     }
     if (indexed) {
@@ -75,23 +71,22 @@ export function prepareHistoryDocument(
   if (handoff) {
     const snapshot = matchingHandoff(url, handoff);
     if (snapshot) {
-      window.history.replaceState(
+      replaceDocumentEntry(
         {
           ...snapshot.state,
           cmaNavigation: { session: crypto.randomUUID(), index: 0, documentBoundary: true },
         },
-        '',
         snapshot.destination,
       );
       clearHistoryHandoff(handoff);
       if (landing?.transient && prefill) retainTaskPrefill(prefill);
       return true;
     }
-    if (!isRetainableHistoryState(window.history.state))
+    if (!isRetainableHistoryState(documentEntry()))
       throw new Error('History state cannot be retained.');
     console.warn('CMA ignored an unavailable or invalid history handoff.');
     url.searchParams.delete(handoffParameter);
-    if (indexed) window.history.replaceState(window.history.state, '', url.href);
+    if (indexed) replaceDocumentEntry(documentEntry(), url.href);
   }
   if (indexed) {
     if (initialPrefill) retainTaskPrefill(initialPrefill);
@@ -100,7 +95,7 @@ export function prepareHistoryDocument(
 
   // A distinct URL creates a new Document; replacing/reloading the identical URL does not.
   // Carry only existing history state across that replacement, never an editor draft.
-  const current = window.history.state;
+  const current = documentEntry();
   if (!isRetainableHistoryState(current)) throw new Error('History state cannot be retained.');
   // Replay has always spread the prior state onto the navigation record.
   const state = current === null ? null : { ...current };
