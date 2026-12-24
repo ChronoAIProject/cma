@@ -1,7 +1,7 @@
 import { test as base, type Page } from '@playwright/test';
 
 export interface RecoveryOptions {
-  /** The served bundle retries a lost request itself. Otherwise the person presses a button. */
+  /** The served bundle repeats a lost Stop itself. Otherwise the person presses a button. */
   automatic: boolean;
 }
 
@@ -21,6 +21,8 @@ export const checkStop = (page: Page) =>
 export const retryStop = (page: Page) =>
   page.getByRole('button', { name: 'Try stopping again', exact: true });
 export const recoverMessage = (page: Page) =>
-  page.getByRole('button', { name: 'Recover pending request', exact: true });
+  page
+    .getByRole('region', { name: 'Message status' })
+    .getByRole('button', { name: 'Try again', exact: true });
 export const input = (page: Page) => page.getByRole('textbox', { name: 'Message', exact: true });
 export const send = (page: Page) => page.getByRole('button', { name: 'Send message', exact: true });

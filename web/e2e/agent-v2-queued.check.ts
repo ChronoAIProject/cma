@@ -335,9 +335,9 @@ for (const theme of ['light', 'dark']) {
       await expect(
         outcomes.getByRole('button', { name: 'Restore to draft', exact: true }),
       ).toHaveCount(0);
-      await expect(outcomes.getByRole('button', { name: 'Copy message', exact: true })).toHaveCount(
-        0,
-      );
+      await expect(
+        outcomes.getByRole('button', { name: 'Copy message', exact: true }),
+      ).toBeVisible();
       expect(fixture.writes).toHaveLength(1);
       expired = true;
       await outcomes.getByRole('button', { name: 'Refresh status', exact: true }).click();
@@ -380,30 +380,13 @@ for (const theme of ['light', 'dark']) {
       expect(fixture.writes).toHaveLength(1);
       await page.reload();
       await expect(field).toHaveValue('Retain this admitted instruction');
-      await expect(restore).toBeEnabled();
+      // The text stands in the box, so it does not have to be restored a second time.
+      await expect(restore).toHaveCount(0);
       await page.evaluate(
         (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
         theme === 'dark',
       );
       await field.fill('Keep the current draft');
-      await restore.click();
-      const dialog = page.getByRole('dialog', { name: 'Keep your draft?', exact: true });
-      await expect(dialog.getByRole('button', { name: 'Keep editing', exact: true })).toBeFocused();
-      await page.screenshot({
-        path: info.outputPath(`restore-confirmation-${theme}-320.png`),
-        animations: 'disabled',
-      });
-      await page.keyboard.press('Enter');
-      await expect(dialog).toHaveCount(0);
-      await expect(field).toHaveValue('Keep the current draft');
-      await restore.click();
-      await dialog.getByRole('button', { name: 'Add to current draft', exact: true }).click();
-      await expect(dialog).toHaveCount(0);
-      await expect(field).toBeFocused();
-      await expect(field).toHaveValue('Keep the current draft\nRetain this admitted instruction');
-      expect(fixture.writes).toHaveLength(1);
-      await page.reload();
-      await expect(field).toHaveValue('Keep the current draft\nRetain this admitted instruction');
       await page.evaluate(
         (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
         theme === 'dark',
@@ -411,9 +394,7 @@ for (const theme of ['light', 'dark']) {
       expect(fixture.writes).toHaveLength(1);
       await page.getByRole('button', { name: 'Queue message', exact: true }).click();
       await expect.poll(() => fixture.writes.length).toBe(2);
-      expect(fixture.writes[1]!.body.input).toBe(
-        'Keep the current draft\nRetain this admitted instruction',
-      );
+      expect(fixture.writes[1]!.body.input).toBe('Keep the current draft');
       expect(fixture.writes[1]!.key).toBeTruthy();
       expect(fixture.writes[1]!.key).not.toBe(fixture.writes[0]!.key);
       expect(fixture.boundary.unexpected).toEqual([]);
@@ -470,25 +451,25 @@ for (const delivery of ['runtime_lost', 'recovery_required'] as const) {
       const outcomes = page.getByRole('region', { name: 'Message status', exact: true });
       await expect(
         outcomes.getByText(
-          'Message execution could not be confirmed. Review the conversation before trying again.',
+          'We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
         ),
       ).toBeVisible();
       await expect(outcomes.getByText('Retain the uncertain original')).toBeVisible();
       await expect(
         outcomes.getByRole('button', { name: 'Restore to draft', exact: true }),
       ).toHaveCount(0);
-      await expect(outcomes.getByRole('button', { name: 'Copy message', exact: true })).toHaveCount(
-        0,
-      );
+      await expect(
+        outcomes.getByRole('button', { name: 'Copy message', exact: true }),
+      ).toBeVisible();
       await expect(field).toHaveValue('');
       await page.reload();
       await expect(outcomes.getByText('Retain the uncertain original')).toBeVisible();
       await expect(
         outcomes.getByRole('button', { name: 'Restore to draft', exact: true }),
       ).toHaveCount(0);
-      await expect(outcomes.getByRole('button', { name: 'Copy message', exact: true })).toHaveCount(
-        0,
-      );
+      await expect(
+        outcomes.getByRole('button', { name: 'Copy message', exact: true }),
+      ).toBeVisible();
       expect(fixture.writes).toHaveLength(1);
       expect(fixture.boundary.unexpected).toEqual([]);
       expect(fixture.boundary.errors).toEqual([]);

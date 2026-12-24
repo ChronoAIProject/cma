@@ -3,7 +3,7 @@ import { LocalAgentV2 } from './agent-v2.fixture';
 import { commandStatus } from './agent-v2-command.fixture';
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`LOCAL ${theme}: deferred send refused before dispatch retains the draft without a phantom pending message`, async ({
+  test(`LOCAL ${theme}: a message whose Sandbox failed during the checks is not sent and its text is back in the box`, async ({
     page,
     baseURL,
   }, info) => {
@@ -74,12 +74,15 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(earlier.getByText('Sent', { exact: true })).toBeVisible();
       const text = 'Send after checking connections';
       const outgoing = page.locator('.message--user').filter({ hasText: text });
+      const status = page.getByRole('region', { name: 'Message status' });
       await field.fill(text);
       await page.evaluate(() => window.dispatchEvent(new Event('blur')));
       holdCheck = true;
       await send.click();
       await expect.poll(() => checking).toBe(true);
-      await expect(outgoing).toContainText('Sending…');
+      await expect(field).toHaveValue(text);
+      await expect(send).toHaveAttribute('aria-busy', 'true');
+      await expect(outgoing).toHaveCount(0);
       expect(writes).toHaveLength(1);
 
       fixture.boundary.sandbox = { ...paused, status: 'failed' };
@@ -100,9 +103,8 @@ for (const theme of ['light', 'dark'] as const) {
             exact: true,
           }),
       ).toBeVisible();
-      await expect(outgoing).toContainText('Not sent');
-      await expect(page.getByText('Awaiting confirmation', { exact: true })).toHaveCount(0);
-      await expect(page.getByRole('button', { name: 'Recover pending request' })).toHaveCount(0);
+      await expect(status.getByText('Not sent', { exact: true })).toBeVisible();
+      await expect(outgoing).toHaveCount(0);
       await expect(field).toHaveValue(text);
       expect(writes).toHaveLength(1);
       expect(fixture.receiptReads).toHaveLength(0);
@@ -127,6 +129,7 @@ for (const theme of ['light', 'dark'] as const) {
       await send.click();
       await expect.poll(() => writes.length).toBe(2);
       await expect(field).toHaveValue('');
+      await expect(status).toHaveCount(0);
       await expect(outgoing).toHaveCount(1);
       await expect(outgoing).toContainText('Sent');
       expect(writes[1]!.key).not.toBe(writes[0]!.key);

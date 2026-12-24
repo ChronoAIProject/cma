@@ -3,7 +3,7 @@ import { LocalAgentV2 } from './agent-v2.fixture';
 import { commandStatus } from './agent-v2-command.fixture';
 
 for (const theme of ['light', 'dark'] as const) {
-  test(`LOCAL ${theme}: an automatic matching receipt dismisses only the resolved send error`, async ({
+  test(`LOCAL ${theme}: a message whose answer was lost is looked up once and found`, async ({
     page,
     baseURL,
   }, info) => {
@@ -36,28 +36,22 @@ for (const theme of ['light', 'dark'] as const) {
       const send = page.getByRole('button', { name: 'Send message', exact: true });
       const text = 'Keep this exact request';
       const message = page.locator('.message--user').filter({ hasText: text });
+      const status = page.getByRole('region', { name: 'Message status' });
       await field.fill(text);
       await send.click();
-      const error = page.getByText(
-        'CMA could not be reached. Check your connection, then try again.',
-        { exact: true },
-      );
-      await expect(error).toBeVisible();
+      await expect(status).toContainText('Checking whether your message arrived…');
+      await expect(status).toContainText(text);
       await expect.poll(() => lookups.length).toBe(1);
-      await expect(field).toHaveValue(text);
-      await expect(send).toBeDisabled();
+      await expect(field).toHaveValue('');
       expect(writes).toHaveLength(1);
       expect(writes[0]!.key).toBeTruthy();
       expect(lookups).toEqual(writes);
       await page.screenshot({
-        path: info.outputPath(`receipt-awaiting-${theme}.png`),
+        path: info.outputPath(`receipt-checking-${theme}.png`),
         animations: 'disabled',
       });
       release();
-      await expect(field).toHaveValue('');
-      await expect(error).toHaveCount(0);
-      await expect(message.getByText('Awaiting confirmation', { exact: true })).toHaveCount(0);
-      await expect(page.getByRole('button', { name: 'Recover pending request' })).toHaveCount(0);
+      await expect(status).toHaveCount(0);
       await expect(message).toHaveCount(1);
       await expect(message).toContainText('Sent');
       expect(writes).toHaveLength(1);

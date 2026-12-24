@@ -62,6 +62,33 @@ for (const action of ['send', 'cancel'] as const) {
     });
 }
 
+for (const reload of [false, true])
+  test(`LOCAL send lost before admission goes out with the same key${reload ? ' after a reload' : ''}`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = await open(page, baseURL!, 'send');
+    const recover = recoverMessage(page);
+    try {
+      fixture.drop = 'send';
+      await press(page, 'send');
+      await expect(recover).toBeEnabled({ timeout: 10_000 });
+      if (reload) {
+        await page.reload();
+        await expect(recover).toBeEnabled();
+        await expect.poll(() => fixture.receiptReads.length).toBeGreaterThanOrEqual(2);
+      }
+      // The page looks for the message by itself. Only a press sends it again.
+      expect(fixture.receiptReads.length).toBeGreaterThanOrEqual(1);
+      expect(fixture.writes).toHaveLength(1);
+      await recover.click();
+      await sent(page, 'send');
+      await oneCommand(page, fixture, 'send', 2);
+    } finally {
+      await fixture.close(page);
+    }
+  });
+
 test('LOCAL cancel reaches the next replica when the first is lost before admission', async ({
   page,
   baseURL,
@@ -108,7 +135,7 @@ test('LOCAL cancel lost before admission waits for a press after a reload', asyn
   }
 });
 
-test('LOCAL send with a lost answer blocks another message until it is recovered', async ({
+test('LOCAL send with a lost answer leaves the box free and is found by one press', async ({
   page,
   baseURL,
 }) => {
@@ -121,8 +148,7 @@ test('LOCAL send with a lost answer blocks another message until it is recovered
     await page.reload();
     await expect(recoverMessage(page)).toBeEnabled();
     await input(page).fill('A different message');
-    await input(page).press('Enter');
-    await expect(send(page)).toBeDisabled();
+    await expect(send(page)).toBeEnabled();
     expect(fixture.writes).toHaveLength(1);
     fixture.revealInputReceipt = true;
     await recoverMessage(page).evaluate((element: HTMLButtonElement) => {

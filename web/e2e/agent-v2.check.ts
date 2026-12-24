@@ -16,7 +16,8 @@ import { traceOpeningReads, openingReads } from './agent-v2-reads.fixture';
 
 const message = (page: Page) => page.getByRole('textbox', { name: 'Message', exact: true });
 const thinking = (page: Page) => page.getByRole('status').filter({ hasText: /^Running a tool$/ });
-const recover = (page: Page) => page.getByRole('button', { name: 'Recover pending request' });
+const messageStatus = (page: Page) => page.getByRole('region', { name: 'Message status' });
+const again = (page: Page) => messageStatus(page).getByRole('button', { name: 'Try again' });
 function clean(fixture: LocalAgentV2) {
   expect(fixture.boundary.writes).toEqual([]);
   expect(fixture.boundary.unexpected).toEqual([]);
@@ -40,13 +41,14 @@ for (const theme of ['light', 'dark']) {
       await open(page, fixture, baseURL!);
       await expect.poll(() => fixture.streams.size).toBe(1);
       await page.evaluate(() => {
-        document.body.dataset.recoveryPanelSeen = 'false';
+        document.body.dataset.noticeSeen = 'false';
         const observe = (node: Node) => {
           if (
             node instanceof Element &&
-            (node.matches('.agent-pending-panel') || node.querySelector('.agent-pending-panel'))
+            (node.matches('[aria-label="Message status"]') ||
+              node.querySelector('[aria-label="Message status"]'))
           )
-            document.body.dataset.recoveryPanelSeen = 'true';
+            document.body.dataset.noticeSeen = 'true';
         };
         new MutationObserver((records) => {
           for (const record of records) for (const node of record.addedNodes) observe(node);
@@ -93,13 +95,12 @@ for (const theme of ['light', 'dark']) {
       await expect(page.locator('.message--user').filter({ hasText: 'Sending…' })).toContainText(
         'Inspect the repository.',
       );
-      await expect(recover(page)).toHaveCount(0);
-      await expect(page.getByLabel('Pending request')).toHaveCount(0);
+      await expect(messageStatus(page)).toHaveCount(0);
       expect(fixture.streams.size).toBe(1);
       fixture.acceptInput();
       await expect(message(page)).toHaveValue('');
-      await expect(recover(page)).toHaveCount(0);
-      await expect(page.locator('body')).toHaveAttribute('data-recovery-panel-seen', 'false');
+      await expect(messageStatus(page)).toHaveCount(0);
+      await expect(page.locator('body')).toHaveAttribute('data-notice-seen', 'false');
       const beforeGrowth = await activityAnchors(page);
       const text = 'Live progress remains readable.\n\n'.repeat(70);
       fixture.live('text_delta', text);
@@ -149,7 +150,7 @@ for (const theme of ['light', 'dark']) {
   });
 }
 
-test('LOCAL: explicit input recovery after reload keeps its body, key and selected transport', async ({
+test('LOCAL: a message without an answer is found after a reload with its body, key and selected transport', async ({
   page,
   baseURL,
 }) => {
@@ -160,18 +161,16 @@ test('LOCAL: explicit input recovery after reload keeps its body, key and select
     await open(page, fixture, baseURL!);
     await message(page).fill('First line\nSecond line 🛰️');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
-    await expect(recover(page)).toBeEnabled();
-    await expect(page.getByLabel('Pending request').getByRole('alert')).toContainText(
-      'We can’t confirm this message arrived',
-    );
+    await expect(again(page)).toBeEnabled();
+    await expect(messageStatus(page)).toContainText('Awaiting confirmation');
     expect(fixture.writes).toHaveLength(1);
     fixture.enabled = false;
     await page.reload();
-    await expect(recover(page)).toBeEnabled();
+    await expect(again(page)).toBeEnabled();
     expect(fixture.writes).toHaveLength(1);
     fixture.revealInputReceipt = true;
-    await recover(page).click();
-    await expect(recover(page)).toHaveCount(0);
+    await again(page).click();
+    await expect(messageStatus(page)).toHaveCount(0);
     expect(fixture.writes).toHaveLength(1);
     expect(fixture.writes[0]!.key).toBeTruthy();
     expect(fixture.receiptReads.length).toBeGreaterThanOrEqual(2);

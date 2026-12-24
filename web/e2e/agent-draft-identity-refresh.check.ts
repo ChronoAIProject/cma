@@ -152,8 +152,11 @@ for (const [name, response] of Object.entries(faults)) {
       fixture.loseInput = true;
       fixture.revealInputReceipt = false;
       await page.getByRole('button', { name: 'Send message', exact: true }).click();
-      const recover = page.getByRole('button', { name: 'Recover pending request', exact: true });
-      await expect(recover).toBeEnabled();
+      const status = page.getByRole('region', { name: 'Message status' });
+      const again = status.getByRole('button', { name: 'Try again', exact: true });
+      await expect(again).toBeEnabled();
+      await expect(composer(page)).toHaveValue('');
+      await expect(status).toContainText(attachmentName);
       expect(fixture.writes).toHaveLength(1);
       const write = fixture.writes[0]!;
       expect(write.path).toBe(inputPath);
@@ -163,8 +166,8 @@ for (const [name, response] of Object.entries(faults)) {
 
       fixture.revealInputReceipt = true;
       await expect(page.locator('.agent-surface__history-notice')).toHaveCount(0);
-      await recover.click();
-      await expect(recover).toHaveCount(0);
+      await again.click();
+      await expect(status).toHaveCount(0);
       await expect.poll(() => savedDraft(page)).toBeNull();
       expect(fixture.receiptReads.at(-1)).toEqual({ ...write, path: `${inputPath}/receipt` });
       expect(fixture.writes).toEqual([write]);

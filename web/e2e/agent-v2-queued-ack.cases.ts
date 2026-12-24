@@ -69,7 +69,7 @@ test('LOCAL: interrupt handoff never presents the replacement as a queued draft'
       new MutationObserver((changes) => {
         for (const change of changes) {
           for (const node of change.addedNodes) {
-            const match = /Queued\s*·|Try stopping again|Recover pending request/.exec(
+            const match = /Queued\s*·|Try stopping again|Awaiting confirmation/.exec(
               node.textContent ?? '',
             );
             if (match) found.add(match[0]);
@@ -220,7 +220,7 @@ test('LOCAL: dismissing a failed message notice with no matching turn is local',
     page.on('request', (request) => {
       if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) changes.push(request.method());
     });
-    await notice.getByRole('button', { name: 'Dismiss message notice' }).click();
+    await notice.getByRole('button', { name: 'Dismiss', exact: true }).click();
     await expect(notice).toHaveCount(0);
     await expect(field).toHaveValue('Keep this draft');
     expect(changes).toEqual([]);
