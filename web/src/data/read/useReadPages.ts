@@ -1,12 +1,11 @@
-import { hashKey, useInfiniteQuery } from '@tanstack/react-query';
-import { useCallback, useMemo, useState } from 'react';
+import { hashKey, useInfiniteQuery, type Query } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useReadAccount } from './account';
 import { askAgain } from './askAgain';
 import { pagesOptions, type ItemOf, type Page, type PagesSpec } from './pages';
 import { useProblem, type Problem } from './problem';
 import { useRefusals } from './refusals';
 import { skip, type ReadInput, type Skip } from './spec';
-import { useIsRecent } from './useIsRecent';
 import type { Reading, Refresh, Skipped } from './useRead';
 
 interface Pages<P extends Page<unknown>> {
@@ -22,11 +21,12 @@ interface More {
   readonly problem?: Problem;
 }
 
-export type PagesReading<P extends Page<unknown>> = Reading<Pages<P>> &
-  Refresh & {
-    /** Missing while there is no further page. */
-    readonly more?: More;
-  };
+interface Continued {
+  /** Missing while there is no further page. */
+  readonly more?: More;
+}
+
+export type PagesReading<P extends Page<unknown>> = Reading<Pages<P>> & Refresh & Continued;
 
 /** What `useReadPages` returns for a spec. */
 export type PagesReadingOf<Spec> =
@@ -45,29 +45,40 @@ export function useReadPages<Input extends ReadInput, P extends Page<unknown>>(
 export function useReadPages<Input extends ReadInput, P extends Page<unknown>>(
   spec: PagesSpec<Input, P>,
   input: Input | Skip,
-): PagesReading<P> | (Skipped & Refresh & { readonly more?: undefined });
+): PagesReading<P> | (Skipped & Refresh & Continued);
 export function useReadPages<Input extends ReadInput, P extends Page<unknown>>(
   spec: PagesSpec<Input, P>,
   input: Input | Skip,
-): PagesReading<P> | (Skipped & Refresh & { readonly more?: undefined }) {
+): PagesReading<P> | (Skipped & Refresh & Continued) {
   const account = useReadAccount();
   const { authority, cache } = account;
+  const skipped = input === skip;
   const [latest, setLatest] = useState<{ readonly input: Input }>();
-  if (input !== skip && hashKey([latest?.input]) !== hashKey([input])) setLatest({ input });
+  if (!skipped && hashKey([latest?.input]) !== hashKey([input])) setLatest({ input });
 
-  const { options, read } = pagesOptions(account, spec, input === skip ? latest?.input : input);
+  const { options, read } = pagesOptions(account, spec, skipped ? latest?.input : input);
   const { queryHash } = read;
-  const { error: refusal, isRefused } = useRefusals(account, queryHash, undefined);
-  const query = useInfiniteQuery({ ...options, enabled: options.enabled && input !== skip });
-  const { data, error, failureReason, fetchStatus, isStale, fetchNextPage, refetch } = query;
+  const { error: refusal, elsewhere, isRefused } = useRefusals(account, read);
+  const query = useInfiniteQuery({
+    ...options,
+    enabled: options.enabled && !skipped && !elsewhere,
+  });
+  const { data, error, fetchStatus, isStale, fetchNextPage } = query;
+
+  useEffect(() => {
+    const open = cache.getQueryCache().get(queryHash);
+    if (skipped && open && !open.isActive())
+      void cache.cancelQueries({ queryKey: open.queryKey, exact: true });
+  }, [cache, queryHash, skipped]);
 
   // TanStack Query keeps one failure for the list and its next page.
+  const isNextPage = asksNextPage(cache.getQueryCache().get(queryHash));
   const [pageError, setPageError] = useState<Error>();
-  if (query.isFetchNextPageError && error !== pageError) setPageError(error);
+  if (isNextPage && error && error !== pageError) setPageError(error);
   const problem = useProblem(account, read, query);
-  const ofNextPage = problem !== undefined && problem.error === pageError;
+  const pageProblem = isNextPage || problem?.error === pageError ? problem : undefined;
+  const listProblem = pageProblem ? undefined : problem;
 
-  const isRecent = useIsRecent(account, queryHash, spec.freshFor, data?.pages[0]?.at);
   const { id, itemAbout } = spec;
   // Only a list with rows about resources changes when a resource is refused.
   const isHidden = typeof itemAbout === 'function' ? isRefused : undefined;
@@ -81,64 +92,62 @@ export function useReadPages<Input extends ReadInput, P extends Page<unknown>>(
     return { items: [...items.values()], pages };
   }, [data, id, itemAbout, isHidden]);
 
-  const wasRefused = refusal !== undefined;
+  const refusedHash = elsewhere?.queryHash;
   const refresh = useCallback(async () => {
     const open = cache.getQueryCache().get(queryHash);
-    // Access can come back with fewer rights, so the pages from before a refusal are forgotten.
-    if (wasRefused) open?.reset();
-    // A page that is on its way belongs to the list from before.
-    else if (isLoadingMore(open))
+    // A page on its way belongs to the list from before.
+    if (open?.state.fetchStatus !== 'idle' && asksNextPage(open))
       await cache.cancelQueries({ queryKey: open?.queryKey, exact: true });
-    return askAgain(account, queryHash);
-  }, [account, cache, queryHash, wasRefused]);
+    return askAgain(account, refusedHash ?? queryHash);
+  }, [account, cache, queryHash, refusedHash]);
 
   const load = useCallback(async () => {
     const open = cache.getQueryCache().get(queryHash);
     if (!open || !authority.canRead()) return false;
-    if (open.state.fetchStatus !== 'idle') {
-      const alreadyLoading = isLoadingMore(open);
-      const result = await refetch({ cancelRefetch: false });
-      if (alreadyLoading) return authority.canRead() && result.isSuccess;
-    }
-    const result = await fetchNextPage({ cancelRefetch: false });
-    return authority.canRead() && result.isSuccess;
-  }, [authority, cache, queryHash, fetchNextPage, refetch]);
+    const { errorUpdateCount, fetchStatus: status, isInvalidated } = open.state;
+    const joins = status !== 'idle' && asksNextPage(open);
+    // The next page starts where the loaded ones end, so those have to be confirmed first.
+    const confirmed = joins || (status === 'idle' && !isInvalidated);
+    if (!confirmed && !(await askAgain(account, queryHash))) return false;
+    const { isSuccess } = await fetchNextPage({ cancelRefetch: false });
+    if (!authority.canRead()) return false;
+    // TanStack Query also marks the loaded pages, but the failure says nothing about those.
+    if (open.state.errorUpdateCount > errorUpdateCount) open.setState({ isInvalidated: false });
+    return isSuccess;
+  }, [account, authority, cache, queryHash, fetchNextPage]);
 
-  const { isFetchingNextPage: loading, hasNextPage } = query;
+  const busy = fetchStatus !== 'idle';
+  const loading = busy && isNextPage;
+  const refreshing = busy && !isNextPage;
+  const { hasNextPage } = query;
   const more = useMemo(
-    () => (hasNextPage ? { load, loading, problem: ofNextPage ? problem : undefined } : undefined),
-    [hasNextPage, load, loading, ofNextPage, problem],
+    () => (hasNextPage ? { load, loading, problem: pageProblem } : undefined),
+    [hasNextPage, load, loading, pageProblem],
   );
-  const refreshing = fetchStatus !== 'idle' && !loading;
-  const listProblem = ofNextPage ? undefined : problem;
-  const fresh = isRecent && !isStale && !refreshing && !failureReason && !problem;
-  const state =
-    input === skip
-      ? 'skipped'
-      : !authority.ready
-        ? 'loading'
-        : refusal
-          ? 'refused'
-          : data
-            ? 'ready'
-            : problem
-              ? 'failed'
-              : 'loading';
-  return useMemo(() => {
+  const fresh = !isStale && !refreshing && !listProblem;
+  const state = skipped
+    ? 'skipped'
+    : !authority.ready
+      ? 'loading'
+      : refusal
+        ? 'refused'
+        : data
+          ? 'ready'
+          : listProblem
+            ? 'failed'
+            : 'loading';
+  return useMemo((): PagesReading<P> | (Skipped & Refresh & Continued) => {
     if (state === 'refused' && refusal)
       return { state, status: refusal.status, error: refusal, refresh };
     if (state === 'ready')
       return { state, value, fresh, refreshing, problem: listProblem, refresh, more };
-    if (state === 'failed' && problem) return { state, refreshing, problem, refresh };
+    if (state === 'failed' && listProblem)
+      return { state, refreshing, problem: listProblem, refresh };
     return { state: state === 'skipped' ? state : 'loading', refresh };
-  }, [state, refusal, value, fresh, refreshing, listProblem, problem, refresh, more]);
+  }, [state, refusal, value, fresh, refreshing, listProblem, refresh, more]);
 }
 
-function isLoadingMore(
-  open:
-    { readonly state: { readonly fetchStatus: string; readonly fetchMeta: unknown } } | undefined,
-) {
-  const meta = open?.state.fetchMeta as
-    { readonly fetchMore?: { readonly direction?: string } } | null | undefined;
-  return open?.state.fetchStatus !== 'idle' && meta?.fetchMore?.direction === 'forward';
+/** Whether the latest request was for the next page, not for the pages that are already there. */
+function asksNextPage(open: Pick<Query, 'state'> | undefined) {
+  return open?.state.fetchMeta?.fetchMore?.direction === 'forward';
 }

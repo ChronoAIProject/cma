@@ -29,11 +29,18 @@ const page = (next: string | undefined, ...ids: string[]): Page<Bot> => ({
 const list = vi.fn<(cursor: string | undefined, signal: AbortSignal) => Promise<Page<Bot>>>();
 const bots = definePages({
   name: 'test.pages',
-  freshFor: 30_000,
+  partOf: 'It is everything that the account has.',
   read: (_client, _input: string, cursor, signal) => list(cursor, signal),
   id: ({ id }) => id,
   itemAbout: ({ id }) => ({ bot: id }),
   retry: false,
+});
+
+const partsOfBot = definePages({
+  ...bots,
+  name: 'test.parts',
+  partOf: (bot: string) => ({ bot }),
+  itemAbout: 'A part cannot be opened.',
 });
 
 const useList = () => useReadPages(bots, 'mine');
@@ -251,6 +258,22 @@ it('checks a refused resource again when a later page still names it', async () 
   expect(ids(result.current.list)).toEqual(['b1', 'b2', 'b3']);
 });
 
+it('stops a request that is on its way when the read is skipped', async () => {
+  let input: string | typeof skip = 'mine';
+  const { result, rerender } = open(() => useReadPages(bots, input));
+  list.mockImplementationOnce(() => new Promise(() => undefined));
+  await tick();
+  input = skip;
+  rerender();
+  await tick();
+  expect(list.mock.calls[0]?.[1].aborted).toBe(true);
+  input = 'mine';
+  rerender();
+  await tick();
+  expect(result.current).toMatchObject({ state: 'ready', fresh: true });
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
 it('keeps what was loaded while the read is skipped', async () => {
   let input: string | typeof skip = skip;
   const { result, rerender } = open(() => useReadPages(bots, input));
@@ -284,17 +307,159 @@ it('keeps what was loaded while the read is skipped', async () => {
   expect(cursors()).toEqual([undefined, 'second', undefined]);
 });
 
-it('takes the age of the list from its first page', async () => {
-  const { result } = open(useList);
+it('does not let the next page confirm a list whose refresh failed', async () => {
+  const seen: boolean[] = [];
+  const { result } = open(() => {
+    const reading = useList();
+    if (reading.state === 'ready' && reading.more === undefined) seen.push(reading.fresh);
+    return reading;
+  });
   await tick();
-  await tick(29_000);
-  expect(result.current).toMatchObject({ fresh: true });
+  list.mockRejectedValueOnce(failure(503));
+  act(() => void result.current.refresh());
+  await tick();
+  expect(result.current).toMatchObject({ fresh: false, problem: { error: { status: 503 } } });
+
+  list.mockRejectedValueOnce(failure(503));
+  let came: Promise<boolean> | undefined;
+  act(() => void (came = result.current.more?.load()));
+  await tick();
+  await expect(came).resolves.toBe(false);
+  expect(result.current).toMatchObject({
+    fresh: false,
+    problem: { error: { status: 503 } },
+    more: { problem: undefined },
+  });
+  expect(cursors()).toEqual([undefined, undefined, undefined]);
+
+  // The list is read again first. Only then does the next page follow.
   act(() => void result.current.more?.load());
   await tick();
+  expect(cursors()).toEqual([undefined, undefined, undefined, undefined, 'second']);
   expect(ids(result.current)).toEqual(['b1', 'b2', 'b3']);
-  expect(result.current).toMatchObject({ fresh: true });
-  await tick(1_000);
-  expect(result.current).toMatchObject({ state: 'ready', fresh: false });
+  expect(result.current).toMatchObject({ fresh: true, problem: undefined });
+  expect(seen).not.toContain(false);
+});
+
+it('keeps the loaded rows fresh when only the next page fails', async () => {
+  const { result } = open(useList);
+  await tick();
+  list.mockRejectedValue(failure(503));
+  for (const _ of [1, 2]) {
+    act(() => void result.current.more?.load());
+    await tick();
+    expect(result.current).toMatchObject({
+      fresh: true,
+      refreshing: false,
+      problem: undefined,
+      more: { loading: false, problem: { error: { status: 503 } } },
+    });
+  }
+  // Each attempt asked for that page alone.
+  expect(cursors()).toEqual([undefined, 'second', 'second']);
+});
+
+it('reads a list again after a sign-in check, although its next page had failed', async () => {
+  const { result, rerender } = open(useList);
+  await tick();
+  list.mockRejectedValueOnce(failure(503));
+  act(() => void result.current.more?.load());
+  await tick();
+  // The check begins while another attempt is on its way.
+  list.mockImplementationOnce(() => new Promise(() => undefined));
+  act(() => void result.current.more?.load());
+  await tick();
+  act(() => app.session.abort());
+  Object.assign(app, { session: new AbortController() });
+  rerender();
+  expect(result.current).not.toMatchObject({ fresh: true });
+  await tick();
+  expect(cursors()).toEqual([undefined, 'second', 'second', undefined]);
+  expect(result.current).toMatchObject({ state: 'ready', fresh: true });
+});
+
+it.each([
+  ['a stated wait', 'wait'],
+  ['a missing connection', 'offline'],
+])('blames %s on the next page from the start', async (_name, reason) => {
+  const { result } = open(useList);
+  await tick();
+  if (reason === 'offline') act(() => onlineManager.setOnline(false));
+  else {
+    list.mockRejectedValueOnce(failure(503, 20_000));
+    act(() => void result.current.more?.load());
+    await tick();
+  }
+  act(() => void result.current.more?.load());
+  await tick();
+  expect(result.current).toMatchObject({
+    fresh: true,
+    refreshing: false,
+    problem: undefined,
+    more: { loading: true, problem: { error: expect.any(Error) } },
+  });
+  if (reason === 'offline') act(() => onlineManager.setOnline(true));
+  await tick(30_000);
+  expect(ids(result.current)).toEqual(['b1', 'b2', 'b3']);
+  expect(result.current).toMatchObject({ fresh: true, problem: undefined, more: undefined });
+});
+
+it('does not blame the failed next page on a refresh that follows', async () => {
+  const { result } = open(useList);
+  await tick();
+  list.mockRejectedValueOnce(failure(503));
+  act(() => void result.current.more?.load());
+  await tick();
+  const first = deferred<Page<Bot>>();
+  list.mockImplementationOnce(() => first.promise);
+  act(() => void result.current.refresh());
+  await tick();
+  expect(result.current).toMatchObject({
+    refreshing: true,
+    problem: undefined,
+    more: { loading: false, problem: { error: { status: 503 } } },
+  });
+  first.resolve(page('second', 'b1'));
+  await tick();
+  expect(result.current).toMatchObject({
+    fresh: true,
+    problem: undefined,
+    more: { problem: undefined },
+  });
+});
+
+it('disappears with the resource it is part of, and asks for that one again', async () => {
+  const useParts = () => ({
+    parts: useReadPages(partsOfBot, 'b2'),
+    detail: useRead(detail, 'b2'),
+  });
+  const { result } = open(useParts);
+  await tick();
+  expect(ids(result.current.parts)).toEqual(['b1', 'b2']);
+  get.mockRejectedValueOnce(failure(403));
+  act(() => void result.current.detail.refresh());
+  await tick();
+  expect(result.current.parts).toMatchObject({ state: 'refused', status: 403 });
+  expect(result.current.parts.more).toBeUndefined();
+
+  act(() => void result.current.parts.refresh());
+  await tick();
+  await tick();
+  expect(get).toHaveBeenCalledTimes(3);
+  expect(cursors()).toEqual([undefined, undefined]);
+  expect(ids(result.current.parts)).toEqual(['b1', 'b2']);
+});
+
+it('leaves the resource alone when only its part is refused', async () => {
+  const useParts = () => ({
+    parts: useReadPages(partsOfBot, 'b2'),
+    detail: useRead(detail, 'b2'),
+  });
+  list.mockRejectedValueOnce(failure(403));
+  const { result } = open(useParts);
+  await tick();
+  expect(result.current.parts).toMatchObject({ state: 'refused', status: 403 });
+  expect(result.current.detail).toMatchObject({ state: 'ready', value: { id: 'b2' } });
 });
 
 it('reads again only when asked to', async () => {
@@ -374,9 +539,12 @@ export function useTypeContract() {
   if (reading.state === 'ready') reading.value.items satisfies readonly Bot[];
   // @ts-expect-error the spec decides the input type
   useReadPages(bots, 1);
+  // @ts-expect-error every list says what it belongs to
+  definePages({ ...bots, name: 'test.nowhere', partOf: undefined });
   definePages({
     name: 'test.wrong',
-    freshFor: 0,
+    partOf: 'It is wrong.',
+    itemAbout: 'It is wrong.',
     read: (_client, _input: null, cursor, signal) => list(cursor, signal),
     // @ts-expect-error the page decides the item type
     id: ({ missing }) => missing,

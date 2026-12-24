@@ -2,9 +2,9 @@ import { ApiError } from '@cma/client';
 import { hashKey, infiniteQueryOptions, skipToken } from '@tanstack/react-query';
 import type { CmaWebClient } from '../../api/client';
 import { readKey, specKey, type ReadAccount } from './account';
-import { recheckRows, type OpenRead } from './refusals';
+import { metaOf, type OpenReadOf } from './refusals';
 import { requestAnswer } from './request';
-import type { About, FreshFor, ReadInput } from './spec';
+import type { PartOf, ReadInput, Resource } from './spec';
 
 /** What a page has to say about the list. A read can add what else the server told it. */
 export interface Page<Item> {
@@ -15,7 +15,8 @@ export interface Page<Item> {
 
 export type ItemOf<P extends Page<unknown>> = P['items'][number];
 
-export interface PagesSpec<Input extends ReadInput, P extends Page<unknown>> {
+/** A list stays fresh while a page shows it, so only the user or a command reads it again. */
+export interface PagesSpec<Input extends ReadInput, P extends Page<unknown>> extends PartOf<Input> {
   /** Identifies the read in the query devtools. */
   readonly name: `${string}.${string}`;
   readonly read: (
@@ -24,14 +25,13 @@ export interface PagesSpec<Input extends ReadInput, P extends Page<unknown>> {
     cursor: string | undefined,
     signal: AbortSignal,
   ) => Promise<P>;
-  readonly freshFor: FreshFor;
   /** An item that moved to another page between two requests is still one item. */
   readonly id: (item: ItemOf<P>) => string;
   /**
    * The resource that an item stands for. The item is not shown while that resource is refused.
    * If no item can ever stand for one, a sentence that says why.
    */
-  readonly itemAbout: ((item: ItemOf<P>) => About) | string;
+  readonly itemAbout: ((item: ItemOf<P>) => Resource) | string;
   /** Report the first failure instead of retrying it. */
   readonly retry?: false;
 }
@@ -58,13 +58,19 @@ export function pagesOptions<Input extends ReadInput, P extends Page<unknown>>(
   input: Input | undefined,
 ) {
   const { client, authority, key } = account;
-  const { itemAbout } = spec;
+  const { itemAbout, partOf } = spec;
   const queryKey =
     input === undefined ? [...specKey(key, spec), 'skipped'] : readKey(account, spec, input);
-  const read: OpenRead = {
+  const read: OpenReadOf<P> = {
     queryHash: hashKey(queryKey),
     endpoint: hashKey(specKey(key, spec)),
-    // Only a read about a resource can be the refusal that another page shows.
+    resource: input !== undefined && typeof partOf === 'function' ? partOf(input) : undefined,
+    covers: false,
+    rows:
+      typeof itemAbout === 'function'
+        ? (page, isRefused) => page.items.forEach((item) => isRefused(itemAbout(item)))
+        : undefined,
+    // Its refusal covers nothing else, so no other page has to keep it open.
     watch: () => () => undefined,
   };
 
@@ -86,12 +92,7 @@ export function pagesOptions<Input extends ReadInput, P extends Page<unknown>>(
         throw new Error('The next page of the list does not advance.');
       return page;
     };
-    const answer = await requestAnswer(account, read, send, signal);
-    if (typeof itemAbout === 'function')
-      recheckRows(account, answer.at, (isRefused) => {
-        for (const item of answer.value.items) isRefused(itemAbout(item));
-      });
-    return answer;
+    return requestAnswer(account, read, send, signal);
   };
 
   const options = infiniteQueryOptions({
@@ -102,8 +103,7 @@ export function pagesOptions<Input extends ReadInput, P extends Page<unknown>>(
     getNextPageParam: ({ value: { next } }, _pages, cursors) =>
       next === undefined ? undefined : [...cursors, next],
     enabled: authority.ready,
-    meta: { hasRows: typeof itemAbout === 'function' },
-    // `useIsRecent` decides about the age. Here the last page would make the first one younger.
+    meta: metaOf(read),
     staleTime: Infinity,
     // Opened again, a list starts with one page.
     gcTime: 0,
