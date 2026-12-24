@@ -155,8 +155,10 @@ function world(seed: number) {
       return command !== undefined && removedBy(event, before) === command;
     if (event.type === 'discarded') return event.id === id;
     if (event.type === 'pressed') return before.inBox === id;
-    if (event.type === 'answered' && event.result.state === 'accepted')
-      return event.id === id && over.has(event.result.commandId);
+    if (event.type === 'answered' && event.result.state === 'accepted') {
+      const { commandId } = event.result;
+      return event.id === id && commandId !== undefined && over.has(commandId);
+    }
     if (event.type === 'conversation' && message.delivery.phase === 'ended')
       return event.messages.some(({ commandId }) => commandId === command);
     // The one guess: the very next message with the same text is taken for the interruption.

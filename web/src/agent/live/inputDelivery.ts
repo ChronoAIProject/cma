@@ -26,6 +26,11 @@ export interface InputServer {
    * interruption has no such question. Its repeated request is answered with its receipt.
    */
   readonly find?: (message: OwnMessage) => Promise<string | undefined>;
+  /**
+   * How long the server answers a repeated key with its first answer after a new sign-in too.
+   * Within one sign-in there is no limit.
+   */
+  readonly keepsKeyMs?: number;
   /** Reads the conversation to its present end and reports it. */
   readonly refresh: () => Promise<void>;
   /**
@@ -35,13 +40,14 @@ export interface InputServer {
   readonly check: () => Promise<void>;
   /**
    * Makes one request, the identical one for the same message every time, and gives what the
-   * server admitted. It fails with the answer to that request, never with the one to a question.
-   * If nothing was admitted and the press goes on as another request, `rekeyed` gives its key.
+   * server admitted, or nothing if the route names no command. It fails with the answer to that
+   * request, never with the one to a question. If nothing was admitted and the press goes on as
+   * another request, `rekeyed` gives its key.
    */
   readonly submit: (
     message: OwnMessage,
     rekeyed: (request: MessageRequest) => string,
-  ) => Promise<AdmittedInput>;
+  ) => Promise<AdmittedInput | undefined>;
 }
 
 export interface InputOwner {
@@ -72,7 +78,9 @@ type Pressed = Omit<Extract<InputEvent, { type: 'pressed' }>, 'type'>;
  * Otherwise the message is saved, and the result ends when the server has answered.
  */
 export function sendMessage(owner: InputOwner, server: InputServer, pressed: Pressed) {
-  if (!owner.request({ type: 'pressed', ...pressed })) return undefined;
+  const { keepsKeyMs } = server;
+  const from = keepsKeyMs ? { ...pressed.from, keptUntil: Date.now() + keepsKeyMs } : pressed.from;
+  if (!owner.request({ type: 'pressed', ...pressed, from })) return undefined;
   return submit(owner, server, pressed.id, 'none');
 }
 
@@ -94,7 +102,7 @@ export async function continueMessage(owner: InputOwner, server: InputServer, id
     owner.report({ type: 'answered', id, result: await unanswered(error, server) });
     return;
   }
-  const answer = repeatable(owner.state(), id, owner.signIn());
+  const answer = repeatable(owner.state(), id, owner.signIn(), Date.now());
   if (answer !== true) {
     owner.report({ type: 'answered', id, result: { state: 'unknown', because: answer } });
     return;

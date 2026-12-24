@@ -549,6 +549,29 @@ describe('what became of an accepted message', () => {
 });
 
 describe('what an answer proves', () => {
+  it('repeats a key that the server keeps for the person, whatever happened since', async () => {
+    let signIn = 'sign-in-1';
+    const page = openPage(undefined, () => signIn);
+    const { server, requests } = scripted(page, {
+      submit: [lost(), lost()],
+      conversation: [{ sequence: 1, text: 'From somebody else' }],
+    });
+    const older = { ...server, find: undefined, keepsKeyMs: 1000 };
+    await sendMessage(page.owner, older, pressed('key-1', 'Hello'));
+    signIn = 'sign-in-2';
+    vi.setSystemTime(START + 999);
+    await continueMessage(page.owner, older, 'key-1');
+    expect(requests).toEqual(['send key-1', 'read', 'send key-1']);
+    // The time counts from the press, not from the last attempt.
+    vi.setSystemTime(START + 1000);
+    await continueMessage(page.owner, older, 'key-1');
+    expect(requests.slice(3)).toEqual(['read']);
+    expect(page.view()).toMatchObject({
+      status: 'Not confirmed',
+      actions: [{ label: 'Restore to draft' }, { label: 'Dismiss' }],
+    });
+  });
+
   it.each([
     [401, 'session_renewal_required'],
     [403, 'response_forbidden'],
@@ -594,7 +617,7 @@ describe('what an answer proves', () => {
     });
     await sendMessage(page.owner, server, pressed('key-1', 'Hello'));
     for (const { view } of [page, openPage(page.owner.state())])
-      expect(view()).toEqual({ status: 'Not sent', text, actions: [] });
+      expect(view()).toEqual({ showsText: false, status: 'Not sent', text, actions: [] });
     expect(page.box()).toBe('Hello');
     expect(page.canSend()).toBe(seconds === 0);
     vi.setSystemTime(START + seconds * 1000);
