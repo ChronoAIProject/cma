@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
-import { readWithConnectionCooldown } from './readCooldown';
+import { connectionReadWait, readWithConnectionCooldown } from './readCooldown';
 import { ConnectionFailure, connectionClient, type ConnectionReport } from './client';
 import { useAgentConnectionReadiness } from '../agent/connectionReadiness';
 
@@ -146,4 +146,51 @@ it('runs a single requested retry at the original deadline', async () => {
   } finally {
     vi.useRealTimers();
   }
+});
+
+const refuse = (context: object, owner: string, retryAfterMs?: number) => {
+  const error = new ConnectionFailure(503, undefined, retryAfterMs);
+  return readWithConnectionCooldown(context, owner, signal(), () => Promise.reject(error)).catch(
+    (thrown: unknown) => (thrown === error ? error : 'deferred'),
+  );
+};
+const passes = (context: object, owner: string) =>
+  readWithConnectionCooldown(context, owner, signal(), async () => true).catch(() => false);
+
+it('counts failures across passed deadlines and starts over after a success', async () => {
+  const context = {};
+  for (const wait of [1000, 2000, 4000]) {
+    await refuse(context, 'alice');
+    now += wait - 1;
+    expect(connectionReadWait(context, 'alice')).toBe(1);
+    now += 1;
+    expect(connectionReadWait(context, 'alice')).toBe(0);
+  }
+  await expect(passes(context, 'alice')).resolves.toBe(true);
+  await refuse(context, 'alice');
+  expect(connectionReadWait(context, 'alice')).toBe(1000);
+});
+
+it('counts overlapping failures and defers with the latest of equal refusals', async () => {
+  const context = {};
+  const overlapping = await Promise.all([
+    refuse(context, 'alice', 8000),
+    refuse(context, 'alice', 8000),
+    refuse(context, 'alice', 1000),
+  ]);
+  await expect(
+    readWithConnectionCooldown(context, 'alice', signal(), async () => ready),
+  ).rejects.toBe(overlapping[1]);
+  now = 8000;
+  await refuse(context, 'alice');
+  expect(connectionReadWait(context, 'alice')).toBe(8000);
+});
+
+it("drops the previous owner's cooldown once another owner reads", async () => {
+  const context = {};
+  await refuse(context, 'alice', 45_000);
+  expect(connectionReadWait(context, 'bob')).toBe(0);
+  expect(connectionReadWait(context, 'alice')).toBe(45_000);
+  await expect(passes(context, 'bob')).resolves.toBe(true);
+  await expect(passes(context, 'alice')).resolves.toBe(true);
 });

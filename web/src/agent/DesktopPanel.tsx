@@ -9,7 +9,23 @@ import { DesktopFeedback, useDesktopNotice } from './DesktopFeedback';
 import { DesktopLocalTime } from './DesktopLocalTime';
 import { useDesktopConnection } from './useDesktopConnection';
 import type { DesktopPreparationScope } from './desktopPreparation';
+import { stopOutcomeNotice, type StopRequestOutcome } from './transport/stopOutcome';
 import './DesktopPanel.css';
+
+/** Only an accepted Stop may say that the Agent is stopping. */
+function takeoverStep(outcome: StopRequestOutcome) {
+  switch (outcome.kind) {
+    case 'accepted':
+      return { phase: 'waiting' } as const;
+    case 'over':
+      return { phase: 'ending' } as const;
+    case 'waiting':
+    case 'unconfirmed':
+      return { phase: 'failed', error: stopOutcomeNotice(outcome) } as const;
+    default:
+      return outcome satisfies never;
+  }
+}
 
 export function DesktopPanel({
   agentId,
@@ -28,7 +44,7 @@ export function DesktopPanel({
   reconnectRevision = 0,
 }: {
   readonly reconnectRevision?: number;
-  readonly onStop?: () => Promise<void>;
+  readonly onStop?: () => Promise<StopRequestOutcome>;
   readonly runId?: string;
   readonly controlUnavailable?: boolean;
   readonly agentId: string;
@@ -49,7 +65,8 @@ export function DesktopPanel({
   const [control, setControl] = useState(false);
   const [takeover, setTakeover] = useState<{
     run?: string;
-    phase: 'confirm' | 'stopping' | 'waiting' | 'failed';
+    /** `waiting` follows an accepted Stop. `ending` means the turn was already over. */
+    phase: 'confirm' | 'stopping' | 'waiting' | 'ending' | 'failed';
     token?: object;
     error?: string;
   }>();
@@ -78,7 +95,8 @@ export function DesktopPanel({
     setPreviousGate({ running, ready, controlUnavailable });
     // A completed turn or reconnected stream never silently restores input.
   }
-  if (takeover?.phase === 'waiting' && !running && ready && !controlUnavailable) {
+  const awaitingEnd = takeover?.phase === 'waiting' || takeover?.phase === 'ending';
+  if (awaitingEnd && !running && ready && !controlUnavailable) {
     setControl(true);
     setTakeover(undefined);
   }
@@ -93,10 +111,8 @@ export function DesktopPanel({
     setTakeoverError(undefined);
     setTakeover({ run: requestedRun, phase: 'stopping', token });
     try {
-      await onStop();
-      setTakeover((current) =>
-        current?.token === token ? { ...current, phase: 'waiting' } : current,
-      );
+      const next = takeoverStep(await onStop());
+      setTakeover((current) => (current?.token === token ? { ...current, ...next } : current));
     } catch (cause) {
       const error =
         cause instanceof Error
@@ -197,12 +213,7 @@ export function DesktopPanel({
             size="sm"
             variant="primary"
             placement="workspace-take-control"
-            disabled={
-              !ready ||
-              controlUnavailable ||
-              takeover?.phase === 'stopping' ||
-              takeover?.phase === 'waiting'
-            }
+            disabled={!ready || controlUnavailable || takeover?.phase === 'stopping' || awaitingEnd}
             title={
               controlUnavailable ? 'Checking Agent activity before taking control.' : undefined
             }
@@ -260,7 +271,13 @@ export function DesktopPanel({
       {takeoverError || takeover?.error ? (
         <p role="alert">{takeoverError ?? takeover?.error}</p>
       ) : null}
-      {takeover?.phase === 'waiting' ? <p role="status">Waiting for the Agent to stop…</p> : null}
+      {awaitingEnd ? (
+        <p role="status">
+          {takeover.phase === 'waiting'
+            ? 'Waiting for the Agent to stop…'
+            : 'The Agent’s turn has ended. Waiting for its final update…'}
+        </p>
+      ) : null}
       <Modal
         open={takeover?.phase === 'confirm' || takeover?.phase === 'stopping'}
         title="Take control"

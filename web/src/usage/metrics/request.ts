@@ -1,17 +1,8 @@
-import { ApiError } from '@cma/client';
+import { ApiError, retryDelay } from '@cma/client';
+import { createRetryDeadlines } from '../../data/retryDeadlines';
 
-const retryDeadlines = new WeakMap<object, number>();
-
-/**
- * Spread clients around a server supplied retry deadline without retrying
- * before that deadline. The bounded random factor keeps Retry-After
- * authoritative while preventing synchronized clients from retrying together.
- */
-export function jitteredRetryDelay(milliseconds: number, random = Math.random()): number {
-  const base = Number.isFinite(milliseconds) ? Math.max(1000, milliseconds) : 1000;
-  const sample = Math.min(1, Math.max(0, random));
-  return Math.round(base * (1 + sample * 0.1));
-}
+const deadlines = createRetryDeadlines();
+const reporting = 'reporting';
 
 /** A local refusal preserves the original deadline instead of extending Retry-After. */
 export class UsageBackoff extends Error {
@@ -30,18 +21,16 @@ export async function usageRequest<T>(
   load: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   signal.throwIfAborted();
-  const retryAt = retryDeadlines.get(scope) ?? 0;
-  if (retryAt > Date.now()) throw new UsageBackoff(retryAt);
+  const deadline = deadlines.get(scope, reporting);
+  if (deadline && deadline.retryAt > Date.now()) throw new UsageBackoff(deadline.retryAt);
   try {
     return await load(signal);
   } catch (error) {
     if (!signal.aborted && error instanceof ApiError && error.status === 429) {
-      const deadline = Math.max(
-        retryDeadlines.get(scope) ?? 0,
-        Date.now() + jitteredRetryDelay(error.retryAfterMs ?? 60000),
-      );
-      retryDeadlines.set(scope, deadline);
-      throw new UsageBackoff(deadline, error.code === 'reporting_budget_exceeded');
+      const { retryAt } = deadlines.extend(scope, reporting, {
+        retryAt: Date.now() + retryDelay(error, 1, 'usage'),
+      });
+      throw new UsageBackoff(retryAt, error.code === 'reporting_budget_exceeded');
     }
     throw error;
   }
