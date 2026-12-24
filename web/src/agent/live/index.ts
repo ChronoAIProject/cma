@@ -11,6 +11,7 @@ export {
 } from './inputDelivery';
 export { InputMessages, type MessageAction } from './InputMessages';
 export { InputStore } from './InputStore';
+export { MessageTooLongError, tooLongText } from './messageLength';
 export { messageServer } from './messageServer';
 export { savedMessages } from './savedMessages';
 export { SentMessages } from './sentMessages';

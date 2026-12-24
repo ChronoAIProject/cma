@@ -19,6 +19,7 @@ import {
   type MessageResult,
   type OwnMessage,
 } from './input';
+import { requireLength } from './messageLength';
 
 export interface InputServer {
   /**
@@ -76,10 +77,12 @@ export type InputPress = Extract<InputEvent, { type: 'pressed' | 'asked' }>;
 type Pressed = Omit<Extract<InputEvent, { type: 'pressed' }>, 'type'>;
 
 /**
- * Gives nothing if the press was not taken. Then the text belongs in the message box still.
- * Otherwise the message is saved, and the result ends when the server has answered.
+ * Gives nothing if the press was not taken, and fails if the text is too long or the browser cannot
+ * save it. Then the text belongs in the message box still. Otherwise the message is saved, and the
+ * result ends when the server has answered.
  */
 export function sendMessage(owner: InputOwner, server: InputServer, pressed: Pressed) {
+  requireLength(pressed.text);
   const { keepsKeyMs } = server;
   const from = keepsKeyMs ? { ...pressed.from, keptUntil: Date.now() + keepsKeyMs } : pressed.from;
   if (!owner.request({ type: 'pressed', ...pressed, from })) return undefined;

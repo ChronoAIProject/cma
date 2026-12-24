@@ -6,8 +6,9 @@ import type { SharedAgentPage } from './SharedAgentMessages';
 /** The message box of a shared Agent, and the messages that left it and are not settled yet. */
 export function useSharedAgentInput(
   { web, client, agentId, viewerId, ...access }: Omit<SharedAgentPage, 'restore'>,
-  /** The latest check of the access, and whether it allows to write. */
-  checked: { readonly mayWrite: boolean; readonly proof: object } | undefined,
+  /** The latest check of the access, and whether it allows to write and to attach files. */
+  checked:
+    { readonly mayWrite: boolean; readonly mayAttach: boolean; readonly proof: object } | undefined,
   conversation: ConversationState | undefined,
 ) {
   const create = () => new SharedAgentInput({ web, client, agentId, viewerId }, access);
@@ -21,8 +22,8 @@ export function useSharedAgentInput(
   )
     setInput(create());
   useEffect(() => () => input.close(), [input]);
-  useEffect(() => input.update({ mayWrite: checked?.mayWrite, conversation }, access));
-  const proof = checked?.proof;
+  const { mayWrite, mayAttach, proof } = { ...checked };
+  useEffect(() => input.update({ mayWrite, mayAttach, conversation }, access));
   useEffect(() => {
     if (proof) input.connect();
   }, [input, proof]);

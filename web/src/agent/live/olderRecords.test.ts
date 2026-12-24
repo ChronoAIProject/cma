@@ -145,6 +145,39 @@ it('never comes back from an older record', () => {
   expect(records().read().messages).toEqual([]);
 });
 
+it('writes nothing that the readers of the older version refuse', () => {
+  const requests: readonly MessageRequest[] = [
+    { kind: 'message' },
+    { kind: 'message', afterTurn: 4 },
+    { kind: 'answer', answer },
+    interrupt,
+  ];
+  const deliveries: readonly Delivery[] = [
+    { phase: 'sending' },
+    { phase: 'checking' },
+    { phase: 'unconfirmed' },
+    { phase: 'unknown', because: 'key-taken' },
+    { phase: 'refused' },
+    { phase: 'accepted', commandId: 'command-1' },
+    { phase: 'ended', commandId: 'command-1', outcome: 'expired' },
+  ];
+  const longest = 'ä'.repeat(128 * 1024);
+  for (const newProtocol of [true, false])
+    for (const request of requests)
+      for (const delivery of deliveries)
+        for (const content of [text, longest]) {
+          sessionStorage.clear();
+          const saved = records(newProtocol);
+          saved.write(input({ ...message('key-1', request, delivery), text: content }));
+          const older = olderVersion();
+          expect(() => {
+            older.read();
+            older.interruption.read();
+            older.legacySuggestion.read();
+          }, `${request.kind}, ${delivery.phase}`).not.toThrow();
+        }
+});
+
 it('goes on without the copy when the browser refuses it', () => {
   const saved = records();
   saved.write(input(message('key-1', { kind: 'message' })));

@@ -276,6 +276,7 @@ export function SharedAgent({
     onAccessChanged();
     throw new Error('Current access does not permit this action.');
   };
+  const mayAttach = can('operate_agent') && web.uploadAgentAttachment !== undefined;
   const message = useSharedAgentInput(
     {
       web,
@@ -285,7 +286,7 @@ export function SharedAgent({
       requireAccess: () => requireCapability('interact'),
       onAccessDoubt: onAccessChanged,
     },
-    ready && { proof: ready, mayWrite: can('interact') },
+    ready && { proof: ready, mayWrite: can('interact'), mayAttach },
     conversation,
   );
   const sending = composer(message.messages);
@@ -304,21 +305,20 @@ export function SharedAgent({
       throw cause;
     }
   };
-  const uploadAttachment: UploadAttachment | undefined =
-    !can('operate_agent') || web.uploadAgentAttachment === undefined
-      ? undefined
-      : async (file, options) => {
-          const access = await client.resourceAccess.effective('agent', agentId, options);
-          options?.signal?.throwIfAborted();
-          if (
-            sharedAgentAuthority(access) !== authority ||
-            !access.capabilities.includes('operate_agent')
-          ) {
-            onAccessChanged();
-            throw new Error('Your access no longer permits uploading files.');
-          }
-          return web.uploadAgentAttachment!(agentId, file, options);
-        };
+  const uploadAttachment: UploadAttachment | undefined = !mayAttach
+    ? undefined
+    : async (file, options) => {
+        const access = await client.resourceAccess.effective('agent', agentId, options);
+        options?.signal?.throwIfAborted();
+        if (
+          sharedAgentAuthority(access) !== authority ||
+          !access.capabilities.includes('operate_agent')
+        ) {
+          onAccessChanged();
+          throw new Error('Your access no longer permits uploading files.');
+        }
+        return web.uploadAgentAttachment!(agentId, file, options);
+      };
   const run = async (
     capability: string,
     logicalKey: string,

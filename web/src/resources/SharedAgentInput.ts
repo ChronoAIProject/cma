@@ -4,7 +4,9 @@ import {
   isIdentityChanged,
   MESSAGE_NOT_SENT,
   messageDraft,
+  MessageTooLongError,
   noInput,
+  tooLongText,
   type ConversationState,
   type DraftAttachment,
   type Input,
@@ -43,7 +45,11 @@ export class SharedAgentInput {
   private held: SharedAgentInputSnapshot = { box: emptyBox, messages: noInput };
   private sent?: SharedAgentMessages;
   private opening?: { readonly result: Promise<SharedAgentMessages>; readonly cancel: () => void };
-  private facts: { readonly mayWrite?: boolean; readonly conversation?: ConversationState } = {};
+  private facts: {
+    readonly mayWrite?: boolean;
+    readonly mayAttach?: boolean;
+    readonly conversation?: ConversationState;
+  } = {};
   private readonly listeners = new Set<() => void>();
 
   constructor(
@@ -95,15 +101,20 @@ export class SharedAgentInput {
   readonly act: SharedAgentMessages['act'] = (id, action) =>
     this.press(async () => this.sent?.act(id, action), NOTHING_REPEATED);
 
-  /** It fails if neither the account nor the record of the tab could be reached. */
+  /** It fails if the text is too long, or if the account or the record of the tab is out of reach. */
   private async press(start: () => Promise<void>, failed: string) {
     this.publish({ error: undefined });
     try {
       await start();
     } catch (error) {
-      const reason = isIdentityChanged(error) ? new IdentityChangedError().message : undefined;
-      this.publish({ error: reason ?? failed });
+      this.publish({ error: this.reason(error) ?? failed });
     }
+  }
+
+  private reason(error: unknown) {
+    if (isIdentityChanged(error)) return new IdentityChangedError().message;
+    if (error instanceof MessageTooLongError) return tooLongText(this.facts.mayAttach === true);
+    return undefined;
   }
 
   private open() {

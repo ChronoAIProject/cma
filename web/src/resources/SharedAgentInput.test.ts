@@ -226,6 +226,37 @@ it('keeps the text in the box if the tab cannot save the message', async () => {
   expect(posts(service)).toEqual([]);
 });
 
+it('keeps a text in the box that the server never takes, and goes on with the next one', async () => {
+  const longest = 'ä'.repeat(128 * 1024);
+  const service = sharedService();
+  let page = await openPage(service);
+  await page.write(`${longest}.`);
+  expect(page.box().content).toBe(`${longest}.`);
+  expect(page.messages()).toEqual([]);
+  expect(page.input.snapshot().error).toBe('This message is longer than 256 KB. Shorten it.');
+  expect(posts(service)).toEqual([]);
+  // The page takes files from this person.
+  page.input.update({ mayWrite: true, mayAttach: true }, page.access);
+  await page.write(`${longest}.`);
+  expect(page.input.snapshot().error).toBe(
+    'This message is longer than 256 KB. Shorten it, or attach it as a file.',
+  );
+
+  await page.write('Short');
+  expect(page.input.snapshot().error).toBeUndefined();
+  expect(page.lines()).toEqual(['Short: Sent']);
+  page.input.close();
+  page = await openPage(service);
+  service.answers.push({ admitted: false, heard: 'connection lost' });
+  await page.write(longest);
+  page.input.close();
+  page = await openPage(service);
+  await page.write('Short again');
+  expect(page.lines()[1]).toMatch(/^ä+: Awaiting confirmation: /);
+  expect(page.lines()[2]).toBe('Short again: Sent');
+  expect(posts(service).map(({ body }) => body!.input)).toEqual(['Short', longest, 'Short again']);
+});
+
 it('says so if the tab cannot save a press on "Try again"', async () => {
   const service = sharedService();
   const page = await openPage(service);
