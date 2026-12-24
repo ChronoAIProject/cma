@@ -230,10 +230,12 @@ jobs:
       -
         name: "Local identity refresh recovery contracts"
         id: auth_refresh
+        # Each suite runs once its setup succeeds, whatever the suites before it report.
+        if: &web_design_browser "!cancelled() && steps.browser_install.outcome == 'success'"
         timeout-minutes: 5
         env:
           CMA_AUTH_REFRESH_EVIDENCE_DIR: "${{ runner.temp }}/cma-auth-refresh"
-        run: "node node_modules/playwright/cli.js test --config e2e/auth-refresh-followup.config.ts"
+        run: "node node_modules/playwright/cli.js test --config e2e/auth-refresh-followup.config.ts --global-timeout=285000"
       -
         name: "Identity refresh failure evidence"
         if: "failure() && steps.auth_refresh.outcome == 'failure'"
@@ -245,11 +247,13 @@ jobs:
       -
         name: "Design, shell and auth gate mechanics"
         id: p1_mechanics
+        if: *web_design_browser
         timeout-minutes: 5
         run: "node --test ../.github/scripts/p1-browser-ci.test.mjs"
       -
         name: "Complete design browser contracts"
         id: p1_design
+        if: &web_design_ready "!cancelled() && steps.p1_mechanics.outcome == 'success'"
         timeout-minutes: 10
         run: "node ../.github/scripts/p1-browser-ci.mjs design"
       -
@@ -264,7 +268,7 @@ jobs:
       -
         name: "Complete Task Home browser contracts"
         id: p1_task_home
-        if: "!cancelled() && (steps.p1_design.outcome == 'success' || steps.p1_design.outcome == 'failure')"
+        if: *web_design_ready
         timeout-minutes: 10
         run: "node ../.github/scripts/p1-browser-ci.mjs task_home"
       -
@@ -279,6 +283,7 @@ jobs:
       -
         name: "Complete design palette browser contracts"
         id: p1_palette
+        if: *web_design_ready
         timeout-minutes: 10
         run: "node ../.github/scripts/p1-browser-ci.mjs palette"
       -
@@ -293,6 +298,7 @@ jobs:
       -
         name: "Complete shell browser contracts"
         id: p1_shell
+        if: *web_design_ready
         timeout-minutes: 10
         run: "node ../.github/scripts/p1-browser-ci.mjs shell"
       -
@@ -307,8 +313,7 @@ jobs:
       -
         name: "Complete auth browser contracts"
         id: p1_auth
-        # Auth needs its setup and guard, but can run after a design timeout.
-        if: "!cancelled() && steps.p1_mechanics.outcome == 'success'"
+        if: *web_design_ready
         timeout-minutes: 10
         run: "node ../.github/scripts/p1-browser-ci.mjs auth"
       -
