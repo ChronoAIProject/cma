@@ -4,6 +4,7 @@ import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { ReadAccount } from './account';
 import { elapsed, now, type Moment } from './clock';
 import { askAgain } from './askAgain';
+import type { Answer } from './request';
 import type { IsRefused, Resource } from './spec';
 
 const refusalStatuses = [401, 403, 404, 410] as const;
@@ -33,8 +34,9 @@ export interface OpenReadOf<T> extends OpenRead {
   readonly rows: ((value: T, isRefused: IsRefused) => void) | undefined;
 }
 
-export const metaOf = ({ resource, rows }: OpenReadOf<never>): QueryMeta => ({
+export const metaOf = ({ resource, covers, rows }: OpenReadOf<never>): QueryMeta => ({
   resource,
+  covers,
   hasRows: rows !== undefined,
 });
 
@@ -50,11 +52,14 @@ interface Refusal {
 
 const firstPause = 10_000;
 const longestPause = 300_000;
+/** A page asks for a resource and its parts at the same time. */
+const justNow = 5_000;
 
 declare module '@tanstack/react-query' {
   interface Register {
     queryMeta: {
       readonly resource?: Resource;
+      readonly covers?: boolean;
       /** The value names resources that other reads can find to be refused. */
       readonly hasRows?: boolean;
     };
@@ -89,26 +94,65 @@ function replace(ledger: Ledger, refusals: readonly Refusal[]) {
 // From the innermost to the outermost. The first one that is given is the resource itself.
 const kinds = ['agent', 'workspace', 'sandbox', 'bot', 'document'] as const;
 type Place = Partial<Record<(typeof kinds)[number], string>>;
+const kindOf = (place: Place) => kinds.find((kind) => place[kind] !== undefined);
 
-/** Whether the resource is the one that a read is about, or lies inside it. */
-function isCovered(resource: Place | undefined, read: Pick<OpenRead, 'resource' | 'covers'>) {
-  const refused: Place = (read.covers && read.resource) || {};
-  const kind = kinds.find((name) => refused[name] !== undefined);
-  return kind !== undefined && resource?.[kind] === refused[kind];
+/** Whether the place is the given resource or lies inside it. */
+function isWithin(place: Place, resource: Place) {
+  const kind = kindOf(resource);
+  return kind !== undefined && place[kind] === resource[kind];
 }
 
+const isSame = (place: Place, resource: Place) =>
+  kindOf(place) === kindOf(resource) && isWithin(place, resource);
+
+/** Whether a refusal of the read hides the resource. */
+const isCovered = (resource: Resource | undefined, { covers, resource: refused }: OpenRead) =>
+  covers && resource !== undefined && refused !== undefined && isSame(resource, refused);
+
 export function refuse(account: ReadAccount, read: OpenRead, error: RefusalError) {
+  const { cache, key } = account;
   const ledger = ledgerOf(account);
   const known = ledger.refusals.find((refusal) => refusal.read.queryHash === read.queryHash);
-  if (known?.error.status === error.status) known.asked = now();
-  else
-    replace(ledger, [
-      ...ledger.refusals.filter((refusal) => refusal !== known),
-      { read, error, asked: now(), pause: 0 },
-    ]);
+  if (known?.error.status === error.status) {
+    known.asked = now();
+    return;
+  }
+  replace(ledger, [
+    ...ledger.refusals.filter((refusal) => refusal !== known),
+    { read, error, asked: now(), pause: 0 },
+  ]);
   // Access can come back with fewer rights, and a list in pages comes back page by page.
   // What was read before must not appear in the meantime.
-  account.cache.getQueryCache().get(read.queryHash)?.setState({ data: undefined });
+  cache.getQueryCache().get(read.queryHash)?.setState({ data: undefined });
+
+  const { covers, resource } = read;
+  if (!resource) return;
+  if (!covers) {
+    // The part may be refused because the whole resource is. Ask, unless that was just confirmed.
+    void cache.invalidateQueries(
+      {
+        queryKey: key,
+        predicate: ({ meta, state }) => {
+          const { at } = (state.data as Answer<unknown> | undefined) ?? {};
+          const whole = meta?.covers && meta.resource;
+          return !!whole && isSame(whole, resource) && !!at && elapsed(at) > justNow;
+        },
+      },
+      { cancelRefetch: false },
+    );
+    return;
+  }
+  if (!['sandbox', 'workspace'].includes(kindOf(resource) ?? '')) return;
+  // What lies inside can be granted by itself, or it was visible only through this resource.
+  // Only the server knows, so ask again about all of it. A list can name some of it too.
+  void cache.invalidateQueries({
+    queryKey: key,
+    predicate: ({ queryHash, meta }) => {
+      const place = meta?.resource;
+      if (queryHash === read.queryHash || isCovered(place, read)) return false;
+      return meta?.hasRows === true || (place !== undefined && isWithin(place, resource));
+    },
+  });
 }
 
 /** The server answers the read again. Whatever its refusal took away is asked for again. */

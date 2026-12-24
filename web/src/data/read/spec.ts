@@ -1,8 +1,9 @@
 import type { CmaWebClient } from '../../api/client';
 
 /**
- * One resource, and the resources around it. What is refused takes along everything inside it,
- * but nothing around it. If a resource around it is not known, `undefined` has to say so.
+ * One resource, and the resources around it. If one of those is refused, the server is asked again
+ * about this one, because it can grant them separately: an Agent can be shared without its Sandbox.
+ * If a resource around it is not known, `undefined` has to say so.
  */
 export type Resource =
   | { readonly bot: string }
@@ -23,7 +24,8 @@ export interface PartOf<Input> {
 }
 
 /**
- * The read shows the resource itself, so its refusal covers the resource and everything inside.
+ * The read shows the resource itself. Its refusal also hides the parts of the resource and takes
+ * it out of lists.
  * An input that must not count for others, such as a share link, returns `undefined`.
  */
 export interface ShowsResource<Input> {
@@ -31,7 +33,7 @@ export interface ShowsResource<Input> {
   readonly partOf?: undefined;
 }
 
-/** Whether the resource, or one around it, was refused and not found again since then. */
+/** Whether the resource was refused and not found again since then. */
 export type IsRefused = (resource: Resource) => boolean;
 
 /** Inputs are part of the cache key, so they may hold only what JSON can tell apart. */

@@ -45,6 +45,12 @@ const patient = defineRead({
   every: (_value, error) => (error ? 1_000 : false),
   retry: false,
 });
+const history = defineRead({
+  name: 'test.history',
+  freshFor: 30_000,
+  read: (_client, { id }: { readonly id: string; readonly page: number }) => owner(id),
+  partOf: ({ id }) => ({ bot: id }),
+});
 /** The answer is the time until which it is valid, if it is not empty. */
 const access = defineRead({
   ...ownerOf,
@@ -518,6 +524,59 @@ it('makes every input of an endpoint wait after too many requests', async () => 
   expect(result.current).toMatchObject({ state: 'failed', problem: { error: { status: 429 } } });
   // The first page has not asked again, so nothing is wrong with it.
   expect(first.result.current).toMatchObject({ state: 'ready', problem: undefined });
+});
+
+it('makes everything about one resource wait together, and nothing else', async () => {
+  const useHistory = (id: string, page: number) => useRead(history, { id, page });
+  let page = 1;
+  const { result, rerender } = open(() => ({
+    pages: useHistory('b1', page),
+    other: useHistory('b2', 1),
+  }));
+  await tick();
+  owner.mockRejectedValue(failure(503, 60_000));
+  page = 2;
+  rerender();
+  await tick();
+  const wait = { error: { status: 503 }, retryAt: expect.any(Number) };
+  expect(result.current.pages).toMatchObject({ state: 'failed', problem: wait });
+  page = 1;
+  rerender();
+  await tick();
+  expect(result.current.pages).toMatchObject({ state: 'ready', problem: undefined });
+  owner.mockResolvedValue('me');
+  act(() => void result.current.pages.refresh());
+  act(() => void result.current.other.refresh());
+  await tick();
+  expect(result.current.pages).toMatchObject({ state: 'ready', fresh: false, problem: wait });
+  expect(result.current.other).toMatchObject({ state: 'ready', fresh: true });
+  expect(owner.mock.calls.map(([id]) => id)).toEqual(['b1', 'b2', 'b1', 'b2']);
+  await tick(60_000);
+  expect(result.current.pages).toMatchObject({ state: 'ready', fresh: true, problem: undefined });
+});
+
+it('sends at most four requests of one endpoint at once', async () => {
+  const answers = new Map<string, () => void>();
+  owner.mockImplementation(
+    (id) => new Promise((resolve) => answers.set(id, () => resolve(`owner of ${id}`))),
+  );
+  const rows = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6'].map((id) => open(() => useRead(ownerOf, id)));
+  const page = open(useDetail);
+  await tick();
+  const asked = () => owner.mock.calls.map(([id]) => id);
+  expect(asked()).toEqual(['r1', 'r2', 'r3', 'r4']);
+  expect(page.result.current).toMatchObject({ state: 'ready', value: idle });
+
+  answers.get('r2')?.();
+  await tick();
+  expect(asked()).toEqual(['r1', 'r2', 'r3', 'r4', 'r5']);
+  // A row that disappears makes room, whether its request has been sent or not.
+  rows[0]?.unmount();
+  await tick();
+  expect(asked()).toEqual(['r1', 'r2', 'r3', 'r4', 'r5', 'r6']);
+  for (const answer of answers.values()) answer();
+  await tick();
+  expect(rows.at(-1)?.result.current).toMatchObject({ state: 'ready', value: 'owner of r6' });
 });
 
 it('gives the same reading and the same functions while nothing changes', async () => {
