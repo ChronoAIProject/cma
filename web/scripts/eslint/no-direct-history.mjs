@@ -10,7 +10,8 @@ export default {
     type: 'problem',
     schema: [],
     messages: {
-      history: 'Use the router from src/routing. It is the one owner of the browser history.',
+      history:
+        'Use the router from src/routing. Only src/routing/history.ts touches the browser history.',
       listener: 'Use the router from src/routing. It reports each change of the address.',
     },
   },

@@ -261,7 +261,7 @@ export default tseslint.config(
   {
     files: [appSource],
     ignores: [
-      'src/routing/**',
+      'src/routing/history.ts',
       // Tests put the browser where a reader would be.
       'src/test/**',
       '**/*.{test,fixture,testFixture}.*',

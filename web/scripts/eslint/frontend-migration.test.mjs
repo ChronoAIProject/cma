@@ -409,7 +409,8 @@ test.each([
 ])('keeps the browser history in the router: %s', async (code) => {
   const source = `export const run = () => { return ${code}; };`;
   await expectDiagnostics('src/bots/example.ts', source, ['ui-contracts/no-direct-history']);
-  await expectDiagnostics('src/routing/example.ts', source, []);
+  await expectDiagnostics('src/routing/example.ts', source, ['ui-contracts/no-direct-history']);
+  await expectDiagnostics('src/routing/history.ts', source, []);
   await expectDiagnostics('src/bots/example.test.ts', source, []);
 });
 
