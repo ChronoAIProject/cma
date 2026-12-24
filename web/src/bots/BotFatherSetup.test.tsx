@@ -8,7 +8,7 @@ import { AGENT_PROFILE, profileClient } from '../test/profiles';
 import { chooseOption } from '../test/select';
 import { BotNew } from './BotNew';
 import { useCreationIntent } from './creationIntent';
-import { bot, botClient } from './fixtures.test-support';
+import { bot, botClient, BotReads } from './fixtures.test-support';
 import { readFatherReceipt } from './fatherReceipt';
 import type { BotClient } from './model';
 
@@ -38,16 +38,18 @@ function Entry({
 }) {
   const { intent, retain } = useCreationIntent(viewer);
   return (
-    <BotNew
-      client={client}
-      profiles={creationClient()}
-      agentProfiles={authoring}
-      viewer={viewer}
-      viewerLabel={`${viewer}@example.test`}
-      intent={intent}
-      retain={retain}
-      onNavigate={navigate}
-    />
+    <BotReads client={client}>
+      <BotNew
+        client={client}
+        profiles={creationClient()}
+        agentProfiles={authoring}
+        viewer={viewer}
+        viewerLabel={`${viewer}@example.test`}
+        intent={intent}
+        retain={retain}
+        onNavigate={navigate}
+      />
+    </BotReads>
   );
 }
 const consent = async (user: ReturnType<typeof userEvent.setup>) => {

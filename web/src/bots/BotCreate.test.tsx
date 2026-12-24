@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { creationClient } from '../test/creation';
 import { BotCreate, type CreationIntent } from './BotCreate';
 import { useCreationIntent } from './creationIntent';
-import { bot, botClient } from './fixtures.test-support';
+import { bot, botClient, BotReads } from './fixtures.test-support';
 import type { BotClient } from './model';
 import { ServiceBody } from '../services/ServiceBody';
 import { requestNavigation } from '../routing/navigationGuard';
@@ -19,14 +19,15 @@ import { deferred } from '../data/testing/deferred.test-support';
 function Form({ client, navigate }: { client: BotClient; navigate: BotCreateNavigate }) {
   const { intent, retain } = useCreationIntent('owner');
   return (
-    <BotCreate
-      viewer="owner"
-      client={client}
-      profiles={creationClient()}
-      intent={intent}
-      retain={retain}
-      onNavigate={navigate}
-    />
+    <BotReads client={client}>
+      <BotCreate
+        client={client}
+        profiles={creationClient()}
+        intent={intent}
+        retain={retain}
+        onNavigate={navigate}
+      />
+    </BotReads>
   );
 }
 
@@ -155,6 +156,143 @@ it('announces a manual connection refresh and settles on the first result', asyn
   expect(next).toBeEnabled();
   expect(refresh).toHaveFocus();
   expect(connections).toHaveBeenCalledTimes(3);
+});
+
+it('says why no connection can be chosen after polls that failed by themselves', async () => {
+  vi.useFakeTimers();
+  const advance = (ms = 1) => act(() => vi.advanceTimersByTimeAsync(ms));
+  try {
+    const ready = [{ connection_ref: 'connection-fixture', label: 'Research channel' }];
+    const connections = vi.fn<BotClient['bots']['connections']>().mockResolvedValue(ready);
+    const view = render(<Form client={botClient({ connections })} navigate={vi.fn()} />);
+    await advance();
+    const form = creationForm(view.container);
+    const picker = form.getByRole('button', { name: 'Event Gateway connection' });
+    const success = 'Event Gateway connections refreshed.';
+    const reason = 'The connections must be checked again before you can choose one.';
+    fireEvent.click(form.getByRole('button', { name: 'Refresh Event Gateway connections' }));
+    await advance();
+    expect(form.getByText(success)).toHaveRole('status');
+    await advance(20_000);
+    expect(form.getByText(success)).toBeInTheDocument();
+    expect(picker).toBeEnabled();
+
+    connections.mockRejectedValue(new ApiError(503, 'The list is unavailable.'));
+    await advance(10_000);
+    expect(picker).toBeDisabled();
+    expect(form.queryByText(success)).not.toBeInTheDocument();
+    expect(form.getByText(reason)).toHaveRole('status');
+    expect(form.queryByRole('alert')).not.toBeInTheDocument();
+    // The next poll is no reason to take the explanation away.
+    connections.mockReturnValueOnce(deferred<typeof ready>().promise);
+    await advance(5_000);
+    expect(form.getByText(reason)).toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('explains a poll that takes too long, and does not repeat an old success after that', async () => {
+  vi.useFakeTimers();
+  const advance = (ms = 1) => act(() => vi.advanceTimersByTimeAsync(ms));
+  try {
+    const ready = [{ connection_ref: 'connection-fixture', label: 'Research channel' }];
+    const refresh = deferred<typeof ready>();
+    const poll = deferred<typeof ready>();
+    const connections = vi.fn<BotClient['bots']['connections']>().mockResolvedValue(ready);
+    const view = render(<Form client={botClient({ connections })} navigate={vi.fn()} />);
+    await advance();
+    const form = creationForm(view.container);
+    const status = () => form.getAllByRole('status').map(({ textContent }) => textContent);
+    const picker = form.getByRole('button', { name: 'Event Gateway connection' });
+    connections.mockReturnValueOnce(refresh.promise);
+    fireEvent.click(form.getByRole('button', { name: 'Refresh Event Gateway connections' }));
+    await advance(12_000);
+    expect(status()).toEqual(['Refreshing Event Gateway connections…']);
+    await act(async () => refresh.resolve(ready));
+    await advance();
+    expect(status()).toEqual(['Event Gateway connections refreshed.']);
+
+    connections.mockReturnValueOnce(poll.promise);
+    await advance(9_000);
+    expect(status()).toEqual(['Event Gateway connections refreshed.']);
+    expect(picker).toBeEnabled();
+    await advance(2_000);
+    expect(status()).toEqual(['The connections must be checked again before you can choose one.']);
+    expect(picker).toBeDisabled();
+    await act(async () => poll.resolve(ready));
+    await advance();
+    expect(status()).toEqual(['']);
+    expect(picker).toBeEnabled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('changes nothing on the page while polls succeed', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const ready = [{ connection_ref: 'connection-fixture', label: 'Research channel' }];
+    const connections = vi.fn<BotClient['bots']['connections']>().mockResolvedValue(ready);
+    const view = render(<Form client={botClient({ connections })} navigate={vi.fn()} />);
+    const form = creationForm(view.container);
+    const user = userEvent.setup({ delay: null });
+    await user.type(form.getByLabelText('Consumer name'), 'Research bot');
+    await chooseOption(user, form, 'Event Gateway connection', 'Research channel');
+    const next = form.getByRole('button', { name: 'Continue' });
+    await vi.waitFor(() => expect(next).toBeEnabled());
+    // Every answer takes a while, so that the page can show that a poll is running.
+    connections.mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      return ready;
+    });
+    // The closed list of the picker may still be tidying up.
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    const polls = connections.mock.calls.length;
+    const before = view.container.innerHTML;
+    const changes: string[] = [];
+    // Runs after each render. React writes some attributes again although they stay the same.
+    const observer = new MutationObserver(() => {
+      if (view.container.innerHTML !== before) changes.push(view.container.innerHTML);
+    });
+    observer.observe(view.container, {
+      attributes: true,
+      characterData: true,
+      childList: true,
+      subtree: true,
+    });
+    // In small steps, because `act` holds some renders back until it ends.
+    for (let passed = 0; passed < 65_000; passed += 500)
+      await act(() => vi.advanceTimersByTimeAsync(500));
+    observer.disconnect();
+    expect(connections.mock.calls.length - polls).toBeGreaterThanOrEqual(10);
+    expect(changes).toEqual([]);
+    expect(next).toBeEnabled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('says on the last step why the consumer cannot be created', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    const connections = vi
+      .fn<BotClient['bots']['connections']>()
+      .mockResolvedValue([{ connection_ref: 'connection-fixture', label: 'Research channel' }]);
+    const view = render(<Form client={botClient({ connections })} navigate={vi.fn()} />);
+    const form = creationForm(view.container);
+    await fill(form);
+    const create = form.getByRole('button', { name: 'Create consumer' });
+    await vi.waitFor(() => expect(create).toBeEnabled());
+    connections.mockRejectedValue(new ApiError(503, 'The list is unavailable.'));
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(create).toBeDisabled();
+    expect(
+      form.getByText('The connection must be checked again before you can create the consumer.'),
+    ).toHaveRole('status');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 async function fill(form: ReturnType<typeof within>) {
@@ -392,7 +530,6 @@ it.each([false, true])(
     const create = vi.fn().mockResolvedValue(bot);
     const view = render(
       <BotCreate
-        viewer="owner"
         client={botClient({ create })}
         profiles={creationClient()}
         intent={intent}

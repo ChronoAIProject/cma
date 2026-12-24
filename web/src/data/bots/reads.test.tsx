@@ -3,12 +3,24 @@ import { focusManager, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { expect, it, vi } from 'vitest';
-import { bot, botClient } from '../bots/fixtures.test-support';
-import { useBot, useBotConnections, useBots } from './bots';
-import type { BotClient } from '../bots/model';
-import { renderHookWithQueryClient } from '../test/query';
-import { createQueryClient } from './queryClient';
-import { QueryIdentity, type QueryAuthority } from './queryIdentity';
+import { bot, botClient, BotReads } from '../../bots/fixtures.test-support';
+import { readProblem, type BotClient } from '../../bots/model';
+import { renderHookWithQueryClient } from '../../test/query';
+import { createQueryClient } from '../queryClient';
+import { QueryIdentity, type QueryAuthority } from '../queryIdentity';
+import { useRead, type Reading, type Refresh } from '../read/useRead';
+import { botConnections, botDetail, botList } from './reads';
+
+/** What a consumer page shows, whichever state its read is in. */
+function shown<T>(reading: Reading<T> & Refresh) {
+  return {
+    value: reading.state === 'ready' ? reading.value : undefined,
+    fresh: reading.state === 'ready' && reading.fresh,
+    denial: reading.state === 'refused' ? reading.error : undefined,
+    error: readProblem(reading),
+    reload: () => void reading.refresh(),
+  };
+}
 
 it.each([429, 503])('holds a scoped %i retry floor after the retry budget ends', async (status) => {
   vi.useFakeTimers();
@@ -24,7 +36,7 @@ it.each([429, 503])('holds a scoped %i retry floor after the retry budget ends',
   });
   const client = botClient({ get });
   let session = new AbortController();
-  const useRead = () => useBot('owner', client, bot.bot_id);
+  const useDetail = () => shown(useRead(botDetail, bot.bot_id));
   const wrapper = ({ children }: { children: ReactNode }) => {
     const signal = session.signal;
     const authority: QueryAuthority = {
@@ -35,11 +47,13 @@ it.each([429, 503])('holds a scoped %i retry floor after the retry budget ends',
     };
     return (
       <QueryClientProvider client={cache}>
-        <QueryIdentity value={authority}>{children}</QueryIdentity>
+        <QueryIdentity value={authority}>
+          <BotReads client={client}>{children}</BotReads>
+        </QueryIdentity>
       </QueryClientProvider>
     );
   };
-  const view = renderHook(useRead, { wrapper });
+  const view = renderHook(useDetail, { wrapper });
   const advance = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
 
   try {
@@ -51,7 +65,7 @@ it.each([429, 503])('holds a scoped %i retry floor after the retry budget ends',
     await advance(1);
     session = new AbortController();
     view.unmount();
-    const resumed = renderHook(() => ({ first: useRead(), second: useRead() }), { wrapper });
+    const resumed = renderHook(() => ({ first: useDetail(), second: useDetail() }), { wrapper });
     try {
       act(() => focusManager.setFocused(false));
       act(() => focusManager.setFocused(true));
@@ -92,7 +106,9 @@ it('keeps a Bot page during refresh, replaces it with an empty page, and clears 
     .mockImplementationOnce(() => pending)
     .mockRejectedValueOnce(denied);
   const client = botClient({ list });
-  const hook = renderHookWithQueryClient(() => useBots('owner', client, 'first-page'));
+  const hook = renderHookWithQueryClient(() => shown(useRead(botList, { after: 'first-page' })), {
+    wrapper: ({ children }) => <BotReads client={client}>{children}</BotReads>,
+  });
 
   expect(hook.result.current).toMatchObject({ value: undefined, fresh: false });
   await waitFor(() => expect(hook.result.current.value?.items).toEqual([bot]));
@@ -122,11 +138,17 @@ it('clears Bot connections across owners and aborts the new read on unmount', as
     .mockRejectedValueOnce(new ApiError(503, 'Fixture outage'))
     .mockImplementationOnce(() => pending);
   const client = botClient({ connections });
-  const hook = renderHookWithQueryClient(({ viewer }) => useBotConnections(viewer, client), {
-    initialProps: { viewer: 'first' },
+  let epoch = 0;
+  const hook = renderHookWithQueryClient(() => shown(useRead(botConnections, null)), {
+    wrapper: ({ children }) => (
+      <QueryIdentity value={{ epoch, ready: true, canRead: () => true }}>
+        <BotReads client={client}>{children}</BotReads>
+      </QueryIdentity>
+    ),
   });
   await waitFor(() => expect(hook.result.current.value).toEqual(oldValue));
-  hook.rerender({ viewer: 'second' });
+  epoch = 1;
+  hook.rerender();
   expect(hook.result.current.value).toBeUndefined();
   await waitFor(() => expect(hook.result.current.error).toBe('Fixture outage'));
 
