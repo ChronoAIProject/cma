@@ -24,6 +24,8 @@ import {
   type ReadService,
 } from './readService.fixture';
 
+const restartButton = () =>
+  [...document.querySelectorAll('button')].find(({ textContent }) => /^Restart/.test(textContent));
 const stopButton = () =>
   [...document.querySelectorAll<HTMLButtonElement>('.agent-composer button')].find((button) =>
     /^Stop/.test(button.ariaLabel ?? button.textContent),
@@ -45,7 +47,7 @@ function messageText(row: HTMLElement) {
 
 /**
  * What a person sees of the conversation, read from the rendered page only: title and status, the
- * messages and tools, every notice, `(quiet)` when only a screen reader gets it, and Stop.
+ * messages and tools, every notice, `(quiet)` when only a screen reader gets it, Restart and Stop.
  */
 function shown(): string[] {
   const header = document.querySelector('header');
@@ -63,6 +65,8 @@ function shown(): string[] {
       const text = row.textContent.replace(/in \d+s/, 'in some seconds');
       return `notice: ${text}${row.closest('.sr-only') ? ' (quiet)' : ''}`;
     });
+  const possible = (button: HTMLButtonElement) => (button.disabled ? 'not possible' : 'possible');
+  const restart = restartButton();
   const stop = stopButton();
   return [
     ...(title ? [`title: ${title}`] : []),
@@ -73,7 +77,8 @@ function shown(): string[] {
       return `${who}: ${messageText(row)}`;
     }),
     ...notices,
-    ...(stop ? [`stop: ${stop.disabled ? 'not possible' : 'possible'}`] : []),
+    ...(restart ? [`restart: ${possible(restart)}`] : []),
+    ...(stop ? [`stop: ${possible(stop)}`] : []),
   ];
 }
 
