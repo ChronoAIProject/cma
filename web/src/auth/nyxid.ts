@@ -27,6 +27,7 @@ import { MAX_LOGIN_URL_BYTES, retryAfterMilliseconds } from '@cma/client';
 import { retainFatherDraftForSignIn } from '../bots/fatherDraft';
 import { handoffGeneration } from '../state/verifiedHandoff';
 import { clearSilentSignInAttempt, recordSilentSignInAttempt } from '../state/authRecovery';
+import { beginSignIn, confirmSignIn, endSignIn } from '../state/signIn';
 import { publishSignOutNotice } from './signOutNotice';
 
 /** Where the control plane answers questions about the current browser identity. */
@@ -229,6 +230,7 @@ export function createNyxidAuthProvider(): AuthProvider {
       }
 
       if (response.status === 401 || response.status === 403) {
+        endSignIn();
         let legalTerms: LegalTerms | undefined;
         try {
           const anonymous = (await response.json()) as IdentityResponse;
@@ -286,10 +288,12 @@ export function createNyxidAuthProvider(): AuthProvider {
       if (body.authenticated !== true || typeof body.subject !== 'string' || body.subject === '') {
         // A 200 that does not actually name a subject is treated as signed
         // out, never as an anonymous identity with a blank subject.
+        endSignIn();
         return { status: 'anonymous' };
       }
 
       clearSilentSignInAttempt();
+      confirmSignIn();
       const displayName = optionalText(body.display_name);
       const email = optionalText(body.email);
       const modelCreditsManagementUrl = optionalText(body.model_credits_management_url);
@@ -316,6 +320,7 @@ export function createNyxidAuthProvider(): AuthProvider {
       // A navigation, not a fetch: the provider needs to run its own redirects
       // and may show a login page, neither of which survives XHR.
       const target = signInPath(returnTo, options);
+      beginSignIn();
       window.location.assign(target);
     },
 
@@ -341,6 +346,7 @@ export function createNyxidAuthProvider(): AuthProvider {
         if (body?.authenticated !== false || body.silent_sign_in === true) throw failed;
         return () => {
           recordSilentSignInAttempt(false);
+          endSignIn();
           publishSignOutNotice();
           window.location.assign('/');
         };
@@ -389,6 +395,7 @@ export function createNyxidAuthProvider(): AuthProvider {
       target.searchParams.set('prompt', 'none');
       // Replace: the anonymous page was never somewhere the person chose to
       // be, so Back should not return to it.
+      beginSignIn();
       try {
         window.location.replace(`${target.pathname}${target.search}`);
         return true;

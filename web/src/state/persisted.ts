@@ -45,7 +45,12 @@ let cleanupPending: Cleanup | undefined;
 let recoveryGeneration = 0;
 const cleanupMarker = 'cma.auth.tab-cleanup';
 const taskCreateHoldPrefix = 'cma:task-create-hold:';
-const authKeys = new Set(['cma.auth.silent-attempt', 'cma.auth.confirmed-sign-out', cleanupMarker]);
+const authKeys = new Set([
+  'cma.auth.silent-attempt',
+  'cma.auth.confirmed-sign-out',
+  'cma.auth.sign-in-started',
+  cleanupMarker,
+]);
 
 export function holdTaskCreateRecord(key: string) {
   const storage = tabStorageBackend();
