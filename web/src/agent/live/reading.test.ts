@@ -167,6 +167,40 @@ it('shows what is read again part by part, and the old text until there is new o
   h.close();
 });
 
+it.each(['complete', 'unavailable'] as const)(
+  'tells Stop that the conversation is read again, until that has ended (history: %s)',
+  async (end) => {
+    const h = await opened();
+    const stop = { activeRunId: '1', agentCursor: 'position 1' };
+    h.live.update((current) =>
+      current.status === 'ready'
+        ? { ...current, conversation: { ...current.conversation, ...stop } }
+        : current,
+    );
+    h.live.requestStop({ type: 'pressed', target: h.live.running! })!({
+      saved: [{ state: 'accepted' }],
+    });
+    const waiting = h.live.snapshot().stop;
+    expect(waiting).toMatchObject({ phase: 'stopping' });
+    const again = { ...waiting, rereading: true };
+    h.live.reload();
+    await advance();
+    expect(h.live.snapshot().stop).toEqual(again);
+    h.loads[1]!.answer.reject(busy(10));
+    await advance(9999);
+    expect(h.live.snapshot().stop).toEqual(again);
+    await advance(1);
+    const next = h.loads[2]!;
+    const text = { change: () => ({ ...conversation('Second', 7), ...stop }) };
+    next.show(loaded('Second', 7, { ...text, history: 'loading' }));
+    expect(h.live.snapshot().stop).toEqual(again);
+    next.answer.resolve(loaded('Second', 7, { ...text, history: end }));
+    await advance();
+    expect(h.live.snapshot().stop).toBe(waiting);
+    h.close();
+  },
+);
+
 /** The position is known, but the text is not there yet, or could not be read. */
 const withoutText = (cursor: number, history: LoadedPart['history']): LoadedPart =>
   loaded('', cursor, { history, change: () => ({ ...conversation('', cursor), messages: [] }) });

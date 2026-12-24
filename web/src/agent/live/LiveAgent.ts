@@ -162,7 +162,7 @@ export class LiveAgent {
     if (!this.open) return;
     this.suspended = access === undefined;
     if (this.suspended) this.away = true;
-    this.checkHindrance(this.held.state);
+    this.checkReading(this.held.state);
     this.publish({});
     this.reading?.permit(access?.hidden ? undefined : access);
     if (!access || access.hidden || access.checking) {
@@ -216,7 +216,7 @@ export class LiveAgent {
         retainTerminalProjections(previous.conversation, next.conversation);
     }
     if (renewed) this.change({ type: 'renewed' });
-    this.checkHindrance(next);
+    this.checkReading(next);
     this.retain(this, next);
     const { renewals } = this.held;
     this.publish({ state: next, renewals: renewed ? renewals + 1 : renewals });
@@ -296,8 +296,10 @@ export class LiveAgent {
     if (this.delivery) this.change(this.delivery);
   }
 
-  private checkHindrance(state: AgentResourceState) {
+  /** Access and the reading of the conversation decide what Stop can offer. */
+  private checkReading(state: AgentResourceState) {
     this.change({ type: 'availability', reason: stopHindrance(state, this.id, this.suspended) });
+    this.change({ type: 'rereading', active: this.reading?.rereading ?? false });
   }
 
   private change(event: StopEvent) {

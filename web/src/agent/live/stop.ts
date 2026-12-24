@@ -49,7 +49,9 @@ export type StopRequest =
   | { readonly phase: 'failed' };
 
 export type StopState =
-  { readonly phase: 'unavailable'; readonly reason: StopUnavailable } | StopRequest;
+  | { readonly phase: 'unavailable'; readonly reason: StopUnavailable }
+  /** `rereading`: the conversation is read again now, because a person has asked for that. */
+  | (StopRequest & { readonly rereading?: true });
 
 /** One request to stop a response, as this tab has saved it. */
 export type SavedStop = {
@@ -71,6 +73,7 @@ export type StopEvent =
   | { readonly type: 'availability'; readonly reason?: Exclude<StopUnavailable, 'idle'> }
   /** The conversation was read again, so a refusal may be out of date. */
   | { readonly type: 'renewed' }
+  | { readonly type: 'rereading'; readonly active: boolean }
   | { readonly type: 'time' }
   | { readonly type: 'pressed'; readonly target: StopTarget; readonly withMessage?: boolean }
   | {
@@ -109,6 +112,7 @@ export interface Stop {
   readonly blocked?: Exclude<StopUnavailable, 'idle'>;
   /** This response cannot be stopped. The next one may be. */
   readonly refused?: StopRefusal;
+  readonly rereading?: boolean;
   readonly request: StopRequest;
   /** Accepted commands that are known not to have reached this response, the latest last. */
   readonly undelivered: readonly string[];
@@ -190,7 +194,7 @@ export function changeStop(stop: Stop, event: StopEvent, now: number): Stop {
   switch (event.type) {
     case 'response':
       if (!sameResponse(stop.target, event.target))
-        return { ...noStop, target: event.target, blocked: stop.blocked };
+        return { ...stop, ...noStop, target: event.target, refused: undefined };
       return event.target?.responseId === undefined ||
         stop.target?.responseId === event.target.responseId
         ? stop
@@ -199,6 +203,10 @@ export function changeStop(stop: Stop, event: StopEvent, now: number): Stop {
       return stop.blocked === event.reason ? stop : { ...stop, blocked: event.reason };
     case 'renewed':
       return stop.refused ? { ...stop, refused: undefined } : stop;
+    case 'rereading':
+      return (stop.rereading ?? false) === event.active
+        ? stop
+        : { ...stop, rereading: event.active };
     case 'time':
       return stop.request.phase === 'stopping' &&
         !stop.request.withMessage &&
@@ -333,11 +341,20 @@ export function stopUnavailable(reason: StopUnavailable): StopState {
   return unavailable[reason];
 }
 
+const reread = new WeakMap<StopRequest, StopState>();
+
+/** One object per request, for the same reason. */
+function whileRereading(request: StopRequest): StopState {
+  const state = reread.get(request) ?? { ...request, rereading: true };
+  reread.set(request, state);
+  return state;
+}
+
 /** The one Stop value every screen reads. */
 export function stopState({ target, request, ...stop }: Stop): StopState {
   if (!target) return unavailable.idle;
   const blocked = stop.blocked ?? stop.refused;
-  if (!blocked) return request;
+  if (!blocked) return stop.rereading ? whileRereading(request) : request;
   // Without access nothing about the request may be shown or done. Other reasons only
   // prevent a new press, so a request already made stays visible.
   return blocked === 'checking-access' ||
@@ -346,7 +363,9 @@ export function stopState({ target, request, ...stop }: Stop): StopState {
     request.phase === 'failed' ||
     repeatable(request)
     ? unavailable[blocked]
-    : request;
+    : stop.rereading
+      ? whileRereading(request)
+      : request;
 }
 
 /** `reload` reads the conversation again. */
@@ -367,6 +386,8 @@ export interface StopView {
     readonly action: StopAction;
     readonly label: 'Check status' | 'Try stopping again';
     readonly retryAt?: number;
+    /** This step is on its way, so it cannot be asked for again. */
+    readonly working?: boolean;
   };
 }
 
@@ -392,7 +413,8 @@ const stopping = {
   buttonText: 'Stopping…',
   atReply: true,
 } as const;
-const reload = { action: 'reload', label: 'Check status' } as const;
+const reload = ({ rereading }: { readonly rereading?: true }) =>
+  ({ action: 'reload', label: 'Check status', working: rereading }) as const;
 
 /** `replyConfirmed` is false while the page cannot tell whether the reply still runs. */
 export function stopView(state: StopState, replyConfirmed = true): StopView {
@@ -408,13 +430,13 @@ export function stopView(state: StopState, replyConfirmed = true): StopView {
         return {
           ...stopping,
           text: 'We couldn’t check this action. Reload the conversation to try again.',
-          next: reload,
+          next: reload(state),
         };
       if (!state.overdue) return { ...stopping, text: 'Stopping…' };
       return {
         ...(repeatable(state) ? { ...button, enabled: true, atReply: true } : stopping),
         text: 'Interruption is not confirmed yet.',
-        next: reload,
+        next: reload(state),
       };
     case 'checking':
     case 'retrying':
@@ -441,7 +463,7 @@ export function stopView(state: StopState, replyConfirmed = true): StopView {
         enabled: true,
         text: 'The Stop request could not be delivered.',
         atReply: true,
-        next: reload,
+        next: reload(state),
       };
     default:
       return state satisfies never;

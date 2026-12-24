@@ -75,7 +75,9 @@ export function stopScreen(): StopScreen {
     button: stop ? name(stop) : 'absent',
     describedAs: stop ? describe(stop) : undefined,
     actions: screen
-      .queryAllByRole('button', { name: /^(Check status|Try stopping again|Recover pending)/ })
+      .queryAllByRole('button', {
+        name: /^(Check status|Checking…|Try stopping again|Recover pending)/,
+      })
       .map(name),
     status: [...document.querySelectorAll<HTMLElement>('[role="status"], [role="alert"]')]
       .filter((row) => !banner?.contains(row) && row.textContent)

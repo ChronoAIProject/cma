@@ -424,6 +424,20 @@ describe('a response that cannot be stopped now', () => {
   );
 });
 
+it('offers "Check status" again only after the conversation was read', () => {
+  const next = { action: 'reload', label: 'Check status' };
+  for (const phase of ['overdue', 'failed'] as const) {
+    const before = at(phase);
+    expect(stopView(stopState(before)).next).toEqual(next);
+    const reading = changeStop(before, { type: 'rereading', active: true }, 0);
+    expect(stopView(stopState(reading)).next).toEqual({ ...next, working: true });
+    // One object for one state, because screens compare it.
+    expect(stopState(reading)).toBe(stopState(reading));
+    const after = changeStop(reading, { type: 'rereading', active: false }, 0);
+    expect(stopState(after)).toBe(stopState(before));
+  }
+});
+
 describe('a Stop of the older protocol, which names no command', () => {
   const early = { turn: '1' };
   const accept = (now: number, stop = changeStop(noStop, { type: 'response', target: early }, 0)) =>

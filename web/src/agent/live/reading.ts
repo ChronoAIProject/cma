@@ -67,6 +67,8 @@ export class Reading {
   private awaitingText = false;
   /** Someone asked for a new conversation and waits for it, also while attempts fail. */
   private requested = false;
+  /** That conversation is not complete yet. Its first text may be there already. */
+  private unfinished = false;
   /** Reads of the details in the order of their begin. An older one does not replace a newer one. */
   private reads = 0;
   private shownRead = 0;
@@ -157,6 +159,11 @@ export class Reading {
     this.preparation.changed();
   }
 
+  /** Whether a conversation that somebody asked for again is still being read. */
+  get rereading() {
+    return this.unfinished;
+  }
+
   /** Absent before the first load, and in the older protocol. */
   get commands() {
     return this.connected?.connection.commands;
@@ -198,8 +205,7 @@ export class Reading {
   }
 
   private beginAnew(state: AgentResourceState) {
-    this.startOver(state);
-    this.requested = true;
+    this.startOver(state, true);
     this.opening.request(agentReadRetryAt(state));
   }
 
@@ -271,14 +277,14 @@ export class Reading {
     return true;
   }
 
-  private startOver(state: AgentResourceState) {
+  private startOver(state: AgentResourceState, requested = false) {
     this.opening.clear();
     this.details.clear();
     this.failures = 0;
     this.detailsFailed = false;
     this.detailsRetryAt = 0;
     this.awaitingText = false;
-    this.requested = false;
+    this.requested = this.unfinished = requested;
     this.owner.update(() => state);
   }
 
@@ -362,6 +368,7 @@ export class Reading {
           )
         : retrySchedule(error, this.failures).next;
     const retryAt = wait === undefined ? undefined : Date.now() + wait;
+    if (wait === undefined) this.unfinished = false;
     // What was on the screen before a new load stays, and its stream goes on.
     this.awaitingText = false;
     if (isIdentityChanged(error)) this.disconnect();
@@ -395,6 +402,7 @@ export class Reading {
     // Whoever asked still has the old conversation until the text of the new one is there.
     const renewed = this.requested && (!kept || next !== undefined);
     if (renewed) this.requested = false;
+    if (part.history !== 'loading') this.unfinished = false;
     this.owner.update((current) => {
       const held = isReady(current) ? current : undefined;
       const { detail, workspace } = held && newer ? held : part.details;

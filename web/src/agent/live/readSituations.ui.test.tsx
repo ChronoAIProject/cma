@@ -1,3 +1,4 @@
+import { screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AGENT_DETAIL } from '../../test/agent';
 import { json } from '../transport/controller.fixture';
@@ -2488,28 +2489,17 @@ describe('Stop and queue', () => {
         "70 ms: account",
       ]
     `);
-    await stage.press('Check status');
-    expect(await stage.during(1000)).toMatchInlineSnapshot(`
-      [
-        "0 ms: cancelled: events + cancelled: stream after 6 + account",
-        "10 ms: agent + workspace + transcript + usage + events + head",
-        "20 ms: account",
-        "30 ms: account + command",
-        "40 ms: account",
-        "50 ms: account",
-        "50 ms:   no longer | notice: Loading conversation activity. (quiet)",
-        "60 ms: account",
-        "70 ms: queue + stream after 6 + account",
-        "80 ms: account",
-      ]
-    `);
+    expect(screen.getByRole('button', { name: 'Checking…' })).toBeDisabled();
     history(json(stage.service.log('agt_1').page(200)));
     expect(await stage.during(1000)).toMatchInlineSnapshot(`
       [
+        "10 ms: account",
+        "20 ms:   no longer | notice: Loading conversation activity. (quiet)",
         "60 ms: account + command",
         "70 ms: account",
       ]
     `);
+    expect(screen.getByRole('button', { name: 'Check status' })).toBeEnabled();
     stage.close();
   });
 
