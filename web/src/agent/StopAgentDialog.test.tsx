@@ -115,7 +115,7 @@ it.each([35000, undefined])(
       await act(() => vi.advanceTimersByTimeAsync(0));
       expect(
         screen.getByText(
-          delay ? 'Too many requests. Retry in 35s.' : 'Too many requests. Try again in a minute.',
+          delay ? 'Too many requests. Retry in 35s.' : 'Too many requests. Try again.',
           { exact: true },
         ),
       ).toBeVisible();
