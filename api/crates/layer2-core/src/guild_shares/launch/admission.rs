@@ -292,7 +292,9 @@ impl GuildLaunchService {
         self.settled(record, &command, &now).await
     }
 
-    async fn settle(
+    /// The record brought up to date with its command: settled once the
+    /// command has finished, unchanged while it has not.
+    pub(super) async fn settle(
         &self,
         record: GuildLaunchUse,
         now: &str,

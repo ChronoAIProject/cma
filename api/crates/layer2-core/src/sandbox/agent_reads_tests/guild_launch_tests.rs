@@ -910,3 +910,6 @@ async fn a_use_settles_by_what_became_of_its_command() {
     finished.status = AgentResponseStatus::Completed;
     assert_eq!(started.settled(&finished, SOON), None);
 }
+
+#[path = "guild_launch_ending_tests.rs"]
+mod ending;

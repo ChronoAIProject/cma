@@ -56,6 +56,7 @@ pub(crate) struct ControlPlaneComposition {
     pub creation_outcomes: Option<Arc<crate::store::creation_outcomes::CreationOutcomes>>,
     pub document_reclaimer: Option<crate::document_artifacts::ReclamationWorker>,
     pub account_erasure: Option<super::account_erasure::AccountErasure>,
+    pub guild_launch_ending: Option<super::guild_shares::GuildLaunchEndingWorker>,
     pub router: Router,
     pub agent_manager: Option<Arc<crate::agent_manager::AgentManager>>,
     pub agent_relay: Option<Arc<crate::agent_manager::relay::Relay>>,

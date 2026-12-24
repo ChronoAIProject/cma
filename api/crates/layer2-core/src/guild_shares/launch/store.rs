@@ -77,6 +77,19 @@ mod memory {
             *self.clock.lock().unwrap() = Some(now.to_owned());
         }
 
+        /// Every grant as it stands.
+        pub fn rows(&self) -> Vec<GuildLaunchGrant> {
+            self.rows.lock().unwrap().clone()
+        }
+
+        /// Changes the grant `id` in place, as one conditional write would.
+        pub fn amend(&self, id: &GuildLaunchGrantId, change: impl FnOnce(&mut GuildLaunchGrant)) {
+            let mut rows = self.rows.lock().unwrap();
+            if let Some(row) = rows.iter_mut().find(|row| &row.grant_id == id) {
+                change(row);
+            }
+        }
+
         fn clock(&self) -> Result<String, GuildShareError> {
             Ok(self
                 .clock

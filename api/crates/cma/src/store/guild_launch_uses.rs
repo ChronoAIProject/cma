@@ -77,7 +77,7 @@ impl UseRecord {
         })
     }
 
-    fn decode(self) -> Result<GuildLaunchUse, GuildShareError> {
+    pub(super) fn decode(self) -> Result<GuildLaunchUse, GuildShareError> {
         if self.document_schema_version != SCHEMA_VERSION || self.open != self.state.open() {
             return Err(GuildShareError::Unavailable);
         }

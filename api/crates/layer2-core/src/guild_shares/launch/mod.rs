@@ -6,17 +6,24 @@
 //! and is counted where that message takes its turn.
 mod admission;
 mod authorizer;
+mod ending;
 mod model;
 mod service;
 mod start;
 mod stop;
 mod store;
+mod todos;
 mod uses;
 
 pub use super::GuildShareError;
 pub use crate::ids::{GuildLaunchGrantId, GuildLaunchUseId};
 pub use admission::{refusal, GuildLaunchService, GuildLaunchStartError};
 pub use authorizer::GuildLaunchCommandAuthorizer;
+#[cfg(any(test, feature = "test-support"))]
+pub use ending::InMemoryGuildLaunchEndingStore;
+pub use ending::{
+    GuildLaunchEnding, GuildLaunchEndingRound, GuildLaunchEndingStore, GuildLaunchScan, ROUND_ROWS,
+};
 pub use model::{
     GuildLaunchAccess, GuildLaunchEnd, GuildLaunchEndPhase, GuildLaunchEndReason, GuildLaunchGrant,
     GuildLaunchGrantState, GuildLaunchUsage, MAX_GRANT_SECONDS,
@@ -28,6 +35,7 @@ pub use start::{GuildLaunchAdmission, GuildLaunchLimits, GuildLaunchStartRefusal
 #[cfg(any(test, feature = "test-support"))]
 pub use store::InMemoryGuildLaunchGrantStore;
 pub use store::{GuildLaunchGrantInsert, GuildLaunchGrantStore};
+pub use todos::{GuildArchiveTodo, ARCHIVE_TODO_SECONDS, ARCHIVE_TODO_STATE};
 #[cfg(any(test, feature = "test-support"))]
 pub use uses::InMemoryGuildLaunchUseStore;
 pub use uses::{
