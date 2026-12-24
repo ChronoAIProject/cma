@@ -38,6 +38,8 @@ export interface InputServer {
    * text of the message. Fails for another account.
    */
   readonly check: () => Promise<void>;
+  /** Fails if this person may not write to the Agent now. A question needs no such right. */
+  readonly requireAccess?: () => Promise<void>;
   /**
    * Makes one request, the identical one for the same message every time, and gives what the
    * server admitted, or nothing if the route names no command. It fails with the answer to that
@@ -148,6 +150,7 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
   let sent = false;
   let result: MessageResult;
   try {
+    await server.requireAccess?.();
     await server.check();
     sent = true;
     const admitted = await server.submit(message, (request) => {
@@ -242,7 +245,11 @@ export interface StatusServer extends Pick<InputServer, 'check'> {
  * Asks once what became of an accepted message. The caller repeats it until the message has an
  * end. Without an answer the message stays as it is, and it says so if it stands on the page.
  */
-export async function askForEnd(owner: InputOwner, server: StatusServer, commandId: string) {
+export async function askForEnd(
+  owner: Pick<InputOwner, 'report' | 'accountChanged'>,
+  server: StatusServer,
+  commandId: string,
+) {
   let answer = await statusOf(owner, server, commandId);
   if (answer === 'not found') {
     // The server says the same about a command that it does not know and about an Agent that
@@ -256,7 +263,7 @@ export async function askForEnd(owner: InputOwner, server: StatusServer, command
 
 /** Nothing if this person may not ask any more, which says nothing about the message. */
 async function statusOf(
-  owner: InputOwner,
+  owner: Pick<InputOwner, 'accountChanged'>,
   server: StatusServer,
   commandId: string,
 ): Promise<InputEvent | 'not found' | undefined> {

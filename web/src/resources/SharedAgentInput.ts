@@ -1,0 +1,161 @@
+import type { SetStateAction } from 'react';
+import {
+  IdentityChangedError,
+  isIdentityChanged,
+  MESSAGE_NOT_SENT,
+  messageDraft,
+  noInput,
+  type ConversationState,
+  type DraftAttachment,
+  type Input,
+} from '../agent';
+import {
+  openSharedAgentMessages,
+  type SharedAgentMessages,
+  type SharedAgentPage,
+} from './SharedAgentMessages';
+
+interface Box {
+  readonly content: string;
+  readonly attachments: readonly DraftAttachment[];
+}
+
+export interface SharedAgentInputSnapshot {
+  readonly box: Box;
+  readonly messages: Input;
+  /** Why the last press did nothing. The text is still in the box then. */
+  readonly error?: string;
+}
+
+/** Another copy of the message can be on its way, so this must not say that it was not sent. */
+const NOTHING_REPEATED =
+  'Nothing was sent again, because this browser can’t save it. Your message may already have arrived.';
+
+const emptyBox: Box = { content: '', attachments: [] };
+export const isEmpty = ({ content, attachments }: Box) =>
+  content.trim() === '' && !attachments.length;
+
+/**
+ * The message box of a shared Agent and the messages that left it. The box is in memory only. The
+ * messages are in the tab's record, so a page load shows them again.
+ */
+export class SharedAgentInput {
+  private held: SharedAgentInputSnapshot = { box: emptyBox, messages: noInput };
+  private sent?: SharedAgentMessages;
+  private opening?: { readonly result: Promise<SharedAgentMessages>; readonly cancel: () => void };
+  private facts: { readonly mayWrite?: boolean; readonly conversation?: ConversationState } = {};
+  private readonly listeners = new Set<() => void>();
+
+  constructor(
+    readonly viewer: Pick<SharedAgentPage, 'web' | 'client' | 'agentId' | 'viewerId'>,
+    private access: Pick<SharedAgentPage, 'requireAccess' | 'onAccessDoubt'>,
+  ) {}
+
+  readonly snapshot = () => this.held;
+
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => void this.listeners.delete(listener);
+  };
+
+  /** What the page knows now. */
+  update(facts: SharedAgentInput['facts'], access: SharedAgentInput['access']) {
+    this.access = access;
+    this.facts = facts;
+    if (this.sent) this.report(this.sent);
+  }
+
+  /** Shows the messages that an earlier page left. If this fails, the next press tries again. */
+  connect() {
+    this.open().catch(() => undefined);
+  }
+
+  close() {
+    this.opening?.cancel();
+    this.opening = undefined;
+    this.sent?.close();
+    this.sent = undefined;
+  }
+
+  readonly setContent = (value: SetStateAction<string>) => {
+    const { box } = this.held;
+    this.changeBox({ ...box, content: typeof value === 'function' ? value(box.content) : value });
+  };
+
+  readonly setAttachments = (value: SetStateAction<readonly DraftAttachment[]>) => {
+    const { box } = this.held;
+    const attachments = typeof value === 'function' ? value(box.attachments) : value;
+    this.changeBox({ ...box, attachments });
+  };
+
+  /** `saved` is called when the message is safe in the tab's record and can leave the box. */
+  readonly send = (text: string, saved: () => void) =>
+    this.press(async () => (await this.open()).send(text, saved), MESSAGE_NOT_SENT);
+
+  readonly act: SharedAgentMessages['act'] = (id, action) =>
+    this.press(async () => this.sent?.act(id, action), NOTHING_REPEATED);
+
+  /** It fails if neither the account nor the record of the tab could be reached. */
+  private async press(start: () => Promise<void>, failed: string) {
+    this.publish({ error: undefined });
+    try {
+      await start();
+    } catch (error) {
+      const reason = isIdentityChanged(error) ? new IdentityChangedError().message : undefined;
+      this.publish({ error: reason ?? failed });
+    }
+  }
+
+  private open() {
+    if (this.opening) return this.opening.result;
+    const request = new AbortController();
+    const result = openSharedAgentMessages(
+      {
+        ...this.viewer,
+        requireAccess: () => this.access.requireAccess(),
+        onAccessDoubt: () => this.access.onAccessDoubt(),
+        restore: this.restore,
+      },
+      request.signal,
+    ).then((messages) => {
+      if (request.signal.aborted) messages.close();
+      request.signal.throwIfAborted();
+      this.sent = messages;
+      const show = () => this.publish({ messages: messages.store.state() });
+      messages.store.subscribe(show);
+      // A text that was back in the box before a page load is not there any more.
+      if (isEmpty(this.held.box)) messages.store.report({ type: 'emptied' });
+      this.report(messages);
+      show();
+      return messages;
+    });
+    const opening = { result, cancel: () => request.abort() };
+    this.opening = opening;
+    result.catch(() => {
+      if (this.opening === opening) this.opening = undefined;
+    });
+    return result;
+  }
+
+  private report(messages: SharedAgentMessages) {
+    const { mayWrite, conversation } = this.facts;
+    messages.block(mayWrite ? undefined : mayWrite === false ? 'read-only' : 'checking-access');
+    if (conversation) messages.showConversation(conversation);
+  }
+
+  private readonly restore = (text: string) => {
+    if (!isEmpty(this.held.box)) return false;
+    this.changeBox(messageDraft(text));
+    return true;
+  };
+
+  private changeBox(box: Box) {
+    this.publish({ box });
+    if (isEmpty(box)) this.sent?.store.report({ type: 'emptied' });
+  }
+
+  private publish(change: Partial<SharedAgentInputSnapshot>) {
+    this.held = { ...this.held, ...change };
+    for (const listener of [...this.listeners]) listener();
+  }
+}

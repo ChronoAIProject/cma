@@ -16,7 +16,7 @@ import {
 import { MessageStream } from '../agent/MessageStream';
 import timeline from '../agent/TurnLayout.module.css';
 import { Composer } from '../agent/Composer';
-import { readyStop, stopUnavailable, type StopState } from '../agent';
+import { composer, InputMessages, readyStop, stopUnavailable, type StopState } from '../agent';
 import { ComposerUsage } from '../agent/ComposerUsage';
 import { composerUsage } from '../agent/usage';
 import { conversationFromTranscript, type ConversationState } from '../agent/conversation';
@@ -38,6 +38,7 @@ import { ArtifactButton } from './ArtifactButton';
 import type { ArtifactPublicationScope } from './artifactRecovery';
 import { ChannelUsage } from './ChannelUsage';
 import { ResourceAccessDetails } from './ResourceAccessSummary';
+import { useSharedAgentInput } from './useSharedAgentInput';
 import './AgentShareLinks.css';
 
 const sendingStop: StopState = { phase: 'sending', withMessage: false };
@@ -121,6 +122,7 @@ export function SharedAgent({
   const [error, setError] = useState<string>();
   const [keys] = useState(() => new CommandKeys());
   const [stoppingTurn, setStoppingTurn] = useState<string>();
+  const surface = useRef<HTMLElement>(null);
   const mutation = useRef<{ cancel: () => void } | undefined>(undefined);
   const provenance = useAgentProvenance(agentId, shownAccess !== undefined || ready !== undefined);
   useEffect(() => {
@@ -266,6 +268,27 @@ export function SharedAgent({
   }, [web, client, agentId, basis, onAccessChanged, hydrationRevision, scheduleRecovery]);
 
   const can = (capability: string) => ready?.access.capabilities.includes(capability) === true;
+  const requireCapability = async (capability: string, signal?: AbortSignal) => {
+    const current = await client.resourceAccess.effective('agent', agentId, { signal });
+    signal?.throwIfAborted();
+    if (sharedAgentAuthority(current) === authority && current.capabilities.includes(capability))
+      return;
+    onAccessChanged();
+    throw new Error('Current access does not permit this action.');
+  };
+  const message = useSharedAgentInput(
+    {
+      web,
+      client,
+      agentId,
+      viewerId,
+      requireAccess: () => requireCapability('interact'),
+      onAccessDoubt: onAccessChanged,
+    },
+    ready && { proof: ready, mayWrite: can('interact') },
+    conversation,
+  );
+  const sending = composer(message.messages);
   const authorizeSettings = async (signal: AbortSignal) => {
     if (ready === undefined) throw new Error('Current Agent access is unavailable.');
     try {
@@ -303,15 +326,7 @@ export function SharedAgent({
   ) => {
     if (mutation.current !== undefined || !can(capability)) return;
     const request = startCommand(async (signal) => {
-      const current = await client.resourceAccess.effective('agent', agentId, { signal });
-      signal.throwIfAborted();
-      if (
-        sharedAgentAuthority(current) !== authority ||
-        !current.capabilities.includes(capability)
-      ) {
-        onAccessChanged();
-        throw new Error('Current access does not permit this action.');
-      }
+      await requireCapability(capability, signal);
       return action(signal, keys.for(logicalKey));
     });
     mutation.current = request;
@@ -345,8 +360,22 @@ export function SharedAgent({
     Date.parse(conversation.agentStatusAt) > Date.parse(detail.updated_at)
       ? conversation.agentStatus
       : detail.status;
+  const sentMessages = (
+    <InputMessages
+      placement={timeline.messagesPlacement}
+      input={message.messages}
+      box={can('interact') ? (message.boxInUse ? 'in-use' : 'empty') : 'none'}
+      onAction={message.act}
+      find={(place) =>
+        surface.current?.querySelector<HTMLElement>(
+          // Without a conversation to go to, the focus goes to the box.
+          `${place === 'conversation' ? '[data-conversation], ' : ''}.agent-composer textarea`,
+        )
+      }
+    />
+  );
   return (
-    <section className={`agent-surface ${timeline.conversation}`}>
+    <section className={`agent-surface ${timeline.conversation}`} ref={surface}>
       <AgentHeader
         title={title}
         status={status}
@@ -408,7 +437,13 @@ export function SharedAgent({
             {historyError.message}
           </Alert>
         ) : null}
-        {withdrawn || error === undefined ? null : <Alert tone="error">{error}</Alert>}
+        {[error, message.error].map((text) =>
+          withdrawn || text === undefined ? null : (
+            <Alert key={text} tone="error">
+              {text}
+            </Alert>
+          ),
+        )}
       </div>
       <div className={timeline.viewport}>
         {conversation === undefined ? null : (
@@ -430,6 +465,7 @@ export function SharedAgent({
                   }
                 : undefined
             }
+            scrollName="Conversation"
             unknownUserName="Participant"
             emptyMessage="No messages yet."
             conversation={conversation}
@@ -448,8 +484,17 @@ export function SharedAgent({
         )}
       </div>
       {ready === undefined ? null : can('interact') ? (
-        <div className={`agent-surface__input ${timeline.inputStack}`}>
+        <div
+          className={`agent-surface__input ${timeline.inputStack}`}
+          onFocus={({ target, currentTarget }) => {
+            // In a low window this area scrolls. Whoever writes sees the box with all its buttons.
+            // It must not move for a button, which could be gone before it is released.
+            if (target.matches('.agent-composer textarea')) currentTarget.scrollTop = 0;
+          }}
+        >
+          {sentMessages}
           <Composer
+            draft={message.draft}
             beforeSend={beforeSend}
             settings={
               can('operate_agent')
@@ -472,7 +517,7 @@ export function SharedAgent({
             status={status}
             running={conversation?.activeRunId !== undefined}
             queueWhileRunning
-            busy={busy}
+            busy={busy || sending.because === 'under-way'}
             stop={
               activeRunId === undefined
                 ? stopUnavailable('idle')
@@ -480,15 +525,8 @@ export function SharedAgent({
                   ? sendingStop
                   : readyStop
             }
-            inputAvailability={{ allowed: true }}
-            onSend={async (text, accepted) => {
-              const result = await run('interact', `input:${text}`, (signal, idempotencyKey) =>
-                client.agents.input(agentId, { text }, { signal, idempotencyKey }),
-              );
-              if (result !== undefined) {
-                accepted();
-              }
-            }}
+            inputAvailability={{ allowed: sending.because !== 'wait', notice: sending.text }}
+            onSend={message.send}
             onStop={async () => {
               setStoppingTurn(activeRunId);
               await run('interact', 'interrupt', (signal, idempotencyKey) =>
@@ -500,6 +538,7 @@ export function SharedAgent({
         </div>
       ) : (
         <div className={`agent-surface__input ${timeline.inputStack}`}>
+          {sentMessages}
           <div className={`agent-composer ${timeline.composer}`}>
             <p className="agent-composer__notice">
               You can view this Agent. Your current access does not allow interaction.
