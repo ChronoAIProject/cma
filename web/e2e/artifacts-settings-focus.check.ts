@@ -35,8 +35,7 @@ test('LOCAL account Usage restores the retained Artifact title', async ({ page, 
       await expect(page).toHaveTitle('Artifacts · CMA');
       await page.goForward();
       await expect(page).toHaveTitle(title);
-      const edit = page.getByRole('button', { name: 'Edit', exact: true });
-      if (await edit.isVisible()) await edit.click();
+      await page.getByRole('button', { name: 'Edit', exact: true }).click();
       await content.press('ControlOrMeta+End');
       await page.keyboard.insertText(' Unsaved edit.');
       await expect(content).toContainText('Unsaved edit.');
