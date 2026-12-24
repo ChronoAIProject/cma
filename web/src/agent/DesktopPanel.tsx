@@ -14,10 +14,41 @@ import type { StopRequestResult } from './useStopCommands';
 import { stopUnconfirmedNotice } from './transport/stopOutcome';
 import './DesktopPanel.css';
 
-/** Why the Agent keeps control although its Stop was requested. */
-function takeoverFailure(stop: StopState | undefined): string | undefined {
-  if (stop?.phase === 'needs_recovery') return stopUnconfirmedNotice(stop.retryAt);
-  if (stop?.phase === 'failed') return stopView(stop).text;
+/**
+ * Whether the Agent may still stop for a takeover that was answered. If not, `error` says why.
+ * There is no default, so a new phase does not compile before somebody decides.
+ */
+function takeoverProgress(stop: StopState): {
+  readonly stopping: boolean;
+  readonly error?: string;
+} {
+  switch (stop.phase) {
+    case 'sending':
+    case 'checking':
+    case 'retrying':
+    case 'stopping':
+      return { stopping: true };
+    case 'needs_recovery':
+      return { stopping: false, error: stopUnconfirmedNotice(stop.retryAt) };
+    // The message that carried the Stop did not arrive. It has its own notice in the conversation.
+    case 'ready':
+    case 'failed':
+      return { stopping: false, error: stopView({ phase: 'failed' }).text };
+    case 'unavailable':
+      switch (stop.reason) {
+        // The turn is over, or the Stop is hidden only until the check has ended.
+        case 'idle':
+        case 'checking':
+        case 'checking-access':
+          return { stopping: true };
+        case 'check-failed':
+        case 'inactive':
+        case 'unsupported':
+        case 'unbound':
+        case 'denied':
+          return { stopping: false, error: stopView(stop).text };
+      }
+  }
 }
 
 export function DesktopPanel({
@@ -96,10 +127,13 @@ export function DesktopPanel({
   }
   const answered = takeover?.step === 'answered' || takeover?.step === 'over';
   const requested = answered || takeover?.step === 'requested';
-  const awaitingEnd = requested && (takeover.step === 'over' || stop?.phase === 'stopping');
-  const failure = takeover?.step === 'answered' ? takeoverFailure(stop) : undefined;
+  // The dialog waits only for the answer. After it, the panel says what happens.
+  const stoppingAgent = takeover?.step === 'requested' && stop?.phase !== 'stopping';
+  const awaitingEnd = requested && !stoppingAgent;
+  const progress = takeover?.step === 'answered' && stop ? takeoverProgress(stop) : undefined;
   // A Stop that succeeds later was not pressed here, so it does not hand over control.
-  if (failure !== undefined) setTakeover({ ...takeover, step: 'failed', error: failure });
+  if (progress?.stopping === false)
+    setTakeover({ ...takeover, step: 'failed', error: progress.error });
   if (answered && !running && ready && !controlUnavailable) {
     setControl(true);
     setTakeover(undefined);
@@ -126,7 +160,6 @@ export function DesktopPanel({
       );
     }
   };
-  const stoppingAgent = requested && !awaitingEnd;
   const controller = control ? 'user' : running ? 'agent' : 'view';
   const notice = useDesktopNotice(phase, controller);
   useEffect(() => {

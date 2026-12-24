@@ -1,13 +1,17 @@
+import '../test/connectedAccounts';
 import { ApiError, createClient } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { agentClient } from '../test/agent';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useAgentController } from './controller';
 import { DesktopPanel } from './DesktopPanel';
 import type { StopState } from './live';
 import type { StopRequestResult } from './useStopCommands';
 import { prepareDesktop } from './desktopPreparation';
 import { desktopSocket, stubDesktopSockets } from './desktopPreparation.fixture';
+import { binding, harness, item, json, page } from './transport/controller.fixture';
+import { commandStatus } from './transport/controls.fixture';
 
 type Connection = EventTarget & {
   viewOnly: boolean;
@@ -491,6 +495,120 @@ it.each([
     expect(connectionAt(0).viewOnly).toBe(!granted);
   },
 );
+
+const undelivered = 'The Stop request could not be delivered.';
+const waitingForEnd = 'Waiting for the Agent to stop…';
+
+it.each([
+  ['its message was not delivered', { phase: 'ready' }, undelivered],
+  [
+    'the owner lost access',
+    { phase: 'unavailable', reason: 'denied' },
+    'Only the owner can stop this response.',
+  ],
+  ['the access is being checked', { phase: 'unavailable', reason: 'checking-access' }, undefined],
+] as const satisfies readonly (readonly [string, StopState, string | undefined])[])(
+  'never holds the dialog open for an answered takeover when %s',
+  async (_, next, error) => {
+    const onStop = vi.fn(async (): Promise<StopRequestResult> => 'requested');
+    const draw = (stop: StopState) => (
+      <DesktopPanel
+        runtimeReady
+        embedded
+        agentId="agt_demo"
+        running
+        runId="one"
+        onStop={onStop}
+        stop={stop}
+        onClose={vi.fn()}
+      />
+    );
+    const view = render(draw({ ...accepted, withMessage: true }));
+    await waitFor(() => expect(connections).toHaveLength(1));
+    act(() => connectionAt(0).dispatchEvent(new Event('connect')));
+    const takeControl = screen.getByRole('button', { name: 'Take control' });
+    fireEvent.click(takeControl);
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Stop Agent and take control' })),
+    );
+    expect(screen.getByText(waitingForEnd)).toBeVisible();
+    view.rerender(draw(next));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    if (error === undefined) {
+      expect(screen.getByText(waitingForEnd)).toBeVisible();
+      expect(takeControl).toBeDisabled();
+    } else {
+      expect(screen.getByRole('alert')).toHaveTextContent(error);
+      expect(screen.queryByText(waitingForEnd)).toBeNull();
+      expect(takeControl).toBeEnabled();
+    }
+    expect(connectionAt(0).viewOnly).toBe(true);
+    expect(onStop).toHaveBeenCalledOnce();
+  },
+);
+
+it('leaves the next Stop to the person when the message that carried the first one is lost', async () => {
+  sessionStorage.clear();
+  const h = harness();
+  h.snapshot.mockImplementation(async () =>
+    json(page([item(1, { type: 'turn_started', turn_sequence: 1 }, binding)], 1)),
+  );
+  h.command.mockImplementation(async () =>
+    json({ ...commandStatus(null), status: 'queued', delivery: null }),
+  );
+  let agent!: ReturnType<typeof useAgentController>;
+  function View() {
+    agent = useAgentController(h.client, 'agt_1');
+    const { state } = agent;
+    const runId = state.status === 'ready' ? state.conversation.activeRunId : undefined;
+    return (
+      <DesktopPanel
+        runtimeReady
+        embedded
+        agentId="agt_1"
+        running={runId !== undefined}
+        runId={runId}
+        onStop={agent.interruptForControl}
+        stop={agent.stop}
+        onClose={vi.fn()}
+      />
+    );
+  }
+  render(<View />);
+  await waitFor(() => expect(agent.inputAvailability.allowed).toBe(true));
+  await waitFor(() => expect(connections).toHaveLength(1));
+  act(() => connectionAt(0).dispatchEvent(new Event('connect')));
+  await act(async () => void (await agent.interruptWithMessage!('Do this first')));
+  expect(agent.stop).toMatchObject({ phase: 'stopping', withMessage: true });
+  const takeControl = screen.getByRole('button', { name: 'Take control' });
+  const takeOver = async () => {
+    fireEvent.click(takeControl);
+    await act(async () =>
+      fireEvent.click(screen.getByRole('button', { name: 'Stop Agent and take control' })),
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByText(waitingForEnd)).toBeVisible();
+  };
+  await takeOver();
+  expect(h.control).not.toHaveBeenCalled();
+
+  h.command.mockImplementation(async () =>
+    json({
+      ...commandStatus(null),
+      status: 'failed',
+      failure: 'runtime_lost',
+      delivery: 'runtime_lost',
+    }),
+  );
+  expect(await screen.findByText(undelivered, undefined, { timeout: 10_000 })).toBeVisible();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(takeControl).toBeEnabled();
+  expect(h.control).not.toHaveBeenCalled();
+
+  await takeOver();
+  expect(h.control).toHaveBeenCalledOnce();
+  expect(connectionAt(0).viewOnly).toBe(true);
+}, 20_000);
 
 it('reports stop failure without granting desktop input', async () => {
   const onStop = vi.fn().mockRejectedValue(new Error('Stop denied'));
