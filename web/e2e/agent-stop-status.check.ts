@@ -22,7 +22,9 @@ function appendFollowup(fixture: LocalAgentV2) {
 async function routeFollowupStop(
   page: Page,
   fixture: LocalAgentV2,
-  busyAttempt: (attempt: number) => boolean | Promise<boolean>,
+  /** A number is the time in seconds that the server names. */
+  busyAttempt: (attempt: number) => boolean | number | Promise<boolean>,
+  controls: object = {},
 ) {
   const status = {
     ...commandStatus(fixture.started, true),
@@ -59,6 +61,7 @@ async function routeFollowupStop(
           agent_revision: 10,
           target_active: true,
           runtime_support: { cancel: true, steer: true, resolve_approval: true },
+          ...controls,
         },
       });
     }
@@ -67,10 +70,11 @@ async function routeFollowupStop(
       key: request.headers()['idempotency-key'],
       body: request.postData(),
     });
-    if (await busyAttempt(posts.length))
+    const busy = await busyAttempt(posts.length);
+    if (busy)
       return route.fulfill({
         status: 503,
-        headers: { 'Retry-After': '1' },
+        headers: { 'Retry-After': String(Number(busy)) },
         json: {
           error: {
             type: 'server_error',
@@ -220,6 +224,160 @@ for (const viewportWidth of [390, 1600]) {
     });
   }
 }
+
+const refusals = [
+  {
+    controls: { runtime_support: { cancel: false, steer: true, resolve_approval: true } },
+    reason: 'This Agent’s runtime does not support stopping this response.',
+  },
+  { controls: { target_active: false }, reason: 'This response is no longer active.' },
+];
+for (const width of [390, 1600]) {
+  for (const { controls, reason } of refusals) {
+    test(`LOCAL a refused press disables Stop for this reply only at ${width}px: ${reason}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const fixture = new LocalAgentV2();
+      appendFollowup(fixture);
+      try {
+        await page.setViewportSize({ width, height: 900 });
+        await fixture.route(page, baseURL!);
+        const posts = await routeFollowupStop(page, fixture, () => false, controls);
+        await page.goto(agentUrl);
+        await expect(stopButton(page)).toBeEnabled();
+        await stopButton(page).click();
+        const notice = page.getByRole('status').filter({ hasText: reason });
+        await expect(notice).toHaveCount(1);
+        await expect(notice).toBeInViewport({ ratio: 1 });
+        await expect(stopButton(page)).toBeDisabled();
+        await expect(stopButton(page)).toHaveAccessibleDescription(reason);
+        await page.screenshot({ path: info.outputPath('refused.png') });
+        await page.getByRole('textbox', { name: 'Message', exact: true }).press('Escape');
+        await expect(stopButton(page)).toBeDisabled();
+        fixture.append({ type: 'turn_completed', turn_sequence: 3 });
+        const next = { response_id: 'resp_next', command_id: 'cmd_next', turn_sequence: 5 };
+        fixture.append({ type: 'turn_started', turn_sequence: 5 }, next);
+        await expect(stopButton(page)).toBeEnabled();
+        await expect(notice).toHaveCount(0);
+        expect(posts).toEqual([]);
+        expect(fixture.writes).toEqual([]);
+        expect(fixture.errors).toEqual([]);
+        expect(fixture.boundary.errors).toEqual([]);
+      } finally {
+        await fixture.close(page);
+      }
+    });
+  }
+
+  test(`LOCAL "Check status" says that it is checking until the conversation is there at ${width}px`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    const fixture = new LocalAgentV2();
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+    fixture.append({ type: 'message', role: 'assistant', content: 'Recorded part of the reply' });
+    try {
+      await page.setViewportSize({ width, height: 900 });
+      await page.clock.install();
+      await fixture.route(page, baseURL!);
+      await page.goto(agentUrl);
+      await expect(stopButton(page)).toBeEnabled();
+      await expect.poll(() => fixture.streams.size).toBe(1);
+      await stopButton(page).click();
+      await expect.poll(() => fixture.writes.length).toBe(1);
+      await page.clock.fastForward(30_001);
+      await expect(checkStatus(page)).toBeEnabled();
+      await page.screenshot({ path: info.outputPath('before.png') });
+      const { snapshots } = fixture;
+      fixture.holdSnapshot = true;
+      await checkStatus(page).click();
+      const checking = page.getByRole('button', { name: 'Checking…', exact: true });
+      await expect(checking).toBeDisabled();
+      await expect(checking).toBeInViewport({ ratio: 1 });
+      await expect(waitingNotice(page)).toHaveCount(1);
+      await expect(page.getByText('Recorded part of the reply', { exact: true })).toBeVisible();
+      await expect.poll(() => fixture.snapshotPending).toBe(true);
+      await page.screenshot({ path: info.outputPath('checking.png') });
+      await checking.click({ force: true });
+      fixture.releaseSnapshot();
+      await expect(checkStatus(page)).toBeEnabled();
+      await expect(checking).toHaveCount(0);
+      // One reading of two pages, whatever was pressed meanwhile.
+      expect(fixture.snapshots).toBe(snapshots + 2);
+      expect(fixture.writes).toHaveLength(1);
+      expect(fixture.errors).toEqual([]);
+      expect(fixture.boundary.errors).toEqual([]);
+    } finally {
+      await fixture.close(page);
+    }
+  });
+}
+
+test('LOCAL "Try stopping again" counts the named time down and then works by itself at 390px', async ({
+  page,
+  baseURL,
+}, info) => {
+  const fixture = new LocalAgentV2();
+  appendFollowup(fixture);
+  try {
+    await page.setViewportSize({ width: 390, height: 900 });
+    const now = Date.now();
+    await page.clock.install({ time: now - 60_000 });
+    await fixture.route(page, baseURL!);
+    // The page repeats the first request by itself. After the second refusal a person decides.
+    const posts = await routeFollowupStop(page, fixture, (attempt) => [1, 5][attempt - 1] ?? false);
+    await page.goto(agentUrl);
+    await expect(stopButton(page)).toBeEnabled();
+    // Pause only after the lazy Agent route has finished mounting.
+    await page.clock.pauseAt(now);
+    await stopButton(page).click();
+    await expect.poll(() => posts.length).toBe(1);
+    await page.clock.runFor(1_001);
+    await expect.poll(() => posts.length).toBe(2);
+
+    const recover = retryStop(page);
+    const field = page.getByRole('textbox', { name: 'Message', exact: true });
+    const countdown = (seconds: number) =>
+      page.getByText(`The server is busy. You can try stopping again in ${seconds}s.`, {
+        exact: true,
+      });
+    await expect(recover).toBeDisabled();
+    await expect(countdown(5)).toBeVisible();
+    const box = (await page.locator('.agent-composer__box').boundingBox())!;
+    for (const item of [recover, countdown(5)]) {
+      await expect(item).toBeInViewport({ ratio: 1 });
+      const bounds = (await item.boundingBox())!;
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(box.y);
+    }
+    await expect(field).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath('waiting.png') });
+
+    await page.clock.runFor(3_000);
+    await expect(countdown(2)).toBeVisible();
+    await recover.click({ force: true });
+    await field.press('Escape');
+    await page.clock.runFor(1_999);
+    await expect(recover).toBeDisabled();
+    expect(posts).toHaveLength(2);
+
+    await page.clock.runFor(1);
+    await expect(recover).toBeEnabled();
+    await expect(countdown(1)).toHaveCount(0);
+    await expect(recover).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ path: info.outputPath('usable.png') });
+    expect(posts).toHaveLength(2);
+    await recover.click();
+    await expect.poll(() => posts.length).toBe(3);
+    expect(posts[2]).toEqual(posts[0]);
+    await expect(page.getByRole('status').filter({ hasText: /^Stopping…$/ })).toHaveCount(1);
+    expect(fixture.writes).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+    expect(fixture.boundary.errors).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
 
 test('LOCAL a follow-up Stop recovers busy on its original request and both tabs replay its terminal', async ({
   page,
