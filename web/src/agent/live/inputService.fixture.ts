@@ -2,6 +2,7 @@ import { ApiError, createClient, TransportError } from '@cma/client';
 import type { CmaWebClient } from '../../api/client';
 import type { AgentDetail, AgentLiveEvent, AgentTranscript, SandboxDetail } from '../../api/types';
 import { AGENT_DETAIL, AGENT_USAGE, agentClient } from '../../test/agent';
+import { tabStorage } from '../../state/persisted';
 import { sandboxFixture, workspaceFixture } from '../../test/hierarchy';
 import { taskExperience } from '../../test/taskExperience';
 import { createAgentTransport } from '../transport/client';
@@ -498,7 +499,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
         : {}),
       taskExperience: taskExperience(VIEWER),
       agentTransport: createAgentTransport(sdk, {
-        storage: sessionStorage,
+        storage: tabStorage(),
         currentUser: () => online(() => state.viewer),
         recovery,
       }),
