@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -13,8 +11,6 @@ import { StateDot } from './StateDot';
  * point: a label with no state behind it now has no dot to mis-colour, and a
  * state has a dot without being forced into a pill.
  */
-
-const SRC = resolve(process.cwd(), 'src');
 
 describe('the pill', () => {
   it('is a span until it is given something to do', () => {
@@ -50,31 +46,18 @@ describe('the pill', () => {
 });
 
 describe('the state dot', () => {
-  it.each(['done', 'warning', 'error'] as const)('draws %s as a dot, silently', (state) => {
-    const { container } = render(<StateDot state={state} />);
-    const dot = container.querySelector('.statedot');
-    expect(dot).toHaveAttribute('data-state', state);
-    // Hidden from the accessibility tree on purpose: every caller pairs it
-    // with the word, and announcing both says the state twice.
-    expect(dot).toHaveAttribute('aria-hidden', 'true');
-  });
-
-  it('draws running as a live core with one ping ring', () => {
-    // The word supplied by the caller remains the signal; the one ring is a
-    // second visual claim that this state is happening right now.
-    const { container } = render(<StateDot state="ongoing" />);
-    const dot = container.querySelector('.statedot');
-    expect(dot).toHaveAttribute('data-state', 'ongoing');
-    expect(dot).toHaveAttribute('aria-hidden', 'true');
-    expect(container.querySelectorAll('.statedot__ping')).toHaveLength(1);
-  });
-
-  it('stops moving for somebody who asked it to', () => {
-    // A reduced-motion request is not a preference about this component; it
-    // is the answer for anything that would otherwise animate indefinitely.
-    const css = readFileSync(join(SRC, 'ui', 'StateDot.css'), 'utf8');
-    expect(css).toMatch(
-      /prefers-reduced-motion: reduce[\s\S]*\.statedot__ping\s*\{[^}]*display: none[^}]*animation: none/,
-    );
-  });
+  // The colours, the ring and its reduced-motion stillness are measured in the
+  // browser by e2e/component-styles.check.ts.
+  it.each(['done', 'neutral', 'warning', 'ongoing', 'error'] as const)(
+    'draws %s as one dot, silently',
+    (state) => {
+      const { container } = render(<StateDot state={state} />);
+      expect(container.childElementCount).toBe(1);
+      const dot = container.firstElementChild;
+      expect(dot).toHaveAttribute('data-state', state);
+      // Hidden from the accessibility tree on purpose: every caller pairs it
+      // with the word, and announcing both says the state twice.
+      expect(dot).toHaveAttribute('aria-hidden', 'true');
+    },
+  );
 });

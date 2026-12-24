@@ -6,7 +6,11 @@ const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: '.',
-  testMatch: ['component-catalogue.check.ts', 'component-catalogue-feedback.check.ts'],
+  testMatch: [
+    'component-catalogue.check.ts',
+    'component-catalogue-feedback.check.ts',
+    'component-styles.check.ts',
+  ],
   workers: 1,
   forbidOnly: true,
   outputDir: process.env.CMA_CATALOGUE_TEST_OUTPUT ?? 'test-results/component-catalogue',

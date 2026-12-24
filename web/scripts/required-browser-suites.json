@@ -42,6 +42,29 @@
     ]
   },
   {
+    "config": "e2e/component-catalogue.config.ts",
+    "spec": "e2e/component-styles.check.ts",
+    "projects": [""],
+    "titles": [
+      "buttons keep the shared heights and corners at 1440px",
+      "buttons keep the shared heights and corners at 390px",
+      "buttons dim when unavailable instead of changing colour",
+      "buttons hold the leading glyph in a 16px box beside the label",
+      "buttons settle to 0.96 when pressed with motion preference no-preference",
+      "buttons settle to none when pressed with motion preference reduce",
+      "buttons keep the quiet variant readable while it waits",
+      "hover, focus and press ease in, and change at once under reduced motion",
+      "a text field draws one edge, around the glyph and the input",
+      "picker rows show hover, focus and selection in different ways",
+      "each state of the dot has its colour, and only running moves",
+      "a skeleton sweeps quietly, and lies still under reduced motion",
+      "a confirmation fills one answer and only outlines the other",
+      "a dialog stays centred in one card size and scrolls only its content",
+      "table rows place their actions, notes and empty message",
+      "a stacked row puts its actions under the text, an inline row beside it"
+    ]
+  },
+  {
     "config": "e2e/form-foundation.config.ts",
     "spec": "e2e/form-foundation.check.ts",
     "projects": [""],
