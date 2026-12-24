@@ -2,9 +2,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { agentTransportJournal, guardAgentTransportIdentity } from '../transport/journal';
 import type { RecordPlace } from './earlierMessages';
 import type { Delivery, InputMessage, MessageRequest, SavedInput } from './input';
+import { requireLength } from './messageLength';
 import { savedMessages } from './savedMessages';
 
 const text = 'Check the invoices';
+/** 256 KiB, because each letter has two bytes. */
+const longest = 'ä'.repeat(128 * 1024);
 const answer = { turn_sequence: 3, answer_sequence: 5 };
 const interrupt = { kind: 'interrupt', responseId: 'response-1', turn: 7, revision: 2 } as const;
 const stop = {
@@ -22,6 +25,15 @@ afterEach(() => {
 
 /** The reader that every version before `savedMessages` has. */
 const olderVersion = () => agentTransportJournal(sessionStorage, 'person-1', 'agent-1');
+
+/** What such a version reads when it opens an Agent. Each protocol has a journal of its own. */
+function readAsOlder(newProtocol: boolean) {
+  const older = olderVersion();
+  const own = newProtocol
+    ? older.interruption.read()?.body.text
+    : older.legacySuggestion.read()?.input;
+  return [older.read()?.input, own];
+}
 
 function records(newProtocol = true) {
   olderVersion().select(newProtocol);
@@ -161,7 +173,6 @@ it('writes nothing that the readers of the older version refuse', () => {
     { phase: 'accepted', commandId: 'command-1' },
     { phase: 'ended', commandId: 'command-1', outcome: 'expired' },
   ];
-  const longest = 'ä'.repeat(128 * 1024);
   for (const newProtocol of [true, false])
     for (const request of requests)
       for (const delivery of deliveries)
@@ -169,14 +180,30 @@ it('writes nothing that the readers of the older version refuse', () => {
           sessionStorage.clear();
           const saved = records(newProtocol);
           saved.write(input({ ...message('key-1', request, delivery), text: content }));
-          const older = olderVersion();
-          expect(() => {
-            older.read();
-            older.interruption.read();
-            older.legacySuggestion.read();
-          }, `${request.kind}, ${delivery.phase}`).not.toThrow();
+          const what = `${request.kind}, ${delivery.phase}, ${newProtocol ? 'new' : 'old'}`;
+          expect(() => readAsOlder(newProtocol), what).not.toThrow();
         }
 });
+
+it.each<[string, boolean, MessageRequest, RegExp]>([
+  ['a message', true, { kind: 'message' }, /pending message could not be recovered/],
+  ['an answer', true, { kind: 'answer', answer }, /pending message could not be recovered/],
+  ['an interruption', true, interrupt, /Invalid retained interruption text/],
+  ['an answer in the older protocol', false, { kind: 'answer', answer }, /suggestion is invalid/],
+])(
+  'takes %s only up to the length that an older version reads',
+  (_, newProtocol, request, refusal) => {
+    const saved = records(newProtocol);
+    const write = (content: string) =>
+      saved.write(input({ ...message('key-1', request), text: content }));
+    write(longest);
+    expect(readAsOlder(newProtocol)).toContain(longest);
+    expect(() => requireLength(longest)).not.toThrow();
+    write(`${longest}a`);
+    expect(() => readAsOlder(newProtocol)).toThrow(refusal);
+    expect(() => requireLength(`${longest}a`)).toThrow('longer than 256 KB');
+  },
+);
 
 it('goes on without the copy when the browser refuses it', () => {
   const saved = records();
