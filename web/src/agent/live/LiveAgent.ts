@@ -1,15 +1,17 @@
 import type { SetStateAction } from 'react';
 import type { CmaWebClient } from '../../api/client';
 import type { ReadRuntime } from '../../data/readRuntime';
+import { readSandboxHistory } from '../../sandbox/eventHistory';
 import { agentReadRetryAt } from '../controllerError';
-import type { AgentDetail } from '../../api/types';
 import type { AgentResourceState } from '../controllerTypes';
 import { readCooldown, rememberReadCooldown } from '../readCooldown';
 import type { ConversationState } from '../model';
 import { connect } from '../transport/connect';
 import { retainTerminalProjections } from '../transport/terminalTiming';
 import type { StreamState } from './following';
+import { notPrepared, type PreparationView, type ReadSandboxEvents } from './preparation';
 import { Reading, type Access, type Connect } from './reading';
+import type { Ready } from './readyState';
 import { savedStops, stopTarget } from './savedStop';
 import {
   changeStop,
@@ -25,23 +27,10 @@ import {
   type StopTarget,
 } from './stop';
 
-type Ready = Extract<AgentResourceState, { status: 'ready' }>;
-type AgentStatus = AgentDetail['status'];
-
 export interface StreamView {
   readonly state: StreamState;
   /** Why it ended, if the server refused it. */
   readonly refusal?: unknown;
-}
-
-/** What was read in this visit about an Agent that is being prepared. */
-export interface PreparationView {
-  /** The begin of the last read that the server answered, and the page's number for the account. */
-  readonly read?: { readonly startedAt: number; readonly epoch: number };
-  /** The last step that was read completely. Every step is a new object. */
-  readonly step?: { readonly status: AgentStatus };
-  /** Why the last step could not be read. */
-  readonly failure?: unknown;
 }
 
 /** One value for one moment. It is the same object until something in it changed. */
@@ -91,6 +80,7 @@ export class LiveAgent {
     initial: AgentResourceState,
     private readonly retain: (agent: LiveAgent, state: AgentResourceState) => void,
     connect: Connect,
+    readSandboxEvents: ReadSandboxEvents,
   ) {
     this.held = {
       state: initial,
@@ -98,30 +88,17 @@ export class LiveAgent {
       stream: { state: 'off' },
       reconnects: 0,
       renewals: 0,
-      preparation: {},
+      preparation: notPrepared,
     };
     if (id === undefined) return;
-    this.reading = new Reading(id, connect, {
+    this.reading = new Reading(id, connect, readSandboxEvents, {
       state: () => this.held.state,
       update: this.update,
       stream: (state, refusal) => this.publish({ stream: { state, refusal } }),
       reconnected: () => this.publish({ reconnects: this.held.reconnects + 1 }),
       renewed: () => this.publish({ renewals: this.held.renewals + 1 }),
       resumed: (resumedAt) => this.publish({ resumedAt }),
-      preparationBegan: () => this.publish({ preparation: {} }),
-      preparationRead: (startedAt, epoch, news) => {
-        const { failure, ...preparation } = this.held.preparation;
-        // What is new is read completely now, and only that takes the failure back.
-        this.publish({
-          preparation: { ...preparation, read: { startedAt, epoch }, ...(news && { failure }) },
-        });
-      },
-      preparationStep: (status) =>
-        this.publish({
-          preparation: { ...this.held.preparation, step: { status }, failure: undefined },
-        }),
-      preparationFailed: (failure) =>
-        this.publish({ preparation: { ...this.held.preparation, failure } }),
+      preparation: (preparation) => this.publish({ preparation }),
     });
   }
 
@@ -138,7 +115,6 @@ export class LiveAgent {
     this.watchTime();
     return () => {
       this.reading?.close();
-      this.publish({ preparation: {} });
       this.open = false;
       this.watchTime();
     };
@@ -319,8 +295,13 @@ export class LiveAgents {
   find(id: string | undefined): LiveAgent {
     return (
       (id === undefined ? undefined : this.kept.get(id)) ??
-      new LiveAgent(id, this.opening(id), this.retain, (signal, place) =>
-        connect(this.client, this.runtime, id!, signal, { user: this.viewer, place }),
+      new LiveAgent(
+        id,
+        this.opening(id),
+        this.retain,
+        (signal, place) =>
+          connect(this.client, this.runtime, id!, signal, { user: this.viewer, place }),
+        (sandboxId, signal, known) => readSandboxHistory(this.client, sandboxId, signal, known),
       )
     );
   }

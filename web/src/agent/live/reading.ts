@@ -1,6 +1,5 @@
 import { serverDelay } from '@cma/client';
 import { WorkspaceReadUnavailable } from '../../api/rest/workspaceRead';
-import type { AgentDetail } from '../../api/types';
 import { agentReadFailure, agentReadRetryAt, retainHistoryOnFailure } from '../controllerError';
 import type { AgentResourceState } from '../controllerTypes';
 import { conversationFromTranscript } from '../conversation';
@@ -9,23 +8,15 @@ import { ApprovalBaselineRequired } from '../transport/approvalBaseline';
 import { noReviews, withApprovalProjection } from '../transport/externalApprovalProjection';
 import { isIdentityChanged } from '../transport/identity';
 import { rateLimitDelay, retrySchedule } from '../transport/readRetry';
-import type { Connected, Details, History, LoadedPart, Place, StreamFact } from './connection';
+import type { Connected, Details, LoadedPart, Place, StreamFact } from './connection';
 import { DueRead } from './dueRead';
 import { Following, type StreamState } from './following';
-import {
-  awaitsFirstMessage,
-  isPreparing,
-  preparationBackoff,
-  sameLocation,
-  samePreparation,
-} from './preparation';
+import { Preparation, type PreparationView, type ReadSandboxEvents } from './preparation';
+import { historyOf, isReady, placeOf, type Ready } from './readyState';
 
 /** An incomplete history is read again after this time, and later after a longer one. */
 const REPAIR_MS = 5000;
 const LONGEST_REPAIR_MS = 30_000;
-/** Hints do not ask about an Agent that is being prepared more often than this. */
-const PREPARATION_PAUSE_MS = 1000;
-const PREPARATION_STEP_MS = 1500;
 
 /** The page has confirmed the account and its access to the Agent, and a person looks at it. */
 export interface Access {
@@ -39,8 +30,6 @@ export interface Access {
 
 export type Connect = (signal: AbortSignal, place?: Place) => Promise<Connected>;
 
-type Ready = Extract<AgentResourceState, { status: 'ready' }>;
-
 export interface ReadingOwner {
   readonly state: () => AgentResourceState;
   readonly update: (change: (current: AgentResourceState) => AgentResourceState) => void;
@@ -52,13 +41,7 @@ export interface ReadingOwner {
   readonly renewed: () => void;
   /** The paused Sandbox runs again, and the details do not know it yet. */
   readonly resumed: (at: string) => void;
-  /** The Agent is being prepared, perhaps not for the first time. */
-  readonly preparationBegan: () => void;
-  /** The server answered at this time how the preparation goes, and whether that is new. */
-  readonly preparationRead: (startedAt: number, epoch: number, news: boolean) => void;
-  /** One step of the preparation was read completely, and this is what the Agent does now. */
-  readonly preparationStep: (status: AgentDetail['status']) => void;
-  readonly preparationFailed: (failure: unknown) => void;
+  readonly preparation: (view: PreparationView) => void;
 }
 
 /**
@@ -84,20 +67,35 @@ export class Reading {
   private reads = 0;
   private shownRead = 0;
   private detailsFailed = false;
-  private preparing = false;
-  private unchanged = 0;
-  private preparationFailures = 0;
   private starts: (() => void)[] = [];
 
   private readonly opening = new DueRead((signal) => this.open(signal));
   private readonly details = new DueRead((signal) => this.readDetails(signal));
-  private readonly preparation = new DueRead((signal) => this.prepare(signal));
+  private readonly preparation: Preparation;
 
   constructor(
     private readonly id: string,
     private readonly connect: Connect,
+    readSandboxEvents: ReadSandboxEvents,
     private readonly owner: ReadingOwner,
-  ) {}
+  ) {
+    this.preparation = new Preparation(
+      {
+        state: owner.state,
+        update: owner.update,
+        show: owner.preparation,
+        connection: () => this.connected?.connection,
+        epoch: () => this.visit!.epoch,
+        soon: (start) => this.soon(start),
+        complete: (signal, onChecked) => this.complete(signal, onChecked),
+        identityChanged: (error) => this.identityChanged(error),
+        failed: (error) => {
+          if (error instanceof ApprovalBaselineRequired) this.withdrawReviews();
+        },
+      },
+      readSandboxEvents,
+    );
+  }
 
   /** Without access everything stops and nothing is lost. It goes on once there is access again. */
   permit(access: Access | undefined) {
@@ -129,6 +127,7 @@ export class Reading {
   close() {
     this.permit(undefined);
     this.details.clear();
+    this.preparation.leave();
     this.visit = undefined;
   }
 
@@ -144,15 +143,7 @@ export class Reading {
       this.canFollow(ready);
     if (streaming && !this.stream) this.startStream();
     else if (!streaming && this.stream) this.endStream();
-    const preparing =
-      ready !== undefined && historyOf(ready) === 'complete' && isPreparing(ready.detail);
-    if (preparing === this.preparing) return;
-    this.preparing = preparing;
-    this.unchanged = 0;
-    this.preparationFailures = 0;
-    if (!preparing) return this.preparation.clear();
-    this.owner.preparationBegan();
-    this.soon(() => this.preparing && this.preparation.request());
+    this.preparation.changed();
   }
 
   private canFollow(state: Ready) {
@@ -438,63 +429,14 @@ export class Reading {
     );
   }
 
-  /** Asks how the preparation goes. The conversation is read again only if something changed. */
-  private async prepare(signal: AbortSignal): Promise<number | undefined> {
-    const state = this.owner.state();
-    if (!isReady(state)) return;
-    try {
-      const connection = this.connected?.connection ?? (await this.join(signal));
-      let changed: AgentDetail | undefined;
-      // The older stream does not say what becomes of a first message, so it is always loaded.
-      if (state.detail.status === 'starting' || !connection.answer) {
-        const startedAt = performance.now();
-        const detail = await connection.readDetail(signal);
-        if (!sameLocation(detail, state.detail))
-          throw new Error('Agent projections changed identity.');
-        this.preparationFailures = 0;
-        const news = !samePreparation(detail, state.detail);
-        this.owner.preparationRead(startedAt, this.visit!.epoch, news);
-        if (!news) {
-          const wait = preparationBackoff(this.unchanged++);
-          this.preparation.holdUntil(Date.now() + Math.min(wait, PREPARATION_PAUSE_MS));
-          return wait;
-        }
-        changed = detail;
-      }
-      await this.loadPrepared(signal, placeOf(state), changed);
-      this.preparationFailures = 0;
-      this.unchanged = 0;
-      this.owner.preparationStep((this.owner.state() as Ready).detail.status);
-      if (signal.aborted) return;
-      this.preparation.holdUntil(Date.now() + PREPARATION_STEP_MS);
-      return PREPARATION_STEP_MS;
-    } catch (error) {
-      if (signal.aborted || this.identityChanged(error)) return;
-      if (error instanceof ApprovalBaselineRequired) this.withdrawReviews();
-      this.owner.preparationFailed(error);
-      const wait = retrySchedule(error, ++this.preparationFailures, REPAIR_MS).next;
-      this.preparation.holdUntil(Date.now() + wait);
-      return wait;
-    }
-  }
-
-  private async loadPrepared(signal: AbortSignal, place: Place, news?: AgentDetail) {
+  /** Completes what is held, beside its stream. */
+  private async complete(signal: AbortSignal, onChecked: () => void) {
     const read = ++this.reads;
-    await this.connected!.connection.load(
-      {
-        signal,
-        place,
-        anew: false,
-        onChecked: () => {
-          // The new step is shown while the conversation is still being read.
-          if (news && awaitsFirstMessage(news)) this.showProgress(news);
-        },
-      },
-      (part) => {
-        signal.throwIfAborted();
-        this.show(part, read);
-      },
-    );
+    const place = placeOf(this.owner.state() as Ready);
+    await this.connected!.connection.load({ signal, place, anew: false, onChecked }, (part) => {
+      signal.throwIfAborted();
+      this.show(part, read);
+    });
   }
 
   /** The rules for approvals changed while they were read, so nothing may be reviewed for now. */
@@ -502,14 +444,6 @@ export class Reading {
     this.owner.update((current) =>
       isReady(current)
         ? { ...current, conversation: withApprovalProjection(current.conversation, noReviews) }
-        : current,
-    );
-  }
-
-  private showProgress(detail: AgentDetail) {
-    this.owner.update((current) =>
-      isReady(current) && Date.parse(current.detail.updatedAt) <= Date.parse(detail.updatedAt)
-        ? { ...current, detail }
         : current,
     );
   }
@@ -545,7 +479,7 @@ export class Reading {
       return conversation === current.conversation ? current : { ...current, conversation };
     });
     const about = fact.type === 'event' ? fact.about : undefined;
-    if (about?.news === 'prepared' && this.preparing) this.preparation.request();
+    if (about?.news === 'prepared') this.preparation.hint();
     if (about?.news !== 'resumed') return;
     const { conversation } = this.owner.state() as Ready;
     if (conversation.cursor > before.conversation.cursor) this.owner.resumed(about.at);
@@ -558,16 +492,4 @@ function sameVisit(left: Access, right: Access | undefined) {
     left.place?.workspaceId === right.place?.workspaceId &&
     left.place?.sandboxId === right.place?.sandboxId
   );
-}
-
-function isReady(state: AgentResourceState): state is Ready {
-  return state.status === 'ready';
-}
-
-function historyOf(state: Ready): History {
-  return state.historyLoading ? 'loading' : state.historyUnavailable ? 'unavailable' : 'complete';
-}
-
-function placeOf({ workspace, detail }: Ready): Place {
-  return { workspaceId: workspace.id, sandboxId: detail.sandbox.id };
 }

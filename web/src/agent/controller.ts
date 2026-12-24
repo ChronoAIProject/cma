@@ -169,11 +169,10 @@ export function useAgentController(
   );
   const { setupAuthority, preparationError } = usePreparation({
     client,
-    live,
-    state,
+    agentId,
     preparation,
     epoch,
-    permitted: access !== undefined && !access.checking && !historyIncomplete,
+    permitted: access !== undefined && !access.checking,
     options,
   });
   useLayoutEffect(() => {

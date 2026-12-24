@@ -87,7 +87,7 @@ function open() {
       follow,
     },
   }));
-  const live = new LiveAgent('agt_1', { status: 'loading' }, vi.fn(), connect);
+  const live = new LiveAgent('agt_1', { status: 'loading' }, vi.fn(), connect, vi.fn());
   const close = live.start();
   live.permit(confirmed);
   const state = () => live.snapshot().state;

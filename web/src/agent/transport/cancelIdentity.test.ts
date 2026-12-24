@@ -89,7 +89,7 @@ it('holds the lookup of a saved Stop back after a failed account check, but not 
   h.currentUser.mockImplementation(currentTransportUser({ current }));
   await expect(session.authorizeStopLookup()).rejects.toMatchObject({ status: 503 });
 
-  const live = new LiveAgent('agt_1', { status: 'loading' }, vi.fn(), vi.fn());
+  const live = new LiveAgent('agt_1', { status: 'loading' }, vi.fn(), vi.fn(), vi.fn());
   const state = { current: live.snapshot().state };
   const failed = vi.fn(() => false);
   const page = renderHook(() => useStopObservation(live, session, undefined, state, failed));
