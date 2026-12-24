@@ -17,7 +17,8 @@ export type Reading<T> =
       readonly value: T;
       /**
        * The server confirmed the value a moment ago and nothing since then casts doubt on it.
-       * An action that depends on the value has to wait for this.
+       * An action that depends on the value has to wait for this. A poll that is on its way is no
+       * reason for doubt.
        */
       readonly fresh: boolean;
       readonly refreshing: boolean;
@@ -94,7 +95,7 @@ export function useRead<Input extends ReadInput, T>(
 
   const unchecked = isRefusal(problem?.error) ? undefined : explained;
   const refreshing = fetchStatus !== 'idle';
-  const fresh = isRecent && !isStale && !refreshing && !failureReason && !problem;
+  const fresh = isRecent && !isStale && !failureReason && !problem;
   const state =
     input === skip
       ? 'skipped'

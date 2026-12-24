@@ -185,6 +185,52 @@ it('does not call a value fresh once reads can no longer confirm it', async () =
   expect(result.current).toMatchObject({ refreshing: false, problem: undefined });
 });
 
+it('keeps a value fresh while a poll runs, but not longer than the value counts as confirmed', async () => {
+  const { result } = open(() => useRead(polledList, 0));
+  await tick();
+  list.mockReturnValueOnce(deferred<string[]>().promise);
+  await tick(5_000);
+  expect(result.current).toMatchObject({ state: 'ready', refreshing: true, fresh: true });
+  await tick(24_000);
+  expect(result.current).toMatchObject({ refreshing: true, fresh: true });
+  await tick(1_000);
+  expect(result.current).toMatchObject({ state: 'ready', refreshing: true, fresh: false });
+});
+
+it.each([
+  ['fails', failure(503), { state: 'ready', fresh: false }],
+  ['is refused', failure(403), { state: 'refused', status: 403 }],
+])('does not call a value fresh from the moment that a poll %s', async (_end, error, expected) => {
+  const { result } = open(() => useRead(polledList, 0));
+  await tick();
+  const poll = deferred<string[]>();
+  list.mockReturnValueOnce(poll.promise);
+  await tick(5_000);
+  expect(result.current).toMatchObject({ state: 'ready', fresh: true });
+  poll.reject(error);
+  await tick();
+  expect(list).toHaveBeenCalledTimes(2);
+  expect(result.current).toMatchObject(expected);
+});
+
+it.each(['the user', 'a command'])(
+  'does not call a value fresh from the moment that %s asks to read it again',
+  async (who) => {
+    const { result } = open(() => ({ list: useRead(polledList, 0), reads: useReadCache() }));
+    await tick();
+    list.mockImplementation(() => new Promise(() => undefined));
+    // Also while a poll is on its way, which began before anybody had a doubt.
+    await tick(5_000);
+    expect(result.current.list).toMatchObject({ refreshing: true, fresh: true });
+    act(() => {
+      if (who === 'the user') void result.current.list.refresh();
+      else result.current.reads.refresh(polledList);
+    });
+    await tick();
+    expect(result.current.list).toMatchObject({ state: 'ready', fresh: false });
+  },
+);
+
 it('honours Retry-After across a remount and a refresh by the user', async () => {
   const start = Date.now();
   get.mockRejectedValue(failure(429, 20_000));
