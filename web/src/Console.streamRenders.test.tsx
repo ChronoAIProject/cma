@@ -77,6 +77,7 @@ it('streams a response without rendering the page layout or sidebar', async () =
   for (let frame = 0; frame < 50; frame += 1) {
     agent.live('text_delta', `word${frame} `, 1);
     await settle();
+    expect(screen.getByText(/first/)).toHaveTextContent(`word${frame}`);
   }
   expect(screen.getByText(/word0 .*word49/)).toBeVisible();
   expect(renders).toEqual(baseline);
