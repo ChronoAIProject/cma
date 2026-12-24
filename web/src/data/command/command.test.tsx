@@ -344,7 +344,7 @@ it.each([
   await press(name);
   expect(calls()).toBe(2);
   if (command === addNote) {
-    expect(screen.getByRole('alert')).toHaveTextContent(/Try again after .*12:02:00.*UTC\.$/);
+    expect(screen.getByText(/Try again after .*12:02:00.*UTC\.$/)).toBeVisible();
     // This sends nothing, so it does not have to wait.
     const restart = screen.getByRole('button', { name: 'Start again: Note' });
     expect(restart).not.toHaveAttribute('aria-disabled');
@@ -472,7 +472,7 @@ it('finds the result of a key that is taken', async () => {
 it('does not repeat a request that the server has forgotten', async () => {
   const day = 24 * 60 * 60_000;
   vi.useFakeTimers({ now: 5 * day });
-  const onlyLooks = { check: anyButton, repeat: undefined, restart: anyButton };
+  const onlyLooks = { check: anyButton, restart: anyButton };
   const note = open('doc-1', undefined, storedNote);
   send.mockRejectedValueOnce(lost());
   await note.run('Hello');
@@ -486,6 +486,7 @@ it('does not repeat a request that the server has forgotten', async () => {
   vi.setSystemTime(6 * day);
   await note.repeat();
   expect(note.now).toMatchObject({ message: NO_SIGN, ...onlyLooks });
+  expect(note.now).not.toHaveProperty('repeat');
   expect(send).toHaveBeenCalledTimes(2);
 
   // A look can still find an old result, so this button stays even if one look fails.
@@ -499,6 +500,7 @@ it('does not repeat a request that the server has forgotten', async () => {
     message: undecided('The status could not be read'),
     ...onlyLooks,
   });
+  expect(note.now).not.toHaveProperty('repeat');
   expect(send).toHaveBeenCalledTimes(3);
 
   // A key that the server never forgets stays good.
@@ -632,9 +634,9 @@ it('never sends a request twice if the server ignores its key', async () => {
     state: 'uncertain',
     message: NO_SIGN,
     check: expect.any(Function),
-    repeat: undefined,
     restart: expect.any(Function),
   });
+  expect(note.now).not.toHaveProperty('repeat');
   expect(send).toHaveBeenCalledOnce();
 });
 
