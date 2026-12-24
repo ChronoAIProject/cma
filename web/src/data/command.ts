@@ -25,7 +25,8 @@ interface Attempt<Input, Output> {
   readonly send: CommandOptions<Input, Output>['send'];
 }
 
-function commandRequest(session: AbortSignal | undefined) {
+/** The lifetime of an admitted command. It also ends with the `session`, if there is one. */
+export function commandRequest(session?: AbortSignal) {
   const controller = createRequestCancellation();
   const signal = session ? AbortSignal.any([controller.signal, session]) : controller.signal;
   return { controller, signal };

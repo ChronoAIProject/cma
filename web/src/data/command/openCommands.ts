@@ -1,4 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query';
+import { commandRequest } from '../command';
 import type { Answer, Sent, Uncertain } from './attempt';
 
 interface Entry {
@@ -23,7 +24,7 @@ class OpenCommands {
   private readonly entries = new Map<string, Entry>();
   private readonly restored = new Set<string>();
   private readonly listeners = new Set<() => void>();
-  private account = new AbortController();
+  private account = commandRequest();
 
   /** Aborts when the account changes. */
   get signal() {
@@ -60,8 +61,8 @@ class OpenCommands {
 
   /** Open questions stay. Their ids name the account that they belong to. */
   changeAccount() {
-    this.account.abort(new DOMException('The account changed.', 'AbortError'));
-    this.account = new AbortController();
+    this.account.controller.abort(new DOMException('The account changed.', 'AbortError'));
+    this.account = commandRequest();
   }
 }
 
