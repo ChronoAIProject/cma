@@ -25,6 +25,7 @@ export function responseStop({
   const view = stopView(stop, running);
   const offered = running && view.enabled && !busy;
   const repeated = shownAtReply && view.atReply;
+  const text = (repeated ? view.buttonText : undefined) ?? view.text;
   return {
     enabled: offered && !locked,
     inProgress: view.inProgress,
@@ -32,7 +33,7 @@ export function responseStop({
     notice:
       repeated && offered
         ? undefined
-        : (view.text ?? (busy ? 'Another Agent action is pending.' : undefined)),
+        : (text ?? (busy ? 'Another Agent action is pending.' : undefined)),
     reloads: !repeated && !locked && view.next?.action === 'reload',
   };
 }

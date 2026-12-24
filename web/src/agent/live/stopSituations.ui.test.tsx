@@ -200,7 +200,6 @@ const situations: Record<string, Situation> = {
     },
     sees: {
       ...stopping,
-      describedAs: 'Interruption is not confirmed yet.',
       actions: ['Check status'],
       status: ['Interruption is not confirmed yet.'],
     },
@@ -228,7 +227,6 @@ const situations: Record<string, Situation> = {
     },
     sees: {
       ...stopping,
-      describedAs: unreadable,
       actions: ['Check status'],
       status: [unreadable],
     },

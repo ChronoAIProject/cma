@@ -283,6 +283,8 @@ export interface StopView {
   readonly enabled: boolean;
   readonly inProgress: boolean;
   readonly text?: string;
+  /** What the button says of itself while the reply shows `text`. */
+  readonly buttonText?: string;
   /** The text belongs beside the reply. The composer repeats it only if the reply cannot. */
   readonly atReply: boolean;
   /** The one step beside the text. */
@@ -313,6 +315,7 @@ const stopping = {
   label: 'Stopping response',
   enabled: false,
   inProgress: true,
+  buttonText: 'Stopping…',
   atReply: true,
 } as const;
 const reload = { action: 'reload', label: 'Check status' } as const;

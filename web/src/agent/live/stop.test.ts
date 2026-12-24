@@ -284,6 +284,7 @@ describe('what a screen shows', () => {
       {
         label: 'Stopping response',
         text: 'Interruption is not confirmed yet.',
+        buttonText: 'Stopping…',
         next: next('reload', 'Check status'),
       },
     ],
@@ -292,6 +293,7 @@ describe('what a screen shows', () => {
       {
         label: 'Stopping response',
         text: 'We couldn’t check this action. Reload the conversation to try again.',
+        buttonText: 'Stopping…',
         next: next('reload', 'Check status'),
       },
     ],
