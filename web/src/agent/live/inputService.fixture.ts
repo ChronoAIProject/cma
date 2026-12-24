@@ -19,7 +19,8 @@ import type { RecoveryPolicy } from '../transport/requestRecovery';
 export const VIEWER = 'alice';
 export const STARTED_AT = Date.parse(at);
 
-type CommandState = 'queued' | 'running' | 'completed' | 'cancelled' | 'expired' | 'revoked';
+type CommandState =
+  'queued' | 'running' | 'completed' | 'cancelled' | 'expired' | 'revoked' | 'lost';
 
 /** One message the service admitted. Within one sign-in a key names one of these. */
 interface Admitted {
@@ -226,7 +227,8 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     return command;
   };
   const status = (command: Admitted) => {
-    const observed = command.state === 'running' || command.state === 'completed';
+    const observed = ['running', 'completed', 'lost'].includes(command.state);
+    const lostRun = command.state === 'lost';
     const base = commandStatus(id('resp', command), command.turn ?? 1);
     return {
       ...base,
@@ -239,18 +241,20 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       status:
         command.state === 'running'
           ? 'in_progress'
-          : command.state === 'expired' || command.state === 'revoked'
+          : command.state === 'expired' || command.state === 'revoked' || lostRun
             ? 'failed'
             : command.state,
       turn_sequence: observed ? command.turn! : null,
       observed_cursor: observed ? 1 : null,
-      delivery: observed ? 'execution_observed' : null,
+      delivery: lostRun ? 'runtime_lost' : observed ? 'execution_observed' : null,
       failure:
         command.state === 'expired'
           ? 'queue_timeout'
           : command.state === 'revoked'
             ? 'authority_revoked'
-            : null,
+            : lostRun
+              ? 'runtime_lost'
+              : null,
     };
   };
   const hear = async (answer: Answer, receipt: () => Response) => {
@@ -616,6 +620,11 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     },
     expire(command: Admitted) {
       command.state = 'expired';
+    },
+    /** The runtime went away during the answer. Nobody knows what the message did. */
+    lose(command: Admitted) {
+      command.state = 'lost';
+      history(command.agent).add({ type: 'turn_cancelled', turn_sequence: command.turn });
     },
     /**
      * The same person signs in anew, here or in any other browser. The service then looks for

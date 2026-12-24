@@ -41,6 +41,8 @@ afterEach(() => {
 const change = {
   unlocked:
     'A message without a known end no longer locks the composer. "Try again" asks the server and then sends the same request again.',
+  olderSteering:
+    'The composer is free. An older version saved this message without its position, so it is never sent again, and the person decides what to do with the text.',
   refused:
     'The server refused the first attempt, so the message was not sent. It is not "awaiting confirmation", and the text can go out again.',
   remembered: 'After a reload the message still says that it was not sent, and why.',
@@ -54,6 +56,8 @@ const change = {
   stop: 'Only the first request of a Stop holds the message input. After it, "Interrupt" sends the cancel and the message in one request.',
   removed:
     'A removed message leaves the conversation at once. Today it stays there as "Queued" until a reload if another message waits.',
+  editOver:
+    'The message has ended, so its edit cannot be sent any more. The page says what became of the message and keeps the text of the edit.',
   notApplied: 'The server refused the removal, so the page says that the message was not removed.',
   sharedPage:
     'The page of a shared Agent keeps one key for each press and says what the server answered. It gets this in a change of its own.',
@@ -1272,6 +1276,60 @@ const situations: Record<string, Situation> = {
     next: 'keep',
   },
 
+  'an edit has no known answer and the message expired': {
+    arrange: async (stage) => {
+      await edited(() => answerLost)(stage);
+      stage.service.expire(stage.service.admitted[1]!);
+      await stage.wait(60_000);
+    },
+    sees: {
+      send: 'Stop response',
+      messages: ['First'],
+      queue: ['Second'],
+      actions: ['Edit queued message content', 'Copy edit', 'Retry edit'],
+      status: [editUnconfirmed],
+    },
+    sent: [
+      'send "First", key-1',
+      'send "Second", key-2',
+      'change message 2 to "Second, edited", key-3',
+    ],
+    received: ['First (running)', 'Second, edited (expired)'],
+    another: 'Queue message',
+    reloaded: {
+      send: 'Stop response',
+      messages: ['First'],
+      queue: ['Second'],
+      actions: ['Edit queued message content', 'Copy edit', 'Retry edit'],
+      status: [editUnconfirmed],
+    },
+    presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
+    next: change.editOver,
+  },
+  'the run of a message is lost': {
+    arrange: async (stage) => {
+      await whileRunning(stage);
+      stage.service.lose(stage.service.admitted[0]!);
+      await stage.wait(60_000);
+    },
+    sees: {
+      messages: ['First'],
+      queue: [
+        'FirstMessage execution could not be confirmed. Review the conversation before trying again.',
+      ],
+    },
+    sent: ['send "First", key-1'],
+    received: ['First (lost)'],
+    another: 'Send message',
+    reloaded: {
+      messages: ['First'],
+      queue: [
+        'FirstMessage execution could not be confirmed. Review the conversation before trying again.',
+      ],
+    },
+    next: 'keep',
+  },
+
   // Interrupt and send.
   'text is written with Interrupt chosen': {
     arrange: async (stage) => {
@@ -1745,7 +1803,7 @@ const situations: Record<string, Situation> = {
       ],
     },
     presses: { 'Recover pending request': ['steer response 1 with "Also check the tests", key-1'] },
-    next: change.unlocked,
+    next: change.olderSteering,
   },
 
   // An answer to the Agent's last message.
