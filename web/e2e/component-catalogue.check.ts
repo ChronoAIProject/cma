@@ -208,8 +208,8 @@ for (const width of [390, 1600]) {
         const trigger = examples.getByRole('button', {
           name: searchable ? /^Find a sort order/ : /^Sort order/,
         });
-        const list = page.getByRole('listbox');
-        const popup = page.locator('[data-placement]').filter({ has: list });
+        const popup = page.locator('[data-placement]').filter({ has: page.getByRole('listbox') });
+        const list = popup.getByRole('listbox');
         const search = page.getByRole('textbox', { name: 'Search find a sort order', exact: true });
         const open = async () => {
           await trigger.scrollIntoViewIfNeeded();
