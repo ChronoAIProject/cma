@@ -149,12 +149,13 @@ it('repeats the same request if the server does not have it', async () => {
   isLocked();
   expect(writes(transport)).toHaveLength(1);
 
-  // This refusal is about the second request only.
-  transport.reply({ status: 403, code: 'forbidden', detail: 'Creation access refused' }, 403);
+  // The server could not look at the second request, so this says nothing about the first one.
+  const busy = { status: 503, code: 'request_budget_unavailable', detail: 'Not counted' };
+  transport.reply(busy, 503);
   await user.click(button('Try again: New Workspace'));
   await waitFor(() =>
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'You do not have permission to add a Workspace to this Sandbox. It is still not clear whether the Workspace was created.',
+      'CMA had a problem on its side. Try again in a moment. It is still not clear whether the Workspace was created.',
     ),
   );
   isLocked();
@@ -274,6 +275,7 @@ async function refuseRepeated(
   transport: Transport,
   status: number,
   code: string,
+  looksAgain = false,
 ) {
   transport.fetch.mockRejectedValueOnce(new TypeError('response lost'));
   await user.click(button('Create workspace'));
@@ -282,6 +284,7 @@ async function refuseRepeated(
   await user.click(button('Check status: New Workspace'));
   const repeat = await screen.findByRole('button', { name: 'Try again: New Workspace' });
   transport.reply({ status, code, detail: 'Refused' }, status);
+  if (looksAgain) look(transport);
   await user.click(repeat);
 }
 
@@ -303,6 +306,111 @@ it.each([
   const [first, second, third] = writes(transport).map(({ key }) => key);
   expect(second).toBe(first);
   expect(third).not.toBe(first);
+});
+
+it('leaves it to a person if a repeated request is forbidden', async () => {
+  const user = userEvent.setup();
+  const transport = restTransport();
+  const onCreated = vi.fn();
+  open(transport, onCreated);
+  // The server checks this before and after it looks for the key, so the page looks once more.
+  await refuseRepeated(user, transport, 403, 'forbidden', true);
+  const restart = await screen.findByRole('button', { name: 'Start again: New Workspace' });
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'You do not have permission to add a Workspace to this Sandbox. It is still not clear whether the Workspace was created. Look at the Workspaces of this Sandbox, under Machine, before you start again.',
+  );
+  expect(button('Create workspace')).toHaveAttribute('aria-disabled', 'true');
+  await user.click(restart);
+  transport.reply(WIRE_WORKSPACE, 201);
+  await user.click(button('Create workspace'));
+  await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+  const [first, second, third] = writes(transport).map(({ key }) => key);
+  expect(second).toBe(first);
+  expect(third).not.toBe(first);
+});
+
+/** The Sandbox page, and the dialog that its menu opens. */
+function DialogOnPage({ onCreated }: { readonly onCreated: () => void }) {
+  const [creating, setCreating] = useState(true);
+  return (
+    <>
+      <NewWorkspaceResult sandboxId="sandbox-1" onCreated={onCreated} />
+      {creating ? (
+        <InlineWorkspaceCard
+          sandboxId="sandbox-1"
+          onCreated={() => setCreating(false)}
+          onClose={() => setCreating(false)}
+        />
+      ) : null}
+    </>
+  );
+}
+
+it.each(['the request', 'the look'])(
+  'says on the page that the Workspace was created if the dialog closes during %s',
+  async (during) => {
+    const user = userEvent.setup();
+    const transport = restTransport();
+    let answer!: (response: Response) => void;
+    const slow = new Promise<Response>((resolve) => (answer = resolve));
+    const onCreated = vi.fn();
+    if (during === 'the look') transport.fetch.mockRejectedValueOnce(new TypeError('lost'));
+    transport.fetch.mockReturnValueOnce(slow);
+    show(<DialogOnPage onCreated={onCreated} />, transport);
+    await user.click(button('Create workspace'));
+    if (during === 'the look')
+      await user.click(
+        within(screen.getByRole('dialog')).getByRole('button', {
+          name: 'Check status: New Workspace',
+        }),
+      );
+    await waitFor(() =>
+      expect(transport.fetch).toHaveBeenCalledTimes(during === 'the look' ? 2 : 1),
+    );
+    const close = within(screen.getByRole('dialog')).getByText('Close', { selector: 'button' });
+    expect(close).not.toHaveAttribute('aria-disabled');
+    await user.click(close);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    const found = { name: 'workspace', created_at: justNow(), source: EMPTY };
+    if (during === 'the look') transport.reply({ ...WIRE_WORKSPACE_DETAIL, ...found });
+    const body =
+      during === 'the look'
+        ? { ...WIRE_SANDBOX_DETAIL, workspaces: [{ ...WIRE_WORKSPACE_SUMMARY, name: 'workspace' }] }
+        : WIRE_WORKSPACE;
+    await act(async () => answer(new Response(JSON.stringify(body), { status: 200 })));
+    expect(await screen.findByText('The Workspace was created.')).toBeVisible();
+    // The page reads its list again.
+    expect(onCreated).toHaveBeenCalledOnce();
+    expect(writes(transport)).toHaveLength(1);
+
+    await user.click(button('Dismiss: New Workspace'));
+    expect(screen.queryByText('The Workspace was created.')).not.toBeInTheDocument();
+  },
+);
+
+it('stays open for the next Workspace if it shows that an earlier one was created', async () => {
+  const user = userEvent.setup();
+  const transport = restTransport();
+  let answer!: (response: Response) => void;
+  transport.fetch.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+  const onCreated = vi.fn();
+  const view = (creating: boolean) =>
+    creating ? (
+      <InlineWorkspaceCard sandboxId="sandbox-1" onCreated={onCreated} onClose={vi.fn()} />
+    ) : (
+      <></>
+    );
+  const page = show(view(true), transport);
+  await user.click(button('Create workspace'));
+  await waitFor(() => expect(writes(transport)).toHaveLength(1));
+  page.rerender(view(false));
+  await act(async () => answer(new Response(JSON.stringify(WIRE_WORKSPACE), { status: 201 })));
+  page.rerender(view(true));
+  expect(screen.getByText('The Workspace was created.')).toBeVisible();
+  expect(screen.getByLabelText('Workspace name')).toBeEnabled();
+  expect(button('Create workspace')).not.toHaveAttribute('aria-disabled');
+  expect(onCreated).not.toHaveBeenCalled();
 });
 
 it('puts the focus on the name if a repeated request finds it taken', async () => {

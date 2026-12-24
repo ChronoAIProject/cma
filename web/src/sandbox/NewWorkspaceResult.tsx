@@ -4,7 +4,7 @@ import { CommandFeedback } from '../ui/CommandFeedback';
 
 /**
  * The dialog for a new Workspace can close before the answer is known. The Sandbox page then shows
- * the open question, or the refusal, whichever of its tabs is open.
+ * the open question, or the result, whichever of its tabs is open.
  */
 export function NewWorkspaceResult({
   sandboxId,
@@ -13,5 +13,6 @@ export function NewWorkspaceResult({
   readonly sandboxId: string;
   readonly onCreated: () => void;
 }) {
-  return <CommandFeedback command={useCommand(createWorkspace, sandboxId, onCreated)} />;
+  const create = useCommand(createWorkspace, sandboxId, { onDone: onCreated, onLate: onCreated });
+  return <CommandFeedback command={create} onDismiss={create.clear} />;
 }

@@ -31,7 +31,7 @@ export function InlineWorkspaceCard({
   readonly onCreated: () => void;
   readonly onClose: () => void;
 }) {
-  const create = useCommand(createWorkspace, sandboxId, onCreated);
+  const create = useCommand(createWorkspace, sandboxId, { onDone: onCreated });
   const locked = create.state === 'sending' || create.state === 'uncertain';
   // A dialog that opens on an open question, or on a refusal that waited, shows what was sent.
   const [sent] = useState(locked || create.state === 'refused' ? create.input : undefined);
@@ -89,12 +89,10 @@ export function InlineWorkspaceCard({
       open
       title="New workspace"
       onClose={onClose}
-      dismissible={create.state !== 'sending'}
       footer={
         <>
-          <Button held={create.state === 'sending'} onClick={onClose}>
-            {create.state === 'uncertain' ? 'Close' : 'Cancel'}
-          </Button>
+          {/* Closing stops nothing. The Sandbox page shows what became of the command. */}
+          <Button onClick={onClose}>{locked ? 'Close' : 'Cancel'}</Button>
           <Button
             variant="primary"
             // The dialog returns here from a connection check, which sends the command.

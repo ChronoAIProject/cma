@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ApiError } from '@cma/client';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { useLayoutEffect, useMemo, useState } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { unavailableClient } from '../../api/client';
 import { CmaReadScope } from '../../api/context';
@@ -28,33 +28,43 @@ const current = vi.fn<() => Promise<AuthState>>();
 /** What the browser keeps, for each account. */
 const kept = new Map<string, Kept<string> | 'unreadable'>();
 
-function noteOf(owner: string, by: 'lookup' | 'repeat') {
+function noteOf(by: 'lookup' | 'repeat') {
   return defineCommand({
     name: 'test.add-note',
     subject: 'Note',
     outcome: 'the note was added',
     shownIn: 'the notes of this document',
     send: (_client, _target, text: string, attempt) => send(text, attempt),
-    settle: by === 'repeat' ? { by } : { by, find: () => find() },
+    keyLasts: 'forever',
+    settle:
+      by === 'repeat'
+        ? { by }
+        : {
+            by,
+            find: async () => {
+              const value = await find();
+              return value && { value };
+            },
+          },
     codes: { final: [] },
     refusals: {},
     keep: {
-      read: () => {
-        const record = kept.get(owner);
+      read: ({ account }) => {
+        const record = kept.get(account);
         if (record === 'unreadable') throw new SyntaxError('Unreadable');
         return record;
       },
-      write: (_target, sent) => void kept.set(owner, sent),
-      settle: () => void kept.delete(owner),
-      forget: () => void kept.delete(owner),
+      write: ({ account }, sent) => void kept.set(account, sent),
+      settle: ({ account }) => void kept.delete(account),
+      forget: ({ account }) => void kept.delete(account),
     },
   });
 }
+const commands = { lookup: noteOf('lookup'), repeat: noteOf('repeat') };
 
 let latest: ReturnType<typeof useCommand<string, Note>>;
-function Notes({ owner, by }: { readonly owner: string; readonly by: 'lookup' | 'repeat' }) {
-  const command = useMemo(() => noteOf(owner, by), [owner, by]);
-  const note = useCommand(command, 'doc-1', onDone);
+function Notes({ by }: { readonly by: 'lookup' | 'repeat' }) {
+  const note = useCommand(commands[by], 'doc-1', { onDone });
   useLayoutEffect(() => {
     latest = note;
   });
@@ -82,7 +92,7 @@ function Account({ by = 'lookup', open = true }: Shown) {
   if (id !== undefined && scope.id !== id) setScope({ id, epoch: scope.epoch + 1 });
   return (
     <QueryIdentityProvider epoch={scope.epoch}>
-      {open ? <Notes owner={known ?? ''} by={by} /> : null}
+      {open ? <Notes by={by} /> : null}
     </QueryIdentityProvider>
   );
 }
@@ -262,4 +272,23 @@ it('stops the request of a person who signs in with another account', async () =
   await changeTo('second');
   expect(state()).toBe('idle');
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it('keeps a success that nobody has seen for the account that asked', async () => {
+  const answer = deferred<Note>();
+  send.mockReturnValueOnce(answer.promise);
+  const page = await signedIn();
+  await press('Add');
+  page.show({ open: false });
+  await act(async () => answer.resolve(NOTE));
+  await changeTo('second');
+  page.show({ open: true });
+  expect(state()).toBe('idle');
+  expect(screen.queryByText('The note was added.')).not.toBeInTheDocument();
+
+  await changeTo('first');
+  expect(state()).toBe('done');
+  expect(screen.getByText('The note was added.')).toBeVisible();
+  expect(onDone).not.toHaveBeenCalled();
+  expect(send).toHaveBeenCalledOnce();
 });

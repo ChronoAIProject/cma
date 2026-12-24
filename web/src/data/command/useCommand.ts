@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { useCmaClient } from '../../api/context';
+import { usePresenceExiting } from '../../vocabulary/presence';
 import { useRetryCooldown } from '../../vocabulary/useRetryCooldown';
 import { useQuerySession } from '../queryIdentity';
 import { useResourceQueryClient } from '../resourceQuery';
@@ -11,6 +12,7 @@ import {
   send,
   unreadable,
   unreceived,
+  type AnyCommand,
   type Refused,
   type Sent,
   type Uncertain,
@@ -20,6 +22,8 @@ import type { CommandSpec } from './spec';
 
 const NOT_SENT = 'This was not sent, and nothing changed. Try again.';
 const RESTARTED = 'You can start again now.';
+/** Stands for the key of a record that the browser cannot read. */
+const UNREADABLE_KEY = '';
 
 type Question<Input> = Pick<Uncertain, 'state' | 'message' | 'retryAt'> & {
   /** Somebody pressed the button of this question, here or in another component. */
@@ -85,12 +89,26 @@ export type Command<Input, T> = {
 );
 
 /**
+ * What a component does with a result, beside showing it. `onDone` and `onRefused` run only in the
+ * component that sent or settled the command, and only while it is open.
+ */
+export interface OnResult<Input, T> {
+  /** `doubted` says that a person first had to find out what happened. */
+  readonly onDone?: (value: T, input: Input, doubted: boolean) => void;
+  /** For a form that marks the field that the server did not accept. */
+  readonly onRefused?: (refusal: Refused, input: Input) => void;
+  /**
+   * The component that asked is gone, and this one is the next that names the command. It shows
+   * the sentence by itself. `onDone` does not run, because it could clear or close a form that
+   * contains something else by now. The value can be older than what the page has read since.
+   */
+  readonly onLate?: (value: T) => void;
+}
+
+/**
  * The only way for a component to change something on the server. Every component that names the
- * same command and target sees the same open question. `onDone` runs only in the component that
- * sent or settled the command, and only while that component is on the page. `doubted` says that a
- * person first had to find out what happened. The same component gets `onRefused`, for a form that
- * marks the field that the server did not accept. If it is gone, the next component that names the
- * command shows the refusal, but its form contains something else, so `onRefused` does not run.
+ * same command and target sees the same open question. A result reaches a person even if the
+ * component that asked is gone: it waits for the next one, which shows it.
  *
  * Nothing is sent while the account is checked or nobody is signed in. Such a press is dropped. A
  * request that is already on its way goes on, and its answer waits for the same account.
@@ -98,8 +116,17 @@ export type Command<Input, T> = {
 export function useCommand<Input, T>(
   spec: CommandSpec<Input, T>,
   target: string,
-  onDone?: (value: T, input: Input, doubted: boolean) => void,
-  onRefused?: (refusal: Refused, input: Input) => void,
+  on?: OnResult<Input, T>,
+): Command<Input, T>;
+export function useCommand<Input, T>(
+  spec: CommandSpec<Input, T, true>,
+  target: string,
+  on: OnResult<Input, T> & Required<Pick<OnResult<Input, T>, 'onLate'>>,
+): Command<Input, T>;
+export function useCommand<Input, T>(
+  spec: AnyCommand<Input, T>,
+  target: string,
+  { onDone, onRefused, onLate }: OnResult<Input, T> = {},
 ): Command<Input, T> {
   const client = useCmaClient();
   const commands = openCommands(useResourceQueryClient());
@@ -108,39 +135,57 @@ export function useCommand<Input, T>(
   const self = useId();
   const id = JSON.stringify([account ?? null, spec.name, target]);
 
-  const mounted = useRef<{
-    readonly id: string;
-    readonly onDone?: typeof onDone;
-    readonly onRefused?: typeof onRefused;
-  }>(undefined);
+  // A closed dialog stays on the page for its exit animation. Nobody reads a result there.
+  const leaving = usePresenceExiting();
+  const mounted = useRef<{ readonly id: string } & OnResult<Input, T>>(undefined);
   useLayoutEffect(() => {
-    mounted.current = { id, onDone, onRefused };
+    if (leaving) return;
+    mounted.current = { id, onDone, onRefused, onLate };
     return () => {
       mounted.current = undefined;
     };
-  }, [id, onDone, onRefused]);
-  useLayoutEffect(() => () => commands.forgetResult(id, self), [commands, id, self]);
+  }, [id, leaving, onDone, onRefused, onLate]);
+  useLayoutEffect(() => {
+    if (leaving) return;
+    return () =>
+      // React can run this and mount the same component again at once. Then it keeps its result.
+      queueMicrotask(() => {
+        if (mounted.current?.id !== id) commands.dropResult(id, self);
+      });
+  }, [commands, id, leaving, self]);
 
   const { keep } = spec;
+  const owner = account === undefined ? undefined : { account, target };
   const restore = () => {
     try {
-      const kept = keep?.read(target);
+      const kept = owner && keep?.read(owner);
       return kept && { open: { ...kept, question: interrupted(spec) } };
     } catch {
       console.warn(`Could not read the kept command ${spec.name}.`);
-      return { open: { input: undefined, key: '', sentAt: 0, question: unreadable(spec) } };
+      const unknown = { input: undefined, key: UNREADABLE_KEY, sentAt: 0 };
+      return { open: { ...unknown, question: unreadable(spec) } };
     }
   };
   const entry = useSyncExternalStore(commands.subscribe, () => commands.get(id, restore));
-  const waits = entry?.result !== undefined && entry.result.by === undefined;
+  const waits = !leaving && entry?.result !== undefined && entry.result.by === undefined;
   useLayoutEffect(() => {
-    if (waits) commands.claimResult(id, self);
+    const answer = waits ? commands.claimResult(id, self) : undefined;
+    if (answer?.state === 'done') mounted.current?.onLate?.(answer.value as T);
   }, [commands, id, self, waits]);
   const result = waits || entry?.result?.by === self ? entry?.result : undefined;
   // `RetryButton` waits by itself. This holds back `run` and `clear`, for a form with its own button.
   const waiting = useRetryCooldown(
     result?.answer.state === 'refused' ? result.answer.retryAt : undefined,
   );
+
+  /** False if another tab replaced the record with a command of its own, or removed it. */
+  const isKept = ({ key }: Sent<Input>) => {
+    try {
+      return owner !== undefined && keep?.read(owner)?.key === key;
+    } catch {
+      return key === UNREADABLE_KEY;
+    }
+  };
 
   const settle = async (sent: Sent<Input>) => {
     // Each component that shows the question has a button for it. The first press counts for all.
@@ -160,9 +205,9 @@ export function useCommand<Input, T>(
     const answer =
       signal.aborted && given.answer.state !== 'uncertain' ? unreceived(spec) : given.answer;
     if (given.error !== undefined && !signal.aborted) funding?.reportRefusal(given.error);
-    if (answer.state !== 'uncertain') {
+    if (answer.state !== 'uncertain' && keep && owner && isKept(sent)) {
       try {
-        keep?.settle(target, sent, answer.state === 'done' ? answer.value : undefined);
+        keep.settle(owner, sent, answer.state === 'done' ? answer.value : undefined);
       } catch {
         // A reload then asks about a settled command. That sends nothing by itself.
         console.warn(`Could not settle the kept command ${spec.name}.`);
@@ -174,9 +219,8 @@ export function useCommand<Input, T>(
     }
     const here = mounted.current?.id === id ? mounted.current : undefined;
     const doubted = question !== undefined;
-    const result = { by: here && self, input: sent.input, answer, doubted };
-    // A page shows the resource that was created, but only this says that it was refused.
-    commands.set(id, here || answer.state === 'refused' ? { result } : undefined);
+    const result = { by: here && self, input: sent.input, answer, news: doubted || !here };
+    commands.set(id, { result });
     if (answer.state === 'done') here?.onDone?.(answer.value, sent.input, doubted);
     else here?.onRefused?.(answer, sent.input);
   };
@@ -185,20 +229,24 @@ export function useCommand<Input, T>(
   const mayAct = () => mounted.current?.id === id && commands.mayAct();
 
   const run = (input: Input) => {
-    if (!mayAct() || commands.get(id)?.open) return;
+    // Without an account nobody could find the record of this command again.
+    if (!mayAct() || commands.get(id)?.open || (keep && !owner)) return;
     const refuse = (message: string, billing?: string) => {
       const about = billing === undefined ? undefined : { scope: funding?.scope, message: billing };
       const answer = { state: 'refused', message, billing: about } as const;
-      commands.set(id, { result: { by: self, input, answer, doubted: false } });
+      commands.set(id, { result: { by: self, input, answer, news: false } });
     };
     if (spec.spends && funding && !funding.canSpend()) {
       const restricted = funding.blocked && !funding.unavailable;
       refuse(NOT_SENT, fundingSentence(restricted ? 402 : 503));
       return;
     }
-    const sent = { input, key: spec.key?.(input) ?? crypto.randomUUID(), sentAt: Date.now() };
+    const fixed = spec.key?.(input);
+    const isUsable = fixed !== undefined && !commands.isAbandoned(id, fixed);
+    const key = isUsable ? fixed : crypto.randomUUID();
+    const sent = { input, key, sentAt: Date.now() };
     try {
-      keep?.write(target, sent);
+      if (keep && owner) keep.write(owner, sent);
     } catch {
       refuse(
         'Your browser could not keep a record of this request, so it was not sent. Allow this site to store data, then try again.',
@@ -213,13 +261,14 @@ export function useCommand<Input, T>(
   const restart = (sent: Sent<Input>) => {
     if (!mayAct() || commands.get(id)?.open !== sent) return;
     try {
-      keep?.forget(target);
+      if (keep && owner && isKept(sent)) keep.forget(owner);
     } catch {
       // A reload then asks once more. That sends nothing by itself.
       console.warn(`Could not remove the kept command ${spec.name}.`);
     }
+    commands.abandon(id, sent.key);
     const answer = { state: 'idle', message: RESTARTED } as const;
-    commands.set(id, { result: { by: self, input: sent.input, answer, doubted: false } });
+    commands.set(id, { result: { by: self, input: sent.input, answer, news: false } });
   };
 
   const { subject } = spec;
@@ -247,7 +296,7 @@ export function useCommand<Input, T>(
   }
   const offered = ready && !waiting ? run : undefined;
   if (!result) return { subject, state: 'idle', run: offered, clear };
-  const { answer, doubted } = result;
+  const { answer, news } = result;
   if (answer.state === 'idle') return { subject, ...answer, run: offered, clear };
   if (answer.state === 'refused') {
     const { state, code, field, details, retryAt } = answer;
@@ -255,7 +304,7 @@ export function useCommand<Input, T>(
     const input = result.input as Input;
     return { subject, ...refusal, input, run: offered, clear };
   }
-  const message = doubted
+  const message = news
     ? `${spec.outcome.charAt(0).toUpperCase()}${spec.outcome.slice(1)}.`
     : undefined;
   return { subject, state: 'done', value: answer.value as T, message, run: offered, clear };

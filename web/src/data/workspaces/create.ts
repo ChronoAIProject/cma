@@ -25,7 +25,7 @@ export const createWorkspace = defineCommand({
   outcome: 'the Workspace was created',
   shownIn: 'the Workspaces of this Sandbox, under Machine,',
   spends: true,
-  keepsErrors: true,
+  keyLasts: '24 hours',
   send: (client, sandboxId, input: CreateInlineWorkspaceInput, { key, signal }) =>
     client.createInlineWorkspace(sandboxId, input, { idempotencyKey: key, signal }),
   settle: {
@@ -37,7 +37,8 @@ export const createWorkspace = defineCommand({
       const named = workspaces.find(({ name, status }) => name === wanted && status !== 'removed');
       if (!named) return undefined;
       const { createdAt, source } = await client.readWorkspace(named.id, { signal });
-      return Date.parse(createdAt) >= since && sameSource(input.source, source) ? named : undefined;
+      const isNew = Date.parse(createdAt) >= since && sameSource(input.source, source);
+      return isNew ? { value: named } : undefined;
     },
   },
   // From `create_inline` and `admit_workspace` on the server. `forbidden` is missing, because the
