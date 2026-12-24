@@ -20,6 +20,36 @@ const WORKSPACE: &str = "workspace-1";
 const HOME: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const PURGE: &str = "/runtime/agents/agent-1/purge";
 
+#[test]
+fn v4_supervisor_response_literals() {
+    // These two local response types are serialize-only. The hosted client
+    // consumes readiness as a map and decodes failures by HTTP status.
+    let ready = super::Readiness {
+        status: "ready",
+        phase: "installed",
+        boot_id: Some("boot".into()),
+        desktop: Some("starting"),
+    };
+    let literal = r#"{"status":"ready","phase":"installed","boot_id":"boot","desktop":"starting"}"#;
+    assert_eq!(serde_json::to_string(&ready).unwrap(), literal);
+    let decoded: serde_json::Map<String, Value> = serde_json::from_str(literal).unwrap();
+    assert_eq!(decoded["status"], ready.status);
+    assert_eq!(decoded["phase"], ready.phase);
+    assert_eq!(decoded["boot_id"].as_str(), ready.boot_id.as_deref());
+    assert_eq!(decoded["desktop"].as_str(), ready.desktop);
+
+    let failure = super::ProtocolFailure {
+        t: "failure",
+        code: "mutation_authority_conflict".into(),
+        detail: "conflict".into(),
+        retryable: false,
+    };
+    assert_eq!(
+        serde_json::to_string(&failure).unwrap(),
+        r#"{"t":"failure","code":"mutation_authority_conflict","detail":"conflict","retryable":false}"#,
+    );
+}
+
 #[tokio::test]
 async fn v4_posts_reach_the_router_at_literal_paths() {
     let fixture = Fixture::new().await;
