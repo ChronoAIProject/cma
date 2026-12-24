@@ -153,6 +153,22 @@ describe('accepts', () => {
     expect(await rulesFor('<i style={position.style} />;')).toEqual([]);
   });
 
+  it.each([
+    "import './styles/base.css';",
+    "import '../styles/landing-palette.css';",
+    "import '@xyflow/react/dist/style.css';",
+  ])('a sheet for what has no class of ours: %s', async (code) => {
+    expect(await rulesFor(code)).toEqual([]);
+  });
+
+  it('a utility beside a placement that only looks like one of its own', async () => {
+    expect(
+      await rulesFor(
+        'const View = ({ placement }) => <i className={`inline-flex flex-col ${placement}`} />;',
+      ),
+    ).toEqual([]);
+  });
+
   it('a width of its own on a child of the element that takes the placement', async () => {
     expect(
       await rulesFor(`
@@ -230,6 +246,11 @@ describe('refuses', () => {
     "let rowClass; rowClass = 'p-13';",
     "const [rowClass] = useState('p-13');",
     "createElement('i', { className: 'p-13' });",
+    "import { rowClass as className } from './Row';",
+    'const { row: className } = names; <i className={className} />;',
+    'const View = ({ row: rowClass }) => <i className={rowClass} />;',
+    "import { rowClassName } from './Row';",
+    'const View = ({ rowClassName }) => <i className={rowClassName(true)} />;',
     "<i className={rowClassName('p-13')} />;",
     "import { rowClass } from './Row';",
   ])('a class name that lint cannot read: %s', async (code) => {
@@ -249,6 +270,9 @@ describe('refuses', () => {
     '<i style={{ padding: 13 }} />;',
     "<i style={{ width, color: '#f00' }} />;",
     'const row = { zIndex: 37 }; <i style={row} />;',
+    "<i style={wide ? { display: 'contents' } : undefined} />;",
+    "<i style={wide && { display: 'contents' }} />;",
+    '<i style={{ height: open ? height : 0 }} />;',
   ])('a style that is known in advance: %s', async (code) => {
     expect(await rulesFor(code)).toContain('class-names/source');
   });
@@ -266,11 +290,16 @@ describe('refuses', () => {
     "const wideClass = 'max-tablet:w-full'; const View = ({ placement }) => <i className={`${wideClass} ${placement}`} />;",
     "const sizeClasses = { sm: { icon: 'size-8' } }; const View = ({ size, placement }) => <i className={`${sizeClasses[size].icon} ${placement ?? ''}`} />;",
     'const View = ({ placement }) => <Button placement={`w-full ${placement}`} />;',
+    'const View = ({ placement }) => { const allClass = `flex ${placement}`; return <i className={`w-10 ${allClass}`} />; };',
+    'const View = ({ placement }) => <i className={`container ${placement}`} />;',
+    'const View = ({ placement }) => <i className={`inline-10 ${placement}`} />;',
+    'const View = ({ placement }) => <i className={`mbs-2 ${placement}`} />;',
+    'const View = ({ placement }) => <i className={`flex-2 ${placement}`} />;',
   ])('a default that a placement could not change: %s', async (code) => {
     expect(await rulesFor(code)).toContain('class-names/placement-defaults');
   });
 
-  it.each(['h-8', 'bg-primary', 'hover:p-2', 'text-12'])(
+  it.each(['h-8', 'bg-primary', 'hover:p-2', 'text-12', 'block-8', 'flex-col'])(
     'a placement that restyles the control: %s',
     async (classes) => {
       expect(await rulesFor(`<Button placement="${classes}" />;`)).toContain(

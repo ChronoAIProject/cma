@@ -10,7 +10,8 @@ const placementConstant = /[pP]lacementClass(?:es)?$/;
 /** Names for what a caller hands in. Lint has read it there. */
 export const handedIn = /^(?:className|placement)$|(?:ClassName|Placement)$/;
 const builder = /ClassName$/;
-const stylesheet = /\.css(?:\?.*)?$/;
+/** A sheet of ours. Those in `src/styles` and those of a library style what has no class of ours. */
+const stylesheet = /^\.(?!.*\/styles\/[^/]*$).*\.css(?:\?.*)?$/;
 
 const wrappers = new Set([
   'JSXExpressionContainer',
@@ -62,13 +63,14 @@ export default {
       placement:
         'Write placement classes in the attribute or in a constant whose name ends in "PlacementClass".',
       builder:
-        'List this builder in scripts/eslint/tailwind.mjs, so that lint reads its placement.',
+        'List this builder in scripts/eslint/tailwind.mjs. Lint reads its placement only then.',
       stylesheet: 'A converted file takes its style from utilities, not from a sheet.',
-      shared: 'Class constants stay in their file. Share a component or a builder.',
+      shared: 'Class names stay in their file. Share a component or a listed builder.',
+      renamed: 'Lint has not read this value as a class name. Keep its own name.',
       style:
         'Only a value measured at run time may be an inline style. Use utilities for the rest.',
       spread:
-        'This spread could carry a class that lint has not read. Set className or placement after it, or take className out of it.',
+        'This spread could carry a class that lint has not read. Set className or placement after it, or take className out of the rest.',
     },
   },
   create(context) {
@@ -80,6 +82,14 @@ export default {
     function kindOf(name = '') {
       if (placementAttribute.test(name) || placementConstant.test(name)) return placements;
       return classAttribute.test(name) ? classes : undefined;
+    }
+
+    /** Is this a listed builder, or a function of this file whose name says that it is one? */
+    function isBuilder(callee) {
+      if (callee.type !== 'Identifier' || !builder.test(callee.name)) return false;
+      if (Object.hasOwn(builders, callee.name)) return true;
+      const { type, node } = definition(context, callee) ?? {};
+      return type === 'FunctionName' || (type === 'Variable' && isFunction(node.init));
     }
 
     /** `readable` is true where the Tailwind rules read a plain string. */
@@ -123,7 +133,7 @@ export default {
         case 'CallExpression': {
           const parts = joined(node);
           if (parts) next(parts, { readable: false });
-          else if (node.callee.type !== 'Identifier' || !builder.test(node.callee.name)) report();
+          else if (!isBuilder(node.callee)) report();
           return;
         }
         default:
@@ -156,7 +166,9 @@ export default {
         case 'UnaryExpression':
           return isFixed(node.argument);
         case 'ConditionalExpression':
-          return isFixed(node.consequent) && isFixed(node.alternate);
+          return isFixed(node.consequent) || isFixed(node.alternate);
+        case 'LogicalExpression':
+          return node.operator === '&&' && isFixed(node.right);
         case 'ObjectExpression':
           return node.properties.some(({ value }) => value && isFixed(value));
         case 'Identifier': {
@@ -192,7 +204,8 @@ export default {
       ImportDeclaration(node) {
         checkSource(node);
         node.specifiers.forEach((specifier) => {
-          if (node.importKind !== 'type' && classConstant.test(specifier.local.name))
+          const { name } = specifier.local;
+          if (node.importKind !== 'type' && kindOf(name) && !Object.hasOwn(builders, name))
             context.report({ node: specifier, messageId: 'shared' });
         });
       },
@@ -239,8 +252,12 @@ export default {
       },
       Property(node) {
         const kind = kindOf(node.key.name ?? node.key.value);
-        if (kind && node.parent.type === 'ObjectExpression' && !read.has(node))
+        if (node.parent.type === 'ObjectPattern') {
+          const { left = node.value } = node.value;
+          if (!kind && kindOf(nameOf(left))) context.report({ node, messageId: 'renamed' });
+        } else if (kind && !read.has(node)) {
           check(node.value, { ...kind, readable: false });
+        }
       },
       CallExpression({ callee, arguments: parts }) {
         if (callee.type !== 'Identifier' || !builder.test(callee.name)) return;

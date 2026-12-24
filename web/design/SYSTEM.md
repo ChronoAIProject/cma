@@ -28,19 +28,23 @@ The existing global sheets and CSS Modules are being converted one directory at 
 
 ### Theme and lint
 
-`web/src/styles/app.css` holds the theme and lists every converted file in an `@source` line. Tailwind reads only those files, and lint checks exactly the same ones. Add the line when you convert a file. Tailwind reads comments and names in code too, so a word such as `fixed` would become a global class. A unit test refuses that: choose another word. For a name in code, write `@source not inline('…')` if the class has another spelling, as `outline-1` for `outline`, and `@source inline('…')` if it has none.
+`web/src/styles/app.css` holds the theme and lists every converted file in an `@source` line. Tailwind reads only those files, and lint checks exactly the same ones. Add the line when you convert a file. Tailwind reads comments and names in code too, so a word such as `fixed` would become a global class. A unit test refuses that: choose another word. For a name in code, write `@source not inline('…')` if the class has another spelling, as `outline-1` for `outline`. If it has none, write `@source inline('…')`. While an old sheet still uses the name, exclude it all the same.
 
 `web/index.html` links `app.css` before every other sheet. A rule of an unconverted page therefore wins over a utility of the same strength. `npm run check:styles` checks this order in the build.
 
 A step is named by its size, such as `text-14` and `rounded-10`. Spacing counts in units of four pixels, so `p-3.5` is 14 px. Use the nearest step. Add a step only when several places need it, and state the reason in the pull request.
 
-Write class strings in the attribute, or in a constant whose name ends in `Class` or `Classes`. Lint reads only those and refuses class names from anywhere else, such as a default value, an imported constant, or a spread. A converted file imports no sheet. Use an inline `style` only for a value measured at run time. Do not use arbitrary values other than grid templates, relative `calc()` sizes, and safe areas. `eslint --fix` sorts the classes.
+Write class strings in the attribute, or in a constant whose name ends in `Class` or `Classes`. Lint reads only those and refuses class names from anywhere else, such as a default value or an imported constant. Where a component spreads the rest of its props, take `className` out of the rest, or set `className` or `placement` after the spread. Use an inline `style` only for a value measured at run time.
+
+A converted file imports no sheet of its own. Two exceptions remain: the sheets in `web/src/styles/`, most of which `App.tsx` loads, and the sheet of a library, such as the one of React Flow.
+
+Do not use arbitrary values other than grid templates, relative `calc()` sizes, and safe areas. `eslint --fix` sorts the classes.
 
 ### Placement and overlays
 
 Pass layout utilities to `placement`: margins, grid positioning, alignment, flex, order, insets, and inline sizes. An unconverted caller passes a module-local `styles.<name>Placement` class with the same limits. The shared component owns colors, borders, fonts, and focus treatments, and takes no `className`.
 
-A shared component that needs a value of its own for one of these properties writes `base:` directly before the utility, as in `base:w-10` or `max-sidebar:base:w-11`. Such a class has no strength, so every caller wins. An old rule on a bare element, such as `nav button`, wins too. Margins have no such default, because the reset in `base.css` would win.
+A shared component that needs a value of its own for one of these properties writes `base:` directly before the utility, as in `base:w-10` or `max-sidebar:base:w-11`. Instead of `size-8` it writes `h-8 base:w-8`. Such a class has no strength, so every caller wins. An old rule on a bare element, such as `nav button`, wins too. Margins have no such default, because the reset in `base.css` would win. Let the parent set the distance, with `gap`.
 
 For React Aria overlays, use variants of React Aria's state attributes such as `data-entering:`, `data-focused:`, and `data-placement`. Portals preserve the classes. Use the shared layer tokens and variants for overlay presentation.
 

@@ -1,11 +1,25 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { posix } from 'node:path';
+import { join, posix } from 'node:path';
 import tailwind from 'eslint-plugin-better-tailwindcss';
+import { __unstable__loadDesignSystem as loadDesignSystem } from 'tailwindcss';
 import classNameSource from './class-name-source.mjs';
 import placementDefaults from './placement-defaults.mjs';
+import { placementUtilities } from './placement-utilities.mjs';
 
+/*
+ * These rules catch mistakes, not somebody who works around them. Known gaps: a class name made in
+ * `.map()`, `classList.add()`, a constant inside a style, a child's size as in `*:w-10`, a second
+ * class property beside `placement`, and a line without a color such as `border` or `ring-2`.
+ */
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
 const entry = 'src/styles/app.css';
+const css = readFileSync(join(root, entry), 'utf8');
+/** What a placement may set, without margins, and what sets such a property among others. */
+const { layout, position, touching } = placementUtilities(
+  await loadDesignSystem(css, { base: join(root, posix.dirname(entry)) }),
+);
 const strings = [{ type: 'strings' }, { type: 'objectValues' }];
 
 /** The argument that holds a placement, for each builder that converted files call. */
@@ -44,16 +58,6 @@ const legacyHooks = ['^button$'];
 /** Where the utility starts, after any variants. */
 const at = '(?:^|:)';
 
-/** The utilities of a placement. A margin has no default, see the `base` variant in app.css. */
-const position = [
-  '(?:self|justify-self|place-self|order|col|row|basis)-\\S+',
-  '(?:grow|shrink)(?:-\\S+)?',
-  'flex-(?:1|auto|none|initial)',
-  '(?:inset(?:-[xy])?|top|right|bottom|left|start|end)-\\S+',
-  '(?:absolute|relative|sticky|fixed|static)',
-  '(?:min-|max-)?w-\\S+',
-].join('|');
-const layout = `m[trblxyse]?-\\S+|${position}`;
 const variants = '(?:[\\w-]+(?:\\[[^\\]]*\\])?(?:/[\\w-]+)?:)*';
 /** The arbitrary values that rule 2 of the frontend rules allows. */
 const allowed = [
@@ -89,9 +93,9 @@ const restricted = [
     message: 'Use a line color of the theme.',
   },
   {
-    pattern: `${at}base:(?!-?(?:${position})$)`,
+    pattern: `${at}base:(?!(?:${position})$)`,
     message:
-      'base: is only for what a placement may change except margins, and stands directly before the utility.',
+      'base: is only for what a placement may change except margins, and stands directly before the utility. Let the parent set a distance, with gap.',
   },
   { pattern: `${at}(?:min-|max-)?h-screen$`, message: 'Use dvh, which excludes mobile toolbars.' },
   { pattern: '(?:^|:)!|!$', message: 'Utilities need no !important.' },
@@ -105,7 +109,6 @@ export function convertedFiles(css) {
 }
 
 export function tailwindConfig() {
-  const css = readFileSync(fileURLToPath(new URL(`../../${entry}`, import.meta.url)), 'utf8');
   return {
     files: convertedFiles(css),
     ignores: ['**/*.test.*'],
@@ -120,7 +123,7 @@ export function tailwindConfig() {
     settings: {
       'better-tailwindcss': {
         entryPoint: entry,
-        cwd: fileURLToPath(new URL('../../', import.meta.url)),
+        cwd: root,
         selectors: [...classSelectors, ...placementSelectors],
       },
     },
@@ -128,7 +131,7 @@ export function tailwindConfig() {
       'class-names/source': ['error', { builders, sides }],
       'class-names/placement-defaults': [
         'error',
-        { restrict: `^(?!.*\\bbase:)${variants}-?(?:${layout}|size-\\S+)$` },
+        { restrict: `^(?!.*\\bbase:)${variants}(?:${touching})$` },
       ],
       'tailwind/no-unknown-classes': ['error', { selectors: classSelectors, ignore: legacyHooks }],
       'tailwind-placement/no-unknown-classes': [
@@ -152,7 +155,7 @@ export function tailwindConfig() {
           selectors: placementSelectors,
           restrict: [
             {
-              pattern: `^(?!${variants}-?(?:${layout})$|(?:top|bottom|left|right|start|end)$)`,
+              pattern: `^(?!${variants}(?:${layout})$|(?:top|bottom|left|right|start|end)$)`,
               message:
                 'A caller may only place a shared control: margin, grid, flex, inset or width.',
             },

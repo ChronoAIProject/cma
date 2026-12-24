@@ -17,7 +17,7 @@ export default {
       },
     ],
     messages: {
-      base: 'A placement could not change "{{word}}" reliably. Write it with base: before the utility.',
+      base: 'A placement could not change "{{word}}" reliably. Write it with base: before the utility, and size-8 as h-8 base:w-8. Let the parent set a distance, with gap.',
     },
   },
   create(context) {
@@ -57,12 +57,16 @@ export default {
       }
     }
 
-    /** Does this part come from the caller? */
+    /** Does this part come from the caller, also through a constant? */
     function isHandedIn(original) {
       const node = unwrap(original);
       switch (node?.type) {
         case 'Identifier':
-          return handedIn.test(node.name);
+          return handedIn.test(node.name) || isHandedIn(definition(context, node)?.node.init);
+        case 'ArrayExpression':
+          return node.elements.some(isHandedIn);
+        case 'CallExpression':
+          return isHandedIn(joined(node));
         case 'LogicalExpression':
           return isHandedIn(node.left) || isHandedIn(node.right);
         case 'ConditionalExpression':
