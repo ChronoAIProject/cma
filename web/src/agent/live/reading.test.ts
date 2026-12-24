@@ -289,6 +289,41 @@ it('keeps the reason and the waiting time when a part of a failed load arrives l
   h.close();
 });
 
+it('asks for the details of a restarted Agent until they are there, beside a repair that fails', async () => {
+  const h = await opened();
+  const failure = new ApiError(503, 'Unavailable', 'unavailable');
+  h.load.mockRejectedValue(failure);
+  h.readDetails.mockRejectedValue(failure);
+  h.live.restarted();
+  await advance(60_000);
+  expect(h.state()).toMatchObject({ restarting: true, historyUnavailable: true });
+  h.readDetails.mockResolvedValue(details);
+  await advance(30_000);
+  expect(h.state()).toMatchObject({ restarting: false, historyUnavailable: true });
+  h.readDetails.mockClear();
+  await advance(120_000);
+  expect(h.readDetails).not.toHaveBeenCalled();
+  h.close();
+});
+
+it('asks for the details of a restarted Agent again after the time that the server named', async () => {
+  const h = await opened();
+  h.readDetails.mockRejectedValue(busy(20));
+  h.live.refreshDetails();
+  await advance(1000);
+  h.live.restarted();
+  await advance(18_999);
+  expect(h.readDetails).toHaveBeenCalledOnce();
+  await advance(1);
+  expect(h.readDetails).toHaveBeenCalledTimes(2);
+  expect(h.state()).toMatchObject({ restarting: true });
+  h.readDetails.mockResolvedValue(details);
+  await advance(20_000);
+  expect(h.readDetails).toHaveBeenCalledTimes(3);
+  expect(h.state()).toMatchObject({ restarting: false });
+  h.close();
+});
+
 it.each([
   ['access is refused', new ApiError(403, 'Forbidden', 'forbidden')],
   ['the account has changed', new IdentityChangedError()],

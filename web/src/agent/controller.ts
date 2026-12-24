@@ -262,7 +262,7 @@ export function useAgentController(
       : resourceAvailability,
     progressObservation,
     setupAuthority,
-    pending: pending ?? (state.status === 'ready' && state.restarting ? 'restart' : undefined),
+    pending: pending ?? (controlReadiness.restartPending(state) ? 'restart' : undefined),
     initialSendPending: pending === 'send' && initialSend,
     actionError: actionError ?? preparationError ?? streamError,
     streamError,

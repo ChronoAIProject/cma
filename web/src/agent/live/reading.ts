@@ -203,6 +203,11 @@ export class Reading {
     this.details.request();
   }
 
+  private get restarting() {
+    const state = this.owner.state();
+    return isReady(state) && state.restarting === true;
+  }
+
   /** A hint is dropped while the server wants to be left alone. The next one asks again. */
   refreshDetails() {
     if (isReady(this.owner.state()) && !this.details.held) this.details.request();
@@ -356,6 +361,8 @@ export class Reading {
         ? { ...retained, historyRetryAt: retryAt }
         : agentReadFailure(error, retryAt),
     );
+    // A repair shows nothing before its end, and it may fail again.
+    if (this.restarting) this.details.request(retryAt);
     return wait;
   }
 
@@ -425,7 +432,8 @@ export class Reading {
       this.details.holdUntil(Date.now() + wait);
       const named = serverDelay(error);
       if (named !== undefined) this.detailsRetryAt = Date.now() + named;
-      this.detailsFailed = !this.detailsFailed;
+      // Without a hint once more is enough, but an accepted restart waits for its result.
+      this.detailsFailed = !this.detailsFailed || this.restarting;
       console.warn('[agent.detail] Metadata refresh unavailable.', {
         retryScheduled: this.detailsFailed,
         cooldownMs: wait,

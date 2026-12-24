@@ -13,6 +13,11 @@ export function agentRestartReady(state: AgentResourceState, agentId: string | u
   );
 }
 
+/** A restart was accepted, and nothing newer than the stop is known yet. */
+export function restartPending(state: AgentResourceState): boolean {
+  return state.status === 'ready' && state.restarting === true && state.detail.status === 'stopped';
+}
+
 /** A verified live head supplies control targets independently of old activity. */
 export function controlBaselineReady(
   state: AgentResourceState,
