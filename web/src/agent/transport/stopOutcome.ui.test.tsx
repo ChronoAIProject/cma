@@ -113,6 +113,26 @@ it('sends nothing for a takeover while an accepted Stop waits for the reply to e
   view.unmount();
 });
 
+it('keeps the Stop of an Agent while another Agent is open', async () => {
+  const h = active();
+  const view = renderHook(({ id }) => useAgentController(h.client, id), {
+    initialProps: { id: 'agt_1' },
+  });
+  await waitFor(() => expect(h.streaming).toBe(true));
+  await act(() => view.result.current.interrupt());
+  await waitFor(() => expect(view.result.current.stop.phase).toBe('stopping'));
+  view.rerender({ id: 'agt_2' });
+  expect(view.result.current.stop.phase).toBe('unavailable');
+  await act(async () => {});
+  expect(view.result.current.stop.phase).toBe('unavailable');
+  view.rerender({ id: 'agt_1' });
+  await waitFor(() => expect(view.result.current.state.status).toBe('ready'));
+  expect(view.result.current.stop.phase).toBe('stopping');
+  await act(() => view.result.current.interrupt());
+  expect(h.control).toHaveBeenCalledOnce();
+  view.unmount();
+});
+
 describe('a press while the server asked to wait', () => {
   it('tells a takeover that nothing was sent and when to try again', async () => {
     const h = active();

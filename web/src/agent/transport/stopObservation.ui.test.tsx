@@ -276,6 +276,8 @@ it('honors Retry-After when an explicit Stop history check is throttled', async 
     status: 'error',
     retryAt: Date.now() + 10_000,
   });
+  // The page shows the wait instead of the conversation. What is known of the Stop stays.
+  expect(view.result.current.stop).toMatchObject({ phase: 'stopping', overdue: true });
   const reads = read.mock.calls.length;
   act(() => {
     check();

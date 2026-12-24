@@ -1,5 +1,4 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { Composer } from './Composer';
@@ -63,36 +62,6 @@ it.each([{ stop: stopUnavailable('unbound') }, { busy: true }, { stop: sending }
     expect(screen.queryByText('Running Sandbox commands may continue.')).not.toBeInTheDocument();
     fireEvent.keyDown(screen.getByRole('textbox', { name: 'Message' }), { key: 'Escape' });
     expect(current.onStop).not.toHaveBeenCalled();
-  },
-);
-
-it.each(['Escape', 'button'] as const)(
-  'deduplicates %s and click while Stop is pending',
-  (first) => {
-    const onStop = vi.fn();
-    function Owned() {
-      const [stop, setStop] = useState<StopState>(readyStop);
-      return (
-        <Composer
-          {...props()}
-          stop={stop}
-          onStop={() => {
-            onStop();
-            setStop(sending);
-          }}
-        />
-      );
-    }
-    render(<Owned />);
-    const field = screen.getByRole('textbox', { name: 'Message' });
-    const button = screen.getByRole('button', { name: 'Stop response' });
-    if (first === 'Escape') fireEvent.keyDown(field, { key: 'Escape' });
-    else fireEvent.click(button);
-    fireEvent.keyDown(field, { key: 'Escape' });
-    fireEvent.click(button);
-    expect(onStop).toHaveBeenCalledOnce();
-    expect(button).toBeDisabled();
-    expect(screen.queryByText('Esc to stop')).not.toBeInTheDocument();
   },
 );
 

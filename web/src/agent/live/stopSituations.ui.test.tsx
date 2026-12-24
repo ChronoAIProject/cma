@@ -1,3 +1,4 @@
+import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import type { AuthState } from '../../auth/types';
@@ -717,6 +718,52 @@ describe('what a person sees of Stop and what a press sends', () => {
       vi.restoreAllMocks();
     }
   });
+});
+
+it.each(['Escape', 'button'] as const)(
+  'sends one Stop for %s and a second press in the same moment',
+  async (first) => {
+    const stage = await openStage();
+    server.neverAnswers(stage.h);
+    const field = screen.getByRole('textbox', { name: 'Message' });
+    const button = screen.getByRole('button', { name: 'Stop response' });
+    const escape = () => fireEvent.keyDown(field, { key: 'Escape' });
+    const before = stage.requests.length;
+    await act(async () => {
+      if (first === 'Escape') escape();
+      else fireEvent.click(button);
+      escape();
+      fireEvent.click(button);
+    });
+    await stage.settle();
+    expect(stage.sent(before)).toEqual(stop);
+    expect(stopScreen()).toEqual(stopping);
+    stage.close();
+  },
+);
+
+it('shows no Stop while "Check status" waits for a busy server, and the same Stop after it', async () => {
+  const stage = await openStage();
+  server.stillDelivering(stage.h);
+  await stage.press();
+  await stage.wait(30_000);
+  const overdue = stopScreen();
+  expect(overdue).toMatchObject({ header: 'Stopping', actions: ['Check status'] });
+  stage.readAgent.mockRejectedValueOnce(
+    new ApiError(429, 'Busy', 'rate_limited', undefined, 10_000),
+  );
+  const before = stage.requests.length;
+  await stage.press('Check status');
+  expect(stopScreen()).toMatchObject({ button: 'absent', actions: [] });
+  expect(screen.queryByText(/Stop|Interruption/)).toBeNull();
+  await stage.settle(9999);
+  expect(stage.sent(before)).toEqual(['reload the conversation']);
+  expect(stopScreen()).toMatchObject({ button: 'absent', actions: [] });
+  await stage.settle(1);
+  expect(stage.sent(before).slice(0, 2)).toEqual(Array(2).fill('reload the conversation'));
+  expect(stopScreen()).toEqual(overdue);
+  expect(stage.h.control).toHaveBeenCalledOnce();
+  stage.close();
 });
 
 it('can stop the next response after one failed with an unanswered Stop', async () => {
