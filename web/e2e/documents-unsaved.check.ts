@@ -334,7 +334,7 @@ test('LOCAL unsaved document survives Usage and same-owner session renewal witho
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
   const usage = page.getByRole('dialog', { name: 'Your usage' });
   await expect(usage).toBeVisible();
-  expect(await page.evaluate(() => window.history.state.usageBackground)).toBe(
+  expect(await page.evaluate(() => window.history.state.__tempLocation.href)).toBe(
     `/artifacts/${documentId}`,
   );
   await expect(confirm(page)).toHaveCount(0);

@@ -1,6 +1,7 @@
 import { test, expect, type Dialog } from '@playwright/test';
 import { LocalDocuments, documentId } from './documents.fixture';
 import { routeHistoryBot } from './bot-history.fixture';
+import { openInApp } from './navigation.fixture';
 
 test('LOCAL legacy history without a native index preserves Stay, Back, Forward and every entry', async ({
   page,
@@ -164,11 +165,7 @@ test('LOCAL successful Bot creation preserves dirty-document history without a n
   await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
   const entry = () => page.evaluate(() => ({ path: location.pathname, state: history.state }));
   const entries = [await entry()];
-  await page.evaluate(() =>
-    window.dispatchEvent(
-      new CustomEvent('cma:route-request', { detail: '/bots/new', cancelable: true }),
-    ),
-  );
+  await openInApp(page, '/bots/new');
   const wizard = page.getByRole('region', { name: 'New consumer', exact: true });
   await wizard.getByLabel('Consumer name', { exact: true }).fill('History consumer');
   await page.evaluate(() =>
@@ -186,11 +183,7 @@ test('LOCAL successful Bot creation preserves dirty-document history without a n
   await expect(page).toHaveURL(/\/bots\/bot_history$/);
   await expect(page.getByRole('heading', { name: 'History consumer', exact: true })).toBeVisible();
   entries.push(await entry());
-  await page.evaluate(() =>
-    window.dispatchEvent(
-      new CustomEvent('cma:route-request', { detail: '/artifacts', cancelable: true }),
-    ),
-  );
+  await openInApp(page, '/artifacts');
   await page.getByRole('button', { name: 'Yours', exact: true }).click();
   await expect(page.getByRole('link', { name: /Product brief/ })).toBeVisible();
   const library = await entry();
