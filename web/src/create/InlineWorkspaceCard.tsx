@@ -65,7 +65,7 @@ export function InlineWorkspaceCard({
   const failure = command.failure;
   const duplicateName = !failure?.uncertain && failure?.code === 'workspace_name_conflict';
   const nameConflict = duplicateName && submittedName === effectiveName;
-  const submitUnavailable = command.pending || (!failure?.uncertain && !ready);
+  const submitUnavailable = command.pending || command.waiting || (!failure?.uncertain && !ready);
 
   const submit = () => {
     if (!ready) return;

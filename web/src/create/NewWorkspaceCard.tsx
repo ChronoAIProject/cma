@@ -83,7 +83,7 @@ export function NewWorkspaceCard({
           </Button>
           <Button
             variant="primary"
-            disabled={command.pending || (!command.failure?.uncertain && !ready)}
+            disabled={command.pending || command.waiting || (!command.failure?.uncertain && !ready)}
             onClick={command.failure?.uncertain ? command.retry : submit}
           >
             {command.pending

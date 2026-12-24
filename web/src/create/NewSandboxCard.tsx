@@ -126,7 +126,7 @@ function SandboxCard({
   const ready =
     profile !== undefined && (!profile.requiresConfirmation || confirmed) && !nameInvalid;
   const submit = () => {
-    if (needsSignIn || storageError) return;
+    if (command.waiting || needsSignIn || storageError) return;
     if (command.failure?.uncertain) {
       command.retry();
       return;
@@ -163,6 +163,7 @@ function SandboxCard({
             variant="primary"
             disabled={
               command.pending ||
+              command.waiting ||
               needsSignIn ||
               !!storageError ||
               (!command.failure?.uncertain && (funding?.blocked || !ready))

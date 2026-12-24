@@ -118,6 +118,7 @@ export function NewAgentCard({
               variant="primary"
               disabled={
                 command.pending ||
+                command.waiting ||
                 (!command.failure?.uncertain &&
                   (titleInvalid || messageInvalid || profile === undefined))
               }
