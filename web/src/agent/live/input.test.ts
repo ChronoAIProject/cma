@@ -48,7 +48,7 @@ const phases = {
   accepted: { ...hello, delivery: sent },
   'in review': { ...hello, delivery: { ...sent, notice: 'review' } },
   'status unread': { ...hello, delivery: { ...sent, notice: 'unknown' } },
-  // The conversation has the text now, and the record does not keep a copy of it.
+  // The conversation has the text now, and the record does not keep a copy of it before the end.
   started: { ...hello, text: '', delivery: { ...sent, started: true } },
   'started, in review': {
     ...hello,
@@ -59,8 +59,8 @@ const phases = {
   'ended, in the box': { ...hello, delivery: expired },
   lost: { ...hello, delivery: lost },
   'lost, in the box': { ...hello, delivery: lost },
-  'started, lost': { ...hello, text: '', delivery: lost },
-  'started, lost, in the box': { ...hello, text: '', delivery: lost },
+  // After a page load, the conversation can come later than the status.
+  'lost, without its text': { ...hello, text: '', delivery: lost },
 } as const satisfies Record<string, OwnMessage>;
 type Phase = keyof typeof phases;
 const allPhases = Object.keys(phases) as Phase[];
@@ -129,7 +129,6 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
       'unknown, in the box': 'unknown',
       'ended, in the box': 'ended',
       'lost, in the box': 'lost',
-      'started, lost, in the box': 'started, lost',
     },
   },
   dismissed: {
@@ -144,8 +143,7 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
       'ended, in the box': 'gone',
       lost: 'gone',
       'lost, in the box': 'gone',
-      'started, lost': 'gone',
-      'started, lost, in the box': 'gone',
+      'lost, without its text': 'gone',
       'in review': 'gone',
       'started, in review': 'gone',
       'status unread': 'gone',
@@ -159,8 +157,7 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
       'status unread': 'started',
       ended: 'gone',
       'ended, in the box': 'gone',
-      lost: 'started, lost',
-      'lost, in the box': 'started, lost, in the box',
+      'lost, without its text': 'lost',
     },
   },
   'the conversation shows the same text of another command': {
@@ -184,8 +181,8 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
       accepted: 'lost',
       'in review': 'lost',
       'status unread': 'lost',
-      started: 'started, lost',
-      'started, in review': 'started, lost',
+      started: 'lost, without its text',
+      'started, in review': 'lost, without its text',
     },
   },
   // A question without an answer takes back nothing that is known.
@@ -439,6 +436,18 @@ describe('a message whose command is not known', () => {
     expect(change(having(interruption), ...events).messages).toEqual(left);
   });
 
+  it('that interrupts is not a message of this tab with the same text that was dismissed', () => {
+    const dismissed = change(having(phases['status unread'], { ...interruption, id: 'key-2' }), {
+      type: 'discarded',
+      id: 'key-1',
+    });
+    // The list can name it once more before it starts. It is still one of this tab.
+    for (const events of [[], [listed(row('cmd-1', 'Hello'))]]) {
+      const after = change(dismissed, ...events, shown(11, 'Hello', 'cmd-1'), ends('ran'));
+      expect(after.messages).toEqual([{ ...interruption, id: 'key-2' }]);
+    }
+  });
+
   it('that interrupts is one of two equal ones, so the other stays', () => {
     const twins = having(interruption, { ...interruption, id: 'key-2' });
     expect(change(twins, shown(11, 'Hello', 'cmd-9')).messages).toMatchObject([
@@ -541,10 +550,15 @@ describe('the messages that wait', () => {
     const start = shown(11, 'Hello', 'cmd-1');
     const shownThenLost = change(own, start, ends('uncertain'));
     expect(screen(shownThenLost)).toEqual([`${notice}: Hello`]);
-    // The record has no copy of the text, and a new page reads the conversation first.
-    const saved = savedInput(shownThenLost);
-    expect(JSON.stringify(saved)).not.toContain('Hello');
-    expect(screen(change(restoredInput(saved), start))).toEqual([`${notice}: Hello`]);
+    // The conversation of a shared Agent never says which command a message is from.
+    const reloaded = change(restoredInput(savedInput(shownThenLost)), shown(11, 'Hello'));
+    expect(screen(reloaded)).toEqual([`${notice}: Hello`]);
+    const [message] = onScreen(reloaded).others;
+    expect(messageView(reloaded, message!, NOW).actions).toContainEqual({
+      type: 'returned',
+      label: 'Restore to draft',
+      enabled: true,
+    });
     const dismissed = change(shownThenLost, { type: 'discarded', id: 'key-1' });
     expect(screen(dismissed)).toEqual([]);
     expect(change(dismissed, ends('uncertain'))).toBe(dismissed);
