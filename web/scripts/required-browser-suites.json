@@ -54,7 +54,7 @@
       "buttons settle to none when pressed with motion preference reduce",
       "buttons keep the quiet variant readable while it waits",
       "hover, focus and press ease in, and change at once under reduced motion",
-      "a text field draws one edge, around the glyph and the input",
+      "a text field keeps one border around the glyph and the input",
       "picker rows show hover, focus and selection in different ways",
       "each state of the dot has its colour, and only running moves",
       "a skeleton sweeps quietly, and lies still under reduced motion",
