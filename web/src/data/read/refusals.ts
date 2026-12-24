@@ -1,10 +1,10 @@
 import { ApiError } from '@cma/client';
-import { hashKey, notifyManager, type QueryClient } from '@tanstack/react-query';
+import { hashKey, notifyManager, type QueryClient, type QueryMeta } from '@tanstack/react-query';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { ReadAccount } from './account';
 import { elapsed, now, type Moment } from './clock';
 import { askAgain } from './askAgain';
-import type { About, IsRefused } from './spec';
+import type { IsRefused, Resource } from './spec';
 
 const refusalStatuses = [401, 403, 404, 410] as const;
 export type RefusalStatus = (typeof refusalStatuses)[number];
@@ -19,10 +19,24 @@ export interface OpenRead {
   readonly queryHash: string;
   /** The same for every input of the endpoint. */
   readonly endpoint: string;
-  readonly about?: About;
+  /** What the value belongs to. It is hidden with that. */
+  readonly resource: Resource | undefined;
+  /** Whether a refusal of the read is a refusal of the resource. */
+  readonly covers: boolean;
   /** Keep the read open without showing it. Returns how to close it. */
   readonly watch: (account: ReadAccount) => () => void;
 }
+
+/** What `requestAnswer` needs to know about the value as well. */
+export interface OpenReadOf<T> extends OpenRead {
+  /** Ask about every resource that the value names. Missing if it can name none. */
+  readonly rows: ((value: T, isRefused: IsRefused) => void) | undefined;
+}
+
+export const metaOf = ({ resource, rows }: OpenReadOf<never>): QueryMeta => ({
+  resource,
+  hasRows: rows !== undefined,
+});
 
 /** The server refused a read. Only a success of the same read ends that. */
 interface Refusal {
@@ -40,7 +54,7 @@ const longestPause = 300_000;
 declare module '@tanstack/react-query' {
   interface Register {
     queryMeta: {
-      readonly about?: About;
+      readonly resource?: Resource;
       /** The value names resources that other reads can find to be refused. */
       readonly hasRows?: boolean;
     };
@@ -76,10 +90,11 @@ function replace(ledger: Ledger, refusals: readonly Refusal[]) {
 const kinds = ['agent', 'workspace', 'sandbox', 'bot', 'document'] as const;
 type Place = Partial<Record<(typeof kinds)[number], string>>;
 
-/** Whether the resource is the refused one or lies inside it. */
-function isWithin(resource: Place | undefined, refused: Place | undefined): boolean {
-  const kind = refused && kinds.find((name) => refused[name] !== undefined);
-  return kind !== undefined && resource?.[kind] === refused?.[kind];
+/** Whether the resource is the one that a read is about, or lies inside it. */
+function isCovered(resource: Place | undefined, read: Pick<OpenRead, 'resource' | 'covers'>) {
+  const refused: Place = (read.covers && read.resource) || {};
+  const kind = kinds.find((name) => refused[name] !== undefined);
+  return kind !== undefined && resource?.[kind] === refused[kind];
 }
 
 export function refuse(account: ReadAccount, read: OpenRead, error: RefusalError) {
@@ -94,17 +109,18 @@ export function refuse(account: ReadAccount, read: OpenRead, error: RefusalError
 }
 
 /** The server answers the read again. Whatever its refusal took away is asked for again. */
-export function lift(account: ReadAccount, { queryHash, about }: OpenRead) {
+export function lift(account: ReadAccount, lifted: OpenRead) {
+  const { queryHash } = lifted;
   const ledger = ledgerOf(account);
   const others = ledger.refusals.filter(({ read }) => read.queryHash !== queryHash);
   if (others.length === ledger.refusals.length) return;
   replace(ledger, others);
-  if (!about) return;
+  if (!lifted.covers) return;
   const { cache, key } = account;
   // Access can come back with fewer rights, so what was read before the refusal is not shown.
   void cache.resetQueries({
     queryKey: key,
-    predicate: (query) => query.queryHash !== queryHash && isWithin(query.meta?.about, about),
+    predicate: (query) => query.queryHash !== queryHash && isCovered(query.meta?.resource, lifted),
   });
   void cache.invalidateQueries({
     queryKey: key,
@@ -129,7 +145,7 @@ export function recheckRows(
     if (elapsed(refusal.asked) < refusal.pause) continue;
     let named = false;
     visit((resource) => {
-      named ||= isWithin(resource, read.about);
+      named ||= isCovered(resource, read);
       return false;
     });
     if (!named) continue;
@@ -141,7 +157,7 @@ export function recheckRows(
 }
 
 /** What the account is refused, as far as it concerns this read. */
-export function useRefusals(account: ReadAccount, queryHash: string, about: About | undefined) {
+export function useRefusals(account: ReadAccount, { queryHash, resource }: OpenRead) {
   const ledger = ledgerOf(account);
   const subscribe = useCallback(
     (notify: () => void) => {
@@ -152,7 +168,7 @@ export function useRefusals(account: ReadAccount, queryHash: string, about: Abou
   );
   const refusals = useSyncExternalStore(subscribe, () => ledger.refusals);
   const own = refusals.find(({ read }) => read.queryHash === queryHash);
-  const refusal = own ?? refusals.find(({ read }) => isWithin(about, read.about));
+  const refusal = own ?? refusals.find(({ read }) => isCovered(resource, read));
 
   // The refused read may have no page any more. As long as this page shows its refusal,
   // it keeps that read open, because only that read can end it.
@@ -160,7 +176,7 @@ export function useRefusals(account: ReadAccount, queryHash: string, about: Abou
   useEffect(() => elsewhere?.watch(account), [elsewhere, account]);
 
   const isRefused: IsRefused = useCallback(
-    (resource) => refusals.some(({ read }) => isWithin(resource, read.about)),
+    (row) => refusals.some(({ read }) => isCovered(row, read)),
     [refusals],
   );
   return { error: refusal?.error, elsewhere, isRefused };

@@ -54,7 +54,7 @@ export function useRead<Input extends ReadInput, T>(
   const account = useReadAccount();
   const { options, read } = readOptions(account, spec, input);
   const { queryHash } = read;
-  const { error: refusal, elsewhere, isRefused } = useRefusals(account, queryHash, read.about);
+  const { error: refusal, elsewhere, isRefused } = useRefusals(account, read);
   const query = useQuery({
     ...options,
     enabled: options.enabled && !elsewhere,
