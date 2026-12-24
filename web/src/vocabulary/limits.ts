@@ -31,7 +31,7 @@ export function modelLimitMessage(code: string): string | undefined {
   return Object.hasOwn(modelLimits, code) ? modelLimits[code] : undefined;
 }
 
-function utcTime(time: Date): string {
+export function utcTime(time: Date): string {
   return new Intl.DateTimeFormat(undefined, {
     year: 'numeric',
     month: 'short',
