@@ -39,7 +39,7 @@ const command = (given: Partial<V2CommandStatus>) =>
     ...given,
   }) as V2CommandStatus;
 
-function open(messages = [accepted], awaitsList = false) {
+function open(messages = [accepted], awaitsList = false, withQuestions = true) {
   const store = new InputStore(
     { read: () => savedInput({ ...noInput, messages }), write: () => {} },
     () => 'sign-in-1',
@@ -65,7 +65,7 @@ function open(messages = [accepted], awaitsList = false) {
     },
   };
   const lookUp = vi.fn<(id: string) => Promise<void>>().mockResolvedValue();
-  const sent = new SentMessages(store, questions, lookUp, awaitsList);
+  const sent = new SentMessages(store, withQuestions ? questions : undefined, lookUp, awaitsList);
   sent.permit(true);
   return {
     sent,
@@ -394,5 +394,39 @@ describe('the status of a message', () => {
     });
     await page.sent.ask({ check: async () => {}, status, readable: async () => true });
     expect(status).toHaveBeenCalledOnce();
+  });
+});
+
+describe('without a question for what became of a message', () => {
+  /** The older protocol names the turn of a message instead of its command. */
+  const inTurn12: InputMessage = {
+    ...accepted,
+    delivery: { phase: 'accepted', commandId: '12' },
+  };
+  const started = { messages: [row(13, 'Hello', '12')], cursor: 13, activeRunId: '12' };
+
+  it('it stands there as sent until the conversation shows its turn, and then it is over', async () => {
+    const page = open([inTurn12], false, false);
+    page.sent.showConversation({ messages: [row(11, 'Hello', '10')], cursor: 12 });
+    page.sent.follow();
+    await settle(600_000);
+    expect(page.messages()).toMatchObject([{ text: 'Hello', delivery: { phase: 'accepted' } }]);
+    page.sent.showConversation(started);
+    expect(page.messages()).toEqual([]);
+    expect(page.asked).toEqual([]);
+  });
+
+  it('it is over at once if the conversation was faster than the answer', async () => {
+    const waiting: InputMessage = { ...accepted, delivery: { phase: 'unconfirmed' } };
+    const page = open([waiting], false, false);
+    page.lookUp.mockImplementation(async (id) => {
+      const result = { state: 'accepted', commandId: '12' } as const;
+      page.report({ type: 'answered', id, result });
+    });
+    // The text says that this may be the message, so it is asked for again.
+    page.sent.showConversation(started);
+    await settle();
+    expect(page.lookUp).toHaveBeenCalledWith('key-1');
+    expect(page.messages()).toEqual([]);
   });
 });

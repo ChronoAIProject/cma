@@ -2,8 +2,10 @@ import type { V2AgentEventItem, V2CommandStatus } from '@cma/client';
 import type { AgentDetail, AgentLiveEvent, WorkspaceDetail } from '../../api/types';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from '../transport/client';
+import type { ChangeServer } from './changeDelivery';
 import type { RecordPlace } from './earlierMessages';
-import type { QueueRow } from './input';
+import type { InterruptRequest, MessageRequest, QueueRow } from './input';
+import type { InputServer, StatusServer } from './inputDelivery';
 
 /** Where an Agent lives. It never moves, so an answer that names another place is refused. */
 export interface Place {
@@ -113,6 +115,25 @@ export interface Connection {
   readonly session?: AgentV2Session;
 }
 
+/** The conversation that is open, for a protocol whose answer to a message carries its events. */
+export interface OpenConversation {
+  /** Pauses the stream until `end`. Absent if the stream brings everything. */
+  readonly answer: () => { read: (event: AgentLiveEvent) => void; end: () => void } | undefined;
+  /** Aborted when the page of the conversation is closed. */
+  readonly signal: AbortSignal;
+}
+
+/** The requests about the messages of this tab, in the protocol that it has chosen. */
+export interface MessageRequests extends Required<Pick<InputServer, 'find' | 'submit'>> {
+  /** The rest is absent in the older protocol. */
+  readonly questions?: Pick<StatusServer, 'check' | 'status'>;
+  readonly change?: ChangeServer['change'];
+  /** What a message has to ask for now to stop this response. */
+  readonly interruption?: (
+    target: Pick<InterruptRequest, 'responseId' | 'turn'>,
+  ) => Promise<MessageRequest>;
+}
+
 /** What sending needs from the check that opened the conversation. */
 export interface CheckedAccount {
   readonly user: string;
@@ -122,6 +143,7 @@ export interface CheckedAccount {
   readonly requireCurrent: () => void;
   /** Where this tab saves the messages of this Agent. */
   readonly record: Pick<RecordPlace, 'key' | 'epoch'>;
+  readonly messages: (conversation: OpenConversation) => MessageRequests;
 }
 
 export interface Connected {

@@ -270,7 +270,7 @@ export type InputEvent =
   | { readonly type: 'status-held'; readonly until: number }
   /**
    * The server's last word on an accepted message. On the older protocol nobody can ask for it.
-   * There a message ends as `ran` when it starts, and a suggested answer when it is accepted.
+   * There a message ends as `ran` when the conversation shows it.
    */
   | {
       readonly type: 'ended';

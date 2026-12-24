@@ -120,10 +120,13 @@ export class SentMessages {
 
   /**
    * Asks what became of the accepted messages: now, when a turn starts or ends, and again later
-   * while the server has no end for one.
+   * while the server has no end for one. Where nobody can ask, the conversation has the last word.
    */
   follow() {
-    if (this.server) this.questions.request();
+    if (this.server) return this.questions.request();
+    for (const { delivery } of this.store.state().messages)
+      if (delivery.phase === 'accepted' && delivery.started)
+        this.store.report({ type: 'ended', commandId: delivery.commandId, outcome: 'ran' });
   }
 
   /** The same for a person. Ends with the answers. */
@@ -143,6 +146,7 @@ export class SentMessages {
       // One that was cut off, or has to wait, is still owed.
       if (!signal.aborted && !this.mustWait()) this.unanswered.delete(id);
     }
+    if (!this.server) this.follow();
     const presses = this.presses.splice(0);
     const server = presses.at(-1)?.server ?? this.server;
     let next = this.unanswered.size > 0 ? Date.now() : Infinity;
@@ -238,10 +242,11 @@ export class SentMessages {
       type: 'conversation',
       messages: [...this.rows.entries()]
         .sort(([one], [other]) => one - other)
-        .map(([sequence, { content, commandId, runId = '' }]) => ({
+        .map(([sequence, { content, commandId, runId }]) => ({
           sequence,
           text: content,
-          commandId: commandId ?? this.turns.get(runId),
+          // Without a question for it, a message is known by the turn that it has started.
+          commandId: commandId ?? (this.server ? this.turns.get(runId ?? '') : runId),
         })),
     });
     for (const id of perhapsShown(before, this.store.state())) {

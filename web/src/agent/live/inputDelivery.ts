@@ -21,13 +21,13 @@ import {
 } from './input';
 import { requireLength } from './messageLength';
 
-type OrdinaryMessage = OwnMessage & { readonly request: OrdinaryRequest };
+export type OrdinaryMessage = OwnMessage & { readonly request: OrdinaryRequest };
 
 /**
- * An interruption has no question for what became of it. Its repeated request is answered with its
- * receipt, and that needs a person.
+ * Only these can be looked for by their key. An interruption has no question for what became of it.
+ * Its repeated request is answered with its receipt, and that needs a person.
  */
-const canBeFound = (message: OwnMessage): message is OrdinaryMessage =>
+export const isOrdinary = (message: OwnMessage): message is OrdinaryMessage =>
   message.request.kind === 'message' || message.request.kind === 'answer';
 
 /** Nothing was admitted, and the request that had to follow never left this page. */
@@ -35,6 +35,14 @@ export class FollowingRequestNotSentError extends Error {
   constructor(cause: unknown) {
     super(MESSAGE_NOT_SENT, { cause });
     this.name = 'FollowingRequestNotSentError';
+  }
+}
+
+/** The server has the message and cannot name what it started, because it has not started yet. */
+export class MessageNotStartedError extends Error {
+  constructor() {
+    super('CMA has this message, but the Agent has not started it yet.');
+    this.name = 'MessageNotStartedError';
   }
 }
 
@@ -113,7 +121,7 @@ export async function continueMessage(owner: InputOwner, server: InputServer, id
   if (!message) return;
   try {
     await server.check();
-    const commandId = canBeFound(message) ? await server.find?.(message) : undefined;
+    const commandId = isOrdinary(message) ? await server.find?.(message) : undefined;
     if (commandId !== undefined) {
       owner.report({ type: 'answered', id, result: { state: 'accepted', commandId } });
       return;
@@ -136,7 +144,7 @@ export async function continueMessage(owner: InputOwner, server: InputServer, id
 /** Without a person. It only asks, so that opening a page never sends anything. */
 export async function checkMessage(owner: InputOwner, server: InputServer, id: string) {
   const message = inPhase(owner, id, 'unconfirmed');
-  if (!server.find || !message || !canBeFound(message)) return;
+  if (!server.find || !message || !isOrdinary(message)) return;
   if (!owner.request({ type: 'asked', id, automatic: true })) return;
   let result: MessageResult;
   try {
@@ -197,6 +205,8 @@ async function unanswered(error: unknown, server: InputServer): Promise<MessageR
     await server.refresh().catch(() => undefined);
     return { state: 'unknown', because: 'key-taken' };
   }
+  if (error instanceof MessageNotStartedError)
+    return { state: 'unconfirmed', reason: error.message };
   return { state: 'unconfirmed', ...(error instanceof ApiError ? stated(error) : {}) };
 }
 

@@ -22,6 +22,7 @@ import {
   checkMessage,
   continueMessage,
   FollowingRequestNotSentError,
+  MessageNotStartedError,
   sendMessage,
   statusEvent,
   type InputServer,
@@ -155,6 +156,24 @@ describe('what went wrong before', () => {
     const second = scripted(reopened, { find: ['cmd-1'] });
     await checkMessage(reopened.owner, second.server, 'key-1');
     expect(reopened.view().status).toBe('Sent');
+  });
+
+  it('never sends a message again that the server has and has not started', async () => {
+    const page = openPage();
+    const notStarted = new MessageNotStartedError();
+    const { server, requests } = scripted(page, {
+      submit: [lost()],
+      find: [notStarted, notStarted, 'turn-1'],
+    });
+    await sendMessage(page.owner, server, pressed('key-1', 'Hello'));
+    expect(page.view().text).toMatch(
+      /^CMA has this message, but the Agent has not started it yet\./,
+    );
+    await continueMessage(page.owner, server, 'key-1');
+    expect(page.view().status).toBe('Awaiting confirmation');
+    await continueMessage(page.owner, server, 'key-1');
+    expect(page.view().status).toBe('Sent');
+    expect(requests).toEqual(['send key-1', ...Array<string>(3).fill('look up key-1')]);
   });
 
   it.each([

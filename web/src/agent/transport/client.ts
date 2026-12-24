@@ -27,6 +27,7 @@ export interface AgentTransportOptions {
 export class AgentV2Session {
   readonly events: Cma['agentEventsV2'];
   readonly responses: Cma['responsesV2'];
+  readonly findOlderInput: Cma['agui']['findInputReceipt'];
   private entryHandoff?: () => boolean;
   private admissions = {
     entries: new Map<string, { receipt: V2ResponseReceipt; input: string }>(),
@@ -84,6 +85,7 @@ export class AgentV2Session {
   ) {
     this.events = sdk.agentEventsV2;
     this.responses = sdk.responsesV2;
+    this.findOlderInput = (request, options) => sdk.agui.findInputReceipt(request, options);
   }
 
   get owner(): string {
