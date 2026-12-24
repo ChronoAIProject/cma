@@ -1,6 +1,7 @@
 import type { CmaWebClient } from '../api/client';
 import type { useAgentActions } from './actions';
 import type { AgentResourceState } from './controllerTypes';
+import type { StopRequestOutcome } from './transport/stopOutcome';
 
 export function sameStopResponse(
   displayed: AgentResourceState,
@@ -34,13 +35,22 @@ export function lifecycleCommands(
       (id, key, signal) => client.interruptAgent(id, { idempotencyKey: key, signal }),
       strict,
     );
+  const run = async (...request: Parameters<typeof command>) => {
+    await command(...request);
+  };
   const restartAgent = client.restartAgent?.bind(client);
   return {
-    interruptForControl: () => interrupt(true),
-    interrupt: () => interrupt(false),
+    interruptForControl: async (): Promise<StopRequestOutcome> => {
+      const outcome = await interrupt(true);
+      if (!outcome) throw new Error('The Agent could not be stopped. Please try again.');
+      return outcome;
+    },
+    interrupt: async () => {
+      await interrupt(false);
+    },
     restart:
       restartAgent &&
       (() =>
-        command('restart', (id, key, signal) => restartAgent(id, { idempotencyKey: key, signal }))),
+        run('restart', (id, key, signal) => restartAgent(id, { idempotencyKey: key, signal }))),
   };
 }

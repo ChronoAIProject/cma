@@ -27,6 +27,7 @@ import { recoverPendingAgentAction } from './recoverPendingAction';
 import { runId } from './transport/runId';
 import { SteeringNotSubmittedError, submitV2Control } from './transport/controls';
 import * as interruption from './transport/interruption';
+import type { StopAction, StopRequestOutcome } from './transport/stopOutcome';
 export function useAgentActions({
   agentId,
   client,
@@ -72,7 +73,6 @@ export function useAgentActions({
     [context, currentContext],
   );
   const reportFailure = useActionFailureReporter({
-    v2,
     onIdentityChange,
     errorMessage,
     setActionError,
@@ -313,6 +313,7 @@ export function useAgentActions({
               controller.signal,
               requireFunding,
             );
+            if (result === undefined) return;
             acceptControl({
               commandId: result.control.receipt.command_id,
               responseId: result.target.response_id,
@@ -471,7 +472,7 @@ export function useAgentActions({
       name: Exclude<AgentCommand, 'send' | 'approval'>,
       operation: (id: string, key: string, signal: AbortSignal) => Promise<void>,
       requireStop = false,
-    ) => {
+    ): Promise<StopRequestOutcome | undefined> => {
       const mayPreemptSend = name === 'interrupt' && actionKindRef.current === 'send';
       const ready =
         name === 'restart'
@@ -482,7 +483,7 @@ export function useAgentActions({
           throw new Error('Agent activity is still loading. Try again when it is available.');
         return;
       }
-      if (name === 'interrupt' && !activeTurn) return;
+      if (name === 'interrupt' && !activeTurn) return { kind: 'over' };
       if (agentId === undefined || (actionAbortRef.current !== undefined && !mayPreemptSend)) {
         if (requireStop) throw new Error('Another Agent action is still being confirmed.');
         return;
@@ -494,13 +495,14 @@ export function useAgentActions({
       actionKindRef.current = name;
       setPending(name);
       setActionError(undefined);
+      let outcome: StopRequestOutcome = { kind: 'accepted' };
       try {
         const current = stateRef.current;
         const turnControl =
           name === 'interrupt' && current.status === 'ready' && current.v2 !== undefined;
         if (turnControl) {
           setInitialSend(current.conversation.responseBinding);
-          await submitV2Control(
+          outcome = await submitV2Control(
             current.v2,
             current.conversation.responseBinding,
             { type: 'cancel' },
@@ -517,6 +519,7 @@ export function useAgentActions({
         keys.settle(scope);
         if (!turnControl) options.onHierarchyChange?.();
         if (name !== 'interrupt' || (v2 === undefined && !requireStop)) reload();
+        return outcome;
       } catch (error: unknown) {
         reportFailure(error, controller.signal);
         if (requireStop) throw error;
@@ -553,7 +556,7 @@ export function useAgentActions({
       setRequestRevision,
     ],
   );
-  const recoverPending = async () => {
+  const recoverPending = async (stopAction?: StopAction) => {
     if (currentContext.current !== context) return;
     return recoverPendingAgentAction({
       agentId,
@@ -572,6 +575,7 @@ export function useAgentActions({
       resetInitialSend: () => setInitialSend(undefined),
       canSpend: () => ownsAction() && canSpend(),
       reportFailure,
+      stopAction,
     });
   };
   return { run, command, recoverPending, initialSend };
