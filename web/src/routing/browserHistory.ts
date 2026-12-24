@@ -161,6 +161,10 @@ export function browserHistory(onChange: () => void) {
     navigate,
     /** Gives the entry the application was opened on its place, so that Back can be measured. */
     mark,
+    /** Takes note of an entry that the router has changed in place. */
+    sync: () => {
+      current = entry();
+    },
     /** The browser is on its way between two entries. Its address is neither page's. */
     traversing: () => restoring !== undefined || replay !== undefined,
     dispose: () => {

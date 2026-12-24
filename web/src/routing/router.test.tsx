@@ -179,7 +179,7 @@ it('reports each arrival once, and neither a change in place nor a Back that is 
   expect(arrived).toHaveBeenCalledTimes(1);
 
   let confirmation: NavigationConfirmation | undefined;
-  const remove = registerNavigationGuard({
+  const unguard = registerNavigationGuard({
     leaves: () => true,
     showConfirmation: (next) => {
       confirmation = next;
@@ -190,14 +190,18 @@ it('reports each arrival once, and neither a change in place nor a Back that is 
   confirmation?.stay();
   expect(address()).toBe('/event-gateway');
   expect(arrived).toHaveBeenCalledTimes(1);
-  remove();
+  unguard();
 
+  // The page may take the part out of the address before the browser reports the change again.
+  const remove = router.onArrival(() => router.removeHash());
   act(() => {
     window.location.hash = '#part';
   });
   await vi.waitFor(() => expect(arrived).toHaveBeenCalledTimes(2));
+  expect(address()).toBe('/event-gateway');
   await new Promise((resolve) => setTimeout(resolve, 20));
   expect(arrived).toHaveBeenCalledTimes(2);
+  remove();
   stop();
   act(() => result.current.navigate(sandbox));
   expect(arrived).toHaveBeenCalledTimes(2);

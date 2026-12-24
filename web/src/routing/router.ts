@@ -83,6 +83,7 @@ function write(url: string, state: unknown): boolean {
     accepted = false;
   }
   seen = { address: browserAddress(), state: window.history.state };
+  history?.sync();
   return accepted;
 }
 
