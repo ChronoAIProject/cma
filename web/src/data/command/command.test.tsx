@@ -15,9 +15,11 @@ import type { Refused } from './attempt';
 import { defineCommand, type Attempt, type CommandSpec, type Kept, type Owner } from './spec';
 import { useCommand } from './useCommand';
 
-vi.mock('../../auth/context', async (original) => ({
-  ...(await original<typeof import('../../auth/context')>()),
+// Without the original module, because its own imports would load the real functions first.
+vi.mock('../../auth/context', () => ({
   useAuthenticatedSubject: () => 'account-1',
+  useIdentityUncertain: () => false,
+  useSessionReadSignal: () => undefined,
 }));
 
 interface Note {

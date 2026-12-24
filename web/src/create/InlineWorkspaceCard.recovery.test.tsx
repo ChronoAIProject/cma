@@ -374,11 +374,12 @@ it.each(['the request', 'the look'])(
 
     const found = { name: 'workspace', created_at: justNow(), source: EMPTY };
     if (during === 'the look') transport.reply({ ...WIRE_WORKSPACE_DETAIL, ...found });
-    const body =
+    const listed = [{ ...WIRE_WORKSPACE_SUMMARY, name: 'workspace' }];
+    const [body, status] =
       during === 'the look'
-        ? { ...WIRE_SANDBOX_DETAIL, workspaces: [{ ...WIRE_WORKSPACE_SUMMARY, name: 'workspace' }] }
-        : WIRE_WORKSPACE;
-    await act(async () => answer(new Response(JSON.stringify(body), { status: 200 })));
+        ? [{ ...WIRE_SANDBOX_DETAIL, workspaces: listed }, 200]
+        : [WIRE_WORKSPACE, 201];
+    await act(async () => answer(new Response(JSON.stringify(body), { status })));
     expect(await screen.findByText('The Workspace was created.')).toBeVisible();
     // The page reads its list again.
     expect(onCreated).toHaveBeenCalledOnce();
