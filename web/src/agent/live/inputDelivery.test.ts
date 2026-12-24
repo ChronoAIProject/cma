@@ -228,8 +228,30 @@ describe('what went wrong before', () => {
   );
 });
 
+/** A page that opens with a message whose answer was lost. */
+const openUnconfirmed = () => {
+  const { id, text, request, from } = pressed('key-1', 'Hello');
+  const message = { id, text, request, from, delivery: { phase: 'unconfirmed' } } as const;
+  return openPage({ ...noInput, messages: [message] });
+};
+const offline = () => new TypeError('Failed to fetch');
+const asks = [
+  ['a person asks', continueMessage],
+  ['the page asks by itself', checkMessage],
+] as const;
+
+describe('a question about a message holds its text', () => {
+  it.each(asks)('so nobody hears it before the account is checked: %s', async (_, ask) => {
+    const page = openUnconfirmed();
+    const { server, requests } = scripted(page, { check: [offline()] });
+    await ask(page.owner, server, 'key-1');
+    expect(requests).toEqual([]);
+    expect(page.view().status).toBe('Awaiting confirmation');
+    expect(page.canSend()).toBe(true);
+  });
+});
+
 describe('before the request leaves the page', () => {
-  const offline = () => new TypeError('Failed to fetch');
 
   it.each([{ kind: 'message' }, interrupt] as const)(
     'a failed check of the account means that nothing was sent: $kind',
@@ -245,7 +267,7 @@ describe('before the request leaves the page', () => {
   );
 
   it.each([
-    ['the check of the account fails', { check: [true, offline()] }],
+    ['the check of the account fails', { check: [true, true, offline()] }],
     [
       'the interruption stops by itself',
       { submit: [lost(), new InterruptionNotSubmittedError(lost())] },

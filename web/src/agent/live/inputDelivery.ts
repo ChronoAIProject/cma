@@ -27,7 +27,10 @@ export interface InputServer {
   readonly find?: (message: OwnMessage) => Promise<string | undefined>;
   /** Reads the conversation to its present end and reports it. */
   readonly refresh: () => Promise<void>;
-  /** Asks the server who is signed in, before every request that sends. Fails for another one. */
+  /**
+   * Asks the server who is signed in, before every request, because also a question holds the
+   * text of the message. Fails for another account.
+   */
   readonly check: () => Promise<void>;
   /**
    * Makes one request, the identical one for the same message every time, and gives what the
@@ -76,6 +79,7 @@ export async function continueMessage(owner: InputOwner, server: InputServer, id
   const message = inPhase(owner, id, 'checking');
   if (!message) return;
   try {
+    await server.check();
     const commandId = await server.find?.(message);
     if (commandId !== undefined) {
       owner.report({ type: 'answered', id, result: { state: 'accepted', commandId } });
@@ -103,6 +107,7 @@ export async function checkMessage(owner: InputOwner, server: InputServer, id: s
   if (!message) return;
   let result: MessageResult;
   try {
+    await server.check();
     const commandId = await server.find(message);
     result = commandId === undefined ? { state: 'unconfirmed' } : { state: 'accepted', commandId };
   } catch (error) {
