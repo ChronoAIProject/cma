@@ -1,0 +1,57 @@
+import { useState } from 'react';
+import { Alert } from './Alert';
+import { focusWhenUnclaimed } from './focusWhenUnclaimed';
+import { RetryButton } from './RetryButton';
+
+type Feedback = { readonly subject: string } & (
+  | { readonly state: 'idle' | 'sending' }
+  | { readonly state: 'done'; readonly message?: string }
+  | { readonly state: 'refused'; readonly message: string }
+  | {
+      readonly state: 'uncertain';
+      readonly message: string;
+      readonly retryAt?: number;
+      readonly check?: () => Promise<void>;
+      readonly repeat?: () => Promise<void>;
+    }
+);
+
+/**
+ * The one way to say what became of a command. It keeps two failures apart. After a refusal
+ * nothing happened, so the page's own button can give the command again. Without an answer it may
+ * have happened. Then "Check status" only looks, and "Try again" repeats the same request.
+ */
+export function CommandFeedback({
+  command,
+  placement,
+}: {
+  readonly command: Feedback;
+  readonly placement?: string;
+}) {
+  const [initial] = useState(command.state);
+  if (command.state === 'idle' || command.state === 'sending' || !command.message) return null;
+  const settle = command.state === 'uncertain' ? (command.check ?? command.repeat) : undefined;
+  const tones = { done: 'success', refused: 'error', uncertain: 'warning' } as const;
+  return (
+    <Alert
+      // Each state is a new announcement. It takes the focus if the button that led to it is gone.
+      key={command.state}
+      ref={command.state === initial ? undefined : focusWhenUnclaimed}
+      tabIndex={-1}
+      tone={tones[command.state]}
+      placement={placement}
+      actions={
+        command.state === 'uncertain' && settle ? (
+          <RetryButton
+            subject={command.subject}
+            label={command.check ? 'Check status' : 'Try again'}
+            onRetry={settle}
+            retryAt={command.retryAt}
+          />
+        ) : null
+      }
+    >
+      {command.message}
+    </Alert>
+  );
+}

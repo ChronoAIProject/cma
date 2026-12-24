@@ -1,4 +1,4 @@
-import { limitMessage } from './limits';
+import { limitMessage, retrySentence } from './limits';
 import { ApiError, ProtocolError, TransportError } from '@cma/client';
 import { CredentialAccountError, credentialSetupMessage } from '../auth/credentialSetup';
 import { visitorAllowanceGuidanceEnabled } from '../public/visitorAllowanceFeature';
@@ -95,12 +95,13 @@ export function failureRemediation(code: string): string {
 
 const NO_DETAIL = /^HTTP (\d{3}) problem document carried no detail$/;
 
-function statusSentence(status: number): string | undefined {
+export function statusSentence(status: number, retryAt?: number): string | undefined {
   if (status === 401) return 'Your sign-in has expired. Reload the page to sign in again.';
   if (status === 403) return 'Your account does not have access to this.';
   if (status === 404) return 'This could not be found. It may have been deleted or moved.';
-  if (status === 429) return 'CMA is receiving too many requests. Wait a moment, then try again.';
-  if (status >= 500) return 'CMA had a problem on its side. Try again in a moment.';
+  if (status === 429) return `CMA is receiving too many requests. ${retrySentence(retryAt)}`;
+  if (status >= 500)
+    return `CMA had a problem on its side. ${retryAt === undefined ? 'Try again in a moment.' : retrySentence(retryAt)}`;
   return undefined;
 }
 

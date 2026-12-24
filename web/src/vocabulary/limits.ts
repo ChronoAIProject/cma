@@ -55,6 +55,11 @@ export function retrySentence(retryAt?: number): string {
     : `Try again after ${utcTime(new Date(retryAt))}.`;
 }
 
+/** For a button that only looks and must wait. */
+export function recheckSentence(retryAt: number): string {
+  return `Check again after ${utcTime(new Date(retryAt))}.`;
+}
+
 export function rateLimitMessage(retryAt?: number): string {
   return `Too many requests in a short time. ${retrySentence(retryAt)}`;
 }
@@ -81,6 +86,10 @@ export function limitMessage(
     return `The Agent request queue is full. ${retrySentence(retryAt)}`;
   if (status === 503 && code === 'sandbox_capacity_unavailable')
     return `Sandbox capacity is temporarily full. ${retrySentence(retryAt)}`;
+  if (status === 503 && code === 'session_capacity_unavailable')
+    return `The number of active Sandboxes is temporarily at its limit. ${retrySentence(retryAt)}`;
+  if (status === 503 && code === 'admission_paused')
+    return `CMA has paused new work. Work that is already running continues. ${retrySentence(retryAt)}`;
   if (status !== 402 || code === undefined) return undefined;
   const message = modelLimitMessage(code);
   if (code !== 'owner_budget_exhausted') return message;

@@ -1,4 +1,4 @@
-import { ApiError, CmaError } from '@cma/client';
+import { ApiError, CmaError, SandboxFundingError } from '@cma/client';
 
 /**
  * What a failed request proves about the command that it carried.
@@ -59,4 +59,20 @@ export function commandAnswer(error: unknown, earlier: 'none' | 'unanswered'): C
   // The same content was wrong the first time, too.
   if ([400, 413, 422].includes(status)) return 'refused';
   return [401, 402, 403, 404, 410, 429].includes(status) ? thisAttemptRefused : 'uncertain';
+}
+
+/** The server lost its way to the command or to its record, so it can still tell later. */
+const lostItsWay = new Set(['agent_owner_unavailable', 'store_failed']);
+
+/**
+ * The server stopped working on the command with an error. The general REST commands store this
+ * answer and repeat it for the same key, so only a look at the resource can tell what happened.
+ */
+export function endedWithError(error: unknown): boolean {
+  // Another service answers about funding, so that says nothing about the command.
+  if (!(error instanceof ApiError) || error instanceof SandboxFundingError) return false;
+  // Without a code, the answer came from something between the browser and CMA.
+  const { status, code = '' } = error;
+  if (status < 500 || code === '' || lostItsWay.has(code)) return false;
+  return commandAnswer(error, 'none') === 'uncertain';
 }

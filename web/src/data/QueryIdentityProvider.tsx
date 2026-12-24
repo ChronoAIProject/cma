@@ -1,6 +1,7 @@
-import { QueryClientContext, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientContext, QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { useContext, useLayoutEffect, useState, type ReactNode } from 'react';
 import { clearAuthorizedRetries } from './authorizedRetry';
+import { openCommands } from './command/openCommands';
 import { createQueryClient } from './queryClient';
 import { queryReadRuntime, registerReadAuthority, type ReadRuntime } from './readRuntime';
 import {
@@ -10,6 +11,11 @@ import {
   useQueryIdentity,
   useQuerySession,
 } from './queryIdentity';
+
+function leaveAccount(client: QueryClient) {
+  clearAuthorizedRetries(client);
+  openCommands(client).changeAccount();
+}
 
 export function QueryIdentityProvider({
   epoch,
@@ -22,13 +28,7 @@ export function QueryIdentityProvider({
   const [fallback] = useState(() => (inherited ? undefined : createQueryClient()));
   const client = inherited ?? fallback!;
   const session = useQuerySession();
-  const authority = useQueryIdentity(
-    client,
-    epoch,
-    session.signal,
-    session.ready,
-    clearAuthorizedRetries,
-  );
+  const authority = useQueryIdentity(client, epoch, session.signal, session.ready, leaveAccount);
 
   useLayoutEffect(
     () =>

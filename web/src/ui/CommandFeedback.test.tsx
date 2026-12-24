@@ -1,0 +1,75 @@
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { expect, it, vi } from 'vitest';
+import { deferred } from '../data/testing/deferred.test-support';
+import { CommandFeedback } from './CommandFeedback';
+
+const subject = 'New Workspace';
+const uncertain = { subject, state: 'uncertain', message: 'It is not clear.' } as const;
+const nothing = async () => {};
+
+it('shows nothing before there is a result', () => {
+  const { container, rerender } = render(<CommandFeedback command={{ subject, state: 'idle' }} />);
+  expect(container).toBeEmptyDOMElement();
+  rerender(<CommandFeedback command={{ subject, state: 'sending' }} />);
+  expect(container).toBeEmptyDOMElement();
+  rerender(<CommandFeedback command={{ subject, state: 'done' }} />);
+  expect(container).toBeEmptyDOMElement();
+});
+
+it('explains a refusal and leaves the next command to the page', () => {
+  render(<CommandFeedback command={{ subject, state: 'refused', message: 'It is full.' }} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('It is full.');
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+
+it('offers to look, and only that, while the result is unknown', async () => {
+  const answer = deferred<void>();
+  const check = vi.fn(() => answer.promise);
+  const { rerender } = render(<CommandFeedback command={{ ...uncertain, check }} />);
+  const button = screen.getByRole('button', { name: 'Check status: New Workspace' });
+  expect(screen.getAllByRole('button')).toEqual([button]);
+  act(() => button.focus());
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(check).toHaveBeenCalledOnce();
+  expect(button).toHaveFocus();
+  await act(async () => answer.resolve());
+
+  rerender(
+    <CommandFeedback command={{ subject, state: 'done', message: 'The Workspace was created.' }} />,
+  );
+  // The button is gone, so the result takes its focus.
+  expect(screen.getByRole('status')).toHaveTextContent('The Workspace was created.');
+  expect(screen.getByRole('status')).toHaveFocus();
+});
+
+it('calls a repeated request by another name than a look, and keeps the focus', () => {
+  const [check, repeat] = [vi.fn(nothing), vi.fn(nothing)];
+  const { rerender } = render(<CommandFeedback command={{ ...uncertain, check }} />);
+  const button = screen.getByRole('button', { name: 'Check status: New Workspace' });
+  act(() => button.focus());
+  rerender(<CommandFeedback command={{ ...uncertain, repeat }} />);
+  expect(button).toHaveAccessibleName('Try again: New Workspace');
+  expect(button).toHaveFocus();
+  fireEvent.click(button);
+  expect(repeat).toHaveBeenCalledOnce();
+  expect(check).not.toHaveBeenCalled();
+});
+
+it('has no button if neither can tell', () => {
+  render(<CommandFeedback command={uncertain} />);
+  expect(screen.getByRole('alert')).toHaveTextContent('It is not clear.');
+  expect(screen.queryByRole('button')).not.toBeInTheDocument();
+});
+
+it('holds the button until the time that the server stated', () => {
+  render(
+    <CommandFeedback command={{ ...uncertain, check: nothing, retryAt: Date.now() + 60_000 }} />,
+  );
+  expect(screen.getByRole('button')).toHaveAttribute('aria-disabled', 'true');
+});
+
+it('does not take the focus when a page opens on an old question', () => {
+  render(<CommandFeedback command={{ ...uncertain, check: nothing }} />);
+  expect(document.body).toHaveFocus();
+});

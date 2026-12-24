@@ -5,6 +5,7 @@ import { Alert, type AlertTone } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Badge, StatusBadge } from '../ui/Badge';
 import { Button } from '../ui/Button';
+import { CommandFeedback } from '../ui/CommandFeedback';
 import { PageHeader, PageHeaderChip } from '../ui/PageHeader';
 import { Presence } from '../ui/Presence';
 import { RetryButton } from '../ui/RetryButton';
@@ -168,6 +169,43 @@ function RetryButtonExample() {
   );
 }
 
+function CommandFeedbackExample() {
+  const subject = 'sample command';
+  return (
+    <>
+      <Sample state="Refused, so nothing changed">
+        <CommandFeedback
+          command={{ subject, state: 'refused', message: 'This name is already in use.' }}
+        />
+      </Sample>
+      <Sample state="No answer, so it may have happened">
+        <CommandFeedback
+          command={{
+            subject,
+            state: 'uncertain',
+            message: 'No answer arrived, so it is not clear whether the sample was created.',
+            check: async () => undefined,
+          }}
+        />
+      </Sample>
+      <Sample state="Not found, so the same request can be sent again">
+        <CommandFeedback
+          command={{
+            subject: 'sample request',
+            state: 'uncertain',
+            message:
+              'There is no sign yet that the sample was created. Trying again repeats the same request, so this cannot happen twice.',
+            repeat: async () => undefined,
+          }}
+        />
+      </Sample>
+      <Sample state="Confirmed by a check">
+        <CommandFeedback command={{ subject, state: 'done', message: 'The sample was created.' }} />
+      </Sample>
+    </>
+  );
+}
+
 export const feedbackExamples: readonly Example[] = [
   { name: 'ToastRegion', render: ToastRegionExample },
   {
@@ -263,6 +301,7 @@ export const feedbackExamples: readonly Example[] = [
   { name: 'AsyncStatus', render: AsyncStatusExample },
   { name: 'Presence', render: PresenceExample },
   { name: 'RetryButton', render: RetryButtonExample },
+  { name: 'CommandFeedback', render: CommandFeedbackExample },
   {
     name: 'PageHeader',
     alsoCovers: ['PageHeaderChip'],

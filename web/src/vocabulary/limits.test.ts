@@ -1,6 +1,6 @@
 import { ApiError } from '@cma/client';
 import { afterEach, expect, it, vi } from 'vitest';
-import { isModelBudgetRefusal, limitMessage } from './limits';
+import { isModelBudgetRefusal, limitMessage, recheckSentence, retrySentence } from './limits';
 
 afterEach(() => vi.useRealTimers());
 
@@ -17,6 +17,18 @@ it('uses the supplied retry deadline for a request throttle, not for a full allo
   expect(limitMessage(new ApiError(503, 'detail', 'sandbox_capacity_unavailable'))).toMatch(
     /Sandbox capacity is temporarily full/,
   );
+  expect(limitMessage(new ApiError(503, 'detail', 'session_capacity_unavailable'))).toMatch(
+    /number of active Sandboxes is temporarily at its limit/,
+  );
+  expect(limitMessage(new ApiError(503, 'detail', 'admission_paused'))).toMatch(
+    /^CMA has paused new work\. .*Wait a moment, then try again\.$/,
+  );
+});
+
+it('names the same time for another attempt and for another look', () => {
+  const time = Date.parse('2026-12-01T12:00:47Z');
+  expect(retrySentence(time)).toMatch(/^Try again after .*12:00:47.*UTC\.$/);
+  expect(recheckSentence(time)).toBe(retrySentence(time).replace('Try', 'Check'));
 });
 
 it('extracts the server reset from daily quota guidance and keeps billing separate', () => {

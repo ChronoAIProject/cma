@@ -1,0 +1,66 @@
+import type { QueryClient } from '@tanstack/react-query';
+import type { Answer, Sent, Uncertain } from './attempt';
+
+interface Entry {
+  readonly open?: Sent<unknown>;
+  /** The result, for the component that asked for it. */
+  readonly result?: {
+    readonly by: string;
+    readonly input: unknown;
+    readonly answer: Exclude<Answer<unknown>, Uncertain>;
+    /** The result was in doubt before. */
+    readonly doubted: boolean;
+  };
+}
+
+/**
+ * The commands of one page. A command without a known result outlives the dialog that sent it,
+ * so that the question stays visible and nobody sends a second command by accident.
+ */
+class OpenCommands {
+  private readonly entries = new Map<string, Entry>();
+  private readonly listeners = new Set<() => void>();
+  private account = new AbortController();
+
+  /** Aborts when the account changes. */
+  get signal() {
+    return this.account.signal;
+  }
+
+  readonly subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  readonly get = (id: string) => this.entries.get(id);
+
+  set(id: string, entry: Entry | undefined) {
+    if (entry) this.entries.set(id, entry);
+    else this.entries.delete(id);
+    for (const listener of [...this.listeners]) listener();
+  }
+
+  /** A closed dialog starts afresh when it opens again, unless a question is still open. */
+  forgetResult(id: string, by: string) {
+    if (this.entries.get(id)?.result?.by === by) this.set(id, undefined);
+  }
+
+  /** Open questions stay. Their ids name the account that they belong to. */
+  changeAccount() {
+    this.account.abort(new DOMException('The account changed.', 'AbortError'));
+    this.account = new AbortController();
+  }
+}
+
+const pages = new WeakMap<QueryClient, OpenCommands>();
+
+export function openCommands(client: QueryClient): OpenCommands {
+  let commands = pages.get(client);
+  if (!commands) {
+    commands = new OpenCommands();
+    pages.set(client, commands);
+  }
+  return commands;
+}

@@ -8,7 +8,7 @@ import {
 import { expect, it } from 'vitest';
 import { FundingDispatchDenied } from '../data/fundingDispatchDenied';
 import { fundingRefusal } from '../test/sandboxFunding';
-import { commandAnswer, type CommandAnswer } from './commandAnswer';
+import { commandAnswer, endedWithError, type CommandAnswer } from './commandAnswer';
 
 const problem = (status: number, code?: string) => new ApiError(status, 'Problem', code);
 
@@ -97,4 +97,20 @@ const cases = rows.map(([error, none, unanswered]) => {
 it.each(cases)('$title is $none, and $unanswered after a lost answer', (row) => {
   expect(commandAnswer(row.error, 'none')).toBe(row.none);
   expect(commandAnswer(row.error, 'unanswered')).toBe(row.unanswered);
+});
+
+it.each([
+  { error: problem(503, 'hierarchy_service_unavailable'), ended: true },
+  { error: problem(500, 'internal_error'), ended: true },
+  // Its server never reached the command.
+  { error: problem(503, 'agent_owner_unavailable'), ended: false },
+  { error: problem(503, 'store_failed'), ended: false },
+  { error: problem(504), ended: false },
+  { error: fundingRefusal(503), ended: false },
+  // Nothing happened, or the key still tells.
+  { error: problem(503, 'admission_paused'), ended: false },
+  { error: problem(409, 'idempotency_in_flight'), ended: false },
+  { error: new TransportError('offline'), ended: false },
+])('$error.status $error.code ended with an error: $ended', ({ error, ended }) => {
+  expect(endedWithError(error)).toBe(ended);
 });
