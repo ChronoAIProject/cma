@@ -311,9 +311,9 @@ export async function openStage(options: StageOptions = {}) {
       await settle();
     },
     close() {
+      // Queries hear of the network only while a page is open, and remember it for the next one.
+      if (service.state.offline) act(() => void window.dispatchEvent(new Event('online')));
       view.unmount();
-      // The network state outlives a page, and the next one opens online.
-      if (service.state.offline) window.dispatchEvent(new Event('online'));
     },
   };
 }

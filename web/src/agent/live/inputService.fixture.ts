@@ -264,7 +264,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     const answer = answers.shift() ?? ordinary;
     const known = byKey(key);
     if (known && known.text !== body.input && known.revision === 1)
-      return Promise.resolve(refusal(409, 'agent_command_key_conflict'));
+      return Promise.resolve(refusal(422, 'agent_command_key_conflict'));
     const command = answer.admitted ? admit(agent, key, body.input) : known;
     return hear(
       answer,
@@ -297,6 +297,9 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     body: Parameters<typeof interruptionReceipt>[1],
   ) => {
     const answer = state.interruptions.shift() ?? ordinary;
+    const running = admitted.some((row) => id('resp', row) === target && row.state === 'running');
+    if (!running && !byKey(key))
+      return Promise.resolve(refusal(409, 'response_interrupt_not_admitted'));
     const command = answer.admitted ? admit(agent, key, body.text) : byKey(key);
     state.control = { turn_sequence: body.turn_sequence, ...state.control };
     return hear(answer, () => {
@@ -396,6 +399,18 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
         },
       });
     if (url.pathname.endsWith('/input')) return sharedMessage(key, body);
+    if (url.pathname === '/api/v1/agui/run/receipt') {
+      const known = byKey(key);
+      return json(
+        known
+          ? {
+              threadId: known.agent,
+              runId: known.turn?.toString() ?? null,
+              status: status(known).status,
+            }
+          : null,
+      );
+    }
     const command = /^\/api\/v2\/commands\/cmd_(\w+)$/.exec(url.pathname)?.[1];
     if (command !== undefined) {
       const known = admitted.find(({ number }) => String(number) === command);
