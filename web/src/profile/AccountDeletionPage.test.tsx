@@ -4,6 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { unavailableClient } from '../api/client';
 import { CmaClientProvider } from '../api/context';
 import { AuthContextProvider, useAuth } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider, AuthState } from '../auth/types';
 import { AccountDeletionPage } from './AccountDeletionPage';
 
@@ -36,7 +37,7 @@ function setup(initial: AuthState = owner) {
   const status = vi.fn().mockResolvedValue(receipt);
   const onBack = vi.fn();
   render(
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <CmaClientProvider client={{ ...unavailableClient, accountDeletion: { status } }}>
         <RecheckIdentity />
         <AccountDeletionPage onBack={onBack} />

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type Launch } from '@cma/client';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthState } from '../auth/types';
 import { PUBLIC_PREVIEW, PUBLIC_RECORD, PUBLIC_USER, publicClient } from '../test/public';
 import { PublicJourney } from './PublicJourney';
@@ -27,7 +28,7 @@ function setup(state: AuthState = { status: 'authenticated', user: PUBLIC_USER }
   };
   const tree = (route: typeof a | typeof b) => (
     <StrictMode>
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <PublicJourney client={client} route={route} onNavigate={navigate} />
       </AuthContextProvider>
     </StrictMode>

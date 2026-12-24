@@ -16,8 +16,8 @@ import { resourceRefusals, type ResourcePoint } from './resourceRefusal';
 import { deferred } from './testing/deferred.test-support';
 
 const auth = vi.hoisted(() => ({ subject: 'viewer' as string | undefined }));
-vi.mock('../auth/context', async (original) => ({
-  ...(await original<typeof import('../auth/context')>()),
+vi.mock('../auth/identity', async (original) => ({
+  ...(await original<typeof import('../auth/identity')>()),
   useAuthenticatedSubject: () => auth.subject,
 }));
 

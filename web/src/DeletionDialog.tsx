@@ -46,7 +46,7 @@ import {
   deletionStatusTitle,
 } from './DeletionStatusPanel';
 import { deletionCommandError, deletionDisplayName } from './deletionDisplayName';
-import { useSessionReadSignal } from './auth/context';
+import { useSessionReadSignal } from './auth/identity';
 import { useDeletionObservation } from './useDeletionObservation';
 
 export function DeletionDialog({

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { useSessionReadSignal } from '../auth/context';
+import { useSessionReadSignal } from '../auth/identity';
 
 export function useTaskHomeAdmission(allowed: boolean) {
   const signal = useSessionReadSignal();

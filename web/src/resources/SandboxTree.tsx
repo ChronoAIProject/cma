@@ -24,7 +24,7 @@ import {
 import { DeletionProgressList } from '../shell/DeletionProgressList';
 import { useTreeFocus } from '../shell/useTreeFocus';
 import { useTreeCollapse } from '../state/navigation';
-import { useAuthenticatedSubject } from '../auth/context';
+import { useAuthenticatedSubject } from '../auth/identity';
 import { sandboxCheckpointCaptureHeld } from '../sandbox/lifecycle';
 
 interface Props {

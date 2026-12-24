@@ -5,7 +5,7 @@ import type { DeleteAction } from '../deletion';
 import { useAgentAccess } from './agentAccess';
 import { useOwnerViews } from './retainedOwnerViews';
 import { useOpeningPreparation } from '../agent/useOpeningPreparation';
-import { useIdentityUncertain } from '../auth/context';
+import { useIdentityUncertain } from '../auth/identity';
 import { clearDeletedAgentDraft } from '../agent/draftStorage';
 import { parseRoute, type AppRouter } from '../routing/routes';
 import { useQuerySession } from '../data/queryIdentity';
