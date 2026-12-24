@@ -1,0 +1,540 @@
+import { ApiError, createClient, TransportError } from '@cma/client';
+import type { CmaWebClient } from '../../api/client';
+import type { AgentDetail, AgentLiveEvent, AgentTranscript, SandboxDetail } from '../../api/types';
+import { AGENT_DETAIL, AGENT_USAGE, agentClient } from '../../test/agent';
+import { sandboxFixture, workspaceFixture } from '../../test/hierarchy';
+import { taskExperience } from '../../test/taskExperience';
+import { createAgentTransport } from '../transport/client';
+import { at, cursor, incarnation, item, json } from '../transport/controller.fixture';
+import {
+  commandStatus,
+  controlReceipt,
+  interruptionReceipt,
+  observation,
+} from '../transport/controls.fixture';
+import { queuedReceipt } from '../transport/queued.fixture';
+import type { RecoveryPolicy } from '../transport/requestRecovery';
+
+export const VIEWER = 'alice';
+export const STARTED_AT = Date.parse(at);
+
+type CommandState = 'queued' | 'running' | 'completed' | 'cancelled' | 'expired' | 'revoked';
+
+/** One message the service admitted. Within one sign-in a key names one of these. */
+interface Admitted {
+  readonly number: number;
+  readonly signIn: number;
+  readonly agent: string;
+  readonly key: string;
+  text: string;
+  state: CommandState;
+  revision: number;
+  turn?: number;
+}
+
+/** What happens to the next message request: whether it is admitted, and what the browser hears. */
+export type Answer =
+  | { readonly admitted: boolean; readonly heard: 'receipt' | 'nothing' | 'connection lost' }
+  /** A promise is an answer that is still on its way. */
+  | { readonly admitted: boolean; readonly heard: Response | Promise<Response> };
+
+export interface Sent {
+  readonly after: number;
+  readonly request: string;
+  readonly key?: string;
+  readonly body?: Record<string, unknown>;
+}
+
+export function refusal(status: number, code: string, retryAfter?: number) {
+  const response = json(
+    { error: { type: 'server_error', code, message: 'Refused by the fixture', param: null } },
+    status,
+  );
+  if (retryAfter !== undefined) response.headers.set('Retry-After', String(retryAfter));
+  return response;
+}
+
+const never = () => new Promise<Response>(() => {});
+const lost = () => Promise.reject(new TypeError('connection closed'));
+
+const answerTo = ({ text }: Admitted) => `Answer to ${text}`;
+
+/** The older protocol reads finished turns from here instead of from recorded events. */
+function transcript(agent: string, admitted: readonly Admitted[]): AgentTranscript {
+  const finished = admitted.filter((row) => row.agent === agent && row.state === 'completed');
+  return {
+    agentId: agent,
+    throughSeq: Math.max(0, ...finished.map((row) => row.turn! + 3)),
+    turns: finished.map((row) => ({
+      turnSequence: row.turn!,
+      startedAt: at,
+      ownerMessage: row.text,
+      agentMessages: [answerTo(row)],
+      outcome: { type: 'completed' },
+      messages: [
+        { sequence: row.turn! + 1, role: 'user', content: row.text, appendedAt: at },
+        { sequence: row.turn! + 2, role: 'assistant', content: answerTo(row), appendedAt: at },
+      ],
+    })),
+  };
+}
+
+function workspaceWithBothAgents() {
+  const workspace = workspaceFixture();
+  const second = { id: 'agt_2', worktreeId: 'wkt_2' };
+  return {
+    ...workspace,
+    worktreeCount: 2,
+    agentCount: 2,
+    worktrees: [
+      ...workspace.worktrees,
+      { ...workspace.worktrees[0]!, id: second.worktreeId, agentId: second.id },
+    ],
+    agents: [...workspace.agents, { ...workspace.agents[0]!, ...second }],
+  };
+}
+
+/** One Agent's recorded events. A page that opens later reads the same history. */
+class History {
+  readonly items: ReturnType<typeof item>[] = [];
+  readonly listeners = new Set<ReadableStreamDefaultController<Uint8Array>>();
+
+  constructor(private readonly agent: string) {}
+
+  add(kind: unknown, binding: unknown = null, messageCommandId?: string) {
+    const row = {
+      ...item(this.items.length + 1, kind, binding),
+      ...(messageCommandId ? { message_command_id: messageCommandId } : {}),
+    };
+    this.items.push(row);
+    for (const listener of this.listeners) this.write(listener, row);
+  }
+
+  open(after: number) {
+    let own: ReadableStreamDefaultController<Uint8Array>;
+    return new Response(
+      new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          own = controller;
+          this.listeners.add(controller);
+          for (const row of this.items) if (row.sequence > after) this.write(controller, row);
+        },
+        cancel: () => void this.listeners.delete(own),
+      }),
+      { headers: { 'content-type': 'text/event-stream' } },
+    );
+  }
+
+  heartbeat() {
+    for (const listener of this.listeners) listener.enqueue(new TextEncoder().encode(':\n\n'));
+  }
+
+  page() {
+    return {
+      object: 'cma.agent.event_page',
+      schema_version: 1,
+      agent_id: this.agent,
+      incarnation,
+      through_cursor: cursor(this.items.length),
+      items: this.items,
+      next_page_cursor: null,
+    };
+  }
+
+  private write(
+    listener: ReadableStreamDefaultController<Uint8Array>,
+    row: ReturnType<typeof item>,
+  ) {
+    const data = JSON.stringify({ ...row, agent_id: this.agent, incarnation });
+    listener.enqueue(
+      new TextEncoder().encode(`id: ${row.cursor}\nevent: cma.agent.event\ndata: ${data}\n\n`),
+    );
+  }
+}
+
+/**
+ * The part of the service that a message meets. It keeps what it admitted, so a test can count
+ * what reached the Agent instead of only what the page claims.
+ */
+export function inputService(protocol: 'v2' | 'v1' = 'v2') {
+  const histories = new Map<string, History>();
+  const admitted: Admitted[] = [];
+  const controls = new Map<string, unknown>();
+  const requests: Sent[] = [];
+  const keys = new Map<string, string>();
+  const answers: Answer[] = [];
+  const legacyListeners = new Set<(event: AgentLiveEvent) => unknown>();
+  const state = {
+    offline: false,
+    signIn: 1,
+    owner: VIEWER,
+    viewer: VIEWER as string | undefined,
+    sandbox: sandboxFixture() as SandboxDetail,
+    detail: AGENT_DETAIL,
+    /** Answers to an edit or a removal of a queued message, before the ordinary one. */
+    changes: [] as Answer[],
+    /** Answers to "was this key admitted?", before the ordinary one. */
+    lookups: [] as (() => Promise<Response>)[],
+    interruptions: [] as Answer[],
+    /** What became of the request that stops a response in favour of a message. */
+    control: {} as Partial<ReturnType<typeof commandStatus>>,
+  };
+
+  const history = (agent: string) => {
+    const known = histories.get(agent) ?? new History(agent);
+    histories.set(agent, known);
+    return known;
+  };
+  const record = (request: string, key?: string | null, body?: unknown) => {
+    if (key && !keys.has(key)) keys.set(key, `key-${keys.size + 1}`);
+    requests.push({
+      after: Date.now() - STARTED_AT,
+      request,
+      ...(key ? { key: keys.get(key)! } : {}),
+      ...(body === undefined ? {} : { body: body as Record<string, unknown> }),
+    });
+  };
+  const id = (kind: 'cmd' | 'resp', { number }: Admitted) => `${kind}_${number}`;
+  const byKey = (key: string) =>
+    admitted.find((command) => command.key === key && command.signIn === state.signIn);
+  const admit = (agent: string, key: string, text: string) => {
+    const known = byKey(key);
+    if (known) return known;
+    const command: Admitted = {
+      number: admitted.length + 1,
+      signIn: state.signIn,
+      agent,
+      key,
+      text,
+      state: 'queued',
+      revision: 1,
+    };
+    admitted.push(command);
+    return command;
+  };
+  const status = (command: Admitted) => {
+    const observed = command.state === 'running' || command.state === 'completed';
+    const base = commandStatus(id('resp', command), command.turn ?? 1);
+    return {
+      ...base,
+      receipt: {
+        ...base.receipt,
+        command_id: id('cmd', command),
+        agent_id: command.agent,
+        agent_order: command.number,
+      },
+      status:
+        command.state === 'running'
+          ? 'in_progress'
+          : command.state === 'expired' || command.state === 'revoked'
+            ? 'failed'
+            : command.state,
+      turn_sequence: observed ? command.turn! : null,
+      observed_cursor: observed ? 1 : null,
+      delivery: observed ? 'execution_observed' : null,
+      failure:
+        command.state === 'expired'
+          ? 'queue_timeout'
+          : command.state === 'revoked'
+            ? 'authority_revoked'
+            : null,
+    };
+  };
+  const hear = async (answer: Answer, receipt: () => Response) => {
+    const heard = await answer.heard;
+    if (heard instanceof Response) return heard;
+    if (heard === 'receipt') return receipt();
+    return heard === 'nothing' ? never() : lost();
+  };
+  const ordinary: Answer = { admitted: true, heard: 'receipt' };
+
+  const message = (agent: string, key: string, body: { input: string }) => {
+    const answer = answers.shift() ?? ordinary;
+    const known = byKey(key);
+    if (known && known.text !== body.input && known.revision === 1)
+      return Promise.resolve(refusal(409, 'agent_command_key_conflict'));
+    const command = answer.admitted ? admit(agent, key, body.input) : known;
+    return hear(
+      answer,
+      () =>
+        new Response(new ReadableStream(), {
+          headers: {
+            'content-type': 'text/event-stream',
+            'x-cma-response-id': id('resp', command!),
+            'x-cma-command-id': id('cmd', command!),
+          },
+        }),
+    );
+  };
+  const interrupt = (
+    agent: string,
+    target: string,
+    key: string,
+    body: Parameters<typeof interruptionReceipt>[1],
+  ) => {
+    const answer = state.interruptions.shift() ?? ordinary;
+    const command = answer.admitted ? admit(agent, key, body.text) : byKey(key);
+    state.control = { turn_sequence: body.turn_sequence, ...state.control };
+    return hear(answer, () => {
+      const receipt = interruptionReceipt(target, body);
+      return json({ ...receipt, response: status(command!) }, 202);
+    });
+  };
+  const change = (
+    target: string,
+    kind: 'edit' | 'remove',
+    key: string,
+    body: { expected_command_revision: number; source_command_id: string; text?: string },
+  ) => {
+    const answer = state.changes.shift() ?? ordinary;
+    const command = admitted.find((row) => id('resp', row) === target)!;
+    const applicable =
+      command.state === 'queued' && command.revision === body.expected_command_revision;
+    if (answer.admitted && !controls.has(key)) {
+      if (!applicable)
+        return Promise.resolve(
+          refusal(
+            409,
+            kind === 'edit'
+              ? 'queued_input_not_admitted'
+              : 'queued_response_cancellation_not_admitted',
+          ),
+        );
+      if (kind === 'edit') {
+        command.text = body.text!;
+        command.revision += 1;
+      } else command.state = 'cancelled';
+      const receipt = queuedReceipt(target, body);
+      controls.set(
+        key,
+        kind === 'remove'
+          ? { ...receipt, response: status(command) }
+          : {
+              object: 'cma.response.queued_input',
+              edit: receipt.cancellation,
+              response: status(command),
+              target: {
+                response_id: target,
+                source_command_id: body.source_command_id,
+                expected_command_revision: body.expected_command_revision,
+              },
+              command_revision: command.revision,
+              text: command.text,
+            },
+      );
+    }
+    return hear(answer, () => json(controls.get(key)));
+  };
+
+  const route = async (url: URL, init?: RequestInit): Promise<Response> => {
+    const post = init?.method === 'POST';
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+    const key = new Headers(init?.headers).get('Idempotency-Key') ?? '';
+    if (url.pathname === '/api/v2/ui/transport')
+      return protocol === 'v1'
+        ? json({}, 404)
+        : json({
+            object: 'cma.ui.transport',
+            schema_version: 1,
+            enabled: true,
+            selection: 'new_tabs',
+            input: 'responses_v2',
+            snapshot_schema: 1,
+            event_schema: 1,
+            control_schema: 1,
+            live_fragments: true,
+            snapshot: '/api/v2/agents/{agent_id}/events/snapshot',
+            events: '/api/v2/agents/{agent_id}/events',
+            controls: '/api/v2/agents/{agent_id}/responses/{response_id}/controls',
+            command_status: '/api/v2/commands/{command_id}',
+          });
+    if (url.pathname.startsWith('/api/v1/resource-access/'))
+      return json({ capabilities: ['operate_agent'], revalidate_at: null, policy_revision: 1 });
+    const command = /^\/api\/v2\/commands\/cmd_(\w+)$/.exec(url.pathname)?.[1];
+    if (command !== undefined) {
+      const known = admitted.find(({ number }) => String(number) === command);
+      return json(known ? status(known) : { ...commandStatus(null, 1, true), ...state.control });
+    }
+    const agent = /^\/api\/v2\/agents\/([^/]+)\//.exec(url.pathname)?.[1];
+    if (agent === undefined) return refusal(404, 'not_found');
+    const path = url.pathname.slice(`/api/v2/agents/${agent}/`.length);
+    const target = /^responses\/([^/]+)\/(.+)$/.exec(path);
+    if (path === 'events/snapshot') return json(history(agent).page());
+    if (path === 'events/head') return refusal(503, 'agent_read_unavailable');
+    if (path === 'events')
+      return history(agent).open(Number(url.searchParams.get('after_cursor')?.split('.').at(-1)));
+    if (path === 'command-reviews')
+      return json({
+        object: 'cma.agent.command_reviews',
+        agent_id: agent,
+        data: [],
+        next_after: null,
+      });
+    if (path === 'queued-inputs')
+      return json({
+        object: 'cma.agent.queued_inputs',
+        agent_id: agent,
+        next_after: null,
+        data: admitted
+          .filter((row) => row.agent === agent && row.state === 'queued')
+          .map((row) => ({
+            response: status(row),
+            command_revision: row.revision,
+            text: row.text,
+            editable: true,
+          })),
+      });
+    if (path === 'responses' && post) return message(agent, key, body);
+    if (path === 'responses/receipt') {
+      const planned = state.lookups.shift();
+      if (planned) return planned();
+      const known = byKey(key);
+      return json(known ? status(known) : null);
+    }
+    if (target?.[2] === 'controls' && !post) {
+      const running = admitted.find((row) => id('resp', row) === target[1])!;
+      return json({
+        ...observation(target[1], running.turn, 10, id('cmd', running)),
+        target_active: running.state === 'running',
+      });
+    }
+    if (target?.[2] === 'controls') return json(controlReceipt(target[1]!, body), 202);
+    if (target?.[2] === 'interrupt') return interrupt(agent, target[1]!, key, body);
+    if (target?.[2] === 'queued-input') return change(target[1]!, 'edit', key, body);
+    if (target?.[2] === 'queued-cancellation') return change(target[1]!, 'remove', key, body);
+    return refusal(404, 'not_found');
+  };
+
+  const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), 'https://cma.test');
+    record(
+      `${init?.method ?? 'GET'} ${url.pathname}`,
+      new Headers(init?.headers).get('Idempotency-Key'),
+      typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+    );
+    if (state.offline) return lost();
+    return route(url, init);
+  };
+
+  /** A page load. Everything the previous page kept in memory is gone. */
+  const connect = (recovery?: RecoveryPolicy): CmaWebClient => {
+    const sdk = createClient({ fetch });
+    const online = async <T>(value: () => T) => (state.offline ? lost() : value()) as Promise<T>;
+    return agentClient({
+      taskExperience: taskExperience(VIEWER),
+      agentTransport: createAgentTransport(sdk, {
+        storage: sessionStorage,
+        currentUser: () => online(() => state.viewer),
+        recovery,
+      }),
+      readAgent: (agent) =>
+        online((): AgentDetail => ({
+          ...state.detail,
+          id: agent,
+          worktree: {
+            ...state.detail.worktree,
+            agentId: agent,
+            ...(agent === 'agt_2' ? { id: 'wkt_2' } : {}),
+          },
+        })),
+      readSandbox: () => online(() => ({ ...state.sandbox, owner: state.owner })),
+      readWorkspace: () => online(workspaceWithBothAgents),
+      runAgent: async (request, options) => {
+        const text = String(request.messages!.at(-1)!.content);
+        const key = options.idempotencyKey ?? request.runId;
+        record('older protocol: send', key, { input: text });
+        if (state.offline) return lost();
+        const answer = answers.shift() ?? ordinary;
+        const command = answer.admitted ? admit(request.threadId, key, text) : byKey(key);
+        if (answer.heard === 'nothing') return never() as Promise<never>;
+        if (answer.heard === 'connection lost')
+          throw new TransportError('The connection was closed');
+        if (answer.heard !== 'receipt') {
+          const refused = await answer.heard;
+          const { error } = (await refused.json()) as { error: { code: string } };
+          throw new ApiError(refused.status, 'Refused by the fixture', error.code);
+        }
+        await options.onEvent({
+          type: 'RUN_STARTED',
+          threadId: request.threadId,
+          runId: String(command!.number),
+        } as AgentLiveEvent);
+        return new Promise((_resolve, reject) =>
+          options.signal?.addEventListener('abort', () => reject(options.signal!.reason), {
+            once: true,
+          }),
+        );
+      },
+      readAgentUsage: async (agent) => ({ ...AGENT_USAGE, agentId: agent }),
+      readAgentTranscript: async (agent) => transcript(agent, admitted),
+      readAgentEvents: async () => ({ items: [] }),
+      replayAgent: async (_agent, { onEvent, signal }) =>
+        new Promise<void>((resolve) => {
+          legacyListeners.add(onEvent);
+          signal?.addEventListener(
+            'abort',
+            () => {
+              legacyListeners.delete(onEvent);
+              resolve();
+            },
+            { once: true },
+          );
+        }),
+    });
+  };
+
+  return {
+    fetch,
+    state,
+    requests,
+    admitted,
+    answers,
+    connect,
+    history,
+    /** A message sent from another tab or device. */
+    admitElsewhere: (text: string, agent = 'agt_1') =>
+      admit(agent, `elsewhere-${admitted.length}`, text),
+    /** The Agent starts to answer a message. */
+    start(command: Admitted) {
+      const events = history(command.agent);
+      // A turn is numbered by its own row in the log.
+      const turn = events.items.length + 1;
+      Object.assign(command, { state: 'running', turn });
+      events.add(
+        { type: 'turn_started', turn_sequence: turn },
+        {
+          response_id: id('resp', command),
+          command_id: id('cmd', command),
+          turn_sequence: turn,
+        },
+      );
+      events.add(
+        { type: 'message', role: 'user', content: command.text },
+        null,
+        id('cmd', command),
+      );
+    },
+    finish(command: Admitted, type: 'turn_completed' | 'turn_cancelled' = 'turn_completed') {
+      command.state = 'completed';
+      const events = history(command.agent);
+      if (type === 'turn_completed')
+        events.add({ type: 'message', role: 'assistant', content: answerTo(command) });
+      events.add({ type, turn_sequence: command.turn });
+    },
+    expire(command: Admitted) {
+      command.state = 'expired';
+    },
+    /**
+     * The same person signs in anew, here or in any other browser. The service then looks for
+     * a key among the messages of the new sign-in only, and what still waited never starts.
+     */
+    signInAgain() {
+      state.signIn += 1;
+      for (const command of admitted) if (command.state === 'queued') command.state = 'revoked';
+    },
+    /** What reached the Agent, in order. */
+    received: () => admitted.map(({ text, state: current }) => `${text} (${current})`),
+  };
+}
+
+export type InputService = ReturnType<typeof inputService>;
