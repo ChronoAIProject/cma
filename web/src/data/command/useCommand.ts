@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { useCmaClient } from '../../api/context';
-import { useRetryCooldown } from '../../ui/useRetryCooldown';
+import { useRetryCooldown } from '../../vocabulary/useRetryCooldown';
 import { useQuerySession } from '../queryIdentity';
 import { useResourceQueryClient } from '../resourceQuery';
 import { useSandboxFunding } from '../sandboxStanding';
@@ -108,6 +108,7 @@ export function useCommand<Input, T>(
   };
   const entry = useSyncExternalStore(commands.subscribe, () => commands.get(id, restore));
   const result = entry?.result?.by === self ? entry.result : undefined;
+  // `RetryButton` waits by itself. This holds back `run` and `clear`, for a form with its own button.
   const waiting = useRetryCooldown(
     result?.answer.state === 'refused' ? result.answer.retryAt : undefined,
   );

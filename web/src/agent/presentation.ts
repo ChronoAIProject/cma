@@ -1,4 +1,4 @@
-import { useRetryCooldown } from '../ui/useRetryCooldown';
+import { useRetryCooldown } from '../vocabulary/useRetryCooldown';
 import { UNTITLED_TASK } from '../vocabulary/taskTitle';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import { useEffect, useMemo, useState } from 'react';

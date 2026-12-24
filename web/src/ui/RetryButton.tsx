@@ -1,8 +1,8 @@
 import { useId } from 'react';
 import { utcTime } from '../vocabulary/limits';
+import { useRetryCooldown } from '../vocabulary/useRetryCooldown';
 import { AsyncStatus } from './AsyncStatus';
 import { Button } from './Button';
-import { useRetryCooldown } from './useRetryCooldown';
 
 /**
  * The one way to offer another attempt. It waits only for a time that the server stated.
