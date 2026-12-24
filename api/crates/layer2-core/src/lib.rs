@@ -6,6 +6,7 @@
 //! hierarchy.
 
 pub mod account_deletion;
+pub mod account_presence;
 pub mod activity;
 mod activity_coverage;
 pub mod activity_detail;

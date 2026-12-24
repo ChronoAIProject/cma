@@ -1,11 +1,11 @@
 //! The explicit manifest registry is also the migrator's reader floor.
 use super::{
-    activity_audit_index, activity_indexes, activity_page_index, agent_log_active_proofs,
-    agent_log_segments, agent_log_source_keys, agent_owner_index, binding_collections,
-    binding_indexes, collection_indexes, command_cohort_index, command_review_index, guild_launch,
-    guild_launch_marks, guild_shares, legacy_answer_proofs, measured_batches, measured_custody,
-    measured_index, opening_index, runtime_switches, sandbox_usage_capture, turn_policy_index,
-    usage_projections, Result,
+    account_notices, activity_audit_index, activity_indexes, activity_page_index,
+    agent_log_active_proofs, agent_log_segments, agent_log_source_keys, agent_owner_index,
+    binding_collections, binding_indexes, collection_indexes, command_cohort_index,
+    command_review_index, guild_launch, guild_launch_marks, guild_shares, legacy_answer_proofs,
+    measured_batches, measured_custody, measured_index, opening_index, runtime_switches,
+    sandbox_usage_capture, turn_policy_index, usage_projections, Result,
 };
 use mongodb::bson::{doc, Document};
 
@@ -27,6 +27,7 @@ pub(super) enum Step {
     GuildShares,
     GuildLaunch,
     GuildLaunchMarks,
+    AccountNotices,
     BindingCollections,
     BindingIndexes,
     CommandCohort,
@@ -41,12 +42,13 @@ pub(super) enum Step {
 }
 
 impl Step {
-    pub(super) const ALL: [Self; 25] = [
+    pub(super) const ALL: [Self; 26] = [
         Self::AgentLogActiveProofs,
         Self::LegacyAnswerProofs,
         Self::GuildShares,
         Self::GuildLaunch,
         Self::GuildLaunchMarks,
+        Self::AccountNotices,
         Self::MeasuredIndex,
         Self::MeasuredBatches,
         Self::MeasuredCustody,
@@ -101,6 +103,7 @@ impl Step {
             Self::GuildShares => guild_shares::ID,
             Self::GuildLaunch => guild_launch::ID,
             Self::GuildLaunchMarks => guild_launch_marks::ID,
+            Self::AccountNotices => account_notices::ID,
         }
     }
     pub(super) fn checksum(self) -> String {
@@ -130,6 +133,7 @@ impl Step {
             Self::GuildShares => guild_shares::checksum(),
             Self::GuildLaunch => guild_launch::checksum(),
             Self::GuildLaunchMarks => guild_launch_marks::checksum(),
+            Self::AccountNotices => account_notices::checksum(),
         }
     }
     pub(super) fn manifest(self) -> String {
@@ -144,6 +148,9 @@ impl Step {
             }
             Self::GuildLaunchMarks => {
                 "add the Guild launch mark collection, one query and one expiry index"
+            }
+            Self::AccountNotices => {
+                "add the account disable notice collection, two query indexes and one expiry index"
             }
             _ => "add nonunique query indexes only",
         }
@@ -162,6 +169,7 @@ impl Step {
             Self::GuildShares => guild_shares::INDEX_COUNT,
             Self::GuildLaunch => guild_launch::INDEX_COUNT,
             Self::GuildLaunchMarks => guild_launch_marks::INDEX_COUNT,
+            Self::AccountNotices => account_notices::INDEX_COUNT,
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::schema::MAX_STEPS,
             Self::PlatformRuntimeSwitches => runtime_switches::MAX_STEPS,
             Self::BindingCollections => self.collections().len() as i64,
@@ -192,6 +200,7 @@ impl Step {
             Self::GuildShares => &[guild_shares::COLLECTION],
             Self::GuildLaunch => &guild_launch::COLLECTIONS,
             Self::GuildLaunchMarks => &[guild_launch_marks::COLLECTION],
+            Self::AccountNotices => &[account_notices::COLLECTION],
             Self::SandboxUsageCapture => crate::store::sandbox_usage_export::COLLECTIONS,
             Self::PlatformRuntimeSwitches => crate::store::runtime_switches::schema::COLLECTIONS,
             Self::BindingCollections | Self::BindingIndexes => {
@@ -231,6 +240,7 @@ impl Step {
             | Self::GuildShares
             | Self::GuildLaunch
             | Self::GuildLaunchMarks
+            | Self::AccountNotices
             | Self::StartupFloorIndexes
             | Self::BindingIndexes => "created_indexes",
         }
@@ -260,6 +270,7 @@ impl Step {
             Self::GuildShares => guild_shares::inspect(database).await,
             Self::GuildLaunch => guild_launch::inspect(database).await,
             Self::GuildLaunchMarks => guild_launch_marks::inspect(database).await,
+            Self::AccountNotices => account_notices::inspect(database).await,
             Self::BindingCollections
             | Self::SandboxUsageCapture
             | Self::PlatformRuntimeSwitches => Err("migration requires schema-unit inspection"),
@@ -329,6 +340,9 @@ impl Step {
             Self::GuildLaunch => guild_launch::create(database, collection, index).await,
             Self::GuildLaunchMarks if collection == guild_launch_marks::COLLECTION => {
                 guild_launch_marks::create(database, index).await
+            }
+            Self::AccountNotices if collection == account_notices::COLLECTION => {
+                account_notices::create(database, index).await
             }
             Self::MeasuredCustody if collection == measured_custody::COLLECTION => {
                 measured_custody::create(database, index).await
