@@ -97,6 +97,8 @@ it('says nothing about a poll that fails, unless the user asks too', async () =>
     expect(screen.getByRole('link', { name: 'Research assistant' })).toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+    const reason = 'The list must be checked again before you can open the next page.';
+    expect(screen.getByText(reason)).toHaveRole('status');
 
     fireEvent.click(screen.getByRole('button', { name: 'Refresh consumers' }));
     await advance(20_000);

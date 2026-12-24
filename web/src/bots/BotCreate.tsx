@@ -32,9 +32,7 @@ import {
 } from './BotCreateForm';
 import { QueryIdentity } from '../data/queryIdentity';
 import { botConnections } from '../data/bots/reads';
-import { useLocalActionMutation } from '../data/localActionMutation';
 import { useRead } from '../data/read/useRead';
-import { resourceScopeId } from '../data/sourceIdentity';
 import { useProfileViewsClient } from '../api/context';
 import { ServicePicker } from '../profiles/pickers/ServicePicker';
 import { SkillPicker } from '../profiles/pickers/SkillPicker';
@@ -119,11 +117,11 @@ export function BotCreate({
   const connectionProblem = readProblem(connections);
   const choices = connections.state === 'ready' ? connections.value : undefined;
   const choosable = connections.state === 'ready' && connections.fresh;
-  // Polling is silent. Only a refresh by the user is announced, until the sign-in is checked again.
-  const manualRefresh = useLocalActionMutation<boolean>([resourceScopeId(authority.sessionSignal)]);
-  const refreshing = authority.ready && manualRefresh.isPending;
-  const refreshed =
-    authority.ready && manualRefresh.data === true && connectionProblem === undefined;
+  // Polling is silent. Only a refresh by the user is announced, until something casts doubt on it.
+  const refreshing = connections.refreshRequested;
+  const [refreshed, setRefreshed] = useState(false);
+  if (refreshed && !choosable) setRefreshed(false);
+  const unconfirmed = choices !== undefined && !choosable && !refreshing;
   const connectionFor = (id: string) =>
     choosable ? choices?.find((connection) => connection.connection_ref === id) : undefined;
   const selected = connectionFor(botId);
@@ -307,7 +305,7 @@ export function BotCreate({
                   aria-label="Refresh Event Gateway connections"
                   aria-disabled={refreshing || undefined}
                   onClick={() => {
-                    if (!refreshing) manualRefresh.run(connections.refresh);
+                    if (!refreshing) void connections.refresh().then(setRefreshed);
                   }}
                 >
                   Refresh
@@ -315,9 +313,11 @@ export function BotCreate({
                 <AsyncStatus as="span" live="polite" className="bots__refresh-status">
                   {refreshing
                     ? 'Refreshing Event Gateway connections…'
-                    : refreshed
-                      ? 'Event Gateway connections refreshed.'
-                      : null}
+                    : unconfirmed && connectionProblem === undefined
+                      ? 'The connections must be checked again before you can choose one.'
+                      : refreshed
+                        ? 'Event Gateway connections refreshed.'
+                        : null}
                 </AsyncStatus>
               </div>
               {connectionProblem === undefined || refreshing ? null : (
@@ -499,6 +499,16 @@ export function BotCreate({
                     ? 'Create consumer'
                     : 'Recover creation'}
               </Button>
+            )}
+            {step < 3 ? null : (
+              <AsyncStatus as="span" live="polite" className="bots__refresh-status">
+                {intent !== undefined || busy
+                  ? null
+                  : (connectionProblem ??
+                    (unconfirmed
+                      ? 'The connection must be checked again before you can create the consumer.'
+                      : null))}
+              </AsyncStatus>
             )}
           </footer>
         </Form>

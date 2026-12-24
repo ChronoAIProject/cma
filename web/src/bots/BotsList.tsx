@@ -4,6 +4,7 @@ import { useDocumentTitle } from '../ui/useDocumentTitle';
 import type { AppRoute } from '../routing/routes';
 import { ResourceLink } from '../resources/ResourceLink';
 import { Alert } from '../ui/Alert';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { IconRefreshOutline16 } from '../ui/icons';
@@ -118,6 +119,14 @@ export function BotsList({ onNavigate }: { readonly onNavigate: (route: AppRoute
             >
               Next
             </Button>
+            <AsyncStatus as="span" live="polite" className="bots__refresh-status">
+              {!consumers.fresh &&
+              !consumers.refreshRequested &&
+              error === undefined &&
+              consumers.value.next_after !== null
+                ? 'The list must be checked again before you can open the next page.'
+                : null}
+            </AsyncStatus>
           </nav>
         )}
         {page === undefined ? null : notice}
