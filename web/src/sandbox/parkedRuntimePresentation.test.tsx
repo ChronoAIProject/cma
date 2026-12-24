@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { agentClient } from '../test/agent';
 import {
@@ -87,9 +87,7 @@ it('keeps the recorded stage and request time without ticking or promising conti
   );
   await tick();
   expect(
-    within(screen.getByRole('region', { name: 'Sandbox progress' })).getByText(
-      'Update needs attention',
-    ),
+    screen.getByText('Update needs attention', { selector: '[aria-live="polite"]' }),
   ).toBeVisible();
   expect(screen.getByText('Last confirmed stage')).toBeInTheDocument();
   expect(screen.queryByText('In progress')).not.toBeInTheDocument();

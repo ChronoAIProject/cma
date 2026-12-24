@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { pixelBrand } from '../assets/brand/pixel/identity';
 import { landingMascotAssets } from '../assets/brand/pixel/landing/assets';
@@ -12,6 +12,10 @@ afterEach(() => {
   localStorage.removeItem('cma:appearance');
   document.body.removeAttribute('data-ds-dark-theme');
 });
+
+/** The character beside the title. The steps below draw one each. */
+const titleMascot = () =>
+  within(screen.getByRole('region', { name: 'Cloud Agents' })).getByTestId('agent-mascot');
 
 describe('the signed-out landing', () => {
   it('says what CMA is and offers one visible primary action', () => {
@@ -102,7 +106,7 @@ describe('the signed-out landing', () => {
         'src',
         pixelBrand.landingLockup[theme],
       );
-      const hero = screen.getByTestId('agent-mascot');
+      const hero = titleMascot();
       // The moving sprite would be a second image beside the poster.
       expect([...hero.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual([
         landingMascotAssets.ready[theme].poster,
@@ -114,7 +118,7 @@ describe('the signed-out landing', () => {
 
   it('keeps sign-in available when the ready poster cannot load', () => {
     render(<SignInLanding onSignIn={vi.fn()} />);
-    const hero = screen.getByTestId('agent-mascot');
+    const hero = titleMascot();
     const poster = hero.querySelector('img');
     expect(poster).toHaveAttribute('src', landingMascotAssets.ready.light.poster);
     if (poster) fireEvent.error(poster);

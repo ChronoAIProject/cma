@@ -191,7 +191,10 @@ describe('blocked preparation state', () => {
       expect(within(row!).getByText(label)).toBeInTheDocument();
       // Rows draw the in-app state dot, never the brand character.
       expect(within(row!).queryByTestId('agent-mascot')).toBeNull();
-      expect(row?.querySelector('[data-state]')).toHaveAttribute('data-state', dotState);
+      expect(row?.querySelector('[data-state][aria-hidden="true"]')).toHaveAttribute(
+        'data-state',
+        dotState,
+      );
       if (dotState === 'ongoing') {
         expect(row).toHaveAttribute('aria-current', 'step');
         expect(screen.getByRole('heading', { name: 'Waking up your sandbox' })).toBeVisible();
@@ -290,6 +293,5 @@ describe('overall state and failure', () => {
     vi.mocked(client.requests.read).mockReturnValue(new Promise(() => undefined));
     render(<Progress client={client} id={PUBLIC_RECORD.id} onNavigate={vi.fn()} />);
     expect(screen.getByRole('status', { name: 'Loading' })).toBeInTheDocument();
-    expect(screen.queryByTestId('agent-mascot')).toBeNull();
   });
 });

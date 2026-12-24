@@ -184,8 +184,8 @@ describe('three provisioning phases', () => {
 
 describe('state dots', () => {
   const dot = (element: HTMLElement) =>
-    element.querySelector('[data-state]')?.getAttribute('data-state');
-  const word = (element: HTMLElement) => element.querySelector('[data-tone]');
+    element.querySelector('[data-state][aria-hidden="true"]')?.getAttribute('data-state');
+  const word = (element: HTMLElement) => element.querySelector('h2 + span');
 
   it('pairs a completed step with a decorative check and a visible word', () => {
     render(<LaunchProgress record={prepared} />);

@@ -17,7 +17,7 @@ const props: Props = {
 };
 
 /** The character above the first task, hidden from assistive technology with its frame. */
-const STAGE = '[aria-hidden="true"] > [data-testid="agent-mascot"]';
+const STAGE = 'header > [aria-hidden="true"] > [data-testid="agent-mascot"]';
 
 it('renders one static rest poster and no recent tasks on first visit', () => {
   const { container } = render(<TaskHomeLayout {...props} />);

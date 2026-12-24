@@ -7,7 +7,8 @@ import { SandboxRuntimeUpdate } from './SandboxRuntimeUpdate';
 
 afterEach(() => vi.useRealTimers());
 
-const icon = () => screen.getByRole('region', { name: 'Runtime' }).querySelector('[data-state]');
+const icon = () =>
+  screen.getByRole('region', { name: 'Runtime' }).querySelector('[data-state][aria-hidden="true"]');
 
 const available: Update = {
   currentVersion: 'registry.example/runtime@sha256:old',
