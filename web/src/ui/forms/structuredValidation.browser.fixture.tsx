@@ -1,3 +1,4 @@
+import '../../styles/app.css';
 import { createRoot } from 'react-dom/client';
 import { useState } from 'react';
 import { useController, useForm, type Control } from 'react-hook-form';

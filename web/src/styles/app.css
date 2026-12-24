@@ -1,0 +1,177 @@
+/*
+ * The one Tailwind entry: our theme and the utilities made from it.
+ *
+ * Tailwind's own theme is not imported, so a name that is missing here produces
+ * no style and fails lint. Colors have one namespace for each role. A text
+ * color therefore does not exist as a border color.
+ *
+ * Values refer to the --dsw-* variables of design-platform.css and
+ * effects-typography.css. Those are declared on `body`, so the theme must stay
+ * `inline`: a variable on :root could not resolve them.
+ */
+
+/*
+ * Only converted files or globs, one per line. ESLint reads this list and checks
+ * exactly these files.
+ */
+@tailwind utilities source(none);
+/* Table.css owns this class name until Table is converted. */
+@source not inline('table');
+
+@theme inline {
+  /* Four-pixel steps, plus the half steps in frequent use. */
+  --spacing-0: 0;
+  --spacing-0_5: 2px;
+  --spacing-1: 4px;
+  --spacing-1_5: 6px;
+  --spacing-2: 8px;
+  --spacing-2_5: 10px;
+  --spacing-3: 12px;
+  --spacing-3_5: 14px;
+  --spacing-4: 16px;
+  --spacing-5: 20px;
+  --spacing-6: 24px;
+  --spacing-7: 28px;
+  --spacing-8: 32px;
+  --spacing-9: 36px;
+  --spacing-10: 40px;
+  --spacing-11: 44px;
+  --spacing-12: 48px;
+  --spacing-14: 56px;
+  --spacing-16: 64px;
+
+  --breakpoint-phone: 30rem;
+  --breakpoint-compact: 40rem;
+  --breakpoint-tablet: 48rem;
+  --breakpoint-sidebar: 53.8125rem; /* 861px: the drawer replaces the sidebar up to 860px. */
+
+  /* Sizes follow the reader's text size setting, like every other text in the app. */
+  --text-11: calc(11px * var(--cma-system-font-scale, 1));
+  --text-11--line-height: calc(14px * var(--cma-system-font-scale, 1));
+  --text-12: calc(12px * var(--cma-system-font-scale, 1));
+  --text-12--line-height: calc(18px * var(--cma-system-font-scale, 1));
+  --text-13: calc(13px * var(--cma-system-font-scale, 1));
+  --text-13--line-height: calc(20px * var(--cma-system-font-scale, 1));
+  --text-14: calc(14px * var(--cma-system-font-scale, 1));
+  --text-14--line-height: calc(22px * var(--cma-system-font-scale, 1));
+  --text-15: calc(15px * var(--cma-system-font-scale, 1));
+  --text-15--line-height: calc(24px * var(--cma-system-font-scale, 1));
+  --text-16: calc(16px * var(--cma-system-font-scale, 1));
+  --text-16--line-height: calc(24px * var(--cma-system-font-scale, 1));
+  --text-20: calc(20px * var(--cma-system-font-scale, 1));
+  --text-20--line-height: calc(28px * var(--cma-system-font-scale, 1));
+  --text-24: calc(24px * var(--cma-system-font-scale, 1));
+  --text-24--line-height: calc(32px * var(--cma-system-font-scale, 1));
+
+  --font-sans: var(--dsw-font-family);
+  --font-mono: var(--ds-font-family-code);
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+
+  --radius-4: 4px;
+  --radius-6: 6px;
+  --radius-8: 8px;
+  --radius-10: 10px;
+  --radius-12: 12px;
+  --radius-14: 14px;
+  --radius-16: 16px;
+  --radius-18: 18px;
+
+  --shadow-lv1: var(--dsw-shadow-lv1);
+  --shadow-lv2: var(--dsw-shadow-lv2);
+  --shadow-lv3: var(--dsw-shadow-lv3);
+  --shadow-accent-hover: var(--dsw-shadow-accent-hover);
+  --shadow-focus: var(--focus-ring);
+
+  --transition-duration-fast: var(--ds-transition-duration-fast);
+  --transition-duration-base: var(--ds-transition-duration);
+  --transition-duration-slow: var(--ds-transition-duration-slow);
+  --default-transition-duration: var(--ds-transition-duration);
+  --default-transition-timing-function: var(--ds-ease-in-out);
+  --ease-standard: var(--ds-ease-in-out);
+
+  --z-index-raised: 1;
+  --z-index-sticky: 10;
+  --z-index-popover: 100;
+  --z-index-overlay: 1100;
+
+  --opacity-disabled: 0.4;
+  --scale-press: 0.96;
+
+  --animate-spin: spin 800ms linear infinite;
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  --background-color-base: var(--dsw-alias-bg-base);
+  --background-color-layer-1: var(--dsw-alias-bg-layer-1);
+  --background-color-layer-2: var(--dsw-alias-bg-layer-2);
+  --background-color-layer-3: var(--dsw-alias-bg-layer-3);
+  --background-color-sunken: var(--dsw-alias-bg-sunken);
+  --background-color-sidebar: var(--dsw-specific-sidebar-fill);
+  --background-color-skeleton: var(--dsw-alias-bg-skeleton);
+  --background-color-mask: var(--dsw-alias-bg-mask-1);
+  --background-color-hover: var(--dsw-alias-interactive-bg-hover);
+  --background-color-active: var(--dsw-alias-interactive-bg-active);
+  --background-color-primary: var(--dsw-alias-button-primary-fill);
+  --background-color-primary-hover: var(--dsw-alias-button-primary-hover);
+  --background-color-primary-active: var(--dsw-alias-button-primary-active);
+  --background-color-toolbar: var(--dsw-alias-button-tool-bar-fill);
+  --background-color-toolbar-hover: var(--dsw-alias-button-tool-bar-hover);
+  --background-color-brand: var(--dsw-alias-brand-primary);
+  --background-color-brand-subtle: var(--dsw-alias-state-business-tertiary);
+  --background-color-success: var(--dsw-alias-state-success-primary);
+  --background-color-warn-subtle: var(--dsw-alias-state-warn-tertiary);
+  --background-color-error-subtle: var(--dsw-alias-state-error-tertiary);
+  --background-color-tooltip: var(--dsw-alias-tooltip-bg);
+  /* Painted over the subtle fill, the same wash makes a stronger hover without a new color. */
+  --background-image-wash-error: linear-gradient(
+    var(--dsw-alias-state-error-tertiary),
+    var(--dsw-alias-state-error-tertiary)
+  );
+
+  --text-color-label-primary: var(--dsw-alias-label-primary);
+  --text-color-label-secondary: var(--dsw-alias-label-secondary);
+  --text-color-label-tertiary: var(--dsw-alias-label-tertiary);
+  --text-color-on-primary: var(--dsw-alias-button-primary-foreground);
+  --text-color-on-toolbar: var(--dsw-static-zinc-0);
+  --text-color-on-tooltip: var(--dsw-alias-label-primary-inverted);
+  --text-color-brand: var(--dsw-alias-brand-text);
+  --text-color-success: var(--dsw-alias-state-success-primary);
+  --text-color-warn: var(--dsw-alias-state-warn-label);
+  --text-color-error: var(--dsw-alias-state-error-primary);
+
+  --border-color-l1: var(--dsw-alias-border-l1);
+  --border-color-l2: var(--dsw-alias-border-l2);
+  --border-color-l3: var(--dsw-alias-border-l3);
+  --border-color-l4: var(--dsw-alias-border-l4);
+  --border-color-brand: var(--dsw-alias-brand-primary);
+  --border-color-warn: var(--dsw-alias-state-warn-secondary);
+  --border-color-error: var(--dsw-alias-state-error-primary);
+  --border-color-error-subtle: var(--dsw-alias-state-error-secondary);
+  --outline-color-brand: var(--dsw-alias-brand-primary);
+}
+
+/*
+ * A control that is not available has no hover and no press. aria-disabled
+ * counts as disabled, because such a control stays focusable.
+ */
+@custom-variant hover (&:hover:not(:disabled, [aria-disabled='true']));
+@custom-variant active (&:active:not(:disabled, [aria-disabled='true']));
+@custom-variant disabled (&:is(:disabled, [aria-disabled='true']));
+
+/* The one transition of a control: color changes at the base speed, movement at the fast one. */
+@utility transition-control {
+  transition:
+    background var(--ds-transition-duration) var(--ds-ease-in-out),
+    border-color var(--ds-transition-duration) var(--ds-ease-in-out),
+    color var(--ds-transition-duration) var(--ds-ease-in-out),
+    box-shadow var(--ds-transition-duration-fast) var(--ds-ease-in-out),
+    scale var(--ds-transition-duration-fast) var(--ds-ease-in-out);
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}

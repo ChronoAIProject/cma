@@ -1,3 +1,4 @@
+import '../src/styles/app.css';
 import { createElement, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { createClient } from '@cma/client';

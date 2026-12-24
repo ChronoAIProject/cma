@@ -1,3 +1,4 @@
+import '../../src/styles/app.css';
 import { createRoot } from 'react-dom/client';
 import { ComposerUsage } from '../../src/agent/ComposerUsage';
 import { QuickMessages } from '../../src/agent/QuickMessages';
