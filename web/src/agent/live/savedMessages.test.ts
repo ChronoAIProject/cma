@@ -487,6 +487,23 @@ it('also finds what an earlier version sent after a rollback', () => {
   expect(settled).toEqual(saved.settled);
 });
 
+it.each(['unconfirmed', 'refused'] as const)(
+  'does not hide what an earlier version sent when a message here is %s',
+  (phase) => {
+    earlierVersion();
+    open().write({ ...empty, messages: [{ ...message, delivery: { phase } }] });
+    earlierVersion().interruption.retain({
+      key: 'old-key',
+      responseId: 'response-1',
+      body: { ...cancel, text: 'Sent after the rollback' },
+      receipt: null,
+    });
+    // Twice, because what is not taken over is also removed from the older records.
+    for (const { messages } of [open().read(), open().read()])
+      expect(messages.map(({ id }) => id)).toEqual([message.id, 'old-key']);
+  },
+);
+
 describe('a message that was not answered before a rollback', () => {
   const from = { signIn: 'sign-in-1', after: 10 };
   const interrupt = { kind: 'interrupt', responseId: 'response-1', turn: 7, revision: 2 } as const;
@@ -599,23 +616,6 @@ describe('a message that was not answered before a rollback', () => {
     });
     expect(await continued()).toEqual({ sent: [], phase: 'unknown' });
   });
-
-  it.each(['unconfirmed', 'refused'] as const)(
-    'does not hide what the earlier version sent, also if it is %s itself',
-    (phase) => {
-      earlierVersion();
-      open().write({ ...empty, messages: [{ ...message, delivery: { phase } }] });
-      earlierVersion().interruption.retain({
-        key: 'old-key',
-        responseId: 'response-1',
-        body: { ...cancel, text: 'Sent after the rollback' },
-        receipt: null,
-      });
-      // Twice, because what is not taken over is also removed from the older records.
-      for (const { messages } of [open().read(), open().read()])
-        expect(messages.map(({ id }) => id)).toEqual([message.id, 'old-key']);
-    },
-  );
 
   it('leaves alone what is no longer unanswered', () => {
     earlierVersion();
