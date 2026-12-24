@@ -192,11 +192,14 @@ it.each(['unmatched Stop', 'settled Stop', 'approval'] as const)(
   },
 );
 
-it.each(['ended', 'running', 'failed'] as const)(
+it.each(['ended', 'running', 'failed', 'failed and followed'] as const)(
   'checks the exact %s Stop target across a multi-turn snapshot',
   async (state) => {
     const h = state === 'running' ? activeHarness(3, 'resp_other') : activeHarness();
     const failure = { class: 'runtime', detail: 'Synthetic failure' };
+    const failed = state.startsWith('failed');
+    // The last reply of the snapshot is then another one than the one of the Stop.
+    const followed = state === 'ended' || state === 'failed and followed';
     h.control.mockRejectedValueOnce(new TypeError('lost receipt'));
     const first = renderHook(() => useAgentController(h.client, 'agt_1'));
     await waitFor(() => expect(first.result.current.inputAvailability.allowed).toBe(true));
@@ -210,7 +213,7 @@ it.each(['ended', 'running', 'failed'] as const)(
             item(1, { type: 'turn_started', turn_sequence: 1 }, binding),
             item(
               2,
-              state === 'failed'
+              failed
                 ? { type: 'turn_failed', turn_sequence: 1, failure }
                 : { type: 'turn_cancelled', turn_sequence: 1 },
             ),
@@ -219,9 +222,9 @@ it.each(['ended', 'running', 'failed'] as const)(
               { type: 'turn_started', turn_sequence: 3 },
               { ...binding, response_id: 'resp_other', turn_sequence: 3 },
             ),
-            ...(state === 'ended' ? [item(4, { type: 'turn_completed', turn_sequence: 3 })] : []),
+            ...(followed ? [item(4, { type: 'turn_completed', turn_sequence: 3 })] : []),
           ],
-          state === 'ended' ? 4 : 3,
+          followed ? 4 : 3,
         ),
       ),
     );
@@ -230,7 +233,7 @@ it.each(['ended', 'running', 'failed'] as const)(
       expect(opened.result.current.state).toMatchObject({
         historyLoading: false,
         historyUnavailable: false,
-        conversation: { turnOutcomes: { '1': state === 'failed' ? 'failed' : 'interrupted' } },
+        conversation: { turnOutcomes: { '1': failed ? 'failed' : 'interrupted' } },
       }),
     );
     expect(opened.result.current.pendingControl).toBe(state === 'running');
