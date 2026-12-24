@@ -32,7 +32,9 @@ mod revoke;
 pub use revoke::{RevokeArm, RevokeCase};
 pub mod warm_pool;
 
-const MAX_ARMS: usize = 32;
+mod to_cma_core_store;
+use to_cma_core_store::MAX_ARMS;
+
 const MAX_LIFETIME: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Default)]

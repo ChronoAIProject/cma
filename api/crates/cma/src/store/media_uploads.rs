@@ -6,15 +6,11 @@ use crate::media_continuations::{MediaUploadRecord, MediaUploadStore};
 use layer1_public::rest::binding_media::BindingMediaError as Error;
 use layer2_core::sandbox::agent_attachments::AgentAttachment;
 use mongodb::bson::{doc, Document};
+
+mod to_cma_core_store;
+use to_cma_core_store::read;
+
 pub(super) const COLLECTION: &str = "binding_event_media_uploads";
-fn read(row: &Document) -> Result<MediaUploadRecord, Error> {
-    let record: MediaUploadRecord = read_record(row).map_err(|_| Error::Unavailable)?;
-    record.validate()?;
-    if row.get_str("_id").ok() != Some(&record.id) {
-        return Err(Error::Unavailable);
-    }
-    Ok(record)
-}
 
 pub(in crate::store) async fn require_continuation(
     store: &MongoSandboxStore,

@@ -15,6 +15,9 @@ mod renewal;
 mod retirement;
 pub(in crate::store) use retirement::{RetirementPage, SealedRetirement};
 
+mod to_cma_operation_runner;
+pub(crate) use to_cma_operation_runner::ActiveCredentialReceiverGrant;
+
 const ACTIVE_RECEIVER_GRANT_MS: i64 = 3_000;
 
 /// The Sandbox-owned effect an Active receiver grant authorizes.
@@ -24,14 +27,6 @@ pub(crate) enum ActiveReceiverPurpose {
     CredentialDelivery,
     /// A Workspace mutation on the Active runtime.
     Workspace,
-}
-
-#[derive(Debug, serde::Deserialize)]
-pub(crate) struct ActiveCredentialReceiverGrant {
-    pub(crate) owner_epoch: u64,
-    pub(crate) write_fence: u64,
-    pub(crate) server_now_ms: i64,
-    pub(crate) expires_at_ms: i64,
 }
 
 pub(crate) type DueKey = (i64, SandboxId);

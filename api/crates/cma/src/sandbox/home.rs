@@ -6,127 +6,13 @@ use layer2_core::SandboxId;
 use layer3_adapter::agent_sandbox::{NativePoolCleanup, NativePoolMember};
 use layer3_adapter::{AdapterError, HomeVolumeAttachment, HomeVolumePolicy, SandboxAdapter};
 
-pub(super) async fn next_home(
-    adapter: &dyn SandboxAdapter,
-    id: &SandboxId,
-    current: Option<&SandboxHome>,
-    policy: Option<&HomeVolumePolicy>,
-) -> Result<Option<SandboxHome>, AdapterError> {
-    let Some(home) = current else {
-        return policy
-            .map(|policy| {
-                SandboxHome::reserve(id, policy.clone())
-                    .map_err(|error| AdapterError::Rejected(error.to_string()))
-            })
-            .transpose();
-    };
-    home.validate(id)
-        .map_err(|error| AdapterError::Rejected(error.to_string()))?;
-    if home.released {
-        return Err(AdapterError::Rejected(
-            "released home cannot be provisioned again".into(),
-        ));
-    }
-    if home
-        .native_pool
-        .as_ref()
-        .is_some_and(|native| native.cleaned || native.cleanup.is_some())
-    {
-        return Err(AdapterError::Rejected(
-            "native home is already retiring".into(),
-        ));
-    }
-    let store = adapter.home_volumes().ok_or_else(|| {
-        AdapterError::Unsupported("durable home storage is not configured".into())
-    })?;
-    if let Some(attachment) = home.attachment() {
-        store.verify(&attachment).await?;
-        return Ok(None);
-    }
-    if home.native_pool.is_some() {
-        return super::home_native::next(adapter, home).await;
-    }
-    let receipt = store.prepare(&home.request).await?;
-    let mut next = home.clone();
-    next.bind(receipt)
-        .map_err(|error| AdapterError::Rejected(error.to_string()))?;
-    Ok(Some(next))
-}
-
-pub(super) async fn release_home(
-    adapter: &dyn SandboxAdapter,
-    home: &mut SandboxHome,
-) -> Result<(), AdapterError> {
-    if !home.released {
-        if home
-            .native_pool
-            .as_ref()
-            .is_some_and(|native| !native.cleaned)
-        {
-            return Err(AdapterError::Rejected(
-                "native claim and Pod cleanup must finish before home release".into(),
-            ));
-        }
-        let store = adapter.home_volumes().ok_or_else(|| {
-            AdapterError::Unsupported("durable home storage is not configured".into())
-        })?;
-        if let Some(attachment) = home.attachment() {
-            store.remove_captures(&attachment).await?;
-        }
-        store.remove(&home.request, home.receipt.as_ref()).await?;
-        home.released = true;
-    }
-    Ok(())
-}
-
-pub(crate) fn native_retirement_cleanup(
-    home: &HomeVolumeAttachment,
-) -> Result<NativePoolCleanup, AdapterError> {
-    let origin = home.receipt.native_authority.as_deref().ok_or_else(|| {
-        AdapterError::Rejected("retirement has no original native home authority".into())
-    })?;
-    let member = origin.claim.sandbox_name.as_ref().ok_or_else(|| {
-        AdapterError::Rejected("retirement has no original allocation name".into())
-    })?;
-    let cleanup = NativePoolCleanup {
-        request: origin.claim.request.clone(),
-        claim: Some(origin.claim.clone()),
-        members: vec![NativePoolMember {
-            name: member.clone(),
-            uid: origin.sandbox_uid.clone(),
-            pvc_uid: Some(origin.pvc_uid.clone()),
-        }],
-    };
-    cleanup.validate()?;
-    Ok(cleanup)
-}
-
-pub(crate) fn mark_home_released(
-    home: &mut SandboxHome,
-    sandbox_id: &SandboxId,
-) -> Result<(), AdapterError> {
-    let invalid =
-        |error: layer2_core::sandbox::SandboxModelError| AdapterError::Rejected(error.to_string());
-    home.validate(sandbox_id).map_err(invalid)?;
-    let attachment = home.attachment();
-    if let Some(native) = home.native_pool.as_mut() {
-        if native.cleanup.is_none() {
-            native.cleanup = Some(match attachment.as_ref() {
-                Some(attachment) if attachment.receipt.native_authority.is_some() => {
-                    native_retirement_cleanup(attachment)?
-                }
-                _ => NativePoolCleanup {
-                    request: native.request.clone(),
-                    claim: native.claim.clone(),
-                    members: Vec::new(),
-                },
-            });
-        }
-        native.cleaned = true;
-    }
-    home.released = true;
-    home.validate(sandbox_id).map_err(invalid)
-}
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::mark_home_released;
+pub(crate) use to_cma_core_store::native_retirement_cleanup;
+pub(crate) use to_cma_core_store::original_native_runtime_id;
+mod to_cma_pools;
+pub(super) use to_cma_pools::next_home;
+pub(super) use to_cma_pools::release_home;
 
 pub(crate) fn original_home_targets(
     home: &SandboxHome,
@@ -237,12 +123,6 @@ fn combine_retirement_cleanup(
     }
     cleanup.validate()?;
     Ok(cleanup)
-}
-
-pub(crate) fn original_native_runtime_id(home: &SandboxHome) -> Option<String> {
-    let authority = home.receipt.as_ref()?.native_authority.as_ref()?;
-    let name = authority.claim.sandbox_name.as_ref()?;
-    Some(format!("agent-sandbox:{name}:{}", authority.sandbox_uid))
 }
 
 pub(crate) fn retirement_home_payload_covers(

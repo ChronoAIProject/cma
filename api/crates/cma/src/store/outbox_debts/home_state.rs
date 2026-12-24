@@ -3,14 +3,8 @@
 use super::identity::{valid_native_claim_identity, valid_native_home_origin};
 use super::*;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct HomeTarget {
-    pub allocation_id: String,
-    pub allocation_uid: String,
-    pub home: layer3_adapter::HomeVolumeRequest,
-    pub receipt: Option<layer3_adapter::HomeVolumeReceipt>,
-}
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::HomeTarget;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(

@@ -24,12 +24,9 @@ use mongodb::{
 
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(in crate::store) const FIELD: &str = "account_erasure_claim_v1";
-
-pub(in crate::store) fn without_claim(mut filter: Document) -> Document {
-    filter.insert(FIELD, doc! {"$exists": false});
-    filter
-}
+mod to_cma_core_store;
+pub(in crate::store) use to_cma_core_store::without_claim;
+pub(in crate::store) use to_cma_core_store::FIELD;
 
 pub(super) fn exact(claim: &Document) -> Document {
     doc! {"$eq": claim, "$not": {"$type": "array"}}

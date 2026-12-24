@@ -30,28 +30,19 @@ mod debt;
 pub(in crate::store) mod grace;
 use debt::supplemental_key;
 pub(in crate::store) use debt::{supplemental_debt_key, SUPPLEMENT};
+
+mod to_cma_core_store;
+pub(in crate::store) use to_cma_core_store::purge_due;
+pub(in crate::store) use to_cma_core_store::PurgeError;
+pub(crate) use to_cma_core_store::PurgeOutcome;
+pub(in crate::store) use to_cma_core_store::Removal;
+mod to_cma_sandbox_ops;
+use to_cma_sandbox_ops::invalid;
+
 pub(in crate::store) const SUPPLEMENT_KEYS: &str = "retirement_credential_supplement_keys";
 
 mod late_mint;
 pub(in crate::store) use late_mint::schedule_late_mint_revocation;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::store) enum Removal {
-    Ready,
-    Deferred,
-    Blocked,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum PurgeOutcome {
-    Purged,
-    Deferred,
-}
-
-pub(in crate::store) enum PurgeError {
-    Conflict,
-    Driver(mongodb::error::Error),
-}
 
 pub(in crate::store) async fn qualify(
     db: &Database,
@@ -458,19 +449,6 @@ pub(super) fn erasure_error(error: ApplyError) -> Error {
         }
         ApplyError::Domain(error) => Error::Store(error.to_string()),
     }
-}
-
-pub(in crate::store) fn purge_due(sandbox: &Sandbox, now: &str) -> bool {
-    sandbox
-        .purge_after
-        .as_deref()
-        .and_then(|deadline| DateTime::parse_rfc3339_str(deadline).ok())
-        .zip(DateTime::parse_rfc3339_str(now).ok())
-        .is_some_and(|(deadline, now)| deadline <= now)
-}
-
-fn invalid(field: &'static str) -> ApplyError {
-    ApplyError::Domain(SandboxStoreError::InvalidTransaction(field))
 }
 
 #[cfg(test)]

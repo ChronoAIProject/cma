@@ -1,6 +1,9 @@
 use super::*;
 use crate::store::sandbox_mongo::{read_record, record_bson, signed};
 
+mod to_cma_core_store;
+pub(super) use to_cma_core_store::integer;
+
 pub(super) fn binding_document(value: &ProviderBinding) -> Result<Document, SandboxStoreError> {
     value.validate().map_err(SandboxStoreError::Corrupt)?;
     Ok(
@@ -58,8 +61,4 @@ pub(super) fn read_conversation(doc: Document) -> Result<BindingConversation, Sa
         ));
     }
     Ok(value)
-}
-
-pub(super) fn integer(value: u64) -> Result<i64, SandboxStoreError> {
-    signed(value, "binding version").map_err(SandboxStoreError::Corrupt)
 }

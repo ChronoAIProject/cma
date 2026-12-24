@@ -22,67 +22,15 @@ use tokio::{sync::Notify, time::Instant};
 use super::{inbound, recipient, Peer, Routed, WakeAfterCommit, MAX_PENDING, MAX_PER_PEER};
 use crate::agent_manager::relay::Relay;
 
+mod to_cma_sandbox_ops;
+use to_cma_sandbox_ops::valid_hint;
+use to_cma_sandbox_ops::OutboundKey;
+pub(crate) use to_cma_sandbox_ops::RuntimeUpdateAdmissionHint;
+pub(crate) use to_cma_sandbox_ops::RuntimeUpdateHandoff;
+
 pub(in crate::agent_manager::relay) const RUNTIME_UPDATE_PATH: &str =
     "/internal/relay/v1/reconcile-runtime-update";
 const MAX_RUNTIME_UPDATE_BODY: usize = 512;
-const MAX_HELD_UPDATES: usize = 1024;
-const MAX_REQUEST_ID_LEN: usize = 128;
-
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RuntimeUpdateAdmissionHint {
-    pub sandbox_id: SandboxId,
-    pub request_id: String,
-}
-
-#[derive(Default)]
-struct HeldUpdates {
-    queue: VecDeque<RuntimeUpdateAdmissionHint>,
-    seen: BTreeSet<(SandboxId, String)>,
-}
-
-type OutboundKey = (String, SandboxId, String);
-
-#[derive(Default)]
-pub(crate) struct RuntimeUpdateHandoff {
-    held: Mutex<HeldUpdates>,
-    wake: Arc<Notify>,
-    outbound: Mutex<BTreeSet<OutboundKey>>,
-}
-
-impl RuntimeUpdateHandoff {
-    pub(crate) fn wake(&self) -> Arc<Notify> {
-        Arc::clone(&self.wake)
-    }
-
-    pub(crate) fn enqueue_local(&self, hint: RuntimeUpdateAdmissionHint) -> bool {
-        if !valid_hint(&hint) {
-            return false;
-        }
-        let key = (hint.sandbox_id.clone(), hint.request_id.clone());
-        {
-            let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-            if held.seen.contains(&key) {
-                drop(held);
-                self.wake.notify_one();
-                return true;
-            }
-            if held.queue.len() >= MAX_HELD_UPDATES {
-                return false;
-            }
-            held.seen.insert(key);
-            held.queue.push_back(hint);
-        }
-        self.wake.notify_one();
-        true
-    }
-
-    pub(crate) fn drain(&self) -> Vec<RuntimeUpdateAdmissionHint> {
-        let mut held = self.held.lock().unwrap_or_else(PoisonError::into_inner);
-        held.seen.clear();
-        held.queue.drain(..).collect()
-    }
-}
 
 pub(crate) fn runtime_update_request_id(sandbox: &Sandbox) -> Option<String> {
     let target = sandbox
@@ -101,13 +49,6 @@ pub(crate) fn runtime_update_request_id(sandbox: &Sandbox) -> Option<String> {
         "sandbox-maintenance-image-update",
         &format!("{}:{}:{target}", sandbox.id.as_str(), sandbox.revision),
     ))
-}
-
-fn valid_hint(hint: &RuntimeUpdateAdmissionHint) -> bool {
-    !hint.sandbox_id.as_str().is_empty()
-        && !hint.request_id.is_empty()
-        && hint.request_id.len() <= MAX_REQUEST_ID_LEN
-        && !hint.request_id.chars().any(char::is_control)
 }
 
 struct QueuedRuntimeUpdate {

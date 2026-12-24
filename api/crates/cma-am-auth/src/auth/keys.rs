@@ -33,6 +33,9 @@ use grant::minted_key_from_response;
 #[cfg(any(test, feature = "test-support"))]
 pub use scope_plan::tests::scope_plan_fixture;
 
+mod to_cma_core_store;
+pub use to_cma_core_store::AvailableService;
+
 const KEYS_PATH: &str = "/api/v1/api-keys";
 const SERVICES_PATH: &str = "/api/v1/services";
 const USER_SERVICES_PATH: &str = "/api/v1/user-services";
@@ -86,15 +89,6 @@ pub struct MintedKey {
 pub struct OwnedKey {
     pub id: String,
     pub credential_id: String,
-}
-
-/// One selectable platform service.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AvailableService {
-    pub id: ServiceId,
-    pub catalog_id: String,
-    pub name: String,
-    pub description: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

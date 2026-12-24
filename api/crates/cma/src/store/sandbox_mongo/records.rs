@@ -4,12 +4,11 @@ pub(in crate::store) use cma_am_mongo_primitives::{record_bson, signed, unsigned
 use mongodb::bson::{Bson, Document};
 use serde::de::DeserializeOwned;
 
+mod to_cma_operation_runner;
+pub(in crate::store) use to_cma_operation_runner::require_version;
+
 pub(in crate::store) fn read_record<T: DeserializeOwned>(document: &Document) -> Result<T, String> {
     cma_am_mongo_primitives::read_record(document, DOCUMENT_SCHEMA_VERSION)
-}
-
-pub(in crate::store) fn require_version(document: &Document) -> Result<(), String> {
-    cma_am_mongo_primitives::require_version(document, DOCUMENT_SCHEMA_VERSION)
 }
 
 pub(in crate::store) fn nullable(value: Option<&String>) -> Bson {

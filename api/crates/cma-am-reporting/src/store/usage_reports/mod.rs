@@ -34,6 +34,9 @@ use mongodb::{
 use serde::{de::DeserializeOwned, Serialize};
 use std::time::Duration;
 
+mod to_cma_core_store;
+pub use to_cma_core_store::unavailable;
+
 pub fn now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -41,10 +44,6 @@ pub fn now() -> u64 {
         .as_secs()
 }
 
-pub fn unavailable(error: impl std::fmt::Display) -> MetricsError {
-    tracing::warn!(target: "cma::store::usage_reports", error=%error,"reporting store unavailable");
-    MetricsError::Unavailable
-}
 /// Optional read work may be omitted after a definite server query timeout.
 /// Keep all other driver failures distinct from an exhausted work budget.
 pub fn optional_query_error(error: mongodb::error::Error) -> MetricsError {

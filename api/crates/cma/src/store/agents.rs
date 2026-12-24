@@ -21,8 +21,8 @@ mod operation;
 pub(super) use operation::revive_child_lease;
 pub(super) mod save;
 
-pub(super) const LIVE_STATUSES: &[&str] =
-    &["starting", "ready", "working", "waiting_approval", "paused"];
+mod to_cma_operation_runner;
+pub(super) use to_cma_operation_runner::LIVE_STATUSES;
 
 pub(super) fn agent_indexes() -> Vec<IndexModel> {
     vec![

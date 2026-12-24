@@ -8,16 +8,10 @@ use crate::store::sandbox_credentials::retirement_identity::{
     valid_issuance_digest, valid_issuance_mint_id,
 };
 
-pub(crate) const CREDENTIAL_ISSUANCE_AUTHORITY: &str = "credential_issuance_authority";
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::RetireDebtContext;
 
-/// In-transaction prefetched retirement state reused to skip redundant reads
-/// during debt publication while running identical validation checks.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct RetireDebtContext<'a> {
-    pub parent: Option<&'a Document>,
-    pub guard_row: Option<&'a Document>,
-    pub known_debt_ids: Option<&'a BTreeSet<String>>,
-}
+pub(crate) const CREDENTIAL_ISSUANCE_AUTHORITY: &str = "credential_issuance_authority";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

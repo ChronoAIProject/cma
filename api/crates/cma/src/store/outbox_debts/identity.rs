@@ -12,22 +12,8 @@ use super::{
     integer, optional_document, signed, string, CredentialTarget, DebtRef, WriterError, CREDENTIAL,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum DebtResource {
-    Sandbox(SandboxId),
-    Workspace(WorkspaceId),
-    Agent(AgentId),
-}
-
-impl DebtResource {
-    pub(super) fn id(&self) -> &str {
-        match self {
-            Self::Sandbox(id) => id.as_str(),
-            Self::Workspace(id) => id.as_str(),
-            Self::Agent(id) => id.as_str(),
-        }
-    }
-}
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::DebtResource;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Origin {
@@ -67,16 +53,6 @@ pub(crate) struct GuardRef {
 pub(crate) struct PreparedMintIdentity {
     pub provider_identity: String,
     pub request_digest: String,
-}
-
-impl DebtResource {
-    fn kind(&self) -> &'static str {
-        match self {
-            Self::Sandbox(_) => "sandbox",
-            Self::Workspace(_) => "workspace",
-            Self::Agent(_) => "agent",
-        }
-    }
 }
 
 impl Origin {

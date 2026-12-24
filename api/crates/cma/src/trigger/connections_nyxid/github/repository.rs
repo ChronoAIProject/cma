@@ -1,18 +1,9 @@
 use super::*;
 use layer1_public::rest::AgentLifecycleRepository;
 
-pub(crate) struct VerifiedGitHubRepository {
-    pub(crate) connection_id: String,
-    pub(crate) commit: String,
-    pub(crate) repository: String,
-}
-
-pub(crate) enum GitHubRepositoryCheck {
-    Verified(VerifiedGitHubRepository),
-    Scope(GitHubScopeCheck),
-    RepositoryUnavailable,
-    ReferenceUnavailable,
-}
+mod to_cma_sandbox_ops;
+pub(crate) use to_cma_sandbox_ops::GitHubRepositoryCheck;
+pub(crate) use to_cma_sandbox_ops::VerifiedGitHubRepository;
 
 #[derive(Deserialize)]
 struct Repository {

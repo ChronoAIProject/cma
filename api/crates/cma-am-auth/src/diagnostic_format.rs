@@ -6,13 +6,14 @@ use tracing_subscriber::{
     registry::LookupSpan,
 };
 
+mod to_cma_core_store;
+pub use to_cma_core_store::OPENING_DECISION_ROOT;
+pub use to_cma_core_store::OPENING_DECISION_TARGET;
+
 const LIFECYCLE_TARGET: &str = "agent_scheduler_failure";
 pub use crate::diagnostics::{
     AUTHENTICATION_TARGET, ORGANIZATION_PRINCIPAL_TARGET, PROVIDER_IDENTITY_TARGET,
 };
-
-pub const OPENING_DECISION_TARGET: &str = "cma::store::agent_opening_reads";
-pub const OPENING_DECISION_ROOT: &str = "agent_opening_decision";
 
 pub struct PrivacyFormat<F> {
     ordinary: F,

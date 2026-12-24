@@ -36,6 +36,8 @@ pub(super) use reconcile::{serve_reconcile, RECONCILE_PATH};
 pub(super) use runtime_update_wake::{serve_runtime_update, RUNTIME_UPDATE_PATH};
 pub(crate) use runtime_update_wake::{RuntimeUpdateAdmissionHint, RuntimeUpdateHandoff};
 
+mod to_cma_core_store;
+
 pub(super) const PATH: &str = "/internal/relay/v1/poke";
 const PURPOSE: &str = "relay-poke-v1";
 const NETWORK_BUDGET: Duration = Duration::from_millis(90);
@@ -46,18 +48,6 @@ const MAX_PENDING: usize = 128;
 const MAX_PER_PEER: usize = 16;
 const MAX_CONCURRENT: usize = 8;
 const INBOUND_LIMIT: usize = 16;
-
-impl WorkKind {
-    // Generic `/poke` hints must not wake `PreparedBuffer`: prepared consumptions
-    // arrive on `/internal/relay/v1/prepared` and local cutovers notify their lane directly.
-    const ALL: [Self; 5] = [
-        Self::Sandbox,
-        Self::Workspace,
-        Self::Agent,
-        Self::Outbox,
-        Self::WarmPool,
-    ];
-}
 
 #[derive(Clone)]
 pub(crate) struct WakeAfterCommit {

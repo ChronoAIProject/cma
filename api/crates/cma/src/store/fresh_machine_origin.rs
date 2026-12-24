@@ -15,59 +15,10 @@ use super::agent_lifecycle_operations::{LifecycleRecord, COLLECTION};
 use super::sandbox_events::TransactionEventError::{self, Domain, Driver};
 use super::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-#[serde(tag = "state", rename_all = "snake_case")]
-pub(super) enum Admission {
-    Admitted,
-    Bound { sandbox_id: String },
-}
-
-pub(super) async fn bind(
-    database: &Database,
-    sandbox: &Sandbox,
-    lease: &str,
-    session: &mut ClientSession,
-) -> Result<(), TransactionEventError> {
-    let SandboxOrigin::Lifecycle { operation_id } = &sandbox.origin else {
-        return Ok(());
-    };
-    let operations = database.collection::<Document>(COLLECTION);
-    let mut claim = super::creation_outcomes::publication::live_claim(operation_id, lease);
-    claim.insert("owner", sandbox.owner.as_str());
-    let row = operations
-        .find_one(claim.clone())
-        .projection(doc! { "fresh_machine_origin": 1 })
-        .session(&mut *session)
-        .await
-        .map_err(Driver)?
-        .ok_or(Domain(SandboxStoreError::Conflict))?;
-    let Some(marker) = row.get("fresh_machine_origin") else {
-        return Ok(());
-    };
-    let marker: Admission = mongodb::bson::deserialize_from_bson(marker.clone())
-        .map_err(|error| corrupt(error.to_string()))?;
-    match marker {
-        Admission::Bound { sandbox_id } if sandbox_id == sandbox.id.as_str() => return Ok(()),
-        Admission::Bound { .. } => return Err(Domain(SandboxStoreError::Conflict)),
-        Admission::Admitted => {}
-    }
-    claim.extend(doc! { "sandbox_id": Bson::Null, "fresh_machine_origin.state": "admitted" });
-    let result = operations
-        .update_one(
-            claim,
-            doc! {"$set": {"fresh_machine_origin": {
-                "state": "bound", "sandbox_id": sandbox.id.as_str(),
-            }}},
-        )
-        .session(session)
-        .await
-        .map_err(Driver)?;
-    if result.matched_count == 1 {
-        Ok(())
-    } else {
-        Err(Domain(SandboxStoreError::Conflict))
-    }
-}
+mod to_cma_core_store;
+pub(super) use to_cma_core_store::bind;
+use to_cma_core_store::corrupt;
+pub(super) use to_cma_core_store::Admission;
 
 /// Attach original Machine evidence after the same transaction stages the
 /// numbered create's Active successor. The caller owns commit reconciliation.
@@ -226,8 +177,4 @@ fn custody_lineage(lease: &ActiveOpLease) -> Result<Document, String> {
         }
     }
     Ok(lineage)
-}
-
-fn corrupt(reason: String) -> TransactionEventError {
-    Domain(SandboxStoreError::Corrupt(reason))
 }

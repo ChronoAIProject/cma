@@ -8,7 +8,9 @@ use sha2::{Digest, Sha256};
 
 use super::{decode, domain, ApplyError, DOCUMENT_SCHEMA_VERSION};
 
-pub(super) const COUNT: u16 = 16;
+mod to_cma_core_store;
+pub(super) use to_cma_core_store::COUNT;
+
 pub(super) const LAYOUT: i32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

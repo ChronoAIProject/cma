@@ -7,10 +7,8 @@ use super::settlement::prepared;
 use super::writer::{require_lease, RETIRE_KIND};
 use super::*;
 
-pub(in crate::store) enum DebtWriteOp {
-    Insert(Document),
-    UpdateMatchedOne { filter: Document, update: Document },
-}
+mod to_cma_core_store;
+pub(in crate::store) use to_cma_core_store::DebtWriteOp;
 
 pub(in crate::store) struct PlannedGuardTransfer {
     pub group: RetireCredentialGroup,

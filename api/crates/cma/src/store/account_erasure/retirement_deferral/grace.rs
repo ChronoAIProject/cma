@@ -17,6 +17,9 @@ use crate::store::{
     work_schema::admitted::{RetirementPage, SealedRetirement},
 };
 
+mod to_cma_core_store;
+pub(in crate::store) use to_cma_core_store::retired_purge_claim;
+
 impl MongoSandboxStore {
     pub(crate) async fn due_retired_purges(
         &self,
@@ -121,38 +124,6 @@ impl MongoSandboxStore {
             last_transient.unwrap_or_else(|| "no driver result".into())
         )))
     }
-}
-
-pub(in crate::store) fn retired_purge_claim(
-    sandbox: &Sandbox,
-    retirement: &SealedRetirement,
-    mut work: Document,
-) -> Result<Option<Document>, SandboxStoreError> {
-    let lease = &retirement.op_lease;
-    if sandbox.status != SandboxStatus::Retired
-        || sandbox.owner != retirement.owner
-        || sandbox.operation_lease() != Some(lease)
-        || lease.op_kind != MajorOpKind::RetireSandbox
-    {
-        return Ok(None);
-    }
-    let Some(purge_after) = sandbox.purge_after.as_deref() else {
-        return Ok(None);
-    };
-    let deadline =
-        DateTime::parse_rfc3339_str(purge_after).map_err(|_| SandboxStoreError::Conflict)?;
-    work.remove("work_pending");
-    Ok(Some(doc! {"$and": [work, {
-        "status": "retired",
-        "owner": retirement.owner.as_str(),
-        "shard_id": i32::from(retirement.shard_id),
-        "purge_after": purge_after,
-        "op_lease": crate::store::sandbox_mongo::record_bson(lease)
-            .map_err(SandboxStoreError::Corrupt)?,
-        "retirement_seal.receipt": {"$type": "object"},
-        (super::super::sandbox_claims::FIELD): {"$exists": false},
-        "$expr": {"$lte": [deadline, "$$NOW"]},
-    }]}))
 }
 
 #[cfg(test)]

@@ -43,15 +43,16 @@ pub(super) use tools::prepared_conversation;
 pub(super) use tools::prepared_conversation_transaction;
 pub(crate) use work::NativePreparedClaim;
 
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ReadyProofRequest {
-    pub(crate) id: SandboxId,
-    pub(crate) revision: u64,
-}
 pub(crate) use workspace_proof::NativePreparedWorkspaceProof;
 
+mod to_cma_core_store;
+pub(super) use to_cma_core_store::ensure_indexes;
+use to_cma_core_store::unavailable;
+pub(crate) use to_cma_core_store::ReadyProofRequest;
+pub(super) use to_cma_core_store::RETIREMENT_SETTLED_FIELD;
+
 pub(super) const COLLECTION: &str = "native_prepared_sandboxes";
-pub(super) const RETIREMENT_SETTLED_FIELD: &str = "retirement_settled";
+
 /// Versioned proof that a terminal `Claimed` or `Retired` reservation passed
 /// full `Record::validate()` (including ownership profiles and native cleanup)
 /// before being persisted or backfilled. Bump this version whenever stricter
@@ -66,54 +67,6 @@ pub(super) fn non_int_marker_filter() -> Document {
             { RETIREMENT_SETTLED_FIELD: { "$type": "decimal" } },
         ]
     }
-}
-
-pub(super) async fn ensure_indexes(
-    collection: &Collection<Document>,
-) -> Result<(), layer2_core::StoreError> {
-    let partial = |keys: Document, filter: Document, name: Option<&str>| {
-        let mut opts = IndexOptions::builder()
-            .partial_filter_expression(filter)
-            .build();
-        opts.name = name.map(str::to_owned);
-        IndexModel::builder().keys(keys).options(opts).build()
-    };
-    crate::store::schema::startup_indexes(
-        collection,
-        [
-            IndexModel::builder()
-                .keys(doc! {"kind":1,"state":1,"check_after":1,"lease_until":1})
-                .build(),
-            IndexModel::builder()
-                .keys(doc! {
-                    "kind": 1,
-                    RETIREMENT_SETTLED_FIELD: 1,
-                    "state": 1,
-                    "record.payload.state": 1,
-                })
-                .build(),
-            partial(
-                doc! { RETIREMENT_SETTLED_FIELD: 1 },
-                non_int_marker_filter(),
-                Some("retirement_settled_non_int_numeric"),
-            ),
-            partial(doc! {"kind.0":1}, doc! {"kind.0":{"$exists":true}}, None),
-            partial(
-                doc! {"retirement_settled.0":1},
-                doc! {"retirement_settled.0":{"$exists":true}},
-                None,
-            ),
-            partial(doc! {"state.0":1}, doc! {"state.0":{"$exists":true}}, None),
-            partial(
-                doc! {"record.payload.state.0":1},
-                doc! {"record.payload.state.0":{"$exists":true}},
-                None,
-            ),
-        ],
-    )
-    .await
-    .map(|_| ())
-    .map_err(|e| layer2_core::StoreError::Unavailable(e.to_string()))
 }
 
 fn is_terminal(state: WarmSandboxState) -> bool {
@@ -247,10 +200,6 @@ fn read_with_workspace_proof(
     validate_settlement_marker(document, record.payload.state)?;
     let proof = workspace_proof::read(document, &record.payload)?;
     Ok((record, proof))
-}
-
-fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
-    SandboxStoreError::Unavailable(error.to_string())
 }
 
 impl MongoSandboxStore {

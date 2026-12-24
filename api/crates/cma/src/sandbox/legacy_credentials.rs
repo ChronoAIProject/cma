@@ -8,10 +8,9 @@ use std::sync::Arc;
 #[cfg(test)]
 use std::time::SystemTime;
 
-#[async_trait::async_trait]
-pub(crate) trait SandboxCredentialProvenance: Send + Sync {
-    async fn require_ordinary(&self, sandbox_id: &SandboxId) -> Result<(), CredentialError>;
-}
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::SandboxCredentialProvenance;
+
 pub(crate) struct LegacySandboxCredentials {
     ordinary: Arc<dyn SandboxCredentialController>,
     provenance: Arc<dyn SandboxCredentialProvenance>,

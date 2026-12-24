@@ -12,6 +12,10 @@ use layer2_core::{ServiceId, SubjectId};
 use layer3_adapter::HomeVolumePolicy;
 use serde::{Deserialize, Serialize};
 
+mod to_cma_core_store;
+pub(super) use to_cma_core_store::corrupt;
+pub(super) use to_cma_core_store::digest;
+
 /// Preparation identity of the prepared Agent home with the current guidance.
 /// Revision 4 named the document guidance. Revision 5 names the explicit Codex
 /// stream limits (#2406) for `managed_v3`: the same profile content renders
@@ -280,11 +284,4 @@ impl Record {
         }
         Ok(())
     }
-}
-
-pub(super) fn digest<T: Serialize>(value: &T) -> Result<String, SandboxStoreError> {
-    content_digest(value).map_err(|e| corrupt(&e.to_string()))
-}
-pub(super) fn corrupt(message: &str) -> SandboxStoreError {
-    SandboxStoreError::Corrupt(format!("native prepared: {message}"))
 }

@@ -15,6 +15,9 @@ mod http_tests;
 #[cfg(test)]
 mod mongo_tests;
 
+mod to_cma_agent_manager;
+pub(crate) use to_cma_agent_manager::limiters;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Class {
     Stop,
@@ -92,18 +95,4 @@ pub(crate) fn classify(request: &axum::extract::Request) -> Option<(Class, Strin
         return None;
     }
     Some((class, id.to_owned()))
-}
-
-/// The production request limiters with lifecycle containment installed.
-pub(crate) fn limiters(
-    config: &crate::config::Config,
-    shared: std::sync::Arc<crate::store::request_limits::MongoRequestLimits>,
-) -> std::sync::Arc<crate::rate_limit::RateLimiters> {
-    let limits = crate::rate_limit::RateLimiters::from_config(
-        config.rate_limits,
-        config.trusted_proxies.clone(),
-        shared,
-    );
-    limits.install_lifecycle(config.control_admission);
-    limits
 }

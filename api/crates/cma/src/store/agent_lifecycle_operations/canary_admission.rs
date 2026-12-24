@@ -19,6 +19,12 @@ use layer2_core::profiles::{
 };
 use layer3_adapter::{RuntimeImage, SandboxCapacity};
 
+mod to_cma_core_store;
+pub(super) use to_cma_core_store::ensure_admission_indexes;
+pub(in crate::store) use to_cma_core_store::MANIFEST_DIGEST;
+use to_cma_core_store::REQUEST_KEY_DIGEST;
+pub(in crate::store) use to_cma_core_store::SANDBOX_PROFILE_ID;
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CanaryAdmission {
@@ -57,10 +63,6 @@ pub(crate) struct CanaryProfiles {
     pub(crate) workspace: WorkspaceProfileRef,
     pub(crate) sandbox: SandboxProfileRef,
 }
-
-pub(in crate::store) const SANDBOX_PROFILE_ID: &str = "canary_admission.profiles.sandbox.id";
-pub(in crate::store) const MANIFEST_DIGEST: &str = "canary_manifest_digest";
-const REQUEST_KEY_DIGEST: &str = "canary_redemption_key.sha256";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -106,57 +108,6 @@ pub(in crate::store) fn image_digest(image: &str) -> Option<String> {
     let (_, digest) = image.rsplit_once("@sha256:")?;
     (digest.len() == 64 && digest.bytes().all(|byte| byte.is_ascii_hexdigit()))
         .then(|| digest.to_ascii_lowercase())
-}
-
-pub(super) async fn ensure_admission_indexes(
-    operations: &Collection<LifecycleRecord>,
-) -> Result<(), StoreError> {
-    crate::store::schema::startup_indexes(
-        operations,
-        [IndexModel::builder()
-            .keys(doc! { SANDBOX_PROFILE_ID: 1 })
-            .options(
-                IndexOptions::builder()
-                    .name("agent_lifecycle_canary_sandbox_profile".to_owned())
-                    .unique(true)
-                    .partial_filter_expression(doc! { SANDBOX_PROFILE_ID: {"$exists": true} })
-                    .build(),
-            )
-            .build()],
-    )
-    .await
-    .map_err(driver)?;
-    crate::store::schema::startup_indexes(
-        operations,
-        [IndexModel::builder()
-            .keys(doc! { MANIFEST_DIGEST: 1, "owner": 1 })
-            .options(
-                IndexOptions::builder()
-                    .name("agent_lifecycle_canary_manifest_owner".to_owned())
-                    .unique(true)
-                    .partial_filter_expression(doc! { MANIFEST_DIGEST: {"$exists": true} })
-                    .build(),
-            )
-            .build()],
-    )
-    .await
-    .map_err(driver)?;
-    crate::store::schema::startup_indexes(
-        operations,
-        [IndexModel::builder()
-            .keys(doc! { "owner": 1, REQUEST_KEY_DIGEST: 1 })
-            .options(
-                IndexOptions::builder()
-                    .name("agent_lifecycle_canary_owner_request".to_owned())
-                    .unique(true)
-                    .partial_filter_expression(doc! { REQUEST_KEY_DIGEST: {"$exists": true} })
-                    .build(),
-            )
-            .build()],
-    )
-    .await
-    .map_err(driver)?;
-    Ok(())
 }
 
 /// Claim the permanent operation-to-Sandbox binding under the same transaction

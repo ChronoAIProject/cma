@@ -16,6 +16,10 @@ use super::sandbox_mongo::{
     read_record, record_bson, signed, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
 };
 
+mod to_cma_core_store;
+pub(super) use to_cma_core_store::ensure_indexes;
+pub(super) use to_cma_core_store::UsageObservation;
+
 pub(super) const STATES: &str = "sandbox_usage";
 pub(super) const EVENTS: &str = "sandbox_usage_events";
 
@@ -30,40 +34,6 @@ pub(super) mod save;
 pub(super) use batch::{
     lifecycle_events_for_document_with_usage, plan_lifecycle_events_for_sandbox, UsageStateWrite,
 };
-
-pub(super) async fn ensure_indexes(
-    store: &MongoSandboxStore,
-) -> Result<(), layer2_core::StoreError> {
-    crate::store::schema::startup_indexes(
-        &store.sandbox_usage,
-        [IndexModel::builder()
-            .keys(doc! { "owner": 1, "_id": 1 })
-            .build()],
-    )
-    .await
-    .map_err(|error| layer2_core::StoreError::Unavailable(format!("usage index: {error}")))?;
-    crate::store::schema::startup_indexes(
-        &store.sandbox_usage_events,
-        [
-            IndexModel::builder()
-                .keys(doc! { "sandbox_id": 1, "revision": 1 })
-                .build(),
-            IndexModel::builder()
-                .keys(doc! { "owner": 1, "ended_at": 1 })
-                .build(),
-            IndexModel::builder()
-                .keys(
-                    doc! { "billing_delivered": 1, "billing_retry_at": 1, "ended_at": 1, "_id": 1 },
-                )
-                .build(),
-        ],
-    )
-    .await
-    .map_err(|error| {
-        layer2_core::StoreError::Unavailable(format!("usage event indexes: {error}"))
-    })?;
-    Ok(())
-}
 
 pub(super) fn state_document(state: &SandboxUsage) -> Result<Document, SandboxStoreError> {
     Ok(doc! {
@@ -232,23 +202,6 @@ async fn lifecycle_event_from_document_with(
     )
     .await?;
     Ok(sandbox)
-}
-
-pub(super) enum UsageObservation {
-    Lifecycle,
-    Checkpoint,
-    FundedCheckpoint,
-    CaptureCheckpoint,
-}
-
-impl From<bool> for UsageObservation {
-    fn from(checkpoint: bool) -> Self {
-        if checkpoint {
-            Self::Checkpoint
-        } else {
-            Self::Lifecycle
-        }
-    }
 }
 
 pub(super) async fn record(

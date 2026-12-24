@@ -31,6 +31,11 @@ pub(super) use updates::RetainedOutput;
 #[cfg(test)]
 pub(crate) use updates::{record_update as record_update_for_test, spawn_update_task};
 
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::LiveAgentTarget;
+mod to_cma_sandbox_ops;
+pub(crate) use to_cma_sandbox_ops::LiveAgentAttachment;
+
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum LiveAgentRegistryError {
     #[error("a newer runtime generation is already attached")]
@@ -41,27 +46,10 @@ pub(crate) enum LiveAgentRegistryError {
     NotAttached,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LiveAgentTarget {
-    pub agent_id: AgentId,
-    pub conversation_id: String,
-    pub runtime_generation: u64,
-}
-
 #[cfg(test)]
 #[derive(Clone)]
 pub(crate) struct LiveAgentConnection {
     pub capabilities: RuntimeCapabilities,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct LiveAgentAttachment {
-    agent_id: AgentId,
-    conversation_id: String,
-    runtime_generation: u64,
-    authority_fence: u64,
-    nonce: u64,
-    inserted: bool,
 }
 
 struct RegistryEntry {

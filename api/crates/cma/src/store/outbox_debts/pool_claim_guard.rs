@@ -22,7 +22,10 @@ use layer3_adapter::agent_sandbox::AbortedClaimCheckpoint;
 mod rollback;
 pub(crate) use rollback::RollbackClaimGuardState;
 
-pub(crate) const POOL_CLAIM_ADOPTED_EVIDENCE: &str = "pool_claim_adopted";
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::POOL_CLAIM_ADOPTED_EVIDENCE;
+mod to_cma_pools;
+pub(crate) use to_cma_pools::PoolClaimSettlement;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -87,16 +90,6 @@ impl PoolClaimCleanupPayload {
         }
         Ok(())
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct PoolClaimSettlement {
-    pub disposition: WriteDisposition,
-    /// Present iff this transaction deleted a live lease and decremented `active_claims` by 1.
-    pub decremented_pool_id: Option<String>,
-    /// True when bare-404 absence lacked durable send finality or matching Claim UID;
-    /// the transaction aborted without settling so the outbox worker retries later.
-    pub deferred_for_finality: bool,
 }
 
 fn core_pool_claim_matches(

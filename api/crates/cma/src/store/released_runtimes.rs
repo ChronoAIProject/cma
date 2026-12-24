@@ -21,30 +21,12 @@ pub(super) use legacy_dispatch::{
 pub(crate) use source::StoreReleasedRuntime;
 pub(crate) use writers::{BootWriter, FenceOutcome, ResolverLease};
 
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::LaneFence;
+
 pub(crate) const COLLECTION: &str = "released_runtimes";
 pub(crate) const TRANSITIONS_COLLECTION: &str = "released_runtime_transitions";
 const SCHEMA_VERSION: i64 = 1;
-
-/// What an admission fence found in the caller's transaction.
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) enum LaneFence {
-    /// The captured release is the lane's active one; the fence is written.
-    Active,
-    /// The lane's active release is no longer the captured one.
-    Moved,
-    /// Another open transaction holds the lane record: nothing is decided.
-    Contended,
-}
-
-impl LaneFence {
-    /// For a caller that repeats its whole operation on any fence it lost.
-    pub(crate) fn held(self) -> Result<(), SandboxStoreError> {
-        match self {
-            Self::Active => Ok(()),
-            Self::Moved | Self::Contended => Err(SandboxStoreError::Conflict),
-        }
-    }
-}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -43,11 +43,12 @@ use numbered::NumberedOpen;
 pub(super) use origins::AccessRecordAuthority;
 use records::{OpenRecord, Scope};
 
-pub(super) const COLLECTION: &str = "agent_access_tools";
-
 /// This identity can request consent only. Owner approval remains a separate
 /// authenticated command; never treat this as authority to change any grant.
 pub(crate) use layer2_core::sandbox::agent_access_tool::AgentAccessRequester as AuthenticatedAgentAccess;
+
+mod to_cma_core_store;
+pub(super) use to_cma_core_store::COLLECTION;
 
 pub(crate) struct MongoAgentAccessToolSource {
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,

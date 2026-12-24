@@ -10,24 +10,8 @@ use layer2_core::warm_pool::WarmPoolLane;
 
 use crate::telemetry::evidence::{process, Stamp};
 
-/// How the admission learned that its prepared hit committed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum PreparedCommit {
-    /// The admission transaction's own commit was acknowledged.
-    Confirmed,
-    /// An unacknowledged commit was positively reconciled as this creation.
-    Reconciled,
-}
-
-impl PreparedCommit {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Confirmed => "confirmed",
-            Self::Reconciled => "reconciled",
-        }
-    }
-}
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::PreparedCommit;
 
 /// One committed ready-to-claimed consumption of a prepared reservation.
 #[derive(Clone, Debug, PartialEq, Eq)]

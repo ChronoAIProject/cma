@@ -8,6 +8,9 @@ use mongodb::{
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::schema::floor_indexes::{self, Index, TIMEOUT_FIELD};
 
+mod to_cma_core_store;
+pub(super) use to_cma_core_store::retained;
+
 pub(in crate::store) const VERSION: i64 = 5;
 const COLLECTION: &str = "sandbox_credentials";
 const ID: &str = "agent-turn-policy-reader-floor-v1";
@@ -18,26 +21,6 @@ fn document() -> Document {
     // independent floor a distinct tuple without changing the existing index.
     doc! {"_id":ID,"document_schema_version":VERSION,"protocol":"agent-turn-policy-v1",
     "generation":-1_i64}
-}
-
-pub(super) async fn retained(
-    store: &MongoSandboxStore,
-) -> Result<bool, layer2_core::sandbox::store::SandboxStoreError> {
-    let row = store
-        .client
-        .database(&store.agents.namespace().db)
-        .collection::<Document>(COLLECTION)
-        .find_one(doc! {"_id":ID})
-        .max_time(std::time::Duration::from_secs(1))
-        .await
-        .map_err(super::unavailable)?;
-    match row {
-        None => Ok(false),
-        Some(row) if row == document() => Ok(true),
-        Some(_) => Err(layer2_core::sandbox::store::SandboxStoreError::Corrupt(
-            "invalid turn policy reader floor".into(),
-        )),
-    }
 }
 
 pub(in crate::store) async fn retain(

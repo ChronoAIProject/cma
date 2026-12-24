@@ -44,6 +44,9 @@ use tokio::sync::Semaphore;
 mod call_failure;
 mod capacity;
 
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::WorkKind;
+
 pub(super) const PREFIX: &str = "/internal/agent-manager/v1";
 pub(super) const PROOF: &str = "x-cma-agent-manager-relay";
 /// The live admission bound is the same deadline used to establish a remote
@@ -53,16 +56,6 @@ pub(super) const LIVE_ADMISSION_DEADLINE: Duration = Duration::from_secs(3);
 pub(super) const MAX_STREAMS: usize = 384;
 pub(super) const MAX_FRAME: usize = 128 * 1024;
 pub(super) const MAX_BUFFERED_BODY_BYTES: usize = 64 * 1024 * 1024;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum WorkKind {
-    Sandbox = 0,
-    Workspace = 1,
-    Agent = 2,
-    Outbox = 3,
-    WarmPool = 4,
-    PreparedBuffer = 5,
-}
 
 pub(crate) struct Relay {
     coordinator: Arc<OwnershipCoordinator>,

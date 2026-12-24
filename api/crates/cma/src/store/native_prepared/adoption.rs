@@ -23,6 +23,10 @@ pub(crate) use rollback::PREPARED_CLAIM_CLEANUP;
 pub(super) use claim::claimed_transaction;
 use claim::claimed_with_workspace_fence;
 
+mod to_cma_core_store;
+use to_cma_core_store::create_corrupt;
+use to_cma_core_store::create_guarded_error;
+
 impl MongoSandboxStore {
     #[cfg(test)]
     pub(crate) async fn claimed_create_fixture(
@@ -178,17 +182,6 @@ fn prepared_create_lineage(record: Record) -> Result<PreparedCreateLineage, Sand
         workspace_profile: owned.workspace,
         agent_profile: owned.agent.ok_or(SandboxStoreError::Conflict)?,
     })
-}
-
-fn create_corrupt(error: impl std::fmt::Display) -> ApplyError {
-    ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string()))
-}
-
-fn create_guarded_error(error: GuardedWriteError) -> ApplyError {
-    match error {
-        GuardedWriteError::Mongo(error) => ApplyError::Driver(error),
-        GuardedWriteError::Invalid(message) => create_corrupt(message),
-    }
 }
 
 pub(in crate::store) async fn completed_installation_digest(

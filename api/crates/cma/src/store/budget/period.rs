@@ -16,6 +16,9 @@ use super::period_storage::PeriodState;
 use super::{domain, ApplyError, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use crate::store::sandbox_mongo::is_duplicate_key;
 
+mod to_cma_core_store;
+pub(in crate::store) use to_cma_core_store::now_seconds;
+
 /// One settings read: the owner's policy, the platform policy when budgets are
 /// enabled, and the settings revision every level is computed under.
 pub(super) struct PolicySnapshot {
@@ -339,12 +342,6 @@ pub(super) fn require_operator_open(
         ));
     }
     Ok(())
-}
-
-/// Wall-clock seconds for zero-liability checks; an unreadable clock is far
-/// past any period end, which fails closed as metering unavailable.
-pub(in crate::store) fn now_seconds() -> u64 {
-    layer2_core::seconds_from_rfc3339(&layer2_core::now_rfc3339()).unwrap_or(u64::MAX)
 }
 
 pub(in crate::store) async fn require_open(

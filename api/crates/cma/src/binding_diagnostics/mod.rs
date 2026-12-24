@@ -18,6 +18,11 @@ use std::{
 };
 use tokio::sync::Semaphore;
 
+mod to_cma_operation_runner;
+pub(crate) use to_cma_operation_runner::MemberPage;
+mod to_cma_sandbox_ops;
+pub(crate) use to_cma_sandbox_ops::LocalSource;
+
 pub(crate) const PATH: &str = "/internal/agent-manager/v1/binding-holds";
 const MAX_BODY: usize = 256 * 1024;
 const BUDGET: Duration = Duration::from_secs(5);
@@ -25,15 +30,6 @@ const READERS: usize = 8;
 // Reserve two individual samples for incoming peers. Together with those,
 // public collections can retain at most two full reporter sets.
 const SAMPLES: usize = 2 * MAX_REPORTERS - 2;
-
-pub(crate) trait LocalSource: Send + Sync {
-    fn sample(&self) -> BindingHoldSample;
-}
-
-pub(crate) struct MemberPage {
-    pub members: Vec<Member>,
-    pub truncated: bool,
-}
 
 #[async_trait::async_trait]
 pub(crate) trait MembershipSource: Send + Sync {

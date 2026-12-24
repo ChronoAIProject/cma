@@ -14,25 +14,12 @@ use super::{decode, owner_key, turn_key, MongoSandboxStore, TurnRecord, DOCUMENT
 #[path = "source_tests.rs"]
 mod tests;
 
+mod to_cma_core_store;
+pub(in crate::store) use to_cma_core_store::PlatformStopCache;
+use to_cma_core_store::StopRead;
+
 /// How long one plain read of the period row answers the stop poll.
 const PLATFORM_STOP_TTL: Duration = Duration::from_secs(5);
-
-/// Process-local hints from platform reads (concurrency rules 3, 5): whether
-/// the last settings read showed an enabled platform policy, which schedules
-/// period-row writers, and the last stop read of the period row. A stale entry
-/// can delay a stop by one TTL; a positive only schedules an authoritative
-/// transaction before a new durable cancellation receipt is created.
-#[derive(Default)]
-pub(in crate::store) struct PlatformStopCache {
-    platform_enabled: Option<bool>,
-    stop: Option<StopRead>,
-}
-
-struct StopRead {
-    period_key: String,
-    closed: bool,
-    read_at: Instant,
-}
 
 impl MongoSandboxStore {
     /// Whether period-row writers should be scheduled; unknown counts as enabled.

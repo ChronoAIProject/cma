@@ -37,6 +37,9 @@ mod settled;
 mod terminal;
 pub(super) use terminal::prepare_rollback_marker;
 
+mod to_cma_operation_runner;
+use to_cma_operation_runner::conflict;
+
 pub(in crate::store) struct PausedImageUpdate<'a> {
     pub(in crate::store) request_id: &'a str,
     pub(in crate::store) first_leg_id: &'a str,
@@ -156,10 +159,6 @@ fn rfc3339_from_millis(now_ms: i64) -> Result<String, ApplyError> {
         .checked_add(duration)
         .map(layer2_core::rfc3339_at)
         .ok_or_else(conflict)
-}
-
-fn conflict() -> ApplyError {
-    ApplyError::Domain(SandboxStoreError::Conflict)
 }
 
 fn valid_digest(value: &str) -> bool {

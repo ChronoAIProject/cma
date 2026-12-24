@@ -13,11 +13,18 @@ use futures_util::{future::BoxFuture, FutureExt};
 use serde::Serialize;
 use tokio::{sync::watch, task::JoinHandle, time::Instant};
 
-const WATCH_INTERVAL: Duration = Duration::from_secs(1);
-const LOOP_GRACE: Duration = Duration::from_secs(5);
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::DISCOVERY_DEADLINE;
+mod to_cma_platform;
+pub(crate) use to_cma_platform::idle_discovery_ticker;
+mod to_cma_pools;
+pub(crate) use to_cma_pools::Reconciliation;
+pub(crate) use to_cma_pools::Snapshot;
+use to_cma_pools::LOOP_GRACE;
+use to_cma_pools::WATCH_INTERVAL;
+
 const RESTART_WINDOW: Duration = Duration::from_secs(60);
 const MAX_RESTARTS: usize = 5;
-pub(crate) const DISCOVERY_DEADLINE: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub(crate) struct Workers(Vec<Activity>);
@@ -77,51 +84,6 @@ struct State {
     fault: Option<service_fault_tests::Fault>,
 }
 
-impl State {
-    fn update(
-        &mut self,
-        status: &'static str,
-        phase: &'static str,
-        waiting: &'static str,
-        wake: Option<Instant>,
-    ) {
-        if self.status != status {
-            tracing::info!(
-                worker = self.name,
-                status,
-                "worker supervision state changed"
-            );
-        }
-        self.status = status;
-        metrics::gauge!("cma_worker_execution_available", "worker" => self.name)
-            .set(f64::from(status == "running"));
-        if self.phase != phase || self.waiting != waiting {
-            self.phase = phase;
-            self.phase_started = Instant::now();
-        }
-        self.waiting = waiting;
-        self.expected_wake = wake;
-    }
-}
-
-#[derive(Serialize)]
-pub(crate) struct Snapshot {
-    pub(crate) worker: &'static str,
-    pub(crate) required: bool,
-    pub(crate) state: &'static str,
-    phase: &'static str,
-    phase_age_ms: u128,
-    activity_age_ms: Option<u128>,
-    expected_wake_in_ms: Option<u128>,
-    waiting: &'static str,
-    discovery_age_ms: Option<u128>,
-    reconciliation_age_ms: Option<u128>,
-}
-impl Snapshot {
-    pub(crate) fn available(&self) -> bool {
-        !self.required || self.state == "running"
-    }
-}
 impl Activity {
     fn new(name: &'static str, required: bool) -> Self {
         Self(Arc::new(Mutex::new(State {
@@ -223,13 +185,6 @@ impl Activity {
     }
 }
 
-pub(crate) struct Reconciliation(Activity);
-impl Drop for Reconciliation {
-    fn drop(&mut self) {
-        self.0 .0.lock().unwrap().reconciliation_started = None;
-    }
-}
-
 /// A separate deadline is permitted only for read-only discovery. Expiration
 /// drops the query, releases its slot through the normal child completion path,
 /// and never cancels an execution task or resets durable ownership.
@@ -253,13 +208,6 @@ pub(crate) async fn discover<T, E>(
     tokio::time::timeout(DISCOVERY_DEADLINE, read)
         .await
         .unwrap_or(Err(timeout_error))
-}
-
-pub(crate) fn idle_discovery_ticker() -> tokio::time::Interval {
-    let period = std::time::Duration::from_secs(5);
-    let mut ticker = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
-    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    ticker
 }
 
 /// `run` must contain only cancellation-safe scheduling awaits. All effectful

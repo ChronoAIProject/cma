@@ -14,6 +14,9 @@ use super::super::sandbox_mongo::{
 };
 use super::{fence_lineage, snapshot};
 
+mod to_cma_core_store;
+pub(in crate::store) use to_cma_core_store::ensure_artifact_indexes;
+
 enum ArtifactStoreFailure {
     Access(ResourceAccessError),
     Driver(mongodb::error::Error),
@@ -237,18 +240,4 @@ fn read(stored: &Document) -> Result<StoredAgentArtifact, ResourceAccessStoreErr
         return Err(ResourceAccessStoreError::Corrupt);
     }
     Ok(record)
-}
-
-pub(in crate::store) async fn ensure_artifact_indexes(
-    collection: &Collection<Document>,
-) -> Result<(), layer2_core::StoreError> {
-    crate::store::schema::startup_indexes(
-        collection,
-        [IndexModel::builder()
-            .keys(doc! {"agent_id":1,"_id":1})
-            .build()],
-    )
-    .await
-    .map_err(|_| layer2_core::StoreError::Unavailable("create Agent artifact index".into()))?;
-    Ok(())
 }

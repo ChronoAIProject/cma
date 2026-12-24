@@ -30,8 +30,10 @@ use super::adapter_contract::{
 };
 use super::{MongoWarmPoolV2Store, WarmPoolV2StoreError};
 
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::normalize_k8s_claim_name;
+
 const DEFAULT_CLAIM_BIND_TIMEOUT: Duration = Duration::from_secs(30);
-const CLAIM_NAME_PREFIX: &str = "cma-claim-";
 
 pub(crate) fn cached_create_pool(
     cache: &dyn NativePoolControlV2Port,
@@ -54,16 +56,6 @@ pub(crate) fn cached_create_pool(
     Ok(cache
         .select_cached_matching(&plan.spec, &plan.pod_policy)
         .or_else(|| cache.get_cached(&plan.config_sha256)))
-}
-
-/// Normalizes a 48-hex `DeterministicKeyTree::pool_claim_name` (or an already
-/// prefixed label) into the full Kubernetes `SandboxClaim` DNS label.
-pub(crate) fn normalize_k8s_claim_name(raw: &str) -> String {
-    if raw.starts_with(CLAIM_NAME_PREFIX) {
-        raw.to_owned()
-    } else {
-        format!("{CLAIM_NAME_PREFIX}{raw}")
-    }
 }
 
 /// Implements the store's pool port using

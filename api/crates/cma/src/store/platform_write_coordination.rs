@@ -9,22 +9,11 @@ use tokio::sync::{Mutex, MutexGuard};
 
 use super::sandbox_mongo::MongoSandboxStore;
 
+mod to_cma_core_store;
+pub(super) use to_cma_core_store::PlatformState;
+
 #[derive(Default)]
 pub(super) struct PlatformWrites(Mutex<()>);
-
-/// Process-local platform spend coordination shared by every clone of a
-/// store: the period-row writer queue and the stop-read cache.
-#[derive(Default)]
-pub(super) struct PlatformState {
-    pub(super) writes: PlatformWrites,
-    pub(super) stop_cache: std::sync::Mutex<super::budget::PlatformStopCache>,
-}
-
-impl PlatformWrites {
-    pub(super) async fn lock(&self) -> MutexGuard<'_, ()> {
-        self.0.lock().await
-    }
-}
 
 impl MongoSandboxStore {
     pub(crate) fn with_platform_counter_shards(mut self, enabled: bool) -> Self {

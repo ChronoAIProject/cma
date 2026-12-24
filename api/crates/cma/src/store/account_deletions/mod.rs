@@ -21,7 +21,9 @@ mod tests;
 pub(in crate::store) mod trigger_erasure;
 mod writes;
 
-pub(crate) const RECORDS: &str = "account_deletions";
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::RECORDS;
+
 pub(crate) const EVENTS: &str = "account_deletion_events";
 /// Erasure control state, keyed by receipt: never owner data, and removed by
 /// the transaction that completes the receipt.

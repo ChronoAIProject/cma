@@ -30,6 +30,13 @@ mod correction;
 mod readiness;
 mod repair;
 
+mod to_cma_sandbox_ops;
+pub(crate) use to_cma_sandbox_ops::SweepReport;
+mod to_cma_usage;
+pub(super) use to_cma_usage::report_drift;
+pub(super) use to_cma_usage::Error;
+pub(crate) use to_cma_usage::Observation;
+
 pub(super) const INDEX: &str = "sandbox_admissions_reserved_launch_homes";
 const QUERY_TIME: Duration = Duration::from_secs(3);
 pub(crate) const BATCH_SIZE: i64 = 64;
@@ -48,36 +55,6 @@ pub(crate) struct PendingLaunchHomes {
     settings: Collection<Document>,
     activity: Collection<ActivityDoc>,
     activation: Arc<AtomicBool>,
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct Observation {
-    pub pending: u64,
-    pub expected: u64,
-    pub drift: i64,
-}
-
-#[derive(Debug, Default)]
-pub(crate) struct SweepReport {
-    pub scanned: u64,
-    pub released: u64,
-    pub missing_launches: u64,
-    pub next: Option<Document>,
-}
-
-pub(super) enum Error {
-    Driver(mongodb::error::Error),
-    Domain(StoreError),
-}
-impl From<mongodb::error::Error> for Error {
-    fn from(value: mongodb::error::Error) -> Self {
-        Self::Driver(value)
-    }
-}
-impl From<StoreError> for Error {
-    fn from(value: StoreError) -> Self {
-        Self::Domain(value)
-    }
 }
 
 struct Correction<'a> {
@@ -250,15 +227,6 @@ impl PendingLaunchHomes {
     }
 }
 
-pub(super) fn report_drift(observation: &Observation) {
-    if observation.drift != 0 {
-        tracing::warn!(target: "cma::admission", event = "pending_launch_homes_drift",
-            pending_launch_homes = observation.pending,
-            expected_pending_launch_homes = observation.expected,
-            pending_launch_homes_drift = observation.drift,
-            "pending Launch home counter differs from reserved receipts");
-    }
-}
 fn unavailable(message: &str) -> StoreError {
     StoreError::Unavailable(message.into())
 }

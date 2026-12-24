@@ -17,13 +17,11 @@ pub(super) mod admitted;
 mod legacy;
 #[path = "subscriptions_refresh_records.rs"]
 mod records;
-pub(super) struct Legacy<'a>(pub(super) &'a CodexSubscriptions);
 
-pub(in crate::connections) enum CacheUpdate<'a, T> {
-    Replace(&'a T),
-    Clear,
-    Keep,
-}
+mod to_cma_auth;
+pub(in crate::connections) use to_cma_auth::CacheUpdate;
+
+pub(super) struct Legacy<'a>(pub(super) &'a CodexSubscriptions);
 
 /// Implementations own allocation and I/O, while the engine retains the same
 /// account, lease, incarnation and retry decisions for every representation.

@@ -42,41 +42,14 @@ pub(super) use source::PlatformStopCache;
 pub(super) use stop_authority::fence_stop;
 pub(super) use turns::{settle_owner_stop, settle_runtime_loss};
 
+mod to_cma_core_store;
+use to_cma_core_store::decode;
+use to_cma_core_store::domain;
+pub(super) use to_cma_core_store::turn_key;
+pub(super) use to_cma_core_store::validate_stale_turn_reservation;
+use to_cma_core_store::TurnRecord;
+
 pub(super) const COLLECTION: &str = "model_budget_reservations";
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct TurnRecord {
-    owner: layer2_core::SubjectId,
-    agent_id: layer2_core::AgentId,
-    turn_sequence: Option<u64>,
-    runtime_generation: Option<u64>,
-    reservation: TurnReservation,
-    /// The platform period this liability was charged to; absent for
-    /// reservations made before a platform policy was enabled.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    period_start: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    period_shard: Option<u16>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    certification: Option<certification::Certification>,
-}
-
-fn domain(reason: BudgetError) -> ApplyError {
-    ApplyError::Domain(layer2_core::sandbox::store::SandboxStoreError::Budget(
-        reason,
-    ))
-}
-
-fn decode<T: serde::de::DeserializeOwned>(document: &Document) -> Result<T, ApplyError> {
-    if document
-        .get_document("record")
-        .is_ok_and(certification::present)
-    {
-        return Err(domain(BudgetError::Unavailable));
-    }
-    super::sandbox_mongo::read_record(document).map_err(|_| domain(BudgetError::Unavailable))
-}
 
 async fn save<T: Serialize>(
     store: &MongoSandboxStore,
@@ -156,31 +129,7 @@ fn owner_key(agent: &Agent) -> String {
 fn owner_budget_key(owner: &SubjectId) -> String {
     format!("owner:{}", owner.as_str())
 }
-pub(super) fn turn_key(agent: &Agent, turn: u64) -> String {
-    format!("turn:{}:{turn}", agent.id.as_str())
-}
 
-pub(super) fn validate_stale_turn_reservation(
-    row: &Document,
-    agent: &Agent,
-    turn: u64,
-    settled: bool,
-) -> Result<(), ApplyError> {
-    let record: TurnRecord = decode(row)?;
-    if record.agent_id != agent.id
-        || record.owner != agent.owner
-        || record.turn_sequence != Some(turn)
-        || record.runtime_generation != agent.conversation.runtime_generation
-    {
-        return Err(domain(BudgetError::Unavailable));
-    }
-    if record.reservation.settled != settled || (!settled && record.reservation.stop.is_some()) {
-        return Err(ApplyError::Domain(
-            layer2_core::sandbox::store::SandboxStoreError::Conflict,
-        ));
-    }
-    Ok(())
-}
 fn command_key(command: &str) -> String {
     format!("command:{command}")
 }

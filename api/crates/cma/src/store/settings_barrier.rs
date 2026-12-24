@@ -8,11 +8,9 @@ use mongodb::{
 
 use super::{schema::DOCUMENT_SCHEMA_VERSION, settings_defaults::InitialSettings};
 
-#[derive(Debug)]
-pub(super) enum Error {
-    Driver(mongodb::error::Error),
-    Unreadable,
-}
+mod to_cma_core_store;
+pub(super) use to_cma_core_store::increment;
+pub(super) use to_cma_core_store::Error;
 
 /// Acquired anew within each attempt; never retain this across commit or retry.
 #[derive(Debug)]
@@ -72,33 +70,6 @@ pub(super) async fn acquire(
     let protected = read_or_bootstrap(collection, initial, session).await?;
     increment(collection, "admission_policy_fence", session).await?;
     Ok(protected)
-}
-
-/// Also used by existing model-budget writers. Missing/invalid evidence never
-/// becomes an upsert, and the field must change even when policy is unlimited.
-pub(super) async fn increment(
-    collection: &Collection<Document>,
-    counter: &str,
-    session: &mut ClientSession,
-) -> Result<(), Error> {
-    let result = collection
-        .update_one(
-            doc! {
-                "_id": "platform", "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                "$or": [
-                    {counter: {"$exists": false}},
-                    {counter: {"$type": ["int", "long"], "$gte": 0_i64, "$lt": i64::MAX}},
-                ],
-            },
-            doc! {"$inc": {counter: 1_i64}},
-        )
-        .session(session)
-        .await
-        .map_err(Error::Driver)?;
-    if result.matched_count != 1 {
-        return Err(Error::Unreadable);
-    }
-    Ok(())
 }
 
 #[cfg(test)]

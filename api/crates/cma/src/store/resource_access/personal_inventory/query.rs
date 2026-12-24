@@ -3,6 +3,9 @@ use super::*;
 use crate::store::resource_access::snapshot_lineage::LineageCollections;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod to_cma_core_store;
+pub(in crate::store) use to_cma_core_store::frame;
+
 pub(in crate::store) fn plan(
     store: &MongoSandboxStore,
     agents: &[Agent],
@@ -124,22 +127,4 @@ fn selection(filter: Document, limit: usize) -> Vec<Document> {
 
 fn ids<'a>(values: impl Iterator<Item = &'a str>) -> Document {
     doc! {"_id":{"$in":values.collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>()}}
-}
-
-pub(in crate::store) fn frame(kind: &str) -> [Document; 3] {
-    [
-        doc! {"$project":{"_id":0,"frames":frames(kind,"$$ROOT")}},
-        doc! {"$unwind":"$frames"},
-        doc! {"$replaceWith":"$frames"},
-    ]
-}
-
-fn frames(kind: &str, source: &str) -> Document {
-    // Most records use one tagged row. Near Mongo's BSON ceiling, put the tag
-    // in a separate row so the original record still fits without truncation.
-    doc! {"$cond":[
-        {"$gt":[{"$bsonSize":source},16*1024*1024-256]},
-        [{"personal_inventory_source":kind},source],
-        [{"personal_inventory_source":kind,"value":source}]
-    ]}
 }

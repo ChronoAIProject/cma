@@ -1,34 +1,14 @@
 //! Server-owned operation and child profile keys for runtime canary admission.
 
-const OPERATION_PREFIX: &str = "runtime-canary/";
-const INTERNAL_KEY_BYTES: usize = 256;
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::is_reserved;
+use to_cma_core_store::INTERNAL_KEY_BYTES;
+use to_cma_core_store::OPERATION_PREFIX;
+mod to_cma_platform;
+pub(crate) use to_cma_platform::operation_id;
+pub(crate) use to_cma_platform::profile_key;
+
 const OPERATION_ID_BYTES: usize = 32;
-
-pub(crate) fn is_reserved(key: &str) -> bool {
-    key.len() == INTERNAL_KEY_BYTES && key.starts_with(OPERATION_PREFIX)
-}
-
-pub(crate) fn operation_id(key: &str) -> Option<&str> {
-    if !is_reserved(key) {
-        return None;
-    }
-    let body = key.strip_prefix(OPERATION_PREFIX)?;
-    let id = body.get(..OPERATION_ID_BYTES)?;
-    let padding = body.get(OPERATION_ID_BYTES..)?;
-    if id
-        .bytes()
-        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
-        && padding.bytes().all(|byte| byte == b'.')
-    {
-        Some(id)
-    } else {
-        None
-    }
-}
-
-pub(crate) fn profile_key(operation_id: &str, kind: &str) -> String {
-    format!("runtime-canary-profile:{operation_id}:{kind}")
-}
 
 pub(super) fn admission_key(id: &str) -> String {
     let prefix = format!("{OPERATION_PREFIX}{id}");

@@ -11,24 +11,15 @@ mod repository;
 use account::GitHubAccount;
 pub(crate) use repository::GitHubRepositoryCheck;
 
-pub(crate) const GITHUB_SERVICE: &str = "api-github";
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::GITHUB_SERVICE;
+mod to_cma_sandbox_ops;
+use to_cma_sandbox_ops::accepted_scopes;
+use to_cma_sandbox_ops::valid_browser_id;
+pub(crate) use to_cma_sandbox_ops::GitHubScopeCheck;
+pub(crate) use to_cma_sandbox_ops::VerifiedGitHubConnection;
+
 const MAX_CHOICES: usize = 12;
-
-pub(crate) struct VerifiedGitHubConnection {
-    connection_id: String,
-    catalog_id: String,
-    pub(crate) manage_url: String,
-}
-
-impl VerifiedGitHubConnection {
-    pub(crate) fn id(&self) -> &str {
-        &self.connection_id
-    }
-
-    pub(crate) fn catalog_id(&self) -> &str {
-        &self.catalog_id
-    }
-}
 
 #[derive(Serialize)]
 pub(crate) struct GitHubConnections {
@@ -43,13 +34,6 @@ pub(crate) struct GitHubConnections {
 
 pub(crate) use layer1_public::rest::GitHubRepositoryNeed;
 
-fn accepted_scopes(need: GitHubRepositoryNeed) -> &'static [&'static str] {
-    match need {
-        GitHubRepositoryNeed::PublicRepositoryWrite => &["public_repo", "repo"],
-        GitHubRepositoryNeed::PrivateRepositoryRead => &["repo"],
-    }
-}
-
 fn required_scope(need: GitHubRepositoryNeed) -> &'static str {
     accepted_scopes(need)[0]
 }
@@ -60,21 +44,6 @@ fn scope_satisfied<'a>(
 ) -> bool {
     let accepted = accepted_scopes(need);
     scopes.any(|scope| accepted.contains(&scope))
-}
-
-#[derive(Serialize)]
-#[serde(tag = "status", rename_all = "snake_case")]
-pub(crate) enum GitHubScopeCheck {
-    ScopeSatisfied {
-        connection_id: String,
-    },
-    InsufficientScope {
-        connection_id: String,
-        required_scope: &'static str,
-        manage_url: String,
-    },
-    MissingConnection,
-    VerificationUnavailable,
 }
 
 enum Binding {
@@ -420,14 +389,6 @@ fn valid_git_scope(scope: &str) -> bool {
         && scope
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b':' | b'_' | b'-'))
-}
-
-fn valid_browser_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }
 
 fn exact_github_row<'a>(

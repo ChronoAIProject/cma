@@ -12,7 +12,11 @@ use layer2_core::sandbox::agent_io::AgentAuthorizationRevision;
 use layer2_core::{AgentId, ServiceId, SubjectId};
 use mongodb::{bson::doc, ClientSession};
 
-pub(crate) const COLLECTION: &str = "agent_access_requests";
+mod to_cma_core_store;
+pub(super) use to_cma_core_store::ensure_indexes;
+pub(in crate::store) use to_cma_core_store::Error;
+pub(crate) use to_cma_core_store::COLLECTION;
+
 const ACTIVE: [&str; 8] = [
     "pending",
     "connecting",
@@ -32,22 +36,6 @@ const APPLYING: [&str; 6] = [
     "notifying",
 ];
 
-pub(in crate::store) enum Error {
-    Domain(AgentAccessError),
-    Driver(mongodb::error::Error),
-    Discovery(mongodb::error::Error),
-    DiscoveryStopped,
-}
-impl From<AgentAccessError> for Error {
-    fn from(value: AgentAccessError) -> Self {
-        Self::Domain(value)
-    }
-}
-impl From<mongodb::error::Error> for Error {
-    fn from(value: mongodb::error::Error) -> Self {
-        Self::Driver(value)
-    }
-}
 type TxResult<T> = Result<T, Error>;
 
 fn provenance_error(error: super::resource_access::ReadError) -> Error {
@@ -208,27 +196,6 @@ mod retry_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 mod worker;
-
-pub(super) async fn ensure_indexes(
-    store: &MongoSandboxStore,
-) -> Result<(), layer2_core::StoreError> {
-    for keys in [
-        doc! {"record.requester.agent_id":1,"record.created_at":-1},
-        doc! {"record.requester.agent_id":1,"record.proposal.retry_of":1},
-        doc! {"record.requester.sandbox_id":1,"record.phase":1},
-        doc! {"record.phase":1,"record.retry_at":1,"record.lease.expires_at":1},
-    ] {
-        crate::store::schema::startup_indexes(
-            &store.agent_access_requests,
-            [mongodb::IndexModel::builder().keys(keys).build()],
-        )
-        .await
-        .map_err(|_| {
-            layer2_core::StoreError::Unavailable("Agent access request index unavailable".into())
-        })?;
-    }
-    Ok(())
-}
 
 pub(in crate::store) fn now_millis() -> i64 {
     mongodb::bson::DateTime::now().timestamp_millis()

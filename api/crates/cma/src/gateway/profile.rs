@@ -5,20 +5,11 @@ use layer2_core::{
     ServiceId,
 };
 use serde_json::Value;
-fn projection(bot: &Bot) -> WorkerProjection<'_> {
-    WorkerProjection {
-        name: &bot.request.name,
-        owner: &bot.owner,
-        provider: &bot.provider,
-        profiles: &bot.profiles,
-    }
-}
+
+mod to_cma_sandbox_ops;
+use to_cma_sandbox_ops::projection;
+pub(super) use to_cma_sandbox_ops::snapshot;
+
 pub(super) fn services(bot: &Bot) -> Result<Vec<ServiceId>, BotError> {
     projection::services(&projection(bot))
-}
-pub(super) fn snapshot(bot: &Bot) -> Result<Value, BotError> {
-    if let Some(pin) = &bot.profiles.event_worker_profile {
-        return Ok(pin.snapshot.clone());
-    }
-    projection::snapshot_for_owner(&projection(bot), &bot.resource_owner())
 }

@@ -19,30 +19,12 @@ use mongodb::{
 #[path = "declared.rs"]
 mod declared;
 
-#[derive(Clone, Copy)]
-pub(in crate::store) enum Decision {
-    Allowed,
-    Refused,
-    Pending,
-}
-impl Decision {
-    pub(in crate::store) fn require(self) -> Result<(), SandboxStoreError> {
-        match self {
-            Self::Allowed => Ok(()),
-            Self::Refused => Err(SandboxStoreError::Conflict),
-            Self::Pending => Err(SandboxStoreError::Unavailable(
-                "frozen Launch Profile erasure has not finished retaining its pins".into(),
-            )),
-        }
-    }
-    fn and(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Refused, _) | (_, Self::Refused) => Self::Refused,
-            (Self::Pending, _) | (_, Self::Pending) => Self::Pending,
-            _ => Self::Allowed,
-        }
-    }
-}
+mod to_cma_core_store;
+pub(in crate::store) use to_cma_core_store::Decision;
+mod to_cma_platform;
+use to_cma_platform::agent_pin;
+use to_cma_platform::sandbox_pin;
+use to_cma_platform::workspace_pin;
 
 pub(in crate::store) async fn sandbox(
     db: &Database,
@@ -266,107 +248,4 @@ async fn accepted(
             .await?
             .map(|revision| (launch, revision)),
     )
-}
-
-async fn sandbox_pin(
-    db: &Database,
-    id: &str,
-    revision: u32,
-    digest: Option<&str>,
-    session: &mut ClientSession,
-) -> mongodb::error::Result<Decision> {
-    let Some(row) = exact(db, "sandbox_profile_revisions", id, revision, session).await? else {
-        return Ok(Decision::Refused);
-    };
-    let Ok(pin) = sandbox_profiles::read_revision(&row) else {
-        return Ok(Decision::Refused);
-    };
-    if digest.is_some_and(|expected| expected != pin.digest) {
-        return Ok(Decision::Refused);
-    }
-    let mut decision = aggregate(db, "sandbox_profiles", id, session).await?;
-    for child in &pin.content.workspace_profiles {
-        decision = decision
-            .and(workspace_pin(db, child.id.as_str(), child.revision, None, session).await?);
-    }
-    Ok(decision)
-}
-
-async fn workspace_pin(
-    db: &Database,
-    id: &str,
-    revision: u32,
-    digest: Option<&str>,
-    session: &mut ClientSession,
-) -> mongodb::error::Result<Decision> {
-    let Some(row) = exact(db, "workspace_profile_revisions", id, revision, session).await? else {
-        return Ok(Decision::Refused);
-    };
-    let Ok(pin) = workspace_profiles::read_revision(&row) else {
-        return Ok(Decision::Refused);
-    };
-    if digest.is_some_and(|expected| expected != pin.digest) {
-        return Ok(Decision::Refused);
-    }
-    let mut decision = aggregate(db, "workspace_profiles", id, session).await?;
-    for child in &pin.content.agent_profiles {
-        decision =
-            decision.and(agent_pin(db, child.id.as_str(), child.revision, None, session).await?);
-    }
-    Ok(decision)
-}
-
-async fn agent_pin(
-    db: &Database,
-    id: &str,
-    revision: u32,
-    digest: Option<&str>,
-    session: &mut ClientSession,
-) -> mongodb::error::Result<Decision> {
-    let Some(row) = exact(db, "agent_profile_revisions", id, revision, session).await? else {
-        return Ok(Decision::Refused);
-    };
-    let Ok(pin) = agent_profiles::read_revision(&row) else {
-        return Ok(Decision::Refused);
-    };
-    if digest.is_some_and(|expected| expected != pin.digest) {
-        return Ok(Decision::Refused);
-    }
-    aggregate(db, "agent_profiles", id, session).await
-}
-
-async fn aggregate(
-    db: &Database,
-    collection: &str,
-    id: &str,
-    session: &mut ClientSession,
-) -> mongodb::error::Result<Decision> {
-    let Some(row) = majority_collection::<Document>(db, collection)
-        .find_one(doc! {"_id":id,"document_schema_version":DOCUMENT_SCHEMA_VERSION})
-        .session(session)
-        .await?
-    else {
-        return Ok(Decision::Refused);
-    };
-    let fenced = match row.get("account_erasure_fenced") {
-        None | Some(Bson::Boolean(false)) => false,
-        Some(Bson::Boolean(true)) if row.get_datetime("account_erasure_fenced_at").is_ok() => true,
-        _ => return Ok(Decision::Refused),
-    };
-    let valid = match collection {
-        "sandbox_profiles" => sandbox_profiles::read_profile(&row).is_ok(),
-        "workspace_profiles" => workspace_profiles::read_profile(&row).is_ok(),
-        "agent_profiles" => agent_profiles::read_profile(&row).is_ok(),
-        _ => false,
-    };
-    if !valid {
-        return Ok(Decision::Refused);
-    }
-    if !fenced || profile_documents::is_retained_profile(&row).unwrap_or(false) {
-        Ok(Decision::Allowed)
-    } else {
-        // A pending fenced source cannot create a pin after graph discovery.
-        // The unchanged worker retry path resumes after canonical retention.
-        Ok(Decision::Pending)
-    }
 }

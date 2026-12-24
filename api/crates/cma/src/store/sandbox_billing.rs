@@ -5,24 +5,8 @@ use layer2_core::{sandbox::store::SandboxStoreError, SandboxId};
 use mongodb::bson::{doc, Document};
 use mongodb::{options::IndexOptions, IndexModel};
 
-pub(crate) async fn ensure_indexes(
-    collection: &mongodb::Collection<Document>,
-) -> Result<(), layer2_core::StoreError> {
-    crate::store::schema::startup_indexes(
-        collection,
-        [IndexModel::builder()
-            .keys(doc! {"retry_at":1,"_id":1})
-            .options(
-                IndexOptions::builder()
-                    .name(Some("sandbox_billing_due".into()))
-                    .build(),
-            )
-            .build()],
-    )
-    .await
-    .map(|_| ())
-    .map_err(|e| layer2_core::StoreError::Unavailable(e.to_string()))
-}
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::ensure_indexes;
 
 fn decode(mut document: Document) -> Result<SandboxBillingState, SandboxStoreError> {
     super::sandbox_mongo::require_version(&document).map_err(SandboxStoreError::Corrupt)?;

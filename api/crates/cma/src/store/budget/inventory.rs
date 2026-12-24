@@ -16,7 +16,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, time::Duration};
 
-type Result<T> = std::result::Result<T, &'static str>;
+mod to_cma_core_store;
+use to_cma_core_store::digest;
+use to_cma_core_store::Result;
+
 const INVALID: &str = "turn_inventory_invalid_record";
 const LIMIT: &str = "turn_inventory_limit_exceeded";
 const READ: &str = "turn_inventory_read_failed";
@@ -63,10 +66,6 @@ impl CompleteInventory {
         })
         .to_string()
     }
-}
-
-fn digest(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
 }
 
 pub(in crate::store) async fn observe(

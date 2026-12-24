@@ -8,6 +8,9 @@ use mongodb::{
     ClientSession, Collection,
 };
 
+mod to_cma_core_store;
+use to_cma_core_store::require_readable_open;
+
 /// Existing transactions retain their in-snapshot admission read.
 pub(super) async fn require_fresh(
     settings: &Collection<Document>,
@@ -116,16 +119,4 @@ fn require_readable_home(
             .map_err(|_| SandboxStoreError::GlobalCapacityReached)?;
     }
     Ok(())
-}
-
-fn require_readable_open(document: Option<&Document>) -> Result<(), SandboxStoreError> {
-    let Some(document) = document else {
-        return Ok(());
-    };
-    match super::admission_control::from_document(document) {
-        Ok(control) if control.operator_stop.is_none() => Ok(()),
-        // Unreadable control fails closed for Fresh work only. Admitted work
-        // never calls this operator-only gate.
-        _ => Err(SandboxStoreError::AdmissionPaused),
-    }
 }

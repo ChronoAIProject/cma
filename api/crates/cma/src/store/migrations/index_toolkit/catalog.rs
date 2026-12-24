@@ -5,6 +5,10 @@ use super::super::{
 use mongodb::bson::{doc, Document};
 use serde_json::{json, Value};
 
+mod to_cma_core_store;
+pub(super) use to_cma_core_store::one;
+pub(super) use to_cma_core_store::select;
+
 #[derive(Clone, Copy)]
 pub(super) enum Binding {
     Static,
@@ -103,32 +107,6 @@ pub(super) fn all() -> Vec<Query> {
     queries.push(agents_owner());
     queries.extend(super::candidates::claims());
     queries
-}
-
-pub(super) fn select(names: &str) -> Result<Vec<Query>> {
-    let catalog = all();
-    let mut selected = Vec::new();
-    for name in names.split(',') {
-        if selected.len() == 8 || selected.iter().any(|q: &Query| q.name == name) {
-            return Err("index query selection exceeds bound or contains duplicates");
-        }
-        let query = catalog
-            .iter()
-            .find(|q| q.name == name)
-            .ok_or("unknown index query name")?;
-        selected.push(query.clone());
-    }
-    Ok(selected)
-}
-
-pub(super) fn one(name: &str) -> Result<Query> {
-    let mut queries = select(name)?;
-    if queries.len() != 1 {
-        return Err("index mutation requires exactly one named query");
-    }
-    let query = queries.remove(0);
-    query.migration()?;
-    Ok(query)
 }
 
 #[cfg(test)]

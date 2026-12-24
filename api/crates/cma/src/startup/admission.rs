@@ -19,12 +19,10 @@ use tower::Layer as _;
 #[cfg(test)]
 use crate::agent_manager::relay::{Relay, DRAIN};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Phase {
-    Starting,
-    Serving,
-    Draining,
-}
+mod to_cma_conversation_service;
+use to_cma_conversation_service::Phase;
+mod to_cma_gateway;
+pub(crate) use to_cma_gateway::PostDispatch;
 
 #[derive(Clone)]
 pub(crate) struct Admission {
@@ -135,34 +133,6 @@ async fn gate(
 }
 
 pub(crate) const HEADER_BUDGET: std::time::Duration = std::time::Duration::from_millis(1500);
-
-/// A disconnected caller cannot start a write after authentication. Once
-/// admitted, the generation owns the write through completion.
-#[derive(Clone)]
-pub(crate) struct PostDispatch(Weak<SubmissionDeadline>);
-
-impl PostDispatch {
-    pub(crate) fn track(
-        request: &mut axum::extract::Request,
-        until: tokio::time::Instant,
-    ) -> Arc<SubmissionDeadline> {
-        let waiting = Arc::new(SubmissionDeadline::new(until));
-        request
-            .extensions_mut()
-            .insert(Self(Arc::downgrade(&waiting)));
-        waiting
-    }
-
-    pub(crate) fn start_if_live(request: &axum::extract::Request) -> bool {
-        let Some(dispatch) = request.extensions().get::<Self>() else {
-            return true;
-        };
-        dispatch
-            .0
-            .upgrade()
-            .is_some_and(|waiting| waiting.start_if_live())
-    }
-}
 
 pub(crate) fn unavailable(reason: &'static str) -> Response {
     (

@@ -12,13 +12,8 @@ use super::{
 };
 use crate::store::sandbox_mongo::MongoSandboxStore;
 
-pub(in crate::store) enum UsageStateWrite {
-    Insert(Document),
-    Replace {
-        filter: Document,
-        document: Document,
-    },
-}
+mod to_cma_core_store;
+pub(in crate::store) use to_cma_core_store::UsageStateWrite;
 
 pub(in crate::store) struct PlannedUsageWrites {
     pub state_write: UsageStateWrite,

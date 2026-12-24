@@ -25,19 +25,19 @@ use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCus
 use crate::sandbox::runtime_mapping::sandbox_spec;
 use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::RollbackHome;
+mod to_cma_platform;
+pub(crate) use to_cma_platform::PinnedAgents;
+mod to_cma_pools;
+pub(crate) use to_cma_pools::PreparedCreateLineage;
+
 pub(crate) struct ColdCreateReceipt {
     pub(crate) parent: Sandbox,
     pub(crate) credential: SandboxCredentialAuthority,
     pub(crate) bootstrap: BootstrapRuntimeResponse,
     pub(in crate::sandbox) workspace: ColdWorkspaceSeed,
     pub(crate) pinned_agents: Option<PinnedAgents>,
-}
-
-/// The exact Agent Profile revisions the cold Workspace pins, resolved in
-/// Phase B so Phase C admits its roster with the parent publication.
-pub(crate) struct PinnedAgents {
-    pub(crate) capabilities: layer2_core::RuntimeCapabilities,
-    pub(crate) revisions: Vec<layer2_core::profiles::AgentProfileRevision>,
 }
 
 pub(crate) struct PreparedCreateReceipt {
@@ -47,14 +47,6 @@ pub(crate) struct PreparedCreateReceipt {
     pub(crate) resources: PrepareAgentResourcesResponse,
 }
 
-#[derive(Clone, PartialEq, Eq)]
-pub(crate) struct PreparedCreateLineage {
-    pub(crate) reserved: WarmSandbox,
-    pub(crate) ownership_operation: String,
-    pub(crate) workspace_profile: WorkspaceProfileSnapshot,
-    pub(crate) agent_profile: AgentProfileSnapshot,
-}
-
 #[cfg_attr(test, derive(Clone))]
 #[derive(serde::Serialize)]
 pub(crate) struct CreateStartup {
@@ -62,12 +54,6 @@ pub(crate) struct CreateStartup {
     pub(crate) lease: ActiveOpLease,
     pub(crate) receipt: Option<AdmissionReceipt>,
     pub(crate) hold: Option<String>,
-}
-
-#[cfg_attr(test, derive(Clone))]
-pub(crate) enum RollbackHome {
-    Observed(Box<layer3_adapter::HomeVolumeReceipt>),
-    Outstanding,
 }
 
 #[cfg_attr(test, derive(Clone))]

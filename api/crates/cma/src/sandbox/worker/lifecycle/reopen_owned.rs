@@ -13,6 +13,10 @@ use serde::Serialize;
 
 use super::tombstones::bind_tombstones;
 
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::belongs_to_sandbox_reopen;
+use to_cma_core_store::reopen_action;
+
 /// The action distinguishes the target image from the anchored rollback image.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReopenAttempt {
@@ -42,38 +46,6 @@ impl ReopenAttempt {
             Self::UpdateRollback { .. } => OpExecPhase::FencingRollback,
         }
     }
-}
-
-fn reopen_action(kind: MajorOpKind, phase: OpExecPhase) -> Option<&'static str> {
-    match (kind, phase) {
-        (MajorOpKind::ReviveSandbox, OpExecPhase::Executing) => Some("revive.restore_reopen_batch"),
-        (MajorOpKind::UpdateSandboxImage, OpExecPhase::Executing) => {
-            Some("update.target.restore_reopen_batch")
-        }
-        (MajorOpKind::UpdateSandboxImage, OpExecPhase::FencingRollback) => {
-            Some("update.rollback.restore_reopen_batch")
-        }
-        _ => None,
-    }
-}
-
-pub(crate) fn belongs_to_sandbox_reopen(
-    sandbox: &Sandbox,
-    runtime_operation: &str,
-    fence: u64,
-) -> bool {
-    sandbox
-        .operation_lease()
-        .filter(|lease| lease.op_fence == fence)
-        .is_some_and(|lease| {
-            reopen_action(lease.op_kind, lease.phase).is_some_and(|action| {
-                lease
-                    .effect_keys(sandbox.id.as_str())
-                    .supervisor_operation_key(action)
-                    .as_str()
-                    == runtime_operation
-            })
-        })
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]

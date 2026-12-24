@@ -11,29 +11,12 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum UnbindFailure {
-    Retry(AttemptError),
-    Permanent(AttemptError),
-    CustodyLost,
-    VersionConflict,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-pub(crate) enum ConnectionCustody {
-    Exclusive,
-    Shared,
-}
-
-/// The claim owner supplies this from verified original binding custody. A
-/// Gateway 404 is intentionally ambiguous about the existence of foreign data.
-pub(crate) struct QualifiedUnbind<'a> {
-    pub target: &'a UnbindTarget,
-    pub connection: ConnectionCustody,
-    /// An independently verified revision of the same owner and binding after
-    /// the Gateway refused the recorded version. Unknown delivery keeps it absent.
-    pub requalified: Option<&'a UnbindTarget>,
-}
+mod to_cma_sandbox_ops;
+pub(super) use to_cma_sandbox_ops::valid_channel;
+use to_cma_sandbox_ops::valid_id;
+pub(crate) use to_cma_sandbox_ops::ConnectionCustody;
+pub(crate) use to_cma_sandbox_ops::QualifiedUnbind;
+pub(crate) use to_cma_sandbox_ops::UnbindFailure;
 
 pub(crate) struct UnbindAuthority<'a> {
     pub debt_owner: &'a SubjectId,
@@ -176,18 +159,6 @@ pub(super) async fn unbind_targets(
     ))
     .map_err(|_| Permanent(AttemptError::InvalidPayload))?;
     Ok(format!("{:x}", Sha256::digest(evidence)))
-}
-
-pub(super) fn valid_channel(channel: &str, version: u64) -> bool {
-    valid_id(channel, 512) && version > 0
-}
-
-fn valid_id(value: &str, maximum: usize) -> bool {
-    !value.is_empty()
-        && value.len() <= maximum
-        && value.trim() == value
-        && !matches!(value, "." | "..")
-        && !value.chars().any(char::is_control)
 }
 
 fn gateway_protocol(response: &Response) -> bool {

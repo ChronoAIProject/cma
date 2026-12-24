@@ -4,6 +4,9 @@ use std::time::Duration;
 
 use layer2_core::sandbox::store::SandboxStoreError;
 
+mod to_cma_core_store;
+pub(super) use to_cma_core_store::finish_discovery;
+
 /// Jitter de-synchronizes writers that collided, adding at most 15 ms per retry.
 /// The attempt count and error semantics are unchanged.
 pub(in crate::store) fn delay(attempt: usize, jitter: u64) -> Duration {
@@ -51,20 +54,6 @@ pub(super) async fn discover<T>(
             result = read => Some(result),
         },
         None => Some(read.await),
-    }
-}
-
-/// Keep the cleanup started by a cancelled read-only terminal command under
-/// the worker's custody until the cleanup finishes.
-pub(super) async fn finish_discovery<T>(
-    stop: Option<&tokio::sync::watch::Receiver<bool>>,
-    terminal: impl std::future::Future<Output = T>,
-) -> Option<T> {
-    match stop {
-        Some(stop) => {
-            super::transaction_terminal::join_cleanup(discover(Some(stop), terminal)).await
-        }
-        None => Some(terminal.await),
     }
 }
 

@@ -15,6 +15,11 @@ use std::sync::{
 use tokio::time::Instant;
 use uuid::Uuid;
 
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::OWNED_AGENT_DISCOVERY_DEADLINE;
+mod to_cma_operation_runner;
+pub(crate) use to_cma_operation_runner::discovery_batch_id;
+
 macro_rules! closed_codes {
     ($name:ident { $($variant:ident => $code:literal),+ $(,)? }) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -62,15 +67,9 @@ closed_codes!(DetailCode {
 });
 
 pub(super) const DISCOVERY_DEADLINE: &str = "discovery deadline";
-pub(crate) const OWNED_AGENT_DISCOVERY_DEADLINE: &str =
-    "ownership hint discovery exceeded its deadline";
 
 tokio::task_local! {
     pub(super) static DISCOVERY_BATCH: Uuid;
-}
-
-pub(crate) fn discovery_batch_id() -> Option<Uuid> {
-    DISCOVERY_BATCH.try_with(|id| *id).ok()
 }
 
 /// Metadata is retained by the scheduler outside the spawned result as well.

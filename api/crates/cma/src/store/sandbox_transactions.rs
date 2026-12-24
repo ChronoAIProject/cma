@@ -43,6 +43,9 @@ pub(in crate::store) use commit::settled_revive_mint;
 pub(crate) use commit::{LostIssuance, OwnedLeaseRenewal};
 use validation::validate_transaction;
 
+mod to_cma_operation_runner;
+pub(crate) use to_cma_operation_runner::ApplyError;
+
 impl MongoSandboxStore {
     async fn put_launch_repair_mint_guard(
         &self,
@@ -82,12 +85,6 @@ impl MongoSandboxStore {
             ))),
         }
     }
-}
-
-#[derive(Debug)]
-pub(crate) enum ApplyError {
-    Domain(SandboxStoreError),
-    Driver(mongodb::error::Error),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -213,15 +210,6 @@ enum Receipt {
         Option<launch_repair_receipt::LaunchRepairReceipt>,
     ),
     SaveWorkspace(SandboxEvent, Option<RetirementOutcome>),
-}
-
-impl From<TransactionEventError> for ApplyError {
-    fn from(error: TransactionEventError) -> Self {
-        match error {
-            TransactionEventError::Domain(error) => Self::Domain(error),
-            TransactionEventError::Driver(error) => Self::Driver(error),
-        }
-    }
 }
 
 async fn apply_transaction(

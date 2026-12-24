@@ -2,6 +2,9 @@
 use layer1_public::rest::{AgentLifecycleCreateRequest, AgentLifecycleProfile};
 use std::sync::OnceLock;
 
+mod to_cma_pools;
+pub(crate) use to_cma_pools::profile_with_instructions;
+
 // Retain these exact bytes while any admitted operation or prepared home uses them.
 pub(crate) const GITHUB_API_V1: &str = "CMA GitHub workflow:\n\
 For a GitHub clone or source-setup request, use gh api through the existing api-github OAuth service to download source and prepare a local Git workspace. Use the requested ref when supplied; otherwise GET /repos/{owner}/{repo} to read default_branch. Resolve that ref with GET /repos/{owner}/{repo}/commits/{ref} and pin its commit SHA. Download GET /repos/{owner}/{repo}/tarball/{sha} with gh api into a temporary archive; NyxID can follow the archive redirect server-side. Validate the successful response and archive before extracting. Use Git Trees/Blobs or Contents at the pinned SHA only if the archive is unavailable; handle truncated trees, base64 binary data and URL-encoded refs/paths.\n\
@@ -293,19 +296,6 @@ impl layer2_core::sandbox::AgentInstructionPolicy for ManagedInstructionPolicy {
             .0
             .filter(|managed| prepared_revision(managed).is_some() && *managed != managed_v3())
     }
-}
-
-pub(crate) fn profile_with_instructions(
-    mut profile: AgentLifecycleProfile,
-    instructions: Option<&str>,
-) -> AgentLifecycleProfile {
-    if let Some(instructions) = instructions {
-        profile.system_prompt = Some(match profile.system_prompt {
-            Some(prompt) if !prompt.is_empty() => format!("{instructions}\n\n{prompt}"),
-            _ => instructions.to_owned(),
-        });
-    }
-    profile
 }
 
 pub(super) fn provisioning_request(

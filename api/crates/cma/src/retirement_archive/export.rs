@@ -9,16 +9,8 @@ use layer3_adapter::{
 };
 use sha2::{Digest, Sha256};
 
-pub(crate) fn exclusion(request: &Request) -> Result<Vec<u8>> {
-    let bytes =
-        layer3_adapter::archive_source::read_private_file(&request.exclusion_receipt, 1024 * 1024)?;
-    if digest(&bytes) != request.exclusion_sha256 {
-        return Err(REFUSED);
-    }
-    let value: ExclusionReceipt = serde_json::from_slice(&bytes).map_err(|_| REFUSED)?;
-    value.require(request, &layer2_core::now_rfc3339())?;
-    Ok(bytes)
-}
+mod to_cma_core_store;
+pub(crate) use to_cma_core_store::exclusion;
 
 pub(super) async fn verify_current(
     store: &ArchiveStore,

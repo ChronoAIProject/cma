@@ -18,24 +18,8 @@ use super::scheduling::receiver_authority::SandboxDispatchAuthority;
 mod renewal;
 use renewal::wait_for_custody_loss;
 
-pub(crate) fn persisted_sandbox_status(
-    kind: MajorOpKind,
-) -> Result<OperationStatus, SandboxStoreError> {
-    Ok(match kind {
-        MajorOpKind::ClaimPreparedSandbox | MajorOpKind::ProvisionSandbox => {
-            OperationStatus::Provisioning
-        }
-        MajorOpKind::PauseSandbox => OperationStatus::Pausing,
-        MajorOpKind::ReviveSandbox => OperationStatus::Reviving,
-        MajorOpKind::UpdateSandboxImage => OperationStatus::Rotating,
-        MajorOpKind::RetireSandbox => OperationStatus::Retiring,
-        _ => {
-            return Err(SandboxStoreError::InvalidTransaction(
-                "Sandbox worker received a child operation",
-            ));
-        }
-    })
-}
+mod to_cma_operation_runner;
+pub(crate) use to_cma_operation_runner::persisted_sandbox_status;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CreatePath {
