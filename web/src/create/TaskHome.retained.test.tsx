@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import { WIRE_AGENT, WIRE_SANDBOX_DETAIL } from '../test/rest';
 import { taskExperience } from '../test/taskExperience';
 import { TaskHome } from './TaskHome';
@@ -70,7 +71,7 @@ it('keeps authenticated task text copyable and sends nothing when session storag
   const transport = vi.fn<typeof fetch>();
   const client = taskClient(transport);
   const view = render(
-    <AuthContextProvider provider={identity('owner')}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={identity('owner')}>
       <AuthenticatedTask client={client} />
     </AuthContextProvider>,
   );
@@ -86,7 +87,7 @@ it('keeps authenticated task text copyable and sends nothing when session storag
   view.unmount();
   vi.unstubAllGlobals();
   render(
-    <AuthContextProvider provider={identity('owner')}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={identity('owner')}>
       <AuthenticatedTask client={client} />
     </AuthContextProvider>,
   );

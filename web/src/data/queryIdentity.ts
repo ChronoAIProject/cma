@@ -13,8 +13,10 @@ import {
   useAuthenticatedSubject,
   useIdentityUncertain,
   useSessionReadSignal,
-} from '../auth/context';
+} from '../auth/identity';
 import type { QueryClient } from '@tanstack/react-query';
+// Loading this module makes reads resume when the window regains focus.
+import './pageFocus';
 
 export interface QueryAuthority {
   readonly epoch: number;

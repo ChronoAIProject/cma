@@ -1,4 +1,5 @@
 import { connectionUrl, type ConnectionTarget } from '../connections/client';
+import { endSignIn, expectSignIn } from '../state/signIn';
 import { signInPath } from './nyxid';
 
 type AccountGrant = {
@@ -58,7 +59,10 @@ export async function startServiceAuthorization(
     body: JSON.stringify({ target, return_to: returnTo, purpose }),
     signal,
   });
-  if (response.status === 401) return new URL(signInPath(returnTo), window.location.origin).href;
+  if (response.status === 401) {
+    endSignIn();
+    return new URL(signInPath(returnTo), window.location.origin).href;
+  }
   if (response.ok) {
     const body = await response.json();
     if (body?.owner === owner && typeof body.hosted_url === 'string') {
@@ -70,5 +74,7 @@ export async function startServiceAuthorization(
 }
 
 export function navigateToServiceAuthorization(popup: Window, destination: string): void {
+  // The page that confirms the consent offers a sign-in as well.
+  expectSignIn(popup);
   popup.location.replace(destination);
 }

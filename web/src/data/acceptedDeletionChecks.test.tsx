@@ -2,7 +2,7 @@ import { focusManager } from '@tanstack/react-query';
 import { act, cleanup } from '@testing-library/react';
 import { ApiError, TransportError, createClient } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import * as auth from '../auth/context';
+import * as auth from '../auth/identity';
 import type { CmaWebClient } from '../api/client';
 import { createRestWebClient } from '../api/rest';
 import type { DeletionRequest } from '../deletion';

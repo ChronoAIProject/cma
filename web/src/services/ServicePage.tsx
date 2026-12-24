@@ -5,6 +5,7 @@ import { evaluateAccessGate, type AccessObservation } from '../auth/accessGate';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { DocumentTitleScope, useDocumentTitle } from '../ui/useDocumentTitle';
+import { beginSignIn } from '../state/signIn';
 import type { Denied, Service, ServiceSession } from './client';
 export function ServicePage({
   service,
@@ -116,7 +117,11 @@ export function ServicePage({
       {gate.state === 'sign_in_required' ? (
         <section className="service-panel">
           <p>Sign in with NyxID to open {name}.</p>
-          <a className="service-link" href="/auth/login?return_to=%2Fevent-gateway">
+          <a
+            className="service-link"
+            href="/auth/login?return_to=%2Fevent-gateway"
+            onClick={() => beginSignIn()}
+          >
             Sign in with NyxID
           </a>
         </section>

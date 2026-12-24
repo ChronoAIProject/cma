@@ -6,6 +6,7 @@ import { App } from '../App';
 import { CmaClientProvider } from '../api/context';
 import { createRestWebClient } from '../api/rest';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import { createNyxidAuthProvider } from '../auth/nyxid';
 import { PUBLIC_PREVIEW } from '../test/public';
 import { publicCopy } from '../vocabulary/needs';
@@ -80,7 +81,7 @@ function fixture(
   const provider = createNyxidAuthProvider();
   const tree = (
     <StrictMode>
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <CmaClientProvider client={createRestWebClient(sdk)} publicClient={createPublicClient(sdk)}>
           <App />
         </CmaClientProvider>

@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { DocumentReadOptions } from '../api/documents';
 import { AuthContextProvider, useAuth } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import type { AuthProvider, AuthState } from '../auth/types';
 import { DocumentPage } from './DocumentPage';
 import { client, id, view } from './DocumentPage.testFixture';
@@ -36,7 +37,7 @@ function setup(initial: AuthState) {
     return <DocumentPage client={api} id={id} viewer={auth.state.user.id} onNavigate={vi.fn()} />;
   }
   render(
-    <AuthContextProvider provider={provider}>
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
       <Body />
     </AuthContextProvider>,
   );
