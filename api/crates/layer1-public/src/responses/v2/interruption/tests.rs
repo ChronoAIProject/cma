@@ -136,6 +136,19 @@ async fn run_next(f: &Fixture, operations: &AgentOperationService) -> AgentComma
     id
 }
 
+fn prompts(writes: &Mutex<Vec<ConversationInput>>) -> Vec<Value> {
+    let written = writes.lock().unwrap();
+    written
+        .iter()
+        .filter_map(|input| match input {
+            ConversationInput::RecoverablePrompt { content, .. } => {
+                Some(serde_json::to_value(content).unwrap()[0]["text"].clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
 async fn end(f: &Fixture, reason: TurnStopReason) {
     DurableAgentUpdateRecorder::new(f.store.clone())
         .record_update(
@@ -346,17 +359,11 @@ async fn interrupt_after_an_accepted_stop_starts_its_message_once_before_a_waiti
         end(&f, TurnStopReason::EndTurn).await;
         assert_eq!(run_next(&f, &operations).await, waiting);
 
+        assert_eq!(
+            prompts(&writes),
+            [request["text"].clone(), json!("waiting")]
+        );
         let written = writes.lock().unwrap();
-        let prompts: Vec<_> = written
-            .iter()
-            .filter_map(|input| match input {
-                ConversationInput::RecoverablePrompt { content, .. } => {
-                    Some(serde_json::to_value(content).unwrap()[0]["text"].clone())
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(prompts, [request["text"].clone(), json!("waiting")]);
         assert!(matches!(
             written.as_slice(),
             [
@@ -366,6 +373,78 @@ async fn interrupt_after_an_accepted_stop_starts_its_message_once_before_a_waiti
                 ConversationInput::RecoverablePrompt { .. }
             ]
         ));
+    }
+}
+
+/// A page without an answer cannot tell whether its pair arrived. The person presses Stop, and
+/// afterwards the page sends the same pair again.
+#[tokio::test]
+async fn stop_after_an_interrupt_keeps_the_message_and_refuses_a_pair_that_comes_too_late() {
+    for arrived in [true, false] {
+        let f = fixture(true).await;
+        let waiting = reserve(&f, "waiting").await.receipt.envelope.command_id;
+        let writes = Arc::new(Mutex::new(Vec::new()));
+        let operations =
+            AgentOperationService::new(f.store.clone(), Arc::new(Runtime(writes.clone())));
+        let request = body(&f).await;
+        let send = || {
+            call(
+                &f.router,
+                Method::POST,
+                PATH,
+                "owner-a",
+                Some("interrupt"),
+                Some(request.clone()),
+            )
+        };
+
+        let mut cancels = vec![];
+        let mut message = None;
+        if arrived {
+            let (status, pair) = send().await;
+            assert_eq!(status, StatusCode::ACCEPTED, "{pair}");
+            cancels.push(command_id(&pair["control"]));
+            message = Some(command_id(&pair["response"]));
+        }
+        let stop = intent(&f, json!({"type":"cancel"})).await;
+        let (status, stopped) = call(
+            &f.router,
+            Method::POST,
+            CONTROLS,
+            "owner-a",
+            Some("stop"),
+            Some(stop),
+        )
+        .await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{stopped}");
+        cancels.push(command_id(&stopped["control"]));
+        for cancel in cancels {
+            assert_eq!(run_next(&f, &operations).await, cancel);
+        }
+        assert!(claim(&f).await.is_none(), "the response has not ended");
+        end(&f, TurnStopReason::Cancelled).await;
+        f.store
+            .reconcile_command(&AgentCommandId(SOURCE.into()))
+            .await
+            .unwrap();
+
+        let (status, again) = send().await;
+        if let Some(message) = message {
+            assert_eq!(status, StatusCode::ACCEPTED, "{again}");
+            assert_eq!(command_id(&again["response"]), message);
+            assert_eq!(run_next(&f, &operations).await, message);
+            end(&f, TurnStopReason::EndTurn).await;
+        } else {
+            assert_eq!(status, StatusCode::CONFLICT, "{again}");
+            assert_eq!(again["error"]["code"], "response_interrupt_not_admitted");
+        }
+        assert_eq!(run_next(&f, &operations).await, waiting);
+        let expected = if arrived {
+            vec![request["text"].clone(), json!("waiting")]
+        } else {
+            vec![json!("waiting")]
+        };
+        assert_eq!(prompts(&writes), expected);
     }
 }
 
