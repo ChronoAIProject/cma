@@ -7,7 +7,6 @@ import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import type { LiveAgent } from './live';
 import type { AgentV2Session } from './transport/client';
 import type { SandboxInputAvailability } from './sandboxInput';
-import type { SetActionError } from './actionError';
 
 export interface AgentActionOptions {
   readonly agentId?: string;
@@ -16,10 +15,8 @@ export interface AgentActionOptions {
   readonly commandsBlocked: boolean;
   readonly activeTurn: boolean;
   readonly inputAvailability: { readonly allowed: boolean };
-  readonly requireInputProof?: boolean;
   readonly verifyInput?: (signal: AbortSignal) => Promise<SandboxInputAvailability>;
   readonly actionAbortRef: RefObject<AbortController | undefined>;
-  readonly actionKindRef: RefObject<AgentCommand | undefined>;
   readonly live: LiveAgent;
   /** What the person saw when they pressed. `stateRef` has what is current. */
   readonly displayed: AgentResourceState;
@@ -27,7 +24,7 @@ export interface AgentActionOptions {
   readonly keys: CommandKeys;
   readonly v2?: AgentV2Session;
   readonly setPending: Dispatch<SetStateAction<AgentCommand | undefined>>;
-  readonly setActionError: SetActionError;
+  readonly setActionError: (message: string | undefined) => void;
   readonly setRequestRevision: Dispatch<SetStateAction<number>>;
   readonly reload: () => void;
   readonly errorMessage: (error: unknown) => string;
@@ -44,23 +41,18 @@ export interface AgentActionOptions {
  * `release` gives it back, or answers false if another action has taken it since.
  */
 export function startAction(
-  slot: Pick<
-    AgentActionOptions,
-    'actionAbortRef' | 'actionKindRef' | 'setPending' | 'setActionError'
-  >,
+  slot: Pick<AgentActionOptions, 'actionAbortRef' | 'setPending' | 'setActionError'>,
   kind: AgentCommand,
 ) {
-  const { actionAbortRef, actionKindRef, setPending, setActionError } = slot;
+  const { actionAbortRef, setPending, setActionError } = slot;
   const controller = new AbortController();
   actionAbortRef.current = controller;
-  actionKindRef.current = kind;
   setPending(kind);
   setActionError(undefined);
   const isCurrent = () => actionAbortRef.current === controller;
   const release = () => {
     if (!isCurrent()) return false;
     actionAbortRef.current = undefined;
-    actionKindRef.current = undefined;
     setPending(undefined);
     return true;
   };
@@ -70,18 +62,10 @@ export function startAction(
 export async function requireInputAvailability(
   verify: AgentActionOptions['verifyInput'],
   signal: AbortSignal,
-  session: AgentV2Session | undefined,
-  legacy: ReturnType<NonNullable<CmaWebClient['agentTransport']>['legacySession']>,
-  proofPolicy: 'new-input' | 'required' = 'new-input',
 ) {
-  const retained =
-    proofPolicy === 'new-input' &&
-    (session?.journal.read()?.state === 'pending' ||
-      legacy?.journal.legacySuggestion.read()?.state === 'pending');
-  const proof = retained ? undefined : await verify?.(signal);
+  const proof = await verify?.(signal);
   signal.throwIfAborted();
   if (proof && !proof.allowed) throw new Error(proof.notice ?? 'Sandbox status is unavailable.');
-  return proof?.onPausedDispatch;
 }
 
 export function matchesCurrentAnswer(conversation: ConversationState, context: AnswerContext) {
@@ -108,7 +92,7 @@ export function useAgentActionContext(
     [agentId, client, viewerId, authEpoch],
   );
   const context = useMemo(() => ({ scope, allowed }), [scope, allowed]);
-  // Revoking controls must not invalidate an ordinary send's in-flight receipt.
+  // Controls can be taken away while an action is on its way, without a new context.
   const currentCommandsBlocked = useRef(commandsBlocked);
   useLayoutEffect(() => {
     currentCommandsBlocked.current = commandsBlocked;

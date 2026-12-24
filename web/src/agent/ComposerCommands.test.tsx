@@ -2,10 +2,12 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Composer } from './Composer';
+import type { ComposerProps } from './ComposerProps';
 import { conversationFromTranscript, foldAgentEvent, foldLiveEvent } from './conversation';
 import { foldV2Item } from './transport/projection';
 import { sessionCommands } from './slashCommands';
 import type { V2AgentCursor } from '@cma/client';
+import { aPress } from './messagePress.fixture';
 
 const commands = [
   { name: 'goal', description: 'Set a persistent goal.' },
@@ -18,7 +20,7 @@ afterEach(() => {
 });
 
 function setup(availableCommands: typeof commands | undefined = commands) {
-  const onSend = vi.fn((_text: string, accepted: () => void) => accepted());
+  const onSend = vi.fn<ComposerProps['onSend']>((_text, { saved }) => saved());
   const props = {
     status: 'ready' as const,
     running: false,
@@ -55,14 +57,14 @@ it('uses the actual session inventory, filters descriptions and retains focus on
   expect(field).toHaveFocus();
   expect(onSend).not.toHaveBeenCalled();
   await user.keyboard('{Enter}');
-  expect(onSend).toHaveBeenCalledExactlyOnceWith('/status', expect.any(Function));
+  expect(onSend).toHaveBeenCalledExactlyOnceWith('/status', aPress);
   expect(field).toHaveValue('');
   await user.type(field, '/persistent');
   expect(screen.getAllByRole('option')).toHaveLength(1);
   await user.keyboard('{Tab}');
   expect(field).toHaveValue('/goal ');
   await user.type(field, 'Finish the migration{Enter}');
-  expect(onSend).toHaveBeenLastCalledWith('/goal Finish the migration', expect.any(Function));
+  expect(onSend).toHaveBeenLastCalledWith('/goal Finish the migration', aPress);
 });
 
 it('inserts a native skill mention for pointer/mobile selection and sends that exact invocation', async () => {
@@ -75,10 +77,7 @@ it('inserts a native skill mention for pointer/mobile selection and sends that e
   expect(field).toHaveValue('$research ');
   expect(field).toHaveFocus();
   await user.type(field, 'Review this source{Enter}');
-  expect(onSend).toHaveBeenCalledExactlyOnceWith(
-    '$research Review this source',
-    expect.any(Function),
-  );
+  expect(onSend).toHaveBeenCalledExactlyOnceWith('$research Review this source', aPress);
 });
 
 it('keeps unsupported commands as drafts instead of sending ordinary model text', async () => {
@@ -90,10 +89,7 @@ it('keeps unsupported commands as drafts instead of sending ordinary model text'
   expect(screen.getByRole('alert')).toHaveTextContent('not available for this Agent');
   await user.clear(field);
   await user.type(field, 'Explain /unsupported and /tmp/files{Enter}');
-  expect(onSend).toHaveBeenCalledExactlyOnceWith(
-    'Explain /unsupported and /tmp/files',
-    expect.any(Function),
-  );
+  expect(onSend).toHaveBeenCalledExactlyOnceWith('Explain /unsupported and /tmp/files', aPress);
 });
 
 it('does not invent a catalogue before the session reports one, and reacts to replacement inventories', () => {

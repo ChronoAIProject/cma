@@ -11,7 +11,9 @@ import { commandOutcome, type QueuedInputOutcome } from '../transport/queuedComm
 import {
   nextKey,
   repeatable,
+  wasWritten,
   type AdmittedInput,
+  type EndedInput,
   type Input,
   type InputEvent,
   type MessageRequest,
@@ -189,14 +191,25 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
   } catch (error) {
     if (isIdentityChanged(error)) return owner.accountChanged();
     result = refused(error, earlier, sent) ?? (await unanswered(error, server));
+    if (result.state === 'refused' && isClosed(message, error))
+      result = { ...result, closed: true };
   }
   owner.report({ type: 'answered', id, result });
   if (result.state === 'unconfirmed') await checkMessage(owner, server, id);
   const left = inPhase(owner, id, 'refused');
-  // A suggested answer never was in the box.
-  if (left && left.request.kind !== 'answer' && owner.restore(left.text))
+  if (left && wasWritten(left.request) && owner.restore(left.text))
     owner.report({ type: 'returned', id });
 }
+
+/** The conversation went on, or the server does not know suggested answers. */
+const closing = new Set([
+  'agent_command_not_admissible',
+  'agent_not_ready',
+  'invalid_answer_context',
+  'responses_field_unsupported',
+]);
+const isClosed = ({ request }: OwnMessage, error: unknown) =>
+  request.kind === 'answer' && error instanceof ApiError && closing.has(error.code ?? '');
 
 /** The request may have arrived. A question about it that fails ends the same way. */
 async function unanswered(error: unknown, server: InputServer): Promise<MessageResult> {
@@ -228,7 +241,7 @@ export function stated(error: ApiError) {
   return { reason: text === error.message ? undefined : text, retryAt };
 }
 
-type End = Extract<InputEvent, { type: 'ended' }>['outcome'];
+type End = EndedInput | 'ran';
 
 /** Every final status has an end here. Without one, a message would say "Sent" for good. */
 const ends: Record<QueuedInputOutcome['kind'], End | undefined> = {
@@ -287,7 +300,7 @@ export async function askForEnd(
     if (!(await server.readable().catch(() => false))) return;
     answer = await statusOf(owner, server, commandId);
   }
-  if (answer === 'not found') answer = { type: 'ended', commandId, outcome: 'uncertain' };
+  if (answer === 'not found') answer = { type: 'ended', commandId, outcome: 'missing' };
   if (answer) owner.report(answer);
 }
 

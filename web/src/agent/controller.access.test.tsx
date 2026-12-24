@@ -1,13 +1,12 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useState, type PropsWithChildren } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { QueryAuthorityEpoch, QueryIdentityReady } from '../data/queryIdentity';
 import { agentClient } from '../test/agent';
 import { useAgentController } from './controller';
-import { useQueuedInputs } from './transport/queuedInputsStatus';
-import { deferred, entry, reconciliationHarness } from './transport/queuedReconciliation.fixture';
-import { json } from './transport/controller.fixture';
+import { olderProtocol } from './olderProtocol.fixture';
 
+beforeEach(() => sessionStorage.clear());
 afterEach(() => vi.useRealTimers());
 
 it('opens the same mounted Agent when its authority becomes ready', async () => {
@@ -40,51 +39,10 @@ it('opens the same mounted Agent when its authority becomes ready', async () => 
   }
 });
 
-it('withdraws old queued evidence when the mounted transport changes authority epoch', async () => {
-  vi.useFakeTimers();
-  sessionStorage.clear();
-  const h = reconciliationHarness();
-  h.setRows([1]);
-  let changeEpoch!: (epoch: number) => void;
-  function Authority({ children }: PropsWithChildren) {
-    const [epoch, update] = useState(1);
-    changeEpoch = update;
-    return <QueryAuthorityEpoch value={epoch}>{children}</QueryAuthorityEpoch>;
-  }
-  const onIdentityChange = vi.fn(() => false);
-  const view = renderHook(() => useQueuedInputs(h.session, true, true, '0', onIdentityChange), {
-    wrapper: Authority,
-  });
-  try {
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(view.result.current.items.map(({ commandId }) => commandId)).toEqual(['cmd_1']);
-    const fresh = deferred<Response>();
-    h.list.mockReturnValueOnce(fresh.promise);
-    act(() => changeEpoch(2));
-    expect(view.result.current.items).toEqual([]);
-    await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(h.list).toHaveBeenCalledTimes(2);
-    await act(async () => {
-      fresh.resolve(
-        json({
-          object: 'cma.agent.queued_inputs',
-          agent_id: 'agt_1',
-          data: [entry(2)],
-          next_after: null,
-        }),
-      );
-    });
-    expect(view.result.current.items.map(({ commandId }) => commandId)).toEqual(['cmd_2']);
-    expect(onIdentityChange).not.toHaveBeenCalled();
-  } finally {
-    view.unmount();
-    sessionStorage.clear();
-  }
-});
-
 it('reattaches an accepted AG-UI turn after access recovery without sending it again', async () => {
   let runSignal: AbortSignal | undefined;
   const client = agentClient({
+    ...olderProtocol(),
     runAgent: vi.fn(
       async (_request, options) =>
         new Promise<void>((resolve) => {
@@ -96,22 +54,21 @@ it('reattaches an accepted AG-UI turn after access recovery without sending it a
   });
   const replay = vi.spyOn(client, 'replayAgent');
   const { result, rerender, unmount } = renderHook(
-    ({ suspended }) => useAgentController(client, 'agt_1', { suspended }),
+    ({ suspended }) => useAgentController(client, 'agt_1', { viewerId: 'alice', suspended }),
     { initialProps: { suspended: false } },
   );
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   const accepted = vi.fn();
-  let sent!: Promise<void>;
   act(() => {
-    sent = result.current.send('Continue this accepted turn', accepted);
+    result.current.messages.send('Continue this accepted turn', undefined, accepted);
   });
   await waitFor(() => expect(accepted).toHaveBeenCalledOnce());
   const retained = result.current.state;
   rerender({ suspended: true });
-  await act(() => sent);
-  expect(runSignal?.aborted).toBe(true);
   expect(result.current.state).toBe(retained);
   expect(result.current.inputAvailability.allowed).toBe(false);
+  // Nobody reads this answer any more. What is left comes with the stream.
+  await waitFor(() => expect(runSignal?.aborted).toBe(true));
 
   rerender({ suspended: false });
   await waitFor(() =>
@@ -130,6 +87,7 @@ it('retains the rendered snapshot while suspending runtime reads and both curren
   vi.useFakeTimers();
   const streams: AbortSignal[] = [];
   const client = agentClient({
+    ...olderProtocol(),
     runAgent: vi.fn(),
     interruptAgent: vi.fn(),
     replayAgent: vi.fn(
@@ -143,7 +101,7 @@ it('retains the rendered snapshot while suspending runtime reads and both curren
   const readAgent = vi.spyOn(client, 'readAgent');
   const readSandbox = vi.spyOn(client, 'readSandbox');
   const { result, rerender, unmount } = renderHook(
-    ({ suspended }) => useAgentController(client, 'agt_1', { suspended }),
+    ({ suspended }) => useAgentController(client, 'agt_1', { viewerId: 'alice', suspended }),
     { initialProps: { suspended: false } },
   );
   await act(() => vi.advanceTimersByTimeAsync(0));
@@ -159,7 +117,7 @@ it('retains the rendered snapshot while suspending runtime reads and both curren
   const reads = [readAgent.mock.calls.length, readSandbox.mock.calls.length, streams.length];
   for (const controller of [captured, result.current]) {
     await act(async () => {
-      await controller.send('Must not be sent');
+      expect(controller.messages.send('Must not be sent')).toBe(false);
       await controller.approve('approval', 'allow');
       await controller.interrupt();
     });
@@ -176,9 +134,10 @@ it('retains the rendered snapshot while suspending runtime reads and both curren
   expect(result.current.state).toBe(captured.state);
   expect(readAgent).toHaveBeenCalledTimes(reads[0]!);
   expect(result.current.inputAvailability.allowed).toBe(true);
-  await act(() => captured.send('Old callback must still be refused'));
-  expect(client.runAgent).not.toHaveBeenCalled();
-  await act(() => result.current.send('Fresh explicit message'));
+  await act(async () => {
+    expect(result.current.messages.send('Fresh explicit message')).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+  });
   expect(client.runAgent).toHaveBeenCalledOnce();
   unmount();
 });

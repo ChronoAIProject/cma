@@ -213,13 +213,14 @@ it('places the accepted command before its first turn entry, then replaces it wi
   };
   const accepted = {
     id: 'local',
-    content: 'Read the notes',
-    state: 'accepted' as const,
-    receipt: { commandId: 'cmd_new', responseId: 'resp_new' },
+    text: 'Read the notes',
+    status: 'Sent',
+    sending: false,
+    commandId: 'cmd_new',
   };
   expect(project(state, false, [accepted]).items.map(({ kind }) => kind)).toEqual([
     'message',
-    'optimistic',
+    'sent',
     'tool',
     'message',
     'plan',
@@ -235,8 +236,9 @@ it('places the accepted command before its first turn entry, then replaces it wi
         role: 'user' as const,
         runId: '5',
         status: 'complete' as const,
-        content: accepted.content,
-        ...accepted.receipt,
+        content: accepted.text,
+        commandId: 'cmd_new',
+        responseId: 'resp_new',
         order: 6,
       },
     ],
@@ -259,9 +261,10 @@ it('keeps an earlier opener ahead of a later turn even when the earlier history 
   const late = { commandId: 'cmd_3', responseId: 'resp_3', turnSequence: 3 };
   const openers = [late, early].map(({ turnSequence, ...receipt }) => ({
     id: `local:${turnSequence}`,
-    content: `Question ${turnSequence}`,
-    state: 'accepted' as const,
-    receipt,
+    text: `Question ${turnSequence}`,
+    status: 'Sent',
+    sending: false,
+    ...receipt,
   }));
   const state: ConversationState = {
     ...history(),
@@ -290,15 +293,59 @@ it('keeps an earlier opener ahead of a later turn even when the earlier history 
     messages: [
       ...state.messages,
       ...openers.map((opener, index) => ({
-        ...opener.receipt,
+        commandId: opener.commandId,
+        responseId: opener.responseId,
         id: `event:${index + 4}`,
         runId: index === 0 ? '3' : '1',
         role: 'user' as const,
         status: 'complete' as const,
-        content: opener.content,
+        content: opener.text,
         order: index + 2,
       })),
     ],
   };
   expect(rowIds(project(recorded))).toEqual(['event:5', 'event:4', 'next-reply']);
+});
+
+it('does not sort a thousand rows while a reply runs whose question is not recorded yet', () => {
+  const { project } = createStreamTimeline();
+  const reply = {
+    id: 'reply',
+    role: 'assistant' as const,
+    runId: '5',
+    status: 'streaming' as const,
+    order: 1000,
+  };
+  const earlier = Array.from({ length: 1000 }, (_, order) => ({
+    id: `history:${order}`,
+    role: 'assistant' as const,
+    status: 'complete' as const,
+    content: 'Recorded answer',
+    order,
+  }));
+  const conversation = history();
+  const running = (content: string): ConversationState => ({
+    ...conversation,
+    activeRunId: '5',
+    responseBinding: { commandId: 'cmd_5', responseId: 'resp_5', turnSequence: 5 },
+    toolCalls: [],
+    messages: [...earlier, { ...reply, content }],
+  });
+  const question = (status: string) => [
+    { id: 'local', text: 'Question', status, sending: false, commandId: 'cmd_5' },
+  ];
+  const baseline = project(running('First'), false, question(''));
+  const sort = vi.spyOn(Array.prototype, 'sort');
+  let projected = baseline;
+  try {
+    // Each step is a new object of the same message, as the page gives it.
+    for (let piece = 0; piece < 10; piece += 1)
+      projected = project(running(`Piece ${piece}`), false, question(piece === 9 ? 'Sent' : ''));
+    expect(sort).not.toHaveBeenCalled();
+  } finally {
+    sort.mockRestore();
+  }
+  expect(projected.items[0]).toBe(baseline.items[0]);
+  expect(projected.items[1000]).toMatchObject({ kind: 'sent', item: { status: 'Sent' } });
+  expect(projected.items[1001]).toMatchObject({ item: { content: 'Piece 9' } });
 });

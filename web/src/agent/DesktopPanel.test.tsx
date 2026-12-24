@@ -10,7 +10,7 @@ import type { StopState } from './live';
 import type { StopRequestResult } from './useStopCommands';
 import { prepareDesktop } from './desktopPreparation';
 import { desktopSocket, stubDesktopSockets } from './desktopPreparation.fixture';
-import { binding, harness, item, json, page } from './transport/controller.fixture';
+import { binding, harness, interruptWith, item, json, page } from './transport/controller.fixture';
 import { commandStatus, controlReceipt, queuedStatus } from './transport/controls.fixture';
 
 type Connection = EventTarget & {
@@ -556,7 +556,7 @@ it('leaves the next Stop to the person when the message that carried the first o
   h.command.mockImplementation(async () => json(queuedStatus()));
   let agent!: ReturnType<typeof useAgentController>;
   function View() {
-    agent = useAgentController(h.client, 'agt_1');
+    agent = useAgentController(h.client, 'agt_1', { viewerId: 'alice' });
     const { state } = agent;
     const runId = state.status === 'ready' ? state.conversation.activeRunId : undefined;
     return (
@@ -577,7 +577,10 @@ it('leaves the next Stop to the person when the message that carried the first o
   await waitFor(() => expect(connections).toHaveLength(1));
   act(() => connectionAt(0).dispatchEvent(new Event('connect')));
   vi.useFakeTimers();
-  await act(async () => void (await agent.interruptWithMessage!('Do this first')));
+  await act(async () => {
+    await interruptWith(agent.messages, 'Do this first');
+    await vi.advanceTimersByTimeAsync(0);
+  });
   expect(agent.stop).toMatchObject({ phase: 'stopping', withMessage: true });
   const takeControl = screen.getByRole('button', { name: 'Take control' });
   const takeOver = async () => {

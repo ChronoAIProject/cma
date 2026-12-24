@@ -34,7 +34,7 @@ it('offers an already completed route transcript before metadata publication aut
       owner: 'alice',
       reads,
       assertCurrent: () => {
-        session.journal.read();
+        session.journal.requireCurrent();
       },
     }),
   );

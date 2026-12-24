@@ -4,6 +4,7 @@ import { agentClient } from '../../test/agent';
 import { createAgentTransport } from './client';
 import type { CurrentUser } from './identityGate';
 import type { RecoveryPolicy } from './requestRecovery';
+import type { MessageCommands } from '../useAgentMessages';
 import {
   commandStatus,
   controlReceipt,
@@ -16,6 +17,17 @@ export const incarnation = 'a'.repeat(64);
 export const cursor = (seq: number) => `ag1.${incarnation}.${seq}`;
 export const binding = { response_id: 'resp_1', command_id: 'cmd_1', turn_sequence: 1 };
 export const at = '2026-09-16T00:00:00Z';
+/** What the message box does in the mode that interrupts the response. */
+export async function interruptWith(
+  { interruption, send }: MessageCommands,
+  text: string,
+  accepted?: (commandId: string) => void,
+  target = { turn: '1', responseId: 'resp_1' },
+) {
+  const request = await interruption(target);
+  if (!request) throw new Error('The response cannot be interrupted');
+  return send(text, request, accepted);
+}
 export const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
     status,

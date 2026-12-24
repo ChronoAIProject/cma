@@ -153,7 +153,7 @@ it.each([false, true])(
         answer_context: saved.set.scope,
       });
       if (recover) {
-        const recovery = await screen.findByRole('button', { name: 'Recover pending request' });
+        const recovery = await screen.findByRole('button', { name: 'Try again' });
         fireEvent.change(composer, { target: { value: 'Keep this separate draft.' } });
         fixture.inputReceipt.mockImplementationOnce(async () => completedInputReceipt());
         fireEvent.click(recovery);
@@ -254,7 +254,7 @@ it('shows a saved generated result after a pending read, reopens it, and recover
   await screen.findByText('Awaiting confirmation');
   expect(restored).toBeDisabled();
   expect(composer).toHaveValue('Keep my existing notes.');
-  const recover = await screen.findByRole('button', { name: 'Recover pending request' });
+  const recover = await screen.findByRole('button', { name: 'Try again' });
   fixture.inputReceipt.mockImplementationOnce(
     () => new Promise<Response>((resolve) => (acknowledge = resolve)),
   );
@@ -283,7 +283,7 @@ it('shows a saved generated result after a pending read, reopens it, and recover
         setId: saved.set.id,
         itemId: saved.set.items[0]!.id,
         mode: 'original',
-        receipt: { commandId: 'cmd_1', responseId: 'resp_1' },
+        commandId: 'cmd_1',
       }),
     ]),
   );

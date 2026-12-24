@@ -151,8 +151,8 @@ it('keeps a single live status outside the scrolling messages and their announce
     <MessageStream
       conversation={state}
       onApproval={vi.fn()}
-      optimisticMessages={[
-        { id: 'queued', content: 'Next question', state: 'accepted', queued: true },
+      sentMessages={[
+        { id: 'next', text: 'Next question', status: 'Sent', sending: false, commandId: 'cmd_2' },
       ]}
     />,
   );
@@ -284,7 +284,9 @@ it('announces completion again only after the new input has a completed turn', (
   const { rerender } = render(stream());
   expect(screen.getByText('Turn completed.')).toBeInTheDocument();
   rerender(
-    stream({ optimisticMessages: [{ id: 'next', state: 'sending', content: 'Follow up' }] }),
+    stream({
+      sentMessages: [{ id: 'next', text: 'Follow up', status: 'Sending…', sending: true }],
+    }),
   );
   expect(screen.queryByText('Turn completed.')).not.toBeInTheDocument();
   rerender(stream({ pendingInput: true }));

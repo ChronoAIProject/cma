@@ -1,108 +1,133 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
-import type { AgentTransportJournal } from './transport/journal';
 import type { AgentController } from './controller';
 import type { UploadAttachment } from './attachments';
-import type { MessageUser } from './MessageIdentity';
-import type { queuePresentation } from './queuePresentation';
-import { QueuedMessages, UnappliedQueuedEdits } from './QueuedMessages';
-import { QueuedInputOutcomes } from './QueuedInputOutcomes';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { Button } from '../ui/Button';
+import {
+  InputMessages,
+  waitsForSandbox,
+  type Input,
+  type QueueChange,
+  type SandboxStart,
+  type WaitingMessage,
+} from './live';
+import {
+  QueuedMessages,
+  queuedInputFeedback,
+  UnappliedQueuedEdits,
+  type QueuedMessageItem,
+} from './QueuedMessages';
+import timeline from './TurnLayout.module.css';
 
+/**
+ * What stands between the conversation and the message box: the messages that need a decision, those
+ * that wait, and edits that came too late.
+ */
 export function AgentInputQueue({
-  controller,
-  queue,
-  readOnly,
-  controlReady,
-  verified,
-  draftJournal,
-  draftIdentityCurrent,
-  draftBlocked,
-  onRestore,
+  controller: { messages, listUnreadable },
+  input,
+  waiting,
+  sandbox,
+  box,
+  find,
+  showEdits,
+  disabled,
   uploadAttachment,
-  user,
+  onEditing,
 }: {
-  readonly controller: AgentController;
-  readonly queue: ReturnType<typeof queuePresentation>;
-  readonly readOnly: boolean;
-  readonly controlReady: boolean;
-  readonly verified: boolean;
-  readonly draftJournal?: AgentTransportJournal;
-  readonly draftIdentityCurrent: () => boolean;
-  readonly draftBlocked?: boolean;
-  readonly onRestore: (text: string) => void;
+  readonly controller: Pick<AgentController, 'messages' | 'listUnreadable'>;
+  /** From `useCurrentInput`. */
+  readonly input: Input;
+  readonly waiting: readonly WaitingMessage[];
+  /** What the first message that waits still needs from the Sandbox. */
+  readonly sandbox: SandboxStart;
+  readonly box: React.ComponentProps<typeof InputMessages>['box'];
+  readonly find: React.ComponentProps<typeof InputMessages>['find'];
+  /** The texts that were not applied are for the owner only. */
+  readonly showEdits: boolean;
+  /** Nobody can change what waits at the moment. */
+  readonly disabled: boolean;
   readonly uploadAttachment?: UploadAttachment;
-  readonly user?: MessageUser;
+  readonly onEditing: (editing: boolean) => void;
 }) {
-  const inputs = controller.queuedInputs;
-  const draftScope = useMemo(
-    () =>
-      draftJournal && !readOnly
-        ? {
-            journal: draftJournal,
-            expiries: {
-              dismissedExpiries: () => draftJournal.saved.queuedInputs.dismissedExpiries(),
-              dismissExpiries: (keys: readonly string[]) =>
-                draftJournal.queuedInputs.dismissExpiries(keys),
-            },
-          }
-        : undefined,
-    [draftJournal, readOnly],
+  const items = waiting.map((message, index) =>
+    queuedItem(input.changes, message, index === 0 ? waitsForSandbox(sandbox) : undefined),
   );
-  const currentDraftScope = useRef<typeof draftScope>(undefined);
-  useLayoutEffect(() => {
-    currentDraftScope.current = draftScope;
-    return () => {
-      currentDraftScope.current = undefined;
-    };
-  }, [draftScope]);
-  const canUseDrafts = () => {
-    if (!draftScope || currentDraftScope.current !== draftScope || !draftIdentityCurrent())
-      return false;
-    try {
-      return draftScope.journal.selected() === 'responses_v2';
-    } catch {
-      return false;
-    }
-  };
-  if (!inputs) return null;
+  const openChange = ({ commandId }: QueuedMessageItem) =>
+    input.changes.find((change) => change.commandId === commandId && isOpen(change));
+  const unapplied = input.changes.filter(isUnappliedEdit);
   return (
     <>
-      <QueuedInputOutcomes
-        items={queue.outcomes}
-        expiryJournal={draftScope?.expiries}
-        onRefresh={inputs.refresh}
-        error={inputs.error}
-        onRestore={readOnly ? undefined : onRestore}
-        restoreDisabled={
-          !verified ||
-          !controller.inputAvailability.allowed ||
-          draftBlocked ||
-          controller.pending !== undefined ||
-          controller.pendingMessage !== undefined ||
-          controller.pendingControl === true
-        }
+      <InputMessages
+        placement={timeline.messagesPlacement}
+        input={input}
+        sentElsewhere
+        box={box}
+        onAction={messages.act}
+        find={find}
       />
+      {listUnreadable ? (
+        <p className="queued-messages__error">
+          <AsyncStatus
+            as="span"
+            kind="refresh"
+            message="The message queue could not be refreshed. Your messages are retained."
+          />{' '}
+          <Button size="sm" onClick={messages.readListAgain}>
+            Refresh queue
+          </Button>
+        </p>
+      ) : null}
       <QueuedMessages
-        items={queue.items}
-        disabled={readOnly || !controlReady || !controller.inputAvailability.allowed}
-        onEdit={inputs.edit}
-        onRemove={inputs.remove}
-        onRecover={inputs.recover}
-        onRefresh={inputs.refresh}
+        items={items}
+        disabled={disabled}
+        onEdit={async ({ commandId, revision }, text) => {
+          const answer = messages.change(commandId, { text, revision });
+          if (!answer) throw new Error(queuedInputFeedback.edit.notTaken);
+          await answer;
+        }}
+        onRemove={async ({ commandId, revision }) => messages.change(commandId, { revision })}
+        onRecover={async (item) => {
+          const change = openChange(item);
+          if (change) await messages.repeatChange(change.key);
+        }}
+        onEditing={onEditing}
         uploadAttachment={uploadAttachment}
-        user={user}
       />
-      {draftScope && inputs.unappliedEdits ? (
-        <UnappliedQueuedEdits
-          drafts={inputs.unappliedEdits}
-          canUse={canUseDrafts}
-          onDismiss={
-            inputs.dismissUnappliedEdit &&
-            ((key) => {
-              if (canUseDrafts()) inputs.dismissUnappliedEdit?.(key);
-            })
-          }
-        />
+      {showEdits ? (
+        <UnappliedQueuedEdits drafts={unapplied} onDismiss={messages.discardChange} />
       ) : null}
     </>
   );
+}
+
+/** It has no answer that says how it ended. */
+const isOpen = ({ phase }: QueueChange) => phase === 'sending' || phase === 'unconfirmed';
+
+const isUnappliedEdit = (change: QueueChange): change is QueueChange & { readonly text: string } =>
+  change.text !== undefined && !isOpen(change);
+
+function queuedItem(
+  changes: readonly QueueChange[],
+  { id, text, delivery, waiting }: WaitingMessage,
+  waitsFor: string | undefined,
+): QueuedMessageItem {
+  const commandId = delivery.phase === 'accepted' ? delivery.commandId : id;
+  const own = changes.filter((change) => change.commandId === commandId);
+  const open = own.find(isOpen);
+  const failedRemoval = own.find((change) => change.text === undefined && !isOpen(change));
+  return {
+    commandId,
+    responseId: waiting.responseId,
+    revision: waiting.revision,
+    input: text,
+    waitsFor,
+    busy: waiting.locked === true || open?.phase === 'sending',
+    needsRecovery: open?.phase === 'unconfirmed',
+    pendingEdit: open?.text,
+    retryAt: open?.retryAt,
+    error:
+      failedRemoval &&
+      [queuedInputFeedback.remove.refused, failedRemoval.reason].filter(Boolean).join(' '),
+    editBlocked: own.some(isUnappliedEdit),
+  };
 }

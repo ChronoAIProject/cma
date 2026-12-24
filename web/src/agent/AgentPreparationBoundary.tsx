@@ -20,6 +20,7 @@ import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { agentDisplayTitle } from './presentation';
 import { setupEnvironmentRoute } from './setupEnvironment';
 import { AgentCommandNotices } from './AgentSurfaceStates';
+import { InputMessages, useCurrentInput } from './live';
 import { ProvisioningProgress } from '../sandbox/ProvisioningProgress';
 import { agentProgress } from '../sandbox/progress';
 
@@ -64,6 +65,7 @@ function PreparationHost(
 ) {
   const { lifecycleClient: client, viewerId, agentId, controller, followup, draft } = props;
   const [detailsOpen, setDetailsOpen] = useState(false);
+  const input = useCurrentInput(controller.input);
   const { lifecycle, context } = followup;
   const { intent, operation } = lifecycle ?? {};
   const timeline = lifecycle?.timelineOperation;
@@ -215,9 +217,7 @@ function PreparationHost(
                 viewerId={viewerId}
                 detail={detail}
                 draft={draft}
-                authorized={
-                  !controller.pendingMessage && !controller.pendingControl && !controller.pending
-                }
+                authorized={!controller.pendingControl && !controller.pending}
                 revision={pendingDraft.record?.revision}
                 epoch={props.firstSendContext?.authEpoch}
               />
@@ -299,6 +299,16 @@ function PreparationHost(
               controller={controller}
               unavailable={!authorized}
               starting={detail.status === 'starting'}
+            />
+            {/* There is no message box here, but a message without an answer still needs a decision. */}
+            <InputMessages
+              input={input}
+              sentElsewhere
+              box="none"
+              onAction={controller.messages.act}
+              find={() =>
+                preparationRef.current?.querySelector<HTMLElement>('button, [tabindex="0"]')
+              }
             />
             {ready?.historyUnavailable ? (
               <p role="alert">

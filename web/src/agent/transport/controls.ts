@@ -1,4 +1,3 @@
-import { FundingDispatchDenied } from '../../data/fundingDispatchDenied';
 import {
   ApiError,
   type V2ResponseControl,
@@ -9,19 +8,9 @@ import type { ConversationState } from '../model';
 import type { AgentV2Session } from './client';
 import type { ControlRecord } from './controlRecord';
 import type { RequestRecovery } from './requestRecovery';
-import { isIdentityChanged } from './identity';
 import { readWithIdentity } from './privateRead';
 import type { StopContinuation } from '../live/stop';
 import type { StopOutcome } from './stopOutcome';
-
-export class SteeringNotSubmittedError extends Error {
-  constructor(cause: unknown) {
-    super(cause instanceof Error ? cause.message : 'The steering request could not be submitted.', {
-      cause,
-    });
-    this.name = 'SteeringNotSubmittedError';
-  }
-}
 
 type CancelCommand = Extract<V2ResponseControlCommand, { type: 'cancel' }>;
 
@@ -38,7 +27,6 @@ export async function submitV2Control(
   command: Exclude<V2ResponseControlCommand, CancelCommand>,
   key: string,
   signal: AbortSignal,
-  beforeFreshSubmit?: () => void,
 ): Promise<V2ResponseControl>;
 export async function submitV2Control(
   session: AgentV2Session,
@@ -46,13 +34,11 @@ export async function submitV2Control(
   command: V2ResponseControlCommand,
   key: string,
   signal: AbortSignal,
-  beforeFreshSubmit?: () => void,
 ): Promise<StopOutcome | V2ResponseControl> {
   const cancel = command.type === 'cancel';
   const submission = session.withRecovery(
     signal,
-    (recovery) =>
-      submitV2ControlAttempt(session, target, command, key, recovery, true, beforeFreshSubmit),
+    (recovery) => submitV2ControlAttempt(session, target, command, key, recovery, true),
     cancel,
   );
   return cancel ? waitForStop(submission) : submission;
@@ -71,7 +57,6 @@ async function submitV2ControlAttempt(
   key: string,
   recovery: RequestRecovery,
   allowRevisionRetry: boolean,
-  beforeFreshSubmit?: () => void,
 ): Promise<StopOutcome | V2ResponseControl> {
   const signal = recovery.signal;
   if (
@@ -83,7 +68,6 @@ async function submitV2ControlAttempt(
   if (target === undefined) throw new Error('This turn does not support response controls.');
   const retained = session.journal.readControl();
   let intent: ControlRecord;
-  const retainOnDispatch = retained?.commandId !== null && command.type === 'steer';
   if (retained?.commandId === null) {
     if (
       retained.responseId !== target.responseId ||
@@ -109,7 +93,6 @@ async function submitV2ControlAttempt(
     }
     if (command.type === 'cancel' && !observed.runtime_support.cancel)
       return { kind: 'refused', reason: 'unsupported' };
-    beforeFreshSubmit?.();
     const prepared: ControlRecord = {
       key,
       responseId: target.responseId,
@@ -120,38 +103,21 @@ async function submitV2ControlAttempt(
         command,
       },
     };
-    intent = retainOnDispatch
-      ? prepared
-      : session.journal.retainControl(
-          prepared,
-          command.type === 'cancel' ? target.commandId : undefined,
-        );
+    intent = session.journal.retainControl(
+      prepared,
+      command.type === 'cancel' ? target.commandId : undefined,
+    );
   }
   if (command.type === 'cancel')
     return retained?.commandId === null
       ? recoverStop(session, intent, recovery)
       : sendStopWithReplacement(session, intent, recovery);
   try {
-    return await send(session, intent, recovery, {
-      lookupReceipt: retained?.commandId === null,
-      clearDefinitiveRefusal: false,
-      retainOnDispatch,
-      beforeFreshSubmit,
-    });
+    return await send(session, intent, recovery);
   } catch (error) {
-    if (error instanceof FundingDispatchDenied || error instanceof SteeringNotSubmittedError)
-      throw error;
     if (allowRevisionRetry && !recovery.retried && controlNotAdmitted(error)) {
       session.journal.refusedControl(intent.key);
-      return submitV2ControlAttempt(
-        session,
-        target,
-        command,
-        retryKey(),
-        recovery,
-        false,
-        beforeFreshSubmit,
-      );
+      return submitV2ControlAttempt(session, target, command, retryKey(), recovery, false);
     }
     if (isDefinitiveRefusal(error)) session.journal.refusedControl(intent.key);
     throw error;
@@ -186,7 +152,7 @@ async function readCancelControls(
       }),
     recovery.signal,
   );
-  session.journal.read();
+  session.journal.requireCurrent();
   return observed;
 }
 
@@ -295,7 +261,6 @@ export function continueV2Stop(
 export async function recoverV2Control(
   session: AgentV2Session,
   signal: AbortSignal,
-  requireFunding?: () => void,
 ): Promise<StopOutcome> {
   if (session.journal.readControl()?.body.command.type === 'cancel')
     return continueV2Stop(session, signal, 'retry');
@@ -304,11 +269,13 @@ export async function recoverV2Control(
     async (recovery): Promise<StopOutcome> => {
       const intent = session.journal.readControl();
       if (intent?.commandId !== null) return { kind: 'over' };
-      const { control } = await send(session, intent, recovery, {
-        lookupReceipt: true,
-        beforeFreshSubmit: requireFunding,
-      });
-      return { kind: 'accepted', control };
+      try {
+        const { control } = await send(session, intent, recovery);
+        return { kind: 'accepted', control };
+      } catch (error) {
+        if (isDefinitiveRefusal(error)) session.journal.refusedControl(intent.key);
+        throw error;
+      }
     },
     false,
   );
@@ -539,68 +506,21 @@ export function retryResponseControl(error: unknown): boolean {
   return busyResponseControl(error) || isControlConflict(error);
 }
 
-async function send(
-  session: AgentV2Session,
-  intent: ControlRecord,
-  recovery: RequestRecovery,
-  options: {
-    lookupReceipt: boolean;
-    clearDefinitiveRefusal?: boolean;
-    retainOnDispatch?: boolean;
-    beforeFreshSubmit?: () => void;
-  },
-) {
-  const { signal } = recovery;
-  const { body } = intent;
-  let dispatched = options.lookupReceipt;
+async function send(session: AgentV2Session, intent: ControlRecord, recovery: RequestRecovery) {
+  const { signal, timeoutMs } = recovery;
   const requireRetained = () => {
-    if ((!options.retainOnDispatch || dispatched) && !retainsControl(session, intent))
-      throw retainedControlChanged();
+    if (!retainsControl(session, intent)) throw retainedControlChanged();
   };
-  const steer = body.command.type === 'steer';
-  try {
-    await session.authorize(signal);
-    requireRetained();
-    if (!steer) dispatched = true;
-    const accepted = await session.responses.submitControl(
-      session.journal.agentId,
-      intent.responseId,
-      body,
-      {
-        idempotencyKey: intent.key,
-        signal,
-        timeoutMs: recovery.timeoutMs,
-        beforeDispatch: steer
-          ? () => {
-              requireRetained();
-              session.journal.recordSpendingDispatch('steer', intent.key, () => {
-                options.beforeFreshSubmit?.();
-                if (options.retainOnDispatch && !dispatched) {
-                  const retained = session.journal.retainControl(intent);
-                  if (retained.key !== intent.key)
-                    throw new Error(
-                      'Recover your pending action before requesting a different action.',
-                    );
-                }
-              });
-              dispatched = true;
-            }
-          : undefined,
-      },
-    );
-    await session.authorize(signal);
-    requireRetained();
-    session.journal.acceptedControl(intent.key, accepted.control.receipt.command_id);
-    return accepted;
-  } catch (error) {
-    if (isIdentityChanged(signal.aborted ? signal.reason : error)) throw error;
-    if (!dispatched && steer) {
-      if (retainsControl(session, intent)) session.journal.refusedControl(intent.key);
-      if (error instanceof FundingDispatchDenied) throw error;
-      throw new SteeringNotSubmittedError(error);
-    }
-    if (options.clearDefinitiveRefusal !== false && isDefinitiveRefusal(error))
-      session.journal.refusedControl(intent.key);
-    throw error;
-  }
+  await session.authorize(signal);
+  requireRetained();
+  const accepted = await session.responses.submitControl(
+    session.journal.agentId,
+    intent.responseId,
+    intent.body,
+    { idempotencyKey: intent.key, signal, timeoutMs },
+  );
+  await session.authorize(signal);
+  requireRetained();
+  session.journal.acceptedControl(intent.key, accepted.control.receipt.command_id);
+  return accepted;
 }

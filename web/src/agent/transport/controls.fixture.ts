@@ -1,5 +1,19 @@
 import type { V2ResponseControlRequest, V2ResponseInterruptionRequest } from '@cma/client';
+import type { ControlRecord } from './controlRecord';
+
 const at = '2026-09-16T00:00:00Z';
+
+/** What a tab keeps about an action until the server has answered. */
+export const pendingApproval = (key = 'retained', approval = 'approval'): ControlRecord => ({
+  key,
+  responseId: 'resp_1',
+  commandId: null,
+  body: {
+    turn_sequence: 1,
+    expected_agent_revision: 10,
+    command: { type: 'resolve_approval', approval_id: approval, decision: 'allow' },
+  },
+});
 
 export function commandStatus(responseId: string | null, turn = 1, completed = false) {
   return {

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { MessageStream } from './MessageStream';
 import { conversationFromTranscript, foldLiveEvent } from './conversation';
 import type { ConversationMessage, ConversationState } from './model';
-import type { OptimisticMessage } from './optimisticMessages';
+import type { SentMessage } from './timeline';
 import { observeAnimations } from '../test/animations';
 
 let motion: ReturnType<typeof observeAnimations>;
@@ -22,13 +22,13 @@ const recorded = (id: string): ConversationMessage => ({
 });
 function stream(
   conversation: ConversationState,
-  optimisticMessages: readonly OptimisticMessage[] = [],
+  sentMessages: readonly SentMessage[] = [],
   arrivalsEnabled = true,
 ) {
   return (
     <MessageStream
       conversation={conversation}
-      optimisticMessages={optimisticMessages}
+      sentMessages={sentMessages}
       arrivalsEnabled={arrivalsEnabled}
       onApproval={vi.fn()}
     />
@@ -48,15 +48,21 @@ function live(conversation: ConversationState, id = 'reply', delta = 'New reply'
 it('fades a new outgoing preview once and never repeats its fade for acceptance or replay', () => {
   const baseline = { ...empty(), messages: [recorded('history')] };
   const { rerender, container } = render(stream(baseline));
-  const message: OptimisticMessage = { id: 'local-one', state: 'sending', content: 'New question' };
+  const message: SentMessage = {
+    id: 'local-one',
+    text: 'New question',
+    status: 'Sending…',
+    sending: true,
+  };
   rerender(stream(baseline, [message]));
   expect(motion.records).toHaveLength(1);
   const outgoing = container.querySelector('[data-message-key="local:local-one"]');
   expect(motion.records[0]?.element).toBe(outgoing);
   expect(motion.records[0]?.frames).toEqual([{ opacity: 0 }, { opacity: 1 }]);
   expect(motion.records[0]?.options).toMatchObject({ duration: 200 });
-  rerender(stream(baseline, [{ ...message, state: 'accepted', receipt: { runId: 'run' } }]));
-  expect(container.querySelector('[data-message-key="local:local-one"]')).toBe(outgoing);
+  const accepted = { ...message, status: 'Sent', sending: false, commandId: 'run' };
+  rerender(stream(baseline, [accepted]));
+  expect(container.querySelector('[data-message-key="local:local-one"]')).toBeVisible();
   expect(motion.records).toHaveLength(1);
   expect(motion.records[0]?.animation.cancel).not.toHaveBeenCalled();
   rerender(
@@ -64,12 +70,12 @@ it('fades a new outgoing preview once and never repeats its fade for acceptance 
       ...baseline,
       messages: [
         ...baseline.messages,
-        { ...recorded('accepted'), role: 'user', content: message.content },
+        { ...recorded('accepted'), role: 'user', content: message.text },
       ],
     }),
   );
   expect(motion.records).toHaveLength(1);
-  rerender(stream(baseline, [{ ...message, id: 'recovered', state: 'unconfirmed' }]));
+  rerender(stream(baseline, [{ ...accepted, id: 'recovered' }]));
   expect(motion.records).toHaveLength(1);
 });
 
@@ -107,7 +113,8 @@ it('treats initial live content, paged history, recovered previews and disabled 
   rerender(stream({ ...initial, messages: [...initial.messages, recorded('older-page')] }));
   rerender(stream(live(initial, 'loading-row'), [], false));
   rerender(stream(live(initial, 'loading-row')));
-  rerender(stream(initial, [{ id: 'accepted-journal', state: 'accepted', content: 'Recovered' }]));
+  const restored = { id: 'restored', text: 'Recovered', status: 'Sent', sending: false };
+  rerender(stream(initial, [restored]));
   expect(motion.records).toHaveLength(0);
 });
 

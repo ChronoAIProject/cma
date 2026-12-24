@@ -74,14 +74,17 @@ export interface Commands {
   readonly findStop: (signal: AbortSignal) => Promise<void>;
 }
 
-/** What waits for the Agent on the server, also from other tabs and other people. */
+/**
+ * What waits for the Agent on the server, also from other tabs and other people. Both check the
+ * account first. `leaves` is called right before the first request, which sees all up to then.
+ */
 export interface Queue {
-  readonly list: (signal: AbortSignal) => Promise<readonly QueueRow[]>;
+  readonly list: (signal: AbortSignal, leaves?: () => void) => Promise<readonly QueueRow[]>;
   /**
    * The commands whose message needs a look by the owner. Nobody else may ask, and nobody else
    * does: this page opens only for an Agent that `useAgentAccess` calls `personalReady`.
    */
-  readonly reviews: (signal: AbortSignal) => Promise<readonly string[]>;
+  readonly reviews: (signal: AbortSignal, leaves?: () => void) => Promise<readonly string[]>;
 }
 
 /**
@@ -115,10 +118,18 @@ export interface Connection {
   readonly session?: AgentV2Session;
 }
 
+/** The events that come with the answer to a message, on their way into the conversation. */
+export interface Answer {
+  readonly read: (event: AgentLiveEvent) => void;
+  /** Aborted as soon as nothing is read any more. The stream brings what is left. */
+  readonly signal: AbortSignal;
+  readonly end: () => void;
+}
+
 /** The conversation that is open, for a protocol whose answer to a message carries its events. */
 export interface OpenConversation {
-  /** Pauses the stream until `end`. Absent if the stream brings everything. */
-  readonly answer: () => { read: (event: AgentLiveEvent) => void; end: () => void } | undefined;
+  /** Pauses the stream until the answer ends. Absent if the stream brings everything. */
+  readonly answer: () => Answer | undefined;
   /** Aborted when the page of the conversation is closed. */
   readonly signal: AbortSignal;
 }
@@ -142,7 +153,7 @@ export interface CheckedAccount {
   /** Looks only at this tab, and fails once it belongs to another account. */
   readonly requireCurrent: () => void;
   /** Where this tab saves the messages of this Agent. */
-  readonly record: Pick<RecordPlace, 'key' | 'epoch'>;
+  readonly record: Pick<RecordPlace, 'storage' | 'key' | 'epoch'>;
   readonly messages: (conversation: OpenConversation) => MessageRequests;
 }
 

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { deferred } from '../../data/testing/deferred.test-support';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT } from '../../test/agent';
 import { harness } from '../transport/controller.fixture';
+import { pendingApproval } from '../transport/controls.fixture';
 import { confirmed, openLive } from './openLive.fixture';
 import { preparationBackoff } from './preparation';
 
@@ -100,7 +101,7 @@ it.each(['alice', 'bob'])(
         status: 'error',
         message: expect.stringContaining('sign-in changed'),
       });
-      expect(() => v2!.journal.read()).toThrow('sign-in changed');
+      expect(() => v2!.journal.requireCurrent()).toThrow('sign-in changed');
     }
     h.close();
   },
@@ -120,17 +121,17 @@ it('shows no new step and reads no history if the account changes before', async
   h.close();
 });
 
-it('keeps an unanswered message and the chosen protocol through a step', async () => {
+it('keeps an unanswered action and the chosen protocol through a step', async () => {
   const h = await preparing();
   const select = vi.spyOn(h.client.agentTransport!, 'openForLoad');
-  const pending = h.ready().v2!.journal.retain('Keep the pending message');
+  const pending = h.ready().v2!.journal.retainControl(pendingApproval());
   h.readAgent.mockResolvedValue({ ...AGENT_DETAIL, firstMessage: undefined });
   await advance(1000);
   expect(h.ready()).toMatchObject({
     detail: { status: 'ready' },
     conversation: { agentIncarnation: 'a'.repeat(64) },
   });
-  expect(h.ready().v2!.journal.read()).toEqual(pending);
+  expect(h.ready().v2!.journal.readControl()).toEqual(pending);
   expect(h.snapshot).toHaveBeenCalledOnce();
   expect(h.currentUser).toHaveBeenCalledTimes(3);
   expect(select).not.toHaveBeenCalled();

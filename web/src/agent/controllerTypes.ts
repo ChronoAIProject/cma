@@ -1,22 +1,16 @@
-import type { StopAction, StopState } from './live/stop';
+import type { Input, StopAction, StopState } from './live';
 import type { StopRequestResult } from './useStopCommands';
 import type { AgentSummary } from '../api/types';
-import type { AnswerContext } from '@cma/client';
-import type { LegacySuggestionRecord } from './transport/legacySuggestionJournal';
-import type { InputRecord } from './transport/journalRecord';
 import type { AgentLoadLineage, ReadyAgent } from './loadAgent';
 import type {
   useSandboxInput,
   SandboxInputAvailability,
   SandboxResourceAvailability,
 } from './sandboxInput';
-import type { QueuedInputsControl } from './transport/queuedInputsStatus';
+import type { MessageCommands } from './useAgentMessages';
 import type { SelectedRetiredAgent } from '../useDeletionNoticeReconciliation';
 import type { RetainedAgentRead } from './retainedHistory';
 import type { SetupAuthority } from './usePreparation';
-
-export type MessageAcceptance =
-  { readonly commandId: string; readonly responseId: string } | { readonly runId: string };
 
 export type AgentResourceState =
   | { readonly status: 'idle' }
@@ -29,21 +23,18 @@ export type AgentResourceState =
     }
   | ({ readonly status: 'ready' } & ReadyAgent);
 
-export type AgentCommand = 'send' | 'interrupt' | 'approval' | 'restart';
+export type AgentCommand = 'interrupt' | 'approval' | 'restart';
 export type ApprovalDecision = 'allow' | 'deny' | 'abort';
 
 export interface AgentController {
   readonly retained?: RetainedAgentRead;
-  readonly readSuggestionRequest?: () => LegacySuggestionRecord | InputRecord | null | undefined;
   readonly applyAgentTitle?: (title: string) => void;
-  readonly queuedInputs?: QueuedInputsControl;
-  readonly pendingMessage?: string;
-  readonly inputCoolingDown?: boolean;
-  readonly checkingInputReceipt?: boolean;
-  readonly acceptedMessage?: string;
-  readonly acceptedSteeringMessage?: string;
-  readonly acceptedInterruptionMessage?: string;
-  readonly pendingInterruption?: boolean;
+  /** The messages of this tab and those that wait. */
+  readonly input: Input;
+  /** The list of the messages that wait may be out of date. */
+  readonly listUnreadable?: boolean;
+  readonly messages: MessageCommands;
+  /** An approval or a Stop has no answer yet. */
   readonly pendingControl?: boolean;
   readonly controlNotice?: string;
   readonly controlsUnavailable?: boolean;
@@ -57,31 +48,15 @@ export interface AgentController {
   readonly progressObservation?: ReturnType<typeof useSandboxInput>['progressObservation'];
   readonly setupAuthority?: SetupAuthority;
   readonly pending?: AgentCommand;
-  readonly initialSendPending?: boolean;
   readonly actionError?: string;
   readonly streamError?: string;
   readonly reload: () => void;
   readonly refreshDetail: () => void;
   readonly clearActionError: () => void;
-  readonly send: (
-    content: string,
-    onAccepted?: (receipt?: MessageAcceptance) => void,
-    onReceiptObserved?: (receipt: MessageAcceptance) => void,
-    onRefused?: (reason?: 'answer_changed' | 'suggestions_unavailable') => void,
-    answerContext?: AnswerContext,
-  ) => Promise<void>;
   readonly interrupt: () => Promise<void>;
   readonly interruptForControl?: () => Promise<StopRequestResult>;
   /** The step the Stop state offers beside its text. */
   readonly continueStop?: (action: StopAction) => Promise<void>;
-  readonly steer?: AgentController['send'];
-  readonly interruptWithMessage?: (
-    content: string,
-    onAccepted?: (receipt?: MessageAcceptance) => void,
-    onReceiptObserved?: (receipt: MessageAcceptance) => void,
-    onRefused?: () => void,
-    onOrdinaryInput?: () => void,
-  ) => Promise<void>;
   readonly approve: (approvalId: string, decision: ApprovalDecision) => Promise<void>;
   readonly restart?: () => Promise<void>;
 }

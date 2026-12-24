@@ -415,7 +415,7 @@ it('expires abandoned preparation and never offers it to a later navigation', as
       authorizeRead: async () => ({
         owner: session.owner,
         assertCurrent: () => {
-          session.journal.read();
+          session.journal.requireCurrent();
         },
       }),
     },
@@ -477,7 +477,7 @@ it('shares an exact navigation projection batch with the activated route', async
     release: vi.fn(),
     authorizeRead: async () => ({
       owner: session.owner,
-      assertCurrent: () => session.journal.read(),
+      assertCurrent: () => session.journal.requireCurrent(),
     }),
   };
   const first = prepareOpeningReads(h.client, 'agt_1', preparation, lineage);

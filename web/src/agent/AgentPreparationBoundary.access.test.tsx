@@ -116,7 +116,7 @@ it.each(gates)('holds a remounted Preparing Agent behind access verification: %j
   view.rerender(h.draw());
   expect(screen.getByRole('region', { name: 'Task preparation' })).toBeVisible();
   expect(ActiveAgentSurface).not.toHaveBeenCalled();
-  expect(h.model.send).not.toHaveBeenCalled();
+  expect(h.model.messages.send).not.toHaveBeenCalled();
 });
 
 it.each(gates)(

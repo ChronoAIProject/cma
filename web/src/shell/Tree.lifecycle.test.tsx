@@ -1,16 +1,18 @@
 import '../test/connectedAccounts';
 import { useState } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import type { SandboxDetail } from '../api/types';
 import { AgentSurface } from '../agent/AgentSurface';
 import { useAgentController } from '../agent/controller';
+import { olderProtocol } from '../agent/olderProtocol.fixture';
 import type { AppRoute } from '../routing/routes';
 import { agentClient } from '../test/agent';
 import { expandTreeFixtures, sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { Tree } from './Tree';
 
+beforeEach(() => sessionStorage.clear());
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -37,7 +39,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
     let sandbox = transition('pausing', 'pause_sandbox');
     const runAgent = vi.fn().mockResolvedValue(undefined);
     const readSandbox = vi.fn(async () => sandbox);
-    const client = agentClient({ readSandbox, runAgent });
+    const client = agentClient({ ...olderProtocol(), readSandbox, runAgent });
     const readHistory = vi.spyOn(client, 'readAgentTranscript');
     const observeNext = async (withinMs: number) => {
       const previous = readSandbox.mock.calls.length;
@@ -54,6 +56,7 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
       const controller = useAgentController(
         client,
         route.kind === 'agent' ? route.agentId : undefined,
+        { viewerId: 'alice' },
       );
       return (
         <>

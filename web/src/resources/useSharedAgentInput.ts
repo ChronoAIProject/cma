@@ -6,7 +6,13 @@ import type { SharedAgentPage } from './openSharedAgentMessages';
 
 /** The message box of a shared Agent, and the messages that left it and are not settled yet. */
 export function useSharedAgentInput(
-  { web, client, agentId, viewerId, ...access }: Omit<SharedAgentPage, 'restore'>,
+  {
+    web,
+    client,
+    agentId,
+    viewerId,
+    ...access
+  }: Omit<SharedAgentPage, 'restore' | 'onRecordUnreadable'>,
   /** The latest check of the access, and whether it allows to write and to attach files. */
   checked:
     { readonly mayWrite: boolean; readonly mayAttach: boolean; readonly proof: object } | undefined,

@@ -33,6 +33,7 @@ import { agentInitialized } from '../agent/modelReadiness';
 import type { UploadAttachment } from '../agent/attachments';
 import type { ApprovalDecision } from '../agent/controller';
 import { agentDisplayTitle } from '../agent/presentation';
+import { usePreparedPress } from '../agent/usePreparedPress';
 import '../agent/Agent.css';
 import { ArtifactButton } from './ArtifactButton';
 import type { ArtifactPublicationScope } from './artifactRecovery';
@@ -103,6 +104,7 @@ export function SharedAgent({
   }>();
   const [hydrationRevision, setHydrationRevision] = useState(0);
   const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
+  const { preparing, press } = usePreparedPress();
   const conversation = basis !== undefined && live?.basis === basis ? live.conversation : undefined;
   const observedLoaded = live?.basis === basis && live?.historyLoaded === true;
   const { toolCalls, activeRunId } = conversation ?? {};
@@ -495,7 +497,6 @@ export function SharedAgent({
           {sentMessages}
           <Composer
             draft={message.draft}
-            beforeSend={beforeSend}
             settings={
               can('operate_agent')
                 ? (statusSlot) => (
@@ -518,6 +519,7 @@ export function SharedAgent({
             running={conversation?.activeRunId !== undefined}
             queueWhileRunning
             busy={busy || sending.because === 'under-way'}
+            sending={preparing || sending.because === 'under-way'}
             stop={
               activeRunId === undefined
                 ? stopUnavailable('idle')
@@ -526,7 +528,12 @@ export function SharedAgent({
                   : readyStop
             }
             inputAvailability={{ allowed: sending.because !== 'wait', notice: sending.text }}
-            onSend={message.send}
+            onSend={(text, { current, saved }) =>
+              press(
+                beforeSend ? [beforeSend] : [],
+                () => current() && message.send(text, saved) !== undefined,
+              )
+            }
             onStop={async () => {
               setStoppingTurn(activeRunId);
               await run('interact', 'interrupt', (signal, idempotencyKey) =>

@@ -1,13 +1,11 @@
-import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { UNTITLED_TASK } from '../vocabulary/taskTitle';
-import type { AgentCommand, AgentResourceState } from './controllerTypes';
-import { useEffect, useMemo, useState } from 'react';
+import type { AgentResourceState } from './controllerTypes';
+import { useMemo } from 'react';
 import type { AgentDetail, AgentStatus, AgentSummary } from '../api/types';
 import { observedActivity } from './activityStatus';
 import type { ConversationState } from './conversation';
 import { currentAgentStatus } from './status';
 import { mergeRuntimeMetadata } from './runtimeMetadata';
-import type { AgentV2Session } from './transport/client';
 
 export function usePresentedAgent(
   state: AgentResourceState,
@@ -23,86 +21,6 @@ export function usePresentedAgent(
     [saved, ownerTitle, title, runtimeMetadata, status],
   );
   return useMemo(() => withPresentation(state, detail, summary), [state, detail, summary]);
-}
-
-export function usePresentedRetainedInputs(
-  v2: AgentV2Session | undefined,
-  legacy: AgentV2Session | undefined,
-  pending: AgentCommand | undefined,
-  onIdentityChange: (error: unknown) => boolean,
-  recoverInputError?: (
-    session: AgentV2Session,
-    key: string,
-  ) => (outcome?: 'accepted' | 'refused') => void,
-  renewals = 0,
-) {
-  const [checked, setChecked] = useState<{
-    session: AgentV2Session;
-    key: string;
-    renewals: number;
-  }>();
-  const legacyInput = legacy?.journal.saved.legacySuggestion.read();
-  const session = v2 ?? legacy;
-  const key =
-    pending !== undefined
-      ? undefined
-      : v2
-        ? pendingInputKey(v2)
-        : legacyInput?.state === 'pending'
-          ? legacyInput.key
-          : undefined;
-  const checkingInputReceipt =
-    session !== undefined &&
-    key !== undefined &&
-    (checked?.session !== session || checked.key !== key || checked.renewals !== renewals);
-  useEffect(() => {
-    if (!session || key === undefined || !checkingInputReceipt) return;
-    const controller = new AbortController();
-    const recovered = recoverInputError?.(session, key);
-    const receipt =
-      v2 === undefined
-        ? session.recoverLegacySuggestion(controller.signal)
-        : session.recover(() => {
-            if (!controller.signal.aborted) recovered?.();
-          }, controller.signal);
-    void receipt
-      .then((result) => {
-        if (v2 && result === 'refused' && !controller.signal.aborted) recovered?.('refused');
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) onIdentityChange(error);
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setChecked({ session, key, renewals });
-      });
-    return () => controller.abort();
-  }, [checkingInputReceipt, key, onIdentityChange, recoverInputError, renewals, session, v2]);
-
-  const retained = v2?.pending();
-  const inputCoolingDown = useRetryCooldown(retained?.inputRetryAt);
-  return {
-    readSuggestionRequest: () =>
-      v2?.journal.saved.read() ?? legacy?.journal.saved.legacySuggestion.read(),
-    pendingMessage:
-      retained?.input ?? (legacyInput?.state === 'pending' ? legacyInput.input : undefined),
-    acceptedMessage:
-      retained?.accepted ?? (legacyInput?.state === 'accepted' ? legacyInput.input : undefined),
-    acceptedSteeringMessage: retained?.acceptedSteering,
-    acceptedInterruptionMessage: retained?.acceptedInterruption,
-    pendingInterruption: retained?.interrupting,
-    pendingControl: retained?.control,
-    checkingInputReceipt,
-    inputCoolingDown,
-  };
-}
-
-function pendingInputKey(session: AgentV2Session | undefined) {
-  try {
-    const input = session?.journal.saved.read();
-    return input?.state === 'pending' ? input.key : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /** The same label is used by the header, document title and hierarchy. */

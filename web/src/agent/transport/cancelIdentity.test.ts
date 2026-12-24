@@ -3,6 +3,7 @@ import type { AuthState } from '../../auth/types';
 import { currentTransportUser } from '../../auth/retryMetadata';
 import { createReadRuntime } from '../../data/readRuntime';
 import { harness } from './controller.fixture';
+import { pendingApproval } from './controls.fixture';
 import { checkStop } from './controls';
 import { IdentityChangedError } from './identity';
 import { agentTransportJournal, clearAgentTransport } from './journal';
@@ -158,11 +159,11 @@ it.each(['background', 'cancel'] as const)(
     ).rejects.toBeInstanceOf(IdentityChangedError);
     const replacement = agentTransportJournal(sessionStorage, 'bob', 'agt_1');
     replacement.select(true);
-    const retained = replacement.retain('New account draft');
+    const retained = replacement.retainControl(pendingApproval());
     old.resolve('alice');
     await pending;
-    expect(replacement.read()).toEqual(retained);
-    expect(() => session.journal.read()).toThrow(IdentityChangedError);
+    expect(replacement.readControl()).toEqual(retained);
+    expect(() => session.journal.readControl()).toThrow(IdentityChangedError);
   },
 );
 
@@ -178,9 +179,9 @@ it('same-account sign-out and sign-in invalidate both outstanding gates', async 
   clearAgentTransport(sessionStorage);
   const replacement = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
   replacement.select(true);
-  const retained = replacement.retain('New sign-in draft');
+  const retained = replacement.retainControl(pendingApproval());
   normal.resolve('alice');
   cancel.resolve('alice');
   await Promise.all([background, control]);
-  expect(replacement.read()).toEqual(retained);
+  expect(replacement.readControl()).toEqual(retained);
 });

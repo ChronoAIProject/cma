@@ -6,7 +6,7 @@ import { controlReceipt } from './controls.fixture';
 
 beforeEach(() => sessionStorage.clear());
 
-it.each(['accepted input', 'no input', 'denied identity'] as const)(
+it.each(['known identity', 'denied identity'] as const)(
   'recovers a retained Cancel without unrelated background checks with %s',
   async (scenario) => {
     const h = harness();
@@ -20,10 +20,6 @@ it.each(['accepted input', 'no input', 'denied identity'] as const)(
     expect(view.result.current.pendingControl).toBe(true);
     const state = view.result.current.state;
     if (state.status !== 'ready' || !state.v2) throw new Error('Expected a v2 session.');
-    if (scenario === 'accepted input') {
-      const input = state.v2.journal.retain('Previously accepted message');
-      state.v2.journal.accepted(input.key, { responseId: 'resp_1', commandId: 'cmd_1' });
-    }
     let release!: (user: string) => void;
     let reached!: () => void;
     const ready = new Promise<void>((resolve) => {

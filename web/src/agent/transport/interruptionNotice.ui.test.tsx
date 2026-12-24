@@ -8,7 +8,8 @@ import { AgentSurface } from '../AgentSurface';
 import { useAgentController } from '../controller';
 import { renderWatchingCancellations } from './cancellationNotice.fixture';
 import { queuedReceipt } from './queued.fixture';
-import { deferred, status } from './queuedReconciliation.fixture';
+import { commandStatus } from './controls.fixture';
+import { deferred } from './load.test.fixture';
 import type { CmaWebClient } from '../../api/client';
 import { agentClient } from '../../test/agent';
 import type { AgentLiveEvent } from '../../api/types';
@@ -187,6 +188,8 @@ it('removes a queued input without a notice while its separate turn keeps stream
   const view = renderWatchingCancellations(<Agent client={h.client} />, flashes, 'queue');
   const remove = await screen.findByRole('button', { name: 'Remove queued message 1' });
   expect(screen.getByText(queuedText)).toBeVisible();
+  // The list is there before the Sandbox has said that it takes a change.
+  await waitFor(() => expect(remove).toBeEnabled());
   fireEvent.click(remove);
   await waitFor(() => expect(h.cancelQueued).toHaveBeenCalledOnce());
   await act(async () => h.live('text_delta', 'Still working on the first request.', 1));
@@ -197,7 +200,7 @@ it('removes a queued input without a notice while its separate turn keeps stream
   expect(screen.getByRole('button', { name: 'Stop response' })).toBeEnabled();
   expect(h.control).not.toHaveBeenCalled();
   view.unmount();
-  const lookup = vi.fn(async () => json(status(1, 'cancelled')));
+  const lookup = vi.fn(async () => json({ ...commandStatus('resp_1'), status: 'cancelled' }));
   const fetch = h.fetch.getMockImplementation()!;
   h.fetch.mockImplementation((url, init) =>
     String(url).endsWith('/commands/cmd_1') ? lookup() : fetch(url, init),

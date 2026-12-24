@@ -66,8 +66,9 @@ export function commandAnswer(error: unknown, earlier: 'none' | 'unanswered'): C
   const { status, code = '' } = error;
   if (keyTaken.has(code)) return 'key-taken';
   if (refusedAfterLookup.has(code)) return 'refused';
-  // The server compares the model with the Agent's current one before it looks up the key.
-  if (code === 'model_mismatch') return thisAttemptRefused;
+  // Neither says anything about an earlier request with this key.
+  if (code === 'model_mismatch' || code === 'sandbox_checkpoint_in_progress')
+    return thisAttemptRefused;
   // The same content was wrong the first time, too.
   if ([400, 413, 422].includes(status)) return 'refused';
   return [401, 402, 403, 404, 410, 429].includes(status) ? thisAttemptRefused : 'uncertain';

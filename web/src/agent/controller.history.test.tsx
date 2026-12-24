@@ -1,11 +1,13 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { ApiError } from '@cma/client';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { AgentEvent, ResourcePage } from '../api/types';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from '../test/agent';
 import { useAgentController } from './controller';
+import { olderProtocol } from './olderProtocol.fixture';
 import { loadAguiAgent } from './transport/loadAgui';
 
+beforeEach(() => sessionStorage.clear());
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -86,6 +88,7 @@ it('publishes the latest authorized transcript while hydrating rich activity sil
     .mockResolvedValueOnce({ items: events.slice(0, 4), next: 4 })
     .mockReturnValueOnce(remaining.promise);
   const client = agentClient({
+    ...olderProtocol(),
     readAgent: vi.fn().mockResolvedValue({ ...AGENT_DETAIL, status: 'starting' }),
     readAgentTranscript: vi.fn().mockResolvedValue(transcript),
     readAgentEvents,
@@ -93,7 +96,9 @@ it('publishes the latest authorized transcript while hydrating rich activity sil
     runAgent: vi.fn(),
     interruptAgent: vi.fn(),
   });
-  const { result, unmount } = renderHook(() => useAgentController(client, 'agt_1'));
+  const { result, unmount } = renderHook(() =>
+    useAgentController(client, 'agt_1', { viewerId: 'alice' }),
+  );
   try {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(result.current.state).toMatchObject({
@@ -112,7 +117,7 @@ it('publishes the latest authorized transcript while hydrating rich activity sil
       },
     });
     await act(async () => {
-      await result.current.send('Must wait');
+      expect(result.current.messages.send('Must wait')).toBe(false);
       await result.current.approve('approval', 'allow');
       await result.current.interrupt();
       await vi.advanceTimersByTimeAsync(15000);
@@ -293,17 +298,21 @@ it('sends while legacy history hydrates and retains new live output after the ol
     });
   });
   const client = agentClient({
+    ...olderProtocol(),
     readAgentTranscript: async () => transcript,
     readAgentEvents: vi.fn().mockReturnValueOnce(remaining.promise),
     runAgent,
     replayAgent: vi.fn(() => new Promise<void>(() => {})),
   });
-  const view = renderHook(() => useAgentController(client, 'agt_1'));
+  const view = renderHook(() => useAgentController(client, 'agt_1', { viewerId: 'alice' }));
   await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   const accepted = vi.fn();
-  await act(() => view.result.current.send('New question', accepted));
+  await waitFor(() => expect(view.result.current.input.blocked).toBeUndefined());
+  act(() => {
+    view.result.current.messages.send('New question', undefined, accepted);
+  });
+  await waitFor(() => expect(accepted).toHaveBeenCalledOnce());
   expect(runAgent).toHaveBeenCalledOnce();
-  expect(accepted).toHaveBeenCalledOnce();
   expect(view.result.current.state).toMatchObject({
     historyLoading: true,
     conversation: {
@@ -343,17 +352,19 @@ it('keeps an admitted send alive when usage hydration fails transiently, then re
     options.onEvent({ type: 'RUN_STARTED', threadId: 'agt_1', runId: '5', cursor: 5 });
   });
   const client = agentClient({
+    ...olderProtocol(),
     readAgentUsage: vi.fn().mockReturnValueOnce(usage).mockResolvedValue(AGENT_USAGE),
     runAgent,
   });
-  const { result, unmount } = renderHook(() => useAgentController(client, 'agt_1'));
+  const { result, unmount } = renderHook(() =>
+    useAgentController(client, 'agt_1', { viewerId: 'alice' }),
+  );
   try {
     await act(() => vi.advanceTimersByTimeAsync(0));
     const accepted = vi.fn();
-    let sending!: Promise<void>;
     await act(async () => {
-      sending = result.current.send('Continue', accepted);
-      await Promise.resolve();
+      result.current.messages.send('Continue', undefined, accepted);
+      await vi.advanceTimersByTimeAsync(0);
     });
     expect(runAgent).toHaveBeenCalledOnce();
     await act(async () => rejectUsage(new ApiError(503, 'Usage unavailable')));
@@ -365,7 +376,7 @@ it('keeps an admitted send alive when usage hydration fails transiently, then re
     expect(runSignal?.aborted).toBe(false);
     await act(async () => {
       finishRun();
-      await sending;
+      await vi.advanceTimersByTimeAsync(0);
     });
     expect(accepted).toHaveBeenCalledOnce();
     await act(() => vi.advanceTimersByTimeAsync(5000));

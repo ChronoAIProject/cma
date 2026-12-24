@@ -48,15 +48,6 @@ export function savedStops(
       return { withMessage: true, revision, state: 'accepted', commandId };
     });
   try {
-    const pair = records.interruption.read();
-    if (pair && concerns(pair.responseId, pair.body.turn_sequence)) {
-      const known = { withMessage: true, revision: pair.body.expected_agent_revision };
-      saved.push(
-        pair.receipt
-          ? { ...known, state: 'accepted', commandId: pair.receipt.controlId }
-          : { ...known, state: 'repeatable' },
-      );
-    }
     const control = records.readControl();
     if (
       control?.body.command.type === 'cancel' &&
@@ -98,21 +89,7 @@ export function acceptedAction(
 ): AcceptedAction | undefined {
   try {
     const control = records.readControl();
-    const earlier = records.interruption.read();
-    const pairs = [
-      ...interruptions(messages),
-      ...(earlier?.receipt
-        ? [
-            {
-              key: earlier.key,
-              controlId: earlier.receipt.controlId,
-              responseId: earlier.responseId,
-              turn: earlier.body.turn_sequence,
-              revision: earlier.body.expected_agent_revision,
-            },
-          ]
-        : []),
-    ];
+    const pairs = interruptions(messages);
     const turn = Math.max(
       control?.commandId ? control.body.turn_sequence : 0,
       ...pairs.map((pair) => pair.turn),

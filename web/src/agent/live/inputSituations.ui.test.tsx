@@ -4,15 +4,8 @@ import { connectionClient } from '../../connections/client';
 import { AGENT_DETAIL } from '../../test/agent';
 import { BOOTSTRAP_AGENT, bootstrapSandbox } from '../../test/bootstrap';
 import { sandboxFixture } from '../../test/hierarchy';
-import { retrySentence } from '../../vocabulary/limits';
 import { agentTransportJournal } from '../transport/journal';
-import {
-  refusal,
-  STARTED_AT,
-  VIEWER,
-  type Answer,
-  type InputService,
-} from './inputService.fixture';
+import { refusal, VIEWER, type Answer, type InputService } from './inputService.fixture';
 import {
   openStage,
   type InputScreen,
@@ -40,42 +33,6 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-/** Why a situation will be different once `input.ts` holds the state of the messages. */
-const change = {
-  unlocked:
-    'A message without a known end no longer locks the composer. "Try again" asks the server and then sends the same request again.',
-  olderSteering:
-    'The composer is free. An older version saved this message without its position, so it is never sent again, and the person decides what to do with the text.',
-  refused:
-    'The server refused the first attempt, so the message was not sent. It is not "awaiting confirmation", and the text can go out again.',
-  remembered: 'After a reload the message still says that it was not sent, and why.',
-  keyTaken:
-    'The server has another request with this key, so asking again cannot help. The person decides, with a warning.',
-  settled: 'The conversation shows the message, so nothing about it stays open.',
-  statedTime:
-    'The time that the server stated is shown and holds the button, as for other messages.',
-  olderProtocol:
-    'A message on the older protocol has a key and a record too. It is not lost and not sent twice.',
-  stop: 'Only the first request of a Stop holds the message input. After it, "Interrupt" sends the cancel and the message in one request.',
-  removed:
-    'A removed message leaves the conversation at once. Today it stays there as "Queued" until a reload if another message waits.',
-  editOver:
-    'The message has ended, so its edit cannot be sent any more. The page says what became of the message and keeps the text of the edit.',
-  forgotten:
-    'The server does not know the message any more, so asking again cannot help. The page says that it could not be confirmed, and the person decides what to do with the text.',
-  notApplied: 'The server refused the removal, so the page says that the message was not removed.',
-  runsNext:
-    'A message that runs next stands in the conversation as "Sent", also after a reload. While it cannot run, it stands in the list, where it can be edited and removed.',
-  checkedFirst:
-    'Nothing was sent yet, so the text stays in the box while the connections are checked.',
-  accountUnread:
-    'The message says that it was not sent, and why. The next press sends it, and a reload keeps the notice.',
-  stopApart: 'Stop does not cut off a message that is on its way, so nobody has to look it up.',
-  removedElsewhere:
-    'A message of this tab that somebody else took out of the list says so, and its text can go back into the box.',
-} as const;
-type Change = (typeof change)[keyof typeof change];
-
 interface Situation {
   readonly open?: StageOptions;
   /** Built with the recovery of refused messages switched on. */
@@ -93,8 +50,6 @@ interface Situation {
   readonly reloaded: Partial<InputScreen> & { readonly sends?: readonly string[] };
   /** Each enabled button that acts on a message, and what a press sends. */
   readonly presses?: Readonly<Record<string, readonly string[]>>;
-  /** Whether the new state of a message keeps this, or why it changes. */
-  readonly next: 'keep' | Change;
 }
 
 const idle: InputScreen = {
@@ -223,19 +178,15 @@ const older = { protocol: 'v1' } as const;
 const shared = { shared: true } as const;
 
 // Longer texts of the page.
-const unreached = 'CMA could not be reached. Check your connection, then try again.';
-const locked =
-  'We can’t confirm this message arrivedYour message is awaiting confirmation. Recover it before sending another message.This doesn’t mean it failed. Recovery may send the same request again.';
-const interruptionLocked = 'We couldn’t confirm your new message. Your draft is saved.Try again';
 const editUnconfirmed = "We couldn't confirm that this message was edited. (quiet)";
-const after = (seconds: number) => retrySentence(STARTED_AT + seconds * 1000);
+const unanswered = (text: string) =>
+  `${text}: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.`;
 
 const situations: Record<string, Situation> = {
   'nothing is written': {
     sees: {},
     another: 'Send message',
     reloaded: {},
-    next: 'keep',
   },
   'text is written': {
     arrange: (stage) => stage.type('Hello'),
@@ -243,22 +194,16 @@ const situations: Record<string, Situation> = {
     another: 'Send message',
     reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
     presses: { 'Send message': ['send "Hello", key-1'] },
-    next: 'keep',
   },
 
   // A message to a quiet Agent.
   'a message is on its way': {
     arrange: answered(() => noAnswerYet),
-    sees: { messages: ['Hello: Sending…'], saved: 'Hello' },
+    sees: { messages: ['Hello: Sending…'] },
     sent: ['send "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Send message (disabled)',
-    reloaded: {
-      queue: ['Hello'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
-      sends: ['look up key-1'],
-    },
-    next: 'keep',
+    reloaded: { messages: ['Hello: Sent'], sends: ['look up key-1'] },
   },
   'a message is on its way and other text is written': {
     arrange: async (stage) => {
@@ -272,12 +217,10 @@ const situations: Record<string, Situation> = {
     reloaded: {
       box: 'Another thought',
       send: 'Send message',
-      queue: ['Hello'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
+      messages: ['Hello: Sent'],
       saved: 'Another thought',
       sends: ['look up key-1'],
     },
-    next: 'keep',
   },
   'a message is accepted': {
     arrange: (stage) => stage.send('Hello'),
@@ -285,11 +228,7 @@ const situations: Record<string, Situation> = {
     sent: ['send "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
-    reloaded: {
-      queue: ['Hello'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
-    },
-    next: 'keep',
+    reloaded: { messages: ['Hello: Sent'] },
   },
   'the Agent works on a message': {
     arrange: whileRunning,
@@ -298,7 +237,6 @@ const situations: Record<string, Situation> = {
     received: ['First (running)'],
     another: 'Queue message',
     reloaded: { send: 'Stop response', messages: ['First'] },
-    next: 'keep',
   },
   'the first message of a new Agent is accepted while its Sandbox starts': {
     open: newAgent,
@@ -307,25 +245,16 @@ const situations: Record<string, Situation> = {
     sent: ['send "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
-    reloaded: {
-      queue: ['Hello'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
-    },
-    next: 'keep',
+    reloaded: { messages: ['Hello: Sent'] },
   },
   'the first message of a new Agent has no answer yet': {
     open: newAgent,
     arrange: answered(() => noAnswerYet),
-    sees: { messages: ['Hello: Sending…'], saved: 'Hello' },
+    sees: { messages: ['Hello: Sending…'] },
     sent: ['send "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Send message (disabled)',
-    reloaded: {
-      queue: ['Hello'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
-      sends: ['look up key-1'],
-    },
-    next: 'keep',
+    reloaded: { messages: ['Hello: Sent'], sends: ['look up key-1'] },
   },
 
   'a message follows a finished response': {
@@ -338,12 +267,7 @@ const situations: Record<string, Situation> = {
     sent: ['send "First", key-1', 'send "Second", key-2'],
     received: ['First (completed)', 'Second (queued)'],
     another: 'Send message',
-    reloaded: {
-      messages: ['First'],
-      queue: ['Second'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
-    },
-    next: 'keep',
+    reloaded: { messages: ['First', 'Second: Sent'] },
   },
 
   // The answer to a message is lost.
@@ -353,33 +277,19 @@ const situations: Record<string, Situation> = {
     sent: ['send "Hello", key-1', 'look up key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
-    reloaded: {
-      queue: ['Hello'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
-    },
-    next: 'keep',
+    reloaded: { messages: ['Hello: Sent'] },
   },
   'a message never arrived': {
     arrange: answered(() => neverArrived),
-    sees: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: [unreached, locked],
-      saved: 'Hello',
-    },
+    sees: { messages: [unanswered('Hello')], actions: ['Try again', 'Copy message', 'Dismiss'] },
     sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    another: 'Send message',
     reloaded: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
-      saved: 'Hello',
+      messages: [unanswered('Hello')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
       sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1'] },
-    next: change.unlocked,
+    presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
   },
   'a message never arrived and other text is written': {
     arrange: async (stage) => {
@@ -388,23 +298,25 @@ const situations: Record<string, Situation> = {
     },
     sees: {
       box: 'Another thought',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: [unreached, locked],
+      send: 'Send message',
+      messages: [unanswered('Hello')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
       saved: 'Another thought',
     },
     sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    another: 'Send message',
     reloaded: {
       box: 'Another thought',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
+      send: 'Send message',
+      messages: [unanswered('Hello')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
       saved: 'Another thought',
       sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1'] },
-    next: change.unlocked,
+    presses: {
+      'Send message': ['send "Another thought", key-2'],
+      'Try again': ['look up key-1', 'send "Hello", key-1'],
+    },
   },
 
   // The server refuses a message.
@@ -413,50 +325,66 @@ const situations: Record<string, Situation> = {
     sees: {
       box: 'Hello',
       send: 'Send message',
-      messages: ['Hello: Not sent'],
-      actions: ['Dismiss error'],
-      status: ['Refused by the fixture'],
+      messages: [
+        'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+      ],
       saved: 'Hello',
     },
     sent: ['send "Hello", key-1'],
     another: 'Send message',
-    reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
+    reloaded: {
+      box: 'Hello',
+      send: 'Send message',
+      messages: [
+        'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+      ],
+      saved: 'Hello',
+    },
     presses: { 'Send message': ['send "Hello", key-2'] },
-    next: change.remembered,
   },
   'refused, not admissible': {
     arrange: refused(409, 'agent_command_not_admissible'),
     sees: {
       box: 'Hello',
       send: 'Send message',
-      messages: ['Hello: Not sent'],
-      actions: ['Dismiss error'],
-      status: ['Refused by the fixture'],
+      messages: [
+        'Not sent: The Agent didn’t take this message. Check its status and the conversation, then try again.',
+      ],
       saved: 'Hello',
     },
     sent: ['send "Hello", key-1'],
     another: 'Send message',
-    reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
+    reloaded: {
+      box: 'Hello',
+      send: 'Send message',
+      messages: [
+        'Not sent: The Agent didn’t take this message. Check its status and the conversation, then try again.',
+      ],
+      saved: 'Hello',
+    },
     presses: { 'Send message': ['send "Hello", key-2'] },
-    next: change.remembered,
   },
   'refused, the budget is used up': {
     arrange: refused(402, 'owner_budget_exhausted'),
     sees: {
       box: 'Hello',
       send: 'Send message',
-      messages: ['Hello: Not sent'],
-      actions: ['Dismiss error'],
-      status: [
-        'The daily model budget for this account has been used. Try again after the daily budget resets or more budget is available.',
+      messages: [
+        'Not sent: The daily model budget for this account has been used. Try again after the daily budget resets or more budget is available.',
       ],
       saved: 'Hello',
     },
     sent: ['send "Hello", key-1'],
     another: 'Send message',
-    reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
+    reloaded: {
+      box: 'Hello',
+      send: 'Send message',
+      messages: [
+        'Not sent: The daily model budget for this account has been used. Try again after the daily budget resets or more budget is available.',
+      ],
+      saved: 'Hello',
+    },
     presses: { 'Send message': ['send "Hello", key-2'] },
-    next: change.remembered,
   },
   'refused after other text was written': {
     arrange: async (stage) => {
@@ -472,238 +400,219 @@ const situations: Record<string, Situation> = {
     sees: {
       box: 'Another thought',
       send: 'Send message',
-      messages: ['Hello: Not sent'],
-      actions: ['Dismiss error'],
-      status: ['Refused by the fixture'],
+      messages: [
+        'Hello: Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.: To restore it, empty the message box first.',
+      ],
+      actions: ['Restore to draft (disabled)', 'Copy message', 'Dismiss'],
       saved: 'Another thought',
     },
     sent: ['send "Hello", key-1'],
     another: 'Send message',
-    reloaded: { box: 'Another thought', send: 'Send message', saved: 'Another thought' },
+    reloaded: {
+      box: 'Another thought',
+      send: 'Send message',
+      messages: [
+        'Hello: Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.: To restore it, empty the message box first.',
+      ],
+      actions: ['Restore to draft (disabled)', 'Copy message', 'Dismiss'],
+      saved: 'Another thought',
+    },
     presses: { 'Send message': ['send "Another thought", key-2'] },
-    next: change.remembered,
   },
   'answered with an admission conflict': {
     arrange: refused(409, 'agent_command_admission_conflict'),
     sees: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: ['Refused by the fixture', locked],
-      saved: 'Hello',
+      messages: [
+        'Hello: Awaiting confirmation: The Agent changed while your message was on its way. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    another: 'Send message',
     reloaded: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
-      saved: 'Hello',
+      messages: [
+        'Hello: Awaiting confirmation: The Agent changed while your message was on its way. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
       sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1'] },
-    next: change.unlocked,
+    presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
   },
   'answered with a key conflict': {
     arrange: refused(422, 'agent_command_key_conflict'),
     sees: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: ['Refused by the fixture', locked],
-      saved: 'Hello',
+      messages: [
+        'Hello: Not confirmed: We can’t find out whether this message arrived. The server may already have received it. Check the conversation before you send it again. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
-    sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    sent: ['send "Hello", key-1'],
+    another: 'Send message',
     reloaded: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
-      saved: 'Hello',
-      sends: ['look up key-1'],
+      messages: [
+        'Hello: Not confirmed: We can’t find out whether this message arrived. The server may already have received it. Check the conversation before you send it again. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
-    presses: { 'Recover pending request': ['look up key-1'] },
-    next: change.keyTaken,
+    presses: { 'Restore to draft': [] },
   },
   'the server rolled the message back': {
     arrange: refused(503, 'agent_command_admission_aborted'),
     sees: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: ['CMA had a problem on its side. Try again in a moment.', locked],
-      saved: 'Hello',
+      messages: [
+        'Hello: Awaiting confirmation: CMA had a problem on its side. Try again in a moment. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    another: 'Send message',
     reloaded: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
-      saved: 'Hello',
+      messages: [
+        'Hello: Awaiting confirmation: CMA had a problem on its side. Try again in a moment. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
       sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1', 'send "Hello", key-1'] },
-    next: change.unlocked,
+    presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
   },
   'a gateway answered instead of the server': {
     arrange: answered(() => notAdmitted(new Response('Bad gateway', { status: 502 }))),
     sees: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: ['CMA had a problem on its side. Try again in a moment.', locked],
-      saved: 'Hello',
+      messages: [
+        'Hello: Awaiting confirmation: CMA had a problem on its side. Try again in a moment. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    another: 'Send message',
     reloaded: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
-      saved: 'Hello',
+      messages: [
+        'Hello: Awaiting confirmation: CMA had a problem on its side. Try again in a moment. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
       sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1'] },
-    next: change.unlocked,
+    presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
   },
   'the server is unavailable': {
     arrange: refused(503, 'response_unavailable'),
     sees: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: ['CMA had a problem on its side. Try again in a moment.', locked],
-      saved: 'Hello',
+      messages: [
+        'Hello: Awaiting confirmation: CMA had a problem on its side. Try again in a moment. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    another: 'Send message',
     reloaded: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
-      saved: 'Hello',
+      messages: [
+        'Hello: Awaiting confirmation: CMA had a problem on its side. Try again in a moment. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
       sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1'] },
-    next: change.unlocked,
+    presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
   },
   'the server has paused new work': {
     arrange: refused(503, 'admission_paused', 60),
     sees: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: [
-        `CMA has paused new work. Work that is already running continues. ${after(60)}`,
-        locked,
+      messages: [
+        'Not sent: CMA has paused new work. Work that is already running continues. Try again after 16 Sept 2026, 00:01:00 UTC.',
       ],
+      status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
       saved: 'Hello',
     },
-    sent: ['send "Hello", key-1', 'look up key-1'],
+    sent: ['send "Hello", key-1'],
     another: 'Send message (disabled)',
     reloaded: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
+      messages: [
+        'Not sent: CMA has paused new work. Work that is already running continues. Try again after 16 Sept 2026, 00:01:00 UTC.',
+      ],
+      status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
       saved: 'Hello',
-      sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1'] },
-    next: change.refused,
   },
   'the server is full': {
     arrange: refused(503, 'session_capacity_unavailable', 60),
     sees: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: [`Too many Agents are working at the same time. ${after(60)}`, locked],
+      messages: [
+        'Not sent: Too many Agents are working at the same time. Try again after 16 Sept 2026, 00:01:00 UTC.',
+      ],
+      status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
       saved: 'Hello',
     },
-    sent: ['send "Hello", key-1', 'look up key-1'],
+    sent: ['send "Hello", key-1'],
     another: 'Send message (disabled)',
     reloaded: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
+      messages: [
+        'Not sent: Too many Agents are working at the same time. Try again after 16 Sept 2026, 00:01:00 UTC.',
+      ],
+      status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
       saved: 'Hello',
-      sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1'] },
-    next: change.refused,
   },
+  // The browser signs in with a cookie, which the server checks before it stores anything. So these
+  // refusals are certain. A client whose bearer token can expire has to look up its key first.
   'the sign-in expired': {
     arrange: refused(401, 'session_renewal_required'),
     sees: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: ['Your sign-in has expired. Reload the page to sign in again.', locked],
+      send: 'Send message',
+      messages: ['Not sent: Your sign-in has expired. Reload the page to sign in again.'],
       saved: 'Hello',
     },
-    sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    sent: ['send "Hello", key-1'],
+    another: 'Send message',
     reloaded: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
+      send: 'Send message',
+      messages: ['Not sent: Your sign-in has expired. Reload the page to sign in again.'],
       saved: 'Hello',
-      sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1'] },
-    next: change.refused,
+    presses: { 'Send message': ['send "Hello", key-2'] },
   },
   'the account may not send': {
     arrange: refused(403, 'response_forbidden'),
     sees: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: ['You do not have access to this Agent.', locked],
+      send: 'Send message',
+      messages: ['Not sent: You do not have access to this Agent.'],
       saved: 'Hello',
     },
-    sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    sent: ['send "Hello", key-1'],
+    another: 'Send message',
     reloaded: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
+      send: 'Send message',
+      messages: ['Not sent: You do not have access to this Agent.'],
       saved: 'Hello',
-      sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1'] },
-    next: change.refused,
+    presses: { 'Send message': ['send "Hello", key-2'] },
   },
   'too many requests, with a time': {
     arrange: refused(429, 'rate_limited', 40),
     sees: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request (disabled)', 'Copy message'],
-      status: [`Too many requests in a short time. ${after(40)}`, locked],
+      messages: [
+        'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+      ],
+      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
       saved: 'Hello',
     },
-    sent: ['send "Hello", key-1', 'look up key-1'],
+    sent: ['send "Hello", key-1'],
     another: 'Send message (disabled)',
     reloaded: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request (disabled)', 'Copy message'],
-      status: [locked],
+      messages: [
+        'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+      ],
+      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
       saved: 'Hello',
-      sends: ['look up key-1'],
     },
-    next: change.refused,
   },
   'too many requests, the time has passed': {
     arrange: async (stage) => {
@@ -712,81 +621,84 @@ const situations: Record<string, Situation> = {
     },
     sees: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: [`Too many requests in a short time. ${after(40)}`, locked],
+      send: 'Send message',
+      messages: [
+        'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+      ],
       saved: 'Hello',
     },
-    sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    sent: ['send "Hello", key-1'],
+    another: 'Send message',
     reloaded: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
+      messages: [
+        'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+      ],
+      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
       saved: 'Hello',
-      sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1', 'send "Hello", key-1'] },
-    next: change.refused,
+    presses: { 'Send message': ['send "Hello", key-2'] },
   },
   'too many requests, without a time': {
     arrange: refused(429, 'rate_limited'),
     sees: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: ['Too many requests in a short time. Wait a moment, then try again.', locked],
+      send: 'Send message',
+      messages: ['Not sent: Too many requests in a short time. Wait a moment, then try again.'],
       saved: 'Hello',
     },
-    sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    sent: ['send "Hello", key-1'],
+    another: 'Send message',
     reloaded: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
+      send: 'Send message',
+      messages: ['Not sent: Too many requests in a short time. Wait a moment, then try again.'],
       saved: 'Hello',
-      sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1', 'send "Hello", key-1'] },
-    next: change.refused,
+    presses: { 'Send message': ['send "Hello", key-2'] },
   },
   'the queue is full, with a time': {
     arrange: refused(429, 'agent_command_queue_full', 40),
     sees: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request (disabled)', 'Copy message'],
-      status: [`The Agent request queue is full. ${after(40)}`, locked],
+      messages: [
+        'Not sent: The Agent request queue is full. Try again after 16 Sept 2026, 00:00:40 UTC.',
+      ],
+      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
       saved: 'Hello',
     },
-    sent: ['send "Hello", key-1', 'look up key-1'],
+    sent: ['send "Hello", key-1'],
     another: 'Send message (disabled)',
     reloaded: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request (disabled)', 'Copy message'],
-      status: [locked],
+      messages: [
+        'Not sent: The Agent request queue is full. Try again after 16 Sept 2026, 00:00:40 UTC.',
+      ],
+      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
       saved: 'Hello',
-      sends: ['look up key-1'],
     },
-    next: change.refused,
   },
   'refusal recovery: too many requests, with a time': {
     refusalRecovery: true,
     arrange: refused(429, 'rate_limited', 40),
     sees: {
       box: 'Hello',
-      messages: ['Hello: Not sent'],
-      actions: ['Dismiss error'],
-      status: [`Too many requests in a short time. ${after(40)}`],
+      messages: [
+        'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+      ],
+      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
       saved: 'Hello',
     },
-    sent: ['send "Hello", key-1', 'look up key-1'],
+    sent: ['send "Hello", key-1'],
     another: 'Send message (disabled)',
-    reloaded: { box: 'Hello', saved: 'Hello' },
-    next: change.remembered,
+    reloaded: {
+      box: 'Hello',
+      messages: [
+        'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+      ],
+      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
+      saved: 'Hello',
+    },
   },
   'refusal recovery: too many requests, without a time': {
     refusalRecovery: true,
@@ -794,38 +706,40 @@ const situations: Record<string, Situation> = {
     sees: {
       box: 'Hello',
       send: 'Send message',
-      messages: ['Hello: Not sent'],
-      actions: ['Dismiss error'],
-      status: ['Too many requests in a short time. Wait a moment, then try again.'],
+      messages: ['Not sent: Too many requests in a short time. Wait a moment, then try again.'],
       saved: 'Hello',
     },
-    sent: ['send "Hello", key-1', 'look up key-1'],
+    sent: ['send "Hello", key-1'],
     another: 'Send message',
-    reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
+    reloaded: {
+      box: 'Hello',
+      send: 'Send message',
+      messages: ['Not sent: Too many requests in a short time. Wait a moment, then try again.'],
+      saved: 'Hello',
+    },
     presses: { 'Send message': ['send "Hello", key-2'] },
-    next: change.remembered,
   },
   'refusal recovery: the queue is full, with a time': {
     refusalRecovery: true,
     arrange: refused(429, 'agent_command_queue_full', 40),
     sees: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request (disabled)', 'Copy message'],
-      status: [`The Agent request queue is full. ${after(40)}`, locked],
+      messages: [
+        'Not sent: The Agent request queue is full. Try again after 16 Sept 2026, 00:00:40 UTC.',
+      ],
+      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
       saved: 'Hello',
     },
-    sent: ['send "Hello", key-1', 'look up key-1'],
+    sent: ['send "Hello", key-1'],
     another: 'Send message (disabled)',
     reloaded: {
       box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request (disabled)', 'Copy message'],
-      status: [locked],
+      messages: [
+        'Not sent: The Agent request queue is full. Try again after 16 Sept 2026, 00:00:40 UTC.',
+      ],
+      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
       saved: 'Hello',
-      sends: ['look up key-1'],
     },
-    next: change.refused,
   },
 
   // The browser is offline.
@@ -837,15 +751,12 @@ const situations: Record<string, Situation> = {
     sees: {
       box: 'Hello',
       send: 'Send message',
-      messages: ['Hello: Not sent'],
-      actions: ['Dismiss error'],
-      status: ['The request was interrupted. Check the current status and try again.'],
+      messages: ['Not sent: The request was interrupted. Check the current status and try again.'],
       saved: 'Hello',
     },
     another: 'Send message',
     reloaded: { box: 'absent', editable: false, send: 'absent', saved: 'Hello' },
     presses: { 'Send message': [] },
-    next: change.remembered,
   },
   'offline while a message is on its way, then online': {
     arrange: async (stage) => {
@@ -855,25 +766,15 @@ const situations: Record<string, Situation> = {
       await stage.setOffline(false);
       await stage.settle(5000);
     },
-    sees: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: [unreached, locked],
-      saved: 'Hello',
-    },
-    sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    sees: { messages: [unanswered('Hello')], actions: ['Try again', 'Copy message', 'Dismiss'] },
+    sent: ['send "Hello", key-1', 'look up key-1', 'look up key-1'],
+    another: 'Send message',
     reloaded: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
-      saved: 'Hello',
+      messages: [unanswered('Hello')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
       sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1'] },
-    next: change.unlocked,
+    presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
   },
 
   // Messages behind a running response.
@@ -888,7 +789,6 @@ const situations: Record<string, Situation> = {
     another: 'Queue message',
     reloaded: { box: 'Second', send: 'Queue message', messages: ['First'], saved: 'Second' },
     presses: { 'Queue message': ['send "Second", key-2'] },
-    next: 'keep',
   },
   'a message waits behind the response': {
     arrange: withQueued,
@@ -908,7 +808,6 @@ const situations: Record<string, Situation> = {
       actions: ['Edit queued message content', 'Remove queued message 1'],
     },
     presses: { 'Remove queued message 1': ['remove message 2, key-3'] },
-    next: 'keep',
   },
   'two messages wait behind the response': {
     arrange: withTwoQueued,
@@ -941,7 +840,6 @@ const situations: Record<string, Situation> = {
       'Remove queued message 1': ['remove message 2, key-4'],
       'Remove queued message 2': ['remove message 3, key-4'],
     },
-    next: 'keep',
   },
   'the first of two waiting messages is removed': {
     arrange: async (stage) => {
@@ -951,7 +849,7 @@ const situations: Record<string, Situation> = {
     },
     sees: {
       send: 'Stop response',
-      messages: ['First', 'Second: Queued'],
+      messages: ['First'],
       queue: ['Third'],
       actions: ['Edit queued message content', 'Remove queued message 1'],
     },
@@ -970,7 +868,6 @@ const situations: Record<string, Situation> = {
       actions: ['Edit queued message content', 'Remove queued message 1'],
     },
     presses: { 'Remove queued message 1': ['remove message 3, key-5'] },
-    next: change.removed,
   },
   'a message behind the response never arrived': {
     arrange: async (stage) => {
@@ -979,27 +876,20 @@ const situations: Record<string, Situation> = {
       await stage.send('Second');
     },
     sees: {
-      box: 'Second',
-      send: 'Queue message (disabled)',
-      messages: ['First', 'Second: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: [unreached, locked],
-      saved: 'Second',
+      send: 'Stop response',
+      messages: ['First', unanswered('Second')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     sent: ['send "First", key-1', 'send "Second", key-2', 'look up key-2'],
     received: ['First (running)'],
-    another: 'Queue message (disabled)',
+    another: 'Queue message',
     reloaded: {
-      box: 'Second',
-      send: 'Queue message (disabled)',
-      messages: ['First', 'Second: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
-      saved: 'Second',
+      send: 'Stop response',
+      messages: ['First', unanswered('Second')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
       sends: ['look up key-2'],
     },
-    presses: { 'Recover pending request': ['look up key-2'] },
-    next: change.unlocked,
+    presses: { 'Try again': ['look up key-2', 'send "Second", key-2'] },
   },
   'a waiting message is edited': {
     arrange: async (stage) => {
@@ -1026,7 +916,6 @@ const situations: Record<string, Situation> = {
       actions: ['Edit queued message content', 'Remove queued message 1'],
     },
     presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
-    next: 'keep',
   },
   'an edit is on its way': {
     arrange: edited(() => noAnswerYet),
@@ -1050,7 +939,6 @@ const situations: Record<string, Situation> = {
       actions: ['Edit queued message content', 'Copy edit', 'Retry edit'],
       status: [editUnconfirmed],
     },
-    next: 'keep',
   },
   'an edit arrived but its answer was lost': {
     arrange: edited(() => answerLost),
@@ -1076,7 +964,6 @@ const situations: Record<string, Situation> = {
       status: [editUnconfirmed],
     },
     presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
-    next: 'keep',
   },
   'an edit never arrived': {
     arrange: edited(() => neverArrived),
@@ -1102,7 +989,6 @@ const situations: Record<string, Situation> = {
       status: [editUnconfirmed],
     },
     presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
-    next: 'keep',
   },
   'an edit never arrived and the original message started': {
     arrange: async (stage) => {
@@ -1113,8 +999,7 @@ const situations: Record<string, Situation> = {
     sees: {
       send: 'Stop response',
       messages: ['First', 'Second'],
-      actions: ['Copy edit', 'Retry edit'],
-      status: [editUnconfirmed],
+      actions: ['Copy edit', 'Dismiss draft'],
     },
     sent: [
       'send "First", key-1',
@@ -1126,11 +1011,8 @@ const situations: Record<string, Situation> = {
     reloaded: {
       send: 'Stop response',
       messages: ['First', 'Second'],
-      actions: ['Copy edit', 'Retry edit'],
-      status: [editUnconfirmed],
+      actions: ['Copy edit', 'Dismiss draft'],
     },
-    presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
-    next: change.settled,
   },
   'an edit came too late': {
     arrange: edited(() => notAdmitted(refusal(409, 'queued_input_not_admitted'))),
@@ -1164,7 +1046,6 @@ const situations: Record<string, Situation> = {
       ],
     },
     presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
-    next: 'keep',
   },
   'an edit met a conflict': {
     arrange: edited(() => notAdmitted(refusal(409, 'queued_input_conflict'))),
@@ -1190,7 +1071,6 @@ const situations: Record<string, Situation> = {
       status: [editUnconfirmed],
     },
     presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
-    next: 'keep',
   },
   'an edit met too many requests': {
     arrange: edited(() => notAdmitted(refusal(429, 'rate_limited', 40))),
@@ -1198,8 +1078,12 @@ const situations: Record<string, Situation> = {
       send: 'Stop response',
       messages: ['First'],
       queue: ['Second'],
-      actions: ['Edit queued message content', 'Copy edit', 'Retry edit'],
-      status: [editUnconfirmed],
+      actions: [
+        'Edit queued message content',
+        'Remove queued message 1',
+        'Copy edit',
+        'Dismiss draft',
+      ],
     },
     sent: [
       'send "First", key-1',
@@ -1212,11 +1096,14 @@ const situations: Record<string, Situation> = {
       send: 'Stop response',
       messages: ['First'],
       queue: ['Second'],
-      actions: ['Edit queued message content', 'Copy edit', 'Retry edit'],
-      status: [editUnconfirmed],
+      actions: [
+        'Edit queued message content',
+        'Remove queued message 1',
+        'Copy edit',
+        'Dismiss draft',
+      ],
     },
-    presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
-    next: change.statedTime,
+    presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
   },
   'a waiting message is removed': {
     arrange: async (stage) => {
@@ -1229,7 +1116,6 @@ const situations: Record<string, Situation> = {
     received: ['First (running)', 'Second (cancelled)'],
     another: 'Queue message',
     reloaded: { send: 'Stop response', messages: ['First'] },
-    next: 'keep',
   },
   'a removal is on its way': {
     arrange: removed(() => noAnswerYet),
@@ -1243,7 +1129,6 @@ const situations: Record<string, Situation> = {
     received: ['First (running)', 'Second (cancelled)'],
     another: 'Queue message',
     reloaded: { send: 'Stop response', messages: ['First'] },
-    next: 'keep',
   },
   'a removal never arrived': {
     arrange: removed(() => neverArrived),
@@ -1273,7 +1158,6 @@ const situations: Record<string, Situation> = {
       status: ["We couldn't confirm that this message was removed. It may still be sent."],
     },
     presses: { 'Retry removal': ['remove message 2, key-3'] },
-    next: 'keep',
   },
   'a removal came too late': {
     arrange: removed(() => notAdmitted(refusal(409, 'queued_response_cancellation_not_admitted'))),
@@ -1282,7 +1166,7 @@ const situations: Record<string, Situation> = {
       messages: ['First'],
       queue: ['Second'],
       actions: ['Edit queued message content', 'Remove queued message 1'],
-      status: ["We couldn't confirm that this message was removed. It may still be sent."],
+      status: ['This message was not removed. It may still be sent.'],
     },
     sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
     received: ['First (running)', 'Second (queued)'],
@@ -1292,9 +1176,9 @@ const situations: Record<string, Situation> = {
       messages: ['First'],
       queue: ['Second'],
       actions: ['Edit queued message content', 'Remove queued message 1'],
+      status: ['This message was not removed. It may still be sent.'],
     },
     presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
-    next: change.notApplied,
   },
   'a waiting message expired': {
     arrange: async (stage) => {
@@ -1304,25 +1188,18 @@ const situations: Record<string, Situation> = {
     },
     sees: {
       send: 'Stop response',
-      messages: ['First'],
-      queue: [
-        'SecondExpired before startingRestore to draftCopy messageNothing will be sent until you choose Send.',
-      ],
-      actions: ['Restore to draft', 'Copy message'],
+      messages: ['First', 'Second: Expired before starting'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
     sent: ['send "First", key-1', 'send "Second", key-2'],
     received: ['First (running)', 'Second (expired)'],
     another: 'Queue message',
     reloaded: {
       send: 'Stop response',
-      messages: ['First'],
-      queue: [
-        'SecondExpired before startingRestore to draftCopy messageNothing will be sent until you choose Send.',
-      ],
-      actions: ['Restore to draft', 'Copy message'],
+      messages: ['First', 'Second: Expired before starting'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
     presses: { 'Restore to draft': [] },
-    next: 'keep',
   },
 
   'an edit has no known answer and the message expired': {
@@ -1333,10 +1210,8 @@ const situations: Record<string, Situation> = {
     },
     sees: {
       send: 'Stop response',
-      messages: ['First'],
-      queue: ['Second'],
-      actions: ['Edit queued message content', 'Copy edit', 'Retry edit'],
-      status: [editUnconfirmed],
+      messages: ['First', 'Second, edited: Expired before starting'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
     sent: [
       'send "First", key-1',
@@ -1347,13 +1222,10 @@ const situations: Record<string, Situation> = {
     another: 'Queue message',
     reloaded: {
       send: 'Stop response',
-      messages: ['First'],
-      queue: ['Second'],
-      actions: ['Edit queued message content', 'Copy edit', 'Retry edit'],
-      status: [editUnconfirmed],
+      messages: ['First', 'Second, edited: Expired before starting'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
-    presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
-    next: change.editOver,
+    presses: { 'Restore to draft': [] },
   },
   'the run of a message is lost': {
     arrange: async (stage) => {
@@ -1362,21 +1234,22 @@ const situations: Record<string, Situation> = {
       await stage.wait(60_000);
     },
     sees: {
-      messages: ['First'],
-      queue: [
-        'FirstMessage execution could not be confirmed. Review the conversation before trying again.',
+      messages: [
+        'First',
+        'First: We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
       ],
+      actions: ['Copy message', 'Dismiss'],
     },
     sent: ['send "First", key-1'],
     received: ['First (lost)'],
     another: 'Send message',
     reloaded: {
-      messages: ['First'],
-      queue: [
-        'FirstMessage execution could not be confirmed. Review the conversation before trying again.',
+      messages: [
+        'First',
+        'First: We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
       ],
+      actions: ['Copy message', 'Dismiss'],
     },
-    next: 'keep',
   },
 
   // The server stopped with a message that it had handed to the Agent, until somebody looks at it.
@@ -1388,21 +1261,24 @@ const situations: Record<string, Situation> = {
     },
     sees: {
       send: 'Stop response',
-      messages: ['First'],
-      queue: ['FirstNeeds review'],
-      actions: ['Refresh status'],
+      messages: [
+        'First',
+        'First: Needs review: “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Refresh status', 'Copy message', 'Dismiss'],
     },
     sent: ['send "First", key-1'],
     received: ['First (parked)'],
     another: 'Queue message',
     reloaded: {
       send: 'Stop response',
-      messages: ['First'],
-      queue: ['FirstNeeds review'],
-      actions: ['Refresh status'],
+      messages: [
+        'First',
+        'First: Needs review: “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Refresh status', 'Copy message', 'Dismiss'],
     },
     presses: { 'Refresh status': [] },
-    next: 'keep',
   },
   'a message needs a review before the conversation shows it': {
     arrange: async (stage) => {
@@ -1410,27 +1286,38 @@ const situations: Record<string, Situation> = {
       stage.service.park(stage.service.admitted[0]!);
       await stage.wait(60_000);
     },
-    sees: { queue: ['HelloNeeds review'], actions: ['Refresh status'] },
+    sees: {
+      messages: ['Hello: Needs review: “Dismiss” hides it here and does not take it back.'],
+      actions: ['Refresh status', 'Copy message', 'Dismiss'],
+    },
     sent: ['send "Hello", key-1'],
     received: ['Hello (parked)'],
     another: 'Send message',
-    reloaded: { queue: ['HelloNeeds review'], actions: ['Refresh status'] },
+    reloaded: {
+      messages: ['Hello: Needs review: “Dismiss” hides it here and does not take it back.'],
+      actions: ['Refresh status', 'Copy message', 'Dismiss'],
+    },
     presses: { 'Refresh status': [] },
-    next: 'keep',
   },
   'a message from another tab needs a review': {
     open: {
       before: (service) => service.park(service.admitElsewhere('From another tab')),
     },
-    sees: { queue: ['Previously submitted messageNeeds review'], actions: ['Refresh status'] },
+    sees: {
+      messages: [
+        'Previously submitted message: Needs review: “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Refresh status', 'Dismiss'],
+    },
     received: ['From another tab (parked)'],
     another: 'Send message',
     reloaded: {
-      queue: ['Previously submitted messageNeeds review'],
-      actions: ['Refresh status'],
+      messages: [
+        'Previously submitted message: Needs review: “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Refresh status', 'Dismiss'],
     },
     presses: { 'Refresh status': [] },
-    next: 'keep',
   },
 
   // The status of a message that waits no longer cannot be read.
@@ -1438,41 +1325,46 @@ const situations: Record<string, Situation> = {
     arrange: withoutStatus(() => refusal(503, 'response_unavailable')),
     sees: {
       send: 'Stop response',
-      messages: ['First'],
-      queue: ['SecondMessage status could not be confirmed. Refresh status.'],
-      actions: ['Refresh status'],
+      messages: [
+        'First',
+        'Second: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Refresh status', 'Copy message', 'Dismiss'],
     },
     sent: ['send "First", key-1', 'send "Second", key-2'],
     received: ['First (running)', 'Second (expired)'],
     another: 'Queue message',
     reloaded: {
       send: 'Stop response',
-      messages: ['First'],
-      queue: ['SecondMessage status could not be confirmed. Refresh status.'],
-      actions: ['Refresh status'],
+      messages: [
+        'First',
+        'Second: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Refresh status', 'Copy message', 'Dismiss'],
     },
     presses: { 'Refresh status': [] },
-    next: 'keep',
   },
   'the server does not know a message any more': {
     arrange: withoutStatus(() => refusal(404, 'response_not_found')),
     sees: {
       send: 'Stop response',
-      messages: ['First'],
-      queue: ['SecondMessage status could not be confirmed. Refresh status.'],
-      actions: ['Refresh status'],
+      messages: [
+        'First',
+        'Second: We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
+      ],
+      actions: ['Copy message', 'Dismiss'],
     },
     sent: ['send "First", key-1', 'send "Second", key-2'],
     received: ['First (running)', 'Second (expired)'],
     another: 'Queue message',
     reloaded: {
       send: 'Stop response',
-      messages: ['First'],
-      queue: ['SecondMessage status could not be confirmed. Refresh status.'],
-      actions: ['Refresh status'],
+      messages: [
+        'First',
+        'Second: We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
+      ],
+      actions: ['Copy message', 'Dismiss'],
     },
-    presses: { 'Refresh status': [] },
-    next: change.forgotten,
   },
 
   // Interrupt and send.
@@ -1498,7 +1390,6 @@ const situations: Record<string, Situation> = {
       saved: 'Do this first',
     },
     presses: { 'Interrupt with message': ['stop response 1 and send "Do this first", key-2'] },
-    next: 'keep',
   },
   'interrupt and send is accepted': {
     arrange: interrupted(() => admittedAnd('receipt')),
@@ -1507,77 +1398,76 @@ const situations: Record<string, Situation> = {
     received: ['First (running)', 'Do this first (queued)'],
     another: 'Interrupt with message',
     reloaded: { send: 'Stopping response (disabled)', messages: ['First', 'Do this first: Sent'] },
-    next: 'keep',
   },
   'interrupt and send has no answer yet': {
     arrange: interrupted(() => noAnswerYet),
-    sees: {
-      send: 'Stopping response (disabled)',
-      messages: ['First', 'Do this first: Sending…'],
-      saved: 'Do this first',
-    },
+    sees: { send: 'Stopping response (disabled)', messages: ['First', 'Do this first: Sending…'] },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
     received: ['First (running)', 'Do this first (queued)'],
     another: 'Interrupt with message (disabled)',
     reloaded: {
-      box: 'Do this first',
-      send: 'Queue message (disabled)',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
+      send: 'Stop response',
+      messages: ['First', unanswered('Do this first')],
       queue: ['Do this first'],
-      actions: ['Try again', 'Edit queued message content', 'Remove queued message 1'],
-      status: [interruptionLocked, 'The reply is still running.'],
-      saved: 'Do this first',
+      actions: [
+        'Try again',
+        'Copy message',
+        'Dismiss',
+        'Edit queued message content',
+        'Remove queued message 1',
+      ],
     },
-    next: change.unlocked,
   },
   'interrupt and send arrived but its answer was lost': {
     arrange: interrupted(() => answerLost),
     sees: {
-      box: 'Do this first',
-      send: 'Interrupt with message (disabled)',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: [interruptionLocked, 'The reply is still running.'],
-      saved: 'Do this first',
+      send: 'Stop response',
+      messages: ['First', unanswered('Do this first')],
+      queue: ['Do this first'],
+      actions: [
+        'Try again',
+        'Copy message',
+        'Dismiss',
+        'Edit queued message content',
+        'Remove queued message 1',
+      ],
     },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
     received: ['First (running)', 'Do this first (queued)'],
-    another: 'Interrupt with message (disabled)',
+    another: 'Interrupt with message',
     reloaded: {
-      box: 'Do this first',
-      send: 'Queue message (disabled)',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
+      send: 'Stop response',
+      messages: ['First', unanswered('Do this first')],
       queue: ['Do this first'],
-      actions: ['Try again', 'Edit queued message content', 'Remove queued message 1'],
-      status: [interruptionLocked, 'The reply is still running.'],
-      saved: 'Do this first',
+      actions: [
+        'Try again',
+        'Copy message',
+        'Dismiss',
+        'Edit queued message content',
+        'Remove queued message 1',
+      ],
     },
-    presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
-    next: change.unlocked,
+    presses: {
+      'Try again': ['stop response 1 and send "Do this first", key-2'],
+      'Remove queued message 1': ['remove message 2, key-3'],
+    },
   },
   'interrupt and send never arrived': {
     arrange: interrupted(() => neverArrived),
     sees: {
-      box: 'Do this first',
-      send: 'Interrupt with message (disabled)',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: [interruptionLocked, 'The reply is still running.'],
-      saved: 'Do this first',
+      send: 'Stop response',
+      messages: ['First', unanswered('Do this first')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
     received: ['First (running)'],
-    another: 'Interrupt with message (disabled)',
+    another: 'Interrupt with message',
     reloaded: {
-      box: 'Do this first',
-      send: 'Queue message (disabled)',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: [interruptionLocked, 'The reply is still running.'],
-      saved: 'Do this first',
+      send: 'Stop response',
+      messages: ['First', unanswered('Do this first')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
-    next: change.unlocked,
   },
   'interrupt and send never arrived and other text is written': {
     arrange: async (stage) => {
@@ -1586,25 +1476,25 @@ const situations: Record<string, Situation> = {
     },
     sees: {
       box: 'Another thought',
-      send: 'Interrupt with message (disabled)',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: [interruptionLocked, 'The reply is still running.'],
+      send: 'Interrupt with message',
+      messages: ['First', unanswered('Do this first')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
       saved: 'Another thought',
     },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
     received: ['First (running)'],
-    another: 'Interrupt with message (disabled)',
+    another: 'Interrupt with message',
     reloaded: {
       box: 'Another thought',
-      send: 'Queue message (disabled)',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: [interruptionLocked, 'The reply is still running.'],
+      send: 'Queue message',
+      messages: ['First', unanswered('Do this first')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
       saved: 'Another thought',
     },
-    presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
-    next: change.unlocked,
+    presses: {
+      'Interrupt with message': ['stop response 1 and send "Another thought", key-3'],
+      'Try again': ['stop response 1 and send "Do this first", key-2'],
+    },
   },
   'interrupt and send never arrived and the response ended': {
     arrange: async (stage) => {
@@ -1612,24 +1502,22 @@ const situations: Record<string, Situation> = {
       await stage.finish(0);
     },
     sees: {
-      box: 'Do this first',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: [interruptionLocked],
-      saved: 'Do this first',
+      messages: ['First', unanswered('Do this first')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
     received: ['First (completed)'],
-    another: 'Send message (disabled)',
+    another: 'Send message',
     reloaded: {
-      box: 'Do this first',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: [interruptionLocked],
-      saved: 'Do this first',
+      messages: ['First', unanswered('Do this first')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
-    presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
-    next: change.unlocked,
+    presses: {
+      'Try again': [
+        'stop response 1 and send "Do this first", key-2',
+        'send "Do this first", key-3, after turn 1',
+      ],
+    },
   },
   'interrupt and send lost its answer, but the message runs': {
     arrange: async (stage) => {
@@ -1637,27 +1525,11 @@ const situations: Record<string, Situation> = {
       await stage.finish(0, 'turn_cancelled');
       await stage.start(1);
     },
-    sees: {
-      box: 'Do this first',
-      send: 'Interrupt with message (disabled)',
-      messages: ['First', 'Do this first'],
-      actions: ['Try again'],
-      status: [interruptionLocked],
-      saved: 'Do this first',
-    },
+    sees: { send: 'Stop response', messages: ['First', 'Do this first'] },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
     received: ['First (completed)', 'Do this first (running)'],
-    another: 'Interrupt with message (disabled)',
-    reloaded: {
-      box: 'Do this first',
-      send: 'Queue message (disabled)',
-      messages: ['First', 'Do this first'],
-      actions: ['Try again'],
-      status: [interruptionLocked],
-      saved: 'Do this first',
-    },
-    presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
-    next: change.settled,
+    another: 'Interrupt with message',
+    reloaded: { send: 'Stop response', messages: ['First', 'Do this first'] },
   },
   'interrupt and send met a newer Agent revision': {
     arrange: interrupted(() => notAdmitted(refusal(409, 'response_interrupt_not_admitted'))),
@@ -1670,77 +1542,65 @@ const situations: Record<string, Situation> = {
     received: ['First (running)', 'Do this first (queued)'],
     another: 'Interrupt with message',
     reloaded: { send: 'Stopping response (disabled)', messages: ['First', 'Do this first: Sent'] },
-    next: 'keep',
   },
   'interrupt and send is refused': {
     arrange: interrupted(() => notAdmitted(refusal(422, 'invalid_interrupt_request'))),
     sees: {
-      box: 'Do this first',
-      send: 'Interrupt with message',
-      messages: ['First', 'Do this first: Not sent'],
-      actions: ['Dismiss error'],
-      status: ['Your message wasn’t sent. Please try again.'],
-      saved: 'Do this first',
+      send: 'Stop response',
+      messages: ['First', 'Do this first: Not sent: Your message wasn’t sent. Please try again.'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
     received: ['First (running)'],
     another: 'Interrupt with message',
     reloaded: {
-      box: 'Do this first',
-      send: 'Queue message',
-      messages: ['First'],
-      saved: 'Do this first',
+      send: 'Stop response',
+      messages: ['First', 'Do this first: Not sent: Your message wasn’t sent. Please try again.'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
-    presses: { 'Interrupt with message': ['stop response 1 and send "Do this first", key-3'] },
-    next: change.remembered,
+    presses: { 'Restore to draft': [] },
   },
   'interrupt and send is refused with a code this page does not list': {
     arrange: interrupted(() => notAdmitted(refusal(422, 'invalid_control_target'))),
     sees: {
-      box: 'Do this first',
-      send: 'Interrupt with message (disabled)',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: [interruptionLocked, 'The reply is still running.'],
-      saved: 'Do this first',
+      send: 'Stop response',
+      messages: ['First', 'Do this first: Not sent'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
     received: ['First (running)'],
-    another: 'Interrupt with message (disabled)',
+    another: 'Interrupt with message',
     reloaded: {
-      box: 'Do this first',
-      send: 'Queue message (disabled)',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: [interruptionLocked, 'The reply is still running.'],
-      saved: 'Do this first',
+      send: 'Stop response',
+      messages: ['First', 'Do this first: Not sent'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
-    presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
-    next: change.refused,
+    presses: { 'Restore to draft': [] },
   },
   'interrupt and send met too many requests': {
     arrange: interrupted(() => notAdmitted(refusal(429, 'rate_limited', 40))),
     sees: {
-      box: 'Do this first',
-      send: 'Interrupt with message (disabled)',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: [interruptionLocked, 'The reply is still running.'],
-      saved: 'Do this first',
+      send: 'Stop response',
+      messages: [
+        'First',
+        'Do this first: Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+      ],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
     },
     sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
     received: ['First (running)'],
     another: 'Interrupt with message (disabled)',
     reloaded: {
-      box: 'Do this first',
-      send: 'Queue message (disabled)',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: [interruptionLocked, 'The reply is still running.'],
-      saved: 'Do this first',
+      send: 'Stop response',
+      messages: [
+        'First',
+        'Do this first: Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+      ],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
     },
-    presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
-    next: change.refused,
+    presses: { 'Restore to draft': [] },
   },
 
   // Stop and an interrupting message for the same response.
@@ -1751,23 +1611,27 @@ const situations: Record<string, Situation> = {
       await stage.send('Do this first');
     },
     sees: {
-      box: 'Do this first',
-      send: 'Interrupt with message (disabled)',
+      send: 'Stop response (disabled)',
       messages: ['First'],
+      queue: ['Do this first'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
       status: ['The reply is still running.'],
-      saved: 'Do this first',
     },
-    sent: ['send "First", key-1', 'stop response 1, key-2'],
-    received: ['First (running)'],
-    another: 'Interrupt with message (disabled)',
+    sent: [
+      'send "First", key-1',
+      'stop response 1, key-2',
+      'stop response 1 and send "Do this first", key-3',
+    ],
+    received: ['First (running)', 'Do this first (queued)'],
+    another: 'Interrupt with message',
     reloaded: {
-      box: 'Do this first',
-      send: 'Queue message (disabled)',
+      send: 'Stop response (disabled)',
       messages: ['First'],
+      queue: ['Do this first'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
       status: ['The reply is still running.'],
-      saved: 'Do this first',
     },
-    next: change.stop,
+    presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
   },
   'Stop is accepted, then interrupt and send': {
     arrange: async (stage) => {
@@ -1780,13 +1644,7 @@ const situations: Record<string, Situation> = {
     sent: ['send "First", key-1', 'stop response 1, key-2', 'send "Do this first", key-3'],
     received: ['First (running)', 'Do this first (queued)'],
     another: 'Send message',
-    reloaded: {
-      send: 'Stopping response (disabled)',
-      messages: ['First'],
-      queue: ['Do this first'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
-    },
-    next: 'keep',
+    reloaded: { send: 'Stopping response (disabled)', messages: ['First', 'Do this first: Sent'] },
   },
   'Stop has no answer yet, then interrupt and send': {
     arrange: async (stage) => {
@@ -1810,7 +1668,6 @@ const situations: Record<string, Situation> = {
       saved: 'Do this first',
       sends: ['look up key-2'],
     },
-    next: 'keep',
   },
   'Stop arrived but its answer was lost, then interrupt and send': {
     arrange: async (stage) => {
@@ -1821,23 +1678,25 @@ const situations: Record<string, Situation> = {
       await stage.send('Do this first');
     },
     sees: {
-      box: 'Do this first',
-      send: 'Interrupt with message (disabled)',
+      send: 'Stop response (disabled)',
       messages: ['First'],
+      queue: ['Do this first'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
       status: ['The reply is still running.'],
-      saved: 'Do this first',
     },
-    sent: ['send "First", key-1', 'stop response 1, key-2'],
-    received: ['First (running)'],
-    another: 'Interrupt with message (disabled)',
+    sent: [
+      'send "First", key-1',
+      'stop response 1, key-2',
+      'stop response 1 and send "Do this first", key-3',
+    ],
+    received: ['First (running)', 'Do this first (queued)'],
+    another: 'Interrupt with message',
     reloaded: {
-      box: 'Do this first',
-      send: 'Send message',
-      messages: ['First'],
-      saved: 'Do this first',
+      send: 'Stopping response (disabled)',
+      messages: ['First', 'Do this first: Sent'],
       sends: ['look up key-2'],
     },
-    next: change.stop,
+    presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
   },
   'Stop never arrived, then interrupt and send': {
     arrange: async (stage) => {
@@ -1848,24 +1707,28 @@ const situations: Record<string, Situation> = {
       await stage.send('Do this first');
     },
     sees: {
-      box: 'Do this first',
-      send: 'Interrupt with message (disabled)',
+      send: 'Stop response (disabled)',
       messages: ['First'],
+      queue: ['Do this first'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
       status: ['The reply is still running.'],
-      saved: 'Do this first',
     },
-    sent: ['send "First", key-1', 'stop response 1, key-2'],
-    received: ['First (running)'],
-    another: 'Interrupt with message (disabled)',
+    sent: [
+      'send "First", key-1',
+      'stop response 1, key-2',
+      'stop response 1 and send "Do this first", key-3',
+    ],
+    received: ['First (running)', 'Do this first (queued)'],
+    another: 'Interrupt with message',
     reloaded: {
-      box: 'Do this first',
-      send: 'Queue message (disabled)',
+      send: 'Stop response (disabled)',
       messages: ['First'],
+      queue: ['Do this first'],
+      actions: ['Edit queued message content', 'Remove queued message 1'],
       status: ['The reply is still running.'],
-      saved: 'Do this first',
       sends: ['look up key-2'],
     },
-    next: change.stop,
+    presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
   },
   'interrupt and send never arrived, then Stop': {
     arrange: async (stage) => {
@@ -1875,30 +1738,11 @@ const situations: Record<string, Situation> = {
       await stage.wait(60_000);
     },
     sees: {
-      send: 'Stop response (disabled)',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: [interruptionLocked, 'The reply is still running.'],
+      send: 'Stopping response (disabled)',
+      messages: ['First', unanswered('Do this first')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
+      status: ['Interruption is not confirmed yet.'],
     },
-    sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
-    received: ['First (running)'],
-    another: 'Interrupt with message (disabled)',
-    reloaded: {
-      send: 'Stop response (disabled)',
-      messages: ['First', 'Do this first: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: [interruptionLocked, 'The reply is still running.'],
-    },
-    presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
-    next: change.unlocked,
-  },
-  'interrupt and send is refused, then Stop': {
-    arrange: async (stage) => {
-      await interrupted(() => notAdmitted(refusal(422, 'invalid_interrupt_request')))(stage);
-      await stage.type('');
-      await stage.stop();
-    },
-    sees: { send: 'Stopping response (disabled)', messages: ['First', 'Do this first: Not sent'] },
     sent: [
       'send "First", key-1',
       'stop response 1 and send "Do this first", key-2',
@@ -1906,8 +1750,37 @@ const situations: Record<string, Situation> = {
     ],
     received: ['First (running)'],
     another: 'Send message',
-    reloaded: { send: 'Stopping response (disabled)', messages: ['First'] },
-    next: change.remembered,
+    reloaded: {
+      send: 'Stopping response (disabled)',
+      messages: ['First', unanswered('Do this first')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
+    },
+    presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
+  },
+  'interrupt and send is refused, then Stop': {
+    arrange: async (stage) => {
+      await interrupted(() => notAdmitted(refusal(422, 'invalid_interrupt_request')))(stage);
+      await stage.type('');
+      await stage.stop();
+    },
+    sees: {
+      send: 'Stopping response (disabled)',
+      messages: ['First', 'Do this first: Not sent: Your message wasn’t sent. Please try again.'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+    },
+    sent: [
+      'send "First", key-1',
+      'stop response 1 and send "Do this first", key-2',
+      'stop response 1, key-3',
+    ],
+    received: ['First (running)'],
+    another: 'Send message',
+    reloaded: {
+      send: 'Stopping response (disabled)',
+      messages: ['First', 'Do this first: Not sent: Your message wasn’t sent. Please try again.'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+    },
+    presses: { 'Restore to draft': [] },
   },
 
   // Saved by a tab of an older version. The page itself no longer steers.
@@ -1931,24 +1804,17 @@ const situations: Record<string, Situation> = {
     },
     sees: {
       send: 'Stop response',
-      messages: ['First', 'Also check the tests: Awaiting confirmation'],
-      actions: ['Recover pending request'],
-      status: [
-        'We can’t confirm this response actionYour response action is awaiting confirmation.This doesn’t mean it failed. Recovery may send the same request again.',
-      ],
+      messages: ['First', unanswered('Also check the tests')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     received: ['First (running)'],
-    another: 'Queue message (disabled)',
+    another: 'Queue message',
     reloaded: {
       send: 'Stop response',
-      messages: ['First', 'Also check the tests: Awaiting confirmation'],
-      actions: ['Recover pending request'],
-      status: [
-        'We can’t confirm this response actionYour response action is awaiting confirmation.This doesn’t mean it failed. Recovery may send the same request again.',
-      ],
+      messages: ['First', unanswered('Also check the tests')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
-    presses: { 'Recover pending request': ['steer response 1 with "Also check the tests", key-1'] },
-    next: change.olderSteering,
+    presses: { 'Try again': [] },
   },
 
   // An answer to the Agent's last message.
@@ -1965,7 +1831,6 @@ const situations: Record<string, Situation> = {
       actions: ['Edit suggestion 1 before sending'],
     },
     presses: { 'Edit suggestion 1 before sending': [] },
-    next: 'keep',
   },
   'an answer is on its way': {
     open: comparison,
@@ -1979,13 +1844,13 @@ const situations: Record<string, Situation> = {
     received: ['Compare PostgreSQL and SQLite. (completed)', `${suggestion} (queued)`],
     another: 'Send message (disabled)',
     reloaded: {
-      messages: ['Compare PostgreSQL and SQLite.'],
-      queue: [suggestion],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
+      messages: [
+        'Compare PostgreSQL and SQLite.',
+        'Add explicit comparison criteria and explain the trade-offs.: Sent',
+      ],
       sends: ['look up key-1'],
     },
     presses: { 'Edit suggestion 1 before sending': [] },
-    next: 'keep',
   },
   'an answer is accepted': {
     open: comparison,
@@ -1995,74 +1860,88 @@ const situations: Record<string, Situation> = {
     received: ['Compare PostgreSQL and SQLite. (completed)', `${suggestion} (queued)`],
     another: 'Send message',
     reloaded: {
-      messages: ['Compare PostgreSQL and SQLite.'],
-      queue: [suggestion],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
+      messages: [
+        'Compare PostgreSQL and SQLite.',
+        'Add explicit comparison criteria and explain the trade-offs.: Sent',
+      ],
     },
-    next: 'keep',
   },
   'an answer never arrived': {
     open: comparison,
     arrange: suggested(() => neverArrived),
     sees: {
-      messages: ['Compare PostgreSQL and SQLite.', `${suggestion}: Awaiting confirmation`],
-      actions: [
-        'Dismiss error',
-        'Recover pending request',
-        'Copy message',
-        'Edit suggestion 1 before sending',
+      messages: [
+        'Compare PostgreSQL and SQLite.',
+        unanswered('Add explicit comparison criteria and explain the trade-offs.'),
       ],
-      status: [unreached, locked, 'Awaiting confirmation — recover the pending request.'],
+      actions: ['Edit suggestion 1 before sending', 'Try again', 'Copy message', 'Dismiss'],
+      status: ['Awaiting confirmation.'],
     },
     sent: [`send "${suggestion}", key-1, as an answer`, 'look up key-1'],
     received: ['Compare PostgreSQL and SQLite. (completed)'],
-    another: 'Send message (disabled)',
+    another: 'Send message',
     reloaded: {
-      messages: ['Compare PostgreSQL and SQLite.', `${suggestion}: Awaiting confirmation`],
-      actions: ['Recover pending request', 'Copy message', 'Edit suggestion 1 before sending'],
-      status: [locked, 'Awaiting confirmation — recover the pending request.'],
+      messages: [
+        'Compare PostgreSQL and SQLite.',
+        unanswered('Add explicit comparison criteria and explain the trade-offs.'),
+      ],
+      actions: ['Edit suggestion 1 before sending', 'Try again', 'Copy message', 'Dismiss'],
+      status: ['Awaiting confirmation.'],
       sends: ['look up key-1'],
     },
     presses: {
-      'Recover pending request': ['look up key-1'],
       'Edit suggestion 1 before sending': [],
+      'Try again': [
+        'look up key-1',
+        'send "Add explicit comparison criteria and explain the trade-offs.", key-1, as an answer',
+      ],
     },
-    next: change.unlocked,
   },
   'an answer is refused': {
     open: comparison,
     arrange: suggested(() => notAdmitted(refusal(422, 'invalid_response_input'))),
     sees: {
-      messages: ['Compare PostgreSQL and SQLite.', `${suggestion}: Not sent`],
-      actions: ['Dismiss error', 'Edit suggestion 1 before sending'],
-      status: ['Refused by the fixture', 'Suggestion not sent. Try again.'],
+      messages: [
+        'Compare PostgreSQL and SQLite.',
+        'Add explicit comparison criteria and explain the trade-offs.: Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+      ],
+      actions: ['Edit suggestion 1 before sending', 'Restore to draft', 'Copy message', 'Dismiss'],
+      status: ['Suggestion not sent. Try again.'],
     },
     sent: [`send "${suggestion}", key-1, as an answer`],
     received: ['Compare PostgreSQL and SQLite. (completed)'],
     another: 'Send message',
     reloaded: {
-      messages: ['Compare PostgreSQL and SQLite.'],
-      actions: ['Edit suggestion 1 before sending'],
+      messages: [
+        'Compare PostgreSQL and SQLite.',
+        'Add explicit comparison criteria and explain the trade-offs.: Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+      ],
+      actions: ['Edit suggestion 1 before sending', 'Restore to draft', 'Copy message', 'Dismiss'],
+      status: ['Suggestion not sent. Try again.'],
     },
-    presses: { 'Edit suggestion 1 before sending': [] },
-    next: change.remembered,
+    presses: { 'Edit suggestion 1 before sending': [], 'Restore to draft': [] },
   },
   'an answer comes after the conversation moved on': {
     open: comparison,
     arrange: suggested(() => notAdmitted(refusal(409, 'agent_command_not_admissible'))),
     sees: {
-      messages: ['Compare PostgreSQL and SQLite.', `${suggestion}: Not sent`],
-      actions: ['Dismiss error'],
-      status: ['Refused by the fixture'],
+      messages: [
+        'Compare PostgreSQL and SQLite.',
+        'Add explicit comparison criteria and explain the trade-offs.: Not sent: The Agent didn’t take this message. Check its status and the conversation, then try again.',
+      ],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
     sent: [`send "${suggestion}", key-1, as an answer`],
     received: ['Compare PostgreSQL and SQLite. (completed)'],
     another: 'Send message',
     reloaded: {
-      messages: ['Compare PostgreSQL and SQLite.'],
-      actions: ['Edit suggestion 1 before sending'],
+      messages: [
+        'Compare PostgreSQL and SQLite.',
+        'Add explicit comparison criteria and explain the trade-offs.: Not sent: The Agent didn’t take this message. Check its status and the conversation, then try again.',
+      ],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
-    next: change.remembered,
+    presses: { 'Restore to draft': [] },
   },
   'an answer never arrived and a draft is written': {
     open: comparison,
@@ -2072,32 +1951,38 @@ const situations: Record<string, Situation> = {
     },
     sees: {
       box: 'My own words',
-      messages: ['Compare PostgreSQL and SQLite.', `${suggestion}: Awaiting confirmation`],
-      actions: [
-        'Dismiss error',
-        'Recover pending request',
-        'Copy message',
-        'Edit suggestion 1 before sending',
+      send: 'Send message',
+      messages: [
+        'Compare PostgreSQL and SQLite.',
+        unanswered('Add explicit comparison criteria and explain the trade-offs.'),
       ],
-      status: [unreached, locked, 'Awaiting confirmation — recover the pending request.'],
+      actions: ['Edit suggestion 1 before sending', 'Try again', 'Copy message', 'Dismiss'],
+      status: ['Awaiting confirmation.'],
       saved: 'My own words',
     },
     sent: [`send "${suggestion}", key-1, as an answer`, 'look up key-1'],
     received: ['Compare PostgreSQL and SQLite. (completed)'],
-    another: 'Send message (disabled)',
+    another: 'Send message',
     reloaded: {
       box: 'My own words',
-      messages: ['Compare PostgreSQL and SQLite.', `${suggestion}: Awaiting confirmation`],
-      actions: ['Recover pending request', 'Copy message', 'Edit suggestion 1 before sending'],
-      status: [locked, 'Awaiting confirmation — recover the pending request.'],
+      send: 'Send message',
+      messages: [
+        'Compare PostgreSQL and SQLite.',
+        unanswered('Add explicit comparison criteria and explain the trade-offs.'),
+      ],
+      actions: ['Edit suggestion 1 before sending', 'Try again', 'Copy message', 'Dismiss'],
+      status: ['Awaiting confirmation.'],
       saved: 'My own words',
       sends: ['look up key-1'],
     },
     presses: {
-      'Recover pending request': ['look up key-1'],
+      'Send message': ['send "My own words", key-2'],
       'Edit suggestion 1 before sending': [],
+      'Try again': [
+        'look up key-1',
+        'send "Add explicit comparison criteria and explain the trade-offs.", key-1, as an answer',
+      ],
     },
-    next: change.unlocked,
   },
 
   // Other tabs.
@@ -2123,7 +2008,6 @@ const situations: Record<string, Situation> = {
       actions: ['Edit queued message content', 'Remove queued message 1'],
     },
     presses: { 'Remove queued message 1': ['remove message 2, key-2'] },
-    next: 'keep',
   },
   'a message from another tab starts while one is on its way': {
     arrange: async (stage) => {
@@ -2131,11 +2015,7 @@ const situations: Record<string, Situation> = {
       await answered(() => noAnswerYet)(stage);
       await stage.start(0);
     },
-    sees: {
-      send: 'Stop response',
-      messages: ['From another tab', 'Hello: Sending…'],
-      saved: 'Hello',
-    },
+    sees: { send: 'Stop response', messages: ['From another tab', 'Hello: Sending…'] },
     sent: ['send "Hello", key-1'],
     received: ['From another tab (running)', 'Hello (queued)'],
     another: 'Queue message (disabled)',
@@ -2146,7 +2026,6 @@ const situations: Record<string, Situation> = {
       actions: ['Edit queued message content', 'Remove queued message 1'],
       sends: ['look up key-1'],
     },
-    next: 'keep',
   },
 
   'two tabs send the same text and the first message starts': {
@@ -2171,7 +2050,6 @@ const situations: Record<string, Situation> = {
       actions: ['Edit queued message content', 'Remove queued message 1'],
     },
     presses: { 'Remove queued message 1': ['remove message 2, key-2'] },
-    next: 'keep',
   },
   'two tabs send the same text and the one of this tab never arrived': {
     arrange: async (stage) => {
@@ -2180,27 +2058,20 @@ const situations: Record<string, Situation> = {
       await stage.start(0);
     },
     sees: {
-      box: 'Hello',
-      send: 'Queue message (disabled)',
-      messages: ['Hello', 'Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: [unreached, locked],
-      saved: 'Hello',
+      send: 'Stop response',
+      messages: ['Hello', unanswered('Hello')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
-    sent: ['send "Hello", key-1', 'look up key-1'],
+    sent: ['send "Hello", key-1', 'look up key-1', 'look up key-1'],
     received: ['Hello (running)'],
-    another: 'Queue message (disabled)',
+    another: 'Queue message',
     reloaded: {
-      box: 'Hello',
-      send: 'Queue message (disabled)',
-      messages: ['Hello', 'Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
-      saved: 'Hello',
+      send: 'Stop response',
+      messages: ['Hello', unanswered('Hello')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
       sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1'] },
-    next: change.unlocked,
+    presses: { 'Try again': ['look up key-1'] },
   },
 
   // Another Agent.
@@ -2210,16 +2081,11 @@ const situations: Record<string, Situation> = {
       await stage.open('agt_2');
       await stage.open('agt_1');
     },
-    sees: { queue: ['Hello'], actions: ['Edit queued message content', 'Remove queued message 1'] },
+    sees: { messages: ['Hello: Sent'] },
     sent: ['send "Hello", key-1', 'look up key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
-    reloaded: {
-      queue: ['Hello'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
-    },
-    presses: { 'Remove queued message 1': ['remove message 1, key-2'] },
-    next: 'keep',
+    reloaded: { messages: ['Hello: Sent'] },
   },
   'back from another Agent, a message never arrived': {
     arrange: async (stage) => {
@@ -2227,25 +2093,15 @@ const situations: Record<string, Situation> = {
       await stage.open('agt_2');
       await stage.open('agt_1');
     },
-    sees: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
-      saved: 'Hello',
-    },
-    sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    sees: { messages: [unanswered('Hello')], actions: ['Try again', 'Copy message', 'Dismiss'] },
+    sent: ['send "Hello", key-1', 'look up key-1', 'look up key-1'],
+    another: 'Send message',
     reloaded: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
-      saved: 'Hello',
+      messages: [unanswered('Hello')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
       sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1'] },
-    next: change.unlocked,
+    presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
   },
   'back from another Agent, a message was refused': {
     arrange: async (stage) => {
@@ -2253,12 +2109,25 @@ const situations: Record<string, Situation> = {
       await stage.open('agt_2');
       await stage.open('agt_1');
     },
-    sees: { box: 'Hello', send: 'Send message', saved: 'Hello' },
+    sees: {
+      box: 'Hello',
+      send: 'Send message',
+      messages: [
+        'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+      ],
+      saved: 'Hello',
+    },
     sent: ['send "Hello", key-1'],
     another: 'Send message',
-    reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
+    reloaded: {
+      box: 'Hello',
+      send: 'Send message',
+      messages: [
+        'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+      ],
+      saved: 'Hello',
+    },
     presses: { 'Send message': ['send "Hello", key-2'] },
-    next: change.remembered,
   },
   'on another Agent while a message is on its way': {
     arrange: async (stage) => {
@@ -2270,7 +2139,6 @@ const situations: Record<string, Situation> = {
     received: ['Hello (queued)'],
     another: 'Send message',
     reloaded: {},
-    next: 'keep',
   },
 
   // The Sandbox.
@@ -2281,12 +2149,11 @@ const situations: Record<string, Situation> = {
     another: 'Send message',
     reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
     presses: { 'Send message': ['send "Hello", key-1'] },
-    next: 'keep',
   },
   'the Sandbox is paused and a message is accepted': {
     open: sandbox(() => sandboxFixture('paused')),
     arrange: (stage) => stage.send('Hello'),
-    sees: { messages: ['Hello: Sent'] },
+    sees: { queue: ['Hello'], actions: ['Edit queued message content', 'Remove queued message 1'] },
     sent: ['send "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
@@ -2294,30 +2161,20 @@ const situations: Record<string, Situation> = {
       queue: ['Hello'],
       actions: ['Edit queued message content', 'Remove queued message 1'],
     },
-    next: 'keep',
+    presses: { 'Remove queued message 1': ['remove message 1, key-2'] },
   },
   'the Sandbox is paused and a message never arrived': {
     open: sandbox(() => sandboxFixture('paused')),
     arrange: answered(() => neverArrived),
-    sees: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: [unreached, locked],
-      saved: 'Hello',
-    },
+    sees: { messages: [unanswered('Hello')], actions: ['Try again', 'Copy message', 'Dismiss'] },
     sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    another: 'Send message',
     reloaded: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Recover pending request', 'Copy message'],
-      status: [locked],
-      saved: 'Hello',
+      messages: [unanswered('Hello')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
       sends: ['look up key-1'],
     },
-    presses: { 'Recover pending request': ['look up key-1'] },
-    next: change.unlocked,
+    presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
   },
   'the Sandbox is being prepared': {
     open: sandbox(() => sandboxFixture('provisioning')),
@@ -2333,7 +2190,6 @@ const situations: Record<string, Situation> = {
       status: ['Starting. Messages cannot be sent while the Sandbox is changing state.'],
       saved: 'Hello',
     },
-    next: 'keep',
   },
 
   // Access.
@@ -2351,7 +2207,6 @@ const situations: Record<string, Situation> = {
     },
     another: 'Send message (disabled)',
     reloaded: { box: 'absent', editable: false, send: 'absent', saved: 'Hello' },
-    next: 'keep',
   },
   'access is being rechecked, a draft is written': {
     arrange: async (stage) => {
@@ -2361,19 +2216,17 @@ const situations: Record<string, Situation> = {
     sees: { box: 'Hello', editable: false, saved: 'Hello' },
     another: '-',
     reloaded: { box: 'absent', editable: false, send: 'absent', saved: 'Hello' },
-    next: 'keep',
   },
   'access is being rechecked while a message is on its way': {
     arrange: async (stage) => {
       await answered(() => noAnswerYet)(stage);
       await stage.setAccess('rechecking');
     },
-    sees: { box: 'Hello', editable: false, saved: 'Hello' },
+    sees: { editable: false, messages: ['Hello: Sending…'] },
     sent: ['send "Hello", key-1'],
     received: ['Hello (queued)'],
     another: '-',
-    reloaded: { box: 'absent', editable: false, send: 'absent', saved: 'Hello' },
-    next: 'keep',
+    reloaded: { box: 'absent', editable: false, send: 'absent' },
   },
   'access is confirmed again, a message was on its way': {
     arrange: async (stage) => {
@@ -2381,16 +2234,11 @@ const situations: Record<string, Situation> = {
       await stage.setAccess('rechecking');
       await stage.setAccess('granted');
     },
-    sees: { queue: ['Hello'], actions: ['Edit queued message content', 'Remove queued message 1'] },
-    sent: ['send "Hello", key-1', 'look up key-1'],
+    sees: { messages: ['Hello: Sending…'] },
+    sent: ['send "Hello", key-1'],
     received: ['Hello (queued)'],
-    another: 'Send message',
-    reloaded: {
-      queue: ['Hello'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
-    },
-    presses: { 'Remove queued message 1': ['remove message 1, key-2'] },
-    next: 'keep',
+    another: 'Send message (disabled)',
+    reloaded: { messages: ['Hello: Sent'], sends: ['look up key-1'] },
   },
   'access is confirmed again, a message was refused': {
     arrange: async (stage) => {
@@ -2401,26 +2249,32 @@ const situations: Record<string, Situation> = {
     sees: {
       box: 'Hello',
       send: 'Send message',
-      actions: ['Dismiss error'],
-      status: ['Refused by the fixture'],
+      messages: [
+        'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+      ],
       saved: 'Hello',
     },
     sent: ['send "Hello", key-1'],
     another: 'Send message',
-    reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
+    reloaded: {
+      box: 'Hello',
+      send: 'Send message',
+      messages: [
+        'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+      ],
+      saved: 'Hello',
+    },
     presses: { 'Send message': ['send "Hello", key-2'] },
-    next: change.remembered,
   },
   'access is withdrawn while a message is unconfirmed': {
     arrange: async (stage) => {
       await answered(() => neverArrived)(stage);
       await stage.setAccess('withdrawn');
     },
-    sees: { box: 'absent', editable: false, send: 'absent', saved: 'Hello' },
+    sees: { box: 'absent', editable: false, send: 'absent' },
     sent: ['send "Hello", key-1', 'look up key-1'],
     another: '-',
-    reloaded: { box: 'absent', editable: false, send: 'absent', saved: 'Hello' },
-    next: 'keep',
+    reloaded: { box: 'absent', editable: false, send: 'absent' },
   },
   'somebody else reads the conversation': {
     open: {
@@ -2449,7 +2303,6 @@ const situations: Record<string, Situation> = {
         'Only the owner can stop this response.',
       ],
     },
-    next: 'keep',
   },
 
   // The older protocol, which open tabs keep.
@@ -2460,70 +2313,77 @@ const situations: Record<string, Situation> = {
     sent: ['send (older protocol) "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Stop response',
-    reloaded: {},
-    next: change.olderProtocol,
+    reloaded: { messages: ['Hello: Sent'] },
   },
   'older protocol: a message is on its way': {
     open: older,
     arrange: answered(() => noAnswerYet),
-    sees: { messages: ['Hello: Sending…'], saved: 'Hello' },
+    sees: { messages: ['Hello: Sending…'] },
     sent: ['send (older protocol) "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Send message (disabled)',
-    reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
-    next: change.olderProtocol,
+    reloaded: {
+      messages: [
+        'Hello: Awaiting confirmation: CMA has this message, but the Agent has not started it yet. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
+      sends: ['look up key-1'],
+    },
   },
   'older protocol: a message arrived but its answer was lost': {
     open: older,
     arrange: answered(() => answerLost),
     sees: {
-      box: 'Hello',
-      send: 'Send message',
-      messages: ['Hello: Not sent'],
-      actions: ['Dismiss error'],
-      status: [unreached],
-      saved: 'Hello',
+      messages: [
+        'Hello: Awaiting confirmation: CMA has this message, but the Agent has not started it yet. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
-    sent: ['send (older protocol) "Hello", key-1'],
+    sent: ['send (older protocol) "Hello", key-1', 'look up key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
-    reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
-    presses: { 'Send message': ['send (older protocol) "Hello", key-2'] },
-    next: change.olderProtocol,
+    reloaded: {
+      messages: [
+        'Hello: Awaiting confirmation: CMA has this message, but the Agent has not started it yet. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
+      sends: ['look up key-1'],
+    },
+    presses: { 'Try again': ['look up key-1'] },
   },
   'older protocol: refused, not admissible': {
     open: older,
     arrange: refused(409, 'agent_not_ready'),
     sees: {
-      box: 'Hello',
-      send: 'Send message',
       messages: ['Hello: Not sent'],
-      actions: ['Dismiss error'],
-      status: ['Refused by the fixture'],
-      saved: 'Hello',
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
     sent: ['send (older protocol) "Hello", key-1'],
     another: 'Send message',
-    reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
-    presses: { 'Send message': ['send (older protocol) "Hello", key-2'] },
-    next: change.olderProtocol,
+    reloaded: {
+      messages: ['Hello: Not sent'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+    },
+    presses: { 'Restore to draft': [] },
   },
   'older protocol: too many requests': {
     open: older,
     arrange: refused(429, 'rate_limited', 40),
     sees: {
-      box: 'Hello',
-      send: 'Send message',
-      messages: ['Hello: Not sent'],
-      actions: ['Dismiss error'],
-      status: ['Too many requests in a short time. Wait a moment, then try again.'],
-      saved: 'Hello',
+      messages: [
+        'Hello: Not sent: Too many requests in a short time. Wait a moment, then try again.',
+      ],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
     sent: ['send (older protocol) "Hello", key-1'],
     another: 'Send message',
-    reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
-    presses: { 'Send message': ['send (older protocol) "Hello", key-2'] },
-    next: change.olderProtocol,
+    reloaded: {
+      messages: [
+        'Hello: Not sent: Too many requests in a short time. Wait a moment, then try again.',
+      ],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+    },
+    presses: { 'Restore to draft': [] },
   },
   'older protocol: offline before a message is sent': {
     open: older,
@@ -2532,17 +2392,14 @@ const situations: Record<string, Situation> = {
       await stage.send('Hello');
     },
     sees: {
-      box: 'Hello',
-      send: 'Send message',
-      messages: ['Hello: Not sent'],
-      actions: ['Dismiss error'],
-      status: ['The request was interrupted. Check the current status and try again.'],
-      saved: 'Hello',
+      messages: [
+        'Hello: Not sent: The request was interrupted. Check the current status and try again.',
+      ],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
     another: 'Send message',
-    reloaded: { box: 'absent', editable: false, send: 'absent', saved: 'Hello' },
-    presses: { 'Send message': [] },
-    next: change.olderProtocol,
+    reloaded: { box: 'absent', editable: false, send: 'absent' },
+    presses: { 'Restore to draft': [] },
   },
   'older protocol: back from another Agent, a message was on its way': {
     open: older,
@@ -2551,41 +2408,54 @@ const situations: Record<string, Situation> = {
       await stage.open('agt_2');
       await stage.open('agt_1');
     },
-    sees: { box: 'Hello', send: 'Send message', saved: 'Hello' },
-    sent: ['send (older protocol) "Hello", key-1'],
+    sees: {
+      messages: [
+        'Hello: Awaiting confirmation: CMA has this message, but the Agent has not started it yet. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
+    },
+    sent: ['send (older protocol) "Hello", key-1', 'look up key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
-    reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
-    presses: { 'Send message': ['send (older protocol) "Hello", key-2'] },
-    next: change.olderProtocol,
+    reloaded: {
+      messages: [
+        'Hello: Awaiting confirmation: CMA has this message, but the Agent has not started it yet. “Dismiss” hides it here and does not take it back.',
+      ],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
+      sends: ['look up key-1'],
+    },
+    presses: { 'Try again': ['look up key-1'] },
   },
   'older protocol: an answer never arrived': {
     open: { ...older, ...comparison },
     arrange: suggested(() => neverArrived),
     sees: {
-      messages: ['Compare PostgreSQL and SQLite.', `${suggestion}: Awaiting confirmation`],
-      actions: [
-        'Dismiss error',
-        'Recover pending request',
-        'Copy message',
-        'Edit suggestion 1 before sending',
+      messages: [
+        'Compare PostgreSQL and SQLite.',
+        unanswered('Add explicit comparison criteria and explain the trade-offs.'),
       ],
-      status: [unreached, locked, 'Awaiting confirmation — recover the pending request.'],
+      actions: ['Edit suggestion 1 before sending', 'Try again', 'Copy message', 'Dismiss'],
+      status: ['Awaiting confirmation.'],
     },
     sent: [`send (older protocol) "${suggestion}", key-1`, 'look up key-1'],
     received: ['Compare PostgreSQL and SQLite. (completed)'],
-    another: 'Send message (disabled)',
+    another: 'Send message',
     reloaded: {
-      messages: ['Compare PostgreSQL and SQLite.', `${suggestion}: Awaiting confirmation`],
-      actions: ['Recover pending request', 'Copy message', 'Edit suggestion 1 before sending'],
-      status: [locked, 'Awaiting confirmation — recover the pending request.'],
+      messages: [
+        'Compare PostgreSQL and SQLite.',
+        unanswered('Add explicit comparison criteria and explain the trade-offs.'),
+      ],
+      actions: ['Edit suggestion 1 before sending', 'Try again', 'Copy message', 'Dismiss'],
+      status: ['Awaiting confirmation.'],
       sends: ['look up key-1'],
     },
     presses: {
-      'Recover pending request': ['look up key-1'],
       'Edit suggestion 1 before sending': [],
+      'Try again': [
+        'look up key-1',
+        'send (older protocol) "Add explicit comparison criteria and explain the trade-offs.", key-1',
+      ],
     },
-    next: change.olderProtocol,
   },
 
   // The page of an Agent that somebody shared.
@@ -2597,7 +2467,6 @@ const situations: Record<string, Situation> = {
     received: ['Hello (queued)'],
     another: 'Send message',
     reloaded: { messages: ['Hello: Sent'] },
-    next: 'keep',
   },
   'shared Agent: a message is on its way': {
     open: shared,
@@ -2607,7 +2476,6 @@ const situations: Record<string, Situation> = {
     received: ['Hello (queued)'],
     another: 'Send message (disabled)',
     reloaded: { messages: ['Hello: Sent'], sends: ['look up key-1'] },
-    next: 'keep',
   },
   'shared Agent: a message arrived but its answer was lost': {
     open: shared,
@@ -2617,7 +2485,6 @@ const situations: Record<string, Situation> = {
     received: ['Hello (queued)'],
     another: 'Send message',
     reloaded: { messages: ['Hello: Sent'] },
-    next: 'keep',
   },
   'shared Agent: a message arrived, its answer was lost, and the text is corrected': {
     open: shared,
@@ -2630,7 +2497,6 @@ const situations: Record<string, Situation> = {
     received: ['Hello (queued)', 'Hello! (queued)'],
     another: 'Send message',
     reloaded: { messages: ['Hello: Sent', 'Hello!: Sent'] },
-    next: 'keep',
   },
   'shared Agent: a message arrived, its answer was lost, and it is written again after a reload': {
     open: shared,
@@ -2644,7 +2510,6 @@ const situations: Record<string, Situation> = {
     received: ['Hello (queued)', 'Hello (queued)'],
     another: 'Send message',
     reloaded: { messages: ['Hello: Sent', 'Hello: Sent'] },
-    next: 'keep',
   },
   'shared Agent: a message ran, its answer was lost, and the same text is meant once more': {
     open: shared,
@@ -2659,28 +2524,22 @@ const situations: Record<string, Situation> = {
     received: ['Hello (completed)', 'Hello (queued)'],
     another: 'Send message',
     reloaded: { messages: ['Hello', 'Hello: Sent'] },
-    next: 'keep',
   },
   'shared Agent: a message never arrived': {
     open: shared,
     arrange: answered(() => neverArrived),
     sees: {
-      messages: [
-        'Hello: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
-      ],
+      messages: [unanswered('Hello')],
       actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     sent: ['send "Hello", key-1', 'look up key-1'],
     another: 'Send message',
     reloaded: {
-      messages: [
-        'Hello: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
-      ],
+      messages: [unanswered('Hello')],
       actions: ['Try again', 'Copy message', 'Dismiss'],
       sends: ['look up key-1'],
     },
     presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
-    next: 'keep',
   },
   'shared Agent: refused, invalid text': {
     open: shared,
@@ -2693,7 +2552,6 @@ const situations: Record<string, Situation> = {
       actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
     presses: { 'Send message': ['send "Hello", key-2'] },
-    next: 'keep',
   },
   'shared Agent: too many requests, with a time': {
     open: shared,
@@ -2714,7 +2572,6 @@ const situations: Record<string, Situation> = {
       actions: ['Restore to draft', 'Copy message', 'Dismiss'],
       status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
     },
-    next: 'keep',
   },
   'shared Agent: the server has paused new work': {
     open: shared,
@@ -2735,7 +2592,6 @@ const situations: Record<string, Situation> = {
       actions: ['Restore to draft', 'Copy message', 'Dismiss'],
       status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
     },
-    next: 'keep',
   },
   'shared Agent: refused while other text is written': {
     open: shared,
@@ -2760,7 +2616,6 @@ const situations: Record<string, Situation> = {
       actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
     presses: { 'Send message': ['send "Another thought", key-2'] },
-    next: 'keep',
   },
   'shared Agent: offline before a message is sent': {
     open: shared,
@@ -2776,7 +2631,6 @@ const situations: Record<string, Situation> = {
     another: 'Send message',
     reloaded: { box: 'absent', editable: false, send: 'absent' },
     presses: { 'Send message': [] },
-    next: 'keep',
   },
   'shared Agent: writing is withdrawn after a lost answer': {
     open: shared,
@@ -2790,7 +2644,6 @@ const situations: Record<string, Situation> = {
     received: ['Hello (queued)'],
     another: '-',
     reloaded: { box: 'absent', editable: false, send: 'absent', messages: ['Hello: Sent'] },
-    next: 'keep',
   },
   'shared Agent: a message waits behind the response': {
     open: shared,
@@ -2800,7 +2653,6 @@ const situations: Record<string, Situation> = {
     received: ['First (running)', 'Second (queued)'],
     another: 'Queue message',
     reloaded: { send: 'Stop response', messages: ['First', 'Second: Sent'] },
-    next: 'keep',
   },
   'shared Agent: a short text that was sent before waits again': {
     open: shared,
@@ -2817,7 +2669,6 @@ const situations: Record<string, Situation> = {
     received: ['Yes (completed)', 'Go on (running)', 'Yes (queued)'],
     another: 'Queue message',
     reloaded: { send: 'Stop response', messages: ['Yes', 'Go on', 'Yes: Sent'] },
-    next: 'keep',
   },
   'shared Agent: a waiting message starts': {
     open: shared,
@@ -2831,7 +2682,6 @@ const situations: Record<string, Situation> = {
     received: ['First (completed)', 'Second (running)'],
     another: 'Queue message',
     reloaded: { send: 'Stop response', messages: ['First', 'Second'] },
-    next: 'keep',
   },
   'shared Agent: a waiting message expires': {
     open: shared,
@@ -2852,7 +2702,6 @@ const situations: Record<string, Situation> = {
       actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
     presses: { 'Restore to draft': [] },
-    next: 'keep',
   },
   'shared Agent on the older protocol: a message is accepted': {
     open: { shared: true, protocol: 'v1' },
@@ -2862,48 +2711,37 @@ const situations: Record<string, Situation> = {
     received: ['Hello (queued)'],
     another: 'Send message',
     reloaded: {},
-    next: 'keep',
   },
   'shared Agent on the older protocol: a message arrived but its answer was lost': {
     open: { shared: true, protocol: 'v1' },
     arrange: answered(() => answerLost),
     sees: {
-      messages: [
-        'Hello: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
-      ],
+      messages: [unanswered('Hello')],
       actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     sent: ['send (shared page) "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
     reloaded: {
-      messages: [
-        'Hello: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
-      ],
+      messages: [unanswered('Hello')],
       actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     presses: { 'Try again': ['send (shared page) "Hello", key-1'] },
-    next: 'keep',
   },
   'shared Agent on the older protocol: a message never arrived': {
     open: { shared: true, protocol: 'v1' },
     arrange: answered(() => neverArrived),
     sees: {
-      messages: [
-        'Hello: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
-      ],
+      messages: [unanswered('Hello')],
       actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     sent: ['send (shared page) "Hello", key-1'],
     another: 'Send message',
     reloaded: {
-      messages: [
-        'Hello: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
-      ],
+      messages: [unanswered('Hello')],
       actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     presses: { 'Try again': ['send (shared page) "Hello", key-1'] },
-    next: 'keep',
   },
   'shared Agent on the older protocol: refused, invalid text': {
     open: { shared: true, protocol: 'v1' },
@@ -2916,7 +2754,6 @@ const situations: Record<string, Situation> = {
       actions: ['Restore to draft', 'Copy message', 'Dismiss'],
     },
     presses: { 'Send message': ['send (shared page) "Hello", key-2'] },
-    next: 'keep',
   },
 
   'the Sandbox starts for a waiting message': {
@@ -2926,17 +2763,12 @@ const situations: Record<string, Situation> = {
     sent: ['send "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
-    reloaded: {
-      queue: ['Hello'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
-      status: ['Resuming — this can take a few minutes'],
-    },
-    next: change.runsNext,
+    reloaded: { messages: ['Hello: Sent'], status: ['Resuming — this can take a few minutes'] },
   },
   'the Sandbox did not start for a waiting message': {
     open: sandbox(() => sandboxFixture('paused')),
     arrange: startingWith(starting, startFailed),
-    sees: { messages: ['Hello: Sent'] },
+    sees: { queue: ['Hello'], actions: ['Edit queued message content', 'Remove queued message 1'] },
     sent: ['send "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
@@ -2944,21 +2776,17 @@ const situations: Record<string, Situation> = {
       queue: ['Hello'],
       actions: ['Edit queued message content', 'Remove queued message 1'],
     },
-    next: change.runsNext,
+    presses: { 'Remove queued message 1': ['remove message 1, key-2'] },
   },
   'the Sandbox starts again after a failed start': {
     open: sandbox(() => sandboxFixture('paused')),
     arrange: startingWith(starting, startFailed, starting),
-    sees: { messages: ['Hello: Sent'] },
+    sees: { queue: ['Hello'], actions: ['Edit queued message content', 'Remove queued message 1'] },
     sent: ['send "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
-    reloaded: {
-      queue: ['Hello'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
-      status: ['Resuming — this can take a few minutes'],
-    },
-    next: change.runsNext,
+    reloaded: { messages: ['Hello: Sent'], status: ['Resuming — this can take a few minutes'] },
+    presses: { 'Remove queued message 1': ['remove message 1, key-2'] },
   },
   'the Sandbox runs after a failed start': {
     open: sandbox(() => sandboxFixture('paused')),
@@ -2967,11 +2795,7 @@ const situations: Record<string, Situation> = {
     sent: ['send "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
-    reloaded: {
-      queue: ['Hello'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
-    },
-    next: change.runsNext,
+    reloaded: { messages: ['Hello: Sent'] },
   },
   'the first message of a new Agent waits until the Sandbox runs': {
     open: newAgent,
@@ -2985,11 +2809,7 @@ const situations: Record<string, Situation> = {
     sent: ['send "Hello", key-1'],
     received: ['Hello (queued)'],
     another: 'Send message',
-    reloaded: {
-      queue: ['Hello'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
-    },
-    next: change.runsNext,
+    reloaded: { messages: ['Hello: Sent'] },
   },
   'the connections are checked before a message is sent': {
     open: sandbox(() => sandboxFixture('paused')),
@@ -2997,10 +2817,9 @@ const situations: Record<string, Situation> = {
       vi.mocked(connectionClient.check).mockReturnValue(new Promise(() => {}));
       await stage.send('Hello');
     },
-    sees: { messages: ['Hello: Sending…'], saved: 'Hello' },
+    sees: { box: 'Hello', saved: 'Hello' },
     another: 'Send message (disabled)',
     reloaded: { box: 'Hello', saved: 'Hello' },
-    next: change.checkedFirst,
   },
   'the account cannot be read three times when a message is sent': {
     arrange: async (stage) => {
@@ -3013,50 +2832,35 @@ const situations: Record<string, Situation> = {
     sees: {
       box: 'Hello',
       send: 'Send message',
-      messages: ['Hello: Not sent'],
-      actions: ['Dismiss error'],
-      status: ['CMA had a problem on its side. Try again in a moment.'],
+      messages: ['Not sent: CMA had a problem on its side. Try again in a moment.'],
+      actions: ['Refresh queue'],
       saved: 'Hello',
     },
     another: 'Send message',
     reloaded: {
-      box: 'absent',
-      editable: false,
-      send: 'absent',
-      actions: ['Try again (disabled)'],
-      status: ['Opening Agent'],
+      box: 'Hello',
+      send: 'Send message',
+      messages: ['Not sent: CMA had a problem on its side. Try again in a moment.'],
       saved: 'Hello',
     },
-    presses: { 'Send message': [] },
-    next: change.accountUnread,
+    presses: { 'Send message': ['send "Hello", key-1'], 'Refresh queue': [] },
   },
   'somebody else has signed in before a lost message is looked up': {
     arrange: async (stage) => {
       await answered(() => neverArrived)(stage);
       stage.service.state.viewer = 'another-person';
     },
-    sees: {
-      box: 'Hello',
-      messages: ['Hello: Awaiting confirmation'],
-      actions: ['Dismiss error', 'Recover pending request', 'Copy message'],
-      status: [
-        'CMA could not be reached. Check your connection, then try again.',
-        'We can’t confirm this message arrivedYour message is awaiting confirmation. Recover it before sending another message.This doesn’t mean it failed. Recovery may send the same request again.',
-      ],
-      saved: 'Hello',
-    },
+    sees: { messages: [unanswered('Hello')], actions: ['Try again', 'Copy message', 'Dismiss'] },
     sent: ['send "Hello", key-1', 'look up key-1'],
-    another: 'Send message (disabled)',
+    another: 'Send message',
     reloaded: {
       box: 'absent',
       editable: false,
       send: 'absent',
       actions: ['Try again'],
       status: ['Agent unavailableYour sign-in changed. Open the Agent again to continue.'],
-      saved: 'Hello',
     },
-    presses: { 'Recover pending request': [] },
-    next: change.unlocked,
+    presses: { 'Try again': [] },
   },
   'Stop is pressed while a message is on its way': {
     arrange: async (stage) => {
@@ -3066,28 +2870,15 @@ const situations: Record<string, Situation> = {
       await stage.type('');
       await stage.stop();
     },
-    sees: {
-      send: 'Stopping response (disabled)',
-      messages: ['First'],
-      queue: ['Second'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
-    },
-    sent: [
-      'send "First", key-1',
-      'send "Second", key-2',
-      'stop response 1, key-3',
-      'look up key-2',
-    ],
+    sees: { send: 'Stopping response (disabled)', messages: ['First', 'Second: Sending…'] },
+    sent: ['send "First", key-1', 'send "Second", key-2', 'stop response 1, key-3'],
     received: ['First (running)', 'Second (queued)'],
-    another: 'Send message',
+    another: 'Send message (disabled)',
     reloaded: {
       send: 'Stopping response (disabled)',
-      messages: ['First'],
-      queue: ['Second'],
-      actions: ['Edit queued message content', 'Remove queued message 1'],
+      messages: ['First', 'Second: Sent'],
+      sends: ['look up key-2'],
     },
-    presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
-    next: change.stopApart,
   },
   'another tab removes a waiting message': {
     arrange: async (stage) => {
@@ -3095,12 +2886,20 @@ const situations: Record<string, Situation> = {
       stage.service.removeElsewhere(stage.service.admitted[1]!);
       await stage.wait(15_000);
     },
-    sees: { send: 'Stop response', messages: ['First'] },
+    sees: {
+      send: 'Stop response',
+      messages: ['First', 'Second: Removed before it started'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+    },
     sent: ['send "First", key-1', 'send "Second", key-2'],
     received: ['First (running)', 'Second (cancelled)'],
     another: 'Queue message',
-    reloaded: { send: 'Stop response', messages: ['First'] },
-    next: change.removedElsewhere,
+    reloaded: {
+      send: 'Stop response',
+      messages: ['First', 'Second: Removed before it started'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+    },
+    presses: { 'Restore to draft': [] },
   },
   'another tab removes a message while its answer is on its way': {
     arrange: async (stage) => {
@@ -3114,12 +2913,20 @@ const situations: Record<string, Situation> = {
       answer(stage.service.receiptOf(stage.service.admitted[1]!));
       await stage.wait(15_000);
     },
-    sees: { send: 'Stop response', messages: ['First'] },
+    sees: {
+      send: 'Stop response',
+      messages: ['First', 'Second: Removed before it started'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+    },
     sent: ['send "First", key-1', 'send "Second", key-2', 'look up key-2'],
     received: ['First (running)', 'Second (cancelled)'],
     another: 'Queue message',
-    reloaded: { send: 'Stop response', messages: ['First'] },
-    next: change.removedElsewhere,
+    reloaded: {
+      send: 'Stop response',
+      messages: ['First', 'Second: Removed before it started'],
+      actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+    },
+    presses: { 'Restore to draft': [] },
   },
   'a removal met a change in another tab': {
     arrange: async (stage) => {
@@ -3133,7 +2940,7 @@ const situations: Record<string, Situation> = {
       messages: ['First'],
       queue: ['Second, from another tab'],
       actions: ['Edit queued message content', 'Remove queued message 1'],
-      status: ["We couldn't confirm that this message was removed. It may still be sent."],
+      status: ['This message was not removed. It may still be sent.'],
     },
     sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
     received: ['First (running)', 'Second, from another tab (queued)'],
@@ -3143,9 +2950,9 @@ const situations: Record<string, Situation> = {
       messages: ['First'],
       queue: ['Second, from another tab'],
       actions: ['Edit queued message content', 'Remove queued message 1'],
+      status: ['This message was not removed. It may still be sent.'],
     },
     presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
-    next: change.notApplied,
   },
   'an edit met a change in another tab': {
     arrange: async (stage) => {
@@ -3184,7 +2991,6 @@ const situations: Record<string, Situation> = {
       ],
     },
     presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
-    next: 'keep',
   },
   // The interruption is not taken for the message of the other tab, so the page still asks about it.
   'another tab waits with the same text, and interrupt and send never arrives': {
@@ -3200,24 +3006,17 @@ const situations: Record<string, Situation> = {
       await stage.finish(1);
     },
     sees: {
-      box: 'Continue',
-      messages: ['First', 'Continue', 'Continue: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: ['We couldn’t confirm your new message. Your draft is saved.Try again'],
-      saved: 'Continue',
+      messages: ['First', 'Continue', unanswered('Continue')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
     sent: ['send "First", key-1', 'stop response 1 and send "Continue", key-2'],
     received: ['First (completed)', 'Continue (completed)'],
-    another: 'Send message (disabled)',
+    another: 'Send message',
     reloaded: {
-      box: 'Continue',
-      messages: ['First', 'Continue', 'Continue: Awaiting confirmation'],
-      actions: ['Try again'],
-      status: ['We couldn’t confirm your new message. Your draft is saved.Try again'],
-      saved: 'Continue',
+      messages: ['First', 'Continue', unanswered('Continue')],
+      actions: ['Try again', 'Copy message', 'Dismiss'],
     },
-    presses: { 'Try again': ['stop response 1 and send "Continue", key-2'] },
-    next: change.unlocked,
+    presses: { 'Try again': [] },
   },
 };
 
@@ -3263,4 +3062,49 @@ describe.each(Object.entries(situations))('%s', (_, situation) => {
       await stage.press(label);
       expect(stage.sent(before)).toEqual(requests);
     });
+});
+
+/** Without the details of the Agent there is no conversation, so its error stands alone. */
+describe('a message without an answer, whose Agent cannot be read after a page load', () => {
+  it.each([
+    {
+      name: 'by itself after a failure that passes',
+      status: 503,
+      error: { actions: ['Try again (disabled)'], status: ['Opening Agent'] },
+      again: (stage: Stage) => stage.wait(10_000),
+    },
+    {
+      name: 'with "Try again" after a refusal',
+      status: 400,
+      error: { actions: ['Try again'], status: [expect.stringMatching(/^Agent unavailable/)] },
+      again: (stage: Stage) => stage.press('Try again'),
+    },
+  ])('is no longer in doubt once the Agent is read again $name', async (row) => {
+    const { status, error, again } = row;
+    opened = await openStage();
+    const stage = opened;
+    const { service } = stage;
+    const lost = () => Promise.reject(new TypeError('Failed to fetch'));
+    service.answers.push(answerLost);
+    service.state.lookups.push(lost, lost, lost);
+    await stage.send('Hello');
+    await stage.wait(200);
+    expect(stage.screen().messages).toEqual([expect.stringMatching(/^Hello: Awaiting/)]);
+
+    service.state.unreadable = status;
+    await stage.reload();
+    await stage.start(0);
+    await stage.finish(0);
+    const nothing = { box: 'absent', editable: false, send: 'absent' };
+    expect(stage.screen()).toEqual({ ...idle, ...nothing, ...error });
+
+    service.state.unreadable = false;
+    service.state.lookups.length = 0;
+    await again(stage);
+    await stage.wait(1000);
+    expect(stage.screen()).toEqual({ ...idle, messages: ['Hello'] });
+    expect(stage.sent().filter((line) => !line.startsWith('look up'))).toEqual([
+      'send "Hello", key-1',
+    ]);
+  });
 });

@@ -1,9 +1,9 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import type { ComposerSuggestionEditorHandle } from './ComposerSuggestionEditor';
 import type { AgentController } from './controllerTypes';
-import type { messageSubmission } from './messageSubmission';
+import { answerTo, type Input, type MessageRequest } from './live';
 import type { SuggestedReplySet } from './suggestions';
-import { confirmSuggestionSend, rememberSuggestionRequest } from './suggestionMetrics';
+import { confirmSuggestionSend } from './suggestionMetrics';
 
 function sameSet(left: SuggestedReplySet | undefined, right: SuggestedReplySet | undefined) {
   return (
@@ -20,39 +20,34 @@ function sameSet(left: SuggestedReplySet | undefined, right: SuggestedReplySet |
   );
 }
 
+interface AsAnswer {
+  readonly request: MessageRequest;
+  /** Its text has left the message box, and what is written next is another message. */
+  readonly saved: () => void;
+  readonly accepted: (commandId: string) => void;
+}
+
+/** The suggestions for the last answer, and the one that the person changes in the message box. */
 export function useSuggestionEditing(
   suggestions: SuggestedReplySet | undefined,
-  controller: AgentController,
+  input: Input,
   admissionAllowed: boolean,
 ) {
   const editorRef = useRef<ComposerSuggestionEditorHandle>(null);
   const [edited, setEdited] = useState<{ set: SuggestedReplySet; itemId: string }>();
   const [dismissed, setDismissed] = useState<SuggestedReplySet>();
-  const retained = controller.readSuggestionRequest?.();
-  const consumed =
-    suggestions !== undefined &&
-    retained?.state === 'accepted' &&
-    retained.answerContext?.turn_sequence === suggestions.scope.turn_sequence &&
-    retained.answerContext?.answer_sequence === suggestions.scope.answer_sequence;
+  // The record forgets a message that has run or was put away, so the page remembers it.
+  const consumed = suggestions !== undefined && isOver(input, suggestions);
   const source = consumed || sameSet(suggestions, dismissed) ? undefined : suggestions;
-  const currentSource = useRef(source);
-  useLayoutEffect(() => {
-    currentSource.current = source;
-    return () => {
-      currentSource.current = undefined;
-    };
-  }, [source]);
   if (consumed && !sameSet(suggestions, dismissed)) setDismissed(suggestions);
   if (edited && !sameSet(edited.set, source)) setEdited(undefined);
+  const selection = edited && sameSet(edited.set, source) ? edited : undefined;
   return {
     source,
-    contextualInput: sameSet(edited?.set, source) || retained?.state === 'pending',
+    contextualInput: selection !== undefined,
     admissionAllowed,
     inputAvailability(value: AgentController['inputAvailability']) {
-      return edited &&
-        sameSet(edited.set, source) &&
-        !admissionAllowed &&
-        retained?.state !== 'pending'
+      return selection && !admissionAllowed
         ? {
             ...value,
             allowed: false,
@@ -71,50 +66,25 @@ export function useSuggestionEditing(
           setEdited(applied ? { set: source, itemId: item.id } : undefined),
         );
     },
-    send(submit: ReturnType<typeof messageSubmission>, content: string, accepted: () => void) {
-      const selection = sameSet(source, edited?.set) ? edited : undefined;
-      const scope = selection?.set.scope;
-      if (
-        selection &&
-        !admissionAllowed &&
-        !(
-          retained?.state === 'pending' &&
-          retained.input === content &&
-          retained.answerContext?.answer_sequence === scope?.answer_sequence &&
-          retained.answerContext?.turn_sequence === scope?.turn_sequence
-        )
-      )
-        return Promise.resolve();
-      const request = submit(
-        content,
-        (receipt) => {
-          if (selection) confirmSuggestionSend(selection.set, selection.itemId, 'edited', receipt);
-          accepted();
-        },
-        scope,
-        (reason) => {
-          if (reason && scope) setDismissed(source);
-        },
-      );
-      return Promise.resolve(request).then(() => {
-        if (!selection || !sameSet(selection.set, currentSource.current)) return;
-        const input = controller.readSuggestionRequest?.();
-        if (
-          input?.input !== content ||
-          input.answerContext?.turn_sequence !== scope?.turn_sequence ||
-          input.answerContext?.answer_sequence !== scope?.answer_sequence
-        )
-          return;
-        if (input.state === 'pending')
-          rememberSuggestionRequest(selection.set, selection.itemId, 'edited', input.key);
-        else
-          confirmSuggestionSend(
-            selection.set,
-            selection.itemId,
-            'edited',
-            input.receipt ?? undefined,
-          );
-      });
+    /** What a message says about the suggestion that it was before the person changed it. */
+    asAnswer(): AsAnswer | undefined {
+      if (!selection) return undefined;
+      const { set, itemId } = selection;
+      return {
+        saved: () => setEdited(undefined),
+        request: { kind: 'answer', answer: set.scope, written: true },
+        accepted: (commandId) => confirmSuggestionSend(set, itemId, 'edited', commandId),
+      };
     },
   };
+}
+
+/** One of them has arrived, or none can arrive any more. */
+function isOver(input: Input, { scope }: SuggestedReplySet) {
+  const delivery = answerTo(input, scope)?.delivery;
+  return (
+    delivery?.phase === 'accepted' ||
+    delivery?.phase === 'ended' ||
+    (delivery?.phase === 'refused' && delivery.closed === true)
+  );
 }

@@ -655,16 +655,16 @@ const situations: Record<string, Situation> = {
       await stage.chooseInterrupt('Do this first');
       await stage.press('Interrupt with message');
     },
+    // The message says itself that nobody knows whether it arrived. The reply can still be stopped.
     sees: {
-      ...unresolved,
-      // The unsent text is still in the composer, so its button sends.
-      button: 'absent',
-      describedAs: undefined,
+      header: 'Working',
+      button: 'Stop response',
+      describedAs: 'Esc to stop Running Sandbox commands may continue.',
       actions: [],
-      status: [
-        'We couldn’t confirm your new message. Your draft is saved.Try again',
-        'The reply is still running.',
-      ],
+      status: ['Working'],
+    },
+    presses: {
+      'Stop response': ['read the response', 'stop, key-2, revision 10', 'read the delivery'],
     },
   },
 

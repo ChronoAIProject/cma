@@ -1,7 +1,6 @@
 import * as controlReadiness from './controlReadiness';
 import { useAgentTitle } from './useAgentTitle';
 import { usePreparation } from './usePreparation';
-import { queueObservationRevision } from './queueObservationRevision';
 import {
   useCallback,
   useEffect,
@@ -19,15 +18,13 @@ import { accessCheckedInputAvailability, useSandboxInput } from './sandboxInput'
 import { useSelectedAgent, type LiveAgent, type StreamView } from './live';
 import { discardOpeningReads } from './transport/openingReads';
 import { useAgentActions } from './actions';
-import { sameStopResponse } from './useStopCommands';
-import { useAgentActionError } from './actionError';
-import { completedInterruptTarget, confirmOrdinaryInput } from './transport/interruption';
-import { useQueuedInputs } from './transport/queuedInputsStatus';
-import { usePresentedAgent, usePresentedRetainedInputs } from './presentation';
+import { useAgentMessages } from './useAgentMessages';
+import { usePresentedAgent } from './presentation';
 import { useAgentSummary } from './useAgentSummary';
 import { usePageObserved } from '../data/readScheduler';
 import { useResourceAuthority } from '../data/resourceQuery';
 import type { AgentCommand, AgentController, AgentControllerOptions } from './controllerTypes';
+import type { AgentV2Session } from './transport/client';
 export type { AgentCommand, AgentController } from './controllerTypes';
 export type { AgentResourceState, ApprovalDecision } from './controllerTypes';
 export function useAgentController(
@@ -38,9 +35,8 @@ export function useAgentController(
   const { suspended, lineage, retained } = useControllerMode(client, agentId, options);
   const [, setRequestRevision] = useState(0);
   const [pending, setPending] = useState<AgentCommand>();
-  const [actionError, setActionError, recoverInputError] = useAgentActionError();
+  const [actionError, setActionError] = useState<string>();
   const actionAbortRef = useRef<AbortController | undefined>(undefined);
-  const actionKindRef = useRef<AgentCommand | undefined>(undefined);
   const { epoch, enabled } = useResourceAuthority();
   const observed = usePageObserved();
   const access = useMemo(
@@ -54,10 +50,10 @@ export function useAgentController(
     stop: stopState,
     actionProblem,
     stream,
-    reconnects,
-    renewals,
     resumedAt,
     preparation,
+    input,
+    listUnreadable,
     stateRef,
   } = useSelectedAgent(client, options.viewerId, agentId, access);
   const { update: setState, identityChanged: onIdentityChange, refreshDetails } = live;
@@ -65,7 +61,6 @@ export function useAgentController(
     inputAvailability,
     resourceAvailability,
     progressObservation,
-    requireInputProof,
     verifyInput,
     observeTerminal,
     refreshParent,
@@ -117,17 +112,19 @@ export function useAgentController(
   const terminal = conversation?.lastClosedResponse;
   useLayoutEffect(() => observeTerminal(terminal), [observeTerminal, terminal]);
   const activeTurn = conversation?.activeRunId !== undefined;
-  const responseTarget = activeTurn ? conversation?.responseBinding : undefined;
   /** What a person has dismissed. The next loss or failure is another one and is shown again. */
   const [hidden, hide] = useState<{ stream?: StreamView; preparation?: unknown }>({});
   const streamError = stream === hidden.stream ? undefined : streamNotice(stream);
   const [keys] = useState(() => new CommandKeys());
   const failed = state.status === 'error';
   useEffect(() => {
-    if (!failed) return;
-    actionAbortRef.current?.abort();
-    setActionError(undefined);
-  }, [failed, setActionError]);
+    if (failed) actionAbortRef.current?.abort();
+  }, [failed]);
+  const [hadFailed, setHadFailed] = useState(failed);
+  if (failed !== hadFailed) {
+    setHadFailed(failed);
+    if (failed) setActionError(undefined);
+  }
   // What an earlier visit left behind says nothing about this one.
   const [visit, setVisit] = useState({ live, epoch });
   if (visit.live !== live || visit.epoch !== epoch) {
@@ -148,7 +145,7 @@ export function useAgentController(
     // An explicit retry requires fresh history even when navigation warmed the Agent.
     if (agentId !== undefined) discardOpeningReads(client, agentId);
     if (live.reload()) setActionError(undefined);
-  }, [client, agentId, live, setActionError]);
+  }, [client, agentId, live]);
   const historyUnavailable =
     state.status === 'ready' && state.detail.id === agentId && state.historyUnavailable === true;
   const historyLoading =
@@ -170,19 +167,23 @@ export function useAgentController(
     return () => {
       const controller = actionAbortRef.current;
       controller?.abort();
-      if (actionAbortRef.current === controller) {
-        actionAbortRef.current = undefined;
-        actionKindRef.current = undefined;
-      }
+      if (actionAbortRef.current === controller) actionAbortRef.current = undefined;
     };
   }, [agentId, client, options.viewerId, suspended]);
   const applyAgentTitle = useAgentTitle(agentId, setState);
+  const messages = useAgentMessages({
+    live,
+    state,
+    suspended,
+    inputAvailability,
+    verifyInput,
+    setActionError,
+  });
   const {
-    run,
+    approve,
     restart,
     stop: stopActions,
     recoverPending,
-    initialSend,
   } = useAgentActions({
     agentId: suspended ? undefined : agentId,
     client,
@@ -190,10 +191,8 @@ export function useAgentController(
     commandsBlocked: !controlReady,
     activeTurn,
     inputAvailability,
-    requireInputProof,
     verifyInput,
     actionAbortRef,
-    actionKindRef,
     stateRef,
     keys,
     v2,
@@ -208,39 +207,18 @@ export function useAgentController(
     displayed: state,
   });
   const presented = usePresentedAgent(state, summary);
-  const legacy = client.agentTransport?.legacySession(
-    suspended ? undefined : agentId,
-    options.viewerId,
-  );
-  const retainedInputs = usePresentedRetainedInputs(
-    v2,
-    legacy,
-    pending,
-    onIdentityChange,
-    recoverInputError,
-    renewals,
-  );
-  const queuedInputs = useQueuedInputs(
-    selectedV2,
-    controlReady,
-    activeTurn,
-    state.status === 'ready' ? queueObservationRevision(state.conversation) : '',
-    onIdentityChange,
-    selectedV2?.admittedInputCount,
-    conversation?.messages,
-    responseTarget,
-    reconnects,
-  );
   return {
     live,
     retained,
-    ...retainedInputs,
-    queuedInputs: v2 === undefined ? undefined : queuedInputs,
+    input,
+    listUnreadable,
+    messages,
+    pendingControl: v2 && hasUnansweredAction(v2),
     controlNotice: suspended ? undefined : actionNotice(actionProblem),
     controlBaselineReady: controlReady,
     stop: stopState,
     controlsUnavailable: controlReadiness.controlsUnavailable(state, v2 !== undefined, suspended),
-    recoverPending: v2 === undefined && legacy === undefined ? undefined : recoverPending,
+    recoverPending: v2 && recoverPending,
     state: presented,
     inputAvailability: accessCheckedInputAvailability(inputAvailability, suspended),
     resourceAvailability: suspended
@@ -249,7 +227,6 @@ export function useAgentController(
     progressObservation,
     setupAuthority,
     pending: pending ?? (controlReadiness.restartPending(state) ? 'restart' : undefined),
-    initialSendPending: pending === 'send' && initialSend,
     actionError: actionError ?? preparationError ?? streamError,
     streamError,
     reload,
@@ -259,29 +236,17 @@ export function useAgentController(
       setActionError(undefined);
       hide({ stream, preparation: preparation.failure });
     },
-    send: (content, onAccepted, onReceiptObserved, onRefused, answerContext) =>
-      run(content, onAccepted, onReceiptObserved, onRefused, 'send', undefined, answerContext),
-    steer:
-      v2 === undefined
-        ? undefined
-        : (content, onAccepted, onReceiptObserved, onRefused) =>
-            run(content, onAccepted, onReceiptObserved, onRefused, 'steer'),
-    interruptWithMessage:
-      v2 === undefined
-        ? undefined
-        : async (content, onAccepted, onReceiptObserved, onRefused, onOrdinaryInput) => {
-            if (!sameStopResponse(state, stateRef.current)) {
-              if (!completedInterruptTarget(state, stateRef.current)) return onRefused?.();
-              return run(content, onAccepted, onReceiptObserved, onRefused, 'send', {
-                confirm: () => confirmOrdinaryInput(state, stateRef.current, onOrdinaryInput),
-              });
-            }
-            await run(content, onAccepted, onReceiptObserved, onRefused, 'interrupt', {
-              notify: onOrdinaryInput,
-            });
-          },
-    approve: (approvalId, decision) => run({ id: approvalId, decision }),
+    approve,
     restart,
     ...stopActions,
   };
+}
+
+/** The record cannot be read any more once another account has signed in. */
+function hasUnansweredAction({ journal }: AgentV2Session) {
+  try {
+    return journal.saved.readControl()?.commandId === null;
+  } catch {
+    return false;
+  }
 }

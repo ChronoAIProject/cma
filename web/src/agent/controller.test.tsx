@@ -1,14 +1,16 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../api/types';
 import { deferred } from '../data/testing/deferred.test-support';
 import { readableClient } from '../test/agentController';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE } from '../test/agent';
 import { useAgentController } from './controller';
 import { loadAgent } from './loadAgent.fixture';
+import { olderProtocol } from './olderProtocol.fixture';
 import { ApiError } from '@cma/client';
 import { failureMessage } from './failureMessage';
 
+beforeEach(() => sessionStorage.clear());
 afterEach(() => vi.useRealTimers());
 
 describe('Agent controller loading', () => {
@@ -47,8 +49,10 @@ describe('Agent controller loading', () => {
         );
       return { items: events.slice(2) };
     });
-    const client = readableClient({ readAgentEvents, runAgent: vi.fn() });
-    const { result, unmount } = renderHook(() => useAgentController(client, 'agt_1'));
+    const client = readableClient({ ...olderProtocol(), readAgentEvents, runAgent: vi.fn() });
+    const { result, unmount } = renderHook(() =>
+      useAgentController(client, 'agt_1', { viewerId: 'alice' }),
+    );
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(result.current.state).toMatchObject({
       status: 'ready',
@@ -62,7 +66,10 @@ describe('Agent controller loading', () => {
       },
     });
     expect(client.replayAgent).toHaveBeenCalledWith('agt_1', expect.objectContaining({ after: 4 }));
-    await act(() => result.current.send('Continue while activity recovers'));
+    await act(async () => {
+      expect(result.current.messages.send('Continue while activity recovers')).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(client.runAgent).toHaveBeenCalledOnce();
     failSecondPage = false;
     await act(() => vi.advanceTimersByTimeAsync(5000));

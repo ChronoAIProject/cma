@@ -162,7 +162,7 @@ export function responsesConnection(
         },
         onEvent(frame) {
           signal.throwIfAborted();
-          session.journal.read();
+          session.journal.requireCurrent();
           confirm = terminalFrameTiming(frame, stream);
           const change: Change = (current, held) => {
             const next = hydration.applyV2(current, frame, agentId, held !== 'complete');

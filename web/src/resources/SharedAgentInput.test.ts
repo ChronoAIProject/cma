@@ -314,6 +314,25 @@ it('keeps the text in the box if the tab cannot save the message', async () => {
   expect(posts(service)).toEqual([]);
 });
 
+it('says so if the messages that the tab had saved cannot be read', async () => {
+  const service = sharedService();
+  const first = await openPage(service);
+  await first.write('Hello');
+  first.input.close();
+  const record = Object.keys(sessionStorage).find((key) => key.includes(':messages:'))!;
+  sessionStorage.setItem(record, '{');
+  const page = await openPage(service);
+  expect(page.lines()).toEqual([]);
+  expect(page.input.snapshot().error).toBe(
+    'Messages saved in this browser could not be read. Check the conversation before you send again.',
+  );
+  // The next message can go out, and the record is whole again.
+  await page.write('Next');
+  expect(page.input.snapshot().error).toBeUndefined();
+  page.input.close();
+  expect((await openPage(service)).input.snapshot().error).toBeUndefined();
+});
+
 it('keeps a text in the box that the server never takes, and goes on with the next one', async () => {
   const longest = 'ä'.repeat(128 * 1024);
   const service = sharedService();

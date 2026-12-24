@@ -160,6 +160,8 @@ async function setup(legacy = false, suggestedReplies?: SuggestedReplySet, lostS
   };
 }
 
+const group = () => screen.getByRole('region', { name: 'Next you can ask' });
+
 it('unlocks a suggestion blocked by an unconfirmed model and keeps the manual draft', async () => {
   const user = userEvent.setup();
   const { fixture, field, suggestion } = await setup(false, undefined, true);
@@ -179,12 +181,10 @@ it('recovers a double-clicked suggestion with its original request while retaini
   fixture.post.mockRejectedValueOnce(new TypeError('Response lost'));
   fireEvent.click(suggestion);
   fireEvent.click(suggestion);
-  const group = screen.getByRole('region', { name: 'Next you can ask' });
-  expect(within(group).getByRole('status')).toHaveTextContent('Sending suggestion');
-  await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
-  expect(within(group).getByRole('status')).toHaveTextContent(
-    'Awaiting confirmation — recover the pending request.',
-  );
+  expect(within(group()).getByRole('status')).toHaveTextContent('Sending suggestion');
+  const recover = await screen.findByRole('button', { name: 'Try again' });
+  expect(screen.getByText('Awaiting confirmation')).toBeVisible();
+  expect(within(group()).getByRole('status')).toHaveTextContent('Awaiting confirmation.');
   expect(field).toHaveValue('Keep the budget limit.');
   expect(suggestion).toBeDisabled();
   const original = fixture.post.mock.calls[0]![0]!;
@@ -193,7 +193,6 @@ it('recovers a double-clicked suggestion with its original request while retaini
     stream: true,
     answer_context: { turn_sequence: 1, answer_sequence: 3 },
   });
-  const recover = await screen.findByRole('button', { name: 'Recover pending request' });
   fixture.inputReceipt.mockImplementationOnce(async () => completedInputReceipt());
   fireEvent.click(recover);
   await waitFor(() =>
@@ -242,7 +241,8 @@ it('allows the same visible suggestion to be retried after a definitive refusal'
     ),
   );
   fireEvent.click(suggestion);
-  await screen.findByText('Not sent', { selector: '.message__delivery' });
+  await screen.findByText('Not sent');
+  expect(within(group()).getByRole('status')).toHaveTextContent('Suggestion not sent. Try again.');
   await waitFor(() => expect(suggestion).toBeEnabled());
   fireEvent.click(suggestion);
   await waitFor(() =>
@@ -270,7 +270,7 @@ it('removes a suggestion when another tab has invalidated its answer at admissio
     ),
   );
   fireEvent.click(suggestion);
-  await screen.findByText('Not sent', { selector: '.message__delivery' });
+  await screen.findByText('Not sent');
   expect(screen.queryByRole('region', { name: 'Next you can ask' })).not.toBeInTheDocument();
   expect(field).toHaveValue('Keep the budget limit.');
 });
@@ -295,7 +295,7 @@ it('leaves manual sending available when the selected server cannot admit scoped
     'Suggested replies are unavailable on this server. Continue in the message composer.',
   );
   expect(screen.queryByRole('region', { name: 'Next you can ask' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Recover pending request' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
   expect(field).toHaveValue('Keep the budget limit.');
   fixture.post.mockResolvedValueOnce(accepted());
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
@@ -324,8 +324,8 @@ it('recovers an AG-UI suggestion using the same key, scope and visible text', as
   const { fixture, field, suggestion } = await setup(true);
   fixture.post.mockRejectedValueOnce(new TypeError('Receipt lost'));
   fireEvent.click(suggestion);
-  await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
-  const recovery = await screen.findByRole('button', { name: 'Recover pending request' });
+  await screen.findByText('Awaiting confirmation');
+  const recovery = await screen.findByRole('button', { name: 'Try again' });
   const original = fixture.post.mock.calls[0]![0]!;
   fixture.inputReceipt.mockImplementationOnce(async () =>
     json({ threadId: 'agt_1', runId: '5', status: 'completed' }),
@@ -347,13 +347,13 @@ it('keeps a lost suggestion receipt locked after refreshing the conversation', a
   const { fixture, suggestion, remount } = await setup();
   fixture.post.mockRejectedValueOnce(new TypeError('Receipt lost'));
   fireEvent.click(suggestion);
-  await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
+  await screen.findByText('Awaiting confirmation');
   remount();
   const restored = await screen.findByRole('button', {
     name: 'Add explicit comparison criteria and explain the trade-offs.',
   });
   expect(restored).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Recover pending request' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled();
 });
 
 it('keeps the accepted answer suggestion collapsed after refreshing the conversation', async () => {
@@ -425,12 +425,22 @@ it('does not offer a template for a completed unrelated follow-up', async () => 
   expect(field).toHaveValue('Keep the budget limit.');
 });
 
-it('disables suggestions while a manual message is awaiting confirmation', async () => {
+it('sends a suggestion beside a manual message without an answer, each with its own key', async () => {
   const { fixture, suggestion } = await setup();
   fixture.post.mockRejectedValueOnce(new TypeError('Receipt lost'));
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-  await screen.findByText('Awaiting confirmation', { selector: '.message__delivery' });
-  expect(suggestion).toBeDisabled();
+  await screen.findByText('Awaiting confirmation');
+  await waitFor(() => expect(suggestion).toBeEnabled());
+  fireEvent.click(suggestion);
+  await waitFor(() => expect(fixture.post).toHaveBeenCalledTimes(2));
+  const [first, second] = fixture.post.mock.calls.map(([init]) => ({
+    key: new Headers(init!.headers).get('Idempotency-Key'),
+    body: JSON.parse(String(init!.body)),
+  }));
+  expect(second!.key).not.toBe(first!.key);
+  // If the first one did arrive, the server refuses this one, because the conversation went on.
+  expect(second!.body.answer_context).toEqual({ turn_sequence: 1, answer_sequence: 3 });
+  expect(screen.getByText('Awaiting confirmation')).toBeVisible();
 });
 
 it('renders three scoped candidates and sends the keyboard-selected full text without trimming', async () => {
@@ -452,13 +462,12 @@ it('renders three scoped candidates and sends the keyboard-selected full text wi
       { id: 'cost', rank: 2, text: visible },
     ],
   });
-  const group = screen.getByRole('region', { name: 'Next you can ask' });
-  const buttons = within(group).getAllByRole('button');
+  const buttons = within(group()).getAllByRole('button');
   expect(buttons).toHaveLength(6);
   expect(
-    within(group).getAllByRole('button', { name: /Edit suggestion \d before sending/ }),
+    within(group()).getAllByRole('button', { name: /Edit suggestion \d before sending/ }),
   ).toHaveLength(3);
-  const selected = within(group).getByRole('button', { name: /Keep all constraints/ });
+  const selected = within(group()).getByRole('button', { name: /Keep all constraints/ });
   expect(selected).toHaveTextContent('Explain the cost of café hosting.');
   selected.focus();
   await userEvent.setup().keyboard('{Enter}');

@@ -1,6 +1,5 @@
 import type { CmaWebClient } from '../../api/client';
 import type { AgentLiveEvent } from '../../api/types';
-import { legacyAgentInput } from '../legacyAgentInput';
 import type { MessageRequests, OpenConversation } from '../live/connection';
 import { isOrdinary, MessageNotStartedError, type OrdinaryMessage } from '../live/inputDelivery';
 import { changeServer, interruption, messageServer } from '../live/messageServer';
@@ -33,8 +32,12 @@ export function aguiMessages(
   { answer, signal }: OpenConversation,
 ): MessageRequests {
   const { agentId } = session.journal;
-  const body = ({ id, text, request }: OrdinaryMessage) =>
-    legacyAgentInput(agentId, id, text, request.kind === 'answer' ? request.answer : undefined);
+  const body = ({ id, text, request }: OrdinaryMessage) => ({
+    threadId: agentId,
+    runId: id,
+    messages: [{ role: 'user' as const, content: text }],
+    ...(request.kind === 'answer' && { forwardedProps: { answerContext: request.answer } }),
+  });
   return {
     async find(message) {
       const options = { idempotencyKey: message.id, timeoutMs: QUESTION_MS };
@@ -53,10 +56,12 @@ export function aguiMessages(
           // An error alone does not say whether the server has the message.
           if (!accepted && event.type !== 'RUN_ERROR') {
             accepted = true;
-            // From now on nobody has to wait, and a page that is closed needs no events.
+            // From now on nobody has to wait, and whoever does not read needs no events.
             const end = () => stream.abort();
-            if (signal.aborted) end();
-            else signal.addEventListener('abort', end, { signal: stream.signal });
+            if (!reading || reading.signal.aborted || signal.aborted) end();
+            else
+              for (const over of [reading.signal, signal])
+                over.addEventListener('abort', end, { signal: stream.signal });
             resolve({ commandId: event.runId });
           }
           if (!stream.signal.aborted) reading?.read(event);

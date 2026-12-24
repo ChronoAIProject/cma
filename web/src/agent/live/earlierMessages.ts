@@ -1,8 +1,8 @@
-import { InterruptionJournal } from '../transport/interruptionJournal';
+import { readInterruption } from '../transport/interruptionJournal';
 import { parseRecord } from '../transport/journalRecord';
-import { LegacySuggestionJournal } from '../transport/legacySuggestionJournal';
+import { readSuggestion } from '../transport/legacySuggestionJournal';
 import {
-  QueuedInputJournal,
+  QueuedInputRecords,
   quietOutcome,
   type ManagedQueuedCommand,
   type QueuedInputIntent,
@@ -47,7 +47,7 @@ export function earlierMessages(place: RecordPlace): Pick<SavedInput, 'messages'
   const record = protocolRecord(place);
   if (!record) return { messages: [], changes: [] };
   if (record.transport === 'agui') {
-    const saved = new LegacySuggestionJournal(storage, keys.suggestion, noCheck, noKey).read();
+    const saved = readSuggestion(storage, keys.suggestion);
     // An accepted one has ended, because nobody can ask this protocol what became of it.
     if (!saved || saved.receipt) return { messages: [], changes: [] };
     const { key, input, answerContext } = saved;
@@ -63,7 +63,7 @@ export function earlierMessages(place: RecordPlace): Pick<SavedInput, 'messages'
       : { kind: 'message', afterTurn: afterTurnSequence };
     own.push(sent(key, text, request, receipt));
   }
-  const interruption = new InterruptionJournal(storage, keys.interruption, noCheck).read();
+  const interruption = readInterruption(storage, keys.interruption);
   if (interruption) {
     const { key, responseId, body, receipt } = interruption;
     own.push(sent(key, body.text, { kind: 'interrupt', ...target(responseId, body) }, receipt));
@@ -74,7 +74,7 @@ export function earlierMessages(place: RecordPlace): Pick<SavedInput, 'messages'
     const admitted = commandId === null ? null : { commandId };
     own.push(sent(key, control.body.command.text, request, admitted));
   }
-  const queued = new QueuedInputJournal(storage, keys.queued, noCheck);
+  const queued = new QueuedInputRecords(storage, keys.queued);
   return {
     messages: withQueue(own, queued),
     changes: [
@@ -85,7 +85,7 @@ export function earlierMessages(place: RecordPlace): Pick<SavedInput, 'messages'
 }
 
 /** That version saved the text of everything in the queue, but not who sent it. */
-function withQueue(own: readonly OwnMessage[], queued: QueuedInputJournal): InputMessage[] {
+function withQueue(own: readonly OwnMessage[], queued: QueuedInputRecords): InputMessage[] {
   const texts = queued.confirmedEdits();
   const proofs = queued.observations();
   const dismissed = queued.dismissedExpiries();
@@ -182,8 +182,3 @@ const change =
     text,
     phase,
   });
-
-const noCheck = () => {};
-const noKey = () => {
-  throw new Error('Earlier records are only read here.');
-};

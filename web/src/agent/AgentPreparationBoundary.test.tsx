@@ -11,7 +11,7 @@ import { lifecycleRecoveryKey } from '../create/lifecycleIntentStorage';
 import { retainPreparationDraftOwner } from '../preparation/preparationDraftIdentity';
 import { readPreparationDraft, savePreparationDraft } from '../preparation/preparationDraftStorage';
 import { AgentSurface } from './AgentSurface';
-import { controller } from './AgentSurface.fixture';
+import { controller, messageCommands } from './AgentSurface.fixture';
 import { conversationFromTranscript } from './conversation';
 import { useAgentDraft } from './draft';
 import { readAgentDraft, saveAgentDraft } from './draftStorage';
@@ -61,7 +61,7 @@ afterEach(() => {
 function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAgentLifecycle']>) {
   let operation = queued;
   const create = vi.fn();
-  const send = vi.fn();
+  const send = vi.fn(() => true);
   const onNavigate = vi.fn();
   const read = vi.fn(readStatus ?? (async () => operation));
   const client = agentClient({ readAgentLifecycle: read, createAgentLifecycle: create });
@@ -155,7 +155,7 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
           }}
           firstSendContext={{ authEpoch, visible: true }}
           controller={controller(state, undefined, {
-            send,
+            messages: messageCommands({ send }),
             inputAvailability: { allowed: inputAllowed },
             setupAuthority: authority && {
               startedAt: authority.startedAt,

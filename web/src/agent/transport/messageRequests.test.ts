@@ -30,7 +30,8 @@ function older() {
     });
   });
   const findOlderInput = vi.fn<AgentV2Session['findOlderInput']>();
-  const reading = { read: vi.fn(), end: vi.fn() };
+  const over = new AbortController();
+  const reading = { read: vi.fn(), end: vi.fn(), signal: over.signal };
   const page = new AbortController();
   const requests = aguiMessages(
     { runAgent } as unknown as Parameters<typeof aguiMessages>[0],
@@ -38,7 +39,7 @@ function older() {
     { answer: () => reading, signal: page.signal },
   );
   return {
-    ...{ requests, runAgent, findOlderInput, reading, page },
+    ...{ requests, runAgent, findOlderInput, reading, page, over },
     event: (next: AgentLiveEvent) => onEvent(next),
     end: (error?: unknown) => end(error),
     sent: () => sent,
@@ -102,15 +103,18 @@ describe('a message in the older protocol', () => {
     expect(page.reading.read).not.toHaveBeenCalled();
   });
 
-  it('ends the events of an answer when its page is closed', async () => {
-    const page = older();
-    const submitted = page.submit();
-    page.event(event('RUN_STARTED'));
-    await submitted;
-    expect(page.sent().signal.aborted).toBe(false);
-    page.page.abort();
-    expect(page.sent().signal.aborted).toBe(true);
-  });
+  it.each(['page', 'over'] as const)(
+    'ends the events of an answer that nobody reads (%s)',
+    async (end) => {
+      const page = older();
+      const submitted = page.submit();
+      page.event(event('RUN_STARTED'));
+      await submitted;
+      expect(page.sent().signal.aborted).toBe(false);
+      page[end].abort();
+      expect(page.sent().signal.aborted).toBe(true);
+    },
+  );
 
   it('is looked for with the same body', async () => {
     const page = older();

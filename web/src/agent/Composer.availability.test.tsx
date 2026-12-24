@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { it, expect, vi } from 'vitest';
 import { Composer } from './Composer';
 import type { ComposerProps } from './ComposerProps';
+import { aPress } from './messagePress.fixture';
 
 function readyComposer(props: Partial<ComposerProps> = {}) {
   return (
@@ -44,9 +45,9 @@ it('keeps a draft editable while every submission path respects the input hold',
   expect(field).toHaveValue('Keep this draft');
 });
 
-it('keeps focus and the held draft on release and clears it only on acceptance', async () => {
+it('keeps focus and the held draft on release and clears it only once the message is saved', async () => {
   const user = userEvent.setup();
-  const onSend = vi.fn<(text: string, accepted: () => void) => void>();
+  const onSend = vi.fn<ComposerProps['onSend']>();
   const view = render(readyComposer({ onSend, inputAvailability: held }));
   const field = messageField();
   await user.type(field, 'Keep this draft');
@@ -61,11 +62,11 @@ it('keeps focus and the held draft on release and clears it only on acceptance',
   expect(sendButton()).not.toHaveAccessibleDescription(/Draft only/);
   expect(sendButton()).toBeEnabled();
   await user.keyboard('{Enter}');
-  expect(onSend).toHaveBeenCalledExactlyOnceWith('Keep this draft', expect.any(Function));
+  expect(onSend).toHaveBeenCalledExactlyOnceWith('Keep this draft', aPress);
   expect(field).toHaveValue('Keep this draft');
   const submission = onSend.mock.calls[0];
   if (!submission) throw new Error('Expected a submitted draft');
-  act(submission[1]);
+  act(submission[1].saved);
   expect(field).toHaveValue('');
   expect(field).toHaveAttribute('placeholder', 'Reply to Chrono Agent…');
   expect(sendButton()).toBeDisabled();
@@ -96,7 +97,7 @@ it.each(['queue', 'interrupt'] as const)(
 it('holds a V2 Queue draft until input is available and keeps legacy Stop available', async () => {
   const user = userEvent.setup();
   const onStop = vi.fn();
-  const onSend = vi.fn((_text: string, accepted: () => void) => accepted());
+  const onSend = vi.fn<ComposerProps['onSend']>((_text, { saved }) => saved());
   const running = {
     status: 'working',
     running: true,
@@ -116,7 +117,7 @@ it('holds a V2 Queue draft until input is available and keeps legacy Stop availa
   view.rerender(readyComposer({ ...running, queueWhileRunning: true }));
   expect(queue).toBeEnabled();
   await user.click(queue);
-  expect(onSend).toHaveBeenCalledExactlyOnceWith('Queue this draft', expect.any(Function));
+  expect(onSend).toHaveBeenCalledExactlyOnceWith('Queue this draft', aPress);
   view.rerender(readyComposer(running));
   await user.type(field, 'Keep this follow-up');
   expect(screen.getByText('Draft only')).toBeVisible();

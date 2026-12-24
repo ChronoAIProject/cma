@@ -1,12 +1,14 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import type { AgentLiveEvent, SandboxDetail } from '../api/types';
 import { deferred } from '../data/testing/deferred.test-support';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from '../test/agent';
 import { sandboxFixture } from '../test/hierarchy';
 import { useAgentController } from './controller';
+import { olderProtocol } from './olderProtocol.fixture';
 
+beforeEach(() => sessionStorage.clear());
 afterEach(() => vi.useRealTimers());
 
 const saving: SandboxDetail = {
@@ -31,10 +33,16 @@ const pausing: SandboxDetail = {
 
 it('guards direct sends and approvals during an operator Pause without affecting retained history', async () => {
   const runAgent = vi.fn();
-  const client = agentClient({ readSandbox: async () => pausing, runAgent });
-  const { result } = renderHook(() => useAgentController(client, 'agt_1'));
+  const client = agentClient({
+    ...olderProtocol(),
+    readSandbox: async () => pausing,
+    runAgent,
+  });
+  const { result } = renderHook(() => useAgentController(client, 'agt_1', { viewerId: 'alice' }));
   await waitFor(() => expect(result.current.inputAvailability.notice).toContain('Pausing'));
-  await act(() => result.current.send('Do not queue during Pause'));
+  act(() => {
+    expect(result.current.messages.send('Do not queue during Pause')).toBe(false);
+  });
   await act(() => result.current.approve('approval-local', 'allow'));
   expect(runAgent).not.toHaveBeenCalled();
   expect(result.current.state).toMatchObject({
@@ -56,12 +64,14 @@ it('guards sends and approvals during capture, missing metadata and stale reads 
     .mockResolvedValueOnce({ ...sandboxFixture(), lifecycle: undefined })
     .mockResolvedValue(sandboxFixture());
   const runAgent = vi.fn().mockResolvedValue(undefined);
-  const client = agentClient({ readSandbox, runAgent });
-  const { result } = renderHook(() => useAgentController(client, 'agt_1'));
+  const client = agentClient({ ...olderProtocol(), readSandbox, runAgent });
+  const { result } = renderHook(() => useAgentController(client, 'agt_1', { viewerId: 'alice' }));
   await act(() => vi.advanceTimersByTimeAsync(0));
   for (const delay of [0, 1500, 1500]) {
     await act(() => vi.advanceTimersByTimeAsync(delay));
-    await act(() => result.current.send('Keep this input'));
+    act(() => {
+      expect(result.current.messages.send('Keep this input')).toBe(false);
+    });
     await act(() => result.current.approve('approval-local', 'allow'));
     expect(runAgent).not.toHaveBeenCalled();
     expect(result.current.state).toMatchObject({
@@ -74,7 +84,10 @@ it('guards sends and approvals during capture, missing metadata and stale reads 
     });
   }
   await act(() => vi.advanceTimersByTimeAsync(6000));
-  await act(() => result.current.send('Explicit retry'));
+  await act(async () => {
+    expect(result.current.messages.send('Explicit retry')).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+  });
   await act(() => result.current.approve('approval-local', 'allow'));
   expect(runAgent).toHaveBeenCalledTimes(2);
 });
@@ -82,21 +95,24 @@ it('guards sends and approvals during capture, missing metadata and stale reads 
 it('permits a normal paused message and never consults Pause eligibility for it', async () => {
   const runAgent = vi.fn().mockResolvedValue(undefined);
   const client = agentClient({
+    ...olderProtocol(),
     readAgent: async () => ({ ...AGENT_DETAIL, status: 'paused' }),
     readSandbox: async () => sandboxFixture('paused'),
     runAgent,
   });
-  const { result } = renderHook(() => useAgentController(client, 'agt_1'));
+  const { result } = renderHook(() => useAgentController(client, 'agt_1', { viewerId: 'alice' }));
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
-  await act(() => result.current.send('Continue from pause'));
-  expect(runAgent).toHaveBeenCalledOnce();
+  act(() => {
+    result.current.messages.send('Continue from pause');
+  });
+  await waitFor(() => expect(runAgent).toHaveBeenCalledOnce());
 });
 
 it.each(['paused', 'retired', 'replaced', 'revoked', 'active'] as const)(
   'checks %s after Send instead of admitting from a retry already in flight',
   async (status) => {
     vi.useFakeTimers();
-    const active = sandboxFixture();
+    const active: SandboxDetail = { ...sandboxFixture(), owner: 'alice' };
     const beforeSend = deferred<SandboxDetail>();
     const afterSend = deferred<SandboxDetail>();
     const readSandbox = vi
@@ -106,8 +122,8 @@ it.each(['paused', 'retired', 'replaced', 'revoked', 'active'] as const)(
       .mockReturnValueOnce(beforeSend.promise)
       .mockReturnValueOnce(afterSend.promise);
     const runAgent = vi.fn().mockResolvedValue(undefined);
-    const client = agentClient({ readSandbox, runAgent });
-    const { result } = renderHook(() => useAgentController(client, 'agt_1'));
+    const client = agentClient({ ...olderProtocol(), readSandbox, runAgent });
+    const { result } = renderHook(() => useAgentController(client, 'agt_1', { viewerId: 'alice' }));
     const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
     await advance(0);
     await advance(60_000);
@@ -116,9 +132,9 @@ it.each(['paused', 'retired', 'replaced', 'revoked', 'active'] as const)(
     expect(readSandbox).toHaveBeenCalledTimes(3);
 
     const accepted = vi.fn();
-    let sending: Promise<void> | undefined;
-    act(() => {
-      sending = result.current.send('Keep this draft', accepted);
+    await act(async () => {
+      result.current.messages.send('Keep this text', undefined, accepted);
+      await vi.advanceTimersByTimeAsync(0);
     });
     expect(runAgent).not.toHaveBeenCalled();
     await act(async () => beforeSend.resolve(active));
@@ -128,8 +144,13 @@ it.each(['paused', 'retired', 'replaced', 'revoked', 'active'] as const)(
       if (status === 'revoked') afterSend.reject(new ApiError(403, 'Refused'));
       else if (status === 'replaced')
         afterSend.resolve({ ...active, runtimeVersion: '2.0.0', revision: active.revision + 1 });
-      else afterSend.resolve({ ...sandboxFixture(status), revision: active.revision + 1 });
-      await sending;
+      else
+        afterSend.resolve({
+          ...sandboxFixture(status),
+          owner: active.owner,
+          revision: active.revision + 1,
+        });
+      await vi.advanceTimersByTimeAsync(0);
     });
 
     expect(runAgent).toHaveBeenCalledTimes(status === 'active' ? 1 : 0);
@@ -151,14 +172,17 @@ it('does not interrupt or abort pending admission, then allows Stop after a real
       }),
   );
   const interruptAgent = vi.fn().mockResolvedValue(undefined);
-  const client = agentClient({ runAgent, interruptAgent });
+  const client = agentClient({ ...olderProtocol(), runAgent, interruptAgent });
   const onHierarchyChange = vi.fn();
-  const { result } = renderHook(() => useAgentController(client, 'agt_1', { onHierarchyChange }));
+  const { result, unmount } = renderHook(() =>
+    useAgentController(client, 'agt_1', { viewerId: 'alice', onHierarchyChange }),
+  );
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   act(() => {
-    void result.current.send('Await admission');
+    result.current.messages.send('Await admission');
   });
-  await waitFor(() => expect(result.current.pending).toBe('send'));
+  await waitFor(() => expect(runAgent).toHaveBeenCalledOnce());
+  expect(result.current.input.messages).toMatchObject([{ delivery: { phase: 'sending' } }]);
   await act(() => result.current.interrupt());
   expect(interruptAgent).not.toHaveBeenCalled();
   expect(runSignal?.aborted).toBe(false);
@@ -166,8 +190,11 @@ it('does not interrupt or abort pending admission, then allows Stop after a real
   act(() => onEvent?.({ type: 'RUN_STARTED', threadId: 'agt_1', runId: '5', cursor: 5 }));
   await act(() => result.current.interrupt());
   expect(interruptAgent).toHaveBeenCalledOnce();
-  expect(runSignal?.aborted).toBe(true);
+  // The answer to the message also carries the end of this response.
+  expect(runSignal?.aborted).toBe(false);
   expect(onHierarchyChange).toHaveBeenCalledOnce();
+  unmount();
+  expect(runSignal?.aborted).toBe(true);
 });
 
 it.each(['saving', 'pausing', 'read_failed'] as const)(
@@ -187,28 +214,10 @@ it.each(['saving', 'pausing', 'read_failed'] as const)(
       }),
       interruptAgent,
     });
-    const { result } = renderHook(() => useAgentController(client, 'agt_1'));
+    const { result } = renderHook(() => useAgentController(client, 'agt_1', { viewerId: 'alice' }));
     await waitFor(() => expect(result.current.state.status).toBe('ready'));
     expect(result.current.inputAvailability.allowed).toBe(false);
     await act(() => result.current.interrupt());
     expect(interruptAgent).toHaveBeenCalledOnce();
   },
 );
-
-it('preserves the draft acceptance callback and explains a typed save race refusal without retrying', async () => {
-  const accepted = vi.fn();
-  const runAgent = vi
-    .fn()
-    .mockRejectedValue(
-      new ApiError(409, 'Checkpoint input refusal', 'sandbox_checkpoint_in_progress'),
-    );
-  const client = agentClient({ runAgent });
-  const { result } = renderHook(() => useAgentController(client, 'agt_1'));
-  await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
-  await act(() => result.current.send('Keep the draft', accepted));
-  expect(accepted).not.toHaveBeenCalled();
-  expect(runAgent).toHaveBeenCalledOnce();
-  expect(result.current.actionError).toBe(
-    'Progress is being saved. Your input was not accepted. Try again after saving finishes.',
-  );
-});

@@ -1,12 +1,14 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import type { AgentLiveEvent, AgentTranscript } from '../api/types';
 import { readableClient } from '../test/agentController';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE } from '../test/agent';
 import { useAgentController } from './controller';
 import { loadAgent } from './loadAgent.fixture';
+import { olderProtocol } from './olderProtocol.fixture';
 
+beforeEach(() => sessionStorage.clear());
 afterEach(() => vi.useRealTimers());
 
 describe('Agent controller operations', () => {
@@ -38,36 +40,45 @@ describe('Agent controller operations', () => {
     });
     const { agui } = createClient({ fetch });
     const client = readableClient({
+      ...olderProtocol(),
       runAgent: agui.run.bind(agui),
       replayAgent: agui.replay.bind(agui),
     });
-    const view = renderHook(() => useAgentController(client, 'agt_1'));
+    const view = renderHook(() => useAgentController(client, 'agt_1', { viewerId: 'alice' }));
     await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
     const accepted = vi.fn();
-    await act(() => view.result.current.send('Check', accepted));
+    act(() => {
+      view.result.current.messages.send('Check', undefined, accepted);
+    });
     await waitFor(() =>
       expect(view.result.current.state).toMatchObject({
         conversation: { cursor: 8, activeRunId: undefined, turnOutcomes: { '5': 'completed' } },
       }),
     );
-    expect(accepted).toHaveBeenCalledExactlyOnceWith({ runId: '5' });
+    expect(accepted).toHaveBeenCalledExactlyOnceWith('5');
     expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'POST', 'GET']);
     expect(view.result.current.actionError).toBeUndefined();
     view.unmount();
   });
 
-  it('keeps unconfirmed AG-UI input recoverable on EOF before the first event', async () => {
+  it('does not call AG-UI input sent or lost on EOF before the first event', async () => {
     const fetch = vi.fn(
       async () => new Response('', { headers: { 'content-type': 'text/event-stream' } }),
     );
     const { agui } = createClient({ fetch });
-    const client = readableClient({ runAgent: agui.run.bind(agui) });
-    const view = renderHook(() => useAgentController(client, 'agt_1'));
+    const client = readableClient({ ...olderProtocol(), runAgent: agui.run.bind(agui) });
+    const view = renderHook(() => useAgentController(client, 'agt_1', { viewerId: 'alice' }));
     await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
     const accepted = vi.fn();
-    await act(() => view.result.current.send('Keep this draft', accepted));
+    act(() => {
+      view.result.current.messages.send('Keep this text', undefined, accepted);
+    });
+    await waitFor(() =>
+      expect(view.result.current.input.messages).toMatchObject([
+        { text: 'Keep this text', delivery: { phase: 'unconfirmed' } },
+      ]),
+    );
     expect(accepted).not.toHaveBeenCalled();
-    expect(view.result.current.actionError).toBeTruthy();
     expect(fetch).toHaveBeenCalledOnce();
     view.unmount();
   });
@@ -239,16 +250,6 @@ describe('Agent controller operations', () => {
     expect(result.current.actionError).toBeUndefined();
   });
 
-  it('does not accept a draft when admission fails before a run starts', async () => {
-    const runAgent = vi.fn().mockRejectedValue(new Error('Agent is unavailable'));
-    const client = readableClient({ runAgent });
-    const ready = renderHook(() => useAgentController(client, 'agt_1'));
-    await waitFor(() => expect(ready.result.current.state.status).toBe('ready'));
-    const onAccepted = vi.fn();
-    await act(() => ready.result.current.send('Retain this draft', onAccepted));
-    expect(onAccepted).not.toHaveBeenCalled();
-    expect(ready.result.current.actionError).toBe('Agent is unavailable');
-  });
   it('uses the Agent id as AG-UI threadId for replay and normal message runs', async () => {
     const replaySignals: AbortSignal[] = [];
     const replayAgent = vi.fn((_agentId, options) => {
@@ -278,8 +279,8 @@ describe('Agent controller operations', () => {
         messageId: 'msg_5',
       });
     });
-    const client = readableClient({ replayAgent, runAgent });
-    const { result } = renderHook(() => useAgentController(client, 'agt_1'));
+    const client = readableClient({ ...olderProtocol(), replayAgent, runAgent });
+    const { result } = renderHook(() => useAgentController(client, 'agt_1', { viewerId: 'alice' }));
     await waitFor(() => expect(result.current.state.status).toBe('ready'));
     await waitFor(() =>
       expect(replayAgent).toHaveBeenCalledWith(
@@ -288,7 +289,11 @@ describe('Agent controller operations', () => {
       ),
     );
 
-    await act(() => result.current.send('Continue.'));
+    await waitFor(() => expect(result.current.input.blocked).toBeUndefined());
+    act(() => {
+      result.current.messages.send('Continue.');
+    });
+    await waitFor(() => expect(replayAgent).toHaveBeenCalledTimes(2));
     expect(runAgent).toHaveBeenCalledWith(
       expect.objectContaining({
         threadId: 'agt_1',
@@ -301,7 +306,6 @@ describe('Agent controller operations', () => {
         ? result.current.state.conversation.messages.at(-1)?.content
         : undefined,
     ).toBe('Live answer');
-    await waitFor(() => expect(replayAgent).toHaveBeenCalledTimes(2));
   });
 
   it('submits approval resumes through the same public AG-UI run operation', async () => {
@@ -331,6 +335,7 @@ describe('Agent controller operations', () => {
       (_request, options) =>
         new Promise<void>((_resolve, reject) => {
           runSignal = options.signal;
+          options.onEvent({ type: 'RUN_STARTED', threadId: 'agt_1', runId: '5' });
           options.signal?.addEventListener('abort', () => reject(new Error('aborted')), {
             once: true,
           });
@@ -341,30 +346,28 @@ describe('Agent controller operations', () => {
       resolveNextAgent = resolve;
     });
     const client = readableClient({
+      ...olderProtocol(),
       readAgent: async (id: string) => (id === 'agt_1' ? AGENT_DETAIL : nextAgent),
       readAgentTranscript: async (id: string) => ({ ...AGENT_TRANSCRIPT, agentId: id }),
       readAgentUsage: async (id: string) => ({ ...AGENT_USAGE, agentId: id }),
       runAgent,
     });
     const { result, rerender } = renderHook(
-      ({ agentId }: { agentId: string | undefined }) => useAgentController(client, agentId),
+      ({ agentId }: { agentId: string | undefined }) =>
+        useAgentController(client, agentId, { viewerId: 'alice' }),
       { initialProps: { agentId: 'agt_1' } },
     );
     await waitFor(() => expect(result.current.state.status).toBe('ready'));
+    await waitFor(() => expect(result.current.input.blocked).toBeUndefined());
     act(() => {
-      void result.current.send('Keep working.');
+      result.current.messages.send('Keep working.');
     });
-    await waitFor(() => {
-      expect(result.current.pending).toBe('send');
-      expect(runSignal?.aborted).toBe(false);
-    });
+    await waitFor(() => expect(runSignal?.aborted).toBe(false));
 
     rerender({ agentId: 'agt_2' });
     await waitFor(() => expect(runSignal?.aborted).toBe(true));
-    await waitFor(() => {
-      expect(result.current.pending).toBeUndefined();
-      expect(result.current.state.status).toBe('loading');
-    });
+    await waitFor(() => expect(result.current.state.status).toBe('loading'));
+    expect(result.current.input.messages).toEqual([]);
     await act(async () => {
       resolveNextAgent({
         ...AGENT_DETAIL,

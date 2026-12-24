@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -7,13 +8,14 @@ import {
   type ComponentProps,
   type RefObject,
 } from 'react';
+import { forgetAnnouncements } from '../../ui/announcements';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { PressButton } from '../../ui/Button';
 import { recoveryOrder } from '../../ui/focus/recoveryPolicy';
 import { recoverFocus } from '../../ui/plate';
 import { presentUserMessage } from '../attachments';
 import { UserMessage } from '../UserMessage';
-import { messageView, onScreen, type Input, type MessageView } from './input';
+import { isSent, messageView, onScreen, type Input, type MessageView } from './input';
 import styles from './InputMessages.module.css';
 
 export type MessageAction = MessageView['actions'][number]['type'];
@@ -22,6 +24,7 @@ export type MessageAction = MessageView['actions'][number]['type'];
 export function InputMessages({
   placement,
   input,
+  sentElsewhere = false,
   box,
   onAction,
   find,
@@ -29,6 +32,8 @@ export function InputMessages({
   readonly placement?: string;
   /** From `useCurrentInput`. */
   readonly input: Input;
+  /** The conversation shows the messages about which nobody has to decide anything. */
+  readonly sentElsewhere?: boolean;
   /** A text goes back into an empty message box only. `none`: this person may not write. */
   readonly box: 'empty' | 'in-use' | 'none';
   /** The button shows that it is at work until the promise ends. */
@@ -36,7 +41,8 @@ export function InputMessages({
   /** Where the focus goes when its button has left together with the last line. */
   readonly find: (place: 'message box' | 'conversation') => HTMLElement | null | undefined;
 }) {
-  const rows = onScreen(input).others.map((message) => {
+  const { others } = onScreen(input);
+  const rows = (sentElsewhere ? others.filter((row) => !isSent(row)) : others).map((message) => {
     const { id, text } = message;
     const view = messageView(input, message);
     return { id, text, view, undecided: view.actions.length > 0 || input.inBox === id };
@@ -49,7 +55,10 @@ export function InputMessages({
     input.inBox,
     find,
   );
-  if (rows.length === 0) return null;
+  const empty = rows.length === 0;
+  // They name the texts of the messages, so they leave the page together with these.
+  useEffect(() => (empty ? undefined : forgetAnnouncements), [empty]);
+  if (empty) return null;
   return (
     <section
       className={[styles.messages, placement].filter(Boolean).join(' ')}

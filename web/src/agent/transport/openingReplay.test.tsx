@@ -4,6 +4,7 @@ import { useOpeningPreparation } from '../useOpeningPreparation';
 import { loadAgent } from '../loadAgent.fixture';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE } from '../../test/agent';
 import { cursor, harness, incarnation, item, json, page } from './controller.fixture';
+import { pendingApproval } from './controls.fixture';
 import { agentTransportJournal, clearAgentTransport } from './journal';
 import { prepareOpeningReads, takeOpeningReads } from './openingReads';
 
@@ -192,14 +193,14 @@ it('refuses completed replay across a same-account sign-in epoch change', async 
   clearAgentTransport(sessionStorage);
   const newer = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
   newer.select(true);
-  const retained = newer.retain('New sign-in request');
+  const retained = newer.retainControl(pendingApproval());
   const publish = vi.fn();
   await expect(
     loadAgent(h.client, 'agt_1', new AbortController().signal, false, lineage, publish),
   ).rejects.toMatchObject({ name: 'IdentityChangedError' });
   expect(publish).not.toHaveBeenCalled();
   expect(h.snapshot).toHaveBeenCalledOnce();
-  expect(newer.read()).toEqual(retained);
+  expect(newer.readControl()).toEqual(retained);
   view.unmount();
 });
 

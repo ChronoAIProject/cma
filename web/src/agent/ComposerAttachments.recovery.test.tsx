@@ -12,6 +12,7 @@ import {
 } from './attachments';
 import { useComposerAttachments } from './useComposerAttachments';
 import { receipt } from './ComposerAttachments.fixture';
+import { aPress } from './messagePress.fixture';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -113,10 +114,7 @@ it.each(['ready', 'uploading'] as const)(
       expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     } else {
       fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-      expect(send).toHaveBeenCalledWith(
-        expect.stringContaining(metadata.path),
-        expect.any(Function),
-      );
+      expect(send).toHaveBeenCalledWith(expect.stringContaining(metadata.path), aPress);
       expect(upload).not.toHaveBeenCalled();
     }
   },

@@ -4,7 +4,7 @@ import { deferred } from '../../data/testing/deferred.test-support';
 import { AGENT_TRANSCRIPT } from '../../test/agent';
 import { conversationFromTranscript } from '../conversation';
 import type { ConversationState } from '../model';
-import { harness } from '../transport/controller.fixture';
+import { harness, json } from '../transport/controller.fixture';
 import { IdentityChangedError } from '../transport/identity';
 import { messageQueue } from '../transport/messageQueue';
 import type { Queue } from './connection';
@@ -37,8 +37,8 @@ const ended = { activeRunId: undefined, responseBinding: undefined };
 const busy = (named?: number) => new ApiError(429, 'Busy', 'rate_limited', undefined, named);
 const down = () => new ApiError(503, 'Unavailable');
 
-/** The page of an Agent. `open` is the moment in which somebody sees it. */
-function prepare(before: Partial<ConversationState> = {}) {
+/** The page of an Agent. `open` is the moment in which somebody sees it, `show` ends its load. */
+function prepare(before: Partial<ConversationState> = {}, accountCheckMs = 0, loaded = true) {
   let conversation: ConversationState = {
     ...conversationFromTranscript(AGENT_TRANSCRIPT),
     ...ended,
@@ -49,11 +49,15 @@ function prepare(before: Partial<ConversationState> = {}) {
   const answer = vi.fn<Queue['list']>(async () => []);
   const reviews = vi.fn<Queue['reviews']>(async () => []);
   const queue: Queue = {
-    list: (signal) => {
+    list: async (signal, leaves) => {
+      if (accountCheckMs) await new Promise((done) => setTimeout(done, accountCheckMs));
+      leaves!();
       readAt.push(Date.now());
       return answer(signal);
     },
-    reviews: (signal) => {
+    reviews: async (signal, leaves) => {
+      if (accountCheckMs) await new Promise((done) => setTimeout(done, accountCheckMs));
+      leaves!();
       reviewedAt.push(Date.now());
       return reviews(signal);
     },
@@ -62,6 +66,7 @@ function prepare(before: Partial<ConversationState> = {}) {
     queue: vi.fn<QueueOwner['queue']>(() => queue),
     showList: vi.fn<QueueOwner['showList']>(),
     showReviews: vi.fn<QueueOwner['showReviews']>(),
+    worksForUs: vi.fn(() => false),
     changed: vi.fn(),
     identityChanged: vi.fn((error: unknown): boolean => {
       if (!(error instanceof IdentityChangedError)) return false;
@@ -80,7 +85,7 @@ function prepare(before: Partial<ConversationState> = {}) {
   };
   const otherStatus = () =>
     show({ agentStatus: conversation.agentStatus === 'paused' ? 'ready' : 'paused' });
-  show();
+  if (loaded) show();
   const open = async (epoch = 1) => {
     watch.permit(epoch);
     await advance();
@@ -168,6 +173,89 @@ describe('when the list is read', () => {
     expect(h.readAt).toHaveLength(4);
     await advance(1);
     expect(h.readAt).toHaveLength(5);
+  });
+
+  it('reads once for all that happens before its request leaves', async () => {
+    const h = prepare({}, 100);
+    await h.open();
+    await advance(100);
+    expect(h.readAt).toEqual([100]);
+    await advance(5000);
+    // A stream that comes back brings a whole reply in one moment.
+    h.show(running);
+    h.write(90);
+    h.show(ended);
+    h.watch.refresh();
+    await advance(60_000);
+    expect(h.readAt).toEqual([100, 5200]);
+    expect(h.reviewedAt).toEqual([100, 5200]);
+    // From then on the answer can be older than what happens.
+    h.watch.refresh();
+    await advance(100);
+    const slow = deferred<readonly QueueRow[]>();
+    h.answer.mockReturnValueOnce(slow.promise);
+    h.watch.refresh();
+    await advance(100);
+    h.watch.refresh();
+    slow.resolve([]);
+    await advance(100);
+    expect(h.readAt).toHaveLength(5);
+  });
+
+  it.each([
+    ['starts', ended, running, [100, 10_200, 20_300]],
+    ['ends', running, ended, [100]],
+  ])(
+    'goes on with the reply that %s before the request leaves',
+    async (_, before, then, readAt) => {
+      const h = prepare(before, 100);
+      await h.open();
+      h.show(then);
+      await advance(25_000);
+      expect(h.readAt).toEqual(readAt);
+    },
+  );
+
+  it('takes what the load finds out for no news, and goes on while a reply runs', async () => {
+    const h = prepare(running, 0, false);
+    await h.open();
+    await advance(500);
+    h.show();
+    await advance(9999);
+    expect(h.readAt).toEqual([0]);
+    await advance(10_001);
+    expect(h.readAt).toEqual([0, 10_500, 20_500]);
+    expect(h.reviewedAt).toEqual([0]);
+  });
+
+  it('shows an answer although the load finds a running reply meanwhile', async () => {
+    const h = prepare(running, 0, false);
+    const slow = deferred<readonly QueueRow[]>();
+    h.answer.mockReturnValueOnce(slow.promise);
+    await h.open();
+    h.show();
+    slow.resolve([row()]);
+    await advance();
+    expect(h.showList.mock.calls).toEqual([[[row()]]]);
+    expect(h.readAt).toEqual([0]);
+  });
+
+  it('shows an answer although a whole reply has come and gone meanwhile', async () => {
+    const h = prepare();
+    const slow = deferred<readonly QueueRow[]>();
+    h.answer.mockReturnValueOnce(slow.promise);
+    await h.open();
+    await advance(500);
+    h.show(running);
+    h.write(90);
+    h.show(ended);
+    slow.resolve([row()]);
+    await advance();
+    expect(h.showList.mock.calls).toEqual([[[row()]]]);
+    await advance(1999);
+    expect(h.readAt).toEqual([0]);
+    await advance(1);
+    expect(h.readAt).toEqual([0, 2500]);
   });
 
   it('does not read more often because of messages and status while it reads anyway', async () => {
@@ -381,6 +469,67 @@ describe('messages that need a look', () => {
     expect(h.reviewedAt).toEqual([0, 20_000, 40_000]);
   });
 
+  it('asks nothing more while a message from elsewhere runs', async () => {
+    const h = prepare(running);
+    await h.open();
+    await advance(65_000);
+    expect(h.reviewedAt).toEqual([0]);
+  });
+
+  it('asks every 30 seconds while a message of this tab runs, together with the list', async () => {
+    const h = prepare(running);
+    h.worksForUs.mockReturnValue(true);
+    await h.open();
+    await advance(65_000);
+    expect(h.reviewedAt).toEqual([0, 30_000, 60_000]);
+    expect(h.readAt).toEqual(expect.arrayContaining(h.reviewedAt));
+    h.show(ended);
+    await advance(120_000);
+    // Once for the end of the reply.
+    expect(h.reviewedAt).toEqual([0, 30_000, 60_000, 65_000]);
+  });
+
+  it('asks nothing while nobody sees the page, and at once on return if it is due', async () => {
+    const h = prepare(running);
+    h.worksForUs.mockReturnValue(true);
+    await h.open();
+    h.watch.permit();
+    await advance(60_000);
+    expect(h.reviewedAt).toEqual([0]);
+    await h.open();
+    expect(h.reviewedAt).toEqual([0, 60_000]);
+    h.watch.permit();
+    await advance(5000);
+    await h.open();
+    expect(h.reviewedAt).toEqual([0, 60_000]);
+    expect(h.readAt).toEqual([0, 60_000, 65_000]);
+  });
+
+  it('shares the checks of the account with the list', async () => {
+    const h = prepare(running);
+    h.worksForUs.mockReturnValue(true);
+    const service = harness();
+    const session = (await service.client.agentTransport!.open('agt_1'))!;
+    const fetch = service.fetch.getMockImplementation()!;
+    const none = { object: 'cma.agent.command_reviews', agent_id: 'agt_1', data: [] };
+    service.fetch.mockImplementation(async (input, init) =>
+      String(input).includes('/command-reviews')
+        ? json({ ...none, next_after: null })
+        : fetch(input, init),
+    );
+    h.queue.mockReturnValue(messageQueue(session));
+    const checks = () => service.currentUser.mock.calls.length;
+    const before = checks();
+    await h.open();
+    // Both begin with the same check. After its answer each one makes its own.
+    expect(checks() - before).toBe(3);
+    await advance(29_000);
+    const quiet = checks();
+    await advance(1000);
+    expect(checks() - quiet).toBe(3);
+    expect(h.showReviews).toHaveBeenCalledTimes(2);
+  });
+
   it('tries twice more after a failure, shows nothing and leaves the list alone', async () => {
     const h = prepare();
     h.reviews.mockRejectedValue(new TransportError('connection closed'));
@@ -391,7 +540,7 @@ describe('messages that need a look', () => {
     expect(h.changed).not.toHaveBeenCalled();
     expect(h.readAt).toEqual([0]);
     h.show(running);
-    await advance(60_000);
+    await advance(29_000);
     expect(h.reviewedAt).toHaveLength(6);
   });
 

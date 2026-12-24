@@ -7,6 +7,7 @@ import {
   type CurrentUser,
 } from './identityGate';
 import { harness } from './controller.fixture';
+import { pendingApproval } from './controls.fixture';
 import { IdentityChangedError } from './identity';
 
 function deferred() {
@@ -198,7 +199,7 @@ it('shares checks across Agents and invalidates every waiting journal on an acco
   const h = harness();
   const first = (await h.client.agentTransport!.open('agt_1'))!;
   const second = (await h.client.agentTransport!.open('agt_2'))!;
-  first.journal.retain('retained input');
+  first.journal.retainControl(pendingApproval());
   h.currentUser.mockClear().mockResolvedValue('bob');
   const results = await Promise.allSettled([
     first.authorize(),
@@ -211,6 +212,6 @@ it('shares checks across Agents and invalidates every waiting journal on an acco
     if (result.status === 'rejected') expect(result.reason).toBeInstanceOf(IdentityChangedError);
   }
   expect(sessionStorage.length).toBe(0);
-  expect(() => first.journal.read()).toThrow(IdentityChangedError);
-  expect(() => second.journal.read()).toThrow(IdentityChangedError);
+  expect(() => first.journal.readControl()).toThrow(IdentityChangedError);
+  expect(() => second.journal.readControl()).toThrow(IdentityChangedError);
 });

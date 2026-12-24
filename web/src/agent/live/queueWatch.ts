@@ -18,6 +18,8 @@ const HINT_WAIT_MS = 2000;
 const FIRST_RETRY_MS = 1000;
 const LATER_RETRY_MS = 2000;
 const REVIEW_ATTEMPTS = 3;
+/** A message of this tab can need a look at any time while the Agent works on it. */
+const REVIEW_WAIT_MS = 30_000;
 
 export interface QueueOwner {
   /** Absent in the older protocol. Then nothing is read. */
@@ -26,6 +28,8 @@ export interface QueueOwner {
   readonly showList: (rows?: readonly QueueRow[]) => void;
   /** The commands whose message needs a look by the owner. */
   readonly showReviews: (commandIds: readonly string[]) => void;
+  /** The Agent works on a message of this tab. */
+  readonly worksForUs: () => boolean;
   /** `unreadable` has changed. */
   readonly changed: () => void;
   /** Ends everything if another account has answered. */
@@ -40,7 +44,7 @@ export class QueueWatch {
   private failed = false;
   private epoch?: number;
   private permitted = false;
-  /** What happened since the last reading began. */
+  /** What happened since the request of the last reading left. */
   private news?: 'hint' | 'refresh';
   /** From when on a hint may start a reading. Absent until the first one ends, and during one. */
   private hintAt?: number;
@@ -48,10 +52,15 @@ export class QueueWatch {
   private retryWait = FIRST_RETRY_MS;
   private failures = 0;
   private reviewFailures = 0;
+  private reviewAt = 0;
   private running?: string;
   private revision?: string;
   private reply?: string;
+  /** The reply that ran when the request of the last reading left. */
+  private asked?: string;
 
+  /** A reading whose request has not left yet will see all that happens until then. */
+  private readonly checking = new Set<'list' | 'reviews'>();
   private readonly list = new DueRead((signal) => this.readList(signal));
   private readonly reviews = new DueRead((signal) => this.readReviews(signal));
 
@@ -64,7 +73,7 @@ export class QueueWatch {
 
   /**
    * `epoch` is the page's number for the account and its rights. Without it nothing is read. Every
-   * return reads the list at once. The reviews are read again only with another number.
+   * return reads the list at once, and another number reads the reviews too.
    */
   permit(epoch?: number) {
     if (epoch !== undefined && epoch !== this.epoch) {
@@ -84,6 +93,7 @@ export class QueueWatch {
     this.permit();
     this.list.clear();
     this.reviews.clear();
+    this.checking.clear();
     this.epoch = this.news = this.hintAt = this.listed = undefined;
     this.retryWait = FIRST_RETRY_MS;
     this.failures = 0;
@@ -95,21 +105,28 @@ export class QueueWatch {
     const { activeRunId, responseBinding } = conversation;
     const revision = queueObservationRevision(conversation);
     const reply = responseBinding && `${responseBinding.commandId}:${responseBinding.responseId}`;
-    if (this.revision !== undefined) {
-      if (activeRunId !== this.running) this.refresh();
-      else if (revision !== this.revision) this.hint();
-      if (reply !== this.reply) this.askForReviews();
-    }
+    const before = { running: this.running, revision: this.revision, reply: this.reply };
     this.running = activeRunId;
     this.revision = revision;
     this.reply = reply;
+    if (before.revision === undefined) {
+      // What the load finds out has happened before the list was asked for.
+      this.asked = activeRunId;
+      if (activeRunId !== undefined) this.list.request(Date.now() + WAIT_MS);
+      return;
+    }
+    if (reply !== before.reply) this.askForReviews();
+    // A list that is being read is out of date only if another reply runs when it is there.
+    if (activeRunId !== before.running && this.hintAt !== undefined) this.refresh();
+    else if (revision !== before.revision) this.hint();
   }
 
   /**
-   * The server has just taken something, or a lost stream is back. A reading that is under way
-   * began before, so it does not count, and the next one follows at once.
+   * The server has just taken something, or a lost stream is back. An answer that is under way can
+   * be older, so it does not count, and the next reading follows at once.
    */
   readonly refresh = () => {
+    if (this.checking.has('list')) return;
     this.news = 'refresh';
     this.list.request();
   };
@@ -122,13 +139,14 @@ export class QueueWatch {
 
   /** Something happened that can have changed the list. */
   private hint() {
+    if (this.checking.has('list')) return;
     this.news ??= 'hint';
     if (this.hintAt !== undefined) this.list.request(this.hintAt);
   }
 
   private askForReviews() {
     this.reviewFailures = 0;
-    this.reviews.request();
+    if (!this.checking.has('reviews')) this.reviews.request();
   }
 
   private show(failed: boolean) {
@@ -137,13 +155,33 @@ export class QueueWatch {
     this.owner.changed();
   }
 
+  private async ask<Answer>(
+    kind: 'list' | 'reviews',
+    read: (signal: AbortSignal, leaves: () => void) => Promise<Answer>,
+    signal: AbortSignal,
+  ): Promise<Answer> {
+    const leaves = () => {
+      if (signal.aborted || !this.checking.delete(kind)) return;
+      if (kind === 'list') this.asked = this.running;
+    };
+    this.checking.add(kind);
+    try {
+      return await read(signal, leaves);
+    } finally {
+      leaves();
+    }
+  }
+
   private async readList(signal: AbortSignal): Promise<number | undefined> {
     const queue = this.owner.queue();
     if (!queue) return;
+    // Both start in the same moment, so they share the checks of the account.
+    if (this.running !== undefined && Date.now() >= this.reviewAt && this.owner.worksForUs())
+      this.askForReviews();
     this.news = this.hintAt = undefined;
     let rows: readonly QueueRow[];
     try {
-      rows = await queue.list(signal);
+      rows = await this.ask('list', queue.list, signal);
     } catch (error) {
       if (signal.aborted || this.owner.identityChanged(error)) return;
       return this.unanswered(error);
@@ -154,7 +192,7 @@ export class QueueWatch {
   private answered(rows: readonly QueueRow[]) {
     this.retryWait = LATER_RETRY_MS;
     this.failures = 0;
-    if (this.news === 'refresh') return;
+    if (this.news === 'refresh' || this.running !== this.asked) return 0;
     this.show(false);
     this.owner.showList(rows);
     const listed = JSON.stringify(rows);
@@ -189,9 +227,10 @@ export class QueueWatch {
   private async readReviews(signal: AbortSignal): Promise<number | undefined> {
     const queue = this.owner.queue();
     if (!queue) return;
+    this.reviewAt = Date.now() + REVIEW_WAIT_MS;
     let commandIds: readonly string[];
     try {
-      commandIds = await queue.reviews(signal);
+      commandIds = await this.ask('reviews', queue.reviews, signal);
     } catch (error) {
       if (signal.aborted || this.owner.identityChanged(error)) return;
       const named = serverDelay(error);

@@ -6,6 +6,8 @@ import {
   messageDraft,
   MessageTooLongError,
   noInput,
+  NOTHING_REPEATED,
+  RECORD_UNREADABLE,
   tooLongText,
   type AgentMessages,
   type ConversationState,
@@ -25,10 +27,6 @@ export interface SharedAgentInputSnapshot {
   /** Why the last press did nothing. The text is still in the box then. */
   readonly error?: string;
 }
-
-/** Another copy of the message can be on its way, so this must not say that it was not sent. */
-const NOTHING_REPEATED =
-  'Nothing was sent again, because this browser can’t save it. Your message may already have arrived.';
 
 const emptyBox: Box = { content: '', attachments: [] };
 export const isEmpty = ({ content, attachments }: Box) =>
@@ -126,6 +124,7 @@ export class SharedAgentInput {
         requireAccess: () => this.access.requireAccess(),
         onAccessDoubt: () => this.access.onAccessDoubt(),
         restore: this.restore,
+        onRecordUnreadable: () => this.publish({ error: RECORD_UNREADABLE }),
       },
       request.signal,
     ).then((messages) => {

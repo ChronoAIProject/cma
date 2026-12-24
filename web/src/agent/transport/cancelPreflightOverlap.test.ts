@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TransportError } from '@cma/client';
 import { harness, json } from './controller.fixture';
-import { observation } from './controls.fixture';
+import { observation, pendingApproval } from './controls.fixture';
 import { submitV2Control } from './controls';
 import { agentTransportJournal, clearAgentTransport } from './journal';
 import { IdentityChangedError } from './identity';
@@ -99,12 +99,11 @@ it.each(['account', 'epoch'] as const)(
       'agt_1',
     );
     replacement.select(true);
-    const input = replacement.retain('new draft');
+    const retained = replacement.retainControl(pendingApproval());
     observed.resolve(json(observation()));
     expect(await result).toBeInstanceOf(IdentityChangedError);
     expect(h.control).not.toHaveBeenCalled();
-    expect(replacement.read()).toEqual(input);
-    expect(replacement.readControl()).toBeNull();
+    expect(replacement.readControl()).toEqual(retained);
   },
 );
 

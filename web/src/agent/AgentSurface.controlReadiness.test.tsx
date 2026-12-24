@@ -5,25 +5,20 @@ import { workspaceFixture } from '../test/hierarchy';
 import { conversationFromTranscript } from './conversation';
 import { controller } from './AgentSurface.fixture';
 import { AgentSurface } from './AgentSurface';
-import { stopUnavailable } from './live';
+import { noInput, stopUnavailable } from './live';
+import type { InputMessage } from './live/input';
 
 it.each(['loading', 'unavailable'] as const)(
   'enables observed turn controls and queue actions while history is %s',
   async (history) => {
-    const row = {
-      responseId: 'queued',
-      commandId: 'queued-command',
-      revision: 1,
-      input: 'Waiting input',
-    };
-    const queuedInputs = {
-      items: [row],
-      outcomes: [],
-      managedCommandIds: new Set(['queued-command']),
-      edit: vi.fn(),
-      remove: vi.fn(),
-      recover: vi.fn(),
-      refresh: vi.fn(),
+    const waiting: InputMessage = {
+      id: 'queued-command',
+      text: 'Waiting input',
+      delivery: {
+        phase: 'accepted',
+        commandId: 'queued-command',
+        waiting: { responseId: 'queued', revision: 1, place: 0 },
+      },
     };
     const controls = controller(
       {
@@ -39,7 +34,7 @@ it.each(['loading', 'unavailable'] as const)(
         historyUnavailable: history === 'unavailable',
       },
       undefined,
-      { controlBaselineReady: true, queuedInputs },
+      { controlBaselineReady: true, input: { ...noInput, messages: [waiting] } },
     );
     const view = render(
       <AgentSurface
@@ -61,7 +56,9 @@ it.each(['loading', 'unavailable'] as const)(
     });
     expect(controls.approve).toHaveBeenCalledExactlyOnceWith('live', 'allow');
     expect(controls.interrupt).toHaveBeenCalledOnce();
-    expect(queuedInputs.remove).toHaveBeenCalledExactlyOnceWith(row);
+    expect(controls.messages.change).toHaveBeenCalledExactlyOnceWith('queued-command', {
+      revision: 1,
+    });
     view.rerender(
       <AgentSurface
         agentId="agt_1"

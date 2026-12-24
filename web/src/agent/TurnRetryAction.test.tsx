@@ -10,6 +10,7 @@ import { readAgentDraft } from './draftStorage';
 import { turnTimeoutFixture } from './turnTimeout.fixture';
 import { turnRetryInput } from './turnRetryInput';
 import { attachmentMarker } from './attachments';
+import { aPress } from './messagePress.fixture';
 
 beforeEach(() => sessionStorage.clear());
 
@@ -47,7 +48,7 @@ function setup({ existing = '', pending = false, readOnly = false } = {}) {
           status="ready"
           running={false}
           busy={false}
-          requestPending={pending}
+          sending={pending}
           inputAvailability={{ allowed: !readOnly }}
           onSend={send}
           onStop={vi.fn()}
@@ -68,9 +69,8 @@ it('prepares the complete recorded input and sends only on a new explicit Send',
   expect(field).toHaveValue('Check the draft');
   expect(field).toHaveFocus();
   expect(send).not.toHaveBeenCalled();
-  expect(readAgentDraft('owner', 'agent-fixture').commandKey).toBeUndefined();
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-  expect(send).toHaveBeenCalledExactlyOnceWith('Check the draft', expect.any(Function));
+  expect(send).toHaveBeenCalledExactlyOnceWith('Check the draft', aPress);
 });
 
 it('keeps an existing draft and attachments until an explicit append decision', () => {

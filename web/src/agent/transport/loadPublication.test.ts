@@ -1,6 +1,7 @@
 import { waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { harness } from './controller.fixture';
+import { pendingApproval } from './controls.fixture';
 import { loadV2Agent } from './load';
 import { clearAgentTransport, agentTransportJournal } from './journal';
 import { loadAgent } from '../loadAgent.fixture';
@@ -95,12 +96,12 @@ it('refuses a prepared opening after same-account sign-out/sign-in without touch
   clearAgentTransport(sessionStorage);
   const newer = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
   newer.select(true);
-  const pending = newer.retain('New sign-in request');
+  const pending = newer.retainControl(pendingApproval());
   opening.handoff();
   await expect(loadAgent(h.client, 'agt_1', new AbortController().signal)).rejects.toMatchObject({
     name: 'IdentityChangedError',
   });
-  expect(newer.read()).toEqual(pending);
+  expect(newer.readControl()).toEqual(pending);
   expect(h.snapshot).not.toHaveBeenCalled();
   expect(h.post).not.toHaveBeenCalled();
   opening.release();

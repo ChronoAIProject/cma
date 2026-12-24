@@ -125,14 +125,16 @@ class History {
     for (const listener of this.listeners) this.write(listener, row);
   }
 
-  open(after: number) {
+  /** The server closes a stream that does not follow at the recorded end. */
+  open(after: number, follow: boolean) {
     let own: ReadableStreamDefaultController<Uint8Array>;
     return new Response(
       new ReadableStream<Uint8Array>({
         start: (controller) => {
           own = controller;
-          this.listeners.add(controller);
           for (const row of this.items) if (row.sequence > after) this.write(controller, row);
+          if (follow) this.listeners.add(controller);
+          else controller.close();
         },
         cancel: () => void this.listeners.delete(own),
       }),
@@ -272,8 +274,8 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     shared: false,
     /** Whether the owner still lets this person write to it. */
     mayWrite: true,
-    /** The conversation cannot be read. Everything else can. */
-    unreadable: false,
+    /** Neither the Agent nor its conversation can be read. A number is the status that says so. */
+    unreadable: false as boolean | number,
     /** When a message that still waits expires. */
     queueDeadline: at,
     /** Answers to an edit or a removal of a queued message, before the ordinary one. */
@@ -531,10 +533,13 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     if (agent === undefined) return refusal(404, 'not_found');
     const path = url.pathname.slice(`/api/v2/agents/${agent}/`.length);
     const target = /^responses\/([^/]+)\/(.+)$/.exec(path);
+    if (path === 'events/head' || (state.unreadable && path.startsWith('events')))
+      return refusal(503, 'agent_read_unavailable');
     if (path === 'events/snapshot') return json(history(agent).page());
-    if (path === 'events/head') return refusal(503, 'agent_read_unavailable');
-    if (path === 'events')
-      return history(agent).open(Number(url.searchParams.get('after_cursor')?.split('.').at(-1)));
+    if (path === 'events') {
+      const after = Number(url.searchParams.get('after_cursor')?.split('.').at(-1));
+      return history(agent).open(after, url.searchParams.get('follow') !== 'false');
+    }
     const ofAgent = (wanted: CommandState) =>
       admitted.filter((row) => row.agent === agent && row.state === wanted);
     if (path === 'command-reviews') {
@@ -607,6 +612,11 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
   const connect = (recovery?: RecoveryPolicy): CmaWebClient => {
     const sdk = createClient({ fetch });
     const online = async <T>(value: () => T) => (state.offline ? lost() : value()) as Promise<T>;
+    const requireReadable = () => {
+      const { unreadable } = state;
+      if (unreadable)
+        throw new ApiError(unreadable === true ? 503 : unreadable, 'Refused by the fixture');
+    };
     return agentClient({
       ...(state.shared
         ? {
@@ -625,15 +635,18 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
         recovery,
       }),
       readAgent: (agent) =>
-        online((): AgentDetail => ({
-          ...state.detail,
-          id: agent,
-          worktree: {
-            ...state.detail.worktree,
-            agentId: agent,
-            ...(agent === 'agt_2' ? { id: 'wkt_2' } : {}),
-          },
-        })),
+        online((): AgentDetail => {
+          requireReadable();
+          return {
+            ...state.detail,
+            id: agent,
+            worktree: {
+              ...state.detail.worktree,
+              agentId: agent,
+              ...(agent === 'agt_2' ? { id: 'wkt_2' } : {}),
+            },
+          };
+        }),
       readSandbox: () => online(() => ({ ...state.sandbox, owner: state.owner })),
       readWorkspace: () => online(workspaceWithBothAgents),
       runAgent: async (request, options) => {
@@ -664,7 +677,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       },
       readAgentUsage: async (agent) => ({ ...AGENT_USAGE, agentId: agent }),
       readAgentTranscript: async (agent) => {
-        if (state.unreadable) throw new ApiError(503, 'Refused by the fixture');
+        requireReadable();
         return transcript(agent, history(agent), state.shared);
       },
       readAgentEvents: async () => ({ items: [] }),

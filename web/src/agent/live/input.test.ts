@@ -131,7 +131,6 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
       refused: 'refused, in the box',
       unknown: 'unknown, in the box',
       ended: 'ended, in the box',
-      lost: 'lost, in the box',
     },
   },
   'the person empties the box': {
@@ -209,6 +208,17 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
   'it has run': {
     event: { type: 'ended', commandId: 'cmd-1', outcome: 'ran' },
     to: accepted('gone'),
+  },
+  // The conversation has all that can still be said about a message that has started.
+  'the server does not know its command any more': {
+    event: { type: 'ended', commandId: 'cmd-1', outcome: 'missing' },
+    to: {
+      accepted: 'lost',
+      'in review': 'lost',
+      'status unread': 'lost',
+      started: 'gone',
+      'started, in review': 'gone',
+    },
   },
   'access is being checked': {
     event: { type: 'availability', blocked: 'checking-access' },
@@ -463,6 +473,46 @@ describe('a message whose command is not known', () => {
     }
   });
 
+  const unanswered: readonly InputEvent[] = [
+    { ...interruption, from: hello.from!, type: 'pressed', box: true },
+    answered({ state: 'unconfirmed' }),
+  ];
+  const waits = listed(row('cmd-9', 'Hello'));
+  const starts = shown(11, 'Hello', 'cmd-9');
+  const ran: InputEvent = { type: 'ended', commandId: 'cmd-9', outcome: 'ran' };
+  it.each([
+    ['waited', [waits]],
+    // Its status can be there before the conversation shows it.
+    ['had run', [waits, ran]],
+  ] as const)('that interrupts is not one from elsewhere that %s before', (_, before) => {
+    const pressed = change(noInput, ...before, ...unanswered);
+    for (const page of [pressed, restoredInput(savedInput(pressed))])
+      for (const events of [[starts], [starts, ran], [ran, starts]])
+        expect(change(page, ...events).messages).toContainEqual({
+          ...interruption,
+          from: { ...hello.from, others: ['cmd-9'] },
+        });
+  });
+
+  it('that interrupts keeps what it is not only until it has its answer', () => {
+    const pressed = change(noInput, waits, unanswered[0]!);
+    const others = (event?: InputEvent) => {
+      const [, message] = change(pressed, ...(event ? [event] : [])).messages;
+      return (message as OwnMessage).from!.others;
+    };
+    expect(others()).toEqual(['cmd-9']);
+    expect(others(answered({ state: 'unconfirmed' }))).toEqual(['cmd-9']);
+    expect(others(answered({ state: 'accepted', commandId: 'cmd-1' }))).toBeUndefined();
+    expect(others(answered({ state: 'refused' }))).toBeUndefined();
+    expect(others({ type: 'rekeyed', id: 'key-1', request: { kind: 'message' } })).toBeUndefined();
+  });
+
+  it('that interrupts is taken for one from elsewhere that is known only since then', () => {
+    expect(change(noInput, ...unanswered, waits, starts).messages).toMatchObject([
+      { id: 'key-1', delivery: { commandId: 'cmd-9', started: true } },
+    ]);
+  });
+
   it('that interrupts is one of two equal ones, so the other stays', () => {
     const twins = having(interruption, { ...interruption, id: 'key-2' });
     expect(change(twins, shown(11, 'Hello', 'cmd-9')).messages).toMatchObject([
@@ -533,6 +583,30 @@ describe('the messages that wait', () => {
       'queued: Moved (1)',
     ]);
     expect(screen(change(input, listed()))).toEqual(['Sent: Hello']);
+  });
+
+  it('are not on the screen twice if the list is faster than the answer to the request', () => {
+    const before = change(noInput, listed(row('cmd-8', 'Hello')));
+    const sending = change(before, press('key-1', 'Hello'));
+    const both = change(sending, listed(row('cmd-8', 'Hello'), row('cmd-1', 'Hello')));
+    // The one that was there before the press is another message for certain.
+    expect(screen(both)).toEqual(['queued: Hello (1)', 'Sending…: Hello']);
+    expect(onScreen(both).waiting).toMatchObject([{ id: 'cmd-8' }]);
+    const taken = change(both, answered({ state: 'accepted', commandId: 'cmd-1' }));
+    expect(screen(taken)).toEqual(['queued: Hello (1)', 'queued: Hello (1)']);
+    // Without an answer nobody can say that both are one, so both are there.
+    const unclear = change(both, answered({ state: 'unconfirmed' }));
+    expect(screen(unclear)).toEqual([
+      'queued: Hello (1)',
+      'queued: Hello (1)',
+      'Awaiting confirmation: Hello',
+    ]);
+    const other = change(sending, listed(row('cmd-8', 'Hello'), row('cmd-9', 'Something else')));
+    expect(screen(other)).toEqual([
+      'queued: Hello (1)',
+      'queued: Something else (1)',
+      'Sending…: Hello',
+    ]);
   });
 
   it('have the text that another tab gave them, also after the end', () => {
@@ -628,11 +702,9 @@ describe('the messages that wait', () => {
     const reloaded = change(restoredInput(savedInput(shownThenLost)), shown(11, 'Hello'));
     expect(screen(reloaded)).toEqual([`${notice}: Hello`]);
     const [message] = onScreen(reloaded).others;
-    expect(messageView(reloaded, message!, NOW).actions).toContainEqual({
-      type: 'returned',
-      label: 'Restore to draft',
-      enabled: true,
-    });
+    // The Agent may have worked on it, so nothing here sends it a second time.
+    const labels = messageView(reloaded, message!, NOW).actions.map(({ label }) => label);
+    expect(labels).toEqual(['Dismiss']);
     const dismissed = change(shownThenLost, { type: 'discarded', id: 'key-1' });
     expect(screen(dismissed)).toEqual([]);
     expect(change(dismissed, ends('uncertain'))).toBe(dismissed);
@@ -911,6 +983,12 @@ describe('edits and removals of waiting messages', () => {
     expect(screen(gone)).toEqual(['queued: Next (1)']);
   });
 
+  it('asks for the revision that the person saw in the editor', () => {
+    const newer = change(waiting, listed(row('cmd-1', 'From another tab', 2)));
+    expect(change(newer, { ...edit, revision: 1 }).changes).toMatchObject([{ revision: 1 }]);
+    expect(change(newer, edit).changes).toMatchObject([{ revision: 2 }]);
+  });
+
   it('keeps its key and its time through a lost answer', () => {
     const held = change(waiting, edit, {
       type: 'change-answered',
@@ -934,6 +1012,30 @@ describe('edits and removals of waiting messages', () => {
   const answer = (key: string, result: ChangeResult) =>
     ({ type: 'change-answered', key, result }) as const;
   const noAnswer = { state: 'unconfirmed' } as const;
+
+  it('can be removed after a refused edit, whose text stays to be copied', () => {
+    const refused = change(waiting, edit, answer('edit-1', { state: 'refused' }));
+    expect(change(refused, { ...edit, key: 'edit-2' })).toBe(refused);
+    const removing = change(refused, remove);
+    expect(screen(removing)).toEqual([
+      'queued: Hello (1)',
+      'edit “Better”: refused',
+      'removal: sending',
+    ]);
+    expect(screen(change(removing, answer('remove-1', { state: 'applied' })))).toEqual([
+      'edit “Better”: refused',
+    ]);
+  });
+
+  it.each([
+    ['edited', edit],
+    ['removed', { ...remove, key: 'remove-2' }],
+  ])('can be %s after a refused removal', (_, next) => {
+    const refused = change(waiting, remove, answer('remove-1', { state: 'refused' }));
+    expect(change(refused, next).changes).toMatchObject([{ key: next.key, phase: 'sending' }]);
+    const unanswered = change(waiting, remove, answer('remove-1', noAnswer));
+    expect(change(unanswered, next)).toBe(unanswered);
+  });
 
   it('can still ask about an edit when the message needs a review', () => {
     const inReview = change(waiting, edit, answer('edit-1', noAnswer), observed('review'));
@@ -1007,6 +1109,14 @@ describe('what a screen shows', () => {
     ['refused, in the box', ['Not sent', undefined]],
     ['accepted', ['Sent', undefined]],
     ['ended', ['Expired before starting', undefined, ...decide]],
+    [
+      'lost',
+      [
+        'We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
+        undefined,
+        'Dismiss',
+      ],
+    ],
     ['in review', ['Needs review', hides, 'Refresh status', 'Dismiss']],
     [
       'status unread',

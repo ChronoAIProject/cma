@@ -86,8 +86,7 @@ describe('a page with the list of what waits', () => {
     page.messages.send('Hello');
     await settle();
     expect(page.refresh).toHaveBeenCalledTimes(1);
-    expect(page.messages.change('cmd-9', 'Earlier')).toBe(true);
-    await settle();
+    await page.messages.change('cmd-9', { text: 'Earlier' });
     expect(page.refresh).toHaveBeenCalledTimes(2);
     expect(page.change.mock.calls).toMatchObject([[{ commandId: 'cmd-9', text: 'Earlier' }]]);
     expect(page.status).not.toHaveBeenCalled();
@@ -101,13 +100,11 @@ describe('a page with the list of what waits', () => {
     const page = open();
     page.messages.showList([listed]);
     page.change.mockRejectedValueOnce(new TypeError('offline'));
-    page.messages.change('cmd-9', 'Earlier');
-    await settle();
+    await page.messages.change('cmd-9', { text: 'Earlier' });
     await page.messages.repeatChange(page.input().changes[0]!.key);
     expect(page.input().changes).toEqual([]);
     page.change.mockRejectedValueOnce(new TypeError('offline'));
-    page.messages.change('cmd-9');
-    await settle();
+    await page.messages.change('cmd-9');
     page.messages.discardChange(page.input().changes[0]!.key);
     expect(page.input().changes).toEqual([]);
     expect(page.change).toHaveBeenCalledTimes(3);
@@ -119,5 +116,5 @@ it('asks about an accepted message at once if the page has no list', async () =>
   page.messages.send('Hello');
   await settle();
   expect(page.status).toHaveBeenCalledOnce();
-  expect(page.messages.change('cmd-9', 'Earlier')).toBe(false);
+  expect(page.messages.change('cmd-9')).toBeUndefined();
 });

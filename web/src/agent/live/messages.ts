@@ -1,6 +1,14 @@
 import type { ConversationState } from '../conversation';
 import { changeMessage, repeatChange, type ChangeServer } from './changeDelivery';
-import { textOf, type InputBlock, type MessageRequest, type QueueRow } from './input';
+import {
+  commandOf,
+  nextKey,
+  textOf,
+  wasWritten,
+  type InputBlock,
+  type MessageRequest,
+  type QueueRow,
+} from './input';
 import {
   checkMessage,
   continueMessage,
@@ -11,6 +19,10 @@ import {
 import type { MessageAction } from './InputMessages';
 import type { InputStore } from './InputStore';
 import { SentMessages } from './sentMessages';
+
+/** Another copy of the message can be on its way, so this must not say that it was not sent. */
+export const NOTHING_REPEATED =
+  'Nothing was sent again, because this browser can’t save it. Your message may already have arrived.';
 
 /** The requests of a page. */
 export interface MessageServers {
@@ -24,6 +36,12 @@ export interface MessageList {
   readonly server: ChangeServer;
   /** The server has just taken something, so the list is read again soon. */
   readonly refresh: () => void;
+}
+
+export interface MessageChange {
+  readonly text?: string;
+  /** The one that the person saw, if the list can have a later one by now. */
+  readonly revision?: number;
 }
 
 /** The messages that this tab sent to one Agent, while its page is open. */
@@ -70,27 +88,47 @@ export class AgentMessages {
   /**
    * Whether the press was taken. Then the message is in the record of the tab, and its text can
    * leave the place where it was written. Fails if the text is too long or cannot be saved.
+   * `accepted` is called once the server has it, also if that takes another press.
    */
-  send(text: string, request: MessageRequest = { kind: 'message' }): boolean {
+  send(
+    text: string,
+    request: MessageRequest = { kind: 'message' },
+    accepted?: (commandId: string) => void,
+  ): boolean {
+    const id = crypto.randomUUID();
     const sending = sendMessage(this.store, this.pressed, {
-      id: crypto.randomUUID(),
+      id,
       text,
       request,
       from: { signIn: this.store.signIn(), after: this.sent.cursor },
-      // A suggested answer is pressed, not written.
-      box: request.kind !== 'answer',
+      box: wasWritten(request),
     });
-    void sending?.then(() => this.accepted());
-    return sending !== undefined;
+    if (!sending) return false;
+    if (accepted) this.whenAccepted(id, accepted);
+    void sending.then(() => this.accepted());
+    return true;
   }
 
-  /** The same for a message that waits. Without a text it is removed. */
-  change(commandId: string, text?: string): boolean {
-    if (!this.list) return false;
-    const key = crypto.randomUUID();
-    const changing = changeMessage(this.store, this.list.server, { key, commandId, text });
-    void changing?.then(() => this.accepted());
-    return changing !== undefined;
+  private whenAccepted(id: string, accepted: (commandId: string) => void) {
+    const stop = this.store.subscribe(() => {
+      const { messages } = this.store.state();
+      const message = messages.find((row) => row.id === id || row.id === nextKey(id));
+      const phase = message?.delivery.phase;
+      if (message && phase !== 'accepted' && phase !== 'ended') return;
+      stop();
+      const commandId = message && commandOf(message);
+      if (commandId !== undefined) accepted(commandId);
+    });
+  }
+
+  /**
+   * The same for a message that waits. Without a text it is removed. Gives nothing if the press was
+   * not taken, and otherwise ends with the answer.
+   */
+  change(commandId: string, change: MessageChange = {}): Promise<void> | undefined {
+    if (!this.list) return undefined;
+    const pressed = { key: crypto.randomUUID(), commandId, ...change };
+    return changeMessage(this.store, this.list.server, pressed)?.then(() => this.accepted());
   }
 
   /** Ends with the answer. */

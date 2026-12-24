@@ -41,7 +41,7 @@ it('reuses a transferred creation selection without restarting or replacing it',
   expect(h.currentUser).toHaveBeenCalledTimes(5);
   expect(h.eligibility).toHaveBeenCalledOnce();
   view.unmount();
-  expect(() => result.v2?.journal.read()).not.toThrow();
+  expect(() => result.v2?.journal.requireCurrent()).not.toThrow();
 });
 
 it('avoids preparing the same opening when authority returns within its epoch', async () => {

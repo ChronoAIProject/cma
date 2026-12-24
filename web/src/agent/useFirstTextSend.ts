@@ -5,6 +5,7 @@ import { isConnectionReport, type ConnectionReport } from '../connections/client
 import type { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentController, AgentResourceState } from './controllerTypes';
 import type { useAgentConnectionReadiness } from './connectionReadiness';
+import { composer } from './live';
 
 export interface FirstTextSend {
   readonly available: boolean;
@@ -64,7 +65,7 @@ export function useFirstTextSend({
     controller.resourceAvailability.state === 'live' &&
     controller.inputAvailability.allowed &&
     controller.pending === undefined &&
-    controller.pendingMessage === undefined &&
+    composer(controller.input).canSend &&
     !controller.pendingControl &&
     controller.controlBaselineReady !== false;
 

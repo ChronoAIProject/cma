@@ -40,7 +40,7 @@ export async function loadV2Agent(
   // This synchronous callback cannot supply or retain authorization itself.
   onReadAuthorized?.();
   signal.throwIfAborted();
-  v2.journal.read();
+  v2.journal.requireCurrent();
   const prepared = opening === undefined ? undefined : await opening();
   signal.throwIfAborted();
   prepared?.assertCurrent();
@@ -61,7 +61,7 @@ export async function loadV2Agent(
       if (pageCursor !== undefined && !pageHandoff?.()) await v2.authorize(signal);
       pageHandoff = undefined;
       signal.throwIfAborted();
-      v2.journal.read();
+      v2.journal.requireCurrent();
       return await v2.events.snapshot(agentId, {
         limit: OPENING_EVENT_PAGE_LIMIT,
         pageCursor,
@@ -108,7 +108,7 @@ export async function loadV2Agent(
       previewChecked = undefined;
       if (!checked) await v2.authorize(signal);
     },
-    () => v2.journal.read(),
+    () => v2.journal.requireCurrent(),
     signal,
     preparedHistoryComplete,
   );

@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { agentTransportJournal, clearAgentTransport } from './journal';
+import type { ControlRecord } from './controlRecord';
 import { IdentityChangedError } from './identity';
 import { tabRecords, type TabStorage } from './tabRecords';
+
+const stop: ControlRecord = {
+  key: 'stop-key',
+  responseId: 'resp_1',
+  commandId: null,
+  body: { turn_sequence: 1, expected_agent_revision: 10, command: { type: 'cancel' } },
+};
 
 function storage(initial: Record<string, string> = {}) {
   const values = new Map(Object.entries(initial));
@@ -53,21 +61,19 @@ describe('saved commands', () => {
   it('shows each write at once without reading storage', () => {
     const tab = storage();
     const journal = open(tab);
-    const input = journal.retain('Do this');
+    journal.retainControl(stop, 'cmd_1');
     tab.getItem.mockClear();
-    expect(journal.saved.read()).toEqual(input);
+    expect(journal.saved.readControl()).toEqual(stop);
     expect(journal.saved.selected()).toBe('responses_v2');
-    expect(journal.saved.readControl()).toBeNull();
-    expect(journal.saved.interruption.read()).toBeNull();
-    expect(journal.saved.queuedInputs.read()).toEqual([]);
+    expect(journal.saved.readStopRecovery(stop)).toMatchObject({ sourceCommandId: 'cmd_1' });
     expect(tab.getItem).not.toHaveBeenCalled();
-    journal.accepted(input.key, { responseId: 'resp_1', commandId: 'cmd_1' });
-    expect(journal.saved.read()?.state).toBe('accepted');
+    journal.acceptedControl(stop.key, 'cmd_stop');
+    expect(journal.saved.readControl()?.commandId).toBe('cmd_stop');
   });
 
   it('finds the records of an earlier page when a conversation opens', () => {
     const tab = storage();
-    const { key } = open(tab).retain('Do this');
+    open(tab).retainControl(stop);
     const copy = storage(
       Object.fromEntries(
         Array.from({ length: tab.length }, (_, index) => {
@@ -76,27 +82,27 @@ describe('saved commands', () => {
         }),
       ),
     );
-    expect(open(copy).saved.read()?.key).toBe(key);
+    expect(open(copy).saved.readControl()).toEqual(stop);
   });
 
   it('shows nothing of an account that signed out, even if storage keeps the records', () => {
     const tab = storage();
     const journal = open(tab);
-    journal.retain('Do this');
+    journal.retainControl(stop);
     tab.removeItem.mockImplementation(() => {
       throw new Error('denied');
     });
     expect(() => clearAgentTransport(tab)).toThrow('denied');
-    expect(() => journal.saved.read()).toThrow(IdentityChangedError);
+    expect(() => journal.saved.readControl()).toThrow(IdentityChangedError);
   });
 
   it('refuses the handles of the previous account after another one signs in', () => {
     const tab = storage();
     const before = open(tab);
-    before.retain('Do this');
+    before.retainControl(stop);
     const after = open(tab, 'bob');
-    expect(after.saved.read()).toBeNull();
-    expect(() => before.saved.read()).toThrow(IdentityChangedError);
-    expect(() => before.read()).toThrow(IdentityChangedError);
+    expect(after.saved.readControl()).toBeNull();
+    expect(() => before.saved.readControl()).toThrow(IdentityChangedError);
+    expect(() => before.readControl()).toThrow(IdentityChangedError);
   });
 });

@@ -1,5 +1,4 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { useEffect } from 'react';
 import { vi } from 'vitest';
 import type { CmaWebClient } from '../../api/client';
 import { CmaClientProvider } from '../../api/context';
@@ -84,11 +83,7 @@ export function inputScreen(agent = 'agt_1'): InputScreen {
         (line) => [...line.querySelectorAll('p')].map((part) => part.textContent).join(': '),
       ),
     ],
-    queue: [
-      ...document.querySelectorAll<HTMLElement>(
-        '.queued-message__content, .queued-input-outcomes li',
-      ),
-    ]
+    queue: [...document.querySelectorAll<HTMLElement>('.queued-message__content')]
       .filter(present)
       .map((row) => row.textContent),
     actions: screen
@@ -191,11 +186,6 @@ export async function openStage(options: StageOptions = {}) {
       viewerId: VIEWER,
       suspended: checking,
     });
-    // The page clears a saved draft once its command is known to be accepted.
-    const { state } = controller;
-    useEffect(() => {
-      if (!checking && state.status === 'ready') state.v2?.journal.reconcileDraft();
-    }, [checking, state, draft.recoveryBlocked]);
     return (
       <CmaClientProvider client={client}>
         {withdrawn ? (

@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { bubbles, optimisticSetup, setup } from '../AgentSurface.optimistic.fixture';
 import { ApiError } from '@cma/client';
 import { useAgentController } from '../controller';
-import { binding, cursor, harness, item, json, page } from './controller.fixture';
+import { binding, cursor, harness, interruptWith, item, json, page } from './controller.fixture';
 import {
   commandStatus,
   controlReceipt,
@@ -71,7 +71,11 @@ it.each(['Stop', 'Interrupt + Send'])(
     const { h, view, status } = await disconnected();
     const accepted = vi.fn();
     if (action === 'Stop') await act(() => view.result.current.interrupt());
-    else await act(() => view.result.current.interruptWithMessage!('Follow up', accepted));
+    else
+      await act(async () => {
+        await interruptWith(view.result.current.messages, 'Follow up', accepted);
+        await advance(0);
+      });
     expect(h.control).toHaveBeenCalledTimes(action === 'Stop' ? 1 : 0);
     expect(h.interrupt).toHaveBeenCalledTimes(action === 'Stop' ? 0 : 1);
     expect(accepted).toHaveBeenCalledTimes(action === 'Stop' ? 0 : 1);
@@ -116,7 +120,10 @@ it('keeps the regular reconnect deadline if the early tail closes without progre
 it('uses the paired completion if the healthy tail closes after admission', async () => {
   const { h, view, status } = await active();
   vi.useFakeTimers();
-  await act(() => view.result.current.interruptWithMessage!('Follow up'));
+  await act(async () => {
+    await interruptWith(view.result.current.messages, 'Follow up');
+    await advance(0);
+  });
   expect(h.cancel).not.toHaveBeenCalled();
   await act(async () => h.end());
   expect(h.streaming).toBe(false);

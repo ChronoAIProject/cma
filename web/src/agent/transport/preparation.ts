@@ -72,7 +72,7 @@ export function createTransportPreparation(
         session.assertOwner(owner);
         const assertCurrent = () => {
           current.throwIfAborted();
-          session.journal.read();
+          session.journal.requireCurrent();
         };
         // The selection's final check follows eligibility IO. A retained v2
         // selection has no eligibility IO and this admission is already fresh.

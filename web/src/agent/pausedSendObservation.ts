@@ -1,40 +1,40 @@
-import { ApiError } from '@cma/client';
 import type { SandboxDetail } from '../api/types';
 import { currentSandboxReadVersion } from '../data/resourceAccess';
 import type { PendingReadActivity, ReadResult } from '../data/readScheduler';
-import { isV2InputRefusal } from './controllerError';
+import type { LiveAgent } from './live';
 
-type ResponseIdentity = { readonly commandId: string; readonly responseId: string };
+type StartedCommand = { readonly commandId: string };
 type PausedSendAttempt = {
   readonly settle: () => void;
-  readonly identify: (receipt: ResponseIdentity) => void;
+  readonly identify: (command: StartedCommand) => void;
 };
 export type PausedSendDispatch = () => PausedSendAttempt | undefined;
 
-export function trackPausedSend(start: PausedSendDispatch | undefined) {
-  let attempt: PausedSendAttempt | undefined;
-  return {
-    dispatch: () => {
-      attempt = start?.();
-    },
-    identify: (receipt: ResponseIdentity) => attempt?.identify(receipt),
-    settle: () => attempt?.settle(),
-    dispatched: () => attempt !== undefined,
-  };
+/** Follows the message that is on its way now until the server has it or certainly has not. */
+export function followPausedSend(
+  attempt: PausedSendAttempt,
+  { snapshot, subscribe }: Pick<LiveAgent, 'snapshot' | 'subscribe'>,
+  signal: AbortSignal,
+) {
+  const { messages } = snapshot().input;
+  const sent = messages.find(({ delivery }) => delivery.phase === 'sending')?.id;
+  const stop = subscribe(() => {
+    const delivery = snapshot().input.messages.find(({ id }) => id === sent)?.delivery;
+    if (delivery && ['sending', 'checking', 'unconfirmed'].includes(delivery.phase)) return;
+    stop();
+    if (delivery?.phase === 'accepted') attempt.identify(delivery);
+    else attempt.settle();
+  });
+  signal.addEventListener('abort', stop);
 }
 
 export function createPausedSendObservation<Scope extends object>(scope: Scope) {
   let active = false;
   let current:
-    (PendingReadActivity & { readonly after: number; response?: ResponseIdentity }) | undefined;
-  let terminal: ResponseIdentity | undefined;
+    (PendingReadActivity & { readonly after: number; command?: StartedCommand }) | undefined;
+  let terminal: StartedCommand | undefined;
   function settleTerminal() {
-    if (
-      current?.response &&
-      terminal?.commandId === current.response.commandId &&
-      terminal.responseId === current.response.responseId
-    )
-      current = undefined;
+    if (current?.command && terminal?.commandId === current.command.commandId) current = undefined;
   }
   return {
     scope,
@@ -60,9 +60,9 @@ export function createPausedSendObservation<Scope extends object>(scope: Scope) 
         settle: () => {
           if (current === attempt) current = undefined;
         },
-        identify: (receipt: ResponseIdentity) => {
+        identify: (command: StartedCommand) => {
           if (current !== attempt) return;
-          attempt.response = receipt;
+          attempt.command = command;
           settleTerminal();
         },
       };
@@ -71,16 +71,9 @@ export function createPausedSendObservation<Scope extends object>(scope: Scope) 
       if (current && (sample.readVersion ?? 0) > current.after && sample.value.status !== 'paused')
         current = undefined;
     },
-    observeTerminal(response: ResponseIdentity | undefined) {
-      terminal = response;
+    observeTerminal(command: StartedCommand | undefined) {
+      terminal = command;
       settleTerminal();
     },
   };
-}
-
-export function pausedSendRefused(error: unknown) {
-  return (
-    isV2InputRefusal(error, 'send') ||
-    (error instanceof ApiError && [401, 403, 404, 410, 422].includes(error.status))
-  );
 }

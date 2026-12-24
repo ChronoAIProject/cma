@@ -1,6 +1,6 @@
 import { startAction, type AgentActionOptions } from './actionOptions';
 import type { AgentResourceState } from './controllerTypes';
-import { sameResponse, savedStops, stopView, type StopAction, type StopContinuation } from './live';
+import { sameResponse, stopView, type StopAction, type StopContinuation } from './live';
 import { runId } from './transport/runId';
 import { continueV2Stop, serverRetryAt, submitV2Control } from './transport/controls';
 
@@ -13,7 +13,6 @@ interface StopCommandOptions extends Pick<
   | 'client'
   | 'activeTurn'
   | 'actionAbortRef'
-  | 'actionKindRef'
   | 'stateRef'
   | 'keys'
   | 'setPending'
@@ -56,7 +55,6 @@ export function useStopCommands({
   client,
   activeTurn,
   actionAbortRef,
-  actionKindRef,
   stateRef,
   keys,
   setPending,
@@ -68,12 +66,11 @@ export function useStopCommands({
   displayed,
   reportFailure,
 }: StopCommandOptions) {
-  /** Stop may replace a message that is still being sent, but no other action. */
   const refusal = () => {
     if (!sameStopResponse(displayed, stateRef.current)) return 'This response is no longer active.';
     const { stop } = live.snapshot();
     if (stop.phase === 'unavailable') return stopView(stop).text;
-    if (actionAbortRef.current !== undefined && actionKindRef.current !== 'send')
+    if (actionAbortRef.current !== undefined)
       return 'Another Agent action is still being confirmed.';
   };
 
@@ -101,9 +98,8 @@ export function useStopCommands({
     // A Stop is on its way already, or the conversation counts down until the next one. The
     // desktop waits for the same end of the response.
     if (!end) return 'requested';
-    actionAbortRef.current?.abort();
     const { controller, release } = startAction(
-      { actionAbortRef, actionKindRef, setPending, setActionError },
+      { actionAbortRef, setPending, setActionError },
       'interrupt',
     );
     const { signal } = controller;
@@ -127,7 +123,7 @@ export function useStopCommands({
                 signal,
               );
         end({
-          saved: savedStops(session.journal.saved, target),
+          saved: live.savedStops(target, session),
           retryAt: outcome.kind === 'waiting' ? outcome.retryAt : undefined,
           refused: outcome.kind === 'refused' ? outcome.reason : undefined,
         });
@@ -150,7 +146,7 @@ export function useStopCommands({
       // The response ended while its Stop was on the way. That is what was asked for.
       if (signal.aborted && !sameResponse(live.running, target)) return 'over';
       end({
-        saved: savedStops(session?.journal.saved, target),
+        saved: live.savedStops(target, session),
         retryAt: serverRetryAt(error),
       });
       const explained = live.snapshot().stop.phase === 'needs_recovery';

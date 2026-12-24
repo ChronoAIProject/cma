@@ -48,8 +48,10 @@ it.each(['active', 'completed'] as const)(
     expect(view.result.current.state).toMatchObject({ historyLoading: true });
     await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
     const accepted = vi.fn();
-    await act(async () => view.result.current.send('New question while loading', accepted));
-    expect(accepted).toHaveBeenCalledOnce();
+    act(() => {
+      view.result.current.messages.send('New question while loading', undefined, accepted);
+    });
+    await waitFor(() => expect(accepted).toHaveBeenCalledOnce());
     await act(async () => {
       h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding);
       h.durable(2, { type: 'message', role: 'user', content: 'New question while loading' });

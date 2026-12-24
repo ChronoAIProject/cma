@@ -8,7 +8,7 @@ import { ApprovalBaselineRequired } from '../transport/approvalBaseline';
 import { noReviews, withApprovalProjection } from '../transport/externalApprovalProjection';
 import { isIdentityChanged } from '../transport/identity';
 import { rateLimitDelay, retrySchedule } from '../transport/readRetry';
-import type { Connected, Details, LoadedPart, Place, StreamFact } from './connection';
+import type { Answer, Connected, Details, LoadedPart, Place, StreamFact } from './connection';
 import { DueRead } from './dueRead';
 import { Following, type StreamState } from './following';
 import { Preparation, type PreparationView, type ReadSandboxEvents } from './preparation';
@@ -63,7 +63,7 @@ export class Reading {
   /** The server refused the stream for good, as far as it is known. */
   private refused = false;
   /** Answers that carry their own events and are still being read. */
-  private answers = 0;
+  private readonly answers = new Set<AbortController>();
   private failures = 0;
   /** A load from nothing goes on and has brought no text yet. What is on the screen is older. */
   private awaitingText = false;
@@ -131,6 +131,10 @@ export class Reading {
 
   private allow(access: Access | undefined) {
     this.access = access;
+    if (!access) {
+      for (const answer of this.answers) answer.abort();
+      this.answers.clear();
+    }
     for (const read of [this.opening, this.details, this.preparation])
       read.permit(access !== undefined && !access.checking);
     this.changed();
@@ -154,7 +158,7 @@ export class Reading {
       ready !== undefined &&
       this.access !== undefined &&
       !this.awaitingText &&
-      this.answers === 0 &&
+      this.answers.size === 0 &&
       this.canFollow(ready);
     if (streaming && !this.stream) this.startStream();
     else if (!streaming && this.stream) this.endStream();
@@ -250,23 +254,27 @@ export class Reading {
   }
 
   /**
-   * In the older protocol the answer to a message carries its events, and the stream pauses.
-   * Absent in the other one.
+   * In the older protocol the answer to a message carries its events, and the stream pauses. An
+   * answer ends with the access at the latest. What it still brings then comes with the stream, once
+   * there is access again. Absent in the other protocol.
    */
-  answer() {
+  answer(): Answer | undefined {
     const state = this.owner.state();
     const answer = this.connected?.connection.answer;
-    if (!answer || !isReady(state)) return;
-    this.answers += 1;
+    if (!answer || !this.access || !isReady(state)) return;
+    const read = answer(state.conversation, this.report);
+    const over = new AbortController();
+    const { signal } = over;
+    this.answers.add(over);
     this.changed();
-    let ended = false;
     return {
-      read: answer(state.conversation, this.report),
+      read: (event) => {
+        if (!signal.aborted) read(event);
+      },
+      signal,
       end: () => {
-        if (ended) return;
-        ended = true;
-        this.answers -= 1;
-        this.changed();
+        over.abort();
+        if (this.answers.delete(over)) this.changed();
       },
     };
   }

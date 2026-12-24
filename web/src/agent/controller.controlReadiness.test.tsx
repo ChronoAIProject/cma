@@ -1,5 +1,5 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { beforeEach, expect, it } from 'vitest';
+import { beforeEach, expect, it, vi } from 'vitest';
 import { useAgentController } from './controller';
 import {
   binding,
@@ -11,8 +11,12 @@ import {
   page,
   queuedPage,
 } from './transport/controller.fixture';
+import { onScreen } from './live';
+import { transcript } from './live/inputService.fixture';
 
 const start = item(1, { type: 'turn_started', turn_sequence: 1 }, binding);
+const question = item(2, { type: 'message', role: 'user', content: 'The first question' });
+const answer = item(3, { type: 'message', role: 'assistant', content: 'The first answer' });
 const oldApproval = item(2, {
   type: 'approval_requested',
   approval_id: 'old',
@@ -31,15 +35,16 @@ const failure = (message: string, status = 503) =>
     },
     status,
   );
-function opening(active = true) {
+function opening(active = true, first = [start], last = [oldApproval]) {
   const h = harness();
+  const through = first.length + 1;
   h.head.mockImplementation(async () =>
     json({
       object: 'cma.agent.event_head',
       schema_version: 1,
       agent_id: 'agt_1',
       incarnation,
-      through_cursor: cursor(2),
+      through_cursor: cursor(through),
       active_turn: active ? start : null,
     }),
   );
@@ -47,8 +52,10 @@ function opening(active = true) {
   const held = new Promise<Response>((resolve) => {
     finish = resolve;
   });
-  h.snapshot.mockResolvedValueOnce(json(page([start], 2, 1))).mockReturnValueOnce(held);
-  return Object.assign(h, { finish: () => finish(json(page([oldApproval], 2))) });
+  h.snapshot
+    .mockResolvedValueOnce(json(page(first, through, first.length)))
+    .mockReturnValueOnce(held);
+  return Object.assign(h, { finish: () => finish(json(page(last, through))) });
 }
 beforeEach(() => sessionStorage.clear());
 
@@ -145,20 +152,28 @@ it('exposes only live approvals during hydration and never resurrects a resolved
 it.each([true, false])(
   'discovers and cancels a queued input before history finishes (active: %s)',
   async (active) => {
-    const h = opening(active);
+    const h = opening(active, [start, question], [answer]);
     h.listQueued.mockImplementation(async () => json(queuedPage()));
-    const view = renderHook(() => useAgentController(h.client, 'agt_1'));
-    await waitFor(() => expect(view.result.current.queuedInputs?.items).toHaveLength(1));
+    // The text comes with the transcript, before the pages of the history.
+    vi.mocked(h.client.readAgentTranscript).mockResolvedValue(
+      transcript('agt_1', { items: [start, question] }, false),
+    );
+    const view = renderHook(() => useAgentController(h.client, 'agt_1', { viewerId: 'alice' }));
+    const waiting = () => onScreen(view.result.current.input).waiting;
+    await waitFor(() => expect(waiting()).toHaveLength(1));
     expect(view.result.current.state).toMatchObject({ historyLoading: true });
-    const row = view.result.current.queuedInputs!.items[0]!;
+    const { delivery, waiting: row } = waiting()[0]!;
     h.listQueued.mockImplementation(async () =>
       json({ object: 'cma.agent.queued_inputs', agent_id: 'agt_1', data: [], next_after: null }),
     );
-    await act(() => view.result.current.queuedInputs!.remove(row));
+    if (delivery.phase !== 'accepted') throw new Error('Expected an accepted message');
+    await act(async () => {
+      await view.result.current.messages.change(delivery.commandId, { revision: row.revision });
+    });
     expect(h.cancelQueued).toHaveBeenCalledOnce();
     await act(async () => h.finish());
     await waitFor(() => expect(view.result.current.state).toMatchObject({ historyLoading: false }));
-    expect(view.result.current.queuedInputs!.items).toEqual([]);
+    expect(waiting()).toEqual([]);
     expect(h.cancelQueued).toHaveBeenCalledOnce();
     view.unmount();
   },

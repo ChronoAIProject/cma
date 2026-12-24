@@ -8,7 +8,6 @@ import { useSandboxInput } from './sandboxInput';
 import { useAgentController } from './controller';
 import { accepted, harness } from './transport/controller.fixture';
 import { deferred } from '../data/testing/deferred.test-support';
-import { agentTransportJournal } from './transport/journal';
 
 const agent: AgentDetail = { ...AGENT_DETAIL, status: 'paused' };
 const base = sandboxFixture('reviving');
@@ -131,14 +130,15 @@ it('durably accepts one v2 message while resuming without claiming the runtime i
   const view = renderHook(() => useAgentController(h.client, agent.id, { viewerId: 'alice' }));
   await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   const accepted = vi.fn();
-  await act(() => view.result.current.send('Continue after this home resumes', accepted));
-  expect(h.post).toHaveBeenCalledOnce();
-  expect(accepted).toHaveBeenCalledOnce();
-  expect(h.client.runAgent).not.toHaveBeenCalled();
-  expect(agentTransportJournal(sessionStorage, 'alice', agent.id).read()).toMatchObject({
-    state: 'accepted',
-    input: 'Continue after this home resumes',
+  act(() => {
+    view.result.current.messages.send('Continue after this home resumes', undefined, accepted);
   });
+  await waitFor(() => expect(accepted).toHaveBeenCalledOnce());
+  expect(h.post).toHaveBeenCalledOnce();
+  expect(h.client.runAgent).not.toHaveBeenCalled();
+  expect(view.result.current.input.messages).toMatchObject([
+    { text: 'Continue after this home resumes', delivery: { phase: 'accepted' } },
+  ]);
   expect(view.result.current.resourceAvailability.state).toBe('inactive');
   expect(view.result.current.progressObservation?.sandbox.status).toBe('reviving');
   view.unmount();
@@ -161,9 +161,8 @@ it('observes revival during a held ordinary input POST after a fresh paused proo
   await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   const initialReads = read.mock.calls.length;
   const accept = vi.fn();
-  let send: Promise<unknown> | undefined;
-  await act(async () => {
-    send = view.result.current.send('Continue after my Sandbox resumes', accept);
+  act(() => {
+    view.result.current.messages.send('Continue after my Sandbox resumes', undefined, accept);
   });
   await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
   expect(readsAtDispatch).toBeGreaterThan(initialReads);
@@ -172,11 +171,8 @@ it('observes revival during a held ordinary input POST after a fresh paused proo
     () => expect(view.result.current.progressObservation?.sandbox.status).toBe('reviving'),
     { timeout: 6500 },
   );
-  await act(async () => {
-    receipt.resolve(accepted());
-    await send;
-  });
-  expect(accept).toHaveBeenCalledOnce();
+  await act(async () => receipt.resolve(accepted()));
+  await waitFor(() => expect(accept).toHaveBeenCalledOnce());
   expect(h.post).toHaveBeenCalledOnce();
   const request = h.post.mock.calls[0]?.[0];
   expect(new Headers(request?.headers).get('idempotency-key')).toBeTruthy();

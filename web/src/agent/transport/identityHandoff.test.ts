@@ -138,8 +138,5 @@ it('retains the fresh mutation barrier even while an entry handoff is available'
   const h = harness();
   const session = (await h.client.agentTransport!.open('agt_1'))!;
   h.currentUser.mockResolvedValue('bob');
-  await expect(session.send('retained draft', vi.fn())).rejects.toBeInstanceOf(
-    IdentityChangedError,
-  );
-  expect(h.post).not.toHaveBeenCalled();
+  await expect(session.authorizeInput()).rejects.toBeInstanceOf(IdentityChangedError);
 });

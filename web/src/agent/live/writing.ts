@@ -1,13 +1,12 @@
-import { tabStorage } from '../../state/persisted';
 import { currentSignIn } from '../../state/signIn';
 import type { AgentResourceState } from '../controllerTypes';
 import type { Connected, MessageRequests, OpenConversation } from './connection';
-import { noInput, type Input, type InputBlock } from './input';
+import { hasStarted, noInput, type Input, type InputBlock } from './input';
 import { InputStore } from './InputStore';
 import { AgentMessages, type MessageServers } from './messages';
 import { QueueWatch } from './queueWatch';
 import type { Access } from './reading';
-import { isReady } from './readyState';
+import { historyOf, isReady } from './readyState';
 import { savedMessages } from './savedMessages';
 
 /** Reading the conversation up to its end must not hold a message for longer. */
@@ -16,9 +15,13 @@ const CATCH_UP_MS = 10_000;
 /** What only the open page knows. */
 export interface WritingPage {
   /** Fails if this person may not write to the Agent now. Asked right before every request. */
-  readonly requireAccess: () => Promise<void>;
+  readonly requireAccess: (signal: AbortSignal) => Promise<void>;
   /** Puts a text that was not sent back into the message box, if the box is empty. */
   readonly restore: (text: string) => boolean;
+  /** A request failed. What the message says about it is not the page's concern. */
+  readonly onError?: (error: unknown) => void;
+  /** The page has opened without the messages that the tab had saved. */
+  readonly onRecordUnreadable: () => void;
 }
 
 export interface WritingOwner extends Pick<OpenConversation, 'answer'> {
@@ -62,6 +65,7 @@ export class Writing {
       queue: () => this.connected?.connection.queue,
       showList: (rows) => this.messages?.showList(rows),
       showReviews: (commandIds) => this.messages?.showReviews(commandIds),
+      worksForUs: () => hasStarted(this.input),
       changed: owner.changed,
       identityChanged: owner.identityChanged,
     });
@@ -106,9 +110,26 @@ export class Writing {
   /** Nothing is asked for while nobody can see the page or its access is not confirmed. */
   permit(access: Access | undefined) {
     this.epoch = access && !access.hidden && !access.checking ? access.epoch : undefined;
+    this.watch();
+  }
+
+  /**
+   * Each question costs an account check, and the first text of the conversation would have to wait
+   * for it. So nothing is asked before the text is there or the load has ended without one.
+   */
+  private watch() {
+    const state = this.owner.state();
     if (!this.messages) return;
-    this.messages.permit(this.epoch !== undefined);
-    this.queue.permit(this.epoch);
+    const shown = isReady(state) ? state.conversation : undefined;
+    const loaded =
+      isReady(state) && (historyOf(state) !== 'loading' || state.conversation.messages.length > 0);
+    const epoch = loaded ? this.epoch : undefined;
+    if (shown) this.messages.showConversation(shown);
+    // Until its place in the stream is known, a text does not say what runs.
+    if (loaded && (historyOf(state) !== 'loading' || state.conversation.agentCursor !== undefined))
+      this.queue.showConversation(state.conversation);
+    this.messages.permit(epoch !== undefined);
+    this.queue.permit(epoch);
   }
 
   /** Why the page can take no message now, if it cannot. */
@@ -119,11 +140,8 @@ export class Writing {
 
   /** Called for every change of the Agent and its conversation. */
   changed() {
-    const state = this.owner.state();
     this.showBlock();
-    if (!this.messages || !isReady(state)) return;
-    this.messages.showConversation(state.conversation);
-    this.queue.showConversation(state.conversation);
+    this.watch();
   }
 
   /** For a person. */
@@ -144,26 +162,23 @@ export class Writing {
   private start() {
     const { account, connection } = this.connected ?? {};
     if (this.opened || !this.page || !account || !connection) return;
-    const place = {
-      ...{ storage: tabStorage(), user: account.user, agent: this.agent },
-      ...account.record,
-    };
+    const place = { user: account.user, agent: this.agent, ...account.record };
     const closed = new AbortController();
     const { signal } = closed;
     const requests = account.messages({ answer: this.owner.answer, signal });
     const store = new InputStore(
-      savedMessages(place, account.requireCurrent),
+      savedMessages(place, account.requireCurrent, () => this.page?.onRecordUnreadable()),
       currentSignIn,
       (text) => this.page?.restore(text) ?? false,
     );
     const { change } = requests;
     const check = () => this.watched(account.check);
-    const requireAccess = () => this.requireAccess();
     const servers: MessageServers = {
       input: {
         find: (message) => this.watched(() => requests.find(message)),
         submit: (message, rekeyed) => this.watched(() => requests.submit(message, rekeyed)),
-        ...{ check, requireAccess },
+        check,
+        requireAccess: () => this.requireAccess(signal),
       },
       questions: this.questions(requests, signal),
     };
@@ -173,7 +188,8 @@ export class Writing {
       servers,
       () => this.readConversation(signal),
       change && {
-        server: { change: (row) => this.watched(() => change(row)), check, requireAccess },
+        // It costs nothing and starts nothing, so whoever may no longer send can still do it.
+        server: { change: (row) => this.watched(() => change(row)), check },
         refresh: this.queue.refresh,
       },
     );
@@ -189,8 +205,6 @@ export class Writing {
       },
     };
     this.changed();
-    messages.permit(this.epoch !== undefined);
-    this.queue.permit(this.epoch);
     this.owner.changed();
   }
 
@@ -215,9 +229,10 @@ export class Writing {
     this.owner.changed();
   }
 
-  private async requireAccess() {
-    if (!this.page) throw new Error('The page is closed.');
-    await this.watched(this.page.requireAccess);
+  private async requireAccess(signal: AbortSignal) {
+    const { page } = this;
+    if (!page) throw new Error('The page is closed.');
+    await this.watched(() => page.requireAccess(signal));
   }
 
   private async readConversation(signal: AbortSignal) {
@@ -232,7 +247,7 @@ export class Writing {
     try {
       return await request();
     } catch (error) {
-      this.owner.identityChanged(error);
+      if (!this.owner.identityChanged(error)) this.page?.onError?.(error);
       throw error;
     }
   }

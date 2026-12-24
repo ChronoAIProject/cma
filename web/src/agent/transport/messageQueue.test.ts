@@ -49,6 +49,8 @@ async function open(changeAt = Infinity) {
   const { queue } = responsesConnection(h.client, createReadRuntime(), session);
   const { signal } = new AbortController();
   return {
+    session,
+    currentUser: h.currentUser,
     calls,
     list,
     reviews,
@@ -138,4 +140,14 @@ describe('messages that need a look', () => {
     h.reviews.mockResolvedValueOnce(json({ error }, 404));
     await expect(h.readReviews()).rejects.toMatchObject({ status: 404 });
   });
+});
+
+it('holds up no check of the account that the conversation needs', async () => {
+  const h = await open();
+  h.currentUser.mockClear().mockReturnValueOnce(new Promise(() => {}));
+  void h.readList();
+  await vi.waitFor(() => expect(h.currentUser).toHaveBeenCalledOnce());
+  await h.session.authorize();
+  expect(h.currentUser).toHaveBeenCalledTimes(2);
+  expect(h.list).not.toHaveBeenCalled();
 });

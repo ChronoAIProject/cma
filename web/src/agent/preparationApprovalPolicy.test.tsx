@@ -6,6 +6,7 @@ import { openLive } from './live/openLive.fixture';
 import type { ConversationState } from './model';
 import { MessageStream } from './MessageStream';
 import { harness, cursor } from './transport/controller.fixture';
+import { pendingApproval } from './transport/controls.fixture';
 import { deferred } from './transport/load.test.fixture';
 import { foldV2Item, foldV2Frame } from './transport/projection';
 import { v2AgentEvent } from '../api-client/agent-events-v2/types';
@@ -43,7 +44,7 @@ async function setup(initiallySupported = true) {
   const { live, ready, close } = openLive(h.client);
   await advance();
   const { conversation, v2 } = ready();
-  const original = v2!.journal.retain('Original unresolved input');
+  const original = v2!.journal.retainControl(pendingApproval());
   const pending = deferred<Response>();
   h.snapshot.mockReset().mockReturnValueOnce(pending.promise);
   readAgent.mockResolvedValue({ ...starting, status: 'ready' });
@@ -55,7 +56,7 @@ async function setup(initiallySupported = true) {
     const state = ready();
     expect(state.detail.status).toBe('ready');
     close();
-    expect(state.v2?.journal.read()).toEqual(original);
+    expect(state.v2?.journal.readControl()).toEqual(original);
     expect(h.post).not.toHaveBeenCalled();
     expect(h.control).not.toHaveBeenCalled();
     expect(h.client.runAgent).not.toHaveBeenCalled();

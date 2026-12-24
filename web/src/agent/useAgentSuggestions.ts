@@ -1,4 +1,4 @@
-import type { AgentController } from './controllerTypes';
+import type { Input } from './live';
 import type { ConversationState } from './conversation';
 import type { SuggestedReplySet } from './suggestions';
 import { useContextualSuggestions } from './useContextualSuggestions';
@@ -12,31 +12,27 @@ export function useAgentSuggestions({
   viewerId,
   agentId,
   enabled,
-  acceptedInput,
+  input,
   provided,
-  controller,
 }: {
   conversation: ConversationState | undefined;
   viewerId: string;
   agentId: string;
   enabled: boolean;
-  acceptedInput: boolean;
+  input: Input;
   provided?: SuggestedReplySet | null;
-  controller: AgentController;
 }) {
   const policy = useTaskExperience(useCmaClient(), viewerId);
+  const nextIsKnown = input.messages.some(
+    ({ delivery }) => delivery.phase === 'accepted' && !delivery.started,
+  );
   const selected = useContextualSuggestions(
     conversation,
     viewerId,
     agentId,
-    enabled && !acceptedInput,
+    enabled && !nextIsKnown,
     provided,
   );
-  useSuggestionOutcomes(
-    conversation,
-    viewerId,
-    agentId,
-    enabled ? controller.readSuggestionRequest?.() : null,
-  );
-  return useSuggestionEditing(selected, controller, policy.suggested_followup_admission);
+  useSuggestionOutcomes(conversation, viewerId, agentId);
+  return useSuggestionEditing(selected, input, policy.suggested_followup_admission);
 }

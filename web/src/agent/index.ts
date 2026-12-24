@@ -6,6 +6,8 @@ export {
   messageServer,
   MessageTooLongError,
   noInput,
+  NOTHING_REPEATED,
+  RECORD_UNREADABLE,
   readyStop,
   savedMessages,
   stopUnavailable,

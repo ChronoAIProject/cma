@@ -391,6 +391,36 @@ describe('before the request leaves the page', () => {
       actions: [{ label: 'Restore to draft', enabled: true }, { label: 'Dismiss' }],
     });
   });
+
+  it('gives a suggestion back that the person had changed in the message box', async () => {
+    const page = openPage();
+    const { server } = scripted(page, { submit: [problem(422, 'invalid_response_input')] });
+    const answer = { turn_sequence: 3, answer_sequence: 5 };
+    const request = { kind: 'answer', answer, written: true } as const;
+    await sendMessage(page.owner, server, pressed('key-1', 'Yes, tomorrow', request));
+    expect(page.box()).toBe('Yes, tomorrow');
+  });
+
+  it.each([
+    ['agent_command_not_admissible', 409, true],
+    ['agent_not_ready', 409, true],
+    ['invalid_answer_context', 422, true],
+    ['responses_field_unsupported', 422, true],
+    ['invalid_response_input', 422, undefined],
+    ['admission_paused', 503, undefined],
+  ])('says after %s whether the server takes another answer', async (code, status, closed) => {
+    const refusedWith = async (request: MessageRequest) => {
+      const page = openPage();
+      const { server } = scripted(page, { submit: [problem(status, code)] });
+      await sendMessage(page.owner, server, { ...pressed('key-1', 'Yes', request), box: false });
+      return page.owner.state().messages[0]!.delivery;
+    };
+    const answer = { turn_sequence: 3, answer_sequence: 5 };
+    const ofAnswer = await refusedWith({ kind: 'answer', answer });
+    expect(ofAnswer).toMatchObject({ phase: 'refused' });
+    expect((ofAnswer as { closed?: true }).closed).toBe(closed);
+    expect(await refusedWith({ kind: 'message' })).not.toHaveProperty('closed', true);
+  });
 });
 
 describe('an interruption whose response ended first', () => {
@@ -472,6 +502,46 @@ it.each([
 ] as const)('knows the end of a message that %s', (_, given, outcome) => {
   const event = statusEvent('cmd-1', statusOf(given));
   expect(event).toEqual({ type: 'ended', commandId: 'cmd-1', outcome });
+});
+
+it.each([
+  ['queue_timeout', 'dispatch_fenced'],
+  ['queue_timeout', 'write_confirmed'],
+  ['queue_timeout', 'execution_observed'],
+  ['queue_timeout', 'runtime_lost'],
+  ['queue_timeout', 'recovery_required'],
+  ['runtime_lost', null],
+  ['runtime_lost', 'runtime_lost'],
+  ['runtime_lost', 'recovery_required'],
+  ['authority_revoked', null],
+  ['connections_required', null],
+  ['execution_failed', null],
+] as const)('never offers the text again after %s with delivery %s', async (failure, delivery) => {
+  const page = openPage();
+  const { server } = scripted(page, { submit: ['cmd-1'] });
+  await sendMessage(page.owner, server, pressed('key-1', 'Hello'));
+  const turn_sequence = delivery === null ? null : 1;
+  const ended = statusOf({ status: 'failed', failure, delivery, turn_sequence });
+  page.owner.report(statusEvent('cmd-1', ended));
+  // The Agent may have worked on it. If it did, the conversation says how that went.
+  const [message] = page.owner.state().messages;
+  expect(message && page.view().actions.map(({ label }) => label)).toEqual(
+    delivery === 'execution_observed' ? undefined : ['Dismiss'],
+  );
+  page.owner.report({ type: 'returned', id: 'key-1' });
+  expect(page.owner.state().inBox).toBeUndefined();
+});
+
+it.each([
+  ['expired', { failure: 'queue_timeout' }],
+  ['never reached the Agent', { failure: 'execution_failed', delivery: 'pre_write_failed' }],
+  ['was removed elsewhere', { status: 'cancelled', turn_sequence: null }],
+])('offers the text again if the message %s', async (_, given) => {
+  const page = openPage();
+  const { server } = scripted(page, { submit: ['cmd-1'] });
+  await sendMessage(page.owner, server, pressed('key-1', 'Hello'));
+  page.owner.report(statusEvent('cmd-1', statusOf({ status: 'failed', ...given })));
+  expect(page.view().actions.map(({ label }) => label)).toEqual(['Restore to draft', 'Dismiss']);
 });
 
 const working = { status: 'in_progress', delivery: 'dispatch_fenced' };
@@ -568,13 +638,12 @@ describe('what became of an accepted message', () => {
     expect(page.owner.state().messages).toHaveLength(expected.status === undefined ? 0 : 1);
     if (expected.status === undefined) return;
     expect(page.view().status).toBe(expected.status);
-    // Its text can go out again, but only on purpose.
     expect(page.only().text).toBe('Hello');
     const labels = page.view().actions.map(({ label }) => label);
     expect(labels).toEqual(
       expected.status === 'Sent'
         ? []
-        : [expected.status === uncertain ? 'Restore to draft' : 'Refresh status', 'Dismiss'],
+        : [...(expected.status === uncertain ? [] : ['Refresh status']), 'Dismiss'],
     );
   });
 
@@ -657,6 +726,12 @@ describe('what an answer proves', () => {
       'Your sign-in has expired. Reload the page to sign in again.',
     ],
     [403, 'response_forbidden', 0, 'You do not have access to this Agent.'],
+    [
+      409,
+      'sandbox_checkpoint_in_progress',
+      0,
+      'Progress is being saved. Your input was not accepted. Try again after saving finishes.',
+    ],
   ])('%i %s says why nothing was sent and gives the text back', async (...given) => {
     const [status, code, seconds, text] = given;
     const page = openPage();

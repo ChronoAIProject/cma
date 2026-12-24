@@ -9,6 +9,7 @@ import {
 } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Composer } from './Composer';
+import type { MessagePress } from './ComposerProps';
 import { type UploadAttachment, type UploadedAttachment } from './attachments';
 import { useComposerAttachments } from './useComposerAttachments';
 
@@ -30,10 +31,7 @@ it('pastes an image, blocks sending until persisted, and hands its preview to th
         complete = resolve;
       }),
   );
-  let accept!: () => void;
-  const send = vi.fn((_text: string, callback: () => void) => {
-    accept = callback;
-  });
+  const send = vi.fn((_text: string, press: MessagePress) => press.saved());
   render(surface(upload, send));
   const file = new File(['png'], 'pasted.png', { type: 'image/png' });
   const field = screen.getByRole('textbox', { name: 'Message' });
@@ -51,8 +49,6 @@ it('pastes an image, blocks sending until persisted, and hands its preview to th
   expect(send.mock.calls[0]![0]).toContain('Explain this image');
   expect(send.mock.calls[0]![0]).toContain(receipt(file).path);
   expect(screen.queryByText('pasted.png')).not.toBeInTheDocument();
-  expect(field).toHaveValue('');
-  act(() => accept());
   expect(field).toHaveValue('');
   expect(screen.queryByRole('list', { name: 'Attachments' })).not.toBeInTheDocument();
   expect(create).toHaveBeenCalledWith(file);

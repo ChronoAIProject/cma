@@ -338,7 +338,11 @@ describe.each(['v2', 'v1'] as const)('a connection, protocol %s', (protocol) => 
     const { account } = await open(protocol);
     expect(account).toMatchObject({
       user: VIEWER,
-      record: { key: expect.stringContaining(AGENT), epoch: expect.any(String) },
+      record: {
+        key: expect.stringContaining(AGENT),
+        epoch: expect.any(String),
+        storage: expect.objectContaining({ setItem: expect.any(Function) }),
+      },
     });
     expect(account!.requireCurrent).not.toThrow();
     sessionStorage.clear();

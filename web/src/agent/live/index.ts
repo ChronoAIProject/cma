@@ -1,15 +1,34 @@
 export { LiveAgent, type LiveAgentSnapshot, type StopEnd, type StreamView } from './LiveAgent';
 export type { PreparationView } from './preparation';
 export { LiveAgentContext, useLiveAgent, useSelectedAgent } from './useLiveAgent';
-export { savedStops } from './savedStop';
-export { composer, noInput, type Input } from './input';
+export { stopTarget, unansweredStop } from './savedStop';
+export {
+  answerTo,
+  composer,
+  isSent,
+  mayStart,
+  messageView,
+  noInput,
+  onScreen,
+  type Input,
+  type InputMessage,
+  type MessageRequest,
+  type QueueChange,
+  type WaitingMessage,
+} from './input';
 export type { InputServer } from './inputDelivery';
-export { InputMessages } from './InputMessages';
+export { InputMessages, type MessageAction } from './InputMessages';
 export { InputStore } from './InputStore';
 export { MessageTooLongError, tooLongText } from './messageLength';
-export { AgentMessages, type MessageServers } from './messages';
+export {
+  AgentMessages,
+  NOTHING_REPEATED,
+  type MessageChange,
+  type MessageServers,
+} from './messages';
 export { messageServer } from './messageServer';
-export { savedMessages } from './savedMessages';
+export { sandboxStart, startsNext, waitsForSandbox, type SandboxStart } from './nextMessage';
+export { RECORD_UNREADABLE, savedMessages } from './savedMessages';
 export { useCurrentInput } from './useCurrentInput';
 export {
   readyStop,

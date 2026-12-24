@@ -61,8 +61,11 @@ const rows: readonly Row[] = [
     problem(401, 'session_renewal_required'),
     problem(402, 'owner_budget_exhausted'),
     fundingRefusal(402),
+    // The server's text asks to keep the key. That matters only after an attempt without an answer.
+    problem(402, 'model_funding_insufficient'),
     problem(403, 'forbidden'),
     problem(404, 'agent_not_found'),
+    problem(409, 'sandbox_checkpoint_in_progress'),
     problem(410, 'partition_agent_missing'),
     problem(422, 'model_mismatch'),
     problem(429, 'rate_limited'),

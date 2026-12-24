@@ -496,12 +496,12 @@ it('keeps the latest transcript and input available while incomplete rich histor
   });
   await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   await act(async () => {
-    await result.current.send('Continue while activity recovers');
+    result.current.messages.send('Continue while activity recovers');
     await result.current.interrupt();
     await result.current.approve('approval', 'allow');
   });
   expect(h.streaming).toBe(false);
-  expect(h.post).toHaveBeenCalledOnce();
+  await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
   expect(h.control).not.toHaveBeenCalled();
   unmount();
 });

@@ -45,16 +45,6 @@ export interface LiveAgentSnapshot {
   /** What a person has to know about the last accepted action, beside the state of Stop. */
   readonly actionProblem?: ActionProblem;
   readonly stream: StreamView;
-  /**
-   * Grows each time a lost stream is accepted again or the conversation was read again. The queue
-   * reads itself then.
-   */
-  readonly reconnects: number;
-  /**
-   * Grows each time the conversation was read from nothing on request. A message without an
-   * answer is asked for again then.
-   */
-  readonly renewals: number;
   /** When the paused Sandbox went on, if the stream has said so. */
   readonly resumedAt?: string;
   readonly preparation: PreparationView;
@@ -127,8 +117,6 @@ export class LiveAgent {
       state: initial,
       stop: stopState(this.facts),
       stream: { state: 'off' },
-      reconnects: 0,
-      renewals: 0,
       preparation: notPrepared,
       input: this.writing.input,
       listUnreadable: false,
@@ -138,10 +126,7 @@ export class LiveAgent {
       state: () => this.held.state,
       update: this.update,
       stream: (state, refusal) => this.publish({ stream: { state, refusal } }),
-      reconnected: () => {
-        this.publish({ reconnects: this.held.reconnects + 1 });
-        this.writing.refreshList();
-      },
+      reconnected: this.writing.refreshList,
       resumed: (resumedAt) => this.publish({ resumedAt }),
       preparation: (preparation) => this.publish({ preparation }),
       connected: (connected) => this.writing.connect(connected),
@@ -244,14 +229,13 @@ export class LiveAgent {
   readonly readListAgain = () => this.writing.readListAgain();
 
   /**
-   * What a message has to ask for now to interrupt the running response. Absent if there is none,
-   * or if this protocol cannot do it.
+   * What a message has to ask for to interrupt the response that the person saw. If that one has
+   * ended, it is an ordinary message. Absent if this protocol cannot interrupt.
    */
-  readonly interruption = () => {
-    const { turn, responseId } = this.running ?? {};
-    if (turn === undefined || responseId === undefined) return;
-    return this.writing.interruption?.({ responseId, turn: Number(turn) });
-  };
+  readonly interruption = ({ turn, responseId }: StopTarget) =>
+    responseId === undefined
+      ? undefined
+      : this.writing.interruption?.({ responseId, turn: Number(turn) });
 
   /** Absent unless the answer to a message carries its events. The stream pauses until `end`. */
   readonly answer = () => this.reading?.answer();
@@ -271,8 +255,7 @@ export class LiveAgent {
     if (renewed) this.change({ type: 'renewed' });
     this.checkReading(next);
     this.retain(this, next);
-    const { renewals } = this.held;
-    this.publish({ state: next, renewals: renewed ? renewals + 1 : renewals });
+    this.publish({ state: next });
     this.actions?.changed(renewed);
     this.reading?.changed();
     this.writing.changed();

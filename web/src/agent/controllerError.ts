@@ -2,19 +2,11 @@ import type { AgentController, AgentResourceState } from './controllerTypes';
 import { transientReadFailure } from './loadAgent';
 import { ApiError, SandboxFundingError } from '@cma/client';
 import { IdentityChangedError, isIdentityChanged } from './transport/identity';
-import { unsupportedTurnCondition } from './transport/inputRefusal';
-import { isInterruptionRefusal } from './transport/interruption';
 import { approvalBaselineMessage } from './transport/approvalBaseline';
-import { isModelBudgetRefusal, limitMessage } from '../vocabulary/limits';
+import { limitMessage } from '../vocabulary/limits';
 import { readableError } from '../vocabulary/errors';
 import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
 import type { LiveAgentSnapshot, StreamView } from './live';
-import { currentAgentStatus } from './status';
-import {
-  RESTART_AVAILABLE_MESSAGE,
-  STOPPED_AGENT_MESSAGE,
-  STOP_RESPONSE_GUIDANCE,
-} from './stopAgentCopy';
 
 export const WORKSPACE_READ_RECONNECTING =
   'Workspace status is temporarily unavailable (HTTP 503). Reconnecting.';
@@ -30,17 +22,11 @@ export function isAgentAccessIssue(message: string | undefined) {
 
 export function agentReadyIssue(
   state: Extract<AgentResourceState, { status: 'ready' }>,
-  control: {
-    readonly pendingInterruption?: boolean;
-    readonly actionError?: string;
-  },
+  actionError: string | undefined,
   issues: readonly (string | undefined)[],
 ) {
   if (state.workspaceUnavailable) return WORKSPACE_READ_RECONNECTING;
-  return (
-    issues.find((issue) => issue !== undefined) ??
-    (control.pendingInterruption ? undefined : control.actionError)
-  );
+  return issues.find((issue) => issue !== undefined) ?? actionError;
 }
 
 function agentDetailReadMessage(error: unknown): string | undefined {
@@ -124,57 +110,20 @@ export function errorMessage(error: unknown): string {
   if (error instanceof WorkspaceReadUnavailable) return `${error.message} Check again shortly.`;
   if (error instanceof ApiError && error.code === 'sandbox_checkpoint_in_progress')
     return 'Progress is being saved. Your input was not accepted. Try again after saving finishes.';
-  if (unsupportedTurnCondition(error))
-    return 'This server cannot check the previous turn. Your message is still a draft.';
-  const limit = error instanceof ApiError ? limitMessage(error) : undefined;
-  return limit ?? readableError(error, 'The Agent operation did not complete.');
-}
-
-export function isLegacySuggestionRefusal(error: unknown): error is ApiError {
-  return (
-    error instanceof ApiError &&
-    ((error.status === 422 &&
-      ['invalid_run_request', 'invalid_answer_context'].includes(error.code ?? '')) ||
-      (error.status === 409 && error.code === 'agent_not_ready') ||
-      isModelBudgetRefusal(error) ||
-      error instanceof SandboxFundingError)
-  );
-}
-
-export function isV2InputRefusal(error: unknown, mode: 'send' | 'steer' | 'interrupt'): boolean {
-  if (error instanceof SandboxFundingError) return mode === 'send';
-  if (mode === 'send' && unsupportedTurnCondition(error)) return true;
-  if (mode === 'interrupt' && isInterruptionRefusal(error)) return true;
-  return (
-    error instanceof ApiError &&
-    ((error.status === 422 &&
-      ['invalid_response_input', 'invalid_answer_context', 'invalid_control_request'].includes(
-        error.code ?? '',
-      )) ||
-      (error.status === 409 &&
-        ['response_control_not_admitted', 'agent_command_not_admissible'].includes(
-          error.code ?? '',
-        )) ||
-      isModelBudgetRefusal(error))
-  );
-}
-
-export function stoppedInputMessage(
-  error: unknown,
-  current: AgentResourceState,
-  agentId: string,
-): string | undefined {
   if (
     error instanceof ApiError &&
-    error.status === 409 &&
-    (error.code === 'agent_not_ready' || error.code === 'agent_command_not_admissible') &&
-    current.status === 'ready' &&
-    current.detail.id === agentId &&
-    currentAgentStatus(current.detail, current.conversation) === 'stopped'
+    error.code === 'responses_field_unsupported' &&
+    error.extensions.param === 'after_turn_sequence'
   )
-    return current.detail.restartAvailable
-      ? RESTART_AVAILABLE_MESSAGE
-      : `${STOPPED_AGENT_MESSAGE} ${STOP_RESPONSE_GUIDANCE}`;
+    return 'This server cannot check the previous turn. Your message is still a draft.';
+  if (
+    error instanceof ApiError &&
+    error.code === 'responses_field_unsupported' &&
+    error.extensions.param === 'answer_context'
+  )
+    return 'Suggested replies are unavailable on this server. Continue in the message composer.';
+  const limit = error instanceof ApiError ? limitMessage(error) : undefined;
+  return limit ?? readableError(error, 'The Agent operation did not complete.');
 }
 
 /** A transient projection failure must not cancel an already admitted send. */
@@ -234,7 +183,7 @@ export function ownerAgentIssue(
   const streamIssue = state.detail.status === 'failed' ? undefined : controller.streamError;
   const recoveryNotice =
     historyIncomplete || state.workspaceUnavailable || streamIssue !== undefined;
-  const issue = agentReadyIssue(state, controller, [
+  const issue = agentReadyIssue(state, controller.actionError, [
     streamIssue,
     historyIssue,
     connectionError,

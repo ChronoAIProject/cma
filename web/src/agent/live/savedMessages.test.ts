@@ -6,8 +6,9 @@ import {
   guardAgentTransportIdentity,
 } from '../transport/journal';
 import type { ManagedQueuedCommand } from '../transport/queuedInputJournal';
-import type { RecordPlace } from './earlierMessages';
 import { readAgentDraft, saveAgentDraft, type DraftValue } from '../draftStorage';
+import type { RecordPlace } from './earlierMessages';
+import { earlierVersion } from './earlierVersion.fixture';
 import {
   changeInput,
   composer,
@@ -49,13 +50,6 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-/** What a version before `savedMessages` does, with that version's own code. */
-function earlierVersion(newProtocol = true) {
-  const journal = agentTransportJournal(sessionStorage, 'person-1', 'agent-1', () => 'old-key');
-  journal.select(newProtocol);
-  return journal;
-}
-
 function place(): RecordPlace {
   const { epoch } = JSON.parse(sessionStorage.getItem('cma:agent-transport:v1:identity')!) as {
     epoch: string;
@@ -69,7 +63,8 @@ function place(): RecordPlace {
   };
 }
 
-const open = () => savedMessages(place(), guardAgentTransportIdentity(sessionStorage));
+const open = (unreadable = () => {}) =>
+  savedMessages(place(), guardAgentTransportIdentity(sessionStorage), unreadable);
 
 it('keeps everything over a reload', () => {
   earlierVersion();
@@ -112,15 +107,17 @@ it('refuses to go on when the browser does not save the message', () => {
   expect(() => open().write(saved)).toThrow('Full');
 });
 
-it('starts empty when the record is damaged or of another version', () => {
-  const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+it('starts empty and says so when the record is damaged or of another version', () => {
   earlierVersion();
+  const unreadable = vi.fn();
+  open(unreadable).read();
+  expect(unreadable).not.toHaveBeenCalled();
   const later = JSON.stringify({ ...saved, version: 2 });
   for (const damaged of ['{', 'null', '{"messages":1}', later]) {
     sessionStorage.setItem(`${place().key}:messages:${place().epoch}`, damaged);
-    expect(open().read()).toEqual(empty);
+    expect(open(unreadable).read()).toEqual(empty);
   }
-  expect(warn).toHaveBeenCalledTimes(4);
+  expect(unreadable).toHaveBeenCalledTimes(4);
 });
 
 const cancel = { turn_sequence: 7, expected_agent_revision: 2 };
@@ -287,7 +284,7 @@ describe('an accepted message from before the update', () => {
       responseId: `response-${String(number)}`,
     };
     const edit = { ...ids, revision: 1, text: queuedText };
-    journal.queuedInputs.remember([{ ...ids, ...known }], [], new Map([[ids.commandId, edit]]));
+    journal.queuedInputs.remember({ ...ids, ...known }, edit);
     return ids;
   };
   /** Sends the text of this tab, which the server admits as the first command. */
@@ -351,9 +348,8 @@ describe('an accepted message from before the update', () => {
     send(journal);
     seen(journal, 1, text, { delivered: true, outcome: { kind: 'running', terminal: false } });
     expect(after()).toEqual([]);
-    const decide = ['Restore to draft', 'Dismiss'];
     expect(after(starts, ended(1, 'uncertain'))).toEqual([
-      [text, expect.stringContaining('We can’t tell what the Agent did'), ...decide],
+      [text, expect.stringContaining('We can’t tell what the Agent did'), 'Dismiss'],
     ]);
   });
 
@@ -458,7 +454,7 @@ it('takes over edits and removals of waiting messages', () => {
   } as const;
   journal.queuedInputs.retain(removal);
   journal.queuedInputs.retain(edit);
-  journal.queuedInputs.settle(edit, true);
+  journal.queuedInputs.refused(edit);
   const row = ({ key, commandId, responseId, revision }: typeof removal | typeof edit) => ({
     key,
     commandId,

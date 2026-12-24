@@ -254,20 +254,22 @@ it('submits the edited body through normal admission and collapses its suggestio
   expect(screen.getByText('保留预算上限 Compare latency and cost.')).toBeVisible();
 });
 
-it('recovers an immutable uncertain request while retaining newer edited text and attachments for a fresh intent', async () => {
+it('recovers an immutable uncertain request while a newer text and its attachment go out as a message of their own', async () => {
   const { field, user, fixture, attach } = await setup();
   await attach();
   await user.click(screen.getByRole('button', { name: 'Edit suggestion 1 before sending' }));
   fireEvent.change(field, { target: { value: 'First edited budget request' } });
   fixture.post.mockRejectedValueOnce(new TypeError('Receipt lost'));
   await user.click(screen.getByRole('button', { name: 'Send message' }));
-  const recovery = await screen.findByRole('button', { name: 'Recover pending request' });
+  const recovery = await screen.findByRole('button', { name: 'Try again' });
   const original = fixture.post.mock.calls[0]![0]!;
-  expect(field).toHaveValue('First edited budget request');
+  // The message has left the box, with its file.
+  expect(JSON.parse(String(original.body)).input).toContain('First edited budget request');
+  expect(field).toHaveValue('');
+  expect(screen.queryByRole('list', { name: 'Attachments' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Edit suggestion 1 before sending' }));
-  await user.click(screen.getByRole('button', { name: 'Replace text' }));
   fireEvent.change(field, { target: { value: 'Fresh edited budget request' } });
-  expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+  await attach();
   fixture.inputReceipt.mockImplementationOnce(async () => completedInputReceipt());
   await user.click(recovery);
   await waitFor(() => expect(fixture.inputReceipt).toHaveBeenCalledTimes(2));
@@ -289,7 +291,7 @@ it('recovers an immutable uncertain request while retaining newer edited text an
   expect(JSON.parse(String(fresh.body)).answer_context).toBeUndefined();
 });
 
-it('does not let a late acknowledgement erase a newer replacement or its retained attachment', async () => {
+it('does not let a late acknowledgement erase a newer text', async () => {
   const { field, user, fixture, attach } = await setup();
   await attach();
   fireEvent.change(field, { target: { value: '保留预算上限' } });
@@ -302,12 +304,13 @@ it('does not let a late acknowledgement erase a newer replacement or its retaine
   );
   await user.click(screen.getByRole('button', { name: 'Send message' }));
   await waitFor(() => expect(fixture.post).toHaveBeenCalledOnce());
+  expect(field).toHaveValue('');
+  // Its file has left with it.
+  expect(screen.queryByRole('list', { name: 'Attachments' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Edit suggestion 1 before sending' }));
-  await user.click(screen.getByRole('button', { name: 'Replace text' }));
   expect(field).toHaveValue(suggestionText);
   await act(async () => acknowledge(accepted()));
   expect(field).toHaveValue(suggestionText);
-  expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('budget.txt');
   expect(fixture.post).toHaveBeenCalledOnce();
 });
 
@@ -397,7 +400,7 @@ it('preserves an edited draft after a stale-answer refusal and allows a delibera
     ),
   );
   await user.click(screen.getByRole('button', { name: 'Send message' }));
-  await screen.findByText('Not sent', { selector: '.message__delivery', exact: true });
+  await screen.findByText('Not sent');
   expect(field).toHaveValue('保留预算上限\nCompare latency and cost.');
   expect(screen.queryByRole('region', { name: 'Next you can ask' })).not.toBeInTheDocument();
   await user.click(screen.getByRole('button', { name: 'Send message' }));
@@ -427,9 +430,9 @@ it('uses an AG-UI receipt to recover the exact edited intent while keeping newer
   fireEvent.change(field, { target: { value: '保留预算上限\nCompare latency and cost.' } });
   fixture.post.mockRejectedValueOnce(new TypeError('Receipt lost'));
   await user.click(screen.getByRole('button', { name: 'Send message' }));
-  const recover = await screen.findByRole('button', { name: 'Recover pending request' });
-  expect(field).toHaveValue('保留预算上限\nCompare latency and cost.');
-  expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('budget.txt');
+  const recover = await screen.findByRole('button', { name: 'Try again' });
+  expect(field).toHaveValue('');
+  expect(screen.queryByRole('list', { name: 'Attachments' })).not.toBeInTheDocument();
   const original = fixture.post.mock.calls[0]![0]!;
   const body = JSON.parse(String(original.body));
   expect(body.messages[0].content).toContain('保留预算上限\nCompare latency and cost.');
@@ -446,7 +449,6 @@ it('uses an AG-UI receipt to recover the exact edited intent while keeping newer
     new Headers(original.headers).get('Idempotency-Key'),
   );
   expect(field).toHaveValue('Later independent draft');
-  expect(screen.getByRole('list', { name: 'Attachments' })).toHaveTextContent('budget.txt');
   await waitFor(() =>
     expect(screen.queryByRole('region', { name: 'Next you can ask' })).not.toBeInTheDocument(),
   );

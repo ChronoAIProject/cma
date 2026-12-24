@@ -2,7 +2,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ProtocolError, TransportError } from '@cma/client';
 import { agentTransportJournal } from './journal';
 import { IdentityChangedError, isIdentityChanged } from './identity';
-import { accepted, harness, item, json, page } from './controller.fixture';
+import { harness, item, json, page } from './controller.fixture';
+import { pendingApproval } from './controls.fixture';
 import { loadV2Agent } from './load';
 import { followed } from '../live/followed.fixture';
 import { act, renderHook, waitFor } from '@testing-library/react';
@@ -44,14 +45,11 @@ it.each(['bob', undefined])(
   'invalidates a retained session after account becomes %s',
   async (user) => {
     const h = await opened();
-    h.session.journal.retain('Alice private draft');
+    h.session.journal.retainControl(pendingApproval());
     h.currentUser.mockResolvedValue(user);
-    await expect(h.session.send('Alice private draft', vi.fn())).rejects.toBeInstanceOf(
-      IdentityChangedError,
-    );
-    expect(h.post).not.toHaveBeenCalled();
+    await expect(h.session.authorizeInput()).rejects.toBeInstanceOf(IdentityChangedError);
     expect(sessionStorage.length).toBe(0);
-    expect(() => h.session.journal.read()).toThrow(IdentityChangedError);
+    expect(() => h.session.journal.readControl()).toThrow(IdentityChangedError);
   },
 );
 
@@ -67,25 +65,12 @@ it('does not let an old account check erase a newly selected account journal', a
   const rejected = expect(authorized).rejects.toBeInstanceOf(IdentityChangedError);
   const bob = agentTransportJournal(sessionStorage, 'bob', 'agt_1');
   bob.select(true);
-  const pending = bob.retain('Bob retained message');
+  const pending = bob.retainControl(pendingApproval());
   finish('bob');
   await rejected;
-  expect(bob.read()).toEqual(pending);
+  expect(bob.readControl()).toEqual(pending);
   expect(() => h.session.journal.invalidate()).toThrow(IdentityChangedError);
-  expect(bob.read()).toEqual(pending);
-});
-
-it('does not acknowledge an input receipt delivered after the account changes', async () => {
-  const h = await opened();
-  h.post.mockImplementationOnce(async () => {
-    h.currentUser.mockResolvedValue('bob');
-    return accepted();
-  });
-  const onAccepted = vi.fn();
-  const failure = await h.session.send('Alice input', onAccepted).catch((error: unknown) => error);
-  expect(isIdentityChanged(failure)).toBe(true);
-  expect(onAccepted).not.toHaveBeenCalled();
-  expect(sessionStorage.length).toBe(0);
+  expect(bob.readControl()).toEqual(pending);
 });
 
 it('rejects a snapshot page before releasing any projection under a changed account', async () => {

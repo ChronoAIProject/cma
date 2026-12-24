@@ -27,7 +27,7 @@ function draw(identity?: MessageUser) {
       conversation={conversation}
       onApproval={vi.fn()}
       user={identity}
-      optimisticMessages={[{ id: 'pending', content: 'New message', state: 'sending' }]}
+      sentMessages={[{ id: 'pending', text: 'New message', status: 'Sending…', sending: true }]}
     />
   );
 }

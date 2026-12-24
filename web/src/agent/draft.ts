@@ -21,7 +21,6 @@ import {
   type DraftValue,
 } from './draftStorage';
 import { requireDraftIdentity, retainAgentDraftOwner } from './draftIdentity';
-import { watchDraftSubmission } from './draftDelivery';
 
 export interface AgentDraft {
   readonly importText?: (
@@ -36,7 +35,6 @@ export interface AgentDraft {
   readonly recoveryBlocked?: boolean;
   readonly retryStorage?: () => void;
   readonly discardSaved?: () => void;
-  readonly beginSubmission?: (message: string) => { accepted: () => void; settled: () => void };
 }
 interface Entry {
   readonly value: DraftValue;
@@ -80,7 +78,6 @@ export function useAgentDraft(
   const { scope } = stored;
   const active = useRef<typeof stored | undefined>(undefined);
   const editing = useRef(false);
-  const submissions = useRef(new Set<{ scope: typeof scope }>());
   useLayoutEffect(() => {
     active.current = stored;
     editing.current = false;
@@ -201,71 +198,6 @@ export function useAgentDraft(
         return { ...previous, entry: { ...previous.entry, error: draftWriteError } };
       }
     });
-  const beginSubmission = (message: string) => {
-    const submission = { scope };
-    submissions.current.add(submission);
-    const snapshot = stored.entry.value;
-    const stopWatching = watchDraftSubmission({
-      owner: viewerId,
-      agentId: agentId ?? '',
-      message,
-      bind: (key, storage) => {
-        const current = active.current;
-        if (!agentId || (current && current.scope.viewerId !== viewerId)) return 'superseded';
-        const mounted = current?.scope.agentId === agentId;
-        const entry = mounted ? current.entry : current?.cache.get(agentId);
-        if ((mounted && editing.current) || (entry && entry.value.revision !== snapshot.revision))
-          return 'superseded';
-        const updateEntry = (update: (value: Entry) => Entry) => {
-          if (!current) return;
-          setStored((previous) => {
-            if (previous.scope.viewerId !== viewerId) return previous;
-            if (previous.scope.agentId === agentId) {
-              if (previous.entry.value.revision !== snapshot.revision) return previous;
-              return { ...previous, entry: update(previous.entry) };
-            }
-            const cached = previous.cache.get(agentId);
-            if (cached?.value.revision !== snapshot.revision) return previous;
-            return { ...previous, cache: new Map(previous.cache).set(agentId, update(cached)) };
-          });
-        };
-        try {
-          requireDraftIdentity();
-          const saved = readAgentDraft(viewerId, agentId, storage);
-          if (entry?.unread) throw new Error(draftWriteError);
-          if (saved.revision !== snapshot.revision) {
-            if (entry) throw new Error(draftWriteError);
-            return 'superseded';
-          }
-          saveAgentDraft(viewerId, agentId, { ...saved, commandKey: key }, storage);
-          updateEntry((entry) => ({
-            ...entry,
-            value: { ...entry.value, commandKey: key },
-            error: entry.error === draftWriteError ? undefined : entry.error,
-          }));
-          return 'bound';
-        } catch {
-          updateEntry((entry) => (entry.unread ? entry : { ...entry, error: draftWriteError }));
-          return 'unavailable';
-        }
-      },
-    });
-    const settled = () => {
-      submissions.current.delete(submission);
-      stopWatching();
-    };
-    return {
-      settled,
-      accepted: () => {
-        settled();
-        setStored((previous) => {
-          if (previous.scope !== scope || previous.entry.value.revision !== snapshot.revision)
-            return previous;
-          return { ...previous, entry: persist(viewerId, agentId, emptyDraft) };
-        });
-      },
-    };
-  };
   const entry = current ? stored.entry : { value: emptyDraft };
   return {
     importText: ({ owner, agentId: targetAgent, text }, permitted) => {
@@ -273,7 +205,6 @@ export function useAgentDraft(
       const canImport = () =>
         active.current?.scope === scope &&
         !editing.current &&
-        ![...submissions.current].some((submission) => submission.scope === scope) &&
         owner === scope.viewerId &&
         targetAgent === scope.agentId &&
         active.current.entry === entry &&
@@ -316,6 +247,5 @@ export function useAgentDraft(
     setAttachments,
     retryStorage,
     discardSaved,
-    beginSubmission,
   };
 }

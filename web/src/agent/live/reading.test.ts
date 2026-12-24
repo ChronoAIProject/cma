@@ -1,6 +1,7 @@
 import { ApiError, TransportError } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { deferred } from '../../data/testing/deferred.test-support';
+import { tabStorage } from '../../state/persisted';
 import { AGENT_DETAIL } from '../../test/agent';
 import { workspaceFixture } from '../../test/hierarchy';
 import { agentReadRetryAt } from '../controllerError';
@@ -12,6 +13,7 @@ import { LiveAgent } from './LiveAgent';
 import { confirmed } from './openLive.fixture';
 
 beforeEach(() => {
+  tabStorage().clear();
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(0);
   vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -53,7 +55,7 @@ const busy = (seconds: number) =>
   new ApiError(429, 'Busy', 'rate_limited', undefined, seconds * 1000);
 
 /** A connection that answers with what a test tells it, and an open Agent on it. */
-function open() {
+function open(answer?: Connection['answer']) {
   const loads: {
     readonly request: LoadRequest;
     readonly show: (part: LoadedPart) => void;
@@ -78,6 +80,7 @@ function open() {
         streams.push({ request, report, end, fail });
       }),
   );
+  const readList = vi.fn(async () => []);
   const connect = vi.fn(async () => ({
     connection: {
       canFollow: ({ agentCursor }: ConversationState) => agentCursor !== undefined,
@@ -85,10 +88,28 @@ function open() {
       readDetails,
       readDetail: vi.fn(),
       follow,
+      queue: { list: readList, reviews: async () => [] },
+      answer,
+    },
+    account: {
+      user: 'person-1',
+      check: async () => {},
+      requireCurrent: () => {},
+      record: { storage: tabStorage(), key: 'agt_1', epoch: 'sign-in-1' },
+      messages: () => ({ find: vi.fn(), submit: vi.fn() }),
     },
   }));
   const live = new LiveAgent('agt_1', { status: 'loading' }, vi.fn(), connect, vi.fn());
-  const close = live.start();
+  const closeAgent = live.start();
+  const closePage = live.write({
+    requireAccess: async () => {},
+    restore: () => false,
+    onRecordUnreadable: () => {},
+  });
+  const close = () => {
+    closePage();
+    closeAgent();
+  };
   live.permit(confirmed);
   const state = () => live.snapshot().state;
   const texts = () => {
@@ -106,6 +127,8 @@ function open() {
     load,
     readDetails,
     follow,
+    /** How often the list of the messages that wait was read. */
+    lists: () => readList.mock.calls.length,
     state,
     texts,
   };
@@ -118,6 +141,7 @@ async function opened() {
   await advance();
   expect(h.texts()).toEqual(['First']);
   expect(h.streams).toHaveLength(1);
+  expect(h.lists()).toBe(1);
   return h;
 }
 
@@ -134,8 +158,8 @@ it('keeps the conversation on the screen while it is read again', async () => {
   expect(h.texts()).toEqual(['Second']);
   expect(h.state()).toMatchObject({ historyLoading: false, historyUnavailable: false });
   expect(h.streams[1]!.request.from.cursor).toBe(7);
-  // The queue reads itself again.
-  expect(h.live.snapshot().reconnects).toBe(1);
+  // What waits can have changed too.
+  expect(h.lists()).toBe(2);
   h.close();
 });
 
@@ -148,11 +172,11 @@ it('shows what is read again part by part, and the old text until there is new o
   expect(h.state()).toMatchObject({ detail: { title: 'A new title' }, historyLoading: true });
   expect(h.texts()).toEqual(['First']);
   expect(h.following()).toHaveLength(0);
-  expect(h.live.snapshot().renewals).toBe(0);
+  expect(h.lists()).toBe(1);
   h.loads[1]!.show(early('Second', 6));
   await advance();
   expect(h.texts()).toEqual(['Second']);
-  expect(h.live.snapshot()).toMatchObject({ renewals: 1, reconnects: 1 });
+  expect(h.lists()).toBe(2);
   expect(h.following()).toHaveLength(0);
   h.loads[1]!.show(loaded('Second', 7, { history: 'loading' }));
   await advance();
@@ -163,7 +187,7 @@ it('shows what is read again part by part, and the old text until there is new o
   await advance();
   expect(h.state()).toMatchObject({ historyLoading: false });
   expect(h.streams).toHaveLength(2);
-  expect(h.live.snapshot()).toMatchObject({ renewals: 1, reconnects: 1 });
+  expect(h.lists()).toBe(2);
   h.close();
 });
 
@@ -213,7 +237,7 @@ it('keeps the text while only the position of the new one is there', async () =>
   await advance();
   expect(h.texts()).toEqual(['First']);
   expect(h.following()).toHaveLength(0);
-  expect(h.live.snapshot().renewals).toBe(0);
+  expect(h.lists()).toBe(1);
   h.loads[1]!.show(loaded('Second', 7, { history: 'loading' }));
   await advance();
   expect(h.texts()).toEqual(['Second']);
@@ -230,12 +254,12 @@ it('keeps the text, with its stream, when nothing of the new one could be read',
   expect(h.texts()).toEqual(['First']);
   expect(h.state()).toMatchObject({ historyLoading: false, historyUnavailable: true });
   expect(h.following().map(({ request }) => request.from.cursor)).toEqual([1]);
-  expect(h.live.snapshot().renewals).toBe(0);
+  expect(h.lists()).toBe(1);
   await advance(5000);
   h.loads[2]!.answer.resolve(loaded('Second', 7));
   await advance();
   expect(h.texts()).toEqual(['Second']);
-  expect(h.live.snapshot().renewals).toBe(1);
+  expect(h.lists()).toBeGreaterThan(1);
   h.close();
 });
 
@@ -284,20 +308,21 @@ it('keeps it, with its stream, when reading it again fails for a while', async (
   h.close();
 });
 
-it('says that it was read again once, when an attempt has succeeded', async () => {
+it('reads what waits again when an attempt has succeeded, and not before', async () => {
   const h = await opened();
   h.live.reload();
   await advance();
   h.loads[1]!.answer.reject(new TransportError('connection lost'));
   await advance();
-  expect(h.live.snapshot().renewals).toBe(0);
+  expect(h.lists()).toBe(1);
   await advance(10_000);
   h.loads[2]!.answer.resolve(loaded('Second', 7));
   await advance();
-  expect(h.live.snapshot()).toMatchObject({ renewals: 1, reconnects: 1 });
+  const read = h.lists();
+  expect(read).toBeGreaterThan(1);
   h.live.refreshDetails();
-  await advance();
-  expect(h.live.snapshot().renewals).toBe(1);
+  await advance(60_000);
+  expect(h.lists()).toBe(read);
   h.close();
 });
 
@@ -611,5 +636,37 @@ it('catches up beside the open stream, from the place it has, and fails without 
   expect(h.texts()).toEqual(['First and second']);
   h.live.reload();
   await expect(h.live.catchUp(signal)).rejects.toThrow('not complete');
+  h.close();
+});
+
+it('reads the answer to a message in place of the stream, until it ends or the access does', async () => {
+  const h = open((_from, report) => ({ delta }) => {
+    if (typeof delta === 'string') report({ type: 'event', change: () => conversation(delta, 9) });
+  });
+  await advance();
+  h.loads[0]!.answer.resolve(loaded('First'));
+  await advance();
+  expect(h.following()).toHaveLength(1);
+  const says = (delta: string) => {
+    return { type: 'TEXT_MESSAGE_CONTENT', threadId: 'agt_1', runId: '1', messageId: 'm', delta };
+  };
+  const first = h.live.answer()!;
+  await advance();
+  expect(h.following()).toHaveLength(0);
+  first.read(says('Its answer'));
+  expect(h.texts()).toEqual(['Its answer']);
+  first.end();
+  await advance();
+  expect(h.following()).toHaveLength(1);
+
+  const second = h.live.answer()!;
+  h.live.permit(undefined);
+  expect(second.signal.aborted).toBe(true);
+  second.read(says('Too late'));
+  expect(h.texts()).toEqual(['Its answer']);
+  // Nobody ends the second one, and the stream does not wait for that.
+  h.live.permit(confirmed);
+  await advance(5000);
+  expect(h.following()).toHaveLength(1);
   h.close();
 });

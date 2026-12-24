@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { agentTransportJournal, guardAgentTransportIdentity } from '../transport/journal';
+import { guardAgentTransportIdentity } from '../transport/journal';
 import type { RecordPlace } from './earlierMessages';
+import { earlierVersion } from './earlierVersion.fixture';
 import type { Delivery, InputMessage, MessageRequest, SavedInput } from './input';
 import { requireLength } from './messageLength';
 import { savedMessages } from './savedMessages';
@@ -23,12 +24,12 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-/** The reader that every version before `savedMessages` has. */
-const olderVersion = () => agentTransportJournal(sessionStorage, 'person-1', 'agent-1');
+/** Its readers are those that every version before `savedMessages` has. */
+const olderVersion = earlierVersion;
 
 /** What such a version reads when it opens an Agent. Each protocol has a journal of its own. */
 function readAsOlder(newProtocol: boolean) {
-  const older = olderVersion();
+  const older = olderVersion(newProtocol);
   const own = newProtocol
     ? older.interruption.read()?.body.text
     : older.legacySuggestion.read()?.input;
@@ -36,7 +37,7 @@ function readAsOlder(newProtocol: boolean) {
 }
 
 function records(newProtocol = true) {
-  olderVersion().select(newProtocol);
+  olderVersion(newProtocol);
   const { epoch } = JSON.parse(sessionStorage.getItem('cma:agent-transport:v1:identity')!) as {
     epoch: string;
   };
@@ -47,7 +48,7 @@ function records(newProtocol = true) {
     agent: 'agent-1',
     epoch,
   };
-  return savedMessages(place, guardAgentTransportIdentity(sessionStorage));
+  return savedMessages(place, guardAgentTransportIdentity(sessionStorage), () => {});
 }
 
 const message = (
