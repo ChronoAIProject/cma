@@ -657,3 +657,43 @@ it('settles a kept command even if its page is gone', async () => {
   expect(settle).toHaveBeenLastCalledWith('doc-1', expect.anything(), undefined);
   expect(kept.size).toBe(0);
 });
+
+it('uses the key that the input already has', async () => {
+  const draft = defineCommand({ ...mailNote, key: (text: string) => `draft-${text}` });
+  const note = open('doc-1', undefined, draft);
+  send.mockRejectedValueOnce(lost());
+  await note.run('one');
+  await note.repeat();
+  expect(keys()).toEqual(['draft-one', 'draft-one']);
+});
+
+it('forgets a kept command that only a new page can start again', async () => {
+  const { kept, command } = keeping();
+  const mail = defineCommand({ ...command, settle: { by: 'repeat' } });
+  const note = open('doc-1', undefined, mail);
+  send.mockRejectedValueOnce(problem(422, 'idempotency_key_reused'));
+  await note.run('Hello');
+  expect(note.now).toMatchObject({
+    state: 'uncertain',
+    message: expect.stringContaining('then reload the page'),
+  });
+  expect(kept.size).toBe(0);
+});
+
+it('passes on what the server said beside the code', async () => {
+  const note = open();
+  const details = { services: ['api-github'] };
+  send.mockRejectedValueOnce(
+    new ApiError(422, 'Server detail', 'connection_required', undefined, undefined, details),
+  );
+  await note.run('Hello');
+  expect(note.now).toMatchObject({ state: 'refused', code: 'connection_required', details });
+});
+
+it('gives no command from a page that is gone', async () => {
+  const note = open();
+  const late = note.now.run;
+  note.close();
+  await act(async () => late?.('Hello'));
+  expect(send).not.toHaveBeenCalled();
+});

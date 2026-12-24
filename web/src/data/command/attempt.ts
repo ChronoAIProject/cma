@@ -16,6 +16,8 @@ export interface Refused {
   readonly code?: string;
   /** The part of the input that the server did not accept, in the words of the server. */
   readonly field?: string;
+  /** What else the server said, for example which accounts are missing. Decode it before use. */
+  readonly details?: Readonly<Record<string, unknown>>;
   readonly message: string;
   /** When the server accepts another attempt, if it said so. */
   readonly retryAt?: number;
@@ -108,6 +110,7 @@ export async function send<Input, T>(
     state: 'refused',
     code,
     field,
+    details: error instanceof ApiError ? error.extensions : undefined,
     message: withTime(why ?? (field ? FIELD_REFUSED : NOTHING_CHANGED), retryAt),
     retryAt,
   };

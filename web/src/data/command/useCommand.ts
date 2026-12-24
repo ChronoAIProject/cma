@@ -120,15 +120,18 @@ export function useCommand<Input, T>(
     if (error !== undefined) funding?.reportRefusal(error);
     // Two components can settle one command at once. The first result counts for both.
     if (commands.get(id)?.open?.key !== sent.key) return;
+    // An answer without a next step tells the person to load the page again to start afresh.
+    if (answer.state !== 'uncertain' || !answer.next) {
+      try {
+        keep?.settle(target, sent, answer.state === 'done' ? answer.value : undefined);
+      } catch {
+        // A reload then asks about a settled command. That sends nothing by itself.
+        console.warn(`Could not settle the kept command ${spec.name}.`);
+      }
+    }
     if (answer.state === 'uncertain') {
       commands.set(id, { open: { ...sent, question: answer } });
       return;
-    }
-    try {
-      keep?.settle(target, sent, answer.state === 'done' ? answer.value : undefined);
-    } catch {
-      // A reload then asks about a settled command. That sends nothing by itself.
-      console.warn(`Could not settle the kept command ${spec.name}.`);
     }
     const here = mounted.current?.id === id ? mounted.current : undefined;
     const doubted = question !== undefined;
@@ -139,7 +142,8 @@ export function useCommand<Input, T>(
   };
 
   const run = (input: Input) => {
-    if (commands.get(id)?.open) return;
+    // A handler from before a change of account or resource must not act for the new one.
+    if (mounted.current?.id !== id || commands.get(id)?.open) return;
     const refuse = (message: string) => {
       const answer = { state: 'refused', message } as const;
       commands.set(id, { result: { by: self, input, answer, doubted: false } });
@@ -149,7 +153,7 @@ export function useCommand<Input, T>(
       refuse(fundingSentence(restricted ? 402 : 503));
       return;
     }
-    const sent = { input, key: crypto.randomUUID(), sentAt: Date.now() };
+    const sent = { input, key: spec.key?.(input) ?? crypto.randomUUID(), sentAt: Date.now() };
     try {
       keep?.write(target, sent);
     } catch {

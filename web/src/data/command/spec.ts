@@ -76,6 +76,11 @@ export interface CommandSpec<Input, T> {
    */
   readonly keepsErrors?: true;
   readonly keep?: Keep<Input, T>;
+  /**
+   * The key that the input already has, such as the revision of a saved draft. A copy of the page
+   * that sends the same draft then cannot do the work a second time.
+   */
+  readonly key?: (input: Input) => string | undefined;
   /** The command starts paid work, so it is not sent while the account may not spend. */
   readonly spends?: true;
 }
