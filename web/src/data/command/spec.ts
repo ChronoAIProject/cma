@@ -17,7 +17,8 @@ export interface Kept<Input> {
 
 /**
  * Keeps a command without a known result over a reload of the page. Use it if nothing else would
- * show that the command was given, such as the creation of a resource that has no page yet.
+ * show that the command was given, such as the creation of a resource that has no page yet. The
+ * record belongs to the account that gave the command. Another account must not read it.
  */
 export interface Keep<Input, T> {
   /** Throws if there is a record that cannot be read, because a command may stand behind it. */

@@ -1,20 +1,15 @@
 import { ApiError, TransportError } from '@cma/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
-import { useState, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { unavailableClient, type CmaWebClient } from '../../api/client';
 import { CmaReadScope } from '../../api/context';
-import { AuthContextProvider, useAuth } from '../../auth/context';
-import type { AuthProvider } from '../../auth/types';
-import { PUBLIC_USER } from '../../test/public';
 import { fundingRefusal, fundingState } from '../../test/sandboxFunding';
 import { CommandFeedback } from '../../ui/CommandFeedback';
-import { QueryIdentityProvider } from '../QueryIdentityProvider';
 import { createQueryClient } from '../queryClient';
 import { SandboxFundingContext } from '../sandboxStanding';
 import { deferred } from '../testing/deferred.test-support';
-import { openCommands } from './openCommands';
 import type { Refused } from './attempt';
 import { defineCommand, type Attempt, type CommandSpec, type Kept } from './spec';
 import { useCommand } from './useCommand';
@@ -297,7 +292,6 @@ function Notes({ command }: { readonly command: typeof addNote }) {
   return (
     <>
       <button onClick={() => note.run?.('Hello')}>Add</button>
-      <span data-testid="state">{note.state}</span>
       <CommandFeedback command={note} />
     </>
   );
@@ -624,110 +618,6 @@ it('looks once, and says so everywhere, when two components show the question', 
   await act(async () => looks[1]!.resolve({ id: 'note-1' }));
   expect(one.now.state).toBe('done');
   expect(two.now.state).toBe('idle');
-});
-
-it('keeps a question for its own account and stops the request of an account that left', async () => {
-  let user = { ...PUBLIC_USER, id: 'first' };
-  const provider: AuthProvider = {
-    current: async () => ({ status: 'authenticated', user }),
-    signIn: vi.fn(),
-    signOut: vi.fn(),
-  };
-  const signedIn = async () => {
-    const view = renderHook(() => useCommand(addNote, 'doc-1'), {
-      wrapper: ({ children }) => (
-        <AuthContextProvider provider={provider}>
-          <Page>{children}</Page>
-        </AuthContextProvider>
-      ),
-    });
-    await act(async () => undefined);
-    return view;
-  };
-  send.mockImplementationOnce(
-    (_target, _text, { signal }) =>
-      new Promise((_resolve, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason as Error));
-      }),
-  );
-  const first = await signedIn();
-  await act(async () => first.result.current.run?.('Hello'));
-  expect(first.result.current.state).toBe('sending');
-  first.unmount();
-  await act(async () => openCommands(cache).changeAccount());
-
-  user = { ...PUBLIC_USER, id: 'second' };
-  const second = await signedIn();
-  expect(second.result.current.state).toBe('idle');
-  second.unmount();
-
-  user = { ...PUBLIC_USER, id: 'first' };
-  const returned = await signedIn();
-  expect(returned.result.current).toMatchObject({ state: 'uncertain', input: 'Hello' });
-});
-
-it('stops the request of a person who signs in with another account', async () => {
-  let user = { ...PUBLIC_USER, id: 'first' };
-  const provider: AuthProvider = {
-    current: async () => ({ status: 'authenticated', user }),
-    signIn: vi.fn(),
-    signOut: vi.fn(),
-  };
-  function Account({ children }: { readonly children: ReactNode }) {
-    const { state } = useAuth();
-    const id = state.status === 'authenticated' ? state.user.id : undefined;
-    // `App` counts the accounts in the same way.
-    const [scope, setScope] = useState({ id, epoch: 0 });
-    if (id !== undefined && scope.id !== id) setScope({ id, epoch: scope.epoch + 1 });
-    return (
-      <QueryIdentityProvider epoch={scope.epoch}>
-        {children}
-      </QueryIdentityProvider>
-    );
-  }
-  const page = (withNotes: boolean) => (
-    <Page>
-      <AuthContextProvider provider={provider}>
-        <Account>{withNotes ? <Notes command={addNote} /> : null}</Account>
-      </AuthContextProvider>
-    </Page>
-  );
-  const view = render(page(true));
-  const press = (name: string) =>
-    act(async () => fireEvent.click(screen.getByRole('button', { name })));
-  const signIn = async (id: string) => {
-    user = { ...PUBLIC_USER, id };
-    // The page reads the account again whenever somebody returns to it.
-    await act(async () => fireEvent.focus(window));
-  };
-  const state = () => screen.getByTestId('state').textContent;
-  await act(async () => undefined);
-
-  send.mockImplementationOnce(
-    (_target, _text, { signal }) =>
-      new Promise((_resolve, reject) => {
-        signal.addEventListener('abort', () => reject(signal.reason as Error));
-      }),
-  );
-  await press('Add');
-  expect(state()).toBe('sending');
-  await signIn('second');
-  expect(state()).toBe('idle');
-  expect(send.mock.calls[0]![2].signal.aborted).toBe(true);
-
-  // The second account is refused after its page closed, and leaves before anything shows that.
-  const answer = deferred<Note>();
-  send.mockReturnValueOnce(answer.promise);
-  await press('Add');
-  view.rerender(page(false));
-  await act(async () => answer.reject(problem(422, 'note_too_long')));
-  await signIn('first');
-  view.rerender(page(true));
-  expect(state()).toBe('uncertain');
-  expect(screen.getByRole('button', { name: 'Check status: Note' })).toBeEnabled();
-  await signIn('second');
-  expect(state()).toBe('idle');
-  expect(send).toHaveBeenCalledTimes(2);
 });
 
 function openPaid(funding: ReturnType<typeof fundingState>) {

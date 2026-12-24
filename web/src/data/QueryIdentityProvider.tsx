@@ -30,6 +30,7 @@ export function QueryIdentityProvider({
   const session = useQuerySession();
   const authority = useQueryIdentity(client, epoch, session.signal, session.ready, leaveAccount);
 
+  useLayoutEffect(() => openCommands(client).admit(authority.canRead), [client, authority]);
   useLayoutEffect(
     () =>
       registerReadAuthority(queryReadRuntime(client), {

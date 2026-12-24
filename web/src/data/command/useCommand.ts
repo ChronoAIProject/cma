@@ -10,6 +10,7 @@ import {
   lookUp,
   send,
   unreadable,
+  unreceived,
   type Refused,
   type Sent,
   type Uncertain,
@@ -23,6 +24,8 @@ const RESTARTED = 'You can start again now.';
 type Question<Input> = Pick<Uncertain, 'state' | 'message' | 'retryAt'> & {
   /** Somebody pressed the button of this question, here or in another component. */
   readonly working?: true;
+  /** The account is being checked, so a press does nothing. Hold the button, but keep its focus. */
+  readonly held?: true;
 } & (
     | {
         /** Looks what became of the command. It never sends it. */
@@ -55,7 +58,8 @@ export type Command<Input, T> = {
   readonly subject: string;
   /**
    * Gives a new command. Missing while one is on its way, while it is unknown what became of
-   * it, and until the time that the server stated.
+   * it, until the time that the server stated, and while the account is being checked. Hold the
+   * button then. Do not disable it, because that takes its focus away.
    */
   readonly run?: (input: Input) => void;
   /**
@@ -87,6 +91,9 @@ export type Command<Input, T> = {
  * person first had to find out what happened. The same component gets `onRefused`, for a form that
  * marks the field that the server did not accept. If it is gone, the next component that names the
  * command shows the refusal, but its form contains something else, so `onRefused` does not run.
+ *
+ * Nothing is sent while the account is checked or nobody is signed in. Such a press is dropped. A
+ * request that is already on its way goes on, and its answer waits for the same account.
  */
 export function useCommand<Input, T>(
   spec: CommandSpec<Input, T>,
@@ -97,7 +104,7 @@ export function useCommand<Input, T>(
   const client = useCmaClient();
   const commands = openCommands(useResourceQueryClient());
   const funding = useSandboxFunding();
-  const { subject: account } = useQuerySession();
+  const { subject: account, ready } = useQuerySession();
   const self = useId();
   const id = JSON.stringify([account ?? null, spec.name, target]);
 
@@ -142,12 +149,17 @@ export function useCommand<Input, T>(
     const { question } = sent;
     if (question) commands.set(id, { open: sent, working: true });
     const billing = funding?.scope;
-    const place = { spec, client, target, signal: commands.signal, billing };
-    const { answer, error } =
+    const { signal } = commands;
+    const place = { spec, client, target, signal, billing };
+    const given =
       question?.next === 'check'
         ? { answer: await lookUp(place, sent, question.otherwise) }
         : await send(place, sent);
-    if (error !== undefined) funding?.reportRefusal(error);
+    if (!commands.mayAct()) await commands.confirmed(signal);
+    // Another account must not see the answer. The one that asked can still look for it later.
+    const answer =
+      signal.aborted && given.answer.state !== 'uncertain' ? unreceived(spec) : given.answer;
+    if (given.error !== undefined && !signal.aborted) funding?.reportRefusal(given.error);
     if (answer.state !== 'uncertain') {
       try {
         keep?.settle(target, sent, answer.state === 'done' ? answer.value : undefined);
@@ -169,9 +181,11 @@ export function useCommand<Input, T>(
     else here?.onRefused?.(answer, sent.input);
   };
 
+  // A handler from before a change of account or resource must not act for the new one.
+  const mayAct = () => mounted.current?.id === id && commands.mayAct();
+
   const run = (input: Input) => {
-    // A handler from before a change of account or resource must not act for the new one.
-    if (mounted.current?.id !== id || commands.get(id)?.open) return;
+    if (!mayAct() || commands.get(id)?.open) return;
     const refuse = (message: string, billing?: string) => {
       const about = billing === undefined ? undefined : { scope: funding?.scope, message: billing };
       const answer = { state: 'refused', message, billing: about } as const;
@@ -197,7 +211,7 @@ export function useCommand<Input, T>(
 
   /** A person looked for the result and decided. This is the only end without an answer. */
   const restart = (sent: Sent<Input>) => {
-    if (mounted.current?.id !== id || commands.get(id)?.open !== sent) return;
+    if (!mayAct() || commands.get(id)?.open !== sent) return;
     try {
       keep?.forget(target);
     } catch {
@@ -222,22 +236,27 @@ export function useCommand<Input, T>(
     if (!question) return { subject, state: 'sending', input, clear };
     const { state, retryAt, next } = question;
     const message = textOf(question);
-    const shown = { subject, state, message, retryAt, working: entry.working, input, clear };
+    const { working } = entry;
+    const held = ready ? undefined : true;
+    const shown = { subject, state, message, retryAt, working, held, input, clear };
     if (next === 'restart') return { ...shown, restart: () => restart(sent) };
-    const act = () => settle(sent);
+    const act = async () => {
+      if (mayAct()) await settle(sent);
+    };
     return next === 'check' ? { ...shown, check: act } : { ...shown, repeat: act };
   }
-  if (!result) return { subject, state: 'idle', run, clear };
+  const offered = ready && !waiting ? run : undefined;
+  if (!result) return { subject, state: 'idle', run: offered, clear };
   const { answer, doubted } = result;
-  if (answer.state === 'idle') return { subject, ...answer, run, clear };
+  if (answer.state === 'idle') return { subject, ...answer, run: offered, clear };
   if (answer.state === 'refused') {
     const { state, code, field, details, retryAt } = answer;
     const refusal = { state, code, field, details, retryAt, message: textOf(answer) };
     const input = result.input as Input;
-    return { subject, ...refusal, input, run: waiting ? undefined : run, clear };
+    return { subject, ...refusal, input, run: offered, clear };
   }
   const message = doubted
     ? `${spec.outcome.charAt(0).toUpperCase()}${spec.outcome.slice(1)}.`
     : undefined;
-  return { subject, state: 'done', value: answer.value as T, message, run, clear };
+  return { subject, state: 'done', value: answer.value as T, message, run: offered, clear };
 }

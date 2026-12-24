@@ -75,3 +75,15 @@ it('carries another label for another kind of attempt', () => {
     'Check status',
   );
 });
+
+it('starts nothing while its owner holds it, and keeps focus', () => {
+  const props = { subject: 'Sandbox', onRetry: vi.fn(), working: false };
+  const { rerender } = render(<RetryButton {...props} />);
+  act(() => button().focus());
+  rerender(<RetryButton {...props} held />);
+  fireEvent.click(button());
+  expect(props.onRetry).not.toHaveBeenCalled();
+  expect(button()).toHaveAttribute('aria-disabled', 'true');
+  expect(button()).toHaveFocus();
+  expect(screen.getByRole('status')).toBeEmptyDOMElement();
+});

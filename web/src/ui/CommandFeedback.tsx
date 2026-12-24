@@ -24,6 +24,7 @@ type Feedback = { readonly subject: string } & (
       readonly message: string;
       readonly retryAt?: number;
       readonly working?: boolean;
+      readonly held?: boolean;
     } & Question)
 );
 
@@ -71,6 +72,7 @@ export function CommandFeedback({
             label={button.label}
             onRetry={button.press}
             working={command.working ?? false}
+            held={command.held}
             retryAt={command.retryAt}
           />
         ) : null

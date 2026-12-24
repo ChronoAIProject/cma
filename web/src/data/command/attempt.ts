@@ -146,10 +146,11 @@ export async function send<Input, T>(
       ? 'CMA is still working on this'
       : code
         ? 'CMA answered with an error'
-        : 'No answer arrived';
+        : NO_ANSWER;
   return { answer: unanswered(spec, cause, retryAt), error };
 }
 
+const NO_ANSWER = 'No answer arrived';
 const KEY_TAKEN = 'CMA can no longer tell what became of this request';
 const FORGOTTEN = 'CMA forgets a request after 24 hours';
 const UNREADABLE = 'This browser cannot read its record of an earlier request';
@@ -177,6 +178,11 @@ function forgotten<Input, T>({ keepsErrors }: CommandSpec<Input, T>, { sentAt }:
 /** A page that loaded again knows that the command was given, but not whether an answer came. */
 export function interrupted(spec: Outcome): Uncertain {
   return unanswered(spec, 'The page was closed before an answer arrived');
+}
+
+/** An answer came, but the account that asked for it is no longer there to receive it. */
+export function unreceived(spec: Outcome): Uncertain {
+  return unanswered(spec, NO_ANSWER);
 }
 
 /** There is a record of a command, but nothing can be learned from it. */

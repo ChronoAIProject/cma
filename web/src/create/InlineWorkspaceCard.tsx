@@ -70,7 +70,6 @@ export function InlineWorkspaceCard({
   }, [nameConflict]);
 
   const submit = () => {
-    if (!canSubmit) return;
     const source: CreateInlineWorkspaceInput['source'] =
       sourceType === EMPTY_SOURCE
         ? { type: EMPTY_SOURCE }
@@ -93,17 +92,14 @@ export function InlineWorkspaceCard({
       dismissible={create.state !== 'sending'}
       footer={
         <>
-          <Button
-            aria-disabled={create.state === 'sending'}
-            onClick={() => create.state !== 'sending' && onClose()}
-          >
+          <Button held={create.state === 'sending'} onClick={onClose}>
             {create.state === 'uncertain' ? 'Close' : 'Cancel'}
           </Button>
           <Button
             variant="primary"
             // The dialog returns here from a connection check, which sends the command.
             data-initial-focus={create.state === 'sending' ? 'true' : undefined}
-            aria-disabled={!canSubmit}
+            held={!canSubmit}
             onClick={submit}
           >
             {create.state === 'sending' ? 'Creating' : 'Create workspace'}

@@ -35,10 +35,36 @@ class OpenCommands {
   private readonly restored = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private account = commandRequest();
+  private authority?: () => boolean;
+  private readonly held = new Set<() => void>();
 
   /** Aborts when the account changes. */
   get signal() {
     return this.account.signal;
+  }
+
+  /** `QueryIdentityProvider` says here who may act. Without it, a page has no accounts. */
+  admit(authority: () => boolean) {
+    this.authority = authority;
+    if (authority()) this.release();
+  }
+
+  /**
+   * False while the account is checked, and while nobody is signed in. Ask at the moment of a
+   * press, because the check begins before the page shows it.
+   */
+  readonly mayAct = () => this.authority?.() ?? true;
+
+  /** Waits until the account that is being checked is confirmed, or until it changes. */
+  async confirmed(account: AbortSignal) {
+    while (!account.aborted && !this.mayAct())
+      await new Promise<void>((resolve) => this.held.add(resolve));
+  }
+
+  private release() {
+    const held = [...this.held];
+    this.held.clear();
+    for (const resolve of held) resolve();
   }
 
   readonly subscribe = (listener: () => void) => {
@@ -82,6 +108,7 @@ class OpenCommands {
       if (result && result.by === undefined) this.entries.delete(id);
     this.account.controller.abort(new DOMException('The account changed.', 'AbortError'));
     this.account = commandRequest();
+    this.release();
   }
 }
 

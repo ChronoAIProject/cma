@@ -263,7 +263,9 @@ it('does not take a Workspace with another source for the new one', async () => 
   const source = { type: 'git_repository', url: 'https://github.com/example/workspace' };
   look(transport, { name: 'workspace', created_at: justNow(), source });
   await user.click(button('Check status: New Workspace'));
-  expect(await screen.findByRole('button', { name: 'Try again: New Workspace' })).toBeEnabled();
+  expect(
+    await screen.findByRole('button', { name: 'Try again: New Workspace' }),
+  ).not.toHaveAttribute('aria-disabled');
 });
 
 /** The first answer gets lost, a look finds nothing, and the server refuses the same request. */
