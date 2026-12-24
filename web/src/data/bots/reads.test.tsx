@@ -8,11 +8,11 @@ import { readProblem, type BotClient } from '../../bots/model';
 import { renderHookWithQueryClient } from '../../test/query';
 import { createQueryClient } from '../queryClient';
 import { QueryIdentity, type QueryAuthority } from '../queryIdentity';
-import { useRead } from '../read/useRead';
+import { useRead, type Reading, type Refresh } from '../read/useRead';
 import { botConnections, botDetail, botList } from './reads';
 
 /** What a consumer page shows, whichever state its read is in. */
-function shown<T>(reading: ReturnType<typeof useRead<string, T>>) {
+function shown<T>(reading: Reading<T> & Refresh) {
   return {
     value: reading.state === 'ready' ? reading.value : undefined,
     fresh: reading.state === 'ready' && reading.fresh,
