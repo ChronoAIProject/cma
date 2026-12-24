@@ -37,9 +37,11 @@ function applies(
     if (!newerTurn && snapshot.activeRunId !== event.runId) return false;
     return !(
       event.type === 'TEXT_MESSAGE_CONTENT' &&
-      snapshot.messages.some(
+      // Another stream can have brought the recorded text since the snapshot.
+      current.messages.some(
         (message) =>
           message.role === 'assistant' &&
+          !message.liveOnly &&
           message.runId === event.runId &&
           (message.sequence ?? 0) > afterSequence,
       )
@@ -58,20 +60,25 @@ function applies(
   return newerTurn || current.activeRunId === event.runId;
 }
 
+/** The last recorded event of one stream. Streams that run side by side each have their own. */
+export interface StreamPosition {
+  cursor: number;
+}
+
 /** Keeps new live output across hydration without replaying already recorded work. */
 export class HydrationEvents {
   private snapshot?: ConversationState;
   private events: BufferedEvent[] = [];
-  private streamCursor = 0;
+  private readonly position: StreamPosition = { cursor: 0 };
 
   reset(snapshot?: ConversationState) {
     this.snapshot = snapshot;
     this.events = [];
-    this.streamCursor = snapshot?.cursor ?? 0;
+    this.position.cursor = snapshot?.cursor ?? 0;
   }
 
   replayFrom(cursor: number) {
-    this.streamCursor = cursor;
+    this.position.cursor = cursor;
   }
 
   /** Stop retaining history overlap without losing its stale-frame boundary. */
@@ -79,10 +86,16 @@ export class HydrationEvents {
     this.events = [];
   }
 
-  apply(state: ConversationState, event: AgentLiveEvent, agent: string, buffering: boolean) {
+  apply(
+    state: ConversationState,
+    event: AgentLiveEvent,
+    agent: string,
+    buffering: boolean,
+    position = this.position,
+  ) {
     if (event.threadId !== agent) return state;
-    const entry = { event, afterSequence: this.streamCursor };
-    this.streamCursor = Math.max(this.streamCursor, event.cursor ?? 0);
+    const entry = { event, afterSequence: position.cursor };
+    position.cursor = Math.max(position.cursor, event.cursor ?? 0);
     if (!applies(this.snapshot, state, entry)) return state;
     if (buffering) {
       const previous = this.events.at(-1);
