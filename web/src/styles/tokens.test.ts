@@ -64,7 +64,8 @@ const COMPONENT_SHEETS = ALL.filter((path) => !TOKEN_SHEETS.includes(path));
  * decision. Its CSS fallback is deliberate and must not be deleted.
  */
 // React Aria sets trigger width on the Menu and Picker positioners.
-const SET_FROM_SCRIPT = new Set(['--canvas-columns', '--trigger-width']);
+// theme/textSize.ts sets the reader's text size on the root element.
+const SET_FROM_SCRIPT = new Set(['--canvas-columns', '--trigger-width', '--cma-system-font-scale']);
 
 function captures(css: string, pattern: RegExp): Set<string> {
   const found = new Set<string>();
