@@ -103,6 +103,7 @@ async fn fixture_user(db: &Database, uri: &str, user: &str, role: Document) -> u
 
 mod generation_schema;
 pub(crate) use generation_schema::prepare_generation_schema;
+mod guild_shares;
 
 pub(in crate::startup::recovery) struct Fixture {
     pub db: Database,

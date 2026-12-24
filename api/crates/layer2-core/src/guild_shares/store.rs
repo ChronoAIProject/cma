@@ -1,0 +1,136 @@
+use super::{GuildShare, GuildShareError};
+use crate::{ids::GuildShareId, AgentId, SubjectId};
+
+#[async_trait::async_trait]
+pub trait GuildShareStore: Send + Sync {
+    /// Within one owner and Guild workspace an Agent may appear in the lineage
+    /// of one share only. A write that would break this fails with
+    /// `AgentAlreadyShared` and changes nothing.
+    async fn insert(&self, share: &GuildShare) -> Result<(), GuildShareError>;
+    async fn get(&self, id: &GuildShareId) -> Result<Option<GuildShare>, GuildShareError>;
+    /// The share whose lineage holds this Agent, whatever its state.
+    async fn for_agent(
+        &self,
+        owner: &SubjectId,
+        guild_workspace_id: &str,
+        agent: &AgentId,
+    ) -> Result<Option<GuildShare>, GuildShareError>;
+    async fn list(
+        &self,
+        owner: &SubjectId,
+        after: Option<&GuildShareId>,
+        limit: usize,
+    ) -> Result<Vec<GuildShare>, GuildShareError>;
+    /// Replace the record only while it is still at `expected_version`.
+    /// Otherwise fail with `VersionConflict` and change nothing.
+    async fn replace(
+        &self,
+        expected_version: u64,
+        share: &GuildShare,
+    ) -> Result<(), GuildShareError>;
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub use memory::InMemoryGuildShareStore;
+
+#[cfg(any(test, feature = "test-support"))]
+mod memory {
+    use super::*;
+    use std::{collections::BTreeMap, sync::Mutex};
+
+    #[derive(Default)]
+    pub struct InMemoryGuildShareStore(Mutex<BTreeMap<String, GuildShare>>);
+
+    fn overlaps(row: &GuildShare, share: &GuildShare) -> bool {
+        row.share_id != share.share_id
+            && row.owner == share.owner
+            && row.guild_workspace_id == share.guild_workspace_id
+            && row
+                .agent_lineage
+                .iter()
+                .any(|agent| share.agent_lineage.contains(agent))
+    }
+
+    #[async_trait::async_trait]
+    impl GuildShareStore for InMemoryGuildShareStore {
+        async fn insert(&self, share: &GuildShare) -> Result<(), GuildShareError> {
+            share.validate()?;
+            let mut rows = self.0.lock().map_err(|_| GuildShareError::Unavailable)?;
+            if rows.contains_key(share.share_id.as_str())
+                || rows.values().any(|row| overlaps(row, share))
+            {
+                return Err(GuildShareError::AgentAlreadyShared);
+            }
+            rows.insert(share.share_id.to_string(), share.clone());
+            Ok(())
+        }
+
+        async fn get(&self, id: &GuildShareId) -> Result<Option<GuildShare>, GuildShareError> {
+            Ok(self
+                .0
+                .lock()
+                .map_err(|_| GuildShareError::Unavailable)?
+                .get(id.as_str())
+                .cloned())
+        }
+
+        async fn for_agent(
+            &self,
+            owner: &SubjectId,
+            guild_workspace_id: &str,
+            agent: &AgentId,
+        ) -> Result<Option<GuildShare>, GuildShareError> {
+            Ok(self
+                .0
+                .lock()
+                .map_err(|_| GuildShareError::Unavailable)?
+                .values()
+                .find(|row| {
+                    &row.owner == owner
+                        && row.guild_workspace_id == guild_workspace_id
+                        && row.agent_lineage.contains(agent)
+                })
+                .cloned())
+        }
+
+        async fn list(
+            &self,
+            owner: &SubjectId,
+            after: Option<&GuildShareId>,
+            limit: usize,
+        ) -> Result<Vec<GuildShare>, GuildShareError> {
+            Ok(self
+                .0
+                .lock()
+                .map_err(|_| GuildShareError::Unavailable)?
+                .values()
+                .filter(|row| {
+                    &row.owner == owner
+                        && after.is_none_or(|after| row.share_id.as_str() > after.as_str())
+                })
+                .take(limit)
+                .cloned()
+                .collect())
+        }
+
+        async fn replace(
+            &self,
+            expected_version: u64,
+            share: &GuildShare,
+        ) -> Result<(), GuildShareError> {
+            share.validate()?;
+            let mut rows = self.0.lock().map_err(|_| GuildShareError::Unavailable)?;
+            let current = rows
+                .get(share.share_id.as_str())
+                .ok_or(GuildShareError::VersionConflict)?;
+            if current.mapping_version != expected_version || current.owner != share.owner {
+                return Err(GuildShareError::VersionConflict);
+            }
+            if rows.values().any(|row| overlaps(row, share)) {
+                return Err(GuildShareError::AgentAlreadyShared);
+            }
+            rows.insert(share.share_id.to_string(), share.clone());
+            Ok(())
+        }
+    }
+}

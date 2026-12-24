@@ -480,6 +480,7 @@ pub(super) fn operation_store_error(error: SandboxStoreError) -> AgentOperationE
             AgentOperationError::SessionCapacityUnavailable
         }
         SandboxStoreError::Conflict => AgentOperationError::Conflict,
+        SandboxStoreError::AuthorityEnded => AgentOperationError::Forbidden,
         SandboxStoreError::CheckpointInProgress => AgentOperationError::CheckpointInProgress,
         SandboxStoreError::SequenceConflict => {
             AgentOperationError::Corrupt("agent log sequence is inconsistent".into())

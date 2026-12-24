@@ -204,6 +204,9 @@ async fn scenario(name: &str) -> Scenario {
     if let Some(scenario) = super::privacy_export::tests::contract_scenario(name).await {
         return scenario;
     }
+    if let Some(scenario) = super::guild_shares::tests::contract_scenario(name).await {
+        return scenario;
+    }
     if let Some(scenario) = resource_revocation_cases::scenario(name).await {
         return scenario;
     }

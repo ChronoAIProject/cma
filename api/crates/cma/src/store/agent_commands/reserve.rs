@@ -17,11 +17,14 @@ use super::{records, ApplyError};
 pub(super) use bulk_write::try_ordered_writes;
 use bulk_write::{CommandInsert, OrderWrite, ReservationWrites};
 use fences::{read_reservation_parent, require_admission_fence};
+pub(in crate::store) use guild_turn::guild_turn;
+pub(super) use guild_turn::steers_guild_turn;
 
 mod bulk_write;
 pub(super) mod direct;
 mod direct_snapshot;
 pub(super) mod fences;
+mod guild_turn;
 mod snapshot;
 mod snapshot_stages;
 
@@ -29,6 +32,8 @@ mod snapshot_stages;
 pub(super) enum ReservationGuard<'a> {
     Exact,
     Sandbox(u64),
+    /// The one command a Guild launch grant admits, with the use to record.
+    GuildLaunch(&'a layer2_core::guild_shares::launch::GuildLaunchAdmission),
     RetainedAppend(&'a Agent),
     Control {
         response_fence: &'a mongodb::bson::Document,
@@ -120,6 +125,26 @@ async fn apply_reservation(
         ReservationGuard::Control { replacement, .. } => replacement,
         _ => None,
     };
+    // A launch grant admits its message through its own guard, and the
+    // interrupt of that message's turn as a control whose target was proved
+    // to be a turn of the same grant. Its authority reserves nothing else.
+    let launch = match guard {
+        ReservationGuard::GuildLaunch(admission) => Some(admission),
+        _ => None,
+    };
+    let stop = matches!(
+        guard,
+        ReservationGuard::Control {
+            replacement: None,
+            queued: None,
+            ..
+        }
+    ) && request.envelope.command == AgentCommand::Interrupt;
+    if launch.is_some() != (request.envelope.has_guild_launch_authority() && !stop)
+        || replacement.is_some_and(|message| message.envelope.has_guild_launch_authority())
+    {
+        return Err(CommandLedgerError::NotAdmissible.into());
+    }
     // A pair has one binding and one authorization snapshot, but the message
     // carries its own continuation, capability, queue slot and budget charge.
     let message = replacement.unwrap_or(request);
@@ -210,6 +235,14 @@ async fn apply_reservation(
     }
     if let Some(message) = replacement {
         validate_command_reservation(message, &agent, &parent)?;
+    }
+    // The platform's own notice of changed service access, admitted at a
+    // Sandbox fence, reaches whatever turn is running. Nothing else may add
+    // input to a turn begun for Guild.
+    if !matches!(guard, ReservationGuard::Sandbox(_))
+        && steers_guild_turn(store, &agent, &request.envelope.command, session).await?
+    {
+        return Err(CommandLedgerError::NotAdmissible.into());
     }
     if has_message
         && admit(
@@ -539,6 +572,9 @@ async fn apply_reservation(
     } else {
         (None, None)
     };
+    if let Some(admission) = launch {
+        crate::store::guild_launch::start::admit(store, admission, request, session).await?;
+    }
     bulk_write::commit_writes(
         store,
         ReservationWrites {

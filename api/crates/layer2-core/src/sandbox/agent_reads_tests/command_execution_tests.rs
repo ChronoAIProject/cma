@@ -18,6 +18,9 @@ mod composer_admission;
 #[path = "command_funding_tests.rs"]
 pub(super) mod funding;
 
+#[path = "guild_launch_tests.rs"]
+mod guild_launch;
+
 pub(super) async fn grant(store: &InMemorySandboxStore, mode: ShareMode) -> ResourceShare {
     let snapshot = store
         .resource_access_snapshot(&ResourceTarget::Sandbox {

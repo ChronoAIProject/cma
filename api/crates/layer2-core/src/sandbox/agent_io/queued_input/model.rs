@@ -30,7 +30,10 @@ impl QueuedInputRevision {
     }
 }
 pub fn queued_input_editable_actor(record: &AdmittedAgentCommand) -> bool {
-    if record.receipt.envelope.continuation.is_some() {
+    // Input admitted for Guild stays as Guild sent it.
+    if record.receipt.envelope.continuation.is_some()
+        || record.receipt.envelope.has_guild_launch_authority()
+    {
         return false;
     }
     matches!(

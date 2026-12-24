@@ -18,12 +18,9 @@ pub fn bind_command_dispatch(
     mutation: &AgentConversationMutation,
     now: &str,
 ) -> Result<CommandDispatch, CommandLedgerError> {
-    if command
-        .receipt
-        .envelope
-        .authorization
-        .authority_id
-        .starts_with("binding:")
+    let envelope = &command.receipt.envelope;
+    if (envelope.authorization.authority_id.starts_with("binding:")
+        || envelope.has_guild_launch_authority())
         && mutation.execution_fence.is_none()
     {
         InterruptBindReject::Authorization.record();

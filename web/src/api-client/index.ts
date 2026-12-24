@@ -190,6 +190,7 @@ export {
 } from './agents/feedback-reasons.js';
 
 export * from './documents.js';
+export * from './guild-shares.js';
 
 export type { AgentPreferences, UpdateAgentPreferencesRequest } from './agents/preferences.js';
 export {

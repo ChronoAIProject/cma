@@ -121,6 +121,59 @@ impl ResourceAccessService {
         finish(execution, parent, command, deadline).await
     }
 
+    /// The grant's counterpart of `authorize_queued_command`: run the
+    /// message, or first wake the Sandbox it waits on, as for the owner's
+    /// own queued message. A grant's request to stop a turn wakes nothing.
+    /// The caller has proved the grant.
+    pub(crate) async fn authorize_queued_guild_launch(
+        &self,
+        owner: &crate::SubjectId,
+        command: &AdmittedAgentCommand,
+    ) -> Result<QueuedCommandAuthorization, ResourceAccessError> {
+        let envelope = &command.receipt.envelope;
+        let execution = self
+            .authorize_guild_launch_execution(owner, envelope)
+            .await?;
+        let Some((agent, parent)) = execution.readiness_target(envelope) else {
+            return Ok(QueuedCommandAuthorization::Execute(execution));
+        };
+        if !matches!(envelope.command, AgentCommand::Message { .. })
+            || agent.status != crate::sandbox::AgentStatus::Paused
+            || parent.status != crate::sandbox::SandboxStatus::Paused
+            || command.predates_owner_restart(agent)
+            || agent.requested_stop_reason.is_some()
+        {
+            return Ok(QueuedCommandAuthorization::Execute(execution));
+        }
+        self.authorize_guild_launch_revival(owner, command)
+            .await
+            .map(QueuedCommandAuthorization::Revive)
+    }
+
+    /// Waking the Sandbox for one pending message admitted under an owner's
+    /// Guild launch grant. The caller has proved the grant.
+    pub(crate) async fn authorize_guild_launch_revival(
+        &self,
+        owner: &crate::SubjectId,
+        command: &AdmittedAgentCommand,
+    ) -> Result<Arc<CommandRevivalAuthorization>, ResourceAccessError> {
+        let deadline = revival_deadline(command)?;
+        let execution = self
+            .authorize_guild_launch_execution(owner, &command.receipt.envelope)
+            .await?;
+        let snapshot = execution.current_snapshot().await?;
+        let parent = self
+            .authorize_guild_launch(
+                owner,
+                &ResourceTarget::Sandbox {
+                    sandbox_id: snapshot.lineage.sandbox.id,
+                },
+                ResourceCapability::ManageSandbox,
+            )
+            .await?;
+        finish(execution, parent, command, deadline).await
+    }
+
     /// Personal compatibility cannot borrow another owner's lifecycle access.
     pub async fn authorize_personal_command_revival(
         &self,

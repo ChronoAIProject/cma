@@ -28,6 +28,16 @@ pub struct AgentConversationMutation {
 }
 
 impl AgentConversationMutation {
+    /// Whether this admits an answer to a pending approval. The runtime's
+    /// own record of a resolved approval carries no admission guard.
+    pub fn answers_approval(&self) -> bool {
+        self.admission_guard.is_some()
+            && self
+                .agent_logs
+                .iter()
+                .any(|log| matches!(log, AgentLogKind::ApprovalResolved { .. }))
+    }
+
     /// Proposed retirement of the writer for an ended turn. The commit
     /// transaction must verify the exact expired dispatch and terminal log.
     pub fn ended_interrupt(current: &Agent, at: String) -> Option<Self> {

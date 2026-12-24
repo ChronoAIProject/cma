@@ -7,6 +7,7 @@ use super::{
     bind_test_address, doc, get, Document, Fixture, Instant, Router, StatusCode, TcpListener,
 };
 
+mod guild_shares;
 mod identity;
 
 #[test]

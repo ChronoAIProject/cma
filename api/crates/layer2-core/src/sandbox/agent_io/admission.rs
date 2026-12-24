@@ -102,8 +102,23 @@ pub struct AgentCommandEnvelope {
 }
 
 pub const STARTUP_COMMAND_AUTHORITY_PREFIX: &str = "agent-startup:";
+/// Authority of a command admitted under an owner's Guild launch grant. The
+/// grant id follows the prefix.
+pub const GUILD_LAUNCH_AUTHORITY_PREFIX: &str = "guild-launch:";
 
 impl AgentCommandEnvelope {
+    /// The actor of such a command is the owner, as for the owner's own
+    /// input, so only this authority tells the two apart.
+    pub fn has_guild_launch_authority(&self) -> bool {
+        self.guild_launch_grant().is_some()
+    }
+
+    pub fn guild_launch_grant(&self) -> Option<&str> {
+        self.authorization
+            .authority_id
+            .strip_prefix(GUILD_LAUNCH_AUTHORITY_PREFIX)
+    }
+
     pub fn has_startup_command_authority(&self) -> bool {
         self.authorization
             .authority_id

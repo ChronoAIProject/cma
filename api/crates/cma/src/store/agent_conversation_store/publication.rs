@@ -244,18 +244,28 @@ pub(in crate::store) async fn bind_domain(
         admission::validate_and_fence(store, current, mutation, session).await?;
     }
     crate::store::budget::apply(store, current, mutation, session).await?;
+    if mutation.answers_approval()
+        && !crate::store::guild_launch::start::answerable(store, current, session)
+            .await
+            .map_err(command_error)?
+    {
+        // Final: the command that carried the answer fails instead of
+        // waiting at the head of the queue for a retry that cannot succeed.
+        return Err(ApplyError::Domain(SandboxStoreError::AuthorityEnded));
+    }
     let command_dispatch =
         crate::store::agent_commands::binding::bind(store, current, latest_turn, mutation, session)
             .await
-            .map_err(|error| match error {
-                crate::store::agent_commands::ApplyError::Domain(error) => {
-                    ApplyError::Domain(crate::store::agent_commands::binding::domain_error(error))
-                }
-                crate::store::agent_commands::ApplyError::Driver(error) => {
-                    ApplyError::Driver(error)
-                }
-            })?;
+            .map_err(command_error)?;
     Ok(command_dispatch)
+}
+
+fn command_error(error: crate::store::agent_commands::ApplyError) -> ApplyError {
+    use crate::store::agent_commands::{binding::domain_error, ApplyError as CommandError};
+    match error {
+        CommandError::Domain(error) => ApplyError::Domain(domain_error(error)),
+        CommandError::Driver(error) => ApplyError::Driver(error),
+    }
 }
 
 fn saved_checkpoint_lease<'a>(row: &'a Document, update_id: &str) -> Option<&'a Bson> {
