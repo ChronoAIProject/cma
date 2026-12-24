@@ -5,8 +5,9 @@ use sha2::{Digest as _, Sha256};
 
 use crate::{AdapterError, AgentSlot, Result};
 
-pub const MAX_AGENT_ATTACHMENT_BYTES: u64 = 20 * 1024 * 1024;
-pub const AGENT_ATTACHMENT_DIRECTORY: &str = "/home/attachments";
+pub use cma_runtime_wire::agent_attachment::{
+    AGENT_ATTACHMENT_DIRECTORY, MAX_AGENT_ATTACHMENT_BYTES,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

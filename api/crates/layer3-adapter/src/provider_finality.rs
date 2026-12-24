@@ -112,18 +112,8 @@ pub fn provider_request_digest(value: &impl Serialize) -> Result<String> {
     digest.update(bytes);
     Ok(format!("{:x}", digest.finalize()))
 }
-pub(crate) fn identifier(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 512
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
-}
-pub(crate) fn digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
-}
+pub(crate) use cma_runtime_wire::provider_finality::{digest, identifier};
+
 fn invalid() -> AdapterError {
     AdapterError::Rejected("provider finality receipt has invalid bound identity".into())
 }

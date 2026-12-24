@@ -10,14 +10,10 @@ use crate::{
     WriterState,
 };
 
-pub const MAX_SNAPSHOT_EXPORT_CONVERSATIONS: usize = 256;
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HomeSnapshotConversationIdentity {
-    pub agent_id: String,
-    pub conversation_id: String,
-}
+pub use cma_runtime_wire::home_snapshot_export::{
+    HomeSnapshotConversationIdentity, HomeSnapshotExportConversation,
+    MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -92,13 +88,6 @@ impl HomeSnapshotExportRequest {
         digest.update(bytes);
         Ok(format!("{:x}", digest.finalize()))
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HomeSnapshotExportConversation {
-    pub identity: HomeSnapshotConversationIdentity,
-    pub archive_sha256: String,
 }
 
 /// The home archive and conversation hashes were read from the same immutable source.

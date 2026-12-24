@@ -5,8 +5,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const RUNTIME_LEDGER_STATUS_MEDIA_TYPE: &str =
-    "application/vnd.cma.runtime-ledger-status.v4+json";
+pub use cma_runtime_wire::runtime_ledger_status::RUNTIME_LEDGER_STATUS_MEDIA_TYPE;
 
 const MAX_OBSERVATION_BYTES: usize = 32 * 1024;
 

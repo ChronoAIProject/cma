@@ -13,8 +13,8 @@ use tokio::sync::Semaphore;
 use crate::{AdapterError, PermissionDecision, PermissionOption, PermissionOptionKind, Result};
 
 pub(super) const MAX_ENTRIES: usize = 128;
-pub(super) const MAX_OPTIONS: usize = 64;
-pub(super) const MAX_OPTION_BYTES: usize = 256;
+pub(super) use cma_runtime_wire::hosted::permission_state::{MAX_OPTIONS, MAX_OPTION_BYTES};
+
 const PROCESS_BYTES: usize = 8 * 1024 * 1024;
 // Conservative padding for Arc/control/alignment, separate from allocator RSS.
 const LAYOUT_ALLOWANCE: usize = 128;
