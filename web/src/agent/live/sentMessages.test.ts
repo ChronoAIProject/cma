@@ -106,6 +106,25 @@ describe('the messages of the conversation', () => {
     expect(page.messages()).toEqual([]);
   });
 
+  it('take the place of a message that ran, so it does not leave before', async () => {
+    const page = open();
+    page.says({ status: 'completed', turn_sequence: 12, observed_cursor: 15 });
+    page.sent.showConversation({ messages: [row(11, 'One')], cursor: 11 });
+    await settle();
+    expect(page.messages()).toMatchObject([{ delivery: { phase: 'accepted' } }]);
+    // Its turn is there, but not yet all that the server has seen of it.
+    page.sent.showConversation({
+      messages: [row(11, 'One'), row(13, 'Hello', '12')],
+      cursor: 13,
+      activeRunId: '12',
+    });
+    await settle();
+    expect(page.messages()).toMatchObject([{ delivery: { phase: 'accepted', started: true } }]);
+    page.sent.showConversation({ messages: [], cursor: 16 });
+    await settle();
+    expect(page.messages()).toEqual([]);
+  });
+
   it('can be a message that has no answer yet', async () => {
     const page = open([{ ...accepted, delivery: { phase: 'unconfirmed' } }]);
     page.sent.showConversation({ messages: [row(9, 'Something else')], cursor: 9 });
@@ -155,6 +174,7 @@ describe('the status of a message', () => {
   it('is asked for by the person who pressed, also if the page asks already', async () => {
     const page = open();
     const status = vi.fn(async () => command({ status: 'completed', turn_sequence: 12 }));
+    page.sent.showConversation({ messages: [], cursor: 13 });
     page.sent.follow();
     await page.sent.ask({ check: async () => {}, status, readable: async () => true });
     expect(status).toHaveBeenCalledOnce();

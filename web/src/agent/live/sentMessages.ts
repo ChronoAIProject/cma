@@ -2,7 +2,7 @@ import { serverDelay, type V2CommandStatus } from '@cma/client';
 import type { ConversationState } from '../conversation';
 import type { ConversationMessage } from '../model';
 import { DueRead } from './dueRead';
-import { commandOf, perhapsShown } from './input';
+import { commandOf, perhapsShown, type InputEvent } from './input';
 import { askForEnd, type StatusServer } from './inputDelivery';
 import type { InputStore } from './InputStore';
 
@@ -154,7 +154,12 @@ export class SentMessages {
         return known;
       },
     };
-    await askForEnd(store, timed, commandId);
+    const report = (event: InputEvent) => {
+      // It would stand nowhere until the conversation has come so far.
+      if (event.type === 'ended' && event.outcome === 'ran' && this.isBehind(known)) return;
+      store.report(event);
+    };
+    await askForEnd({ report, accountChanged: store.accountChanged }, timed, commandId);
     const message = store.state().messages.find((row) => commandOf(row) === commandId);
     const ended = message?.delivery.phase !== 'accepted';
     const turn = known?.turn_sequence ?? undefined;
@@ -170,6 +175,13 @@ export class SentMessages {
     const count = this.asked.get(commandId) ?? 0;
     this.asked.set(commandId, count + 1);
     return Date.now() + Math.min(FIRST_PAUSE_MS * 2 ** count, LONGEST_PAUSE_MS);
+  }
+
+  /** Whether the turn of the command is further than the conversation that the page shows. */
+  private isBehind(status: V2CommandStatus | undefined) {
+    if (status?.turn_sequence == null) return false;
+    // The message comes right after the start of its turn.
+    return this.last < Math.max(status.turn_sequence + 1, status.observed_cursor ?? 0);
   }
 
   /**

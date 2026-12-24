@@ -218,6 +218,21 @@ it('looks for it only after the time that the server named, however often the pa
   expect(posts(service)).toHaveLength(1);
 });
 
+it('keeps the line of a message that ran until the page has read the conversation', async () => {
+  const service = sharedService();
+  const page = await openPage(service);
+  await page.write('Hello');
+  await page.look(false);
+  service.start(service.admitted[0]!);
+  service.finish(service.admitted[0]!);
+  // The computer was asleep. The status is there at once, the live updates come later.
+  await page.look(true);
+  await settle(10_000);
+  expect(page.lines()).toEqual(['Hello: Sent']);
+  await page.show();
+  expect(page.lines()).toEqual([]);
+});
+
 it('gives a refused text back without touching what is being written', async () => {
   const service = sharedService();
   const page = await openPage(service);
