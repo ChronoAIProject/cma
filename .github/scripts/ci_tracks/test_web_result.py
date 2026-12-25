@@ -266,8 +266,24 @@ class WebResultTests(unittest.TestCase):
                 self.assertEqual(self.run_result(jobs=[*self.jobs, *jobs])[0], 0)
                 self.assertEqual(evaluate("web", gate_needs("web"), split=True), "passed")
 
+    def test_failed_qualification_names_failed_and_skipped_steps(self):
+        name = "Web browser: lifecycle and recovery"
+        legacy = {**QUALIFICATION_LEGACY, name: ["First suite", "Second suite", "Third suite"]}
+        job = execution(name, legacy[name], conclusion="failure")
+        job["steps"][0]["conclusion"] = "failure"
+        job["steps"][2]["conclusion"] = "skipped"
+        earlier = execution(name, legacy[name])
+        latest = dict(job, run_attempt=2)
+        outcomes = needs(web_qualification.JOBS)
+        outcomes["web-lifecycle"]["result"] = "failure"
+        status, detail = web_qualification.check(outcomes, [{"jobs": [latest, earlier]}], RUN_ID, 2, legacy)
+        self.assertEqual(status, "failed")
+        self.assertEqual(detail.splitlines(), ["Failed jobs: web-lifecycle",
+                                               f"{name}, failed: First suite",
+                                               f"{name}, did not run: Third suite"])
+
     def test_every_qualification_matrix_child_and_receipt_step_is_required_there(self):
-        self.assertEqual(len(web_qualification.BROWSER_SHARDS), 20)
+        self.assertEqual(len(web_qualification.BROWSER_SHARDS), 23)
         jobs = [execution(name, steps) for name, steps in QUALIFICATION_STEPS.items()]
         selected = needs(web_qualification.JOBS)
         for index, job in enumerate(jobs):
