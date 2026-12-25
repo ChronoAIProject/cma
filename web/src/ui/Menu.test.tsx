@@ -122,6 +122,8 @@ it('makes a portalled menu inert when its enclosing surface begins to exit', () 
   expect(select).not.toHaveBeenCalled();
   act(() => vi.advanceTimersByTime(200));
   expect(item).not.toBeInTheDocument();
+  // The card that held the rows is gone as well.
+  expect(document.querySelector('[data-trigger="MenuTrigger"]')).toBeNull();
 });
 
 it('draws a navigation row as a real link that leaves modified clicks to the browser', async () => {

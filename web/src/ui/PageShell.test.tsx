@@ -48,7 +48,8 @@ it('gives each section a heading and keeps the action separate from row navigati
   expect(within(tasks).getByText('No tasks yet')).toBeVisible();
 });
 
-it('stacks static catalogue actions in reading and keyboard order', async () => {
+// That the actions sit under the text is measured in the browser by e2e/component-styles.check.ts.
+it('offers the actions of a static row in reading and keyboard order', async () => {
   const actor = userEvent.setup();
   render(
     <ul>
