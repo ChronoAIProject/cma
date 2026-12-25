@@ -71,19 +71,21 @@ describe('PageHeader', () => {
     const heading = screen.getByRole('heading', { level: 1, name: 'Prove lemma' });
     expect(heading).toHaveAttribute('id', 'title-id');
     expect(heading).toHaveAttribute('tabindex', '-1');
-    expect(screen.getByText('Working').closest('.page-header__badge')).not.toBeNull();
-    expect(screen.getByText('agent/one').closest('.page-header__meta')).not.toBeNull();
-    expect(screen.getByText('Created manually')).toHaveClass('page-header__description');
-    expect(screen.getByRole('button', { name: 'Stop' }).parentElement).toHaveClass(
-      'page-header__actions',
-    );
+    const titleLine = heading.parentElement!;
+    expect(titleLine).toHaveTextContent(/^Prove lemmaWorkingagent\/one$/);
+    // The description sits under the title line, and the actions beside both.
+    const identity = titleLine.parentElement!;
+    expect(identity.lastElementChild).toHaveTextContent(/^Created manually$/);
+    const actions = identity.nextElementSibling;
+    expect(actions).toContainElement(screen.getByRole('button', { name: 'Stop' }));
+    expect(actions).toHaveTextContent(/^Stop$/);
   });
 
   it('draws no breadcrumb, description or actions when there are none', () => {
     const { container } = render(<PageHeader title="Docs" />);
     expect(screen.queryByRole('navigation')).toBeNull();
-    expect(container.querySelector('.page-header__description')).toBeNull();
-    expect(container.querySelector('.page-header__actions')).toBeNull();
+    expect(container).toHaveTextContent(/^Docs$/);
+    expect(container.querySelectorAll('div:empty, span:empty, p:empty')).toHaveLength(0);
   });
 });
 

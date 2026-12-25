@@ -83,7 +83,9 @@ export function registerDeletionConfirmationCases() {
           await expect(dialog.locator('.deletion-impact__warning')).toBeInViewport({ ratio: 1 });
           await expect(dialog.getByRole('checkbox')).toBeInViewport({ ratio: 1 });
           const keep = dialog.getByRole('button', { name: 'Keep environment' });
-          await expect(keep).toHaveClass(/button--primary/);
+          // Keeping is the filled answer. Deleting is only outlined.
+          await expect(keep).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+          await expect(confirm).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
           expect((await keep.boundingBox())!.height).toBeGreaterThanOrEqual(44);
           expect((await confirm.boundingBox())!.height).toBeGreaterThanOrEqual(44);
           await captureDeletion(page, dialog, info, '11-delete-confirm', theme, width, zoom);

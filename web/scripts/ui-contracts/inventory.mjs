@@ -237,12 +237,6 @@ export function browserCoordinates(config, data = contracts) {
   return coordinates;
 }
 
-export function browserSpecs(config, data = contracts) {
-  return [
-    ...new Set([...browserCoordinates(config, data).keys()].map((key) => JSON.parse(key)[2])),
-  ];
-}
-
 export function guardConfig(check, data = contracts) {
   const [rule, severity] = guardRules[check];
   const bySource = Map.groupBy(

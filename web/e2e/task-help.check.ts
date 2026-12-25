@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { LocalDocuments } from './documents.fixture';
+import { expectShadow } from './helpers/shadow';
 
 const topics = [
   ['Start a task', 'start-a-task'],
@@ -43,7 +44,7 @@ for (const theme of ['light', 'dark']) {
         const link = cards.getByRole('link', { name: new RegExp(`^${title}`) });
         for (let step = 0; step <= index; step++) await page.keyboard.press('Tab');
         await expect(link).toBeFocused();
-        expect(await link.evaluate((node) => getComputedStyle(node).boxShadow)).not.toBe('none');
+        await expectShadow(link);
         await page.keyboard.press('Enter');
         await expect(page).toHaveURL(new RegExp(`/docs/${path}$`));
         await expect(page.getByRole('heading', { name: title, exact: true })).toBeFocused();

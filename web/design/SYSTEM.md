@@ -21,14 +21,32 @@ Each HTML reference is one file with a relative stylesheet link to `../../src/st
 
 Compose shared controls and feedback with safe display data and action callbacks. Use feature kits to compose domain-free controls for one feature. Put shared variants, their contracts, and their tests in `web/src/ui/`. Keep the live announcer there. Reuse shared native controls and use shared wrappers for interactions that need React Aria's keyboard or focus behavior. Keep skinned component libraries out of the application. See the library and import rules in [CLAUDE.md §7](../../CLAUDE.md#7-frontend-rules).
 
-Use semantic tokens in colocated CSS Modules. Do not introduce literal colors, copied theme values, page-specific palette variables, or overrides of palette definitions.
-Preserve shared colors, borders, typography, control dimensions, and spacing through component APIs. Keep new page styling out of global sheets and migrate legacy CSS within its assigned scope.
+Write new styles as Tailwind utilities on the element they belong to. Use only the tokens of our theme, and use each color only in its own role. Do not introduce literal colors, copied theme values, page-specific palette variables, or overrides of palette definitions. Do not assemble class names from strings, because Tailwind only finds complete names in the source.
+Preserve shared colors, borders, typography, control dimensions, and spacing through component APIs. Keep the variants of a shared component in one typed object of class strings inside that component.
+
+The existing global sheets and CSS Modules are being converted one directory at a time. Convert a component completely and delete its sheet in the same pull request. Never style one component with both systems, and add no new sheet or module. Plain CSS remains only where there is no element of ours to carry a class: rendered Markdown, code highlighting, scrollbars, fonts, and keyframes. Keep it in `web/src/styles/`.
+
+### Theme and lint
+
+`web/src/styles/app.css` holds the theme and lists every converted file in an `@source` line. Tailwind reads only those files, and lint checks exactly the same ones. Add the line when you convert a file. Tailwind reads comments and names in code too, so a word such as `fixed` would become a global class. A unit test refuses that: choose another word. For a name in code, write `@source not inline('…')` if the class has another spelling, as `outline-1` for `outline`. If it has none, write `@source inline('…')`. While an old sheet still uses the name, exclude it all the same.
+
+`web/index.html` links `app.css` before every other sheet. A rule of an unconverted page therefore wins over a utility of the same strength. `npm run check:styles` checks this order in the build.
+
+A step is named by its size, such as `text-14` and `rounded-10`. Spacing counts in units of four pixels, so `p-3.5` is 14 px. Use the nearest step. Add a step only when several places need it, and state the reason in the pull request.
+
+Write class strings in the attribute, or in a constant whose name ends in `Class` or `Classes`. Lint reads only those and refuses class names from anywhere else, such as a default value or an imported constant. Where a component spreads the rest of its props, take `className` out of the rest, or set `className` or `placement` after the spread. Use an inline `style` only for a value measured at run time.
+
+A converted file imports no sheet of its own. Two exceptions remain: the sheets in `web/src/styles/`, most of which `App.tsx` loads, and the sheet of a library, such as the one of React Flow.
+
+Do not use arbitrary values other than grid templates, relative `calc()` sizes, and safe areas. `eslint --fix` sorts the classes.
 
 ### Placement and overlays
 
-Pass a module-local `styles.<name>Placement` class to `placement`. Limit it to layout properties such as margins, grid positioning, alignment, flex, order, insets, and inline sizes. The shared component owns colors, borders, fonts, and focus treatments.
+Pass layout utilities to `placement`: margins, grid positioning, alignment, flex, order, insets, and inline sizes. An unconverted caller passes a module-local `styles.<name>Placement` class with the same limits. The shared component owns colors, borders, fonts, and focus treatments, and takes no `className`.
 
-For React Aria overlays, pass a module-local class and use React Aria's state attributes such as `data-entering`, `data-focused`, and `data-placement`. Portals preserve the module class. Use the shared layer tokens and variants for overlay presentation.
+A shared component that needs a value of its own for one of these properties writes `base:` directly before the utility, as in `base:w-10` or `max-sidebar:base:w-11`. Instead of `size-8` it writes `h-8 base:w-8`. Such a class has no strength, so every caller wins. An old rule on a bare element, such as `nav button`, wins too. Margins have no such default, because the reset in `base.css` would win. Let the parent set the distance, with `gap`.
+
+For React Aria overlays, use variants of React Aria's state attributes such as `data-entering:`, `data-focused:`, and `data-placement`. Portals preserve the classes. Use the shared layer tokens and variants for overlay presentation.
 
 ## Use soft hairlines with honest contrast
 

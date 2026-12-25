@@ -2,6 +2,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { navigation, noEffects, taskAdmission } from './resource-lifecycle.fixture';
 import { expectReadableText } from './themeContrast';
+import { expectShadow } from './helpers/shadow';
 
 test('LOCAL the last live environment scrolls fully into view in a short sidebar', async ({
   page,
@@ -412,7 +413,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.keyboard.press('Tab');
     await page.keyboard.press('Shift+Tab');
     await expect(brand).toBeFocused();
-    await expect(brand).not.toHaveCSS('box-shadow', 'none');
+    await expectShadow(brand);
     const brandBox = (await brand.boundingBox())!;
     const newAgentBox = (await newAgent.boundingBox())!;
     expect(newAgentBox.y - (brandBox.y + brandBox.height)).toBeGreaterThanOrEqual(4);

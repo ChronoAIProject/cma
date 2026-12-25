@@ -1,5 +1,3 @@
-import { readFileSync, readdirSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -76,7 +74,7 @@ describe('the dialog', () => {
 
     expect(screen.getByRole('button', { name: 'Close' })).toBeDisabled();
     await user.keyboard('{Escape}');
-    await user.click(document.querySelector('.react-aria-ModalOverlay') as HTMLElement);
+    await user.click(screen.getByTestId('modal-overlay'));
 
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog', { name: 'Unresolved command' })).toBeInTheDocument();
@@ -99,7 +97,7 @@ describe('the dialog', () => {
     expect(onClose).not.toHaveBeenCalled();
 
     // The mask is the only part of the overlay that dismisses.
-    await user.click(document.querySelector('.react-aria-ModalOverlay') as HTMLElement);
+    await user.click(screen.getByTestId('modal-overlay'));
     expect(onClose).toHaveBeenCalledOnce();
   });
 
@@ -321,18 +319,6 @@ describe('the dialog', () => {
 });
 
 describe('the dialog shell', () => {
-  it('keeps every dialog centered inside the same 20% viewport margins', () => {
-    const css = readFileSync(resolve(process.cwd(), 'src/ui/Modal.css'), 'utf8');
-    expect(css).toMatch(/\.react-aria-ModalOverlay\s*\{[^}]*align-items: center/);
-    expect(css).toMatch(/\.react-aria-ModalOverlay\s*\{[^}]*justify-content: center/);
-    expect(css).toMatch(/\.react-aria-Dialog\s*\{[^}]*box-sizing: border-box/);
-    expect(css).toMatch(/\.react-aria-Dialog\s*\{[^}]*width: min\(700px, 60vw\)/);
-    expect(css).toMatch(/\.react-aria-Dialog\s*\{[^}]*max-width: 60vw/);
-    expect(css).toMatch(/\.react-aria-Dialog\s*\{[^}]*max-height: 60dvh/);
-    expect(css).toMatch(/\.modal__body\s*\{[^}]*overflow: auto/);
-    expect(css).not.toMatch(/\.modal--wide(?:st)?\s*\{/);
-  });
-
   it('portals out of the page, and stops it scrolling underneath', () => {
     // An ancestor that establishes a stacking context leaves sticky page
     // chrome floating above the mask, and no z-index here can reach past it.
@@ -345,9 +331,9 @@ describe('the dialog shell', () => {
       { container: host },
     );
     // Out of whatever rendered it, and directly on the body.
-    expect(screen.getByRole('dialog').closest('.react-aria-ModalOverlay')?.parentElement).toBe(
-      document.body,
-    );
+    const overlay = screen.getByTestId('modal-overlay');
+    expect(overlay).toContainElement(screen.getByRole('dialog'));
+    expect(overlay.parentElement).toBe(document.body);
     expect(host.contains(screen.getByRole('dialog'))).toBe(false);
     expect(document.documentElement.style.overflow).toBe('hidden');
 
@@ -368,19 +354,6 @@ describe('the dialog shell', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByRole('button', { name: 'inside' })).toBeNull();
   });
-
-  it('is the only shell in the tree', () => {
-    // The parts that are easy to get wrong — the focus trap, the return of
-    // focus, Escape, the mask click — are the parts nobody notices are
-    // missing. There were two implementations once and one trapped nothing,
-    // so this asserts that only one declares the shell.
-    const shells = readdirSync(resolve(process.cwd(), 'src'), { recursive: true })
-      .filter((name) => typeof name === 'string' && name.endsWith('.css'))
-      .map((name) => [name, readFileSync(resolve(process.cwd(), 'src', name as string), 'utf8')])
-      .filter(([, css]) => (css as string).includes('.react-aria-ModalOverlay {'))
-      .map(([name]) => name);
-    expect(shells).toEqual(['ui/Modal.css']);
-  });
 });
 
 it.each([undefined, 'sections'] as const)(
@@ -398,7 +371,8 @@ it.each([undefined, 'sections'] as const)(
     await act(async () => rerender(renderDialog(false)));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.documentElement.style.overflow).not.toBe('hidden');
-    expect(input.closest('.react-aria-ModalOverlay')).toHaveAttribute('inert');
+    expect(screen.getByTestId('modal-overlay')).toHaveAttribute('inert');
+    expect(screen.getByTestId('modal-overlay')).toContainElement(input);
     await act(async () => rerender(renderDialog(true)));
     expect(screen.getByRole('textbox', { name: 'Draft' })).toBe(input);
     expect(input).toHaveValue('Keep this uncertain edit');

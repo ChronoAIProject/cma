@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
+import { expectShadow } from './helpers/shadow';
 
 const defaultModel = { id: 'gpt-6', label: 'GPT-6', available: true };
 const concreteModels = [
@@ -67,7 +68,7 @@ for (const theme of ['light', 'dark']) {
           await expect(chip).toHaveText(`${previous || initialLabel} High`);
           await chip.click();
           await expect(card).toBeInViewport({ ratio: 1 });
-          await expect(positioner).not.toHaveCSS('box-shadow', 'none');
+          await expectShadow(positioner);
           const current = models.getByRole('radio', { checked: true });
           await expect(current).toHaveAccessibleName(initialLabel);
           await expect(current).toHaveValue(previous);

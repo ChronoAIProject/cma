@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { expectReadableText } from './themeContrast';
+import { expectNoShadow, expectShadow, paintsShadow } from './helpers/shadow';
 
 for (const theme of ['light', 'dark'] as const) {
   test(`table scrolls within the catalogue at 390px in ${theme}`, async ({ page }) => {
@@ -153,7 +154,7 @@ for (const width of [390, 1600]) {
       const trigger = page.getByRole('button', { name: 'Toggle popover', exact: true });
       const card = page.getByRole('dialog', { name: 'Example popover' });
       const done = card.getByRole('button', { name: 'Done', exact: true });
-      const positioner = page.locator('.popover-positioner').filter({ has: card });
+      const positioner = page.locator('[data-placement]').filter({ has: card });
 
       const openAt = async (top: number) => {
         await trigger.evaluate(async (element, offset) => {
@@ -173,7 +174,7 @@ for (const width of [390, 1600]) {
       };
       const expectUsableCard = async (side: 'top' | 'bottom') => {
         await expect(positioner).toHaveAttribute('data-placement', side);
-        await expect(positioner).toHaveCSS('box-shadow', /rgba?\(/);
+        await expectShadow(positioner);
         await expect(positioner).toHaveCSS('overflow-y', 'auto');
         await expect
           .poll(async () =>
@@ -208,7 +209,7 @@ for (const width of [390, 1600]) {
         const trigger = examples.getByRole('button', {
           name: searchable ? /^Find a sort order/ : /^Sort order/,
         });
-        const popup = page.locator('.picker__popup');
+        const popup = page.locator('[data-placement]').filter({ has: page.getByRole('listbox') });
         const list = popup.getByRole('listbox');
         const search = page.getByRole('textbox', { name: 'Search find a sort order', exact: true });
         const open = async () => {
@@ -259,7 +260,7 @@ for (const width of [390, 1600]) {
           await page.keyboard.press('ArrowDown');
           const highlighted = list.getByRole('option', { name: 'Name', exact: true });
           await expect(highlighted).toHaveAttribute('data-focus-visible', 'true');
-          await expect(highlighted).not.toHaveCSS('box-shadow', 'none');
+          await expectShadow(highlighted);
         }
         await page.keyboard.press('Escape');
         await expect(list).toBeHidden();
@@ -298,7 +299,7 @@ for (const width of [390, 1600]) {
       await page.keyboard.press('Tab');
       await expect(button).toBeFocused();
       await expect(button).toHaveCSS('outline-style', 'none');
-      await expect(button).not.toHaveCSS('box-shadow', 'none');
+      await expectShadow(button);
       await expect(samples.getByRole('button', { name: 'Disabled' })).toBeDisabled();
       await test.info().attach('buttons-focused', {
         body: await samples.screenshot({ animations: 'disabled' }),
@@ -483,11 +484,11 @@ for (const width of [390, 1440]) {
         return { neutralBorder: color, focusRing: boxShadow };
       });
       await expect(notes).toHaveCSS('border-top-color', neutralBorder);
-      await expect(notes).toHaveCSS('box-shadow', 'none');
+      await expectNoShadow(notes);
       await notes.press('Tab');
       await page.keyboard.press('Shift+Tab');
       await expect(notes).toBeFocused();
-      expect(focusRing).not.toBe('none');
+      expect(paintsShadow(focusRing)).toBe(true);
       await expect(notes).toHaveCSS('box-shadow', focusRing);
       await expect(notes).toHaveCSS('border-top-color', neutralBorder);
       await notes.fill('Ready to share.');

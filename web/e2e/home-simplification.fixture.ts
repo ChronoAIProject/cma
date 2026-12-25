@@ -1,10 +1,11 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { redesignHomeFixture, redesignTime, type HomeState } from './redesign-home.fixture';
 import { starterTitle } from '../src/create/taskTemplateLabels.test-support';
+import { expectShadow } from './helpers/shadow';
 
 export async function expectActivityFocusRing(activity: Locator) {
   await expect(activity).toBeFocused();
-  await expect(activity).not.toHaveCSS('box-shadow', 'none');
+  await expectShadow(activity);
   const ringFits = await activity.evaluate((element) => {
     const bounds = element.getBoundingClientRect();
     const clip = element.closest('.active-thinking')?.getBoundingClientRect();

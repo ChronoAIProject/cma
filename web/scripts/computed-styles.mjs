@@ -16,7 +16,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { open, ready, visit } from './browser.mjs';
-import { styleReferences } from './style-references.mjs';
+import { styleReferences, utilityOrder } from './style-references.mjs';
 import { flowStyles, flowResponse } from './flow-styles.mjs';
 
 const PORT = 4318;
@@ -55,17 +55,19 @@ const SCOPED_DEFAULTS = [
   '--workspace-row-height',
 ];
 
-/** Every custom property the built sheets reference, with its owning scope. */
-function referenced() {
-  const css = readdirSync(DIST)
-    .filter((name) => name.endsWith('.css'))
-    .map((name) => readFileSync(join(DIST, name), 'utf8'))
-    .join('\n');
-  if (css.length === 0) {
+/** The built sheets by file name. */
+function builtSheets() {
+  const names = readdirSync(DIST).filter((name) => name.endsWith('.css'));
+  if (names.length === 0) {
     throw new Error(`no stylesheets in ${DIST} — run the build first`);
   }
+  return Object.fromEntries(names.map((name) => [name, readFileSync(join(DIST, name), 'utf8')]));
+}
+
+/** Every custom property the built sheets reference, with its owning scope. */
+function referenced(sheets) {
   const flowCss = readFileSync('node_modules/@xyflow/react/dist/style.css', 'utf8');
-  return styleReferences(css, flowCss, SCOPED_DEFAULTS);
+  return styleReferences(Object.values(sheets).join('\n'), flowCss, SCOPED_DEFAULTS);
 }
 
 /**
@@ -219,7 +221,8 @@ async function errorSurface(page, port) {
 }
 
 async function main() {
-  const { body: names, flow } = referenced();
+  const sheets = builtSheets();
+  const { body: names, flow } = referenced(sheets);
   const { page, close } = await open({ port: PORT });
 
   try {
@@ -272,7 +275,7 @@ async function main() {
     await ready(page, '.sign-in-landing', { label: 'signed-out landing' });
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
-    const problems = [];
+    const problems = utilityOrder(readFileSync('dist/index.html', 'utf8'), sheets);
     for (const dark of [false, true]) {
       const unresolved = await page.evaluate(
         (properties, isDark) => {

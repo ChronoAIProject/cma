@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
@@ -8,9 +6,8 @@ import { Input } from './Input';
 /**
  * The text field — the shared style contracts
  *
- * The shape being pinned is where the edge lives: on the wrapper, not on the
- * input. That is what lets a glyph sit inside the field, and it is why a field
- * with an icon and one without focus identically.
+ * Where the edge lives, on the wrapper and not on the input, is measured in the
+ * browser by e2e/component-styles.check.ts.
  */
 
 describe('the text field', () => {
@@ -30,26 +27,7 @@ describe('the text field', () => {
     // The icon is decoration beside a label that already says what the field
     // is for; announcing it says the same thing twice.
     const { container } = render(<Input aria-label="Search" icon={<svg />} />);
-    const glyph = container.querySelector('.input__icon');
-    expect(glyph).not.toBeNull();
-    expect(glyph).toHaveAttribute('aria-hidden', 'true');
+    expect(container.querySelector('svg')?.parentElement).toHaveAttribute('aria-hidden', 'true');
     expect(screen.getByRole('textbox', { name: 'Search' })).toBeInTheDocument();
-  });
-
-  it('puts the edge on the wrapper and no outline on the input', () => {
-    /*
-     * If the border were on the input, a leading glyph would have to sit
-     * outside it and the two would focus as separate things. And an outline
-     * on the input would draw a second edge just inside the first.
-     */
-    const css = readFileSync(resolve(process.cwd(), 'src/ui/Input.css'), 'utf8');
-    expect(css).toMatch(/\.input\s*\{[^}]*border: 1px solid var\(--/);
-    expect(css).toMatch(/\.input\s*\{[^}]*border-radius: 10px/);
-    expect(css).toMatch(/\.input:focus-within\s*\{[^}]*border-color: var\(--/);
-    expect(css).toMatch(
-      /\.input:focus-within\s*\{[^}]*border-color: var\(--dsw-alias-state-business-primary\)[^}]*box-shadow: var\(--dsw-ring-accent-soft\)/,
-    );
-    expect(css).toMatch(/\.input__control\s*\{[^}]*border: none/);
-    expect(css).toMatch(/\.input__control\s*\{[^}]*outline: none/);
   });
 });

@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { LocalAgentV2 } from './agent-v2.fixture';
 import { files } from './agent-files-sharing.fixture';
+import { expectShadow } from './helpers/shadow';
 
 for (const activation of ['click', 'Enter', 'click without native button focus'] as const) {
   test(`LOCAL Computer close returns focus to Desktop after opening with ${activation}`, async ({
@@ -183,7 +184,7 @@ for (const [width, height] of [
         await expect(computer).toBeHidden();
         await expect(opener).toBeFocused();
         await expect(opener).toHaveAttribute('aria-expanded', 'false');
-        await expect(opener).not.toHaveCSS('box-shadow', 'none');
+        await expectShadow(opener);
         await expect(opener).toBeInViewport();
         await page.screenshot({
           path: info.outputPath(`focus-after-${view.toLowerCase()}-close.png`),

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
+import { expectShadow } from './helpers/shadow';
 
 test('LOCAL a completed website answer keeps the HTML download and shows the local preview as text', async ({
   page,
@@ -66,7 +67,7 @@ test('LOCAL a completed website answer keeps the HTML download and shows the loc
   await expect(preview).toHaveText(
     'Preview the page (This address works only inside the Sandbox.)',
   );
-  await expect(preview).not.toHaveCSS('box-shadow', 'none');
+  await expectShadow(preview);
   expect(await preview.evaluate((element) => element.matches(':focus-visible'))).toBe(true);
   await page.keyboard.press('Enter');
   await expect(preview).toBeFocused();

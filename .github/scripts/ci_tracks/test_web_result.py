@@ -45,6 +45,7 @@ class WebResultTests(unittest.TestCase):
         self.root = self.temp / "checkout" / "web"
         self.required = needs(web_result.JOBS)
         self.jobs = [execution(name, steps) for name, steps in WORK_STEPS.items()]
+        self.jobs.append(execution("Web component styles", ("Measure shared component styles",)))
         self.jobs.append(execution("Web lint and types", ("Lint", "Type check")))
         self.files = [self.root / f"file{i}.test.ts" for i in range(1, 5)]
         self.coverage = self.write_receipt("coverage", self.files[0])
@@ -103,10 +104,10 @@ class WebResultTests(unittest.TestCase):
         self.assertIn(pattern, output)
 
     def test_required_job_results_and_discovery(self):
-        self.assertEqual(web_result.JOBS, ("web-units", "web-critical-coverage", "web-quality"))
+        self.assertEqual(web_result.JOBS, ("web-units", "web-critical-coverage", "web-quality", "web-styles"))
         status, output = self.run_result()
         self.assertEqual(status, 0)
-        self.assertIn("PASS required Web lint, typecheck, units and critical coverage: 4 discovered files", output)
+        self.assertIn("PASS required Web lint, typecheck, component styles, units and critical coverage: 4 discovered files", output)
         for name in self.required:
             for result in ("failure", "cancelled", "skipped", "timed_out", None):
                 with self.subTest(job=name, outcome=result):
@@ -266,8 +267,24 @@ class WebResultTests(unittest.TestCase):
                 self.assertEqual(self.run_result(jobs=[*self.jobs, *jobs])[0], 0)
                 self.assertEqual(evaluate("web", gate_needs("web"), split=True), "passed")
 
+    def test_failed_qualification_names_failed_and_skipped_steps(self):
+        name = "Web browser: lifecycle and recovery"
+        legacy = {**QUALIFICATION_LEGACY, name: ["First suite", "Second suite", "Third suite"]}
+        job = execution(name, legacy[name], conclusion="failure")
+        job["steps"][0]["conclusion"] = "failure"
+        job["steps"][2]["conclusion"] = "skipped"
+        earlier = execution(name, legacy[name])
+        latest = dict(job, run_attempt=2)
+        outcomes = needs(web_qualification.JOBS)
+        outcomes["web-lifecycle"]["result"] = "failure"
+        status, detail = web_qualification.check(outcomes, [{"jobs": [latest, earlier]}], RUN_ID, 2, legacy)
+        self.assertEqual(status, "failed")
+        self.assertEqual(detail.splitlines(), ["Failed jobs: web-lifecycle",
+                                               f"{name}, failed: First suite",
+                                               f"{name}, did not run: Third suite"])
+
     def test_every_qualification_matrix_child_and_receipt_step_is_required_there(self):
-        self.assertEqual(len(web_qualification.BROWSER_SHARDS), 20)
+        self.assertEqual(len(web_qualification.BROWSER_SHARDS), 23)
         jobs = [execution(name, steps) for name, steps in QUALIFICATION_STEPS.items()]
         selected = needs(web_qualification.JOBS)
         for index, job in enumerate(jobs):
@@ -295,7 +312,7 @@ class WebResultTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Missing Web execution"):
                     successful_attempts([{"jobs": incomplete}], RUN_ID, 1, {**web_result.REQUIRED_STEPS, **promoted})
         self.assertEqual(len(successful_attempts([{"jobs": required_stage1}], RUN_ID, 1,
-                                                 {**web_result.REQUIRED_STEPS, **promoted})), 9)
+                                                 {**web_result.REQUIRED_STEPS, **promoted})), 10)
         failed = dict(jobs[1], conclusion="failure")
         stage1_jobs = [*self.jobs, jobs[0], failed, jobs[2]]
         self.assertEqual(self.run_result(jobs=stage1_jobs)[0], 0)

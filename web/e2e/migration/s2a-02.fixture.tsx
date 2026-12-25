@@ -1,3 +1,4 @@
+import '../../src/styles/app.css';
 import { useState, type CSSProperties } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Button } from '../../src/ui/Button';

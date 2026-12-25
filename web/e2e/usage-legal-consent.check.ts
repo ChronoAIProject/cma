@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
+import { expectShadow } from './helpers/shadow';
 
 const terms = {
   version: '2026-11-30',
@@ -243,7 +244,6 @@ for (const width of [390, 1600]) {
             const body = link.closest('.modal__body')!.getBoundingClientRect();
             return {
               focusVisible: link.matches(':focus-visible'),
-              hasRing: getComputedStyle(link).boxShadow !== 'none',
               ringFits:
                 Math.min(
                   bounds.top - body.top,
@@ -254,7 +254,8 @@ for (const width of [390, 1600]) {
             };
           }),
         )
-        .toEqual({ focusVisible: true, hasRing: true, ringFits: true });
+        .toEqual({ focusVisible: true, ringFits: true });
+      await expectShadow(termsLink);
       await expect(review.getByRole('link', { name: 'Privacy Notice' })).toHaveAttribute(
         'href',
         updatedTerms.privacy_url,
