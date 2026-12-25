@@ -45,11 +45,15 @@ export interface InputScreen {
   readonly status: readonly string[];
   /** The draft that a reload brings back. */
   readonly saved: string;
+  /** What a waiting message, its editor or a saved edit says besides all this. */
+  readonly notes: readonly string[];
 }
 
 function name(button: HTMLElement) {
   const label = button.getAttribute('aria-label') ?? button.textContent;
-  return (button as HTMLButtonElement).disabled ? `${label} (disabled)` : label;
+  const disabled =
+    (button as HTMLButtonElement).disabled || button.getAttribute('aria-disabled') === 'true';
+  return disabled ? `${label} (disabled)` : label;
 }
 
 const stopButton = () => screen.queryByRole('button', { name: /^Stop(ping)? response/ });
@@ -96,7 +100,31 @@ export function inputScreen(agent = 'agt_1'): InputScreen {
       .filter((row) => row !== queue && row.textContent && !unrelated.test(row.textContent))
       .map((row) => `${row.textContent}${inside(row, '.sr-only') ? ' (quiet)' : ''}`),
     saved: savedDraft(agent),
+    notes: sentences(),
   };
+}
+
+/** Every sentence of a row, an editor or a saved edit that no other field has. */
+function sentences(): string[] {
+  const places = '.queued-message, [aria-label="Unapplied queued edits"]';
+  const elsewhere =
+    'button, [role="button"], [role="status"], [role="alert"], .queued-message__content, .user-message';
+  return [...document.querySelectorAll<HTMLElement>(places)]
+    .filter(present)
+    .flatMap((place) => [...place.querySelectorAll<HTMLElement>('*')])
+    .filter((element) => present(element) && !inside(element, '[hidden]'))
+    .filter((element) => !inside(element, elsewhere))
+    .flatMap((element) => {
+      if (element instanceof HTMLTextAreaElement) return [`[${element.value}]`];
+      const text = [...element.childNodes]
+        .filter((node) => node.nodeType === Node.TEXT_NODE)
+        .map((node) => node.textContent)
+        .join('')
+        .trim();
+      return text === '' || text === 'Queued ·'
+        ? []
+        : [`${text}${inside(element, '.sr-only') ? ' (quiet)' : ''}`];
+    });
 }
 
 function savedDraft(agent: string) {

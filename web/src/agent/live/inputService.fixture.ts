@@ -78,6 +78,8 @@ async function problem(refused: Response) {
 
 const never = () => new Promise<Response>(() => {});
 const lost = () => Promise.reject(new TypeError('connection closed'));
+/** The same after the client has read it. */
+const unreachable = () => Promise.reject(new TransportError('cannot reach the control plane'));
 
 /** Both lists of the server have at most this many rows on a page, and by default as many. */
 const PAGE = 4;
@@ -289,6 +291,10 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     changes: [] as Answer[],
     /** Answers to the question about a command in place of the ordinary one, as long as it is set. */
     status: undefined as (() => Promise<Response>) | undefined,
+    /** The same for the question about what waits. */
+    list: undefined as (() => Promise<Response>) | undefined,
+    /** The list of reviews asks one thing more than a status, so it can leave a message out. */
+    silentReviews: false,
     /** Answers to "was this key admitted?", before the ordinary one. */
     lookups: [] as (() => Promise<Response>)[],
     interruptions: [] as Answer[],
@@ -551,7 +557,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       admitted.filter((row) => row.agent === agent && row.state === wanted);
     if (path === 'command-reviews') {
       if (state.viewer !== state.owner) return refusal(404, 'response_not_found');
-      const { data, next } = page(ofAgent('parked'), url);
+      const { data, next } = page(state.silentReviews ? [] : ofAgent('parked'), url);
       return json({
         object: 'cma.agent.command_reviews',
         agent_id: agent,
@@ -566,6 +572,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       });
     }
     if (path === 'queued-inputs') {
+      if (state.list) return state.list();
       const { data, next } = page(ofAgent('queued'), url);
       return json({
         object: 'cma.agent.queued_inputs',
@@ -618,7 +625,8 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
   /** A page load. Everything the previous page kept in memory is gone. */
   const connect = (recovery?: RecoveryPolicy): CmaWebClient => {
     const sdk = createClient({ fetch });
-    const online = async <T>(value: () => T) => (state.offline ? lost() : value()) as Promise<T>;
+    const online = async <T>(value: () => T) =>
+      (state.offline ? unreachable() : value()) as Promise<T>;
     const requireReadable = () => {
       const { unreadable } = state;
       if (unreadable)

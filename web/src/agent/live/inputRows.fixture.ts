@@ -1,0 +1,3084 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@cma/client';
+import { connectionClient } from '../../connections/client';
+import { tabStorage } from '../../state/persisted';
+import { AGENT_DETAIL } from '../../test/agent';
+import { BOOTSTRAP_AGENT, bootstrapSandbox } from '../../test/bootstrap';
+import { sandboxFixture } from '../../test/hierarchy';
+import { agentTransportJournal } from '../transport/journal';
+import { refusal, VIEWER, type Answer, type InputService } from './inputService.fixture';
+import {
+  openStage,
+  type InputScreen,
+  type Stage,
+  type StageOptions,
+} from './inputSituations.fixture';
+
+interface Situation {
+  readonly open?: StageOptions;
+  readonly arrange?: (stage: Stage) => Promise<unknown>;
+  /** What the page shows. Anything left out is as on an idle page. */
+  readonly sees: Partial<InputScreen>;
+  /** Everything the page sent about messages until then. */
+  readonly sent?: readonly string[];
+  /** What the Agent has got. A message that is here twice was sent twice. */
+  readonly received?: readonly string[];
+  /** The send button once other text is written. */
+  readonly another: string;
+  /** What a page load at this moment shows and sends. */
+  readonly reloaded: Partial<InputScreen> & { readonly sends?: readonly string[] };
+  /** Each enabled button that acts on a message, and what a press sends. */
+  readonly presses?: Readonly<Record<string, readonly string[]>>;
+}
+
+export const idle: InputScreen = {
+  box: '',
+  editable: true,
+  send: 'Send message (disabled)',
+  messages: [],
+  queue: [],
+  actions: [],
+  status: [],
+  saved: '',
+  notes: [],
+};
+const notAdmitted = (heard: Answer['heard']) => ({ admitted: false, heard }) as Answer;
+const admittedAnd = (heard: Answer['heard']) => ({ admitted: true, heard }) as Answer;
+const noAnswerYet = admittedAnd('nothing');
+export const answerLost = admittedAnd('connection lost');
+const neverArrived = notAdmitted('connection lost');
+
+/** One message meets one answer. */
+const answered = (answer: () => Answer) => async (stage: Stage) => {
+  stage.service.answers.push(answer());
+  await stage.send('Hello');
+};
+const refused = (status: number, code: string, retryAfter?: number) =>
+  answered(() => notAdmitted(refusal(status, code, retryAfter)));
+
+async function whileRunning(stage: Stage) {
+  await stage.send('First');
+  await stage.start();
+}
+async function withQueued(stage: Stage) {
+  await whileRunning(stage);
+  await stage.send('Second');
+  await stage.settle(2000);
+}
+async function withTwoQueued(stage: Stage) {
+  await withQueued(stage);
+  await stage.send('Third');
+  await stage.settle(2000);
+}
+const edited = (answer: () => Answer) => async (stage: Stage) => {
+  await withQueued(stage);
+  stage.service.state.changes.push(answer());
+  await stage.editQueued(1, 'Second, edited');
+};
+const removed = (answer: () => Answer) => async (stage: Stage) => {
+  await withQueued(stage);
+  stage.service.state.changes.push(answer());
+  await stage.press('Remove queued message 1');
+};
+/** The second message leaves the queue, and every question about it gets this answer. */
+const withoutStatus = (answer: () => Response) => async (stage: Stage) => {
+  await withQueued(stage);
+  stage.service.expire(stage.service.admitted[1]!);
+  stage.service.state.status = () => Promise.resolve(answer());
+  await stage.wait(60_000);
+};
+const interrupted = (answer: () => Answer) => async (stage: Stage) => {
+  await whileRunning(stage);
+  await stage.chooseInterrupt();
+  stage.service.state.interruptions.push(answer());
+  await stage.send('Do this first');
+};
+/** Nobody can say who is signed in for a while. How often the page asks meanwhile is its own affair. */
+async function withoutAccount(stage: Stage, act: () => Promise<void>) {
+  const { accountChecks } = stage.service.state;
+  for (let left = 3; left > 0; left -= 1)
+    accountChecks.push(() => Promise.reject(new ApiError(503, 'Unavailable')));
+  await act();
+  await stage.wait(10_000);
+  accountChecks.length = 0;
+}
+const tooLong =
+  'The Agent can’t take this message. It may be too long. Change it, then send it again.';
+const stopRefused = () => notAdmitted(refusal(409, 'response_control_not_admitted'));
+const stopped =
+  (...answers: readonly (() => Answer)[]) =>
+  async (stage: Stage) => {
+    await whileRunning(stage);
+    stage.service.state.stops.push(...answers.map((answer) => answer()));
+    await stage.stop();
+  };
+const comparison = {
+  before: (service: InputService) => {
+    const question = service.admitElsewhere('Compare PostgreSQL and SQLite.');
+    service.start(question);
+    service.finish(question);
+  },
+};
+const suggestion = 'Add explicit comparison criteria and explain the trade-offs.';
+const suggested = (answer?: () => Answer) => async (stage: Stage) => {
+  if (answer) stage.service.answers.push(answer());
+  await stage.press(suggestion);
+};
+const sandbox = (value: () => InputService['state']['sandbox']) => ({
+  before: ({ state }: InputService) => {
+    state.sandbox = value();
+  },
+});
+const newAgent = {
+  before: ({ state }: InputService) => {
+    state.sandbox = bootstrapSandbox();
+    state.detail = { ...BOOTSTRAP_AGENT, firstMessage: undefined };
+  },
+};
+/** The Sandbox as the server reports it while it starts for a message, and after that has failed. */
+function starting() {
+  const operationId = 'sbx_1:command-revival:5';
+  const operation = { opId: operationId, opKind: 'revive_sandbox', phase: 'executing' } as const;
+  const { lifecycle, ...rest } = sandboxFixture('reviving');
+  return { ...rest, lifecycle: { ...lifecycle!, operation } };
+}
+function startFailed() {
+  const { lifecycle, ...rest } = sandboxFixture('paused');
+  const result = {
+    state: 'failed',
+    code: 'sandbox_revive_timeout',
+    operationId: 'sbx_1:command-revival:5',
+    continuing: false,
+    actions: ['observe'],
+  } as const;
+  return { ...rest, lifecycle: { ...lifecycle!, result } };
+}
+/** A message waits while the Sandbox goes through these states, each for long enough to be seen. */
+const startingWith =
+  (...states: readonly (() => InputService['state']['sandbox'])[]) =>
+  async (stage: Stage) => {
+    await stage.send('Hello');
+    for (const [step, next] of states.entries()) {
+      stage.service.state.sandbox = { ...next(), revision: 6 + step };
+      await stage.wait(4000);
+    }
+  };
+const older = { protocol: 'v1' } as const;
+const shared = { shared: true } as const;
+
+// Longer texts of the page.
+const editUnconfirmed = "We couldn't confirm that this message was edited. (quiet)";
+/** What stands at an edit besides its buttons. */
+const openEdit = [
+  'Edit awaiting confirmation',
+  '[Second, edited]',
+  'The edit is saved in this browser. It has not been confirmed. (quiet)',
+];
+const lateEdit = [
+  'Unapplied edit',
+  '[Second, edited]',
+  'The queued message changed before this edit could be applied. Copy your draft to use it again.',
+];
+const removalUnconfirmed =
+  "We couldn't confirm that this message was removed. It may still be sent.";
+const unanswered = (text: string) =>
+  `${text}: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.`;
+
+/**
+ * What the page shows and sends in each situation. One table, and `inputRows.<group>.ui.test.tsx`
+ * runs each group. Every field is checked in every row, also one that is left out: without
+ * `reloaded` the test expects that a reload changes nothing on the screen and sends nothing.
+ */
+export const inputRows = {
+  messages: {
+    'nothing is written': {
+      sees: {},
+      another: 'Send message',
+      reloaded: {},
+    },
+    'text is written': {
+      arrange: (stage) => stage.type('Hello'),
+      sees: { box: 'Hello', send: 'Send message', saved: 'Hello' },
+      another: 'Send message',
+      reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
+      presses: { 'Send message': ['send "Hello", key-1'] },
+    },
+
+    // A message to a quiet Agent.
+    'a message is on its way': {
+      arrange: answered(() => noAnswerYet),
+      sees: { messages: ['Hello: Sending…'] },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message (disabled)',
+      reloaded: { messages: ['Hello: Sent'], sends: ['look up key-1'] },
+    },
+    'a message is on its way and other text is written': {
+      arrange: async (stage) => {
+        await answered(() => noAnswerYet)(stage);
+        await stage.type('Another thought');
+      },
+      sees: { box: 'Another thought', messages: ['Hello: Sending…'], saved: 'Another thought' },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message (disabled)',
+      reloaded: {
+        box: 'Another thought',
+        send: 'Send message',
+        messages: ['Hello: Sent'],
+        saved: 'Another thought',
+        sends: ['look up key-1'],
+      },
+    },
+    'a message is accepted': {
+      arrange: (stage) => stage.send('Hello'),
+      sees: { messages: ['Hello: Sent'] },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: { messages: ['Hello: Sent'] },
+    },
+    'the Agent works on a message': {
+      arrange: whileRunning,
+      sees: { send: 'Stop response', messages: ['First'] },
+      sent: ['send "First", key-1'],
+      received: ['First (running)'],
+      another: 'Queue message',
+      reloaded: { send: 'Stop response', messages: ['First'] },
+    },
+    'the first message of a new Agent is accepted while its Sandbox starts': {
+      open: newAgent,
+      arrange: (stage) => stage.send('Hello'),
+      sees: { messages: ['Hello: Sent'] },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: { messages: ['Hello: Sent'] },
+    },
+    'the first message of a new Agent has no answer yet': {
+      open: newAgent,
+      arrange: answered(() => noAnswerYet),
+      sees: { messages: ['Hello: Sending…'] },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message (disabled)',
+      reloaded: { messages: ['Hello: Sent'], sends: ['look up key-1'] },
+    },
+
+    'a message follows a finished response': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        await stage.finish(0);
+        await stage.send('Second');
+      },
+      sees: { messages: ['First', 'Second: Sent'] },
+      sent: ['send "First", key-1', 'send "Second", key-2'],
+      received: ['First (completed)', 'Second (queued)'],
+      another: 'Send message',
+      reloaded: { messages: ['First', 'Second: Sent'] },
+    },
+
+    // The answer to a message is lost.
+    'a message arrived but its answer was lost': {
+      arrange: answered(() => answerLost),
+      sees: { messages: ['Hello: Sent'] },
+      sent: ['send "Hello", key-1', 'look up key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: { messages: ['Hello: Sent'] },
+    },
+    'a message never arrived': {
+      arrange: answered(() => neverArrived),
+      sees: { messages: [unanswered('Hello')], actions: ['Try again', 'Copy message', 'Dismiss'] },
+      sent: ['send "Hello", key-1', 'look up key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-1'],
+      },
+      presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
+    },
+    'a message never arrived and other text is written': {
+      arrange: async (stage) => {
+        await answered(() => neverArrived)(stage);
+        await stage.type('Another thought');
+      },
+      sees: {
+        box: 'Another thought',
+        send: 'Send message',
+        messages: [unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        saved: 'Another thought',
+      },
+      sent: ['send "Hello", key-1', 'look up key-1'],
+      another: 'Send message',
+      reloaded: {
+        box: 'Another thought',
+        send: 'Send message',
+        messages: [unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        saved: 'Another thought',
+        sends: ['look up key-1'],
+      },
+      presses: {
+        'Send message': ['send "Another thought", key-2'],
+        'Try again': ['look up key-1', 'send "Hello", key-1'],
+      },
+    },
+
+    // The server refuses a message.
+    'refused, invalid text': {
+      arrange: refused(422, 'invalid_response_input'),
+      sees: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: [
+          'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+        ],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: [
+          'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+        ],
+        saved: 'Hello',
+      },
+      presses: { 'Send message': ['send "Hello", key-2'] },
+    },
+    'refused, not admissible': {
+      arrange: refused(409, 'agent_command_not_admissible'),
+      sees: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: [
+          'Not sent: The Agent didn’t take this message. Check its status and the conversation, then try again.',
+        ],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: [
+          'Not sent: The Agent didn’t take this message. Check its status and the conversation, then try again.',
+        ],
+        saved: 'Hello',
+      },
+      presses: { 'Send message': ['send "Hello", key-2'] },
+    },
+    'refused, the budget is used up': {
+      arrange: refused(402, 'owner_budget_exhausted'),
+      sees: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: [
+          'Not sent: The daily model budget for this account has been used. Try again after the daily budget resets or more budget is available.',
+        ],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: [
+          'Not sent: The daily model budget for this account has been used. Try again after the daily budget resets or more budget is available.',
+        ],
+        saved: 'Hello',
+      },
+      presses: { 'Send message': ['send "Hello", key-2'] },
+    },
+    'refused after other text was written': {
+      arrange: async (stage) => {
+        let answer!: (response: Response) => void;
+        stage.service.answers.push(
+          notAdmitted(new Promise<Response>((resolve) => (answer = resolve))),
+        );
+        await stage.send('Hello');
+        await stage.type('Another thought');
+        answer(refusal(422, 'invalid_response_input'));
+        await stage.settle();
+      },
+      sees: {
+        box: 'Another thought',
+        send: 'Send message',
+        messages: [
+          'Hello: Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.: To restore it, empty the message box first.',
+        ],
+        actions: ['Restore to draft (disabled)', 'Copy message', 'Dismiss'],
+        saved: 'Another thought',
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        box: 'Another thought',
+        send: 'Send message',
+        messages: [
+          'Hello: Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.: To restore it, empty the message box first.',
+        ],
+        actions: ['Restore to draft (disabled)', 'Copy message', 'Dismiss'],
+        saved: 'Another thought',
+      },
+      presses: { 'Send message': ['send "Another thought", key-2'] },
+    },
+    'answered with an admission conflict': {
+      arrange: refused(409, 'agent_command_admission_conflict'),
+      sees: {
+        messages: [
+          'Hello: Awaiting confirmation: The Agent changed while your message was on its way. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "Hello", key-1', 'look up key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Hello: Awaiting confirmation: The Agent changed while your message was on its way. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-1'],
+      },
+      presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
+    },
+    'answered with a key conflict': {
+      arrange: refused(422, 'agent_command_key_conflict'),
+      sees: {
+        messages: [
+          'Hello: Not confirmed: We can’t find out whether this message arrived. The server may already have received it. Check the conversation before you send it again. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Hello: Not confirmed: We can’t find out whether this message arrived. The server may already have received it. Check the conversation before you send it again. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Restore to draft': [] },
+    },
+    'the server rolled the message back': {
+      arrange: refused(503, 'agent_command_admission_aborted'),
+      sees: {
+        messages: [
+          'Hello: Awaiting confirmation: CMA had a problem on its side. Try again in a moment. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "Hello", key-1', 'look up key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Hello: Awaiting confirmation: CMA had a problem on its side. Try again in a moment. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-1'],
+      },
+      presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
+    },
+    'a gateway answered instead of the server': {
+      arrange: answered(() => notAdmitted(new Response('Bad gateway', { status: 502 }))),
+      sees: {
+        messages: [
+          'Hello: Awaiting confirmation: CMA had a problem on its side. Try again in a moment. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "Hello", key-1', 'look up key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Hello: Awaiting confirmation: CMA had a problem on its side. Try again in a moment. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-1'],
+      },
+      presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
+    },
+    'the server is unavailable': {
+      arrange: refused(503, 'response_unavailable'),
+      sees: {
+        messages: [
+          'Hello: Awaiting confirmation: CMA had a problem on its side. Try again in a moment. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "Hello", key-1', 'look up key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Hello: Awaiting confirmation: CMA had a problem on its side. Try again in a moment. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-1'],
+      },
+      presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
+    },
+    'the server has paused new work': {
+      arrange: refused(503, 'admission_paused', 60),
+      sees: {
+        box: 'Hello',
+        messages: [
+          'Not sent: CMA has paused new work. Work that is already running continues. Try again after 16 Sept 2026, 00:01:00 UTC.',
+        ],
+        status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message (disabled)',
+      reloaded: {
+        box: 'Hello',
+        messages: [
+          'Not sent: CMA has paused new work. Work that is already running continues. Try again after 16 Sept 2026, 00:01:00 UTC.',
+        ],
+        status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
+        saved: 'Hello',
+      },
+    },
+    'the server is full': {
+      arrange: refused(503, 'session_capacity_unavailable', 60),
+      sees: {
+        box: 'Hello',
+        messages: [
+          'Not sent: Too many Agents are working at the same time. Try again after 16 Sept 2026, 00:01:00 UTC.',
+        ],
+        status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message (disabled)',
+      reloaded: {
+        box: 'Hello',
+        messages: [
+          'Not sent: Too many Agents are working at the same time. Try again after 16 Sept 2026, 00:01:00 UTC.',
+        ],
+        status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
+        saved: 'Hello',
+      },
+    },
+    // The browser signs in with a cookie, which the server checks before it stores anything. So these
+    // refusals are certain. A client whose bearer token can expire has to look up its key first.
+    'the sign-in expired': {
+      arrange: refused(401, 'session_renewal_required'),
+      sees: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: ['Not sent: Your sign-in has expired. Reload the page to sign in again.'],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: ['Not sent: Your sign-in has expired. Reload the page to sign in again.'],
+        saved: 'Hello',
+      },
+      presses: { 'Send message': ['send "Hello", key-2'] },
+    },
+    'the account may not send': {
+      arrange: refused(403, 'response_forbidden'),
+      sees: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: ['Not sent: You do not have access to this Agent.'],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: ['Not sent: You do not have access to this Agent.'],
+        saved: 'Hello',
+      },
+      presses: { 'Send message': ['send "Hello", key-2'] },
+    },
+    'too many requests, with a time': {
+      arrange: refused(429, 'rate_limited', 40),
+      sees: {
+        box: 'Hello',
+        messages: [
+          'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+        ],
+        status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message (disabled)',
+      reloaded: {
+        box: 'Hello',
+        messages: [
+          'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+        ],
+        status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
+        saved: 'Hello',
+      },
+    },
+    'too many requests, the time has passed': {
+      arrange: async (stage) => {
+        await refused(429, 'rate_limited', 40)(stage);
+        await stage.wait(41_000);
+      },
+      sees: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: [
+          'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+        ],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        box: 'Hello',
+        messages: [
+          'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+        ],
+        status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
+        saved: 'Hello',
+      },
+      presses: { 'Send message': ['send "Hello", key-2'] },
+    },
+    'too many requests, without a time': {
+      arrange: refused(429, 'rate_limited'),
+      sees: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: ['Not sent: Too many requests in a short time. Wait a moment, then try again.'],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: ['Not sent: Too many requests in a short time. Wait a moment, then try again.'],
+        saved: 'Hello',
+      },
+      presses: { 'Send message': ['send "Hello", key-2'] },
+    },
+    'the queue is full, with a time': {
+      arrange: refused(429, 'agent_command_queue_full', 40),
+      sees: {
+        box: 'Hello',
+        messages: [
+          'Not sent: The Agent request queue is full. Try again after 16 Sept 2026, 00:00:40 UTC.',
+        ],
+        status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message (disabled)',
+      reloaded: {
+        box: 'Hello',
+        messages: [
+          'Not sent: The Agent request queue is full. Try again after 16 Sept 2026, 00:00:40 UTC.',
+        ],
+        status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
+        saved: 'Hello',
+      },
+    },
+
+    // The browser is offline.
+    'offline before a message is sent': {
+      arrange: async (stage) => {
+        await stage.setOffline(true);
+        await stage.send('Hello');
+      },
+      sees: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: [
+          'Not sent: The request was interrupted. Check the current status and try again.',
+        ],
+        saved: 'Hello',
+      },
+      another: 'Send message',
+      reloaded: { box: 'absent', editable: false, send: 'absent', saved: 'Hello' },
+      presses: { 'Send message': [] },
+    },
+    'offline while a message is on its way, then online': {
+      arrange: async (stage) => {
+        await answered(() => neverArrived)(stage);
+        await stage.setOffline(true);
+        await stage.wait(5000);
+        await stage.setOffline(false);
+        await stage.settle(5000);
+      },
+      sees: { messages: [unanswered('Hello')], actions: ['Try again', 'Copy message', 'Dismiss'] },
+      sent: ['send "Hello", key-1', 'look up key-1', 'look up key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-1'],
+      },
+      presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
+    },
+
+    // Interrupt and send.
+    'text is written with Interrupt chosen': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        await stage.chooseInterrupt();
+        await stage.type('Do this first');
+      },
+      sees: {
+        box: 'Do this first',
+        send: 'Interrupt with message',
+        messages: ['First'],
+        saved: 'Do this first',
+      },
+      sent: ['send "First", key-1'],
+      received: ['First (running)'],
+      another: 'Interrupt with message',
+      reloaded: {
+        box: 'Do this first',
+        send: 'Queue message',
+        messages: ['First'],
+        saved: 'Do this first',
+      },
+      presses: { 'Interrupt with message': ['stop response 1 and send "Do this first", key-2'] },
+    },
+    'interrupt and send is accepted': {
+      arrange: interrupted(() => admittedAnd('receipt')),
+      sees: { send: 'Stopping response (disabled)', messages: ['First', 'Do this first: Sent'] },
+      sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
+      received: ['First (running)', 'Do this first (queued)'],
+      another: 'Interrupt with message',
+      reloaded: {
+        send: 'Stopping response (disabled)',
+        messages: ['First', 'Do this first: Sent'],
+      },
+    },
+    'interrupt and send has no answer yet': {
+      arrange: interrupted(() => noAnswerYet),
+      sees: {
+        send: 'Stopping response (disabled)',
+        messages: ['First', 'Do this first: Sending…'],
+      },
+      sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
+      received: ['First (running)', 'Do this first (queued)'],
+      another: 'Interrupt with message (disabled)',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First', unanswered('Do this first')],
+        queue: ['Do this first'],
+        actions: [
+          'Try again',
+          'Copy message',
+          'Dismiss',
+          'Edit queued message content',
+          'Remove queued message 1',
+        ],
+      },
+    },
+    'interrupt and send arrived but its answer was lost': {
+      arrange: interrupted(() => answerLost),
+      sees: {
+        send: 'Stop response',
+        messages: ['First', unanswered('Do this first')],
+        queue: ['Do this first'],
+        actions: [
+          'Try again',
+          'Copy message',
+          'Dismiss',
+          'Edit queued message content',
+          'Remove queued message 1',
+        ],
+      },
+      sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
+      received: ['First (running)', 'Do this first (queued)'],
+      another: 'Interrupt with message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First', unanswered('Do this first')],
+        queue: ['Do this first'],
+        actions: [
+          'Try again',
+          'Copy message',
+          'Dismiss',
+          'Edit queued message content',
+          'Remove queued message 1',
+        ],
+      },
+      presses: {
+        'Try again': ['stop response 1 and send "Do this first", key-2'],
+        'Remove queued message 1': ['remove message 2, key-3'],
+      },
+    },
+    'interrupt and send never arrived': {
+      arrange: interrupted(() => neverArrived),
+      sees: {
+        send: 'Stop response',
+        messages: ['First', unanswered('Do this first')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
+      received: ['First (running)'],
+      another: 'Interrupt with message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First', unanswered('Do this first')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
+    },
+    'interrupt and send never arrived and other text is written': {
+      arrange: async (stage) => {
+        await interrupted(() => neverArrived)(stage);
+        await stage.type('Another thought');
+      },
+      sees: {
+        box: 'Another thought',
+        send: 'Interrupt with message',
+        messages: ['First', unanswered('Do this first')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        saved: 'Another thought',
+      },
+      sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
+      received: ['First (running)'],
+      another: 'Interrupt with message',
+      reloaded: {
+        box: 'Another thought',
+        send: 'Queue message',
+        messages: ['First', unanswered('Do this first')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        saved: 'Another thought',
+      },
+      presses: {
+        'Interrupt with message': ['stop response 1 and send "Another thought", key-3'],
+        'Try again': ['stop response 1 and send "Do this first", key-2'],
+      },
+    },
+    'interrupt and send never arrived and the response ended': {
+      arrange: async (stage) => {
+        await interrupted(() => neverArrived)(stage);
+        await stage.finish(0);
+      },
+      sees: {
+        messages: ['First', unanswered('Do this first')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
+      received: ['First (completed)'],
+      another: 'Send message',
+      reloaded: {
+        messages: ['First', unanswered('Do this first')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      presses: {
+        'Try again': [
+          'stop response 1 and send "Do this first", key-2',
+          'send "Do this first", key-3, after turn 1',
+        ],
+      },
+    },
+    'interrupt and send lost its answer, but the message runs': {
+      arrange: async (stage) => {
+        await interrupted(() => answerLost)(stage);
+        await stage.finish(0, 'turn_cancelled');
+        await stage.start(1);
+      },
+      sees: { send: 'Stop response', messages: ['First', 'Do this first'] },
+      sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
+      received: ['First (completed)', 'Do this first (running)'],
+      another: 'Interrupt with message',
+      reloaded: { send: 'Stop response', messages: ['First', 'Do this first'] },
+    },
+    'interrupt and send met a newer Agent revision': {
+      arrange: interrupted(() => notAdmitted(refusal(409, 'response_interrupt_not_admitted'))),
+      sees: { send: 'Stopping response (disabled)', messages: ['First', 'Do this first: Sent'] },
+      sent: [
+        'send "First", key-1',
+        'stop response 1 and send "Do this first", key-2',
+        'stop response 1 and send "Do this first", key-3',
+      ],
+      received: ['First (running)', 'Do this first (queued)'],
+      another: 'Interrupt with message',
+      reloaded: {
+        send: 'Stopping response (disabled)',
+        messages: ['First', 'Do this first: Sent'],
+      },
+    },
+    'interrupt and send is refused': {
+      arrange: interrupted(() => notAdmitted(refusal(422, 'invalid_interrupt_request'))),
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Do this first: Not sent: Your message wasn’t sent. Please try again.'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
+      received: ['First (running)'],
+      another: 'Interrupt with message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First', 'Do this first: Not sent: Your message wasn’t sent. Please try again.'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Restore to draft': [] },
+    },
+    'interrupt and send is refused with a code this page does not list': {
+      arrange: interrupted(() => notAdmitted(refusal(422, 'invalid_control_target'))),
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Do this first: Not sent'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
+      received: ['First (running)'],
+      another: 'Interrupt with message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First', 'Do this first: Not sent'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Restore to draft': [] },
+    },
+    'interrupt and send met too many requests': {
+      arrange: interrupted(() => notAdmitted(refusal(429, 'rate_limited', 40))),
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Do this first: Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+        ],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+        status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
+      },
+      sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
+      received: ['First (running)'],
+      another: 'Interrupt with message (disabled)',
+      reloaded: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Do this first: Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+        ],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+        status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
+      },
+      presses: { 'Restore to draft': [] },
+    },
+
+    // Stop and an interrupting message for the same response.
+    'Stop was refused, then interrupt and send': {
+      arrange: async (stage) => {
+        await stopped(stopRefused, stopRefused)(stage);
+        await stage.chooseInterrupt();
+        await stage.send('Do this first');
+      },
+      sees: {
+        send: 'Stop response (disabled)',
+        messages: ['First'],
+        queue: ['Do this first'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: ['The reply is still running.'],
+      },
+      sent: [
+        'send "First", key-1',
+        'stop response 1, key-2',
+        'stop response 1 and send "Do this first", key-3',
+      ],
+      received: ['First (running)', 'Do this first (queued)'],
+      another: 'Interrupt with message',
+      reloaded: {
+        send: 'Stop response (disabled)',
+        messages: ['First'],
+        queue: ['Do this first'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: ['The reply is still running.'],
+      },
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'Stop is accepted, then interrupt and send': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        await stage.chooseInterrupt();
+        await stage.stop();
+        await stage.send('Do this first');
+      },
+      sees: { send: 'Stopping response (disabled)', messages: ['First', 'Do this first: Sent'] },
+      sent: ['send "First", key-1', 'stop response 1, key-2', 'send "Do this first", key-3'],
+      received: ['First (running)', 'Do this first (queued)'],
+      another: 'Send message',
+      reloaded: {
+        send: 'Stopping response (disabled)',
+        messages: ['First', 'Do this first: Sent'],
+      },
+    },
+    'Stop has no answer yet, then interrupt and send': {
+      arrange: async (stage) => {
+        await stopped(() => noAnswerYet)(stage);
+        await stage.chooseInterrupt();
+        await stage.send('Do this first');
+      },
+      sees: {
+        box: 'Do this first',
+        send: 'Interrupt with message (disabled)',
+        messages: ['First'],
+        saved: 'Do this first',
+      },
+      sent: ['send "First", key-1', 'stop response 1, key-2'],
+      received: ['First (running)'],
+      another: 'Interrupt with message (disabled)',
+      reloaded: {
+        box: 'Do this first',
+        send: 'Send message',
+        messages: ['First'],
+        saved: 'Do this first',
+        sends: ['look up key-2'],
+      },
+    },
+    'Stop arrived but its answer was lost, then interrupt and send': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        await stage.chooseInterrupt();
+        stage.service.state.stops.push(answerLost);
+        await stage.stop();
+        await stage.send('Do this first');
+      },
+      sees: {
+        send: 'Stop response (disabled)',
+        messages: ['First'],
+        queue: ['Do this first'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: ['The reply is still running.'],
+      },
+      sent: [
+        'send "First", key-1',
+        'stop response 1, key-2',
+        'stop response 1 and send "Do this first", key-3',
+      ],
+      received: ['First (running)', 'Do this first (queued)'],
+      another: 'Interrupt with message',
+      reloaded: {
+        send: 'Stopping response (disabled)',
+        messages: ['First', 'Do this first: Sent'],
+        sends: ['look up key-2'],
+      },
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'Stop never arrived, then interrupt and send': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        await stage.chooseInterrupt();
+        stage.service.state.stops.push(neverArrived, neverArrived, neverArrived, neverArrived);
+        await stage.stop();
+        await stage.send('Do this first');
+      },
+      sees: {
+        send: 'Stop response (disabled)',
+        messages: ['First'],
+        queue: ['Do this first'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: ['The reply is still running.'],
+      },
+      sent: [
+        'send "First", key-1',
+        'stop response 1, key-2',
+        'stop response 1 and send "Do this first", key-3',
+      ],
+      received: ['First (running)', 'Do this first (queued)'],
+      another: 'Interrupt with message',
+      reloaded: {
+        send: 'Stop response (disabled)',
+        messages: ['First'],
+        queue: ['Do this first'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: ['The reply is still running.'],
+        sends: ['look up key-2'],
+      },
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'interrupt and send never arrived, then Stop': {
+      arrange: async (stage) => {
+        await interrupted(() => neverArrived)(stage);
+        await stage.type('');
+        await stage.stop();
+        await stage.wait(60_000);
+      },
+      sees: {
+        send: 'Stopping response (disabled)',
+        messages: ['First', unanswered('Do this first')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        status: ['Interruption is not confirmed yet.'],
+      },
+      sent: [
+        'send "First", key-1',
+        'stop response 1 and send "Do this first", key-2',
+        'stop response 1, key-3',
+      ],
+      received: ['First (running)'],
+      another: 'Send message',
+      reloaded: {
+        send: 'Stopping response (disabled)',
+        messages: ['First', unanswered('Do this first')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
+    },
+    'interrupt and send is refused, then Stop': {
+      arrange: async (stage) => {
+        await interrupted(() => notAdmitted(refusal(422, 'invalid_interrupt_request')))(stage);
+        await stage.type('');
+        await stage.stop();
+      },
+      sees: {
+        send: 'Stopping response (disabled)',
+        messages: ['First', 'Do this first: Not sent: Your message wasn’t sent. Please try again.'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      sent: [
+        'send "First", key-1',
+        'stop response 1 and send "Do this first", key-2',
+        'stop response 1, key-3',
+      ],
+      received: ['First (running)'],
+      another: 'Send message',
+      reloaded: {
+        send: 'Stopping response (disabled)',
+        messages: ['First', 'Do this first: Not sent: Your message wasn’t sent. Please try again.'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Restore to draft': [] },
+    },
+
+    // Saved by a tab of an older version. The page itself no longer steers.
+    'a steering message without an answer is saved in the tab': {
+      open: {
+        before: (service) => {
+          service.start(service.admitElsewhere('First'));
+          const journal = agentTransportJournal(tabStorage(), VIEWER, 'agt_1');
+          journal.select(true);
+          journal.retainControl({
+            key: 'saved-by-an-older-tab',
+            responseId: 'resp_1',
+            commandId: null,
+            body: {
+              turn_sequence: 1,
+              expected_agent_revision: 10,
+              command: { type: 'steer', text: 'Also check the tests' },
+            },
+          });
+        },
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', unanswered('Also check the tests')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      received: ['First (running)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First', unanswered('Also check the tests')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Try again': [] },
+    },
+
+    // An answer to the Agent's last message.
+    'an answer is suggested': {
+      open: comparison,
+      sees: {
+        messages: ['Compare PostgreSQL and SQLite.'],
+        actions: ['Edit suggestion 1 before sending'],
+      },
+      received: ['Compare PostgreSQL and SQLite. (completed)'],
+      another: 'Send message',
+      reloaded: {
+        messages: ['Compare PostgreSQL and SQLite.'],
+        actions: ['Edit suggestion 1 before sending'],
+      },
+      presses: { 'Edit suggestion 1 before sending': [] },
+    },
+    'an answer is on its way': {
+      open: comparison,
+      arrange: suggested(() => noAnswerYet),
+      sees: {
+        messages: ['Compare PostgreSQL and SQLite.', `${suggestion}: Sending…`],
+        actions: ['Edit suggestion 1 before sending'],
+        status: ['Sending suggestion…'],
+      },
+      sent: [`send "${suggestion}", key-1, as an answer`],
+      received: ['Compare PostgreSQL and SQLite. (completed)', `${suggestion} (queued)`],
+      another: 'Send message (disabled)',
+      reloaded: {
+        messages: [
+          'Compare PostgreSQL and SQLite.',
+          'Add explicit comparison criteria and explain the trade-offs.: Sent',
+        ],
+        sends: ['look up key-1'],
+      },
+      presses: { 'Edit suggestion 1 before sending': [] },
+    },
+    'an answer is accepted': {
+      open: comparison,
+      arrange: suggested(),
+      sees: { messages: ['Compare PostgreSQL and SQLite.', `${suggestion}: Sent`] },
+      sent: [`send "${suggestion}", key-1, as an answer`],
+      received: ['Compare PostgreSQL and SQLite. (completed)', `${suggestion} (queued)`],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Compare PostgreSQL and SQLite.',
+          'Add explicit comparison criteria and explain the trade-offs.: Sent',
+        ],
+      },
+    },
+    'an answer never arrived': {
+      open: comparison,
+      arrange: suggested(() => neverArrived),
+      sees: {
+        messages: [
+          'Compare PostgreSQL and SQLite.',
+          unanswered('Add explicit comparison criteria and explain the trade-offs.'),
+        ],
+        actions: ['Edit suggestion 1 before sending', 'Try again', 'Copy message', 'Dismiss'],
+        status: ['Awaiting confirmation.'],
+      },
+      sent: [`send "${suggestion}", key-1, as an answer`, 'look up key-1'],
+      received: ['Compare PostgreSQL and SQLite. (completed)'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Compare PostgreSQL and SQLite.',
+          unanswered('Add explicit comparison criteria and explain the trade-offs.'),
+        ],
+        actions: ['Edit suggestion 1 before sending', 'Try again', 'Copy message', 'Dismiss'],
+        status: ['Awaiting confirmation.'],
+        sends: ['look up key-1'],
+      },
+      presses: {
+        'Edit suggestion 1 before sending': [],
+        'Try again': [
+          'look up key-1',
+          'send "Add explicit comparison criteria and explain the trade-offs.", key-1, as an answer',
+        ],
+      },
+    },
+    'an answer is refused': {
+      open: comparison,
+      arrange: suggested(() => notAdmitted(refusal(422, 'invalid_response_input'))),
+      sees: {
+        messages: [
+          'Compare PostgreSQL and SQLite.',
+          'Add explicit comparison criteria and explain the trade-offs.: Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+        ],
+        actions: [
+          'Edit suggestion 1 before sending',
+          'Restore to draft',
+          'Copy message',
+          'Dismiss',
+        ],
+        status: ['Suggestion not sent. Try again.'],
+      },
+      sent: [`send "${suggestion}", key-1, as an answer`],
+      received: ['Compare PostgreSQL and SQLite. (completed)'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Compare PostgreSQL and SQLite.',
+          'Add explicit comparison criteria and explain the trade-offs.: Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+        ],
+        actions: [
+          'Edit suggestion 1 before sending',
+          'Restore to draft',
+          'Copy message',
+          'Dismiss',
+        ],
+        status: ['Suggestion not sent. Try again.'],
+      },
+      presses: { 'Edit suggestion 1 before sending': [], 'Restore to draft': [] },
+    },
+    'an answer comes after the conversation moved on': {
+      open: comparison,
+      arrange: suggested(() => notAdmitted(refusal(409, 'agent_command_not_admissible'))),
+      sees: {
+        messages: [
+          'Compare PostgreSQL and SQLite.',
+          'Add explicit comparison criteria and explain the trade-offs.: Not sent: The Agent didn’t take this message. Check its status and the conversation, then try again.',
+        ],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      sent: [`send "${suggestion}", key-1, as an answer`],
+      received: ['Compare PostgreSQL and SQLite. (completed)'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Compare PostgreSQL and SQLite.',
+          'Add explicit comparison criteria and explain the trade-offs.: Not sent: The Agent didn’t take this message. Check its status and the conversation, then try again.',
+        ],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Restore to draft': [] },
+    },
+    'an answer never arrived and a draft is written': {
+      open: comparison,
+      arrange: async (stage) => {
+        await stage.type('My own words');
+        await suggested(() => neverArrived)(stage);
+      },
+      sees: {
+        box: 'My own words',
+        send: 'Send message',
+        messages: [
+          'Compare PostgreSQL and SQLite.',
+          unanswered('Add explicit comparison criteria and explain the trade-offs.'),
+        ],
+        actions: ['Edit suggestion 1 before sending', 'Try again', 'Copy message', 'Dismiss'],
+        status: ['Awaiting confirmation.'],
+        saved: 'My own words',
+      },
+      sent: [`send "${suggestion}", key-1, as an answer`, 'look up key-1'],
+      received: ['Compare PostgreSQL and SQLite. (completed)'],
+      another: 'Send message',
+      reloaded: {
+        box: 'My own words',
+        send: 'Send message',
+        messages: [
+          'Compare PostgreSQL and SQLite.',
+          unanswered('Add explicit comparison criteria and explain the trade-offs.'),
+        ],
+        actions: ['Edit suggestion 1 before sending', 'Try again', 'Copy message', 'Dismiss'],
+        status: ['Awaiting confirmation.'],
+        saved: 'My own words',
+        sends: ['look up key-1'],
+      },
+      presses: {
+        'Send message': ['send "My own words", key-2'],
+        'Edit suggestion 1 before sending': [],
+        'Try again': [
+          'look up key-1',
+          'send "Add explicit comparison criteria and explain the trade-offs.", key-1, as an answer',
+        ],
+      },
+    },
+
+    // Other tabs.
+    'a message from another tab waits': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.admitElsewhere('From another tab');
+        await stage.wait(30_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['From another tab'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+      },
+      sent: ['send "First", key-1'],
+      received: ['First (running)', 'From another tab (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['From another tab'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+      },
+      presses: { 'Remove queued message 1': ['remove message 2, key-2'] },
+    },
+    'a message from another tab starts while one is on its way': {
+      arrange: async (stage) => {
+        stage.service.admitElsewhere('From another tab');
+        await answered(() => noAnswerYet)(stage);
+        await stage.start(0);
+      },
+      sees: { send: 'Stop response', messages: ['From another tab', 'Hello: Sending…'] },
+      sent: ['send "Hello", key-1'],
+      received: ['From another tab (running)', 'Hello (queued)'],
+      another: 'Queue message (disabled)',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['From another tab'],
+        queue: ['Hello'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        sends: ['look up key-1'],
+      },
+    },
+
+    'two tabs send the same text and the first message starts': {
+      arrange: async (stage) => {
+        await stage.send('Hello');
+        stage.service.admitElsewhere('Hello');
+        await stage.start(0);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['Hello'],
+        queue: ['Hello'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+      },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (running)', 'Hello (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['Hello'],
+        queue: ['Hello'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+      },
+      presses: { 'Remove queued message 1': ['remove message 2, key-2'] },
+    },
+    'two tabs send the same text and the one of this tab never arrived': {
+      arrange: async (stage) => {
+        stage.service.admitElsewhere('Hello');
+        await answered(() => neverArrived)(stage);
+        await stage.start(0);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['Hello', unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "Hello", key-1', 'look up key-1', 'look up key-1'],
+      received: ['Hello (running)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['Hello', unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-1'],
+      },
+      presses: { 'Try again': ['look up key-1'] },
+    },
+
+    // Another Agent.
+    'back from another Agent, a message was on its way': {
+      arrange: async (stage) => {
+        await answered(() => noAnswerYet)(stage);
+        await stage.open('agt_2');
+        await stage.open('agt_1');
+      },
+      sees: { messages: ['Hello: Sent'] },
+      sent: ['send "Hello", key-1', 'look up key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: { messages: ['Hello: Sent'] },
+    },
+    'back from another Agent, a message never arrived': {
+      arrange: async (stage) => {
+        await answered(() => neverArrived)(stage);
+        await stage.open('agt_2');
+        await stage.open('agt_1');
+      },
+      sees: { messages: [unanswered('Hello')], actions: ['Try again', 'Copy message', 'Dismiss'] },
+      sent: ['send "Hello", key-1', 'look up key-1', 'look up key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-1'],
+      },
+      presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
+    },
+    'back from another Agent, a message was refused': {
+      arrange: async (stage) => {
+        await refused(422, 'invalid_response_input')(stage);
+        await stage.open('agt_2');
+        await stage.open('agt_1');
+      },
+      sees: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: [
+          'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+        ],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: [
+          'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+        ],
+        saved: 'Hello',
+      },
+      presses: { 'Send message': ['send "Hello", key-2'] },
+    },
+    'on another Agent while a message is on its way': {
+      arrange: async (stage) => {
+        await answered(() => noAnswerYet)(stage);
+        await stage.open('agt_2');
+      },
+      sees: {},
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: {},
+    },
+
+    // The Sandbox.
+    'the Sandbox is paused': {
+      open: sandbox(() => sandboxFixture('paused')),
+      arrange: (stage) => stage.type('Hello'),
+      sees: { box: 'Hello', send: 'Send message', saved: 'Hello' },
+      another: 'Send message',
+      reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
+      presses: { 'Send message': ['send "Hello", key-1'] },
+    },
+    'the Sandbox is paused and a message is accepted': {
+      open: sandbox(() => sandboxFixture('paused')),
+      arrange: (stage) => stage.send('Hello'),
+      sees: {
+        queue: ['Hello'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        notes: ['Waiting for the Sandbox to start.'],
+      },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: {
+        queue: ['Hello'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        notes: ['Waiting for the Sandbox to start.'],
+      },
+      presses: { 'Remove queued message 1': ['remove message 1, key-2'] },
+    },
+    'the Sandbox is paused and a message never arrived': {
+      open: sandbox(() => sandboxFixture('paused')),
+      arrange: answered(() => neverArrived),
+      sees: { messages: [unanswered('Hello')], actions: ['Try again', 'Copy message', 'Dismiss'] },
+      sent: ['send "Hello", key-1', 'look up key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-1'],
+      },
+      presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
+    },
+    'the Sandbox is being prepared': {
+      open: sandbox(() => sandboxFixture('provisioning')),
+      arrange: (stage) => stage.type('Hello'),
+      sees: {
+        box: 'Hello',
+        status: ['Starting. Messages cannot be sent while the Sandbox is changing state.'],
+        saved: 'Hello',
+      },
+      another: 'Send message (disabled)',
+      reloaded: {
+        box: 'Hello',
+        status: ['Starting. Messages cannot be sent while the Sandbox is changing state.'],
+        saved: 'Hello',
+      },
+    },
+
+    // Access.
+    'access is being checked, a draft is written': {
+      arrange: async (stage) => {
+        await stage.type('Hello');
+        await stage.setAccess('checking');
+      },
+      sees: {
+        box: 'Hello',
+        status: [
+          'Checking Agent access. Your conversation and draft are retained; actions are unavailable until access is verified.',
+        ],
+        saved: 'Hello',
+      },
+      another: 'Send message (disabled)',
+      reloaded: { box: 'absent', editable: false, send: 'absent', saved: 'Hello' },
+    },
+    'access is being rechecked, a draft is written': {
+      arrange: async (stage) => {
+        await stage.type('Hello');
+        await stage.setAccess('rechecking');
+      },
+      sees: { box: 'Hello', editable: false, saved: 'Hello' },
+      another: '-',
+      reloaded: { box: 'absent', editable: false, send: 'absent', saved: 'Hello' },
+    },
+    'access is being rechecked while a message is on its way': {
+      arrange: async (stage) => {
+        await answered(() => noAnswerYet)(stage);
+        await stage.setAccess('rechecking');
+      },
+      sees: { editable: false, messages: ['Hello: Sending…'] },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: '-',
+      reloaded: { box: 'absent', editable: false, send: 'absent' },
+    },
+    'access is confirmed again, a message was on its way': {
+      arrange: async (stage) => {
+        await answered(() => noAnswerYet)(stage);
+        await stage.setAccess('rechecking');
+        await stage.setAccess('granted');
+      },
+      sees: { messages: ['Hello: Sending…'] },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message (disabled)',
+      reloaded: { messages: ['Hello: Sent'], sends: ['look up key-1'] },
+    },
+    'access is confirmed again, a message was refused': {
+      arrange: async (stage) => {
+        await refused(422, 'invalid_response_input')(stage);
+        await stage.setAccess('rechecking');
+        await stage.setAccess('granted');
+      },
+      sees: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: [
+          'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+        ],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: [
+          'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
+        ],
+        saved: 'Hello',
+      },
+      presses: { 'Send message': ['send "Hello", key-2'] },
+    },
+    'access is withdrawn while a message is unconfirmed': {
+      arrange: async (stage) => {
+        await answered(() => neverArrived)(stage);
+        await stage.setAccess('withdrawn');
+      },
+      sees: { box: 'absent', editable: false, send: 'absent' },
+      sent: ['send "Hello", key-1', 'look up key-1'],
+      another: '-',
+      reloaded: { box: 'absent', editable: false, send: 'absent' },
+    },
+    'somebody else reads the conversation': {
+      open: {
+        before: (service) => {
+          service.state.owner = 'someone-else';
+          service.start(service.admitElsewhere('First'));
+        },
+      },
+      sees: {
+        send: 'Stop response (disabled)',
+        messages: ['First'],
+        status: [
+          'Activity status is unconfirmed',
+          'Only the owner can send messages to this agent.',
+          'Only the owner can stop this response.',
+        ],
+      },
+      received: ['First (running)'],
+      another: 'Queue message (disabled)',
+      reloaded: {
+        send: 'Stop response (disabled)',
+        messages: ['First'],
+        status: [
+          'Activity status is unconfirmed',
+          'Only the owner can send messages to this agent.',
+          'Only the owner can stop this response.',
+        ],
+      },
+    },
+
+    // The older protocol, which open tabs keep.
+    'older protocol: a message is accepted': {
+      open: older,
+      arrange: (stage) => stage.send('Hello'),
+      sees: { send: 'Stop response', messages: ['Hello: Sent'] },
+      sent: ['send (older protocol) "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Stop response',
+      reloaded: { messages: ['Hello: Sent'] },
+    },
+    'older protocol: a message is on its way': {
+      open: older,
+      arrange: answered(() => noAnswerYet),
+      sees: { messages: ['Hello: Sending…'] },
+      sent: ['send (older protocol) "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message (disabled)',
+      reloaded: {
+        messages: [
+          'Hello: Awaiting confirmation: CMA has this message, but the Agent has not started it yet. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-1'],
+      },
+    },
+    'older protocol: a message arrived but its answer was lost': {
+      open: older,
+      arrange: answered(() => answerLost),
+      sees: {
+        messages: [
+          'Hello: Awaiting confirmation: CMA has this message, but the Agent has not started it yet. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send (older protocol) "Hello", key-1', 'look up key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Hello: Awaiting confirmation: CMA has this message, but the Agent has not started it yet. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-1'],
+      },
+      presses: { 'Try again': ['look up key-1'] },
+    },
+    'older protocol: refused, not admissible': {
+      open: older,
+      arrange: refused(409, 'agent_not_ready'),
+      sees: {
+        messages: ['Hello: Not sent'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send (older protocol) "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: ['Hello: Not sent'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Restore to draft': [] },
+    },
+    'older protocol: too many requests': {
+      open: older,
+      arrange: refused(429, 'rate_limited', 40),
+      sees: {
+        messages: [
+          'Hello: Not sent: Too many requests in a short time. Wait a moment, then try again.',
+        ],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send (older protocol) "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Hello: Not sent: Too many requests in a short time. Wait a moment, then try again.',
+        ],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Restore to draft': [] },
+    },
+    'older protocol: offline before a message is sent': {
+      open: older,
+      arrange: async (stage) => {
+        await stage.setOffline(true);
+        await stage.send('Hello');
+      },
+      sees: {
+        messages: [
+          'Hello: Not sent: The request was interrupted. Check the current status and try again.',
+        ],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      another: 'Send message',
+      reloaded: { box: 'absent', editable: false, send: 'absent' },
+      presses: { 'Restore to draft': [] },
+    },
+    'older protocol: back from another Agent, a message was on its way': {
+      open: older,
+      arrange: async (stage) => {
+        await answered(() => noAnswerYet)(stage);
+        await stage.open('agt_2');
+        await stage.open('agt_1');
+      },
+      sees: {
+        messages: [
+          'Hello: Awaiting confirmation: CMA has this message, but the Agent has not started it yet. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send (older protocol) "Hello", key-1', 'look up key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Hello: Awaiting confirmation: CMA has this message, but the Agent has not started it yet. “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-1'],
+      },
+      presses: { 'Try again': ['look up key-1'] },
+    },
+    'older protocol: an answer never arrived': {
+      open: { ...older, ...comparison },
+      arrange: suggested(() => neverArrived),
+      sees: {
+        messages: [
+          'Compare PostgreSQL and SQLite.',
+          unanswered('Add explicit comparison criteria and explain the trade-offs.'),
+        ],
+        actions: ['Edit suggestion 1 before sending', 'Try again', 'Copy message', 'Dismiss'],
+        status: ['Awaiting confirmation.'],
+      },
+      sent: [`send (older protocol) "${suggestion}", key-1`, 'look up key-1'],
+      received: ['Compare PostgreSQL and SQLite. (completed)'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Compare PostgreSQL and SQLite.',
+          unanswered('Add explicit comparison criteria and explain the trade-offs.'),
+        ],
+        actions: ['Edit suggestion 1 before sending', 'Try again', 'Copy message', 'Dismiss'],
+        status: ['Awaiting confirmation.'],
+        sends: ['look up key-1'],
+      },
+      presses: {
+        'Edit suggestion 1 before sending': [],
+        'Try again': [
+          'look up key-1',
+          'send (older protocol) "Add explicit comparison criteria and explain the trade-offs.", key-1',
+        ],
+      },
+    },
+
+    // The page of an Agent that somebody shared.
+    'shared Agent: a message is accepted': {
+      open: shared,
+      arrange: (stage) => stage.send('Hello'),
+      sees: { messages: ['Hello: Sent'] },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: { messages: ['Hello: Sent'] },
+    },
+    'shared Agent: a message is on its way': {
+      open: shared,
+      arrange: answered(() => noAnswerYet),
+      sees: { messages: ['Hello: Sending…'] },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message (disabled)',
+      reloaded: { messages: ['Hello: Sent'], sends: ['look up key-1'] },
+    },
+    'shared Agent: a message arrived but its answer was lost': {
+      open: shared,
+      arrange: answered(() => answerLost),
+      sees: { messages: ['Hello: Sent'] },
+      sent: ['send "Hello", key-1', 'look up key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: { messages: ['Hello: Sent'] },
+    },
+    'shared Agent: a message arrived, its answer was lost, and the text is corrected': {
+      open: shared,
+      arrange: async (stage) => {
+        await answered(() => answerLost)(stage);
+        await stage.send('Hello!');
+      },
+      sees: { messages: ['Hello: Sent', 'Hello!: Sent'] },
+      sent: ['send "Hello", key-1', 'look up key-1', 'send "Hello!", key-2'],
+      received: ['Hello (queued)', 'Hello! (queued)'],
+      another: 'Send message',
+      reloaded: { messages: ['Hello: Sent', 'Hello!: Sent'] },
+    },
+    'shared Agent: a message arrived, its answer was lost, and it is written again after a reload':
+      {
+        open: shared,
+        arrange: async (stage) => {
+          await answered(() => answerLost)(stage);
+          await stage.reload();
+          await stage.send('Hello');
+        },
+        sees: { messages: ['Hello: Sent', 'Hello: Sent'] },
+        sent: ['send "Hello", key-1', 'look up key-1', 'send "Hello", key-2'],
+        received: ['Hello (queued)', 'Hello (queued)'],
+        another: 'Send message',
+        reloaded: { messages: ['Hello: Sent', 'Hello: Sent'] },
+      },
+    'shared Agent: a message ran, its answer was lost, and the same text is meant once more': {
+      open: shared,
+      arrange: async (stage) => {
+        await answered(() => answerLost)(stage);
+        await stage.start(0);
+        await stage.finish(0);
+        await stage.send('Hello');
+      },
+      sees: { messages: ['Hello', 'Hello: Sent'] },
+      sent: ['send "Hello", key-1', 'look up key-1', 'send "Hello", key-2'],
+      received: ['Hello (completed)', 'Hello (queued)'],
+      another: 'Send message',
+      reloaded: { messages: ['Hello', 'Hello: Sent'] },
+    },
+    'shared Agent: a message never arrived': {
+      open: shared,
+      arrange: answered(() => neverArrived),
+      sees: {
+        messages: [unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "Hello", key-1', 'look up key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-1'],
+      },
+      presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
+    },
+    'shared Agent: refused, invalid text': {
+      open: shared,
+      arrange: refused(422, 'invalid_response_input'),
+      sees: { box: 'Hello', send: 'Send message', messages: [`Not sent: ${tooLong}`] },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [`Hello: Not sent: ${tooLong}`],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Send message': ['send "Hello", key-2'] },
+    },
+    'shared Agent: too many requests, with a time': {
+      open: shared,
+      arrange: refused(429, 'rate_limited', 40),
+      sees: {
+        box: 'Hello',
+        messages: [
+          'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+        ],
+        status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message (disabled)',
+      reloaded: {
+        messages: [
+          'Hello: Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
+        ],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+        status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
+      },
+    },
+    'shared Agent: the server has paused new work': {
+      open: shared,
+      arrange: refused(503, 'admission_paused', 60),
+      sees: {
+        box: 'Hello',
+        messages: [
+          'Not sent: CMA has paused new work. Work that is already running continues. Try again after 16 Sept 2026, 00:01:00 UTC.',
+        ],
+        status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message (disabled)',
+      reloaded: {
+        messages: [
+          'Hello: Not sent: CMA has paused new work. Work that is already running continues. Try again after 16 Sept 2026, 00:01:00 UTC.',
+        ],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+        status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
+      },
+    },
+    'shared Agent: refused while other text is written': {
+      open: shared,
+      arrange: async (stage) => {
+        const late = new Promise<Response>((resolve) =>
+          setTimeout(() => resolve(refusal(422, 'invalid_response_input')), 3000),
+        );
+        await answered(() => notAdmitted(late))(stage);
+        await stage.type('Another thought');
+        await stage.settle(3000);
+      },
+      sees: {
+        box: 'Another thought',
+        send: 'Send message',
+        messages: [`Hello: Not sent: ${tooLong}: To restore it, empty the message box first.`],
+        actions: ['Restore to draft (disabled)', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [`Hello: Not sent: ${tooLong}`],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Send message': ['send "Another thought", key-2'] },
+    },
+    'shared Agent: offline before a message is sent': {
+      open: shared,
+      arrange: async (stage) => {
+        await stage.setOffline(true);
+        await stage.send('Hello');
+      },
+      sees: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: ['Not sent: CMA could not be reached. Check your connection, then try again.'],
+      },
+      another: 'Send message',
+      reloaded: { box: 'absent', editable: false, send: 'absent' },
+      presses: { 'Send message': [] },
+    },
+    'shared Agent: writing is withdrawn after a lost answer': {
+      open: shared,
+      arrange: async (stage) => {
+        await answered(() => answerLost)(stage);
+        stage.service.state.mayWrite = false;
+        await stage.press('Refresh access');
+      },
+      sees: { box: 'absent', editable: false, send: 'absent', messages: ['Hello: Sent'] },
+      sent: ['send "Hello", key-1', 'look up key-1'],
+      received: ['Hello (queued)'],
+      another: '-',
+      reloaded: { box: 'absent', editable: false, send: 'absent', messages: ['Hello: Sent'] },
+    },
+    'shared Agent: a message waits behind the response': {
+      open: shared,
+      arrange: withQueued,
+      sees: { send: 'Stop response', messages: ['First', 'Second: Sent'] },
+      sent: ['send "First", key-1', 'send "Second", key-2'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: { send: 'Stop response', messages: ['First', 'Second: Sent'] },
+    },
+    'shared Agent: a short text that was sent before waits again': {
+      open: shared,
+      arrange: async (stage) => {
+        await stage.send('Yes');
+        await stage.start(0);
+        await stage.finish(0);
+        await stage.send('Go on');
+        await stage.start(1);
+        await stage.send('Yes');
+      },
+      sees: { send: 'Stop response', messages: ['Yes', 'Go on', 'Yes: Sent'] },
+      sent: ['send "Yes", key-1', 'send "Go on", key-2', 'send "Yes", key-3'],
+      received: ['Yes (completed)', 'Go on (running)', 'Yes (queued)'],
+      another: 'Queue message',
+      reloaded: { send: 'Stop response', messages: ['Yes', 'Go on', 'Yes: Sent'] },
+    },
+    'shared Agent: a waiting message starts': {
+      open: shared,
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await stage.finish(0);
+        await stage.start(1);
+      },
+      sees: { send: 'Stop response', messages: ['First', 'Second'] },
+      sent: ['send "First", key-1', 'send "Second", key-2'],
+      received: ['First (completed)', 'Second (running)'],
+      another: 'Queue message',
+      reloaded: { send: 'Stop response', messages: ['First', 'Second'] },
+    },
+    'shared Agent: a waiting message expires': {
+      open: shared,
+      arrange: async (stage) => {
+        await withQueued(stage);
+        stage.service.expire(stage.service.admitted[1]!);
+        await stage.finish(0);
+      },
+      sees: {
+        messages: ['First', 'Second: Expired before starting'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "First", key-1', 'send "Second", key-2'],
+      received: ['First (completed)', 'Second (expired)'],
+      another: 'Send message',
+      reloaded: {
+        messages: ['First', 'Second: Expired before starting'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Restore to draft': [] },
+    },
+    'shared Agent on the older protocol: a message is accepted': {
+      open: { shared: true, protocol: 'v1' },
+      arrange: (stage) => stage.send('Hello'),
+      sees: {},
+      sent: ['send (shared page) "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: {},
+    },
+    'shared Agent on the older protocol: a message arrived but its answer was lost': {
+      open: { shared: true, protocol: 'v1' },
+      arrange: answered(() => answerLost),
+      sees: {
+        messages: [unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send (shared page) "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: {
+        messages: [unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Try again': ['send (shared page) "Hello", key-1'] },
+    },
+    'shared Agent on the older protocol: a message never arrived': {
+      open: { shared: true, protocol: 'v1' },
+      arrange: answered(() => neverArrived),
+      sees: {
+        messages: [unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send (shared page) "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Try again': ['send (shared page) "Hello", key-1'] },
+    },
+    'shared Agent on the older protocol: refused, invalid text': {
+      open: { shared: true, protocol: 'v1' },
+      arrange: refused(422, 'invalid_agent_request'),
+      sees: { box: 'Hello', send: 'Send message', messages: ['Not sent'] },
+      sent: ['send (shared page) "Hello", key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: ['Hello: Not sent'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Send message': ['send (shared page) "Hello", key-2'] },
+    },
+
+    'the Sandbox starts for a waiting message': {
+      open: sandbox(() => sandboxFixture('paused')),
+      arrange: startingWith(starting),
+      sees: { messages: ['Hello: Sent'], status: ['Resuming — this can take a few minutes'] },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: { messages: ['Hello: Sent'], status: ['Resuming — this can take a few minutes'] },
+    },
+    'the Sandbox did not start for a waiting message': {
+      open: sandbox(() => sandboxFixture('paused')),
+      arrange: startingWith(starting, startFailed),
+      sees: {
+        queue: ['Hello'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        notes: ['The Sandbox did not start. Trying again.'],
+      },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: {
+        queue: ['Hello'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        notes: ['The Sandbox did not start. Trying again.'],
+      },
+      presses: { 'Remove queued message 1': ['remove message 1, key-2'] },
+    },
+    'the Sandbox starts again after a failed start': {
+      open: sandbox(() => sandboxFixture('paused')),
+      arrange: startingWith(starting, startFailed, starting),
+      sees: {
+        queue: ['Hello'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        notes: ['The Sandbox did not start. Trying again.'],
+      },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: { messages: ['Hello: Sent'], status: ['Resuming — this can take a few minutes'] },
+      presses: { 'Remove queued message 1': ['remove message 1, key-2'] },
+    },
+    'the Sandbox runs after a failed start': {
+      open: sandbox(() => sandboxFixture('paused')),
+      arrange: startingWith(starting, startFailed, starting, () => sandboxFixture()),
+      sees: { messages: ['Hello: Sent'] },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: { messages: ['Hello: Sent'] },
+    },
+    'the first message of a new Agent waits until the Sandbox runs': {
+      open: newAgent,
+      arrange: async (stage) => {
+        await stage.send('Hello');
+        stage.service.state.sandbox = { ...sandboxFixture(), revision: 6 };
+        stage.service.state.detail = AGENT_DETAIL;
+        await stage.wait(4000);
+      },
+      sees: { messages: ['Hello: Sent'] },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: { messages: ['Hello: Sent'] },
+    },
+    'the connections are checked before a message is sent': {
+      open: sandbox(() => sandboxFixture('paused')),
+      arrange: async (stage) => {
+        vi.mocked(connectionClient.check).mockReturnValue(new Promise(() => {}));
+        await stage.send('Hello');
+      },
+      sees: { box: 'Hello', saved: 'Hello' },
+      another: 'Send message (disabled)',
+      reloaded: { box: 'Hello', saved: 'Hello' },
+    },
+    'the account cannot be read three times when a message is sent': {
+      arrange: async (stage) => {
+        await withoutAccount(stage, () => stage.send('Hello'));
+      },
+      sees: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: ['Not sent: CMA had a problem on its side. Try again in a moment.'],
+        actions: ['Refresh queue'],
+        saved: 'Hello',
+      },
+      another: 'Send message',
+      reloaded: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: ['Not sent: CMA had a problem on its side. Try again in a moment.'],
+        saved: 'Hello',
+      },
+      presses: { 'Send message': ['send "Hello", key-1'], 'Refresh queue': [] },
+    },
+    'somebody else has signed in before a lost message is looked up': {
+      arrange: async (stage) => {
+        await answered(() => neverArrived)(stage);
+        stage.service.state.viewer = 'another-person';
+      },
+      sees: { messages: [unanswered('Hello')], actions: ['Try again', 'Copy message', 'Dismiss'] },
+      sent: ['send "Hello", key-1', 'look up key-1'],
+      another: 'Send message',
+      reloaded: {
+        box: 'absent',
+        editable: false,
+        send: 'absent',
+        actions: ['Try again'],
+        status: ['Agent unavailableYour sign-in changed. Open the Agent again to continue.'],
+      },
+      presses: { 'Try again': [] },
+    },
+    'Stop is pressed while a message is on its way': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.answers.push(noAnswerYet);
+        await stage.send('Second');
+        await stage.type('');
+        await stage.stop();
+      },
+      sees: { send: 'Stopping response (disabled)', messages: ['First', 'Second: Sending…'] },
+      sent: ['send "First", key-1', 'send "Second", key-2', 'stop response 1, key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Send message (disabled)',
+      reloaded: {
+        send: 'Stopping response (disabled)',
+        messages: ['First', 'Second: Sent'],
+        sends: ['look up key-2'],
+      },
+    },
+    // The interruption is not taken for the message of the other tab, so the page still asks about it.
+    'another tab waits with the same text, and interrupt and send never arrives': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.admitElsewhere('Continue');
+        await stage.wait(11_000);
+        await stage.chooseInterrupt();
+        stage.service.state.interruptions.push(neverArrived);
+        await stage.send('Continue');
+        await stage.finish(0);
+        await stage.start(1);
+        await stage.finish(1);
+      },
+      sees: {
+        messages: ['First', 'Continue', unanswered('Continue')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "First", key-1', 'stop response 1 and send "Continue", key-2'],
+      received: ['First (completed)', 'Continue (completed)'],
+      another: 'Send message',
+      reloaded: {
+        messages: ['First', 'Continue', unanswered('Continue')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Try again': [] },
+    },
+  },
+  /** Messages that wait, their edits and removals, and those that need a look. */
+  waiting: {
+    // Messages behind a running response.
+    'text is written while a response runs': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        await stage.type('Second');
+      },
+      sees: { box: 'Second', send: 'Queue message', messages: ['First'], saved: 'Second' },
+      sent: ['send "First", key-1'],
+      received: ['First (running)'],
+      another: 'Queue message',
+      reloaded: { box: 'Second', send: 'Queue message', messages: ['First'], saved: 'Second' },
+      presses: { 'Queue message': ['send "Second", key-2'] },
+    },
+    'a message waits behind the response': {
+      arrange: withQueued,
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+      },
+      sent: ['send "First", key-1', 'send "Second", key-2'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+      },
+      presses: { 'Remove queued message 1': ['remove message 2, key-3'] },
+    },
+    'two messages wait behind the response': {
+      arrange: withTwoQueued,
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second', 'Third'],
+        actions: [
+          'Edit queued message content',
+          'Remove queued message 1',
+          'Edit queued message content',
+          'Remove queued message 2',
+        ],
+      },
+      sent: ['send "First", key-1', 'send "Second", key-2', 'send "Third", key-3'],
+      received: ['First (running)', 'Second (queued)', 'Third (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second', 'Third'],
+        actions: [
+          'Edit queued message content',
+          'Remove queued message 1',
+          'Edit queued message content',
+          'Remove queued message 2',
+        ],
+      },
+      presses: {
+        'Remove queued message 1': ['remove message 2, key-4'],
+        'Remove queued message 2': ['remove message 3, key-4'],
+      },
+    },
+    'the first of two waiting messages is removed': {
+      arrange: async (stage) => {
+        await withTwoQueued(stage);
+        await stage.press('Remove queued message 1');
+        await stage.wait(60_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Third'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+      },
+      sent: [
+        'send "First", key-1',
+        'send "Second", key-2',
+        'send "Third", key-3',
+        'remove message 2, key-4',
+      ],
+      received: ['First (running)', 'Second (cancelled)', 'Third (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Third'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+      },
+      presses: { 'Remove queued message 1': ['remove message 3, key-5'] },
+    },
+    'a message behind the response never arrived': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.answers.push(neverArrived);
+        await stage.send('Second');
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', unanswered('Second')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "First", key-1', 'send "Second", key-2', 'look up key-2'],
+      received: ['First (running)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First', unanswered('Second')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-2'],
+      },
+      presses: { 'Try again': ['look up key-2', 'send "Second", key-2'] },
+    },
+    'a waiting message is edited': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await stage.editQueued(1, 'Second, edited');
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second, edited'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+      },
+      sent: [
+        'send "First", key-1',
+        'send "Second", key-2',
+        'change message 2 to "Second, edited", key-3',
+      ],
+      received: ['First (running)', 'Second, edited (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second, edited'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+      },
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'an edit is on its way': {
+      arrange: edited(() => noAnswerYet),
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Cancel (disabled)'],
+        notes: ['Queued message (quiet)', '[Second, edited]'],
+      },
+      sent: [
+        'send "First", key-1',
+        'send "Second", key-2',
+        'change message 2 to "Second, edited", key-3',
+      ],
+      received: ['First (running)', 'Second, edited (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second, edited'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+    },
+    'an edit arrived but its answer was lost': {
+      arrange: edited(() => answerLost),
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second, edited'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      sent: [
+        'send "First", key-1',
+        'send "Second", key-2',
+        'change message 2 to "Second, edited", key-3',
+      ],
+      received: ['First (running)', 'Second, edited (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second, edited'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
+    },
+    'an edit never arrived': {
+      arrange: edited(() => neverArrived),
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      sent: [
+        'send "First", key-1',
+        'send "Second", key-2',
+        'change message 2 to "Second, edited", key-3',
+      ],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
+    },
+    'an edit never arrived and the original message started': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        await stage.finish(0);
+        await stage.start(1);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second'],
+        actions: ['Copy edit', 'Dismiss draft'],
+        notes: lateEdit,
+      },
+      sent: [
+        'send "First", key-1',
+        'send "Second", key-2',
+        'change message 2 to "Second, edited", key-3',
+      ],
+      received: ['First (completed)', 'Second (running)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First', 'Second'],
+        actions: ['Copy edit', 'Dismiss draft'],
+        notes: lateEdit,
+      },
+    },
+    'an edit came too late': {
+      arrange: edited(() => notAdmitted(refusal(409, 'queued_input_not_admitted'))),
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      sent: [
+        'send "First", key-1',
+        'send "Second", key-2',
+        'change message 2 to "Second, edited", key-3',
+      ],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'an edit met a conflict': {
+      arrange: edited(() => notAdmitted(refusal(409, 'queued_input_conflict'))),
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      sent: [
+        'send "First", key-1',
+        'send "Second", key-2',
+        'change message 2 to "Second, edited", key-3',
+      ],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
+    },
+    'an edit met too many requests': {
+      arrange: edited(() => notAdmitted(refusal(429, 'rate_limited', 40))),
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      sent: [
+        'send "First", key-1',
+        'send "Second", key-2',
+        'change message 2 to "Second, edited", key-3',
+      ],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'a waiting message is removed': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await stage.press('Remove queued message 1');
+        await stage.settle(1000);
+      },
+      sees: { send: 'Stop response', messages: ['First'] },
+      sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (cancelled)'],
+      another: 'Queue message',
+      reloaded: { send: 'Stop response', messages: ['First'] },
+    },
+    'a removal is on its way': {
+      arrange: removed(() => noAnswerYet),
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Remove queued message 1 (disabled)'],
+      },
+      sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (cancelled)'],
+      another: 'Queue message',
+      reloaded: { send: 'Stop response', messages: ['First'] },
+    },
+    'a removal never arrived': {
+      arrange: removed(() => neverArrived),
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1 (disabled)',
+          'Retry removal',
+        ],
+        status: [removalUnconfirmed],
+      },
+      sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1 (disabled)',
+          'Retry removal',
+        ],
+        status: [removalUnconfirmed],
+      },
+      presses: { 'Retry removal': ['remove message 2, key-3'] },
+    },
+    'a removal came too late': {
+      arrange: removed(() =>
+        notAdmitted(refusal(409, 'queued_response_cancellation_not_admitted')),
+      ),
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: ['This message was not removed. It may still be sent.'],
+      },
+      sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: ['This message was not removed. It may still be sent.'],
+      },
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'a waiting message expired': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        stage.service.expire(stage.service.admitted[1]!);
+        await stage.wait(30_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Expired before starting'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "First", key-1', 'send "Second", key-2'],
+      received: ['First (running)', 'Second (expired)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Expired before starting'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Restore to draft': [] },
+    },
+
+    'an edit has no known answer and the message expired': {
+      arrange: async (stage) => {
+        await edited(() => answerLost)(stage);
+        stage.service.expire(stage.service.admitted[1]!);
+        await stage.wait(60_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second, edited: Expired before starting'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      sent: [
+        'send "First", key-1',
+        'send "Second", key-2',
+        'change message 2 to "Second, edited", key-3',
+      ],
+      received: ['First (running)', 'Second, edited (expired)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First', 'Second, edited: Expired before starting'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Restore to draft': [] },
+    },
+    'the run of a message is lost': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.lose(stage.service.admitted[0]!);
+        await stage.wait(60_000);
+      },
+      sees: {
+        messages: [
+          'First',
+          'First: We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
+        ],
+        actions: ['Copy message', 'Dismiss'],
+      },
+      sent: ['send "First", key-1'],
+      received: ['First (lost)'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'First',
+          'First: We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
+        ],
+        actions: ['Copy message', 'Dismiss'],
+      },
+    },
+
+    // The server stopped with a message that it had handed to the Agent, until somebody looks at it.
+    'a message that runs needs a review': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.park(stage.service.admitted[0]!);
+        await stage.wait(60_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'First: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "First", key-1'],
+      received: ['First (parked)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'First: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Refresh status': [] },
+    },
+    'a message needs a review before the conversation shows it': {
+      arrange: async (stage) => {
+        await stage.send('Hello');
+        stage.service.park(stage.service.admitted[0]!);
+        await stage.wait(60_000);
+      },
+      sees: {
+        messages: ['Hello: Needs review: “Dismiss” hides it here and does not take it back.'],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (parked)'],
+      another: 'Send message',
+      reloaded: {
+        messages: ['Hello: Needs review: “Dismiss” hides it here and does not take it back.'],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Refresh status': [] },
+    },
+    'a message from another tab needs a review': {
+      open: {
+        before: (service) => service.park(service.admitElsewhere('From another tab')),
+      },
+      sees: {
+        messages: [
+          'Previously submitted message: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Dismiss'],
+      },
+      received: ['From another tab (parked)'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Previously submitted message: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Dismiss'],
+      },
+      presses: { 'Refresh status': [] },
+    },
+
+    // The status of a message that waits no longer cannot be read.
+    'the status of a message cannot be read': {
+      arrange: withoutStatus(() => refusal(503, 'response_unavailable')),
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "First", key-1', 'send "Second", key-2'],
+      received: ['First (running)', 'Second (expired)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Refresh status': [] },
+    },
+    'the server does not know a message any more': {
+      arrange: withoutStatus(() => refusal(404, 'response_not_found')),
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
+        ],
+        actions: ['Copy message', 'Dismiss'],
+      },
+      sent: ['send "First", key-1', 'send "Second", key-2'],
+      received: ['First (running)', 'Second (expired)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
+        ],
+        actions: ['Copy message', 'Dismiss'],
+      },
+    },
+    'another tab removes a waiting message': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        stage.service.removeElsewhere(stage.service.admitted[1]!);
+        await stage.wait(15_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Removed before it started'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "First", key-1', 'send "Second", key-2'],
+      received: ['First (running)', 'Second (cancelled)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Removed before it started'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Restore to draft': [] },
+    },
+    'another tab removes a message while its answer is on its way': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        let answer: (response: Response) => void = () => {};
+        stage.service.answers.push(admittedAnd(new Promise((resolve) => (answer = resolve))));
+        await stage.send('Second');
+        await stage.wait(15_000);
+        stage.service.removeElsewhere(stage.service.admitted[1]!);
+        await stage.wait(15_000);
+        answer(stage.service.receiptOf(stage.service.admitted[1]!));
+        await stage.wait(15_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Removed before it started'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      sent: ['send "First", key-1', 'send "Second", key-2', 'look up key-2'],
+      received: ['First (running)', 'Second (cancelled)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Removed before it started'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Restore to draft': [] },
+    },
+    'a removal met a change in another tab': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        stage.service.editElsewhere(stage.service.admitted[1]!, 'Second, from another tab');
+        await stage.press('Remove queued message 1');
+        await stage.wait(15_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second, from another tab'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: ['This message was not removed. It may still be sent.'],
+      },
+      sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
+      received: ['First (running)', 'Second, from another tab (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second, from another tab'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: ['This message was not removed. It may still be sent.'],
+      },
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'an edit met a change in another tab': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        stage.service.editElsewhere(stage.service.admitted[1]!, 'Second, from another tab');
+        await stage.editQueued(1, 'Second, edited');
+        await stage.wait(15_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second, from another tab'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      sent: [
+        'send "First", key-1',
+        'send "Second", key-2',
+        'change message 2 to "Second, edited", key-3',
+      ],
+      received: ['First (running)', 'Second, from another tab (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second, from another tab'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+  },
+} satisfies Record<string, Record<string, Situation>>;
+
+/** Buttons that act on a message. Copying, dismissing and opening an editor send nothing. */
+const acts = (label: string) =>
+  label !== 'absent' && !/\(disabled\)$|^(Copy|Dismiss|Edit queued|Stop)/.test(label);
+
+/** Opens pages for the tests of a file, one after the other, and closes the last one. */
+export function stages() {
+  let opened: Stage | undefined;
+  beforeEach(() => tabStorage().clear());
+  afterEach(() => {
+    opened?.close();
+    opened = undefined;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  return async (options?: StageOptions) => (opened = await openStage(options));
+}
+
+/** The files that run the groups. */
+export const rowFiles = Object.keys(import.meta.glob('./inputRows.*.ui.test.tsx'));
+
+/** Runs one group. With a file for each, none of them takes long or needs much memory. */
+export const describeRows = (group: keyof typeof inputRows) =>
+  describe.each(Object.entries<Situation>(inputRows[group]))('%s', (_, situation) => {
+    const openPage = stages();
+    const { open, arrange, sees, sent = [], received = [], another, presses = {} } = situation;
+    const { sends = [], ...afterReload } = situation.reloaded;
+
+    async function reach() {
+      const stage = await openPage(open);
+      await arrange?.(stage);
+      return stage;
+    }
+
+    it('shows and sends', async () => {
+      const stage = await reach();
+      const seen = stage.screen();
+      expect(seen).toEqual({ ...idle, ...sees });
+      expect(stage.sent()).toEqual(sent);
+      expect(stage.service.received()).toEqual(received);
+      expect([seen.send, ...seen.actions].filter(acts)).toEqual(Object.keys(presses));
+      if (!seen.editable) return expect(another).toBe('-');
+      await stage.type('Something else');
+      expect(stage.screen().send).toBe(another);
+    });
+
+    it('after a reload', async () => {
+      const stage = await reach();
+      const before = stage.service.requests.length;
+      await stage.reload();
+      expect(stage.screen()).toEqual({ ...idle, ...afterReload });
+      expect(stage.sent(before)).toEqual(sends);
+    });
+
+    for (const [label, requests] of Object.entries(presses))
+      it(`"${label}" is pressed`, async () => {
+        const stage = await reach();
+        const before = stage.service.requests.length;
+        await stage.press(label);
+        expect(stage.sent(before)).toEqual(requests);
+      });
+  });
