@@ -160,7 +160,9 @@ for (const permitted of [true, false]) {
       fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
       fixture.append({ type: 'message', role: 'user', content: 'Sent from another tab' });
       await (await refreshed).finished();
-      await expect(page.getByText('Sent from another tab', { exact: true })).toBeVisible();
+      // In the conversation, where the account stands at it. The notice "Needs review" names it too.
+      const message = page.getByRole('article', { name: fixture.owner, exact: true });
+      await expect(message.getByText('Sent from another tab', { exact: true })).toBeVisible();
       if (permitted) {
         const status = page.getByRole('region', { name: 'Message status', exact: true });
         await expect(status.getByText('Needs review', { exact: true })).toBeVisible();
