@@ -113,7 +113,7 @@ export function useConnectionGate(
         throw new Error('The connections could not be verified. Please try sending again.');
       if (report.owner !== owner) {
         if (!otherAccount)
-          throw new Error('Your sign-in changed. Open the Agent again to continue.');
+          throw new Error('Your CMA account changed. Open the Agent again to continue.');
         cancel();
         otherAccount();
         return;
