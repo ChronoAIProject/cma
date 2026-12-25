@@ -25,8 +25,8 @@ interface Situation {
   readonly received?: readonly string[];
   /** The send button once other text is written. */
   readonly another: string;
-  /** What a page load at this moment shows and sends. */
-  readonly reloaded: Partial<InputScreen> & { readonly sends?: readonly string[] };
+  /** What a page load at this moment shows and sends. Left out if it changes and sends nothing. */
+  readonly reloaded?: Partial<InputScreen> & { readonly sends?: readonly string[] };
   /** Each enabled button that acts on a message, and what a press sends. */
   readonly presses?: Readonly<Record<string, readonly string[]>>;
 }
@@ -194,13 +194,11 @@ export const inputRows = {
     'nothing is written': {
       sees: {},
       another: 'Send message',
-      reloaded: {},
     },
     'text is written': {
       arrange: (stage) => stage.type('Hello'),
       sees: { box: 'Hello', send: 'Send message', saved: 'Hello' },
       another: 'Send message',
-      reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
       presses: { 'Send message': ['send "Hello", key-1'] },
     },
 
@@ -236,7 +234,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
-      reloaded: { messages: ['Hello: Sent'] },
     },
     'the Agent works on a message': {
       arrange: whileRunning,
@@ -244,7 +241,6 @@ export const inputRows = {
       sent: ['send "First", key-1'],
       received: ['First (running)'],
       another: 'Queue message',
-      reloaded: { send: 'Stop response', messages: ['First'] },
     },
     'the first message of a new Agent is accepted while its Sandbox starts': {
       open: newAgent,
@@ -253,7 +249,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
-      reloaded: { messages: ['Hello: Sent'] },
     },
     'the first message of a new Agent has no answer yet': {
       open: newAgent,
@@ -275,7 +270,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2'],
       received: ['First (completed)', 'Second (queued)'],
       another: 'Send message',
-      reloaded: { messages: ['First', 'Second: Sent'] },
     },
 
     // The answer to a message is lost.
@@ -285,7 +279,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1', 'look up key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
-      reloaded: { messages: ['Hello: Sent'] },
     },
     'a message never arrived': {
       arrange: answered(() => neverArrived),
@@ -340,14 +333,6 @@ export const inputRows = {
       },
       sent: ['send "Hello", key-1'],
       another: 'Send message',
-      reloaded: {
-        box: 'Hello',
-        send: 'Send message',
-        messages: [
-          'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
-        ],
-        saved: 'Hello',
-      },
       presses: { 'Send message': ['send "Hello", key-2'] },
     },
     'refused, not admissible': {
@@ -362,14 +347,6 @@ export const inputRows = {
       },
       sent: ['send "Hello", key-1'],
       another: 'Send message',
-      reloaded: {
-        box: 'Hello',
-        send: 'Send message',
-        messages: [
-          'Not sent: The Agent didn’t take this message. Check its status and the conversation, then try again.',
-        ],
-        saved: 'Hello',
-      },
       presses: { 'Send message': ['send "Hello", key-2'] },
     },
     'refused, the budget is used up': {
@@ -384,14 +361,6 @@ export const inputRows = {
       },
       sent: ['send "Hello", key-1'],
       another: 'Send message',
-      reloaded: {
-        box: 'Hello',
-        send: 'Send message',
-        messages: [
-          'Not sent: The daily model budget for this account has been used. Try again after the daily budget resets or more budget is available.',
-        ],
-        saved: 'Hello',
-      },
       presses: { 'Send message': ['send "Hello", key-2'] },
     },
     'refused after other text was written': {
@@ -416,15 +385,6 @@ export const inputRows = {
       },
       sent: ['send "Hello", key-1'],
       another: 'Send message',
-      reloaded: {
-        box: 'Another thought',
-        send: 'Send message',
-        messages: [
-          'Hello: Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.: To restore it, empty the message box first.',
-        ],
-        actions: ['Restore to draft (disabled)', 'Copy message', 'Dismiss'],
-        saved: 'Another thought',
-      },
       presses: { 'Send message': ['send "Another thought", key-2'] },
     },
     'answered with an admission conflict': {
@@ -456,12 +416,6 @@ export const inputRows = {
       },
       sent: ['send "Hello", key-1'],
       another: 'Send message',
-      reloaded: {
-        messages: [
-          'Hello: Not confirmed: We can’t find out whether this message arrived. The server may already have received it. Check the conversation before you send it again. “Dismiss” hides it here and does not take it back.',
-        ],
-        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Restore to draft': [] },
     },
     'the server rolled the message back': {
@@ -533,14 +487,6 @@ export const inputRows = {
       },
       sent: ['send "Hello", key-1'],
       another: 'Send message (disabled)',
-      reloaded: {
-        box: 'Hello',
-        messages: [
-          'Not sent: CMA has paused new work. Work that is already running continues. Try again after 16 Sept 2026, 00:01:00 UTC.',
-        ],
-        status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
-        saved: 'Hello',
-      },
     },
     'the server is full': {
       arrange: refused(503, 'session_capacity_unavailable', 60),
@@ -554,14 +500,6 @@ export const inputRows = {
       },
       sent: ['send "Hello", key-1'],
       another: 'Send message (disabled)',
-      reloaded: {
-        box: 'Hello',
-        messages: [
-          'Not sent: Too many Agents are working at the same time. Try again after 16 Sept 2026, 00:01:00 UTC.',
-        ],
-        status: ['Try again after 16 Sept 2026, 00:01:00 UTC.'],
-        saved: 'Hello',
-      },
     },
     // The browser signs in with a cookie, which the server checks before it stores anything. So these
     // refusals are certain. A client whose bearer token can expire has to look up its key first.
@@ -575,12 +513,6 @@ export const inputRows = {
       },
       sent: ['send "Hello", key-1'],
       another: 'Send message',
-      reloaded: {
-        box: 'Hello',
-        send: 'Send message',
-        messages: ['Not sent: Your sign-in has expired. Reload the page to sign in again.'],
-        saved: 'Hello',
-      },
       presses: { 'Send message': ['send "Hello", key-2'] },
     },
     'the account may not send': {
@@ -593,12 +525,6 @@ export const inputRows = {
       },
       sent: ['send "Hello", key-1'],
       another: 'Send message',
-      reloaded: {
-        box: 'Hello',
-        send: 'Send message',
-        messages: ['Not sent: You do not have access to this Agent.'],
-        saved: 'Hello',
-      },
       presses: { 'Send message': ['send "Hello", key-2'] },
     },
     'too many requests, with a time': {
@@ -613,14 +539,6 @@ export const inputRows = {
       },
       sent: ['send "Hello", key-1'],
       another: 'Send message (disabled)',
-      reloaded: {
-        box: 'Hello',
-        messages: [
-          'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
-        ],
-        status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
-        saved: 'Hello',
-      },
     },
     'too many requests, the time has passed': {
       arrange: async (stage) => {
@@ -657,12 +575,6 @@ export const inputRows = {
       },
       sent: ['send "Hello", key-1'],
       another: 'Send message',
-      reloaded: {
-        box: 'Hello',
-        send: 'Send message',
-        messages: ['Not sent: Too many requests in a short time. Wait a moment, then try again.'],
-        saved: 'Hello',
-      },
       presses: { 'Send message': ['send "Hello", key-2'] },
     },
     'the queue is full, with a time': {
@@ -677,14 +589,6 @@ export const inputRows = {
       },
       sent: ['send "Hello", key-1'],
       another: 'Send message (disabled)',
-      reloaded: {
-        box: 'Hello',
-        messages: [
-          'Not sent: The Agent request queue is full. Try again after 16 Sept 2026, 00:00:40 UTC.',
-        ],
-        status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
-        saved: 'Hello',
-      },
     },
 
     // The browser is offline.
@@ -754,10 +658,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
       received: ['First (running)', 'Do this first (queued)'],
       another: 'Interrupt with message',
-      reloaded: {
-        send: 'Stopping response (disabled)',
-        messages: ['First', 'Do this first: Sent'],
-      },
     },
     'interrupt and send has no answer yet': {
       arrange: interrupted(() => noAnswerYet),
@@ -798,18 +698,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
       received: ['First (running)', 'Do this first (queued)'],
       another: 'Interrupt with message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First', unanswered('Do this first')],
-        queue: ['Do this first'],
-        actions: [
-          'Try again',
-          'Copy message',
-          'Dismiss',
-          'Edit queued message content',
-          'Remove queued message 1',
-        ],
-      },
       presses: {
         'Try again': ['stop response 1 and send "Do this first", key-2'],
         'Remove queued message 1': ['remove message 2, key-3'],
@@ -825,11 +713,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
       received: ['First (running)'],
       another: 'Interrupt with message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First', unanswered('Do this first')],
-        actions: ['Try again', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
     },
     'interrupt and send never arrived and other text is written': {
@@ -871,10 +754,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
       received: ['First (completed)'],
       another: 'Send message',
-      reloaded: {
-        messages: ['First', unanswered('Do this first')],
-        actions: ['Try again', 'Copy message', 'Dismiss'],
-      },
       presses: {
         'Try again': [
           'stop response 1 and send "Do this first", key-2',
@@ -892,7 +771,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
       received: ['First (completed)', 'Do this first (running)'],
       another: 'Interrupt with message',
-      reloaded: { send: 'Stop response', messages: ['First', 'Do this first'] },
     },
     'interrupt and send met a newer Agent revision': {
       arrange: interrupted(() => notAdmitted(refusal(409, 'response_interrupt_not_admitted'))),
@@ -904,10 +782,6 @@ export const inputRows = {
       ],
       received: ['First (running)', 'Do this first (queued)'],
       another: 'Interrupt with message',
-      reloaded: {
-        send: 'Stopping response (disabled)',
-        messages: ['First', 'Do this first: Sent'],
-      },
     },
     'interrupt and send is refused': {
       arrange: interrupted(() => notAdmitted(refusal(422, 'invalid_interrupt_request'))),
@@ -919,11 +793,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
       received: ['First (running)'],
       another: 'Interrupt with message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First', 'Do this first: Not sent: Your message wasn’t sent. Please try again.'],
-        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Restore to draft': [] },
     },
     'interrupt and send is refused with a code this page does not list': {
@@ -936,11 +805,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
       received: ['First (running)'],
       another: 'Interrupt with message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First', 'Do this first: Not sent'],
-        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Restore to draft': [] },
     },
     'interrupt and send met too many requests': {
@@ -957,15 +821,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
       received: ['First (running)'],
       another: 'Interrupt with message (disabled)',
-      reloaded: {
-        send: 'Stop response',
-        messages: [
-          'First',
-          'Do this first: Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
-        ],
-        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
-        status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
-      },
       presses: { 'Restore to draft': [] },
     },
 
@@ -990,13 +845,6 @@ export const inputRows = {
       ],
       received: ['First (running)', 'Do this first (queued)'],
       another: 'Interrupt with message',
-      reloaded: {
-        send: 'Stop response (disabled)',
-        messages: ['First'],
-        queue: ['Do this first'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
-        status: ['The reply is still running.'],
-      },
       presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
     },
     'Stop is accepted, then interrupt and send': {
@@ -1010,10 +858,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'stop response 1, key-2', 'send "Do this first", key-3'],
       received: ['First (running)', 'Do this first (queued)'],
       another: 'Send message',
-      reloaded: {
-        send: 'Stopping response (disabled)',
-        messages: ['First', 'Do this first: Sent'],
-      },
     },
     'Stop has no answer yet, then interrupt and send': {
       arrange: async (stage) => {
@@ -1144,11 +988,6 @@ export const inputRows = {
       ],
       received: ['First (running)'],
       another: 'Send message',
-      reloaded: {
-        send: 'Stopping response (disabled)',
-        messages: ['First', 'Do this first: Not sent: Your message wasn’t sent. Please try again.'],
-        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Restore to draft': [] },
     },
 
@@ -1178,11 +1017,6 @@ export const inputRows = {
       },
       received: ['First (running)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First', unanswered('Also check the tests')],
-        actions: ['Try again', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Try again': [] },
     },
 
@@ -1195,10 +1029,6 @@ export const inputRows = {
       },
       received: ['Compare PostgreSQL and SQLite. (completed)'],
       another: 'Send message',
-      reloaded: {
-        messages: ['Compare PostgreSQL and SQLite.'],
-        actions: ['Edit suggestion 1 before sending'],
-      },
       presses: { 'Edit suggestion 1 before sending': [] },
     },
     'an answer is on its way': {
@@ -1228,12 +1058,6 @@ export const inputRows = {
       sent: [`send "${suggestion}", key-1, as an answer`],
       received: ['Compare PostgreSQL and SQLite. (completed)', `${suggestion} (queued)`],
       another: 'Send message',
-      reloaded: {
-        messages: [
-          'Compare PostgreSQL and SQLite.',
-          'Add explicit comparison criteria and explain the trade-offs.: Sent',
-        ],
-      },
     },
     'an answer never arrived': {
       open: comparison,
@@ -1285,19 +1109,6 @@ export const inputRows = {
       sent: [`send "${suggestion}", key-1, as an answer`],
       received: ['Compare PostgreSQL and SQLite. (completed)'],
       another: 'Send message',
-      reloaded: {
-        messages: [
-          'Compare PostgreSQL and SQLite.',
-          'Add explicit comparison criteria and explain the trade-offs.: Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
-        ],
-        actions: [
-          'Edit suggestion 1 before sending',
-          'Restore to draft',
-          'Copy message',
-          'Dismiss',
-        ],
-        status: ['Suggestion not sent. Try again.'],
-      },
       presses: { 'Edit suggestion 1 before sending': [], 'Restore to draft': [] },
     },
     'an answer comes after the conversation moved on': {
@@ -1313,13 +1124,6 @@ export const inputRows = {
       sent: [`send "${suggestion}", key-1, as an answer`],
       received: ['Compare PostgreSQL and SQLite. (completed)'],
       another: 'Send message',
-      reloaded: {
-        messages: [
-          'Compare PostgreSQL and SQLite.',
-          'Add explicit comparison criteria and explain the trade-offs.: Not sent: The Agent didn’t take this message. Check its status and the conversation, then try again.',
-        ],
-        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Restore to draft': [] },
     },
     'an answer never arrived and a draft is written': {
@@ -1380,12 +1184,6 @@ export const inputRows = {
       sent: ['send "First", key-1'],
       received: ['First (running)', 'From another tab (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['From another tab'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
-      },
       presses: { 'Remove queued message 1': ['remove message 2, key-2'] },
     },
     'a message from another tab starts while one is on its way': {
@@ -1422,12 +1220,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1'],
       received: ['Hello (running)', 'Hello (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['Hello'],
-        queue: ['Hello'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
-      },
       presses: { 'Remove queued message 1': ['remove message 2, key-2'] },
     },
     'two tabs send the same text and the one of this tab never arrived': {
@@ -1464,7 +1256,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1', 'look up key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
-      reloaded: { messages: ['Hello: Sent'] },
     },
     'back from another Agent, a message never arrived': {
       arrange: async (stage) => {
@@ -1498,14 +1289,6 @@ export const inputRows = {
       },
       sent: ['send "Hello", key-1'],
       another: 'Send message',
-      reloaded: {
-        box: 'Hello',
-        send: 'Send message',
-        messages: [
-          'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
-        ],
-        saved: 'Hello',
-      },
       presses: { 'Send message': ['send "Hello", key-2'] },
     },
     'on another Agent while a message is on its way': {
@@ -1517,7 +1300,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
-      reloaded: {},
     },
 
     // The Sandbox.
@@ -1526,7 +1308,6 @@ export const inputRows = {
       arrange: (stage) => stage.type('Hello'),
       sees: { box: 'Hello', send: 'Send message', saved: 'Hello' },
       another: 'Send message',
-      reloaded: { box: 'Hello', send: 'Send message', saved: 'Hello' },
       presses: { 'Send message': ['send "Hello", key-1'] },
     },
     'the Sandbox is paused and a message is accepted': {
@@ -1540,11 +1321,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
-      reloaded: {
-        queue: ['Hello'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
-        notes: ['Waiting for the Sandbox to start.'],
-      },
       presses: { 'Remove queued message 1': ['remove message 1, key-2'] },
     },
     'the Sandbox is paused and a message never arrived': {
@@ -1569,11 +1345,6 @@ export const inputRows = {
         saved: 'Hello',
       },
       another: 'Send message (disabled)',
-      reloaded: {
-        box: 'Hello',
-        status: ['Starting. Messages cannot be sent while the Sandbox is changing state.'],
-        saved: 'Hello',
-      },
     },
 
     // Access.
@@ -1640,14 +1411,6 @@ export const inputRows = {
       },
       sent: ['send "Hello", key-1'],
       another: 'Send message',
-      reloaded: {
-        box: 'Hello',
-        send: 'Send message',
-        messages: [
-          'Not sent: The Agent can’t take this message. It may be too long. Change it, then send it again.',
-        ],
-        saved: 'Hello',
-      },
       presses: { 'Send message': ['send "Hello", key-2'] },
     },
     'access is withdrawn while a message is unconfirmed': {
@@ -1658,7 +1421,6 @@ export const inputRows = {
       sees: { box: 'absent', editable: false, send: 'absent' },
       sent: ['send "Hello", key-1', 'look up key-1'],
       another: '-',
-      reloaded: { box: 'absent', editable: false, send: 'absent' },
     },
     'somebody else reads the conversation': {
       open: {
@@ -1678,15 +1440,6 @@ export const inputRows = {
       },
       received: ['First (running)'],
       another: 'Queue message (disabled)',
-      reloaded: {
-        send: 'Stop response (disabled)',
-        messages: ['First'],
-        status: [
-          'Activity status is unconfirmed',
-          'Only the owner can send messages to this agent.',
-          'Only the owner can stop this response.',
-        ],
-      },
     },
 
     // The older protocol, which open tabs keep.
@@ -1744,10 +1497,6 @@ export const inputRows = {
       },
       sent: ['send (older protocol) "Hello", key-1'],
       another: 'Send message',
-      reloaded: {
-        messages: ['Hello: Not sent'],
-        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Restore to draft': [] },
     },
     'older protocol: too many requests': {
@@ -1761,12 +1510,6 @@ export const inputRows = {
       },
       sent: ['send (older protocol) "Hello", key-1'],
       another: 'Send message',
-      reloaded: {
-        messages: [
-          'Hello: Not sent: Too many requests in a short time. Wait a moment, then try again.',
-        ],
-        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Restore to draft': [] },
     },
     'older protocol: offline before a message is sent': {
@@ -1850,7 +1593,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
-      reloaded: { messages: ['Hello: Sent'] },
     },
     'shared Agent: a message is on its way': {
       open: shared,
@@ -1868,7 +1610,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1', 'look up key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
-      reloaded: { messages: ['Hello: Sent'] },
     },
     'shared Agent: a message arrived, its answer was lost, and the text is corrected': {
       open: shared,
@@ -1880,7 +1621,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1', 'look up key-1', 'send "Hello!", key-2'],
       received: ['Hello (queued)', 'Hello! (queued)'],
       another: 'Send message',
-      reloaded: { messages: ['Hello: Sent', 'Hello!: Sent'] },
     },
     'shared Agent: a message arrived, its answer was lost, and it is written again after a reload':
       {
@@ -1894,7 +1634,6 @@ export const inputRows = {
         sent: ['send "Hello", key-1', 'look up key-1', 'send "Hello", key-2'],
         received: ['Hello (queued)', 'Hello (queued)'],
         another: 'Send message',
-        reloaded: { messages: ['Hello: Sent', 'Hello: Sent'] },
       },
     'shared Agent: a message ran, its answer was lost, and the same text is meant once more': {
       open: shared,
@@ -1908,7 +1647,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1', 'look up key-1', 'send "Hello", key-2'],
       received: ['Hello (completed)', 'Hello (queued)'],
       another: 'Send message',
-      reloaded: { messages: ['Hello', 'Hello: Sent'] },
     },
     'shared Agent: a message never arrived': {
       open: shared,
@@ -2028,7 +1766,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1', 'look up key-1'],
       received: ['Hello (queued)'],
       another: '-',
-      reloaded: { box: 'absent', editable: false, send: 'absent', messages: ['Hello: Sent'] },
     },
     'shared Agent: a message waits behind the response': {
       open: shared,
@@ -2037,7 +1774,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2'],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      reloaded: { send: 'Stop response', messages: ['First', 'Second: Sent'] },
     },
     'shared Agent: a short text that was sent before waits again': {
       open: shared,
@@ -2053,7 +1789,6 @@ export const inputRows = {
       sent: ['send "Yes", key-1', 'send "Go on", key-2', 'send "Yes", key-3'],
       received: ['Yes (completed)', 'Go on (running)', 'Yes (queued)'],
       another: 'Queue message',
-      reloaded: { send: 'Stop response', messages: ['Yes', 'Go on', 'Yes: Sent'] },
     },
     'shared Agent: a waiting message starts': {
       open: shared,
@@ -2066,7 +1801,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2'],
       received: ['First (completed)', 'Second (running)'],
       another: 'Queue message',
-      reloaded: { send: 'Stop response', messages: ['First', 'Second'] },
     },
     'shared Agent: a waiting message expires': {
       open: shared,
@@ -2082,10 +1816,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2'],
       received: ['First (completed)', 'Second (expired)'],
       another: 'Send message',
-      reloaded: {
-        messages: ['First', 'Second: Expired before starting'],
-        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Restore to draft': [] },
     },
     'shared Agent on the older protocol: a message is accepted': {
@@ -2095,7 +1825,6 @@ export const inputRows = {
       sent: ['send (shared page) "Hello", key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
-      reloaded: {},
     },
     'shared Agent on the older protocol: a message arrived but its answer was lost': {
       open: { shared: true, protocol: 'v1' },
@@ -2107,10 +1836,6 @@ export const inputRows = {
       sent: ['send (shared page) "Hello", key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
-      reloaded: {
-        messages: [unanswered('Hello')],
-        actions: ['Try again', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Try again': ['send (shared page) "Hello", key-1'] },
     },
     'shared Agent on the older protocol: a message never arrived': {
@@ -2122,10 +1847,6 @@ export const inputRows = {
       },
       sent: ['send (shared page) "Hello", key-1'],
       another: 'Send message',
-      reloaded: {
-        messages: [unanswered('Hello')],
-        actions: ['Try again', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Try again': ['send (shared page) "Hello", key-1'] },
     },
     'shared Agent on the older protocol: refused, invalid text': {
@@ -2148,7 +1869,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
-      reloaded: { messages: ['Hello: Sent'], status: ['Resuming — this can take a few minutes'] },
     },
     'the Sandbox did not start for a waiting message': {
       open: sandbox(() => sandboxFixture('paused')),
@@ -2161,11 +1881,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
-      reloaded: {
-        queue: ['Hello'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
-        notes: ['The Sandbox did not start. Trying again.'],
-      },
       presses: { 'Remove queued message 1': ['remove message 1, key-2'] },
     },
     'the Sandbox starts again after a failed start': {
@@ -2189,7 +1904,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
-      reloaded: { messages: ['Hello: Sent'] },
     },
     'the first message of a new Agent waits until the Sandbox runs': {
       open: newAgent,
@@ -2203,7 +1917,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
-      reloaded: { messages: ['Hello: Sent'] },
     },
     'the connections are checked before a message is sent': {
       open: sandbox(() => sandboxFixture('paused')),
@@ -2213,7 +1926,6 @@ export const inputRows = {
       },
       sees: { box: 'Hello', saved: 'Hello' },
       another: 'Send message (disabled)',
-      reloaded: { box: 'Hello', saved: 'Hello' },
     },
     'the account cannot be read three times when a message is sent': {
       arrange: async (stage) => {
@@ -2290,10 +2002,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'stop response 1 and send "Continue", key-2'],
       received: ['First (completed)', 'Continue (completed)'],
       another: 'Send message',
-      reloaded: {
-        messages: ['First', 'Continue', unanswered('Continue')],
-        actions: ['Try again', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Try again': [] },
     },
   },
@@ -2309,7 +2017,6 @@ export const inputRows = {
       sent: ['send "First", key-1'],
       received: ['First (running)'],
       another: 'Queue message',
-      reloaded: { box: 'Second', send: 'Queue message', messages: ['First'], saved: 'Second' },
       presses: { 'Queue message': ['send "Second", key-2'] },
     },
     'a message waits behind the response': {
@@ -2323,12 +2030,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2'],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
-      },
       presses: { 'Remove queued message 1': ['remove message 2, key-3'] },
     },
     'two messages wait behind the response': {
@@ -2347,17 +2048,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2', 'send "Third", key-3'],
       received: ['First (running)', 'Second (queued)', 'Third (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second', 'Third'],
-        actions: [
-          'Edit queued message content',
-          'Remove queued message 1',
-          'Edit queued message content',
-          'Remove queued message 2',
-        ],
-      },
       presses: {
         'Remove queued message 1': ['remove message 2, key-4'],
         'Remove queued message 2': ['remove message 3, key-4'],
@@ -2383,12 +2073,6 @@ export const inputRows = {
       ],
       received: ['First (running)', 'Second (cancelled)', 'Third (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Third'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
-      },
       presses: { 'Remove queued message 1': ['remove message 3, key-5'] },
     },
     'a message behind the response never arrived': {
@@ -2431,12 +2115,6 @@ export const inputRows = {
       ],
       received: ['First (running)', 'Second, edited (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second, edited'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
-      },
       presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
     },
     'an edit is on its way': {
@@ -2481,14 +2159,6 @@ export const inputRows = {
       ],
       received: ['First (running)', 'Second, edited (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second, edited'],
-        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
-        status: [editUnconfirmed],
-        notes: openEdit,
-      },
       presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
     },
     'an edit never arrived': {
@@ -2508,14 +2178,6 @@ export const inputRows = {
       ],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second'],
-        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
-        status: [editUnconfirmed],
-        notes: openEdit,
-      },
       presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
     },
     'an edit never arrived and the original message started': {
@@ -2537,12 +2199,6 @@ export const inputRows = {
       ],
       received: ['First (completed)', 'Second (running)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First', 'Second'],
-        actions: ['Copy edit', 'Dismiss draft'],
-        notes: lateEdit,
-      },
     },
     'an edit came too late': {
       arrange: edited(() => notAdmitted(refusal(409, 'queued_input_not_admitted'))),
@@ -2565,18 +2221,6 @@ export const inputRows = {
       ],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second'],
-        actions: [
-          'Edit queued message content (disabled)',
-          'Remove queued message 1',
-          'Copy edit',
-          'Dismiss draft',
-        ],
-        notes: lateEdit,
-      },
       presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
     },
     'an edit met a conflict': {
@@ -2596,14 +2240,6 @@ export const inputRows = {
       ],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second'],
-        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
-        status: [editUnconfirmed],
-        notes: openEdit,
-      },
       presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
     },
     'an edit met too many requests': {
@@ -2627,18 +2263,6 @@ export const inputRows = {
       ],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second'],
-        actions: [
-          'Edit queued message content (disabled)',
-          'Remove queued message 1',
-          'Copy edit',
-          'Dismiss draft',
-        ],
-        notes: lateEdit,
-      },
       presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
     },
     'a waiting message is removed': {
@@ -2651,7 +2275,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
       received: ['First (running)', 'Second (cancelled)'],
       another: 'Queue message',
-      reloaded: { send: 'Stop response', messages: ['First'] },
     },
     'a removal is on its way': {
       arrange: removed(() => noAnswerYet),
@@ -2682,17 +2305,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second'],
-        actions: [
-          'Edit queued message content (disabled)',
-          'Remove queued message 1 (disabled)',
-          'Retry removal',
-        ],
-        status: [removalUnconfirmed],
-      },
       presses: { 'Retry removal': ['remove message 2, key-3'] },
     },
     'a removal came too late': {
@@ -2709,13 +2321,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
-        status: ['This message was not removed. It may still be sent.'],
-      },
       presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
     },
     'a waiting message expired': {
@@ -2732,11 +2337,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2'],
       received: ['First (running)', 'Second (expired)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First', 'Second: Expired before starting'],
-        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Restore to draft': [] },
     },
 
@@ -2758,11 +2358,6 @@ export const inputRows = {
       ],
       received: ['First (running)', 'Second, edited (expired)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First', 'Second, edited: Expired before starting'],
-        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Restore to draft': [] },
     },
     'the run of a message is lost': {
@@ -2781,13 +2376,6 @@ export const inputRows = {
       sent: ['send "First", key-1'],
       received: ['First (lost)'],
       another: 'Send message',
-      reloaded: {
-        messages: [
-          'First',
-          'First: We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
-        ],
-        actions: ['Copy message', 'Dismiss'],
-      },
     },
 
     // The server stopped with a message that it had handed to the Agent, until somebody looks at it.
@@ -2808,14 +2396,6 @@ export const inputRows = {
       sent: ['send "First", key-1'],
       received: ['First (parked)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: [
-          'First',
-          'First: Needs review: “Dismiss” hides it here and does not take it back.',
-        ],
-        actions: ['Refresh status', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Refresh status': [] },
     },
     'a message needs a review before the conversation shows it': {
@@ -2831,10 +2411,6 @@ export const inputRows = {
       sent: ['send "Hello", key-1'],
       received: ['Hello (parked)'],
       another: 'Send message',
-      reloaded: {
-        messages: ['Hello: Needs review: “Dismiss” hides it here and does not take it back.'],
-        actions: ['Refresh status', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Refresh status': [] },
     },
     'a message from another tab needs a review': {
@@ -2849,12 +2425,6 @@ export const inputRows = {
       },
       received: ['From another tab (parked)'],
       another: 'Send message',
-      reloaded: {
-        messages: [
-          'Previously submitted message: Needs review: “Dismiss” hides it here and does not take it back.',
-        ],
-        actions: ['Refresh status', 'Dismiss'],
-      },
       presses: { 'Refresh status': [] },
     },
 
@@ -2872,14 +2442,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2'],
       received: ['First (running)', 'Second (expired)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: [
-          'First',
-          'Second: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
-        ],
-        actions: ['Refresh status', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Refresh status': [] },
     },
     'the server does not know a message any more': {
@@ -2895,14 +2457,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2'],
       received: ['First (running)', 'Second (expired)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: [
-          'First',
-          'Second: We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
-        ],
-        actions: ['Copy message', 'Dismiss'],
-      },
     },
     'another tab removes a waiting message': {
       arrange: async (stage) => {
@@ -2918,11 +2472,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2'],
       received: ['First (running)', 'Second (cancelled)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First', 'Second: Removed before it started'],
-        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Restore to draft': [] },
     },
     'another tab removes a message while its answer is on its way': {
@@ -2945,11 +2494,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2', 'look up key-2'],
       received: ['First (running)', 'Second (cancelled)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First', 'Second: Removed before it started'],
-        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
-      },
       presses: { 'Restore to draft': [] },
     },
     'a removal met a change in another tab': {
@@ -2969,13 +2513,6 @@ export const inputRows = {
       sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
       received: ['First (running)', 'Second, from another tab (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second, from another tab'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
-        status: ['This message was not removed. It may still be sent.'],
-      },
       presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
     },
     'an edit met a change in another tab': {
@@ -3004,18 +2541,6 @@ export const inputRows = {
       ],
       received: ['First (running)', 'Second, from another tab (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second, from another tab'],
-        actions: [
-          'Edit queued message content (disabled)',
-          'Remove queued message 1',
-          'Copy edit',
-          'Dismiss draft',
-        ],
-        notes: lateEdit,
-      },
       presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
     },
   },
@@ -3046,7 +2571,7 @@ export const describeRows = (group: keyof typeof inputRows) =>
   describe.each(Object.entries<Situation>(inputRows[group]))('%s', (_, situation) => {
     const openPage = stages();
     const { open, arrange, sees, sent = [], received = [], another, presses = {} } = situation;
-    const { sends = [], ...afterReload } = situation.reloaded;
+    const { sends = [], ...afterReload } = situation.reloaded ?? { ...sees, sends: [] };
 
     async function reach() {
       const stage = await openPage(open);
