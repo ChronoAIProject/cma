@@ -149,11 +149,21 @@ impl AccountPresence for IdentityPresence {
 }
 
 impl AuthState {
+    /// Where this process reaches the identity source it signs people in
+    /// with: the in-cluster address when one is set, the configured one
+    /// otherwise. Nothing when there is no such source.
+    pub fn identity_origin(&self) -> Option<&str> {
+        let AuthMode::Provider { base_url, .. } = &self.mode else {
+            return None;
+        };
+        let origin = self.internal_base_url.as_deref().unwrap_or(base_url);
+        Some(origin.trim_end_matches('/'))
+    }
+
     /// The check against the identity source this process signs people in
     /// with, or nothing when there is no such source.
     pub fn account_presence(&self) -> Option<IdentityPresence> {
         let AuthMode::Provider {
-            base_url,
             client_id,
             client_secret,
             ..
@@ -161,8 +171,7 @@ impl AuthState {
         else {
             return None;
         };
-        let origin = self.internal_base_url.as_deref().unwrap_or(base_url);
-        let origin = origin.trim_end_matches('/');
+        let origin = self.identity_origin()?;
         let http = self.http.clone();
         Some(IdentityPresence::new(
             http,

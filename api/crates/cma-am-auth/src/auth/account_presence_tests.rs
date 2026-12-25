@@ -303,12 +303,14 @@ async fn the_check_goes_to_wherever_this_process_reaches_its_identity_source() {
 
     // The configured address, which may be a local one.
     let auth = AuthState::in_memory(provider(&format!("{}/", source.origin)), None);
+    assert_eq!(auth.identity_origin(), Some(source.origin.as_str()));
     let client = auth.account_presence().unwrap();
     assert_eq!(client.present(&subject).await, Ok(vec![PRESENT]));
 
     // The in-cluster address when one is set.
     let auth = AuthState::in_memory(provider("https://identity.example"), None)
         .with_internal_base_url(Some(&source.origin));
+    assert_eq!(auth.identity_origin(), Some(source.origin.as_str()));
     let client = auth.account_presence().unwrap();
     assert_eq!(client.present(&subject).await, Ok(vec![PRESENT]));
     assert_eq!(source.questions(), 2);
@@ -317,7 +319,6 @@ async fn the_check_goes_to_wherever_this_process_reaches_its_identity_source() {
     let trusted = AuthMode::Trusted {
         subject: "local".into(),
     };
-    assert!(AuthState::in_memory(trusted, None)
-        .account_presence()
-        .is_none());
+    let auth = AuthState::in_memory(trusted, None);
+    assert!(auth.identity_origin().is_none() && auth.account_presence().is_none());
 }
