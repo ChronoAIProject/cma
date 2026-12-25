@@ -8,6 +8,7 @@ import { approvalBaselineMessage } from './transport/approvalBaseline';
 import { isModelBudgetRefusal, limitMessage } from '../vocabulary/limits';
 import { readableError } from '../vocabulary/errors';
 import { WorkspaceReadUnavailable } from '../api/rest/workspaceRead';
+import type { StreamView } from './live';
 import { currentAgentStatus } from './status';
 import {
   RESTART_AVAILABLE_MESSAGE,
@@ -172,6 +173,12 @@ export function retainHistoryOnFailure(
         ...(error instanceof WorkspaceReadUnavailable ? { workspaceUnavailable: true } : {}),
       }
     : undefined;
+}
+
+/** What a person reads about the stream while it does not bring anything. */
+export function streamNotice({ state, refusal }: StreamView): string | undefined {
+  if (state === 'lost') return 'Live updates are reconnecting. Recorded activity is retained.';
+  if (state === 'ended') return `Live Agent updates are unavailable. ${errorMessage(refusal)}`;
 }
 
 export function agentReadRetryAt(state: AgentResourceState): number {

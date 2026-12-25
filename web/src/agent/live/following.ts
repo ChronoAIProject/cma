@@ -3,9 +3,8 @@ import type { ConversationState } from '../model';
 import { transientReadFailure } from '../loadAgent';
 import { noteReplayWait } from '../transport/terminalTiming';
 import type { Connection, StreamFact } from './connection';
+import { SETTLED_MS } from './limits';
 
-/** After this time a lost stream is worth a notice, and a quiet new one counts as connected. */
-export const SETTLED_MS = 2500;
 const FIRST_WAIT_MS = 250;
 
 export type StreamState = 'off' | 'open' | 'lost' | 'ended';
@@ -14,6 +13,18 @@ export interface StreamOwner {
   readonly conversation: () => ConversationState;
   readonly report: (fact: StreamFact) => void;
   readonly changed: (stream: StreamState) => void;
+  /** The server accepted a stream again. There may be news that streams do not carry. */
+  readonly reconnected: () => void;
+}
+
+/** What one run leaves to the next one, so that a server that asked for time gets it. */
+interface Loss {
+  /** Attempts in a row that brought nothing. */
+  readonly failures: number;
+  /** The last failure. An ordinary end has none. */
+  readonly failure?: unknown;
+  /** When the next attempt is due. Absent if nothing is lost, so the next run connects at once. */
+  readonly due?: number;
 }
 
 /**
@@ -21,9 +32,8 @@ export interface StreamOwner {
  * wait that grows as long as nothing arrives. Only a refusal that no repetition changes ends it.
  */
 export class Following {
-  private failures = 0;
-  /** Set while the next attempt waits after an ordinary end, when a hint may bring it forward. */
-  private hurryUp?: () => void;
+  private loss: Loss = { failures: 0 };
+  private hint = this.newHint();
 
   constructor(
     private readonly connection: Connection,
@@ -32,60 +42,95 @@ export class Following {
 
   /** Runs until the signal ends it. Fails with the refusal, if there is one. */
   async run(signal: AbortSignal): Promise<void> {
+    // The run before can still be busy with its end. This is all that is taken from it.
+    let { failures, failure, due } = this.loss;
+    const hint = this.newHint();
+    this.hint = hint;
     const notice = new LossNotice(this.owner.changed);
-    let due: number | undefined;
+    let accepted = false;
     try {
-      for (let attempt = 1; ; attempt += 1) {
+      if (due !== undefined) {
+        notice.lost();
+        due = await hint.wait(due, failure === undefined, signal);
+      }
+      for (let attempt = 1; !signal.aborted; attempt += 1) {
+        this.loss = { failures };
         let progressed = false;
-        let failure: unknown;
+        failure = undefined;
         try {
           const from = this.owner.conversation();
           await this.connection.follow({ signal, from }, (fact) => {
             const { cursor } = this.owner.conversation();
             this.owner.report(fact);
             progressed ||= this.owner.conversation().cursor > cursor;
-            if (fact.type === 'accepted') notice.accepted();
-            else notice.connected();
+            if (fact.type === 'event') return notice.connected();
+            notice.accepted();
+            if (accepted) this.owner.reconnected();
+            accepted = true;
           });
         } catch (error) {
-          if (signal.aborted) return;
-          if (!transientReadFailure(error)) throw error;
+          if (!signal.aborted && !transientReadFailure(error)) throw error;
           failure = error;
         }
         if (signal.aborted) return;
         notice.lost();
-        const now = performance.now();
         // A hint that brought nothing does not move the regular attempt.
         if (failure !== undefined || progressed || due === undefined) {
-          this.failures = progressed ? 1 : this.failures + 1;
-          due = now + retryDelay(failure, this.failures, 'read', FIRST_WAIT_MS);
+          failures = progressed ? 1 : failures + 1;
+          due = Date.now() + retryDelay(failure, failures, 'read', FIRST_WAIT_MS);
         }
-        const wait = Math.max(0, due - now);
-        noteReplayWait(attempt, failure === undefined ? 'eof' : 'error', wait);
-        if (!(await this.wait(wait, signal, failure === undefined))) due = undefined;
-        if (signal.aborted) return;
+        this.loss = { failures, failure, due };
+        noteReplayWait(
+          attempt,
+          failure === undefined ? 'eof' : 'error',
+          Math.max(0, due - Date.now()),
+        );
+        due = await hint.wait(due, failure === undefined, signal);
       }
     } finally {
       notice.stop();
     }
   }
 
-  /** A command was accepted, so there may be news. An open stream brings them anyway. */
-  hurry() {
-    this.hurryUp?.();
+  /**
+   * There may be news. A stream that waits connects now. An open one brings them itself, unless
+   * the running reply has `ended` and the stream closes before it says so.
+   */
+  hurry(ended = false) {
+    this.hint.give(ended);
   }
 
-  /** Whether the wait was cut short. */
-  private async wait(milliseconds: number, signal: AbortSignal, mayHurry: boolean) {
-    const early = new AbortController();
-    if (mayHurry) this.hurryUp = () => early.abort();
+  private newHint() {
+    return new Hint(() => this.owner.conversation().activeRunId);
+  }
+}
+
+/** Ends one wait of a run early, but never one after a failure. */
+class Hint {
+  /** The reply that has ended on the server. The next wait is over as long as it still runs here. */
+  private ended?: string;
+  private skip?: () => void;
+
+  constructor(private readonly running: () => string | undefined) {}
+
+  give(ended: boolean) {
+    if (ended) this.ended = this.running();
+    this.skip?.();
+  }
+
+  /** Gives the time back if the wait did not last until then. */
+  async wait(due: number, early: boolean, signal: AbortSignal): Promise<number | undefined> {
+    const skipped = new AbortController();
+    if (early) this.skip = () => skipped.abort();
+    if (this.ended !== undefined && this.ended === this.running()) this.skip?.();
     try {
-      await waitForDelay(milliseconds, AbortSignal.any([signal, early.signal]));
-      return false;
+      await waitForDelay(Math.max(0, due - Date.now()), AbortSignal.any([signal, skipped.signal]));
+      return undefined;
     } catch {
-      return early.signal.aborted;
+      return due;
     } finally {
-      this.hurryUp = undefined;
+      this.skip = undefined;
+      this.ended = undefined;
     }
   }
 }

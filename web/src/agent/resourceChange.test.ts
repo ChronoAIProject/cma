@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { loadAgent } from './loadAgent';
+import { loadAgent } from './loadAgent.fixture';
 import { agentClient } from '../test/agent';
 import { affectsCurrentAgent, type ResourceChange } from './resourceChange';
 

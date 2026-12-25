@@ -4,9 +4,10 @@ import type { Connection, History, LoadedPart, StreamFact } from '../live/connec
 import type { ReadyAgent } from '../loadAgent';
 import { HydrationEvents, type StreamPosition } from '../mergeHydration';
 import type { ConversationState } from '../model';
-import { refreshConversation } from '../reopenAgent';
+import { refreshConversation } from '../refreshConversation';
 import type { AgentV2Session } from './client';
 import { loadAguiAgent } from './loadAgui';
+import { discardOpeningReads } from './openingReads';
 import { readAgentDetails } from './projections';
 
 /** The older protocol of a tab that has kept it. The answer to a message carries its events. */
@@ -58,8 +59,9 @@ export function aguiConnection(
   };
   return {
     answer: events,
-    async load({ signal, place, parts, onChecked }, show) {
-      if (parts) hydration.reset();
+    async load({ signal, place, anew, onChecked }, show) {
+      discardOpeningReads(client, agentId);
+      if (anew) hydration.reset();
       await account?.authorizeLoad(signal);
       onChecked?.();
       const part = (
@@ -68,32 +70,36 @@ export function aguiConnection(
       ): LoadedPart => ({
         details: { detail: ready.detail, workspace: ready.workspace },
         history,
-        streamable: ready.replayReady === true,
-        change(current, held) {
-          if (held === 'complete')
-            return refreshConversation(current, { durableEvents: [], ...ready });
-          const { conversation } = ready;
-          if (history === 'loading' && conversation.cursor === 0 && !conversation.messages.length)
-            return current;
-          return hydration.merge(conversation, agentId, history === 'complete');
-        },
+        failure: ready.historyFailure,
+        change:
+          history === 'loading' && isBlank(ready)
+            ? undefined
+            : (current, held) =>
+                held === 'complete'
+                  ? refreshConversation(current, { durableEvents: [], ...ready })
+                  : hydration.merge(ready.conversation, agentId, history === 'complete'),
       });
       const ready = await loadAguiAgent(
         client,
         agentId,
         signal,
-        parts,
+        anew,
         place && { agentId, ...place },
-        parts ? (partial) => show(part(partial, 'loading')) : undefined,
+        anew ? (partial) => show(part(partial, 'loading')) : undefined,
       );
       show(part(ready, ready.historyUnavailable ? 'unavailable' : 'complete'));
     },
-    readDetails: (place, signal) => readAgentDetails(client, agentId, place, signal),
+    readDetails(place, signal) {
+      discardOpeningReads(client, agentId);
+      return readAgentDetails(client, agentId, place, signal);
+    },
     async readDetail(signal) {
       const detail = await client.readAgent(agentId, { signal });
       signal.throwIfAborted();
       return detail;
     },
+    // An Agent without any event has no position either, but then its history is complete.
+    canFollow: ({ cursor }, history) => cursor > 0 || history === 'complete',
     follow({ signal, from, once }, report) {
       const onEvent = events(from, report);
       // The client reports even the ordinary end of a followed stream as a failed read.
@@ -107,10 +113,13 @@ export function aguiConnection(
           report({ type: 'accepted' });
         },
         onEvent(event) {
-          signal.throwIfAborted();
-          onEvent(event);
+          if (!signal.aborted) onEvent(event);
         },
       });
     },
   };
+}
+
+function isBlank({ conversation }: ReadyAgent) {
+  return conversation.cursor === 0 && conversation.messages.length === 0;
 }

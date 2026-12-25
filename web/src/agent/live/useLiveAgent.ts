@@ -1,6 +1,7 @@
 import {
   createContext,
   use,
+  useEffect,
   useLayoutEffect,
   useReducer,
   useRef,
@@ -8,9 +9,12 @@ import {
   type RefObject,
 } from 'react';
 import type { CmaWebClient } from '../../api/client';
+import type { ReadRuntime } from '../../data/readRuntime';
+import { useReadRuntime } from '../../data/readScheduler';
 import type { AgentResourceState } from '../controllerTypes';
 import { noteTerminalUiCommit } from '../transport/terminalTiming';
 import { LiveAgents, type LiveAgent, type LiveAgentSnapshot } from './LiveAgent';
+import type { Access } from './reading';
 
 export const LiveAgentContext = createContext<LiveAgent | undefined>(undefined);
 
@@ -46,16 +50,18 @@ function useSelection<T>(agent: LiveAgent, select: (snapshot: LiveAgentSnapshot)
 
 const whole = (snapshot: LiveAgentSnapshot) => snapshot;
 
-/** Opens the selected Agent and keeps the ones visited before. */
+/** Opens the selected Agent, reads it while there is access, and keeps the ones visited before. */
 export function useSelectedAgent(
   client: CmaWebClient,
   viewer: string | undefined,
   agentId: string | undefined,
+  access: Access | undefined,
 ) {
-  const [selection, select] = useState(() => selectAgent(client, viewer, agentId));
+  const runtime = useReadRuntime();
+  const [selection, select] = useState(() => selectAgent(client, runtime, viewer, agentId));
   let { agent } = selection;
   if (selection.client !== client || selection.viewer !== viewer || agent.id !== agentId) {
-    const next = selectAgent(client, viewer, agentId, selection);
+    const next = selectAgent(client, runtime, viewer, agentId, selection);
     agent = next.agent;
     select(next);
   }
@@ -66,6 +72,8 @@ export function useSelectedAgent(
     current.current = agent;
     return agent.start();
   }, [agent]);
+  // After the effects of the page that hand over what it has already read for this Agent.
+  useEffect(() => agent.permit(access), [agent, access]);
   useLayoutEffect(() => {
     if (state.status === 'ready') noteTerminalUiCommit(state.conversation);
   }, [state]);
@@ -80,6 +88,7 @@ export function useSelectedAgent(
 
 function selectAgent(
   client: CmaWebClient,
+  runtime: ReadRuntime,
   viewer: string | undefined,
   agentId: string | undefined,
   previous?: { client: CmaWebClient; viewer?: string; agents: LiveAgents },
@@ -87,6 +96,6 @@ function selectAgent(
   const agents =
     previous?.client === client && previous.viewer === viewer
       ? previous.agents
-      : new LiveAgents(client, viewer);
+      : new LiveAgents(client, runtime, viewer);
   return { client, viewer, agents, agent: agents.find(agentId) };
 }

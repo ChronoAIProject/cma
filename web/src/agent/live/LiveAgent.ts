@@ -1,10 +1,17 @@
 import type { SetStateAction } from 'react';
 import type { CmaWebClient } from '../../api/client';
+import type { ReadRuntime } from '../../data/readRuntime';
+import { readSandboxHistory } from '../../sandbox/eventHistory';
 import { agentReadRetryAt } from '../controllerError';
 import type { AgentResourceState } from '../controllerTypes';
 import { readCooldown, rememberReadCooldown } from '../readCooldown';
 import type { ConversationState } from '../model';
+import { connect } from '../transport/connect';
 import { retainTerminalProjections } from '../transport/terminalTiming';
+import type { StreamState } from './following';
+import { notPrepared, type PreparationView, type ReadSandboxEvents } from './preparation';
+import { Reading, type Access, type Connect } from './reading';
+import { unopened, type Ready } from './readyState';
 import { savedStops, stopTarget } from './savedStop';
 import {
   changeStop,
@@ -20,12 +27,30 @@ import {
   type StopTarget,
 } from './stop';
 
-type Ready = Extract<AgentResourceState, { status: 'ready' }>;
+export interface StreamView {
+  readonly state: StreamState;
+  /** Why it ended, if the server refused it. */
+  readonly refusal?: unknown;
+}
 
 /** One value for one moment. It is the same object until something in it changed. */
 export interface LiveAgentSnapshot {
   readonly state: AgentResourceState;
   readonly stop: StopState;
+  readonly stream: StreamView;
+  /**
+   * Grows each time a lost stream is accepted again or the conversation was read again. The queue
+   * reads itself then.
+   */
+  readonly reconnects: number;
+  /**
+   * Grows each time the conversation was read from nothing on request. Whatever is still open in
+   * it, a Stop or a message without an answer, is asked for again then.
+   */
+  readonly renewals: number;
+  /** When the paused Sandbox went on, if the stream has said so. */
+  readonly resumedAt?: string;
+  readonly preparation: PreparationView;
 }
 
 /** What is known when a request about Stop ends. */
@@ -48,13 +73,33 @@ export class LiveAgent {
   private overdueAt?: number;
   private timer?: ReturnType<typeof setTimeout>;
   private readonly listeners = new Set<() => void>();
+  private readonly reading?: Reading;
 
   constructor(
     readonly id: string | undefined,
     initial: AgentResourceState,
     private readonly retain: (agent: LiveAgent, state: AgentResourceState) => void,
+    connect: Connect,
+    readSandboxEvents: ReadSandboxEvents,
   ) {
-    this.held = { state: initial, stop: stopState(this.facts) };
+    this.held = {
+      state: initial,
+      stop: stopState(this.facts),
+      stream: { state: 'off' },
+      reconnects: 0,
+      renewals: 0,
+      preparation: notPrepared,
+    };
+    if (id === undefined) return;
+    this.reading = new Reading(id, connect, readSandboxEvents, {
+      state: () => this.held.state,
+      update: this.update,
+      stream: (state, refusal) => this.publish({ stream: { state, refusal } }),
+      reconnected: () => this.publish({ reconnects: this.held.reconnects + 1 }),
+      renewed: () => this.publish({ renewals: this.held.renewals + 1 }),
+      resumed: (resumedAt) => this.publish({ resumedAt }),
+      preparation: (preparation) => this.publish({ preparation }),
+    });
   }
 
   readonly snapshot = () => this.held;
@@ -69,10 +114,42 @@ export class LiveAgent {
     this.open = true;
     this.watchTime();
     return () => {
+      this.reading?.close();
       this.open = false;
       this.watchTime();
     };
   }
+
+  /** Reading needs the access that the page has confirmed. Without it everything pauses. */
+  permit(access: Access | undefined) {
+    if (this.open) this.reading?.permit(access);
+  }
+
+  /** Reads the conversation from nothing. What is on the screen stays until there is new text. */
+  readonly reload = () => this.reading?.reload() ?? false;
+
+  /** A restart was accepted. Nobody can ask for another one before the new details are here. */
+  readonly restarted = () => this.reading?.restarted();
+
+  readonly refreshDetails = () => this.reading?.refreshDetails();
+
+  /**
+   * Reads what was recorded up to now. Fails if that does not reach the present end, or if the
+   * history is not complete.
+   */
+  async catchUp(signal: AbortSignal): Promise<void> {
+    if (!this.reading) throw new Error('No Agent is open.');
+    await this.reading.catchUp(signal);
+  }
+
+  /** A command was accepted that ends in the stream, so a lost stream connects at once. */
+  readonly hurryStream = (ended?: boolean) => this.reading?.hurryStream(ended);
+
+  /** Absent unless the answer to a message carries its events. The stream pauses until `end`. */
+  readonly answer = () => this.reading?.answer();
+
+  /** Whether this error says that another account has answered. Then nothing is shown any more. */
+  readonly identityChanged = (error: unknown) => this.reading?.identityChanged(error) ?? false;
 
   readonly update = (change: SetStateAction<AgentResourceState>) => {
     if (!this.open) return;
@@ -84,7 +161,8 @@ export class LiveAgent {
         retainTerminalProjections(previous.conversation, next.conversation);
     }
     this.retain(this, next);
-    this.publish(next);
+    this.publish({ state: next });
+    this.reading?.changed();
   };
 
   /** The running response, if it is known. A reload does not end it. */
@@ -100,7 +178,7 @@ export class LiveAgent {
   readonly report = (event: StopEvent) => {
     if (event.type === 'delivery') this.delivery = event;
     this.change(event);
-    this.publish(this.held.state);
+    this.publish({});
   };
 
   /**
@@ -157,11 +235,11 @@ export class LiveAgent {
     this.facts = changeStop(this.facts, event, performance.now());
   }
 
-  private publish(state: AgentResourceState) {
+  private publish(change: Partial<LiveAgentSnapshot>) {
     this.watchTime();
-    const stop = stopState(this.facts);
-    if (state === this.held.state && stop === this.held.stop) return;
-    this.held = { state, stop };
+    const next = { ...this.held, ...change, stop: stopState(this.facts) };
+    if (sameSnapshot(this.held, next)) return;
+    this.held = next;
     for (const listener of [...this.listeners]) listener();
   }
 
@@ -196,6 +274,11 @@ function isClosed(
   );
 }
 
+function sameSnapshot(left: LiveAgentSnapshot, right: LiveAgentSnapshot) {
+  const keys = Object.keys(right) as (keyof LiveAgentSnapshot)[];
+  return keys.every((key) => left[key] === right[key]);
+}
+
 const keptAgents = 6;
 
 /** The last conversations of one account and client. They exist in memory only. */
@@ -204,6 +287,7 @@ export class LiveAgents {
 
   constructor(
     private readonly client: CmaWebClient,
+    private readonly runtime: ReadRuntime,
     private readonly viewer?: string,
   ) {}
 
@@ -211,16 +295,20 @@ export class LiveAgents {
   find(id: string | undefined): LiveAgent {
     return (
       (id === undefined ? undefined : this.kept.get(id)) ??
-      new LiveAgent(id, this.opening(id), this.retain)
+      new LiveAgent(
+        id,
+        this.opening(id),
+        this.retain,
+        (signal, place) =>
+          connect(this.client, this.runtime, id!, signal, { user: this.viewer, place }),
+        (sandboxId, signal, known) => readSandboxHistory(this.client, sandboxId, signal, known),
+      )
     );
   }
 
   private opening(id: string | undefined): AgentResourceState {
     if (id === undefined) return { status: 'idle' };
-    const retryAt = readCooldown(this.client, this.viewer, id);
-    return retryAt > Date.now()
-      ? { status: 'error', message: 'Agent is busy. Retrying automatically.', retryAt }
-      : { status: 'loading' };
+    return unopened(readCooldown(this.client, this.viewer, id));
   }
 
   private readonly retain = (agent: LiveAgent, state: AgentResourceState) => {

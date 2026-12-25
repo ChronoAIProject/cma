@@ -70,9 +70,22 @@ it('retains bootstrap admission through runtime binding, snapshot refresh, tail 
   expect(view.result.current.actionError).toBeUndefined();
   expect(journal.read()).toEqual(retained);
   const streams = () => h.fetch.mock.calls.filter(([url]) => String(url).includes('/events?'));
-  expect(
-    new URL(String(streams().at(-1)![0]), 'https://cma.example').searchParams.get('after_cursor'),
-  ).toBe(cursor(8));
+  // The stream of the opening goes on, so it also brings what was just read. Nothing shows twice.
+  expect(streams()).toHaveLength(1);
+  await act(async () => {
+    for (const { sequence, kind, response_binding } of prepared.slice(1))
+      h.durable(sequence, kind, response_binding);
+  });
+  expect(view.result.current.state).toMatchObject({
+    conversation: {
+      agentCursor: cursor(8),
+      messages: [
+        expect.objectContaining({ content: 'Original first message' }),
+        expect.objectContaining({ content: 'Original work completed' }),
+        expect.objectContaining({ content: input }),
+      ],
+    },
+  });
 
   await act(async () => {
     h.durable(9, { type: 'message', role: 'assistant', content: 'Queued work completed' });

@@ -1,7 +1,7 @@
 import { renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useOpeningPreparation } from '../useOpeningPreparation';
-import { loadAgent } from '../loadAgent';
+import { loadAgent } from '../loadAgent.fixture';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE } from '../../test/agent';
 import { cursor, harness, incarnation, item, json, page } from './controller.fixture';
 import { agentTransportJournal, clearAgentTransport } from './journal';
@@ -57,7 +57,6 @@ it('overlaps prepared replay with load admission and consumes each read only onc
     'agt_1',
     new AbortController().signal,
     false,
-    undefined,
     lineage,
     publish,
   ).then((ready) => {
@@ -121,7 +120,6 @@ it.each(['history', 'usage', 'transcript', 'head'] as const)(
       'agt_1',
       new AbortController().signal,
       false,
-      undefined,
       lineage,
       publish,
     );
@@ -159,15 +157,7 @@ it('checks the owner again before publishing a matching head while usage is pend
   });
   try {
     await expect(
-      loadAgent(
-        h.client,
-        'agt_1',
-        new AbortController().signal,
-        false,
-        undefined,
-        lineage,
-        publish,
-      ),
+      loadAgent(h.client, 'agt_1', new AbortController().signal, false, lineage, publish),
     ).rejects.toMatchObject({ name: 'IdentityChangedError' });
     expect(publish).toHaveBeenCalled();
     expect(publish).not.toHaveBeenCalledWith(
@@ -189,7 +179,7 @@ it.each(['bob', undefined])(
     // Entry succeeds; the final post-projection check must still be a new request.
     h.currentUser.mockResolvedValueOnce('alice').mockResolvedValue(owner);
     await expect(
-      loadAgent(h.client, 'agt_1', new AbortController().signal, false, undefined, lineage),
+      loadAgent(h.client, 'agt_1', new AbortController().signal, false, lineage),
     ).rejects.toMatchObject({ name: 'IdentityChangedError' });
     expect(h.snapshot).toHaveBeenCalledOnce();
     expect(h.post).not.toHaveBeenCalled();
@@ -205,7 +195,7 @@ it('refuses completed replay across a same-account sign-in epoch change', async 
   const retained = newer.retain('New sign-in request');
   const publish = vi.fn();
   await expect(
-    loadAgent(h.client, 'agt_1', new AbortController().signal, false, undefined, lineage, publish),
+    loadAgent(h.client, 'agt_1', new AbortController().signal, false, lineage, publish),
   ).rejects.toMatchObject({ name: 'IdentityChangedError' });
   expect(publish).not.toHaveBeenCalled();
   expect(h.snapshot).toHaveBeenCalledOnce();
@@ -263,14 +253,7 @@ it.each([403, 503])(
         ),
       ),
     );
-    const loading = loadAgent(
-      h.client,
-      'agt_1',
-      new AbortController().signal,
-      true,
-      undefined,
-      lineage,
-    );
+    const loading = loadAgent(h.client, 'agt_1', new AbortController().signal, true, lineage);
     if (status === 403) await expect(loading).rejects.toMatchObject({ status: 403 });
     else expect(await loading).toMatchObject({ historyLoading: false, historyUnavailable: true });
     expect(h.snapshot).toHaveBeenCalledOnce();
@@ -316,14 +299,7 @@ it('recaptures a newer fixed prefix when transcript outgrows the prepared page',
         ),
       );
   });
-  const result = await loadAgent(
-    h.client,
-    'agt_1',
-    new AbortController().signal,
-    false,
-    undefined,
-    lineage,
-  );
+  const result = await loadAgent(h.client, 'agt_1', new AbortController().signal, false, lineage);
   expect(result).toMatchObject({ historyUnavailable: false, conversation: { cursor: 4 } });
   expect(result.v2Items).toHaveLength(4);
   expect(h.snapshot).toHaveBeenCalledTimes(2);

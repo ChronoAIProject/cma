@@ -74,10 +74,19 @@ it('keeps a short reconnect quiet, reports a persistent outage, and clears it on
   await act(async () => h.gap('reconnected', null));
   await act(async () => vi.advanceTimersByTimeAsync(1000));
   expect(result.current.actionError).toBeUndefined();
+  const answer = h.fetch.getMockImplementation()!;
+  h.fetch.mockImplementation(async (input, init) => {
+    if (String(input).includes('/events?')) throw new TypeError('connection lost');
+    return answer(input, init);
+  });
   await act(async () => {
     h.fail();
     await vi.advanceTimersByTimeAsync(2600);
   });
+  expect(result.current.actionError).toContain('Live updates are reconnecting');
+  // The fourth attempt is accepted. The notice waits until something arrives.
+  h.fetch.mockImplementation(answer);
+  await act(async () => vi.advanceTimersByTimeAsync(2200));
   expect(result.current.actionError).toContain('Live updates are reconnecting');
   await act(async () => h.gap('reconnected', null));
   expect(result.current.actionError).toBeUndefined();

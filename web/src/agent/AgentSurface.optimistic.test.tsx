@@ -384,9 +384,13 @@ it('keeps correlation after a transient post-receipt identity failure without cl
 it('hides a pending preview on account change without releasing the identity-gated send', async () => {
   const { h, field, view, Agent } = await setup();
   const identity = deferred<string>();
+  const checks = h.currentUser.mock.calls.length;
   h.currentUser.mockReturnValueOnce(identity.promise);
   click();
   expect(bubbles('Immediate local message')).toHaveLength(1);
+  // The message waits for its own check. Later checks find the new account.
+  await waitFor(() => expect(h.currentUser.mock.calls.length).toBeGreaterThan(checks));
+  h.currentUser.mockResolvedValue('bob');
   view.rerender(<Agent viewer="bob" />);
   expect(
     screen.queryByText('Sending…', { selector: '.message__delivery' }),
@@ -395,5 +399,5 @@ it('hides a pending preview on account change without releasing the identity-gat
   await act(async () => identity.resolve('alice'));
   expect(h.post).not.toHaveBeenCalled();
   expect(field).not.toBeInTheDocument();
-  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('');
+  expect(await screen.findByRole('textbox', { name: 'Message' })).toHaveValue('');
 });

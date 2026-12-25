@@ -39,9 +39,10 @@ function fixture() {
     currentUser: h.currentUser,
   });
   const isCurrent = vi.fn(() => true);
-  const stop = new StopObservation(isCurrent);
+  const wake = vi.fn();
+  const stop = new StopObservation(isCurrent, wake);
   h.command.mockImplementation(async () => json(commandStatus(null)));
-  return { ...h, session, journal, stop, isCurrent };
+  return { ...h, session, journal, stop, isCurrent, wake };
 }
 
 it.each(['identity', 'get'])('aborts the sibling if the private %s read fails', async (failure) => {
@@ -65,7 +66,8 @@ it.each(['identity', 'get'])('aborts the sibling if the private %s read fails', 
   expect(authorize.mock.calls[0]?.[0]?.aborted).toBe(true);
   expect(read.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
   expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ result: 'unreadable' }));
-  expect(h.stop.takeIfCurrent()).toBeUndefined();
+  // Only for the accepted command. Its end was not read.
+  expect(h.wake).toHaveBeenCalledOnce();
   hook.unmount();
 });
 
@@ -309,4 +311,25 @@ it('keeps unchanged active Stop reads within the existing foreground allowance',
   expect(h.command.mock.calls.length).toBeLessThanOrEqual(10);
   expect(h.command.mock.calls.length).toBeGreaterThan(2);
   expect(h.control).not.toHaveBeenCalled();
+});
+
+it('brings a lost stream forward once for each accepted and each ended Stop', () => {
+  const h = fixture();
+  const receipt = { ...target, journal: h.journal };
+  expect(h.stop.admitted(receipt)).toBe(true);
+  h.stop.admitted(receipt);
+  expect(h.wake).toHaveBeenCalledOnce();
+  h.stop.completed(receipt);
+  h.stop.completed(receipt);
+  expect(h.wake).toHaveBeenCalledTimes(2);
+  h.isCurrent.mockReturnValue(false);
+  h.stop.completed({ ...receipt, commandId: 'cmd_of_an_earlier_response' });
+  expect(h.wake).toHaveBeenCalledTimes(2);
+});
+
+it('leaves the stream alone while the tab is hidden', () => {
+  const h = fixture();
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  expect(h.stop.admitted({ ...target, journal: h.journal })).toBeUndefined();
+  expect(h.wake).not.toHaveBeenCalled();
 });

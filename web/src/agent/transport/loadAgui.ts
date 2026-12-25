@@ -21,8 +21,9 @@ export async function loadAguiAgent(
   allowIncompleteHistory = false,
   lineage?: AgentLoadLineage,
   onInputReady?: (ready: ReadyAgent) => void,
-  onHistoryProgress?: (ready: ReadyAgent) => void,
-): Promise<ReadyAgent & { readonly durableEvents: readonly AgentEvent[] }> {
+): Promise<
+  ReadyAgent & { readonly durableEvents: readonly AgentEvent[]; readonly historyFailure?: unknown }
+> {
   const {
     hierarchy,
     transcript,
@@ -45,7 +46,6 @@ export async function loadAguiAgent(
       conversation: snapshot,
       historyLoading: true,
       historyUnavailable: false,
-      replayReady: true,
     });
     return { ...value, transcript, snapshot };
   });
@@ -58,8 +58,8 @@ export async function loadAguiAgent(
   const durableEvents: AgentEvent[] = [];
   let cursor = 0;
   let historyUnavailable = false;
+  let historyFailure: unknown;
   const preview = withUsage(snapshot, usage);
-  let previewPublished = onInputReady !== undefined;
   for (;;) {
     let page;
     try {
@@ -67,6 +67,7 @@ export async function loadAguiAgent(
     } catch (error) {
       if (signal.aborted || !allowIncompleteHistory || !transientReadFailure(error)) throw error;
       historyUnavailable = true;
+      historyFailure = error;
       break;
     }
     signal.throwIfAborted();
@@ -75,17 +76,6 @@ export async function loadAguiAgent(
     if (page.next === undefined) break;
     if (page.next <= cursor) throw new Error('Agent event pagination did not advance.');
     cursor = page.next;
-    // Publish the transcript once so older tool calls never appear newly active.
-    if (!previewPublished) {
-      onHistoryProgress?.({
-        detail,
-        workspace,
-        conversation: preview,
-        historyLoading: true,
-        historyUnavailable: false,
-      });
-      previewPublished = true;
-    }
   }
   conversation = historyUnavailable
     ? preview
@@ -100,6 +90,6 @@ export async function loadAguiAgent(
     durableEvents,
     historyLoading: false,
     historyUnavailable,
-    replayReady: true,
+    historyFailure,
   };
 }

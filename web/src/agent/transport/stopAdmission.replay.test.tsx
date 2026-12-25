@@ -51,7 +51,7 @@ async function active() {
 async function disconnect(h: ReturnType<typeof harness>) {
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(1);
-  // Four clean closes at the same cursor. The next regular reconnect is due in 4 s.
+  // Four clean closes at the same cursor. The next regular reconnect is due in 2.5 s.
   for (const wait of [500, 1000, 2000, 0]) {
     await act(async () => h.end());
     await advance(wait);
@@ -104,7 +104,7 @@ it('keeps the regular reconnect deadline if the early tail closes without progre
   await advance(0);
   expect(h.streaming).toBe(true);
   await act(async () => h.end());
-  await advance(3999);
+  await advance(2499);
   expect(h.streaming).toBe(false);
   await advance(1);
   expect(h.streaming).toBe(true);

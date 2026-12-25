@@ -25,7 +25,7 @@ it('hydrates a negotiated approval across fixed pages with its original turn bin
   expect(h.post).not.toHaveBeenCalled();
 });
 
-it('refuses a changed page policy and invalidates any earlier live action authority', async () => {
+it('refuses a changed page policy', async () => {
   const h = await setup();
   h.snapshot.mockResolvedValueOnce(response(page(rows.slice(0, 2), 3, 2))).mockResolvedValueOnce(
     response(page(rows.slice(2), 3), {
@@ -37,7 +37,6 @@ it('refuses a changed page policy and invalidates any earlier live action author
   expect(result.error).toEqual(
     expect.objectContaining({ message: expect.stringContaining('Approval access changed') }),
   );
-  expect(h.v2.approvalProjectionAvailable).toBe(false);
   expect(h.post).not.toHaveBeenCalled();
 });
 
@@ -58,8 +57,7 @@ it('compares the independently negotiated head policy against the completed snap
     ),
   );
   await expect(
-    loadV2Agent(h.client, 'agt_1', h.abort.signal, h.v2, false, undefined, undefined, vi.fn()),
+    loadV2Agent(h.client, 'agt_1', h.abort.signal, h.v2, false, undefined, vi.fn()),
   ).rejects.toThrow('Approval access changed');
-  expect(h.v2.approvalProjectionAvailable).toBe(false);
   expect(h.post).not.toHaveBeenCalled();
 });

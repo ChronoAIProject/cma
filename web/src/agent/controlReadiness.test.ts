@@ -3,7 +3,11 @@ import { AGENT_DETAIL } from '../test/agent';
 import { workspaceFixture } from '../test/hierarchy';
 import { conversationFromTranscript } from './conversation';
 import type { AgentResourceState } from './controllerTypes';
-import { controlBaselineReady, responseControlAvailability } from './controlReadiness';
+import {
+  controlBaselineReady,
+  responseControlAvailability,
+  restartPending,
+} from './controlReadiness';
 import { harness } from './transport/controller.fixture';
 
 const ready = {
@@ -12,6 +16,14 @@ const ready = {
   workspace: workspaceFixture(),
   conversation: conversationFromTranscript({ agentId: 'agt_1', throughSeq: 0, turns: [] }),
 } as const;
+it('waits for an accepted restart only while the Agent is still shown as stopped', () => {
+  const restarting = (status: typeof AGENT_DETAIL.status) =>
+    restartPending({ ...ready, restarting: true, detail: { ...AGENT_DETAIL, status } });
+  expect(restarting('stopped')).toBe(true);
+  expect(restarting('ready')).toBe(false);
+  expect(restarting('starting')).toBe(false);
+  expect(restartPending({ ...ready, detail: { ...AGENT_DETAIL, status: 'stopped' } })).toBe(false);
+});
 it('requires a matching ready Agent and current access even with complete history', () => {
   for (const state of [
     { status: 'idle' },

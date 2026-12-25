@@ -18,9 +18,11 @@ it('shows the last reply immediately without replaying historical Thinking as ev
   h.snapshot
     .mockResolvedValueOnce(json(page([item(1, { type: 'turn_started', turn_sequence: 1 })], 4, 1)))
     .mockReturnValueOnce(remaining.promise);
-  const result = h.start();
-  await waitFor(() => expect(h.progress).toHaveBeenCalledOnce());
-  expect(h.progress.mock.calls[0]![0]).toMatchObject({
+  const show = vi.fn();
+  const result = h.start(true, show);
+  await waitFor(() => expect(h.snapshot).toHaveBeenCalledTimes(2));
+  const shown = show.mock.calls.length;
+  expect(show.mock.lastCall![0]).toMatchObject({
     historyLoading: true,
     v2Items: [],
     conversation: {
@@ -49,7 +51,7 @@ it('shows the last reply immediately without replaying historical Thinking as ev
       v2Items: expect.arrayContaining([expect.objectContaining({ sequence: 4 })]),
     },
   });
-  expect(h.progress).toHaveBeenCalledOnce();
+  expect(show).toHaveBeenCalledTimes(shown);
   expect(
     new URL(h.snapshot.mock.calls[0]![0], 'https://fixture.invalid').searchParams.get('limit'),
   ).toBe('200');
@@ -86,16 +88,7 @@ it.each([
       ),
     );
     const publish = vi.fn();
-    const loading = loadV2Agent(
-      h.client,
-      'agt_1',
-      h.abort.signal,
-      h.v2,
-      true,
-      undefined,
-      undefined,
-      publish,
-    );
+    const loading = loadV2Agent(h.client, 'agt_1', h.abort.signal, h.v2, true, undefined, publish);
     try {
       await waitFor(() =>
         expect(publish).toHaveBeenCalledWith(
@@ -167,10 +160,11 @@ it('uses the current transcript active turn rather than a historical turn start'
         ),
       ),
     );
-  const result = await h.start();
+  const show = vi.fn();
+  const result = await h.start(true, show);
   expect(result.error).toBeUndefined();
-  expect(h.progress).toHaveBeenCalledOnce();
-  expect(h.progress.mock.calls[0]![0].conversation.activeRunId).toBe('5');
+  const turns = show.mock.calls.map(([ready]) => ready.conversation.activeRunId);
+  expect(new Set(turns.filter(Boolean))).toEqual(new Set(['5']));
   expect(result.value?.conversation.activeRunId).toBe('5');
   expect(result.value?.v2Items).toHaveLength(5);
 });

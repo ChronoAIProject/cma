@@ -1,9 +1,21 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { QueryObserver } from '@tanstack/react-query';
 import { ApiError, raceWithAbortSignal } from '@cma/client';
 import { expired, readOptions, ready, updateReadResult } from './readOptions';
 import { useResourceAuthority, useResourceQueryClient } from './resourceQuery';
-import { queryReadRuntime, retainReadRuntime, type ReadRuntime } from './readRuntime';
+import {
+  canObservePage,
+  queryReadRuntime,
+  retainReadRuntime,
+  type ReadRuntime,
+} from './readRuntime';
 import type { ReadIdentity } from './readIdentity';
 import { readDelayUntil, readInterval, type ReadClass } from './readPolicy';
 
@@ -83,6 +95,16 @@ export interface ReadSubscription<T> {
 }
 
 export const useReadRuntime = () => queryReadRuntime(useResourceQueryClient()!);
+
+/** Whether a person can see the page and it can reach the server. */
+export function usePageObserved() {
+  const runtime = useReadRuntime();
+  const subscribe = useCallback(
+    (notify: () => void) => retainReadRuntime(runtime, notify, notify),
+    [runtime],
+  );
+  return useSyncExternalStore(subscribe, canObservePage);
+}
 
 interface RecoveryPlan {
   readonly next?: number;

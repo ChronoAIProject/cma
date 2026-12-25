@@ -40,15 +40,12 @@ export function useAgentActions({
   verifyInput,
   actionAbortRef,
   actionKindRef,
-  replayAbortRef,
   stateRef,
   keys,
   v2,
   setPending,
   setActionError,
-  setReplayRevision,
   setRequestRevision,
-  applyLive,
   reload,
   errorMessage,
   onIdentityChange,
@@ -155,7 +152,7 @@ export function useAgentActions({
         if (typeof approval === 'string' && mode === 'send') onRefused?.();
         return;
       }
-      if (session === undefined) replayAbortRef.current?.abort();
+      const answer = session === undefined ? live.answer() : undefined;
       const approving = typeof approval !== 'string';
       const { controller, isCurrent, release } = startAction(
         { actionAbortRef, actionKindRef, setPending, setActionError },
@@ -362,7 +359,7 @@ export function useAgentActions({
                 }
                 if (event.type === 'RUN_FINISHED' || event.type === 'RUN_ERROR')
                   observation.settle();
-                applyLive(event);
+                answer?.read(event);
               };
               if (legacyKey) return legacy?.authorize(controller.signal).then(apply);
               apply();
@@ -434,18 +431,17 @@ export function useAgentActions({
             retainedInput,
           );
       } finally {
+        answer?.end();
         settleStop();
         if (release()) {
           setInitialSend(false);
           setRequestRevision((value) => value + 1);
-          if (session === undefined) setReplayRevision((value) => value + 1);
         }
       }
     },
     [
       canSpend,
       agentId,
-      applyLive,
       client,
       context,
       currentCommandsBlocked,
@@ -464,10 +460,8 @@ export function useAgentActions({
       reportFundingRefusal,
       live,
       options.viewerId,
-      replayAbortRef,
       setActionError,
       setPending,
-      setReplayRevision,
       setRequestRevision,
     ],
   );
@@ -496,7 +490,7 @@ export function useAgentActions({
       await session?.authorize(signal);
       keys.settle(scope);
       options.onHierarchyChange?.();
-      reload();
+      live.restarted();
     } catch (error: unknown) {
       reportFailure(error, signal);
     } finally {
@@ -513,7 +507,6 @@ export function useAgentActions({
     keys,
     setPending,
     setActionError,
-    setReplayRevision,
     setRequestRevision,
     reload,
     options,

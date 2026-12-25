@@ -34,8 +34,13 @@ export function usePresentedRetainedInputs(
     session: AgentV2Session,
     key: string,
   ) => (outcome?: 'accepted' | 'refused') => void,
+  renewals = 0,
 ) {
-  const [checked, setChecked] = useState<{ session: AgentV2Session; key: string }>();
+  const [checked, setChecked] = useState<{
+    session: AgentV2Session;
+    key: string;
+    renewals: number;
+  }>();
   const legacyInput = legacy?.journal.saved.legacySuggestion.read();
   const session = v2 ?? legacy;
   const key =
@@ -49,7 +54,7 @@ export function usePresentedRetainedInputs(
   const checkingInputReceipt =
     session !== undefined &&
     key !== undefined &&
-    (checked?.session !== session || checked.key !== key);
+    (checked?.session !== session || checked.key !== key || checked.renewals !== renewals);
   useEffect(() => {
     if (!session || key === undefined || !checkingInputReceipt) return;
     const controller = new AbortController();
@@ -68,10 +73,10 @@ export function usePresentedRetainedInputs(
         if (!controller.signal.aborted) onIdentityChange(error);
       })
       .finally(() => {
-        if (!controller.signal.aborted) setChecked({ session, key });
+        if (!controller.signal.aborted) setChecked({ session, key, renewals });
       });
     return () => controller.abort();
-  }, [checkingInputReceipt, key, onIdentityChange, recoverInputError, session, v2]);
+  }, [checkingInputReceipt, key, onIdentityChange, recoverInputError, renewals, session, v2]);
 
   const retained = v2?.pending();
   const inputCoolingDown = useRetryCooldown(retained?.inputRetryAt);

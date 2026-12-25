@@ -260,11 +260,13 @@ it('honors Retry-After when an explicit Stop history check is throttled', async 
   const read = vi.spyOn(h.client, 'readAgent');
   read.mockRejectedValueOnce(new ApiError(429, 'Busy', 'rate_limited', undefined, 10_000));
   await act(async () => check());
+  // The conversation stays on the page while it is read again, and so does what is known of Stop.
   expect(view.result.current.state).toMatchObject({
-    status: 'error',
-    retryAt: Date.now() + 10_000,
+    status: 'ready',
+    historyUnavailable: true,
+    historyRetryAt: Date.now() + 10_000,
+    conversation: { activeRunId: '1' },
   });
-  // The page shows the wait instead of the conversation. What is known of the Stop stays.
   expect(view.result.current.stop).toMatchObject({ phase: 'stopping', overdue: true });
   const reads = read.mock.calls.length;
   act(() => {

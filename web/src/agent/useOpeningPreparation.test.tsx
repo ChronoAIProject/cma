@@ -2,7 +2,7 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { harness } from './transport/controller.fixture';
 import { useOpeningPreparation } from './useOpeningPreparation';
-import { loadAgent } from './loadAgent';
+import { loadAgent } from './loadAgent.fixture';
 import { agentTransportJournal } from './transport/journal';
 
 beforeEach(() => sessionStorage.clear());

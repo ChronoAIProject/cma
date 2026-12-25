@@ -206,6 +206,9 @@ it.each(['admitted', 'unknown'] as const)(
     if (outcome === 'admitted') {
       expect(screen.queryByRole('button', { name: 'Try stopping again' })).toBeNull();
       expect(status('Stopping…')).toHaveLength(1);
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      const streams = h.fetch.mock.calls.filter(([url]) => String(url).includes('/events?'));
+      expect(streams).toHaveLength(2);
       await act(async () => h.durable(2, { type: 'turn_cancelled', turn_sequence: 1 }));
       expect(status('Stopping…')).toHaveLength(0);
     } else {

@@ -7,6 +7,7 @@ import { act, renderHook } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { CommandKeys } from '../api/client';
+import { createReadRuntime } from '../data/readRuntime';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from '../test/agent';
 import { workspaceFixture } from '../test/hierarchy';
 import { useAgentActions } from './actions';
@@ -20,7 +21,7 @@ function options(): AgentActionOptions {
   return {
     agentId: 'agt_1',
     client,
-    live: new LiveAgents(client).find('agt_1'),
+    live: new LiveAgents(client, createReadRuntime()).find('agt_1'),
     displayed: { status: 'loading' },
     historyIncomplete: false,
     commandsBlocked: false,
@@ -28,7 +29,6 @@ function options(): AgentActionOptions {
     inputAvailability: { allowed: true },
     actionAbortRef: { current: undefined },
     actionKindRef: { current: undefined },
-    replayAbortRef: { current: undefined },
     stateRef: {
       current: {
         status: 'ready',
@@ -40,9 +40,7 @@ function options(): AgentActionOptions {
     keys: new CommandKeys(),
     setPending: vi.fn(),
     setActionError: vi.fn(),
-    setReplayRevision: vi.fn(),
     setRequestRevision: vi.fn(),
-    applyLive: vi.fn(),
     reload: vi.fn(),
     errorMessage: String,
     onIdentityChange: () => false,

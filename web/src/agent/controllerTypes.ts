@@ -13,6 +13,7 @@ import type {
 import type { QueuedInputsControl } from './transport/queuedInputsStatus';
 import type { SelectedRetiredAgent } from '../useDeletionNoticeReconciliation';
 import type { RetainedAgentRead } from './retainedHistory';
+import type { SetupAuthority } from './usePreparation';
 
 export type MessageAcceptance =
   { readonly commandId: string; readonly responseId: string } | { readonly runId: string };
@@ -54,9 +55,7 @@ export interface AgentController {
   readonly inputAvailability: SandboxInputAvailability;
   readonly resourceAvailability: SandboxResourceAvailability;
   readonly progressObservation?: ReturnType<typeof useSandboxInput>['progressObservation'];
-  readonly setupAuthority?: ReturnType<
-    typeof import('./preparationProgress').usePreparationProgress
-  >;
+  readonly setupAuthority?: SetupAuthority;
   readonly pending?: AgentCommand;
   readonly initialSendPending?: boolean;
   readonly actionError?: string;

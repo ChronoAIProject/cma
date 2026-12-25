@@ -1,18 +1,8 @@
 import { SandboxFundingError } from '@cma/client';
-import {
-  useCallback,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type SetStateAction,
-  type Dispatch,
-  type RefObject,
-} from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
 import type { AgentV2Session } from './transport/client';
 import type { AgentActionOptions } from './actionOptions';
-import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import { isAgentAccessIssue } from './controllerError';
-import { IdentityChangedError, isIdentityChanged } from './transport/identity';
 
 export interface InputErrorOwner {
   readonly session: AgentV2Session;
@@ -77,29 +67,6 @@ export function useAgentActionError() {
     };
   }, []);
   return [error?.message, setActionError, recoverInputError] as const;
-}
-
-export function useAgentIdentityChange(
-  actionAbort: RefObject<AbortController | undefined>,
-  replayAbort: RefObject<AbortController | undefined>,
-  setPending: Dispatch<SetStateAction<AgentCommand | undefined>>,
-  setActionError: SetActionError,
-  setStreamError: Dispatch<SetStateAction<string | undefined>>,
-  setState: Dispatch<SetStateAction<AgentResourceState>>,
-) {
-  return useCallback(
-    (error: unknown) => {
-      if (!isIdentityChanged(error)) return false;
-      actionAbort.current?.abort();
-      replayAbort.current?.abort();
-      setPending(undefined);
-      setActionError(undefined);
-      setStreamError(undefined);
-      setState({ status: 'error', message: new IdentityChangedError().message });
-      return true;
-    },
-    [actionAbort, replayAbort, setPending, setActionError, setStreamError, setState],
-  );
 }
 
 export function useActionFailureReporter({

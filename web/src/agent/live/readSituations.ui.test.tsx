@@ -27,6 +27,20 @@ const longHistory = (service: ReadService) => {
   service.finishTurn('agt_1', 'First answer');
   service.turn('agt_1', 'Second question', 'Second answer');
 };
+const longRunning = (service: ReadService) => {
+  longHistory(service);
+  service.startTurn('agt_1', 'Third question');
+};
+const busyHistory = (service: ReadService) => {
+  oneTurn(service);
+  service.next('events', refuse(429, 'rate_limited', 20));
+};
+/** The answer about the head is there before the first page of the history. */
+const firstPageLater = (service: ReadService) =>
+  service.next('events', async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return json(service.log('agt_1').page(service.state.pageSize));
+  });
 const lost = (times: number) => Array.from({ length: times }, () => 'lost' as const);
 
 /** Opens a conversation and waits until it is complete. */
@@ -50,7 +64,7 @@ describe('opening, new protocol', () => {
         "20 ms:   no longer | notice: Agent access: loading",
         "30 ms: protocol + agent + workspace + transcript + usage",
         "40 ms: account",
-        "50 ms: account + events + head",
+        "50 ms: events + head + account",
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | notice: Loading conversation activity. (quiet)",
         "70 ms: account",
@@ -78,7 +92,7 @@ describe('opening, new protocol', () => {
         "10 ms:   shows | notice: Agent access: loading",
         "20 ms: account",
         "20 ms:   no longer | notice: Agent access: loading",
-        "30 ms: account + agent + workspace + transcript + usage + events + head",
+        "30 ms: agent + workspace + transcript + usage + events + head",
         "40 ms: account",
         "50 ms: account",
         "60 ms: account",
@@ -91,6 +105,7 @@ describe('opening, new protocol', () => {
     stage.close();
   });
 
+  // One account check admits the stream and the next page of the history.
   it('O3: loads several pages', async () => {
     const stage = await openStage({ before: longHistory });
     expect(await stage.during(500)).toMatchInlineSnapshot(`
@@ -104,12 +119,12 @@ describe('opening, new protocol', () => {
         "20 ms:   no longer | notice: Agent access: loading",
         "30 ms: protocol + agent + workspace + transcript + usage",
         "40 ms: account",
-        "50 ms: account + events + head",
+        "50 ms: events + head + account",
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
         "70 ms: account",
-        "80 ms: account + events after 2",
-        "90 ms: queue + stream after 10 + account",
+        "80 ms: account + stream after 10 + events after 2",
+        "90 ms: queue + account",
         "100 ms: account",
         "110 ms: events after 4",
         "120 ms: account",
@@ -119,6 +134,107 @@ describe('opening, new protocol', () => {
         "160 ms: account",
         "170 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
         "170 ms:   shows | status: Ready",
+      ]
+    `);
+    stage.close();
+  });
+
+  // In a browser the short answer about the head is there first. The order of O3 stays.
+  it('O12: reads the next page beside the stream if the head was faster', async () => {
+    const stage = await openStage({
+      before: (service) => {
+        longHistory(service);
+        firstPageLater(service);
+      },
+    });
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "0 ms:   shows | notice: checking",
+        "10 ms: access + permissions",
+        "10 ms:   no longer | notice: checking",
+        "10 ms:   shows | notice: Agent access: loading",
+        "20 ms: account",
+        "20 ms:   no longer | notice: Agent access: loading",
+        "30 ms: protocol + agent + workspace + transcript + usage",
+        "40 ms: account",
+        "50 ms: events + head + account",
+        "60 ms: account",
+        "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
+        "70 ms: account",
+        "80 ms: account + stream after 10 + events after 2",
+        "90 ms: queue + account",
+        "100 ms: account",
+        "110 ms: events after 4",
+        "120 ms: account",
+        "130 ms: events after 6",
+        "140 ms: account",
+        "150 ms: events after 8",
+        "160 ms: account",
+        "170 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "170 ms:   shows | status: Ready",
+      ]
+    `);
+    stage.close();
+  });
+
+  // The head was read right before a question arrived, the first page right after it. The stream
+  // starts at the head, so it brings the start of the turn once more and then its end.
+  it('O13: ends an answer whose start the head did not know', async () => {
+    let usage!: ReturnType<ReadService['hold']>;
+    const stage = await openStage({
+      before: (service) => {
+        oneTurn(service);
+        service.next('head', json(service.log('agt_1').head()));
+        service.startTurn('agt_1', 'Second question');
+        firstPageLater(service);
+        usage = service.hold('usage');
+      },
+    });
+    const { service } = stage;
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "0 ms:   shows | notice: checking",
+        "10 ms: access + permissions",
+        "10 ms:   no longer | notice: checking",
+        "10 ms:   shows | notice: Agent access: loading",
+        "20 ms: account",
+        "20 ms:   no longer | notice: Agent access: loading",
+        "30 ms: protocol + agent + workspace + transcript + usage",
+        "40 ms: account",
+        "50 ms: events + head + account",
+        "60 ms: account",
+        "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | notice: Loading conversation activity. (quiet) | notice: Checking response controls… | stop: not possible",
+        "70 ms: account",
+        "70 ms:   no longer | person: Second question | notice: Checking response controls… | stop: not possible",
+        "80 ms: account + stream after 4",
+        "90 ms: account + queue",
+        "90 ms:   shows | person: Second question | stop: possible",
+        "100 ms: account",
+        "110 ms: account",
+        "120 ms: account",
+        "130 ms: account",
+        "140 ms: queue",
+        "150 ms: account",
+      ]
+    `);
+    await stage.does(() => service.finishTurn('agt_1', 'Second answer'));
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "0 ms:   no longer | stop: possible",
+        "0 ms:   shows | agent: Second answer",
+        "10 ms: queue + account",
+        "20 ms: account",
+      ]
+    `);
+    usage(json(service.log('agt_1').usage()));
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "10 ms: account",
+        "20 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "20 ms:   shows | status: Ready",
       ]
     `);
     stage.close();
@@ -144,7 +260,7 @@ describe('opening, new protocol', () => {
         "20 ms:   no longer | notice: Agent access: loading",
         "30 ms: protocol + agent + workspace + transcript + usage",
         "40 ms: account",
-        "50 ms: account + events + head",
+        "50 ms: events + head + account",
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | person: Third question | notice: Loading conversation activity. (quiet) | notice: Checking response controls… | stop: not possible",
         "70 ms: account",
@@ -211,12 +327,12 @@ describe('opening, new protocol', () => {
         "20 ms:   no longer | notice: Agent access: loading",
         "30 ms: protocol + agent + workspace + transcript + usage",
         "40 ms: account",
-        "50 ms: account + events + head",
+        "50 ms: events + head + account",
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
         "70 ms: account",
-        "80 ms: account + events",
-        "90 ms: queue + stream after 8 + account",
+        "80 ms: account + stream after 8 + events",
+        "90 ms: queue + account",
         "100 ms: account",
         "110 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
         "110 ms:   shows | status: Ready",
@@ -276,12 +392,12 @@ describe('opening, new protocol', () => {
         "20 ms:   no longer | notice: Agent access: loading",
         "30 ms: protocol + agent + workspace + transcript + usage",
         "40 ms: account",
-        "50 ms: account + events + head",
+        "50 ms: events + head + account",
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
         "70 ms: account",
-        "80 ms: account + events after 2",
-        "90 ms: queue + stream after 10 + account",
+        "80 ms: account + stream after 10 + events after 2",
+        "90 ms: queue + account",
         "100 ms: account",
         "110 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
         "110 ms:   shows | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
@@ -312,12 +428,8 @@ describe('opening, new protocol', () => {
         "64250 ms: account",
         "64260 ms: events after 8",
         "64270 ms: account",
-        "64280 ms: cancelled: stream after 10 + account",
         "64280 ms:   no longer | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
         "64280 ms:   shows | status: Ready",
-        "64290 ms: account + stream after 10",
-        "64300 ms: queue + account",
-        "64310 ms: account",
       ]
     `);
     stage.close();
@@ -342,7 +454,7 @@ describe('opening, new protocol', () => {
         "20 ms:   no longer | notice: Agent access: loading",
         "30 ms: protocol + agent + workspace + transcript + usage",
         "40 ms: account",
-        "50 ms: account + events + head",
+        "50 ms: events + head + account",
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | notice: Loading conversation activity. (quiet) | notice: Checking response controls… | stop: not possible",
         "70 ms: events after 2",
@@ -412,16 +524,8 @@ describe('opening, new protocol', () => {
     stage.close();
   });
 
-  const historyRefused = () =>
-    openStage({
-      before: (service) => {
-        oneTurn(service);
-        service.next('events', refuse(429, 'rate_limited', 20));
-      },
-    });
-
-  it('O9: repairs the history after 5 seconds, although the server named a later time', async () => {
-    const stage = await historyRefused();
+  it('O9: repairs the history at the time that the server named', async () => {
+    const stage = await openStage({ before: busyHistory });
     expect(await stage.during(30_000)).toMatchInlineSnapshot(`
       [
         "0 ms: account",
@@ -433,47 +537,65 @@ describe('opening, new protocol', () => {
         "20 ms:   no longer | notice: Agent access: loading",
         "30 ms: protocol + agent + workspace + transcript + usage",
         "40 ms: account",
-        "50 ms: account + events + head",
+        "50 ms: events + head + account",
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | notice: Loading conversation activity. (quiet)",
         "70 ms: account",
-        "80 ms: account",
-        "80 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
-        "80 ms:   shows | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
-        "90 ms: queue + stream after 4 + account",
+        "80 ms: account + stream after 4",
+        "90 ms: queue + account",
+        "90 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "90 ms:   shows | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
         "100 ms: account",
-        "5080 ms: account",
-        "5090 ms: agent + workspace + transcript + usage + events",
-        "5100 ms: account",
-        "5110 ms: cancelled: stream after 4 + account",
-        "5110 ms:   no longer | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
-        "5110 ms:   shows | status: Ready",
-        "5120 ms: account + stream after 4",
-        "5130 ms: queue + account",
-        "5140 ms: account",
+        "20090 ms: account",
+        "20100 ms: agent + workspace + transcript + usage + events",
+        "20110 ms: account",
+        "20120 ms:   no longer | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
+        "20120 ms:   shows | status: Ready",
       ]
     `);
     stage.close();
   });
 
-  it('O9: loads a refused history at once on request', async () => {
-    const stage = await historyRefused();
+  it('O9: waits for that time also on request', async () => {
+    const stage = await openStage({ before: busyHistory });
     await stage.during(500);
     await stage.press('Load again');
-    expect(await stage.during(500)).toMatchInlineSnapshot(`
+    expect(await stage.during(500)).toMatchInlineSnapshot(`[]`);
+    stage.close();
+  });
+
+  it('O11: opens again after the server has failed', async () => {
+    const stage = await openStage({
+      before: (service) => {
+        oneTurn(service);
+        service.next('agent', refuse(503, 'unavailable'));
+      },
+    });
+    expect(await stage.during(5000)).toMatchInlineSnapshot(`
       [
-        "0 ms: cancelled: stream after 4 + account",
-        "0 ms:   no longer | title: Agent 1 | status: Status unavailable | person: First question | agent: First answer | notice: Earlier activity could not be loaded. Retrying…",
-        "10 ms: agent + workspace + transcript + usage + events + head",
+        "0 ms: account",
+        "0 ms:   shows | notice: checking",
+        "10 ms: access + permissions",
+        "10 ms:   no longer | notice: checking",
+        "10 ms:   shows | notice: Agent access: loading",
         "20 ms: account",
-        "30 ms: account",
-        "30 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | notice: Loading conversation activity. (quiet)",
+        "20 ms:   no longer | notice: Agent access: loading",
+        "30 ms: protocol + agent + workspace + transcript + usage",
         "40 ms: account",
-        "40 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
-        "40 ms:   shows | status: Ready",
-        "50 ms: account + stream after 4",
-        "60 ms: queue + account",
-        "70 ms: account",
+        "50 ms: events + head + cancelled: events + cancelled: head",
+        "50 ms:   shows | notice: Opening Agent | notice: Busy, retrying in some seconds…",
+        "1050 ms: account",
+        "1060 ms: agent + workspace + transcript + usage + events + head",
+        "1070 ms: account",
+        "1080 ms: account",
+        "1080 ms:   no longer | notice: Opening Agent | notice: Busy, retrying in some seconds…",
+        "1080 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | notice: Loading conversation activity. (quiet)",
+        "1090 ms: account",
+        "1090 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "1090 ms:   shows | status: Ready",
+        "1100 ms: account + stream after 4",
+        "1110 ms: queue + account",
+        "1120 ms: account",
       ]
     `);
     stage.close();
@@ -497,12 +619,12 @@ describe('opening, new protocol', () => {
         "20 ms:   no longer | notice: Agent access: loading",
         "30 ms: protocol + agent + workspace + transcript + usage",
         "40 ms: account",
-        "50 ms: account + events + head",
+        "50 ms: events + head + account",
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
         "70 ms: account",
-        "80 ms: account + events after 2",
-        "90 ms: queue + stream after 10 + account + cancelled: stream after 10 + cancelled: stream after 10 + cancelled: account + cancelled: queue",
+        "80 ms: account + stream after 10 + events after 2",
+        "90 ms: queue + account + cancelled: stream after 10 + cancelled: account + cancelled: queue",
         "90 ms:   no longer | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
         "90 ms:   shows | notice: Agent unavailable",
       ]
@@ -533,7 +655,7 @@ describe('opening, new protocol', () => {
         "20 ms:   no longer | notice: Agent access: loading",
         "30 ms: protocol + agent + workspace + transcript + usage",
         "40 ms: account",
-        "50 ms: account + events + head",
+        "50 ms: events + head + account",
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
         "70 ms: events after 2",
@@ -563,7 +685,7 @@ describe('opening, older protocol', () => {
         "50 ms: account",
         "60 ms: account",
         "70 ms: agent + workspace + transcript + usage",
-        "80 ms: old events after 0 + old stream after 10",
+        "80 ms: old stream after 10 + old events after 0",
         "80 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
         "90 ms: old events after 2",
         "100 ms: old events after 4",
@@ -600,7 +722,7 @@ describe('opening, older protocol', () => {
         "50 ms: account",
         "60 ms: account",
         "70 ms: agent + workspace + transcript + usage",
-        "80 ms: old events after 0 + old stream after 10",
+        "80 ms: old stream after 10 + old events after 0",
         "80 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
         "90 ms: old events after 2",
         "100 ms: cancelled: old stream after 10",
@@ -626,7 +748,7 @@ describe('opening, older protocol', () => {
     stage.close();
   });
 
-  it('L5: loads again after a Stop', async () => {
+  it('L5: keeps the conversation while it is loaded again after a Stop', async () => {
     const stage = await opened({ protocol: 'v1', before: running });
     await stage.press('Stop response');
     expect(await stage.during(500)).toMatchInlineSnapshot(`
@@ -635,12 +757,10 @@ describe('opening, older protocol', () => {
         "0 ms:   no longer | status: Working | notice: Working | stop: possible",
         "0 ms:   shows | status: Stopping | notice: Stopping… | stop: not possible",
         "10 ms: refresh the sidebar + cancelled: old stream after 6 + account",
-        "10 ms:   no longer | title: Agent 1 | status: Stopping | person: First question | agent: First answer | person: Second question | notice: Stopping… | stop: not possible",
-        "20 ms: account",
-        "30 ms: agent + workspace + transcript + usage",
-        "40 ms: old events after 0 + old stream after 6",
-        "40 ms:   shows | title: Agent 1 | status: Stopping | person: First question | agent: First answer | person: Second question | notice: Loading conversation activity. (quiet) | notice: Stopping… | stop: not possible",
-        "50 ms:   no longer | notice: Loading conversation activity. (quiet)",
+        "10 ms:   shows | notice: Loading conversation activity. (quiet)",
+        "20 ms: agent + workspace + transcript + usage",
+        "30 ms: old stream after 6 + old events after 0",
+        "40 ms:   no longer | notice: Loading conversation activity. (quiet)",
       ]
     `);
     await stage.does(() =>
@@ -669,7 +789,7 @@ describe('return and change of Agent', () => {
         "10 ms:   no longer | notice: Agent access: loading",
         "20 ms: protocol + agent (agt_2) + workspace + transcript (agt_2) + usage (agt_2)",
         "30 ms: account",
-        "40 ms: account + events (agt_2) + head (agt_2)",
+        "40 ms: events (agt_2) + head (agt_2) + account",
         "50 ms: account",
         "50 ms:   shows | title: Agent 2 | status: Loading activity | notice: Loading conversation activity. (quiet)",
         "60 ms: account",
@@ -694,6 +814,78 @@ describe('return and change of Agent', () => {
         "30 ms: queue + account",
         "30 ms:   shows | person: Second question | agent: Second answer",
         "40 ms: account",
+      ]
+    `);
+    stage.close();
+  });
+
+  // The pointer reaches the link a moment before it is pressed.
+  it('A8: ends what was prepared for a conversation that is complete', async () => {
+    const stage = await opened();
+    await stage.open('home');
+    await stage.during(500);
+    await stage.point('agt_1');
+    expect(await stage.during(2)).toMatchInlineSnapshot(`
+      [
+        "0 ms: access",
+      ]
+    `);
+    await stage.open('agt_1');
+    await stage.point('agt_1', false);
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: access + permissions",
+        "0 ms:   shows | title: Agent 1 | status: Ready | person: First question | agent: First answer | notice: Loading Agent settings…",
+        "8 ms: account",
+        "10 ms:   no longer | notice: Loading Agent settings…",
+        "18 ms: account",
+        "28 ms: agent + workspace + queue + stream after 4 + account",
+        "38 ms: account",
+        "48 ms: account",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('A9: reads a conversation once if it was left while its history was loading', async () => {
+    const stage = await openStage({ before: longHistory });
+    await stage.during(105);
+    await stage.open('home');
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: cancelled: stream after 10 + cancelled: account",
+        "0 ms:   no longer | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet)",
+      ]
+    `);
+    await stage.point('agt_1');
+    expect(await stage.during(2)).toMatchInlineSnapshot(`
+      [
+        "0 ms: access",
+      ]
+    `);
+    await stage.open('agt_1');
+    await stage.point('agt_1', false);
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: access + permissions",
+        "0 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | person: Second question | agent: Second answer | notice: Loading conversation activity. (quiet) | notice: Loading Agent settings…",
+        "8 ms: account",
+        "10 ms:   no longer | notice: Loading Agent settings…",
+        "18 ms: account + agent + workspace + transcript + usage + events + head",
+        "28 ms: queue + account",
+        "38 ms: account",
+        "48 ms: account",
+        "58 ms: account",
+        "68 ms: account + stream after 10 + events after 2",
+        "78 ms: queue + account",
+        "88 ms: account + events after 4",
+        "98 ms: account",
+        "108 ms: events after 6",
+        "118 ms: account",
+        "128 ms: events after 8",
+        "138 ms: account",
+        "148 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "148 ms:   shows | status: Ready",
       ]
     `);
     stage.close();
@@ -725,23 +917,19 @@ describe('return and change of Agent', () => {
     `);
     expect(await stage.during(10_000)).toMatchInlineSnapshot(`
       [
-        "4510 ms: account",
-        "4520 ms: agent + workspace + transcript + usage + events",
-        "4530 ms: account",
-        "4540 ms: events after 2",
-        "4550 ms: account",
-        "4560 ms: events after 4",
-        "4570 ms: account",
-        "4580 ms: events after 6",
-        "4590 ms: account",
-        "4600 ms: events after 8",
-        "4610 ms: account",
-        "4620 ms: cancelled: stream after 10 + account",
-        "4620 ms:   no longer | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
-        "4620 ms:   shows | status: Ready",
-        "4630 ms: account + stream after 10",
-        "4640 ms: queue + account",
-        "4650 ms: account",
+        "3610 ms: account",
+        "3620 ms: agent + workspace + transcript + usage + events",
+        "3630 ms: account",
+        "3640 ms: events after 2",
+        "3650 ms: account",
+        "3660 ms: events after 4",
+        "3670 ms: account",
+        "3680 ms: events after 6",
+        "3690 ms: account",
+        "3700 ms: events after 8",
+        "3710 ms: account",
+        "3720 ms:   no longer | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
+        "3720 ms:   shows | status: Ready",
       ]
     `);
     stage.close();
@@ -761,7 +949,7 @@ describe('return and change of Agent', () => {
         "20 ms:   no longer | notice: Agent access: loading",
         "30 ms: protocol + agent + workspace + transcript + usage",
         "40 ms: account",
-        "50 ms: account + events + head",
+        "50 ms: events + head + account",
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | notice: Loading conversation activity. (quiet)",
         "70 ms: account",
@@ -782,7 +970,7 @@ describe('return and change of Agent', () => {
         "10 ms:   no longer | notice: Agent access: loading",
         "20 ms: protocol + agent (agt_2) + workspace + transcript (agt_2) + usage (agt_2)",
         "30 ms: account",
-        "40 ms: account + events (agt_2) + head (agt_2)",
+        "40 ms: events (agt_2) + head (agt_2) + account",
         "50 ms: account",
         "50 ms:   shows | title: Agent 2 | status: Loading activity | person: Another question | agent: Another answer | notice: Loading conversation activity. (quiet)",
         "60 ms: account",
@@ -796,23 +984,268 @@ describe('return and change of Agent', () => {
     stage.close();
   });
 
-  it('A4: loads everything again on request', async () => {
+  it('A4: keeps the conversation while it is loaded again on request', async () => {
     const stage = await opened();
     await stage.press('Load again');
     expect(await stage.during(500)).toMatchInlineSnapshot(`
       [
         "0 ms: cancelled: stream after 4 + account",
-        "0 ms:   no longer | title: Agent 1 | status: Ready | person: First question | agent: First answer",
+        "0 ms:   no longer | status: Ready",
+        "0 ms:   shows | status: Loading activity | notice: Loading conversation activity. (quiet)",
         "10 ms: agent + workspace + transcript + usage + events + head",
         "20 ms: account",
         "30 ms: account",
-        "30 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | notice: Loading conversation activity. (quiet)",
         "40 ms: account",
         "40 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
         "40 ms:   shows | status: Ready",
         "50 ms: account + stream after 4",
+        "60 ms: queue",
+        "70 ms: account",
+      ]
+    `);
+    stage.close();
+  });
+});
+
+describe('a conversation that is loaded again', () => {
+  it('A5: shows a long one part by part and goes on with its running answer', async () => {
+    const stage = await opened({ before: longRunning });
+    const { service } = stage;
+    const history = service.hold('events');
+    await stage.press('Load again');
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: cancelled: stream after 12 + account",
+        "0 ms:   no longer | status: Working | notice: Working",
+        "0 ms:   shows | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "10 ms: agent + workspace + transcript + usage + events + head",
+        "20 ms: account",
+        "30 ms: account",
+        "30 ms:   no longer | stop: possible",
+        "30 ms:   shows | notice: Checking response controls… | stop: not possible",
+        "40 ms: account",
+        "40 ms:   no longer | notice: Checking response controls… | stop: not possible",
+        "40 ms:   shows | stop: possible",
+        "50 ms: account + stream after 12",
         "60 ms: queue + account",
         "70 ms: account",
+      ]
+    `);
+    await stage.does(() => service.finishTurn('agt_1', 'Third answer'));
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "0 ms:   no longer | stop: possible",
+        "0 ms:   shows | agent: Third answer",
+        "10 ms: queue + account",
+        "20 ms: account",
+      ]
+    `);
+    history(json(service.log('agt_1').page(2)));
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "10 ms: account",
+        "20 ms: events after 2",
+        "30 ms: account",
+        "40 ms: events after 4",
+        "50 ms: account",
+        "60 ms: events after 6",
+        "70 ms: account",
+        "80 ms: events after 8",
+        "90 ms: account",
+        "100 ms: events after 10",
+        "110 ms: account",
+        "120 ms: events after 12",
+        "130 ms: account",
+        "140 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "140 ms:   shows | status: Ready",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('A5: keeps the old text while only the position of the new one is there', async () => {
+    const stage = await opened({ before: longRunning });
+    const { service } = stage;
+    const text = service.hold('transcript');
+    const history = service.hold('events');
+    await stage.press('Load again');
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: cancelled: stream after 12 + account",
+        "0 ms:   no longer | status: Working | notice: Working",
+        "0 ms:   shows | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "10 ms: agent + workspace + transcript + usage + events + head",
+        "20 ms: account",
+        "30 ms: account",
+      ]
+    `);
+    await stage.does(() => service.finishTurn('agt_1', 'Third answer'));
+    text(json(service.log('agt_1').transcript()));
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "10 ms: account",
+        "20 ms: account",
+        "30 ms: account + stream after 12",
+        "40 ms: queue + account",
+        "40 ms:   no longer | stop: possible",
+        "40 ms:   shows | agent: Third answer",
+        "50 ms: account",
+        "60 ms: account",
+        "70 ms: account",
+        "80 ms: queue",
+        "90 ms: account",
+      ]
+    `);
+    history(json(service.log('agt_1').page(2)));
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "10 ms: account",
+        "20 ms: events after 2",
+        "30 ms: account",
+        "40 ms: events after 4",
+        "50 ms: account",
+        "60 ms: events after 6",
+        "70 ms: account",
+        "80 ms: events after 8",
+        "90 ms: account",
+        "100 ms: events after 10",
+        "110 ms: account",
+        "120 ms: events after 12",
+        "130 ms: account",
+        "140 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "140 ms:   shows | status: Ready",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('A7: keeps the text and its stream if nothing of the new one could be read', async () => {
+    const stage = await opened({ before: running });
+    const { service } = stage;
+    service.next('transcript', refuse(503, 'unavailable'));
+    service.next('events', refuse(503, 'unavailable'));
+    await stage.press('Load again');
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: cancelled: stream after 6 + account",
+        "0 ms:   no longer | status: Working | notice: Working",
+        "0 ms:   shows | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "10 ms: agent + workspace + transcript + usage + events + head",
+        "20 ms: account",
+        "30 ms: account",
+        "40 ms: account",
+        "50 ms: account",
+        "50 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "50 ms:   shows | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
+        "60 ms: stream after 6",
+      ]
+    `);
+    await stage.does(() => service.finishTurn('agt_1', 'Second answer'));
+    expect(await stage.during(10_000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "0 ms:   no longer | stop: possible",
+        "0 ms:   shows | agent: Second answer",
+        "10 ms: queue + account",
+        "20 ms: account",
+        "4550 ms: account",
+        "4560 ms: agent + workspace + transcript + usage + events",
+        "4570 ms: account",
+        "4580 ms: account",
+        "4580 ms:   no longer | status: Status unavailable | notice: Earlier activity could not be loaded. Retrying…",
+        "4580 ms:   shows | status: Ready",
+        "4590 ms: queue",
+        "4600 ms: account",
+      ]
+    `);
+    stage.close();
+  });
+
+  const stopped = (service: ReadService) => {
+    longHistory(service);
+    service.state.details.agt_1 = { status: 'stopped', restart_available: true };
+  };
+
+  it('A6: shows that a restarted Agent runs while its history cannot be read', async () => {
+    const stage = await opened({ before: stopped });
+    const { service } = stage;
+    service.state.details.agt_1 = { status: 'ready' };
+    service.next('agent', refuse(503, 'unavailable'), refuse(503, 'unavailable'));
+    service.next('events', ...Array.from({ length: 5 }, () => refuse(503, 'unavailable')));
+    await stage.press('Restart Agent');
+    expect(await stage.during(30_000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "0 ms:   no longer | restart: possible",
+        "0 ms:   shows | restart: not possible",
+        "10 ms: restart",
+        "20 ms: account",
+        "30 ms: refresh the sidebar + cancelled: stream after 10 + account",
+        "30 ms:   shows | notice: Loading conversation activity. (quiet)",
+        "40 ms: agent + workspace + transcript + usage + events + head",
+        "50 ms: cancelled: workspace + cancelled: transcript + cancelled: usage + cancelled: events + cancelled: head + account",
+        "50 ms:   no longer | notice: Loading conversation activity. (quiet)",
+        "50 ms:   shows | notice: Earlier activity could not be loaded. Retrying…",
+        "60 ms: stream after 10",
+        "1050 ms: account",
+        "1060 ms: account + agent + workspace",
+        "1070 ms: agent + workspace + transcript + usage + events",
+        "6070 ms: account",
+        "6080 ms: agent + workspace",
+        "6090 ms: account",
+        "6100 ms:   no longer | status: Agent stopped | restart: not possible",
+        "6100 ms:   shows | status: Status unavailable",
+        "21080 ms: account",
+        "21090 ms: agent + workspace + transcript + usage + events",
+        "29510 ms: account",
+        "29520 ms: permissions",
+      ]
+    `);
+    expect(await stage.canSend()).toBe(true);
+    stage.close();
+  });
+
+  it('A6: shows the new details of a restarted Agent before its history', async () => {
+    const stage = await opened({ before: stopped });
+    const { service } = stage;
+    service.state.details.agt_1 = { status: 'ready' };
+    const history = service.hold('events');
+    await stage.press('Restart Agent');
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "0 ms:   no longer | restart: possible",
+        "0 ms:   shows | restart: not possible",
+        "10 ms: restart",
+        "20 ms: account",
+        "30 ms: refresh the sidebar + cancelled: stream after 10 + account",
+        "30 ms:   shows | notice: Loading conversation activity. (quiet)",
+        "40 ms: agent + workspace + transcript + usage + events + head",
+        "50 ms: account",
+        "60 ms: account",
+        "60 ms:   no longer | status: Agent stopped | restart: not possible",
+        "60 ms:   shows | status: Loading activity",
+        "70 ms: account",
+        "80 ms: account + stream after 10",
+        "90 ms: queue",
+        "100 ms: account",
+      ]
+    `);
+    history(json(service.log('agt_1').page(2)));
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "10 ms: account",
+        "20 ms: events after 2",
+        "30 ms: account",
+        "40 ms: events after 4",
+        "50 ms: account",
+        "60 ms: events after 6",
+        "70 ms: account",
+        "80 ms: events after 8",
+        "90 ms: account",
+        "100 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "100 ms:   shows | status: Ready",
       ]
     `);
     stage.close();
@@ -839,7 +1272,7 @@ describe('stream', () => {
     const stage = await opened();
     stage.service.next('stream', ...lost(9));
     await stage.does(stage.service.endStreams);
-    expect(await stage.during(40_000)).toMatchInlineSnapshot(`
+    expect(await stage.during(50_000)).toMatchInlineSnapshot(`
       [
         "250 ms: account",
         "260 ms: stream after 4",
@@ -852,22 +1285,22 @@ describe('stream', () => {
         "3820 ms: stream after 4",
         "7830 ms: account",
         "7840 ms: stream after 4",
-        "12850 ms: account",
-        "12860 ms: stream after 4",
-        "17870 ms: account",
-        "17880 ms: stream after 4",
-        "22890 ms: account",
-        "22900 ms: stream after 4",
-        "27910 ms: account",
-        "27920 ms: stream after 4",
+        "15850 ms: account",
+        "15860 ms: stream after 4",
+        "23870 ms: account",
+        "23880 ms: stream after 4",
         "29510 ms: account",
         "29520 ms: permissions",
-        "32930 ms: account",
-        "32940 ms: stream after 4",
-        "32950 ms: account",
-        "32950 ms:   no longer | notice: Live updates are reconnecting. Recorded activity is retained.",
-        "32960 ms: queue",
-        "32970 ms: account",
+        "31890 ms: account",
+        "31900 ms: stream after 4",
+        "39910 ms: account",
+        "39920 ms: stream after 4",
+        "47930 ms: account",
+        "47940 ms: stream after 4",
+        "47950 ms: account",
+        "47950 ms:   no longer | notice: Live updates are reconnecting. Recorded activity is retained.",
+        "47960 ms: queue",
+        "47970 ms: account",
       ]
     `);
     stage.close();
@@ -883,11 +1316,11 @@ describe('stream', () => {
     expect(await stage.during(1000)).toMatchInlineSnapshot(`
       [
         "0 ms:   shows | person: Second question | agent: Second answer",
-        "125 ms: account",
-        "135 ms: stream after 8",
-        "145 ms: account",
-        "155 ms: queue",
-        "165 ms: account",
+        "250 ms: account",
+        "260 ms: stream after 8",
+        "270 ms: account",
+        "280 ms: queue",
+        "290 ms: account",
       ]
     `);
     stage.close();
@@ -910,12 +1343,12 @@ describe('stream', () => {
         "3820 ms: stream after 4",
         "7830 ms: account",
         "7840 ms: stream after 4",
-        "12850 ms: account",
-        "12860 ms: stream after 4",
-        "12870 ms: account",
-        "12870 ms:   no longer | notice: Live updates are reconnecting. Recorded activity is retained.",
-        "12880 ms: queue",
-        "12890 ms: account",
+        "15850 ms: account",
+        "15860 ms: stream after 4",
+        "15870 ms: account",
+        "15870 ms:   no longer | notice: Live updates are reconnecting. Recorded activity is retained.",
+        "15880 ms: queue",
+        "15890 ms: account",
       ]
     `);
     stage.close();
@@ -957,12 +1390,12 @@ describe('stream', () => {
         "7850 ms: account",
         "7860 ms: queue",
         "7870 ms: account",
-        "12850 ms: account",
-        "12860 ms: stream after 4",
-        "12870 ms: account",
-        "12870 ms:   no longer | notice: Live updates are reconnecting. Recorded activity is retained.",
-        "12880 ms: queue",
-        "12890 ms: account",
+        "15850 ms: account",
+        "15860 ms: stream after 4",
+        "15870 ms: account",
+        "15870 ms:   no longer | notice: Live updates are reconnecting. Recorded activity is retained.",
+        "15880 ms: queue",
+        "15890 ms: account",
       ]
     `);
     stage.close();
@@ -1017,7 +1450,7 @@ describe('stream', () => {
     await stage.does(service.endStreams);
     await stage.during(9000);
     await stage.press('Stop response');
-    expect(await stage.during(12_000)).toMatchInlineSnapshot(`
+    expect(await stage.during(20_000)).toMatchInlineSnapshot(`
       [
         "0 ms: account + controls",
         "0 ms:   no longer | status: Working | stop: possible",
@@ -1036,19 +1469,21 @@ describe('stream', () => {
         "1070 ms: account",
         "3080 ms: account + command",
         "3090 ms: account",
-        "3850 ms: account",
-        "3860 ms: stream after 6",
-        "3870 ms: account",
-        "3880 ms: queue",
-        "3890 ms: account",
+        "6850 ms: account",
+        "6860 ms: stream after 6",
+        "6870 ms: account",
+        "6880 ms: queue",
+        "6890 ms: account",
         "7100 ms: account + command",
         "7110 ms: account",
-        "8870 ms: account",
-        "8880 ms: stream after 6",
-        "8890 ms: account",
-        "8890 ms:   no longer | notice: Live updates are reconnecting. Recorded activity is retained.",
-        "8900 ms: queue",
-        "8910 ms: account",
+        "14870 ms: account",
+        "14880 ms: stream after 6",
+        "14890 ms: account",
+        "14890 ms:   no longer | notice: Live updates are reconnecting. Recorded activity is retained.",
+        "14900 ms: queue",
+        "14910 ms: account",
+        "15120 ms: account + command",
+        "15130 ms: account",
       ]
     `);
     stage.close();
@@ -1074,13 +1509,19 @@ describe('stream', () => {
     await stage.does(stage.service.endStreams);
     expect(await stage.during(60_000)).toMatchInlineSnapshot(`
       [
-        "500 ms: old stream after 4",
-        "1510 ms: old stream after 4",
-        "3520 ms: old stream after 4",
-        "7530 ms: old stream after 4",
-        "7540 ms:   shows | notice: Live Agent updates are unavailable. CMA could not be reached. Check your connection, then try again.",
+        "250 ms: old stream after 4",
+        "760 ms: old stream after 4",
+        "1770 ms: old stream after 4",
+        "2500 ms:   shows | notice: Live updates are reconnecting. Recorded activity is retained.",
+        "3780 ms: old stream after 4",
+        "7790 ms: old stream after 4",
+        "15800 ms: old stream after 4",
+        "23810 ms: old stream after 4",
         "29510 ms: account",
         "29520 ms: permissions",
+        "31820 ms: old stream after 4",
+        "39830 ms: old stream after 4",
+        "42340 ms:   no longer | notice: Live updates are reconnecting. Recorded activity is retained.",
         "59520 ms: account",
         "59530 ms: permissions",
       ]
@@ -1158,7 +1599,7 @@ describe('hidden tab, access and account', () => {
     stage.close();
   });
 
-  it('H1: connects at once on return, although the server named a later time', async () => {
+  it('H1: waits for the time that the server named, also after the return', async () => {
     const stage = await opened();
     stage.service.next('stream', refuse(429, 'rate_limited', 30));
     await stage.does(stage.service.endStreams);
@@ -1170,9 +1611,13 @@ describe('hidden tab, access and account', () => {
       [
         "0 ms: account",
         "10 ms: access + permissions",
-        "20 ms: account + stream after 4",
+        "20 ms: account",
         "30 ms: queue",
         "40 ms: account",
+        "2520 ms:   shows | notice: Live updates are reconnecting. Recorded activity is retained.",
+        "24270 ms: account",
+        "24280 ms: stream after 4",
+        "24290 ms:   no longer | notice: Live updates are reconnecting. Recorded activity is retained.",
       ]
     `);
     stage.close();
@@ -1197,22 +1642,118 @@ describe('hidden tab, access and account', () => {
       [
         "0 ms: account",
         "10 ms: access + permissions",
-        "20 ms: account + stream after 10",
+        "20 ms: account",
         "30 ms: agent + workspace + transcript + usage + queue + events + head",
         "40 ms: account",
-        "50 ms: account + cancelled: stream after 10 + cancelled: account + account",
-        "60 ms: account",
+        "50 ms: account + cancelled: account + account",
+        "60 ms: account + stream after 10",
         "70 ms: account + events after 2",
-        "80 ms: queue + stream after 10 + account",
+        "80 ms: queue + account",
+        "90 ms: account + events after 4",
+        "100 ms: account",
+        "110 ms: events after 6",
+        "120 ms: account",
+        "130 ms: events after 8",
+        "140 ms: account",
+        "150 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "150 ms:   shows | status: Ready",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('H3: goes on with a running answer before that history is there', async () => {
+    const stage = await openStage({
+      before: (service) => {
+        longRunning(service);
+        service.next('events', json(service.log('agt_1').page(2)), new Promise(() => {}));
+      },
+    });
+    const { service } = stage;
+    await stage.during(500);
+    await stage.hide();
+    await stage.during(5000);
+    const head = service.hold('head');
+    const history = service.hold('events');
+    await stage.show();
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "10 ms: access + permissions",
+        "20 ms: account",
+        "20 ms:   no longer | stop: not possible",
+        "20 ms:   shows | stop: possible",
+        "30 ms: agent + workspace + transcript + usage + queue + events + head",
+        "40 ms: account",
+        "50 ms: account + cancelled: account",
+        "50 ms:   no longer | stop: possible",
+        "50 ms:   shows | notice: Checking response controls… | stop: not possible",
+      ]
+    `);
+    const position = json(service.log('agt_1').head());
+    await stage.does(() => service.finishTurn('agt_1', 'Third answer'));
+    expect(await stage.during(500)).toMatchInlineSnapshot(`[]`);
+    head(position);
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "10 ms: account",
+        "20 ms: stream after 12 + account",
+        "20 ms:   no longer | notice: Checking response controls… | stop: not possible",
+        "20 ms:   shows | stop: possible",
+        "30 ms: queue + account + cancelled: account + account",
+        "30 ms:   no longer | stop: possible",
+        "30 ms:   shows | agent: Third answer",
+        "40 ms: account",
+        "50 ms: account",
+        "60 ms: account",
+        "70 ms: queue",
+        "80 ms: account",
+      ]
+    `);
+    history(json(service.log('agt_1').page(2)));
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "10 ms: account",
+        "20 ms: events after 2",
+        "30 ms: account",
+        "40 ms: events after 4",
+        "50 ms: account",
+        "60 ms: events after 6",
+        "70 ms: account",
+        "80 ms: events after 8",
         "90 ms: account",
-        "100 ms: events after 4",
+        "100 ms: events after 10",
         "110 ms: account",
-        "120 ms: events after 6",
+        "120 ms: events after 12",
         "130 ms: account",
-        "140 ms: events after 8",
-        "150 ms: account",
-        "160 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
-        "160 ms:   shows | status: Ready",
+        "140 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "140 ms:   shows | status: Ready",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('H1: shows an answer that ended while the tab was hidden', async () => {
+    const stage = await opened({ before: running });
+    await stage.hide();
+    await stage.does(() => stage.service.finishTurn('agt_1', 'Second answer'));
+    await stage.during(1000);
+    await stage.show();
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "10 ms: access + permissions",
+        "20 ms: account + stream after 6",
+        "20 ms:   no longer | stop: not possible",
+        "20 ms:   shows | stop: possible",
+        "30 ms: queue + account",
+        "30 ms:   no longer | status: Working | notice: Working | stop: possible",
+        "30 ms:   shows | status: Ready | agent: Second answer",
+        "40 ms: account",
+        "50 ms: account",
+        "60 ms: account",
+        "70 ms: queue",
+        "80 ms: account",
       ]
     `);
     stage.close();
@@ -1245,6 +1786,45 @@ describe('hidden tab, access and account', () => {
         "20 ms: account + stream after 4",
         "30 ms: queue",
         "40 ms: account",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('H5: loads an incomplete history again once the page is online', async () => {
+    const stage = await openStage({
+      before: (service) => {
+        longHistory(service);
+        service.next('events', json(service.log('agt_1').page(2)), new Promise(() => {}));
+      },
+    });
+    await stage.during(500);
+    await stage.setOnline(false);
+    expect(await stage.during(5000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: cancelled: events after 2 + cancelled: stream after 10",
+      ]
+    `);
+    await stage.setOnline(true);
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "10 ms: access + permissions",
+        "20 ms: account",
+        "30 ms: agent + workspace + transcript + usage + queue + events + head",
+        "40 ms: account",
+        "50 ms: account + cancelled: account + account",
+        "60 ms: account + stream after 10",
+        "70 ms: account + events after 2",
+        "80 ms: queue + account",
+        "90 ms: account + events after 4",
+        "100 ms: account",
+        "110 ms: events after 6",
+        "120 ms: account",
+        "130 ms: events after 8",
+        "140 ms: account",
+        "150 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "150 ms:   shows | status: Ready",
       ]
     `);
     stage.close();
@@ -1313,6 +1893,33 @@ describe('hidden tab, access and account', () => {
         "40 ms: account",
         "50 ms: events + head + cancelled: events + cancelled: head",
         "50 ms:   shows | notice: Agent unavailableYour sign-in has expired. Reload the page to sign in again.",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('H6: tries again when the person comes back to the tab', async () => {
+    const stage = await opening(403, 'forbidden');
+    await stage.during(1000);
+    await stage.hide();
+    await stage.during(1000);
+    await stage.show();
+    expect(await stage.during(500)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "10 ms: access + permissions",
+        "20 ms: account",
+        "30 ms: agent + workspace + transcript + usage + events + head",
+        "40 ms: account",
+        "50 ms: account",
+        "50 ms:   no longer | notice: Agent unavailableYou do not have access to this Agent.",
+        "50 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | notice: Loading conversation activity. (quiet)",
+        "60 ms: account",
+        "60 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "60 ms:   shows | status: Ready",
+        "70 ms: account + stream after 4",
+        "80 ms: queue + account",
+        "90 ms: account",
       ]
     `);
     stage.close();
@@ -1417,7 +2024,7 @@ describe('hidden tab, access and account', () => {
         "20 ms:   no longer | notice: Agent access: loading",
         "30 ms: protocol + agent + workspace + transcript + usage",
         "40 ms: account",
-        "50 ms: account + events + head",
+        "50 ms: events + head + account",
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | notice: Loading conversation activity. (quiet) | notice: Only the owner can send messages to this agent.",
         "70 ms: account",
@@ -1444,10 +2051,10 @@ describe('hidden tab, access and account', () => {
         "10 ms: access + permissions",
         "10 ms:   no longer | title: Agent 1 | status: Ready | person: First question | agent: First answer",
         "10 ms:   shows | notice: Agent access: loading",
-        "20 ms: account",
+        "20 ms: account + stream after 4",
         "20 ms:   no longer | notice: Agent access: loading",
         "20 ms:   shows | title: Agent 1 | status: Ready | person: First question | agent: First answer",
-        "30 ms: account + stream after 4 + agent + workspace + transcript + usage + events + head",
+        "30 ms: account",
         "40 ms: agent + workspace + queue + account",
         "50 ms: account",
         "60 ms: account",
@@ -1528,6 +2135,60 @@ describe('details and preparation', () => {
     stage.close();
   });
 
+  it('D4: waits for the time that the server named for the details, also in a new visit', async () => {
+    const stage = await opened();
+    stage.service.next('agent', refuse(429, 'rate_limited', 20));
+    await stage.press('Refresh the details');
+    await stage.during(1000);
+    await stage.open('home');
+    await stage.during(1000);
+    await stage.open('agt_1');
+    expect(await stage.during(25_000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: access + permissions",
+        "0 ms:   shows | title: Agent 1 | status: Ready | person: First question | agent: First answer | notice: Loading Agent settings…",
+        "10 ms: account",
+        "10 ms:   no longer | notice: Loading Agent settings…",
+        "20 ms: account + stream after 4",
+        "30 ms: queue + account",
+        "40 ms: account",
+        "18020 ms: account",
+        "18030 ms: agent + workspace",
+        "18040 ms: account",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('D5: says why nothing is shown when the details are refused while a repair waits', async () => {
+    const stage = await openStage({ before: busyHistory });
+    await stage.during(500);
+    stage.service.next('agent', refuse(403, 'forbidden'));
+    await stage.press('Refresh the details');
+    expect(await stage.during(25_000)).toMatchInlineSnapshot(`
+      [
+        "0 ms: account",
+        "10 ms: agent + workspace",
+        "20 ms: cancelled: workspace + cancelled: stream after 4",
+        "20 ms:   no longer | title: Agent 1 | status: Status unavailable | person: First question | agent: First answer | notice: Earlier activity could not be loaded. Retrying…",
+        "20 ms:   shows | notice: Opening Agent | notice: Busy, retrying in some seconds…",
+        "19590 ms: account",
+        "19600 ms: agent + workspace + transcript + usage + events + head",
+        "19610 ms: account",
+        "19620 ms: account",
+        "19620 ms:   no longer | notice: Opening Agent | notice: Busy, retrying in some seconds…",
+        "19620 ms:   shows | title: Agent 1 | status: Loading activity | person: First question | agent: First answer | notice: Loading conversation activity. (quiet)",
+        "19630 ms: account",
+        "19630 ms:   no longer | status: Loading activity | notice: Loading conversation activity. (quiet)",
+        "19630 ms:   shows | status: Ready",
+        "19640 ms: account + stream after 4",
+        "19650 ms: queue + account",
+        "19660 ms: account",
+      ]
+    `);
+    stage.close();
+  });
+
   const starting = {
     status: 'starting',
     ready_at: undefined,
@@ -1550,7 +2211,7 @@ describe('details and preparation', () => {
         "20 ms:   no longer | notice: Agent access: loading",
         "30 ms: protocol + agent + workspace + transcript + usage",
         "40 ms: account",
-        "50 ms: account + events + head",
+        "50 ms: events + head + account",
         "60 ms: account",
         "60 ms:   shows | notice: Getting its cloud computer ready",
         "70 ms: account",
@@ -1599,18 +2260,14 @@ describe('details and preparation', () => {
         "520 ms:   no longer | status: Preparing",
         "520 ms:   shows | status: Working | notice: Working",
         "530 ms: account",
-        "540 ms: sandbox events",
+        "540 ms: sandbox events + refresh the sidebar",
         "550 ms: sandbox events",
-        "560 ms: refresh the sidebar + cancelled: stream after 0 + account",
-        "570 ms: account + stream after 2",
-        "580 ms: queue + account",
-        "590 ms: account",
-        "2060 ms: account",
-        "2070 ms: agent",
-        "2980 ms: account",
-        "2990 ms: agent",
-        "4800 ms: account",
-        "4810 ms: agent",
+        "2040 ms: account",
+        "2050 ms: agent",
+        "2960 ms: account",
+        "2970 ms: agent",
+        "4780 ms: account",
+        "4790 ms: agent",
       ]
     `);
     await stage.does(() => stage.service.finishTurn('agt_1', 'The first answer'));
@@ -1629,18 +2286,14 @@ describe('details and preparation', () => {
         "0 ms:   shows | agent: The first answer",
         "10 ms: queue + account",
         "20 ms: account",
+        "2400 ms: account",
+        "2410 ms: agent",
         "2420 ms: account",
-        "2430 ms: agent",
+        "2430 ms: agent + workspace + transcript + usage + events",
         "2440 ms: account",
-        "2450 ms: agent + workspace + transcript + usage + events",
-        "2460 ms: account",
-        "2470 ms: sandbox events",
-        "2480 ms: refresh the sidebar + cancelled: stream after 2 + account",
-        "2480 ms:   no longer | status: Working",
-        "2480 ms:   shows | status: Ready",
-        "2490 ms: account + stream after 4",
-        "2500 ms: queue + account",
-        "2510 ms: account",
+        "2450 ms: sandbox events + refresh the sidebar",
+        "2450 ms:   no longer | status: Working",
+        "2450 ms:   shows | status: Ready",
       ]
     `);
     stage.close();
@@ -1654,6 +2307,65 @@ describe('details and preparation', () => {
       [
         "0 ms: account",
         "10 ms: agent",
+      ]
+    `);
+    stage.close();
+  });
+});
+
+describe('a preparation', () => {
+  const starting = (service: ReadService) => {
+    oneTurn(service);
+    service.state.details.agt_1 = { status: 'starting', ready_at: undefined };
+  };
+
+  it('P4: takes its notice back once the server has answered again', async () => {
+    const stage = await opened({ before: starting });
+    stage.service.next('agent', 'lost');
+    expect(await stage.during(8000)).toMatchInlineSnapshot(`
+      [
+        "490 ms: account",
+        "500 ms: agent",
+        "510 ms:   shows | notice: Preparation progress could not be refreshed. Reconnecting.",
+        "5510 ms: account",
+        "5520 ms: agent",
+        "5530 ms:   no longer | notice: Preparation progress could not be refreshed. Reconnecting.",
+        "7330 ms: account",
+        "7340 ms: agent",
+      ]
+    `);
+    stage.close();
+  });
+
+  it('P5: refreshes the sidebar at the end, also the second time', async () => {
+    const stage = await opened({ before: starting });
+    stage.service.state.details.agt_1 = {};
+    expect(await stage.during(3000)).toMatchInlineSnapshot(`
+      [
+        "490 ms: account",
+        "500 ms: agent",
+        "510 ms: account",
+        "520 ms: agent + workspace + transcript + usage + events",
+        "530 ms: account",
+        "540 ms: sandbox events + refresh the sidebar",
+        "540 ms:   no longer | status: Preparing",
+        "540 ms:   shows | status: Ready",
+      ]
+    `);
+    stage.service.state.details.agt_1 = { status: 'starting', ready_at: undefined };
+    await stage.press('Refresh the details');
+    await stage.during(500);
+    stage.service.state.details.agt_1 = {};
+    expect(await stage.during(3000)).toMatchInlineSnapshot(`
+      [
+        "450 ms: account",
+        "460 ms: agent",
+        "470 ms: account",
+        "480 ms: agent + workspace + transcript + usage + events",
+        "490 ms: account",
+        "500 ms: sandbox events + refresh the sidebar",
+        "500 ms:   no longer | status: Preparing",
+        "500 ms:   shows | status: Ready",
       ]
     `);
     stage.close();
@@ -1731,7 +2443,7 @@ describe('Stop and queue', () => {
     await stage.reload();
     expect(await stage.during(5000)).toMatchInlineSnapshot(`
       [
-        "0 ms: cancelled: stop + cancelled: stream after 6 + account",
+        "0 ms: cancelled: stream after 6 + cancelled: stop + account",
         "0 ms:   no longer | title: Agent 1 | status: Stopping | person: First question | agent: First answer | person: Second question | notice: Stopping… | stop: not possible",
         "0 ms:   shows | notice: checking",
         "10 ms: access + permissions",
@@ -1739,12 +2451,12 @@ describe('Stop and queue', () => {
         "10 ms:   shows | notice: Agent access: loading",
         "20 ms: account",
         "20 ms:   no longer | notice: Agent access: loading",
-        "30 ms: account + agent + workspace + transcript + usage + events + head",
+        "30 ms: agent + workspace + transcript + usage + events + head",
         "40 ms: account",
         "50 ms: account",
         "60 ms: account + account",
         "60 ms:   shows | title: Agent 1 | status: Working | person: First question | agent: First answer | person: Second question | notice: Working | notice: Checking Stop request… | stop: not possible",
-        "70 ms: look up the Stop + account + stream after 6",
+        "70 ms: account + stream after 6 + look up the Stop",
         "80 ms: queue + account",
         "80 ms:   no longer | notice: Working | notice: Checking Stop request…",
         "80 ms:   shows | notice: The reply is still running.",
@@ -1781,7 +2493,7 @@ describe('Stop and queue', () => {
         "20 ms:   no longer | notice: Agent access: loading",
         "30 ms: protocol + agent + workspace + transcript + usage",
         "40 ms: account",
-        "50 ms: account + events + head",
+        "50 ms: events + head + account",
         "60 ms: account",
         "60 ms:   shows | title: Agent 1 | status: Loading activity | person: The first request | notice: Loading conversation activity. (quiet) | notice: Checking response controls… | stop: not possible",
         "70 ms: account + controls",

@@ -1,3 +1,4 @@
+import type { V2AgentEventItem } from '@cma/client';
 import type { AgentDetail, AgentLiveEvent, WorkspaceDetail } from '../../api/types';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from '../transport/client';
@@ -24,10 +25,13 @@ export interface LoadRequest {
   /** Workspace and Sandbox, if the check of access has named them. */
   readonly place?: Place;
   /**
-   * Whether to show what is there before the history is, and to end with `unavailable` if the
-   * history has a gap. Without it a load ends complete or fails.
+   * Whether to forget what streams have brought. Such a load shows what is there before the
+   * history is, and ends with `unavailable` if the history has a gap. Otherwise it completes what
+   * is held, and ends complete or fails.
    */
-  readonly parts: boolean;
+  readonly anew: boolean;
+  /** The first load of a visit. It uses what pointing at the link has just read. */
+  readonly arriving?: boolean;
   /** The account was just checked. What was read right before may be shown. */
   readonly onChecked?: () => void;
 }
@@ -35,9 +39,12 @@ export interface LoadRequest {
 export interface LoadedPart {
   readonly details: Details;
   readonly history: History;
-  /** The stream can start at the position of this part. */
-  readonly streamable: boolean;
-  readonly change: Change;
+  /** Absent while nothing of the conversation is there yet. */
+  readonly change?: Change;
+  /** Why the history has a gap, if a request was refused. */
+  readonly failure?: unknown;
+  /** The recorded events of the new protocol. They say what became of a Stop that this tab saved. */
+  readonly items?: readonly V2AgentEventItem[];
 }
 
 export interface FollowRequest {
@@ -66,9 +73,12 @@ export type StreamFact =
 export interface Connection {
   /** Reports each part as soon as it may be shown and ends with the last one. */
   readonly load: (request: LoadRequest, show: (part: LoadedPart) => void) => Promise<void>;
+  /** For a conversation that is complete. Everything else that was prepared for it ends. */
   readonly readDetails: (place: Place, signal: AbortSignal) => Promise<Details>;
   /** The detail alone, for an Agent that is being prepared. */
   readonly readDetail: (signal: AbortSignal) => Promise<AgentDetail>;
+  /** Whether the conversation has a position. Text that is shown early does not have one yet. */
+  readonly canFollow: (conversation: ConversationState, history: History) => boolean;
   /** One stream. It ends when the server closes it and fails with the error otherwise. */
   readonly follow: (request: FollowRequest, report: (fact: StreamFact) => void) => Promise<void>;
   /**
@@ -79,7 +89,7 @@ export interface Connection {
     from: ConversationState,
     report: (fact: StreamFact) => void,
   ) => (event: AgentLiveEvent) => void;
-  /** For the places that still send with it. Part D removes it. */
+  /** For everything that is sent. This connection only reads. */
   readonly session?: AgentV2Session;
 }
 

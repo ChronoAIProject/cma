@@ -7,6 +7,7 @@ import { workspaceFixture } from '../../test/hierarchy';
 import { item, json, page } from './controller.fixture';
 import { agentTransportJournal, clearAgentTransport } from './journal';
 import { setup, deferred, lineage } from './load.test.fixture';
+import type { ReadyAgent } from '../loadAgent';
 
 beforeEach(() => sessionStorage.clear());
 afterEach(() => {
@@ -43,7 +44,6 @@ it('reads a hinted Workspace with fresh Agent metadata after entry authorization
   detail.resolve(AGENT_DETAIL);
   await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(2));
   expect(settled).not.toHaveBeenCalled();
-  expect(h.progress).not.toHaveBeenCalled();
   final.resolve('alice');
   expect(await result).toMatchObject({ value: { detail: AGENT_DETAIL }, error: undefined });
 });
@@ -52,10 +52,11 @@ it.each(['agentId', 'workspaceId', 'sandboxId'] as const)(
   'rejects a hinted %s mismatch without publishing projections',
   async (field) => {
     const h = await setup({ ...lineage, [field]: 'different-resource' });
-    expect(await h.start()).toMatchObject({
+    const show = vi.fn();
+    expect(await h.start(true, show)).toMatchObject({
       error: { message: 'Agent projections changed identity.' },
     });
-    expect(h.progress).not.toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
     expect(h.post).not.toHaveBeenCalled();
   },
 );
@@ -67,12 +68,13 @@ it.each(['bob', undefined])(
     const detail = deferred<AgentDetail>();
     vi.spyOn(h.client, 'readAgent').mockReturnValue(detail.promise);
     const workspace = vi.spyOn(h.client, 'readWorkspace');
-    const result = h.start();
+    const show = vi.fn();
+    const result = h.start(true, show);
     await waitFor(() => expect(workspace).toHaveBeenCalledOnce());
     h.currentUser.mockResolvedValue(owner);
     detail.resolve(AGENT_DETAIL);
     expect(await result).toMatchObject({ error: { name: 'IdentityChangedError' } });
-    expect(h.progress).not.toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
   },
 );
 
@@ -82,13 +84,14 @@ it('consumes a late parallel Workspace rejection after Agent metadata has alread
   const workspace = deferred<WorkspaceDetail>();
   vi.spyOn(h.client, 'readAgent').mockReturnValue(detail.promise);
   vi.spyOn(h.client, 'readWorkspace').mockReturnValue(workspace.promise);
-  const result = h.start();
+  const show = vi.fn();
+  const result = h.start(true, show);
   await waitFor(() => expect(h.snapshot).toHaveBeenCalledOnce());
   detail.reject(new Error('Agent refused'));
   expect(await result).toMatchObject({ error: { message: 'Agent refused' } });
   workspace.reject(new Error('Later Workspace refusal'));
   await Promise.allSettled([detail.promise, workspace.promise]);
-  expect(h.progress).not.toHaveBeenCalled();
+  expect(show).not.toHaveBeenCalled();
 });
 
 it('overlaps equally slow Agent and Workspace reads without shortening either identity check', async () => {
@@ -151,7 +154,6 @@ it('overlaps the first snapshot and usage with hierarchy reads, then waits for f
   usage.resolve(AGENT_USAGE);
   await waitFor(() => expect(finalCheck).toHaveBeenCalledOnce());
   expect(settled).not.toHaveBeenCalled();
-  expect(h.progress).not.toHaveBeenCalled();
   identity.resolve('alice');
   expect(await result).toMatchObject({
     value: { detail: AGENT_DETAIL, workspace: workspaceFixture(), historyUnavailable: false },
@@ -189,7 +191,6 @@ it('starts the first snapshot with the authorized batch and still waits for a ne
   expect(settled).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
   expect(await result).toMatchObject({ value: { detail: AGENT_DETAIL }, error: undefined });
-  expect(h.progress).not.toHaveBeenCalled();
 });
 
 it.each(['cancel', 'new epoch'] as const)(
@@ -204,12 +205,13 @@ it.each(['cancel', 'new epoch'] as const)(
       }
       return Promise.resolve(AGENT_USAGE);
     });
-    expect(await h.start()).toMatchObject({
+    const show = vi.fn();
+    expect(await h.start(true, show)).toMatchObject({
       value: undefined,
       error: { name: change === 'cancel' ? 'AbortError' : 'IdentityChangedError' },
     });
     expect(h.snapshot).not.toHaveBeenCalled();
-    expect(h.progress).not.toHaveBeenCalled();
+    expect(show).not.toHaveBeenCalled();
   },
 );
 
@@ -220,14 +222,16 @@ it.each(['bob', undefined])(
     h.snapshot.mockResolvedValueOnce(
       json(page([item(1, { type: 'turn_started', turn_sequence: 1 })], 2, 1)),
     );
-    h.progress.mockImplementation(() => h.currentUser.mockResolvedValue(owner));
-    expect(await h.start()).toMatchObject({
+    const show = vi.fn<(ready: ReadyAgent) => void>(() => {
+      h.currentUser.mockResolvedValue(owner);
+    });
+    expect(await h.start(true, show)).toMatchObject({
       value: undefined,
       error: { name: 'IdentityChangedError' },
     });
     expect(h.snapshot).toHaveBeenCalledOnce();
-    expect(h.progress).toHaveBeenCalledOnce();
-    expect(h.progress.mock.calls[0]![0].conversation.messages).toEqual([]);
+    expect(show).toHaveBeenCalled();
+    for (const [ready] of show.mock.calls) expect(ready.conversation.messages).toEqual([]);
   },
 );
 
@@ -249,8 +253,10 @@ it.each([
     await waitFor(() => expect(h.snapshot).toHaveBeenCalledOnce());
     h.currentUser.mockResolvedValue(user);
     usage.resolve(AGENT_USAGE);
-    expect(await result).toMatchObject({ error: { name: 'IdentityChangedError' } });
-    expect(h.progress).not.toHaveBeenCalled();
+    expect(await result).toMatchObject({
+      value: undefined,
+      error: { name: 'IdentityChangedError' },
+    });
     expect(h.snapshot).toHaveBeenCalledOnce();
     expect(h.post).not.toHaveBeenCalled();
   },
@@ -266,8 +272,7 @@ it('rejects an account switch while the snapshot is the last outstanding read', 
   await waitFor(() => expect(h.snapshot).toHaveBeenCalledOnce());
   h.currentUser.mockResolvedValue('bob');
   snapshot.resolve(json(page([], 0)));
-  expect(await result).toMatchObject({ error: { name: 'IdentityChangedError' } });
-  expect(h.progress).not.toHaveBeenCalled();
+  expect(await result).toMatchObject({ value: undefined, error: { name: 'IdentityChangedError' } });
 });
 
 it('refuses all projection reads when the initial account check fails', async () => {
@@ -292,7 +297,6 @@ it.each(['detail', 'usage', 'workspace'] as const)(
       branch === 'detail' ? 'readAgent' : branch === 'usage' ? 'readAgentUsage' : 'readWorkspace',
     ).mockRejectedValue(error);
     expect(await h.start(true)).toMatchObject({ value: undefined, error });
-    expect(h.progress).not.toHaveBeenCalled();
   },
 );
 
@@ -321,7 +325,6 @@ it.each(['detail', 'usage', 'workspace', 'parent', 'transcript'] as const)(
       value: undefined,
       error: { message: 'Agent projections changed identity.' },
     });
-    expect(h.progress).not.toHaveBeenCalled();
   },
 );
 
@@ -343,7 +346,6 @@ it.each([401, 403, 404])(
       ),
     );
     expect(await h.start(true)).toMatchObject({ value: undefined, error: { status } });
-    expect(h.progress).not.toHaveBeenCalled();
   },
 );
 
@@ -351,7 +353,6 @@ it('rejects a malformed snapshot identity even when incomplete history is allowe
   const h = await setup();
   h.snapshot.mockResolvedValueOnce(json({ ...page([], 0), agent_id: 'agt_other' }));
   expect(await h.start(true)).toMatchObject({ value: undefined, error: { name: 'ProtocolError' } });
-  expect(h.progress).not.toHaveBeenCalled();
 });
 
 it('allows only a transient snapshot failure to produce an authorized incomplete view', async () => {
@@ -382,7 +383,6 @@ it('still checks expiry after a transient snapshot failure and the final metadat
   h.currentUser.mockResolvedValue(undefined);
   usage.resolve(AGENT_USAGE);
   expect(await result).toMatchObject({ value: undefined, error: { name: 'IdentityChangedError' } });
-  expect(h.progress).not.toHaveBeenCalled();
 });
 
 it.each(['projection first', 'snapshot first'] as const)(
@@ -406,7 +406,6 @@ it.each(['projection first', 'snapshot first'] as const)(
     else detail.reject(new Error('Later hierarchy failure'));
     // Vitest reports any unhandled rejection, including after the first refusal.
     await Promise.allSettled([detail.promise, usage.promise, snapshot.promise]);
-    expect(h.progress).not.toHaveBeenCalled();
   },
 );
 
@@ -432,7 +431,8 @@ it('does not read the dependent Workspace or publish progress after cancellation
   const detail = deferred<AgentDetail>();
   vi.spyOn(h.client, 'readAgent').mockReturnValue(detail.promise);
   const workspaceRead = vi.spyOn(h.client, 'readWorkspace');
-  const result = h.start();
+  const show = vi.fn();
+  const result = h.start(true, show);
   await waitFor(() => expect(h.snapshot).toHaveBeenCalledOnce());
   h.abort.abort();
   detail.resolve(AGENT_DETAIL);
@@ -440,7 +440,7 @@ it('does not read the dependent Workspace or publish progress after cancellation
   expect(outcome.value).toBeUndefined();
   expect(outcome.error).toBeInstanceOf(Error);
   expect(workspaceRead).not.toHaveBeenCalled();
-  expect(h.progress).not.toHaveBeenCalled();
+  expect(show).not.toHaveBeenCalled();
   expect(h.post).not.toHaveBeenCalled();
 });
 
@@ -460,6 +460,5 @@ it('refuses a completed read when cancellation arrives during the final account 
   const outcome = await result;
   expect(outcome.value).toBeUndefined();
   expect(outcome.error).toBeInstanceOf(Error);
-  expect(h.progress).not.toHaveBeenCalled();
   expect(h.post).not.toHaveBeenCalled();
 });

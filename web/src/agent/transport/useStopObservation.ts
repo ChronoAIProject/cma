@@ -17,6 +17,7 @@ export function useStopObservation(
   state: RefObject<AgentResourceState>,
   onIdentityChange: (error: unknown) => boolean,
   pending?: AgentCommand,
+  renewals = 0,
 ) {
   const stop = useMemo(
     () =>
@@ -53,25 +54,26 @@ export function useStopObservation(
           // The identity epoch may expire while a replay hint is pending.
           return false;
         }
-      }),
-    [state],
+      }, live.hurryStream),
+    [state, live],
   );
-  const { notice } = useControlStatus(session, binding, onIdentityChange, stop, live);
-  useSavedStopCheck(live, session, onIdentityChange, pending === undefined);
-  return { controlNotice: notice, stop };
+  const { notice } = useControlStatus(session, binding, onIdentityChange, stop, live, renewals);
+  useSavedStopCheck(live, session, onIdentityChange, pending === undefined, renewals);
+  return notice;
 }
 
-/** A Stop saved before this view opened is looked up once. This never submits it. */
+/** A Stop saved before the conversation was read is looked up once. This never submits it. */
 function useSavedStopCheck(
   live: LiveAgent,
   session: AgentV2Session | undefined,
   onIdentityChange: (error: unknown) => boolean,
   idle: boolean,
+  renewals: number,
 ) {
   const unchecked = useRef<ControlRecord>(undefined);
   useLayoutEffect(() => {
     unchecked.current = session && unansweredStop(session);
-  }, [session]);
+  }, [session, renewals]);
   useLayoutEffect(() => {
     const control = unchecked.current;
     if (!idle || !session || !control) return;
@@ -94,7 +96,7 @@ function useSavedStopCheck(
     };
     void check();
     return () => controller.abort();
-  }, [live, session, onIdentityChange, idle]);
+  }, [live, session, onIdentityChange, idle, renewals]);
 }
 
 function unansweredStop(session: AgentV2Session): ControlRecord | undefined {

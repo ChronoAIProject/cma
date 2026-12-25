@@ -11,6 +11,8 @@ export function createProjectionPublication<Metadata>(
   guard: () => void,
   signal: AbortSignal,
   superseded?: () => boolean,
+  /** Called in the same step in which everything that was offered has been published. */
+  published?: () => void,
 ) {
   let context: { value: Metadata } | undefined;
   let pending: Publication<Metadata>[] = [];
@@ -48,6 +50,7 @@ export function createProjectionPublication<Metadata>(
         item.publish(context.value);
         item.resolve();
       }
+      if (pending.length === 0) published?.();
     } catch (error) {
       for (const item of batch) item.reject(error);
       fail(error);

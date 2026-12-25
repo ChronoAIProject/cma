@@ -8,6 +8,7 @@ import { checkStop } from './controls';
 import { IdentityChangedError } from './identity';
 import { agentTransportJournal, clearAgentTransport } from './journal';
 import { useStopObservation } from './useStopObservation';
+import { anotherSession } from './anotherSession.fixture';
 
 beforeEach(() => sessionStorage.clear());
 
@@ -48,9 +49,7 @@ it('shares one bounded Cancel gate across 200 sessions while background work als
   await vi.waitFor(() => expect(reads).toHaveLength(1));
   const first = Promise.all(sessions.map((session) => session!.authorizeCancel()));
   await vi.waitFor(() => expect(reads).toHaveLength(2));
-  const later = Promise.all(
-    sessions.map((session) => session!.forSnapshotRefresh().authorizeCancel()),
-  );
+  const later = Promise.all(sessions.map((session) => anotherSession(session!).authorizeCancel()));
   await Promise.resolve();
   expect(reads).toHaveLength(2);
   reads[1]!.resolve('alice');
@@ -90,7 +89,7 @@ it('holds the lookup of a saved Stop back after a failed account check, but not 
   h.currentUser.mockImplementation(currentTransportUser({ current }));
   await expect(session.authorizeStopLookup()).rejects.toMatchObject({ status: 503 });
 
-  const live = new LiveAgent('agt_1', { status: 'loading' }, vi.fn());
+  const live = new LiveAgent('agt_1', { status: 'loading' }, vi.fn(), vi.fn(), vi.fn());
   const state = { current: live.snapshot().state };
   const failed = vi.fn(() => false);
   const page = renderHook(() => useStopObservation(live, session, undefined, state, failed));

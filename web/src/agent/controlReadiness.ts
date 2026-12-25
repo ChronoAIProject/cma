@@ -8,8 +8,14 @@ export function agentRestartReady(state: AgentResourceState, agentId: string | u
     state.status === 'ready' &&
     state.detail.id === agentId &&
     state.detail.status === 'stopped' &&
-    state.detail.restartAvailable === true
+    state.detail.restartAvailable === true &&
+    !state.restarting
   );
+}
+
+/** A restart was accepted, and nothing newer than the stop is known yet. */
+export function restartPending(state: AgentResourceState): boolean {
+  return state.status === 'ready' && state.restarting === true && state.detail.status === 'stopped';
 }
 
 /** A verified live head supplies control targets independently of old activity. */

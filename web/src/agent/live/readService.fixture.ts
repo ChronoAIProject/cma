@@ -49,10 +49,11 @@ export type Read =
   | 'old stream'
   | 'old send'
   | 'old stop'
+  | 'restart'
   | 'sandbox events';
 
 type Answer = Response | 'lost';
-type Planned = Answer | Promise<Answer> | (() => Answer);
+type Planned = Answer | Promise<Answer> | (() => Answer | Promise<Answer>);
 
 interface Entry {
   readonly at: number;
@@ -517,6 +518,18 @@ export function readService(protocol: 'v2' | 'v1' = 'v2') {
         });
       case 'interrupt':
         return ask('old stop', () => new Response(null, { status: 202 }));
+      case 'restart':
+        return ask('restart', () =>
+          json(
+            {
+              agent_id: agent,
+              worktree_id: 'wkt_1',
+              operation_id: 'op_1',
+              accepted_at: new Date().toISOString(),
+            },
+            202,
+          ),
+        );
       case 'message-feedback':
         return json({ items: [], next: null });
       case 'settings':

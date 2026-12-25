@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CmaWebClient } from '../../api/client';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT } from '../../test/agent';
+import { createReadRuntime } from '../../data/readRuntime';
 import { workspaceFixture } from '../../test/hierarchy';
 import type { AgentResourceState } from '../controllerTypes';
 import { conversationFromTranscript, type ConversationState } from '../conversation';
@@ -46,7 +47,7 @@ function save(v2: AgentV2Session) {
 }
 
 function open(state?: Ready) {
-  const agent = new LiveAgents(client).find('agt_1');
+  const agent = new LiveAgents(client, createReadRuntime()).find('agt_1');
   const close = agent.start();
   if (state) agent.update(state);
   return { agent, close };
@@ -102,7 +103,7 @@ describe('the last conversations', () => {
   };
 
   it('keeps six and forgets the one opened longest ago', () => {
-    const agents = new LiveAgents(client);
+    const agents = new LiveAgents(client, createReadRuntime());
     const ids = ['a', 'b', 'c', 'd', 'e', 'f'];
     const shown = ids.map((id) => show(agents, id));
     expect(ids.map((id) => agents.find(id))).toEqual(shown);
@@ -113,7 +114,7 @@ describe('the last conversations', () => {
   });
 
   it('does not keep an Agent because it was looked up or could not be read', () => {
-    const agents = new LiveAgents(client);
+    const agents = new LiveAgents(client, createReadRuntime());
     expect(agents.find('a')).not.toBe(agents.find('a'));
     const agent = show(agents, 'a');
     expect(agents.find('a')).toBe(agent);

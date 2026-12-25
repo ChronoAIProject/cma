@@ -92,6 +92,8 @@ export function useControlStatus(
   onIdentityChange: (error: unknown) => boolean,
   stop?: StopObservation,
   live?: Pick<LiveAgent, 'report' | 'undelivered'>,
+  /** Asks again each time it changes. */
+  renewals = 0,
 ) {
   const [result, setResult] = useState<{
     session: AgentV2Session;
@@ -305,6 +307,7 @@ export function useControlStatus(
     stop,
     readRuntime,
     authorityContext.epoch,
+    renewals,
   ]);
   return {
     notice:

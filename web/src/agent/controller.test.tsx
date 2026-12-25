@@ -1,9 +1,11 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../api/types';
+import { deferred } from '../data/testing/deferred.test-support';
 import { readableClient } from '../test/agentController';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE } from '../test/agent';
-import { loadAgent, useAgentController } from './controller';
+import { useAgentController } from './controller';
+import { loadAgent } from './loadAgent.fixture';
 import { ApiError } from '@cma/client';
 import { failureMessage } from './failureMessage';
 
@@ -191,6 +193,40 @@ describe('Agent controller loading', () => {
       );
     },
   );
+  it.each([
+    ['the conversation is read again', undefined],
+    ['its history has to wait', new ApiError(429, 'Busy', 'rate_limited', undefined, 20_000)],
+  ])('offers no second restart before the new details are there, while %s', async (_, busy) => {
+    const restartAgent = vi.fn().mockResolvedValue(undefined);
+    const details = deferred<typeof AGENT_DETAIL>();
+    const client = readableClient({
+      restartAgent,
+      readAgent: vi
+        .fn()
+        .mockResolvedValueOnce({ ...AGENT_DETAIL, status: 'stopped', restartAvailable: true })
+        .mockReturnValue(details.promise),
+      ...(busy && { readAgentEvents: vi.fn().mockRejectedValue(busy) }),
+    });
+    const { result, unmount } = renderHook(() => useAgentController(client, 'agt_1'));
+    await waitFor(() =>
+      expect(result.current.state).toMatchObject({
+        status: 'ready',
+        historyLoading: false,
+        historyUnavailable: busy !== undefined,
+      }),
+    );
+    await act(() => result.current.restart!());
+    expect(result.current.state).toMatchObject({ detail: { status: 'stopped' } });
+    expect(result.current.pending).toBe('restart');
+    await act(() => result.current.restart!());
+    expect(restartAgent).toHaveBeenCalledOnce();
+    await act(async () => details.resolve(AGENT_DETAIL));
+    await waitFor(() =>
+      expect(result.current.state).toMatchObject({ detail: { status: AGENT_DETAIL.status } }),
+    );
+    expect(result.current.pending).toBeUndefined();
+    unmount();
+  });
   it('restores historical tool calls and approvals without duplicating transcript messages', async () => {
     const events = [
       { type: 'turn_started', turn_sequence: 1 },

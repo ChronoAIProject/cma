@@ -1,4 +1,5 @@
-export { LiveAgent, type LiveAgentSnapshot, type StopEnd } from './LiveAgent';
+export { LiveAgent, type LiveAgentSnapshot, type StopEnd, type StreamView } from './LiveAgent';
+export type { PreparationView } from './preparation';
 export { LiveAgentContext, useLiveAgent, useSelectedAgent } from './useLiveAgent';
 export { savedStops } from './savedStop';
 export {
