@@ -4,6 +4,7 @@ import { agentClient } from '../test/agent';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DesktopPanel } from './DesktopPanel';
+import type { StopRequestOutcome } from './transport/stopOutcome';
 import { prepareDesktop } from './desktopPreparation';
 import { desktopSocket, stubDesktopSockets } from './desktopPreparation.fixture';
 
@@ -378,8 +379,8 @@ it('confirms running takeover and keeps input disabled until the stopped turn is
   let finish!: () => void;
   const onStop = vi.fn(
     () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
+      new Promise<StopRequestOutcome>((resolve) => {
+        finish = () => resolve({ kind: 'accepted' });
       }),
   );
   const draw = (running: boolean, runId?: string) => (
@@ -415,6 +416,55 @@ it('confirms running takeover and keeps input disabled until the stopped turn is
   expect(connection.viewOnly).toBe(true);
 });
 
+it.each([
+  [{ kind: 'accepted' }, 'status', 'Waiting for the Agent to stop…', true],
+  [{ kind: 'over' }, 'status', 'The Agent’s turn has ended. Waiting for its final update…', true],
+  [
+    { kind: 'waiting', retryAt: Date.UTC(2026, 8, 16, 1, 2, 3) },
+    'alert',
+    'The server is busy, so the reply was not stopped. Try again after ',
+    false,
+  ],
+  [
+    { kind: 'unconfirmed' },
+    'alert',
+    'We couldn’t confirm the reply stopped. Please try again.',
+    false,
+  ],
+] as const satisfies readonly (readonly [StopRequestOutcome, string, string, boolean])[])(
+  'explains takeover outcome %o and grants control only after the Agent stopped',
+  async (outcome, role, text, granted) => {
+    const onStop = vi.fn(async (): Promise<StopRequestOutcome> => outcome);
+    const draw = (running: boolean) => (
+      <DesktopPanel
+        runtimeReady
+        embedded
+        agentId="agt_demo"
+        running={running}
+        runId={running ? 'one' : undefined}
+        onStop={onStop}
+        onClose={vi.fn()}
+      />
+    );
+    const view = render(draw(true));
+    await waitFor(() => expect(connections).toHaveLength(1));
+    act(() => connectionAt(0).dispatchEvent(new Event('connect')));
+    fireEvent.click(screen.getByRole('button', { name: 'Take control' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Stop Agent and take control' }));
+    const message = await screen.findByText((content) => content.startsWith(text));
+    expect(message).toHaveAttribute('role', role);
+    if (outcome.kind !== 'accepted')
+      expect(screen.queryByText('Waiting for the Agent to stop…')).toBeNull();
+    if (outcome.kind === 'waiting') expect(message).toHaveTextContent('01:02:03 UTC');
+    expect(connectionAt(0).viewOnly).toBe(true);
+    const takeControl = screen.getByRole('button', { name: 'Take control' });
+    if (granted) expect(takeControl).toBeDisabled();
+    else expect(takeControl).toBeEnabled();
+    view.rerender(draw(false));
+    expect(connectionAt(0).viewOnly).toBe(!granted);
+  },
+);
+
 it('reports stop failure without granting desktop input', async () => {
   const onStop = vi.fn().mockRejectedValue(new Error('Stop denied'));
   render(
@@ -440,8 +490,8 @@ it('never grants a stale takeover after a different turn starts', async () => {
   let finish!: () => void;
   const onStop = vi.fn(
     () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
+      new Promise<StopRequestOutcome>((resolve) => {
+        finish = () => resolve({ kind: 'accepted' });
       }),
   );
   const draw = (runId: string) => (

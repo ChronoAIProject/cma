@@ -1,5 +1,4 @@
-import { ApiError } from '@cma/client';
-import { readRetryDelay } from './transport/readRetry';
+import { ApiError, retryDelay } from '@cma/client';
 
 // Allow runtime recovery across several short-lived streams, but never retry forever.
 export const desktopRetryBudgetMs = 5 * 60_000;
@@ -71,7 +70,7 @@ export function failDesktopAttempt(
       failures,
       expiresAt: state.expiresAt ?? now + desktopRetryBudgetMs,
       // Even an exhausted attempt can impose a floor on the next manual retry.
-      retryAt: Math.max(state.retryAt, now + readRetryDelay(cause, failures)),
+      retryAt: Math.max(state.retryAt, now + retryDelay(cause, failures, 'read')),
     },
     now,
   );

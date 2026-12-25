@@ -455,7 +455,7 @@ export function useAgentController(
     interruptForControl: async () => {
       if (!sameStopResponse(state, stateRef.current))
         throw new Error('This response is no longer active.');
-      await lifecycle.interruptForControl();
+      return lifecycle.interruptForControl();
     },
   };
 }

@@ -102,13 +102,12 @@ export function useAgentIdentityChange(
 }
 
 export function useActionFailureReporter({
-  v2,
   onIdentityChange,
   errorMessage,
   setActionError,
   ownsAction,
   reportFundingRefusal,
-}: Pick<AgentActionOptions, 'v2' | 'onIdentityChange' | 'errorMessage' | 'setActionError'> & {
+}: Pick<AgentActionOptions, 'onIdentityChange' | 'errorMessage' | 'setActionError'> & {
   readonly ownsAction: () => boolean;
   readonly reportFundingRefusal: ((error: SandboxFundingError) => void) | undefined;
 }) {
@@ -116,8 +115,8 @@ export function useActionFailureReporter({
     (error: unknown, signal: AbortSignal) => {
       if (signal.aborted || !ownsAction() || onIdentityChange(error)) return;
       if (error instanceof SandboxFundingError) reportFundingRefusal?.(error);
-      if (!v2?.stopRetry.ownsFailure(error)) setActionError(errorMessage(error));
+      setActionError(errorMessage(error));
     },
-    [v2, onIdentityChange, errorMessage, setActionError, ownsAction, reportFundingRefusal],
+    [onIdentityChange, errorMessage, setActionError, ownsAction, reportFundingRefusal],
   );
 }

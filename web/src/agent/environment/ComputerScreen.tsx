@@ -5,6 +5,7 @@ import { detailReadSource } from '../../api/detailReads';
 import { useTaskExperience } from '../../taskExperience';
 import { Button } from '../../ui/Button';
 import { DesktopPanel } from '../DesktopPanel';
+import type { StopRequestOutcome } from '../transport/stopOutcome';
 import { desktopRuntimeReady } from '../DesktopWorkspace';
 import { BrowserPanel } from './BrowserPanel';
 import { ComputerRecoveryActions, type PrepareComputerReview } from './ComputerRecoveryActions';
@@ -52,7 +53,7 @@ export function ComputerScreen({
   readonly runId?: string;
   readonly controlsReady: boolean;
   readonly mayViewHistory: boolean;
-  readonly onStopForControl?: () => Promise<void>;
+  readonly onStopForControl?: () => Promise<StopRequestOutcome>;
   readonly onClose: () => void;
 }) {
   const client = useCmaClient();
