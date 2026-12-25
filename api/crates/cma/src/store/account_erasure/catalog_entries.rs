@@ -207,8 +207,9 @@ pub(crate) const ERASURE: &[Entry] = &[
     // own deadline.
     entry!(crate::store::guild_events::COLLECTION, Retained("guild-event-delivery") => true),
     // Names no owner or Agent: ids and states. A record goes when its
-    // share has been taken back from the workspace, or on the deadline it
-    // is given when that is first tried.
+    // share has been taken back from the workspace, or on its deadline.
+    // Erasing a share gives the share's record that deadline in the same
+    // transaction, so none outlives its owner's account for longer.
     entry!(
         crate::store::guild_registrations::COLLECTION,
         Retained("guild-registration-delivery") => true

@@ -5,6 +5,11 @@
 //! Whoever works on a document claims it first, and every write after that
 //! names the claim. Times are the server's, so replicas whose clocks differ
 //! agree on when a claim has run out.
+//!
+//! `expire_at` removes a document whether or not anything works on it. It
+//! is set while the workspace has been told nothing, while the share is
+//! being taken back, and from the erasure of the share with its owner's
+//! account.
 use futures_util::TryStreamExt;
 use layer2_core::guild_shares::{
     work::{
@@ -16,7 +21,7 @@ use layer2_core::guild_shares::{
 use mongodb::{
     bson::{deserialize_from_document, doc, Bson, DateTime, Document},
     options::ReturnDocument,
-    Collection, Database,
+    ClientSession, Collection, Database,
 };
 use serde::Deserialize;
 
@@ -27,6 +32,9 @@ const SCHEMA_VERSION: i64 = 1;
 const ACTIONS: [&str; 5] = ["find", "insert", "update", "remove", "listIndexes"];
 const LISTED: &str = "listed";
 const WITHDRAWN: &str = "withdrawn";
+/// Set when the share was erased with its owner's account. Nothing of the
+/// share is listed after that.
+const SHARE_ERASED: &str = "share_erased";
 /// How far ahead of this process's clock a document is looked for. Whether
 /// it is due is then decided on the server's clock.
 const CLOCK_SLACK_MILLIS: i64 = 2_000;
@@ -61,6 +69,8 @@ struct Record {
     lease_until: DateTime,
     #[serde(default, rename = "expire_at")]
     _expire_at: Option<DateTime>,
+    #[serde(default, rename = "share_erased")]
+    _share_erased: Option<bool>,
 }
 
 impl Record {
@@ -126,6 +136,29 @@ fn held(claimed: &GuildRegistration) -> Result<Document, GuildShareError> {
     Ok(doc! {"_id":claimed.share_id.as_str(),"claim":claim})
 }
 
+/// What erasing `shares` with their owner's account does to what the
+/// workspaces were told of them, within the transaction that erases them.
+/// Nothing of them is listed again, each is kept no longer than a
+/// withdrawal that cannot be made, and each is due at once unless it is
+/// waiting out a failure. A time already running is not moved.
+pub(in crate::store) async fn shares_erased(
+    database: &Database,
+    session: &mut ClientSession,
+    shares: &[Bson],
+) -> mongodb::error::Result<()> {
+    let kept = doc! {"$ifNull":["$expire_at",server_in(WITHDRAWAL_KEPT_SECONDS)]};
+    let due = doc! {"$cond":[{"$eq":["$attempts",0_i64]},
+    {"$min":["$due_at","$$NOW"]},"$due_at"]};
+    majority_collection::<Document>(database, COLLECTION)
+        .update_many(
+            doc! {"_id":{"$in":shares}},
+            vec![doc! {"$set":{SHARE_ERASED:true,"expire_at":kept,"due_at":due}}],
+        )
+        .session(session)
+        .await?;
+    Ok(())
+}
+
 pub(crate) struct MongoGuildRegistrationStore {
     rows: Collection<Document>,
 }
@@ -185,12 +218,15 @@ impl GuildRegistrationStore for MongoGuildRegistrationStore {
     ) -> Result<(), GuildShareError> {
         // Due since the beginning of time: at once, on any clock.
         let at_once = DateTime::from_millis(0);
+        // This process's clock is near enough for a time so far off.
+        let kept = DateTime::now().timestamp_millis() + millis(WITHDRAWAL_KEPT_SECONDS);
         self.rows
             .update_one(
                 doc! {"_id":share.as_str()},
                 doc! {"$setOnInsert":{"document_schema_version":SCHEMA_VERSION,
                 "guild_workspace_id":guild_workspace_id,"confirmed":false,
-                "attempts":0_i64,"claim":0_i64,"due_at":at_once,"lease_until":at_once}},
+                "attempts":0_i64,"claim":0_i64,"due_at":at_once,"lease_until":at_once,
+                "expire_at":DateTime::from_millis(kept)}},
             )
             .upsert(true)
             .await
@@ -247,12 +283,16 @@ impl GuildRegistrationStore for MongoGuildRegistrationStore {
         claimed: &GuildRegistration,
         told: &GuildTold,
     ) -> Result<bool, GuildShareError> {
+        let mut held = held(claimed)?;
         let change = match told {
-            GuildTold::Listed { availability } => vec![
-                doc! {"$set":{"told":literal(LISTED),
-                "availability":literal(availability.as_str()),"confirmed":false}},
-                doc! {"$unset":"expire_at"},
-            ],
+            GuildTold::Listed { availability } => {
+                held.insert(SHARE_ERASED, doc! {"$ne":true});
+                vec![
+                    doc! {"$set":{"told":literal(LISTED),
+                    "availability":literal(availability.as_str()),"confirmed":false}},
+                    doc! {"$unset":"expire_at"},
+                ]
+            }
             // The time it is kept at most runs from the first time it set
             // out to be taken back.
             GuildTold::Withdrawn => vec![
@@ -261,7 +301,7 @@ impl GuildRegistrationStore for MongoGuildRegistrationStore {
                 doc! {"$unset":"availability"},
             ],
         };
-        let written = self.rows.update_one(held(claimed)?, change).await;
+        let written = self.rows.update_one(held, change).await;
         Ok(written.map_err(unavailable)?.matched_count == 1)
     }
 

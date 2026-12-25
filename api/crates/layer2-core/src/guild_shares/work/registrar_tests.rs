@@ -702,3 +702,81 @@ async fn records_that_cannot_be_read_or_written_leave_everything_for_a_later_rou
     assert_eq!(rounds.round().await.listed, 1);
     assert_eq!(world.directory.heard(), [world.listed(UNNAMED)]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_record_goes_by_its_time_though_no_round_takes_it_up() {
+    const KEPT: u64 = 30 * 86_400;
+    // The workspaces' service does not know this service, so no record is
+    // taken up. One the workspace was never told of goes after thirty
+    // days.
+    let world = World::new().await;
+    let rounds = world.registrar();
+    world.directory.recognises(GuildRecognition::Unrecognised);
+    world.granted(&world.share, "grant-1").await;
+    let round = rounds.round().await;
+    assert!(round.unrecognised && round.enrolled == 1 && round.attended == 0);
+    assert_eq!(world.row().unwrap().told, None);
+    world.pass(KEPT - 1).await;
+    assert!(world.row().is_some());
+    world.pass(1).await;
+    assert_eq!(world.row(), None);
+
+    // A listed share is kept while it is listed, however long.
+    let world = World::new().await;
+    let rounds = world.registrar();
+    world.granted(&world.share, "grant-1").await;
+    assert_eq!(rounds.round().await.listed, 1);
+    world.directory.heard();
+    world.directory.recognises(GuildRecognition::Unrecognised);
+    world.pass(2 * KEPT).await;
+    assert!(world.row().unwrap().confirmed);
+
+    // Its owner's account is erased, and the share with it. No round
+    // takes the record up, and it goes thirty days later.
+    world.shares.erase(&world.share.share_id);
+    world.rows.share_erased(&world.share.share_id);
+    for _ in 0..2 {
+        world.pass(3600).await;
+        let round = rounds.round().await;
+        assert!(round.unrecognised && round.attended == 0);
+    }
+    assert!(world.directory.heard().is_empty());
+    world.pass(KEPT - 2 * 3600 - 1).await;
+    assert!(world.row().is_some());
+    world.pass(1).await;
+    assert_eq!(world.row(), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_share_erased_with_its_owners_account_is_not_listed_from_what_was_read_before() {
+    let world = World::new().await;
+    let rounds = world.registrar();
+    let share_id = &world.share.share_id;
+    let grant = world.granted(&world.share, "grant-1").await;
+    world.directory.recognises(GuildRecognition::Unrecognised);
+    assert_eq!(rounds.round().await.enrolled, 1);
+
+    // The erasure of the share has marked its record. A round still
+    // holds what it read of the share before: here the share and its
+    // grant still read as they did.
+    world.rows.share_erased(share_id);
+    world.directory.recognises(GuildRecognition::Recognised);
+    world.pass(30).await;
+    let round = rounds.round().await;
+    assert_eq!((round.attended, round.listed, round.deferred), (1, 0, 0));
+    assert!(world.directory.heard().is_empty());
+    assert_eq!(world.row().unwrap().told, None);
+
+    // Read again once the share is gone and its grant has ended, there is
+    // nothing to take back, and the record goes.
+    world.shares.erase(share_id);
+    world
+        .ended(&grant, GuildLaunchEndReason::ShareChanged)
+        .await;
+    world.stopped(&grant).await;
+    world.pass(CLAIM_SECONDS).await;
+    let round = rounds.round().await;
+    assert_eq!((round.attended, round.withdrawn), (1, 0));
+    assert!(world.directory.heard().is_empty());
+    assert_eq!(world.row(), None);
+}

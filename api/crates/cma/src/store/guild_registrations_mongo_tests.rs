@@ -341,3 +341,81 @@ async fn a_record_this_version_cannot_read_is_passed_over() {
     );
     database.drop().await.unwrap();
 }
+
+/// What the transaction that erases shares with their owner's account
+/// does to their records.
+async fn erased(database: &Database, shares: &[&str]) {
+    let ids: Vec<Bson> = shares.iter().map(|share| Bson::from(*share)).collect();
+    let mut session = database.client().start_session().await.unwrap();
+    session.start_transaction().await.unwrap();
+    shares_erased(database, &mut session, &ids).await.unwrap();
+    session.commit_transaction().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn a_record_is_not_kept_for_ever_on_the_strength_of_nothing() {
+    let (database, store) = migrated().await;
+    let a = share("gsh_a");
+    // A record the workspace was told nothing of has a time to go by from
+    // the start, which ends when the share sets out to be listed.
+    store.enroll(&a, WORKSPACE).await.unwrap();
+    let fresh = row(&database, "gsh_a").await.unwrap();
+    assert!(about(
+        from_now(&fresh, "expire_at"),
+        WITHDRAWAL_KEPT_SECONDS
+    ));
+    let claimed = store.claim().await.unwrap().unwrap();
+    assert_eq!(store.intend(&claimed, &PAUSED).await, Ok(true));
+    let confirmed = GuildRegistrationStep::Confirmed {
+        agent_ref: "agt_guild".into(),
+    };
+    assert_eq!(store.settle(&claimed, &confirmed).await, Ok(true));
+    let listed = row(&database, "gsh_a").await.unwrap();
+    assert!(!listed.contains_key("expire_at"));
+    assert!(about(from_now(&listed, "due_at"), REFRESH_SECONDS));
+
+    // The share is erased with its owner's account, and with it one the
+    // workspace was never told of: that one gets no record.
+    erased(&database, &["gsh_a", "gsh_b"]).await;
+    assert_eq!(row(&database, "gsh_b").await, None);
+    let stored = row(&database, "gsh_a").await.unwrap();
+    assert_eq!(stored.get_bool("share_erased").ok(), Some(true));
+    assert!(about(
+        from_now(&stored, "expire_at"),
+        WITHDRAWAL_KEPT_SECONDS
+    ));
+    // It is due at once, and reads as it did.
+    assert!(from_now(&stored, "due_at") <= 0);
+    let read = store.get(&a).await.unwrap().unwrap();
+    assert!(read.confirmed && read.told == Some(PAUSED));
+
+    // What was read of the share before then lists nothing: setting out
+    // to list is refused, and the time stays.
+    let claimed = store.claim().await.unwrap().unwrap();
+    assert_eq!(store.intend(&claimed, &PAUSED).await, Ok(false));
+    let stored = row(&database, "gsh_a").await.unwrap();
+    assert!(stored.contains_key("expire_at"));
+    assert_eq!(stored.get_bool("confirmed").ok(), Some(true));
+
+    // Taking it back is recorded and does not move a time that is
+    // running. Nor does erasing again, which also leaves a record that is
+    // waiting out a failure its turn.
+    let sooner = doc! {"expire_at":ago(-HOUR_MILLIS)};
+    rewrite(&database, "gsh_a", doc! {"$set":sooner}).await;
+    assert_eq!(
+        store.intend(&claimed, &GuildTold::Withdrawn).await,
+        Ok(true)
+    );
+    let unanswered = GuildRegistrationStep::Failed {
+        refusal: None,
+        again_in: Duration::from_secs(600),
+    };
+    assert_eq!(store.settle(&claimed, &unanswered).await, Ok(true));
+    erased(&database, &["gsh_a"]).await;
+    let stored = row(&database, "gsh_a").await.unwrap();
+    assert_eq!(stored.get_str("told").ok(), Some("withdrawn"));
+    assert!(about(from_now(&stored, "expire_at"), 3600));
+    assert!(about(from_now(&stored, "due_at"), 600));
+    database.drop().await.unwrap();
+}

@@ -6,6 +6,11 @@
 //! A record is worked on by whoever claims it. What is about to be told is
 //! recorded before it is told, so a share that may have been listed is
 //! never left without being taken back.
+//!
+//! A record is not kept for ever on the strength of nothing. One the
+//! workspace was never told of, and one whose share was erased with its
+//! owner's account, go when `WITHDRAWAL_KEPT_SECONDS` have passed, whether
+//! or not any round runs.
 use super::listing::{GuildAvailability, GuildListingRefusal};
 use crate::guild_shares::{launch::ARCHIVE_TODO_SECONDS, GuildShareError, GuildShareId};
 use async_trait::async_trait;
@@ -77,6 +82,8 @@ pub trait GuildRegistrationStore: Send + Sync {
     async fn enrolled(&self, shares: &[GuildShareId])
         -> Result<Vec<GuildShareId>, GuildShareError>;
     /// Gives the share a record that is due at once, unless it has one.
+    /// Until something is told of the share, the record is kept no longer
+    /// than a withdrawal that cannot be made.
     async fn enroll(
         &self,
         share: &GuildShareId,
@@ -88,7 +95,9 @@ pub trait GuildRegistrationStore: Send + Sync {
     async fn claim(&self) -> Result<Option<GuildRegistration>, GuildShareError>;
     /// Records what is about to be told, unconfirmed. Setting out to
     /// withdraw starts the time the record is kept at most; setting out to
-    /// list ends it. False when the claim is no longer this one.
+    /// list ends it. False when the claim is no longer this one, and for
+    /// a listing when the share was erased with its owner's account: what
+    /// was read of it before then lists nothing.
     async fn intend(
         &self,
         held: &GuildRegistration,
@@ -128,6 +137,7 @@ mod memory {
         claimed_until: u64,
         confirmed_at: Option<u64>,
         kept_until: Option<u64>,
+        share_erased: bool,
     }
 
     /// Records with a clock tests move. A record kept past its time is
@@ -163,6 +173,21 @@ mod memory {
             let rows = self.rows.lock().unwrap();
             let row = rows.get(share.as_str())?;
             Some(row.due_at.max(row.claimed_until).saturating_sub(now))
+        }
+
+        /// What erasing the share with its owner's account does to its
+        /// record: nothing of it is listed again, the time it is kept at
+        /// most starts unless it is running, and it is due at once unless
+        /// it is waiting out a failure.
+        pub fn share_erased(&self, share: &GuildShareId) {
+            let now = *self.now.lock().unwrap();
+            if let Some(row) = self.rows.lock().unwrap().get_mut(share.as_str()) {
+                row.share_erased = true;
+                row.kept_until = row.kept_until.or(Some(now + WITHDRAWAL_KEPT_SECONDS));
+                if row.record.attempts == 0 {
+                    row.due_at = row.due_at.min(now);
+                }
+            }
         }
 
         /// Makes every call fail, or work again.
@@ -224,7 +249,8 @@ mod memory {
                 due_at: now,
                 claimed_until: now,
                 confirmed_at: None,
-                kept_until: None,
+                kept_until: Some(now + WITHDRAWAL_KEPT_SECONDS),
+                share_erased: false,
             });
             Ok(())
         }
@@ -264,6 +290,7 @@ mod memory {
                 return Ok(false);
             };
             row.kept_until = match told {
+                GuildTold::Listed { .. } if row.share_erased => return Ok(false),
                 GuildTold::Listed { .. } => None,
                 GuildTold::Withdrawn => row.kept_until.or(Some(now + WITHDRAWAL_KEPT_SECONDS)),
             };
