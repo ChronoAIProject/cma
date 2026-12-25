@@ -66,6 +66,13 @@ pub trait GuildLaunchGrantStore: Send + Sync {
         id: &GuildLaunchGrantId,
         until: &str,
     ) -> Result<bool, GuildShareError>;
+    /// Whether a grant of `share` is stored that this version cannot
+    /// read. Reading the share's grants then fails every time, which a
+    /// store that is out of reach does only for a while.
+    async fn unreadable(&self, share: &GuildShareId) -> Result<bool, GuildShareError> {
+        let _ = share;
+        Ok(false)
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]

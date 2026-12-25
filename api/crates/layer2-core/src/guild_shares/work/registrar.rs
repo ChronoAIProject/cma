@@ -51,7 +51,8 @@ pub struct GuildRegistrationRound {
     pub withdrawn: usize,
     /// Notices removed: what they asked for is done or no longer wanted.
     pub discharged: usize,
-    /// Records passed over because they could not be read.
+    /// Records passed over because they, or what is recorded of their
+    /// share, could not be read by this version.
     pub unreadable: usize,
     /// Left as it was for a later round: a step failed here, or a
     /// workspace refused or did not answer.
@@ -317,6 +318,7 @@ impl GuildRegistrar {
                 Ok(Told::Listed) => round.listed += 1,
                 Ok(Told::Withdrawn) => round.withdrawn += 1,
                 Ok(Told::Nothing) => {}
+                Ok(Told::Unreadable) => round.unreadable += 1,
                 Ok(Told::Refused) => round.deferred += 1,
                 Ok(Told::Unanswered) | Err(_) => {
                     round.deferred += 1;

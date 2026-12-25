@@ -704,6 +704,48 @@ async fn records_that_cannot_be_read_or_written_leave_everything_for_a_later_rou
 }
 
 #[tokio::test(start_paused = true)]
+async fn shares_this_version_cannot_read_do_not_keep_later_ones_from_being_listed() {
+    let world = World::new().await;
+    let rounds = world.registrar();
+    // Three shares are given to the workspace, and what is recorded of
+    // each is of a kind this version cannot read.
+    let mut unread = Vec::new();
+    for n in 0..3 {
+        let other = share(&format!("gsh_{:032x}", n + 1), &format!("agt_unread_{n}"));
+        world.shares.insert(&other).await.unwrap();
+        world.granted(&other, &format!("grant-unread-{n}")).await;
+        world.shares.spoil(&other.share_id, true);
+        unread.push(other.share_id);
+    }
+    // Each is passed over in the round that takes it up, which goes on to
+    // the next, and waits ten minutes.
+    let round = rounds.round().await;
+    assert_eq!((round.enrolled, round.attended), (3, 3));
+    assert_eq!((round.unreadable, round.deferred, round.listed), (3, 0, 0));
+    for share_id in &unread {
+        assert_eq!(world.rows.due_in(share_id), Some(600));
+    }
+
+    // They are due again, and before the share that is given now. That
+    // one is listed in the same round all the same.
+    world.pass(601).await;
+    world.granted(&world.share, "grant-1").await;
+    let round = rounds.round().await;
+    assert_eq!((round.enrolled, round.attended), (1, 4));
+    assert_eq!((round.unreadable, round.deferred, round.listed), (3, 0, 1));
+    assert_eq!(world.directory.heard(), [world.listed(UNNAMED)]);
+
+    // A version that reads them lists them when they are next due.
+    for share_id in &unread {
+        world.shares.spoil(share_id, false);
+    }
+    world.pass(600).await;
+    let round = rounds.round().await;
+    assert_eq!((round.attended, round.unreadable, round.listed), (3, 0, 3));
+    assert_eq!(world.directory.heard().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_record_goes_by_its_time_though_no_round_takes_it_up() {
     const KEPT: u64 = 30 * 86_400;
     // The workspaces' service does not know this service, so no record is

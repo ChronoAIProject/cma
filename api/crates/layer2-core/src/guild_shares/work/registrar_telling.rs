@@ -23,6 +23,9 @@ const LONGEST_RETRY: Duration = Duration::from_secs(3600);
 /// The wait after the first attempt that was not answered. It doubles with
 /// each one after it.
 const FIRST_RETRY_SECONDS: u64 = 5;
+/// How long a share is left alone when what is recorded of it cannot be
+/// read by this version. Only another version changes that.
+const UNREADABLE_RETRY: Duration = Duration::from_secs(600);
 /// Grants of one share read at a time.
 const GRANT_PAGE: usize = 16;
 
@@ -40,6 +43,8 @@ pub(super) enum Told {
     Listed,
     Withdrawn,
     Nothing,
+    /// What is recorded of the share cannot be read by this version.
+    Unreadable,
     Refused,
     /// The workspaces' service did not answer. Asking it about the next
     /// record now would not go better.
@@ -74,7 +79,23 @@ fn count(told: &'static str, outcome: &'static str) {
 
 impl GuildRegistrar {
     pub(super) async fn tell(&self, claimed: &GuildRegistration) -> Result<Told, GuildShareError> {
-        match self.wanted(&claimed.share_id).await? {
+        let wanted = match self.wanted(&claimed.share_id).await {
+            Ok(wanted) => wanted,
+            Err(error) => {
+                // Records out of reach are read on a later round, and the
+                // share keeps its place. Records this version cannot read
+                // would keep that place on every round, so the share waits
+                // and those after it are reached.
+                if !self.unreadable(&claimed.share_id).await {
+                    return Err(error);
+                }
+                let wait = GuildRegistrationStep::Waiting(UNREADABLE_RETRY);
+                self.rows.settle(claimed, &wait).await?;
+                count("nothing", "unreadable");
+                return Ok(Told::Unreadable);
+            }
+        };
+        match wanted {
             Wanted::List(listing) => self.list(claimed, &listing).await,
             Wanted::Withdraw => self.withdraw(claimed).await,
             Wanted::Hold => {
@@ -83,6 +104,13 @@ impl GuildRegistrar {
                 Ok(Told::Nothing)
             }
         }
+    }
+
+    /// Whether the share, or a grant of it, is recorded in a way this
+    /// version cannot read. A store that does not say counts as no.
+    async fn unreadable(&self, share_id: &GuildShareId) -> bool {
+        matches!(self.shares.unreadable(share_id).await, Ok(true))
+            || matches!(self.grants.unreadable(share_id).await, Ok(true))
     }
 
     pub(super) async fn wanted(&self, share_id: &GuildShareId) -> Result<Wanted, GuildShareError> {

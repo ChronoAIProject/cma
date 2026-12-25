@@ -13,7 +13,7 @@ use layer2_core::{
     AgentId, SubjectId,
 };
 use mongodb::{
-    bson::{doc, DateTime, Document},
+    bson::{deserialize_from_document, doc, DateTime, Document},
     ClientSession, Collection, Database,
 };
 use serde::{Deserialize, Serialize};
@@ -331,6 +331,21 @@ impl GuildLaunchGrantStore for MongoGuildLaunchGrantStore {
             .await
             .map_err(unavailable)?;
         Ok(ended.modified_count == 1)
+    }
+
+    async fn unreadable(&self, share: &GuildShareId) -> Result<bool, GuildShareError> {
+        // Read as stored: a typed read of such a grant fails like a store
+        // that is out of reach.
+        let stored = self.records.clone_with_type::<Document>();
+        let grants = stored.find(doc! {"share_id":share.as_str()}).await;
+        let mut grants = grants.map_err(unavailable)?;
+        while let Some(row) = grants.try_next().await.map_err(unavailable)? {
+            let read = deserialize_from_document::<Record>(row);
+            if !read.is_ok_and(|record| record.decode().is_ok()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
