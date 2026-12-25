@@ -1,9 +1,10 @@
-//! The work a Guild workspace has for the Agents shared with it, and what
-//! the workspace is told of those shares.
+//! The work a Guild workspace has for the Agents shared with it, what the
+//! workspace is told of those shares, and the work a share holds from it.
 mod events;
 mod listing;
 mod registrar;
 mod registration;
+mod runs;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use events::InMemoryGuildWorkEventStore;
@@ -22,4 +23,11 @@ pub use registration::InMemoryGuildRegistrationStore;
 pub use registration::{
     GuildRegistration, GuildRegistrationStep, GuildRegistrationStore, GuildTold, CLAIM_SECONDS,
     REFRESH_SECONDS, WITHDRAWAL_KEPT_SECONDS,
+};
+#[cfg(any(test, feature = "test-support"))]
+pub use runs::InMemoryGuildRunStore;
+pub use runs::{
+    GuildRun, GuildRunChange, GuildRunEnd, GuildRunEnding, GuildRunHold, GuildRunOpening,
+    GuildRunPhase, GuildRunStore, GuildTokens, HOLD_SECONDS, KEEP_SECONDS, RUN_CLAIM_SECONDS,
+    RUN_KEPT_SECONDS,
 };
