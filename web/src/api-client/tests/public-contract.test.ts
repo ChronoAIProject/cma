@@ -54,6 +54,8 @@ const restOnlyOperations = new Set([
   'GET /api/v1/admin/settings/runtime-switches/changes',
   'GET /api/v1/admin/settings/runtime-switches/changes/{operation_id}',
   'GET /api/v1/cmaeg/platform-runtime-switches',
+  // Sent by Guild, never by this client.
+  'POST /api/v1/guild/events',
   // Sent by the identity source, never by this client.
   'POST /api/v1/identity-events',
   'POST /api/v2/responses/{response_id}/cancel',
@@ -263,14 +265,16 @@ describe('shared public contract', () => {
       const invoke = async () => {
         const call = context(client, fixture);
         if (!restOnlyOperations.has(fixture.operation)) return dispatch[fixture.operation]!(call);
+        // A success the fixture declares empty has no document to require.
+        const empty = fixture.response.bodyKind === 'empty';
         const answer = await request(client.config, fixture.request.path, {
           method: fixture.request.method,
           headers: fixture.request.headers,
           body: call.body,
-          requireJson: true,
+          requireJson: !empty,
         });
-        // The transport answers 204 No Content with null, where an SDK method returns nothing.
-        return fixture.response.status === 204 && answer === null ? undefined : answer;
+        // The transport answers nothing with null, where an SDK method returns nothing.
+        return empty && answer === null ? undefined : answer;
       };
       if (fixture.id === 'triggers-entry-intent-cross-origin') {
         // Browser-origin rejection is an empty HTTP refusal, not a domain problem document.

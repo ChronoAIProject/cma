@@ -6,7 +6,9 @@ use axum::http::{HeaderMap, StatusCode};
 use layer2_core::signed_delivery::{DeliveryIntake, DeliveryOutcome, SignedDelivery};
 
 mod account_notices;
+mod guild_events;
 pub use account_notices::{account_notices_router, MAX_ACCOUNT_NOTICE_BYTES};
+pub use guild_events::{guild_events_router, MAX_GUILD_EVENT_BATCH_BYTES};
 
 /// Hands one delivery to `intake` and answers with what became of it:
 /// `accepted` when the sender need not send it again.
@@ -38,7 +40,9 @@ async fn answered(
 }
 
 pub(super) fn document() -> utoipa::openapi::OpenApi {
-    account_notices::document()
+    let mut document = account_notices::document();
+    document.merge(guild_events::document());
+    document
 }
 
 #[cfg(test)]

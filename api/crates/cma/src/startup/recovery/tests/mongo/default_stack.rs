@@ -7,8 +7,10 @@ use super::{
     bind_test_address, doc, get, Document, Fixture, Instant, Router, StatusCode, TcpListener,
 };
 
+mod guild_events;
 mod guild_shares;
 mod identity;
+mod service;
 
 #[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

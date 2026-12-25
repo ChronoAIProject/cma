@@ -31,6 +31,7 @@ mod debug;
 mod global_admission;
 mod guild;
 mod guild_launch;
+pub(crate) mod guild_runtime;
 mod http_connections;
 pub(crate) mod identity_events;
 mod provider_tool_relay;

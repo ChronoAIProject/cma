@@ -3,3 +3,6 @@
 mod events;
 mod intake;
 mod signature;
+
+pub(crate) use intake::GuildEventIntake;
+pub(crate) use signature::{keys as signing_keys_in, Key as SigningKey};
