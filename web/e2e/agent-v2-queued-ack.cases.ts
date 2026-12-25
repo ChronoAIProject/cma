@@ -164,6 +164,26 @@ test('LOCAL: a queued billing failure stays in the transcript across follow-up a
       turn_sequence: fixture.items.length + 1,
     };
     const endpoint = '/api/v2/agents/agt_contract/responses';
+    // The server names a command only after it has recorded it, so its status is never unknown.
+    await page.route('**/api/v2/commands/' + next.command_id, (route) => {
+      if (fixture.items.some((item) => item.response_binding?.command_id === next.command_id))
+        return route.fallback();
+      const status = commandStatus(fixture.started);
+      return route.fulfill({
+        json: {
+          ...status,
+          receipt: {
+            ...status.receipt,
+            command_id: next.command_id,
+            response_id: next.response_id,
+          },
+          status: 'queued',
+          turn_sequence: null,
+          observed_cursor: null,
+          delivery: null,
+        },
+      });
+    });
     await page.route('**' + endpoint, (route) => {
       const request = route.request();
       fixture.writes.push({
