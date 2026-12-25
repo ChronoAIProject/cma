@@ -752,6 +752,35 @@ const knew = ({ knownBefore, rekeyed }: Look, key: string, command: string) => {
   const first = [...rekeyed].find(([, next]) => next === key)?.[0] ?? key;
   return knownBefore.get(first)?.has(command) ?? false;
 };
+/** An answer can still tell which command they are. */
+const inDoubt = ({ messages }: Input) =>
+  messages.filter(
+    ({ request, delivery }) =>
+      request && ['sending', 'checking', 'unconfirmed'].includes(delivery.phase),
+  );
+/**
+ * How many of these rows can be messages without an answer at the same time: the text is the same,
+ * the tab did not know the row at the press, and each message is one row at most.
+ */
+function pairs(
+  look: Look,
+  rows: readonly { readonly id: string; readonly text: string }[],
+  [own, ...rest]: readonly InputMessage[] = inDoubt(look.input),
+): number {
+  if (!own) return 0;
+  const taken = rows
+    .filter((row) => row.text === own.text && !knew(look, own.id, row.id))
+    .map(
+      (row) =>
+        1 +
+        pairs(
+          look,
+          rows.filter((other) => other !== row),
+          rest,
+        ),
+    );
+  return Math.max(pairs(look, rows, rest), ...taken);
+}
 const started = ({ state }: Command) => ['running', 'parked', 'ran', 'lost'].includes(state);
 
 it('runs no message twice, whoever signs in and whatever arrives late', async () => {
@@ -829,10 +858,29 @@ it('lets a message go only with an end that the server told, or with a press on 
 
 it('gives a text that was sent and has no end exactly one place', async () => {
   const seen = new Set<string>();
+  let itself = 0;
   const views = [{}, { list: true }, { list: true, startsNext: true }];
-  await everyStep((_before, { input }, story) => {
+  await everyStep((_before, look, story) => {
+    const { input, commands } = look;
     for (const view of views) {
       const { waiting, others } = onScreen(input, view);
+      // The list can name a message before this tab knows its command. Then its row is left away,
+      // and no other one is, except for one with the same text that the tab did not know before.
+      const listed = input.messages.filter(
+        ({ request, delivery }) =>
+          !request && delivery.phase === 'accepted' && delivery.waiting && !delivery.started,
+      );
+      const away = listed.filter((row) => !waiting.some(({ id }) => id === row.id));
+      const changing = ({ id }: InputMessage) => input.changes.some((row) => row.commandId === id);
+      const possible = listed.filter((row) => !changing(row));
+      const what = () => JSON.stringify({ away, possible, messages: input.messages });
+      if (pairs(look, away) < away.length) expect.fail(`A row is missing: ${what()}. ${story()}`);
+      if (pairs(look, possible) > away.length)
+        expect.fail(`A message is there twice: ${what()}. ${story()}`);
+      for (const { id } of away) {
+        const { key } = commands.find((command) => command.id === id)!;
+        itself += Number(inDoubt(input).some((own) => own.id === key));
+      }
       for (const message of input.messages) {
         const { id, request, delivery } = message;
         if (!request || delivery.phase === 'ended' || delivery.phase === 'refused') continue;
@@ -852,6 +900,8 @@ it('gives a text that was sent and has no end exactly one place', async () => {
     }
   });
   expect([...seen].sort()).toEqual(['the card', 'the conversation', 'the list']);
+  // Otherwise the sequences would not have tried it.
+  expect(itself).toBeGreaterThan(100);
 });
 
 it('gives a text back only if it did not run, or if the message says that nobody knows', async () => {
@@ -922,13 +972,10 @@ it('comes to the truth, whatever was lost on the way and in whatever order it is
         [...kept, ...others].some((row) => commandOf(row) === id)
       )
         seen.add('its status alone says that it needs a look');
-    // One row of the list stands back while the same text is on its way from here.
+    // A row of the list stands back while the same text from here has no answer.
     const listed = waiting.map(commandOf);
     const back = queue.filter(({ id }) => !listed.includes(id));
-    const onTheirWay = input.messages.filter(({ delivery }) => delivery.phase === 'sending');
-    const isNew = ({ id, text }: Command) =>
-      onTheirWay.some((row) => row.text === text && !knew(last, row.id, id));
-    if (back.length > 1 || !back.every(isNew))
+    if (pairs(last, back) < back.length)
       expect.fail(`${back.map(({ id }) => id).join()} is not on the screen. ${story()}`);
     if (back.length > 0) seen.add('stands back');
     expect(

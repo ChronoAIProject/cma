@@ -41,7 +41,7 @@ export interface SentFrom {
   /** Until then the server knows the key after a new sign-in too. Not every route does that. */
   readonly keptUntil?: number;
   /**
-   * Only for an interruption without an answer: the messages from elsewhere that the tab knew and
+   * As long as it has no answer: the messages from elsewhere that the tab knew at the press and
    * that had not started, by their command. It is none of them.
    */
   readonly others?: readonly string[];
@@ -332,11 +332,16 @@ const handedOver = ({ notice }: Accepted) => notice === 'review' || notice === '
 const isOwn = (message: InputMessage): message is OwnMessage => message.request !== undefined;
 export const commandOf = ({ delivery }: InputMessage) =>
   delivery.phase === 'accepted' || delivery.phase === 'ended' ? delivery.commandId : undefined;
-/** What the tab knows from elsewhere and the conversation does not show yet. */
+/**
+ * What the tab knows from elsewhere and the conversation does not show yet. One of its own that the
+ * person put away is among them if a list can still name it, because it comes back like the others.
+ */
 const waitingElsewhere = (input: Input) =>
   [
     ...input.messages.filter((message) => !isOwn(message)).map(commandOf),
-    ...input.settled.filter(({ own }) => !own).map(({ commandId }) => commandId),
+    ...input.settled
+      .filter(({ own, hidden }) => !own || hidden === 'until-listed')
+      .map(({ commandId }) => commandId),
   ].filter((command) => command !== undefined && !shownWith(input, command)) as string[];
 const withCommand = ({ messages }: Input, command: string) =>
   messages.find((message) => commandOf(message) === command);
@@ -416,7 +421,7 @@ function afterEvent(input: Input, event: InputEvent, now: number): Input {
         return input;
       const sent = box ? input.messages.find((row) => row.id === input.inBox) : undefined;
       const kept = sent ? without(input, sent, { hidden: 'for-good' }) : input;
-      const others = request.kind === 'interrupt' ? waitingElsewhere(input) : [];
+      const others = waitingElsewhere(input);
       const place = others.length > 0 ? { ...from, others } : from;
       const delivery = { phase: 'sending' } as const;
       const message: OwnMessage = { id, text, request, from: place, delivery };
@@ -443,12 +448,12 @@ function consistent(input: Input): Input {
   return { ...next, inBox, changes, messages: next.messages.map(withoutOthers) };
 }
 
-/** Once an interruption has its answer, nothing is left to be told apart. */
+/** Once a message has its answer, nothing is left to be told apart. */
 function withoutOthers(message: InputMessage): InputMessage {
   if (!isOwn(message) || !message.from) return message;
   const { others, ...from } = message.from;
-  const { delivery, request } = message;
-  const open = request.kind === 'interrupt' && (onItsWay(delivery) || uncertain(delivery));
+  const { delivery } = message;
+  const open = onItsWay(delivery) || uncertain(delivery);
   return others && !open ? { ...message, from } : message;
 }
 
@@ -898,10 +903,7 @@ export interface QueueView {
  * others, as a message that was sent: see `nextMessage.ts`.
  */
 export function onScreen(input: Input, { list = false, startsNext = false }: QueueView = {}) {
-  const same = perhapsOwn(input);
-  const rows = input.messages
-    .filter((row) => row !== same)
-    .map((row) => ({ row, waiting: waitingOf(input, row, list) }));
+  const rows = input.messages.map((row) => ({ row, waiting: waitingOf(input, row, list) }));
   const inOrder = rows
     .flatMap(({ row, waiting }): WaitingMessage[] => {
       // Without the list its status is often out of reach too. That is no news about the message.
@@ -910,9 +912,10 @@ export function onScreen(input: Input, { list = false, startsNext = false }: Que
     })
     .sort((left, right) => Math.sign(left.waiting.place - right.waiting.place) || 0);
   const next = startsNext ? nextToRun(input, inOrder[0]) : undefined;
+  const same = perhapsOwn(input);
   const withText = <Row extends InputMessage>(row: Row) => ({ ...row, text: textOf(input, row) });
   return {
-    waiting: inOrder.filter(({ id }) => id !== next).map(withText),
+    waiting: inOrder.filter(({ id }) => id !== next && !same.has(id)).map(withText),
     others: rows.flatMap(({ row, waiting }): InputMessage[] => {
       const { delivery, id } = row;
       if (id === next) return [withText(withoutPlace(row))];
@@ -945,17 +948,29 @@ function waitingOf(input: Input, message: InputMessage, list: boolean): Waiting 
 }
 
 /**
- * The list can name a message before its request is answered. Only the answer tells that both are
- * one, and until then the same text would stand on the screen twice.
+ * The list can name a message of this tab whose request has no answer. Only the answer tells that
+ * both are one. Until then the text would stand on the screen twice, and "Remove" could take away
+ * the message that the page still asks about. So the row stays away for as long as an answer can
+ * come. It is not one that the tab knew before the press, nor one that somebody is changing here.
  */
-function perhapsOwn({ messages }: Input): InputMessage | undefined {
-  const own = messages.findIndex(({ delivery }) => delivery.phase === 'sending');
-  if (own < 0) return undefined;
-  const { text } = messages[own]!;
-  // Each new message stands at the end, so these have come since the press.
-  return messages
-    .slice(own + 1)
-    .find((row) => !isOwn(row) && row.text === text && placeOf(row) !== undefined);
+function perhapsOwn({ messages, changes }: Input): ReadonlySet<string> {
+  const found = new Set<string>();
+  // The later one knew more of them at its press, so it chooses first.
+  for (const own of [...messages].reverse()) {
+    const { text, delivery } = own;
+    if (!isOwn(own) || !(onItsWay(delivery) || delivery.phase === 'unconfirmed')) continue;
+    const row = messages.find(
+      (other) =>
+        !isOwn(other) &&
+        other.text === text &&
+        placeOf(other) !== undefined &&
+        !found.has(other.id) &&
+        !own.from?.others?.includes(other.id) &&
+        !changes.some(({ commandId }) => commandId === other.id),
+    );
+    if (row) found.add(row.id);
+  }
+  return found;
 }
 
 /** On its way or taken, so nobody has to decide anything about it. */

@@ -76,7 +76,11 @@ const having = (...messages: readonly InputMessage[]): Input => ({ ...noInput, m
 const boxed = (phase: Phase) => (phase.endsWith('in the box') ? 'key-1' : undefined);
 const inPhase = (phase: Phase): Input => ({ ...having(phases[phase]), inBox: boxed(phase) });
 
-const answered = (result: MessageResult): InputEvent => ({ type: 'answered', id: 'key-1', result });
+const answered = (result: MessageResult, id = 'key-1'): InputEvent => ({
+  type: 'answered',
+  id,
+  result,
+});
 const shown = (sequence: number, text: string, commandId?: string): InputEvent => ({
   type: 'conversation',
   messages: [{ sequence, text, commandId }],
@@ -522,8 +526,16 @@ describe('a message whose command is not known', () => {
         });
   });
 
-  it('that interrupts keeps what it is not only until it has its answer', () => {
-    const pressed = change(noInput, waits, unanswered[0]!);
+  it.each([
+    ['that interrupts', interruption],
+    ['that waits', hello],
+  ])('%s keeps what it is not only until it has its answer', (_, sent) => {
+    const pressed = change(noInput, waits, {
+      ...sent,
+      from: hello.from!,
+      type: 'pressed',
+      box: true,
+    });
     const others = (event?: InputEvent) => {
       const [, message] = change(pressed, ...(event ? [event] : [])).messages;
       return (message as OwnMessage).from!.others;
@@ -532,7 +544,9 @@ describe('a message whose command is not known', () => {
     expect(others(answered({ state: 'unconfirmed' }))).toEqual(['cmd-9']);
     expect(others(answered({ state: 'accepted', commandId: 'cmd-1' }))).toBeUndefined();
     expect(others(answered({ state: 'refused' }))).toBeUndefined();
-    expect(others({ type: 'rekeyed', id: 'key-1', request: { kind: 'message' } })).toBeUndefined();
+    expect(others({ type: 'rekeyed', id: 'key-1', request: { kind: 'message' } })).toEqual([
+      'cmd-9',
+    ]);
   });
 
   it('that interrupts is taken for one from elsewhere that is known only since then', () => {
@@ -692,18 +706,72 @@ describe('the messages that wait', () => {
     expect(onScreen(both).waiting).toMatchObject([{ id: 'cmd-8' }]);
     const taken = change(both, answered({ state: 'accepted', commandId: 'cmd-1' }));
     expect(screen(taken)).toEqual(['queued: Hello (1)', 'queued: Hello (1)']);
-    // Without an answer nobody can say that both are one, so both are there.
-    const unclear = change(both, answered({ state: 'unconfirmed' }));
-    expect(screen(unclear)).toEqual([
-      'queued: Hello (1)',
-      'queued: Hello (1)',
-      'Awaiting confirmation: Hello',
-    ]);
+    const lost = change(both, answered({ state: 'unconfirmed' }));
+    const checking = change(lost, { type: 'asked', id: 'key-1', automatic: true });
+    for (const [state, own] of [
+      [lost, 'Awaiting confirmation: Hello'],
+      [checking, 'Checking whether your message arrived…: Hello'],
+    ] as const) {
+      // The rows come in another order after a reload.
+      const reloaded = change(restoredInput(savedInput(state)), listed(row('cmd-1', 'Hello')));
+      expect(screen(state)).toEqual(['queued: Hello (1)', own]);
+      expect(onScreen(state).waiting).toMatchObject([{ id: 'cmd-8' }]);
+      expect(screen(reloaded)).toEqual(['Awaiting confirmation: Hello']);
+      const again = change(reloaded, listed(row('cmd-8', 'Hello'), row('cmd-1', 'Hello')));
+      expect(onScreen(again).waiting).toMatchObject([{ id: 'cmd-8' }]);
+    }
+    // Asking no longer helps, or the person has put it away. Then the row is all there is to see.
+    const unknown = change(both, answered({ state: 'unknown', because: 'signed-in-again' }));
+    expect(onScreen(unknown).waiting).toMatchObject([{ id: 'cmd-8' }, { id: 'cmd-1' }]);
+    const dismissed = change(lost, { type: 'discarded', id: 'key-1' });
+    expect(onScreen(dismissed).waiting).toMatchObject([{ id: 'cmd-8' }, { id: 'cmd-1' }]);
     const other = change(sending, listed(row('cmd-8', 'Hello'), row('cmd-9', 'Something else')));
     expect(screen(other)).toEqual([
       'queued: Hello (1)',
       'queued: Something else (1)',
       'Sending…: Hello',
+    ]);
+  });
+
+  it('leave a row away for each message without an answer, and none that is being changed', () => {
+    const lost = (id: string) => [press(id, 'Hello'), answered({ state: 'unconfirmed' }, id)];
+    const rows = listed(row('cmd-1', 'Hello'), row('cmd-2', 'Hello'), row('cmd-3', 'Hello'));
+    const twins = change(noInput, ...lost('key-1'), ...lost('key-2'), rows);
+    expect(onScreen(twins).waiting).toMatchObject([{ id: 'cmd-3' }]);
+    const editing = change(
+      noInput,
+      listed(row('cmd-9', 'From another tab')),
+      { type: 'changed', key: 'edit-1', commandId: 'cmd-9', text: 'Better' },
+      press('key-1', 'Hello'),
+      listed(row('cmd-9', 'Hello', 2)),
+    );
+    const { from, ...rest } = editing.messages.find(({ id }) => id === 'key-1') as OwnMessage;
+    const older = { ...rest, from: { ...from!, others: undefined } };
+    const state = { ...editing, messages: [editing.messages[0]!, older] };
+    expect(onScreen(state).waiting).toMatchObject([{ id: 'cmd-9' }]);
+  });
+
+  it('come back beside the same text sent anew if the list names one that was put away', () => {
+    const away = change(own, observed('unknown'), { type: 'discarded', id: 'key-1' });
+    const both = change(away, press('key-2', 'Hello'), listed(row('cmd-1', 'Hello')));
+    expect(screen(both)).toEqual(['queued: Hello (1)', 'Sending…: Hello']);
+  });
+
+  it('stay in the list behind one that is left away', () => {
+    const own = change(
+      noInput,
+      press('key-1', 'Later'),
+      answered({ state: 'accepted', commandId: 'cmd-2' }),
+    );
+    const both = change(
+      own,
+      press('key-2', 'Hello'),
+      answered({ state: 'unconfirmed' }, 'key-2'),
+      listed(row('cmd-1', 'Hello'), row('cmd-2', 'Later')),
+    );
+    expect(screen(both, { startsNext: true })).toEqual([
+      'queued: Later (1)',
+      'Awaiting confirmation: Hello',
     ]);
   });
 

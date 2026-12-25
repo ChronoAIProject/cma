@@ -556,9 +556,10 @@ describe('a message that was not answered before a rollback', () => {
     ],
   ];
 
-  function leave(request: MessageRequest, newProtocol = true) {
+  function leave(request: MessageRequest, newProtocol = true, waiting: readonly QueueRow[] = []) {
     earlierVersion(newProtocol);
     const store = openStore();
+    store.report({ type: 'queue', rows: waiting });
     store.report({ type: 'pressed', id: 'key-1', text, request, from, box: true });
     store.report({ type: 'answered', id: 'key-1', result: { state: 'unconfirmed' } });
   }
@@ -592,6 +593,21 @@ describe('a message that was not answered before a rollback', () => {
     const { delivery } = store.state().messages.find(({ id }) => id === 'key-1')!;
     return { sent, phase: delivery.phase };
   }
+
+  it.each(kinds)(
+    'is %s, and what the tab knew from elsewhere stands only in the new record',
+    (_, newProtocol, request) => {
+      const other = { responseId: 'response-9', revision: 1, text: 'Other' };
+      leave(request, newProtocol, [{ ...other, commandId: 'elsewhere' }]);
+      expect(openStore().state().messages).toContainEqual(
+        expect.objectContaining({ id: 'key-1', from: { ...from, others: ['elsewhere'] } }),
+      );
+      const names = Object.entries({ ...sessionStorage })
+        .filter(([, value]) => String(value).includes('elsewhere'))
+        .map(([name]) => name);
+      expect(names).toEqual([expect.stringContaining(':messages:')]);
+    },
+  );
 
   it.each(kinds)(
     'is %s that the earlier version saw refused: it never goes out again',

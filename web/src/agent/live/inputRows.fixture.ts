@@ -746,38 +746,27 @@ export const inputRows = {
       another: 'Interrupt with message (disabled)',
       reloaded: {
         send: 'Stop response',
-        messages: ['First', unanswered('Do this first')],
-        queue: ['Do this first'],
-        actions: [
-          'Try again',
-          'Copy message',
-          'Dismiss',
-          'Edit queued message content',
-          'Remove queued message 1',
+        messages: [
+          'First',
+          'Do this first: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
         ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
       },
     },
     'interrupt and send arrived but its answer was lost': {
       arrange: interrupted(() => answerLost),
       sees: {
         send: 'Stop response',
-        messages: ['First', unanswered('Do this first')],
-        queue: ['Do this first'],
-        actions: [
-          'Try again',
-          'Copy message',
-          'Dismiss',
-          'Edit queued message content',
-          'Remove queued message 1',
+        messages: [
+          'First',
+          'Do this first: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
         ],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
       },
       sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
       received: ['First (running)', 'Do this first (queued)'],
       another: 'Interrupt with message',
-      presses: {
-        'Try again': ['stop response 1 and send "Do this first", key-2'],
-        'Remove queued message 1': ['remove message 2, key-3'],
-      },
+      presses: { 'Try again': ['stop response 1 and send "Do this first", key-2'] },
     },
     'interrupt and send never arrived': {
       arrange: interrupted(() => neverArrived),
@@ -2114,8 +2103,7 @@ export const inputRows = {
       another: 'Send message',
       reloaded: {
         messages: ['Hello: Checking whether your message arrived…'],
-        queue: ['Hello'],
-        actions: ['Dismiss error', 'Edit queued message content', 'Remove queued message 1'],
+        actions: ['Dismiss error'],
         status: ['This browser couldn’t save what became of your message. Keep this page open.'],
         sends: ['look up key-1'],
       },
