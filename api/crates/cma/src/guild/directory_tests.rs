@@ -726,3 +726,6 @@ async fn what_is_written_down_names_the_refusal_and_nothing_either_side_sent() {
         assert!(!written.contains(private), "case {case} was written");
     }
 }
+
+#[path = "desk_tests.rs"]
+mod desk;

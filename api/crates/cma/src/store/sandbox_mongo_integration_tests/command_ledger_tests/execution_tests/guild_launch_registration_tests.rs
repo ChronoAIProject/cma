@@ -200,3 +200,6 @@ async fn a_share_never_listed_leaves_nothing_to_take_back() {
     assert_eq!(world.told().await, None);
     world.discard().await;
 }
+
+#[path = "guild_launch_run_tests.rs"]
+mod runs;

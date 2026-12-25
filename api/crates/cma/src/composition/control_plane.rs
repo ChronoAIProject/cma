@@ -279,7 +279,7 @@ impl ControlPlaneComposition {
         );
         let guild_launch_ending = guild_shares::ending(config, &stores, guild_launches.clone());
         let account_notices = account_notices::compose(config, &stores, guild_launches.clone());
-        let guild_registrations = super::guild_registrations::compose(config, &stores, &auth)?;
+        let guild_work = super::guild_work::compose(config, &stores, &auth, &guild_launches)?;
         let command_scheduler = media::commands(
             crate::commands::ProductionCommandDependencies {
                 source_guard: media::guard(&media),
@@ -471,7 +471,7 @@ impl ControlPlaneComposition {
             account_erasure,
             guild_launch_ending,
             account_notices: account_notices.worker,
-            guild_registrations,
+            guild_work,
             worker_observations: runtime::worker_observations(config, &stores),
             router: agent_manager::internal_router(&relay, &agent_manager, router),
             agent_manager,

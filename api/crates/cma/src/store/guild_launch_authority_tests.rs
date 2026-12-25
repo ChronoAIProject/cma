@@ -5,10 +5,12 @@ use super::*;
 use crate::store::account_notices::{self, MongoAccountNoticeStore};
 use crate::store::guild_events::{self, MongoGuildWorkEventStore};
 use crate::store::guild_registrations::{self, MongoGuildRegistrationStore};
+use crate::store::guild_runs::{self, MongoGuildRunStore};
 use crate::store::guild_shares::{ready, MongoGuildShareStore};
 use layer2_core::account_presence::{AccountDisableNotice, AccountNoticeStore as _};
 use layer2_core::guild_shares::work::{
-    GuildRegistrationStep, GuildRegistrationStore as _, GuildTold, GuildWorkChange, GuildWorkEvent,
+    GuildRegistrationStep, GuildRegistrationStore as _, GuildRunChange, GuildRunHold,
+    GuildRunOpening, GuildRunStore as _, GuildTold, GuildWorkChange, GuildWorkEvent,
     GuildWorkEventStore as _,
 };
 use layer2_core::guild_shares::{
@@ -60,6 +62,7 @@ pub(in crate::store) async fn verify_runtime() {
     crate::store::prepare_account_notices_for_test(&database).await;
     crate::store::prepare_guild_events_for_test(&database).await;
     crate::store::prepare_guild_registrations_for_test(&database).await;
+    crate::store::prepare_guild_runs_for_test(&database).await;
     let role = crate::store::isolation::role(&name);
     database.run_command(role.clone()).await.unwrap();
     let served = runtime(&uri, &database, "guild-runtime").await;
@@ -341,6 +344,39 @@ pub(in crate::store) async fn verify_runtime() {
     let told = MongoGuildRegistrationStore::handles(&unlisted);
     assert!(told.claim().await.is_err());
     assert!(told.enroll(&listed[0], "gws_alpha").await.is_err());
+    // And the work a share holds from its workspace: recorded, claimed,
+    // written to, put down and removed under the role.
+    assert_eq!(guild_runs::ready(&unlisted).await, Ok(()));
+    let held = MongoGuildRunStore::handles(&unlisted);
+    let work = GuildRunOpening {
+        share_id: share.share_id.clone(),
+        guild_workspace_id: share.guild_workspace_id.clone(),
+        agent_ref: "agt_1".into(),
+        work_item_id: "wki_1".into(),
+        ask_key: "cma-ask-1".into(),
+    };
+    assert_eq!(held.open(&work).await, Ok(true));
+    let claimed = held.claim().await.unwrap().unwrap();
+    let given = GuildRunChange::Taken(GuildRunHold {
+        run_id: "run_1".into(),
+        fence: 1,
+    });
+    assert_eq!(held.change(&claimed, &given).await, Ok(true));
+    let rested = held.rest(&claimed, Duration::ZERO, false).await;
+    assert_eq!(rested, Ok(true));
+    assert_eq!(held.get(&work.share_id).await.unwrap().unwrap().claim, 1);
+    let claimed = held.claim().await.unwrap().unwrap();
+    assert_eq!(held.close(&claimed).await, Ok(true));
+    let runs = privilege(guild_runs::COLLECTION);
+    database
+        .run_command(doc! {"revokePrivilegesFromRole": ROLE, "privileges": [runs]})
+        .await
+        .unwrap();
+    let idle = runtime(&uri, &database, "guild-runtime-idle").await;
+    assert!(guild_runs::ready(&idle).await.is_err());
+    let held = MongoGuildRunStore::handles(&idle);
+    assert!(held.claim().await.is_err());
+    assert!(held.open(&work).await.is_err());
 
     // Take the role's grant on the collection away: the store is refused and
     // serving would be too, while the clock still reads.

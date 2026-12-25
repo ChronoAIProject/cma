@@ -9,6 +9,7 @@ mod authorizer;
 mod ending;
 mod marks;
 mod model;
+mod outcome;
 mod owners;
 mod service;
 mod start;
@@ -35,6 +36,7 @@ pub use model::{
     GuildLaunchAccess, GuildLaunchEnd, GuildLaunchEndPhase, GuildLaunchEndReason, GuildLaunchGrant,
     GuildLaunchGrantState, GuildLaunchUsage, MAX_GRANT_SECONDS,
 };
+pub use outcome::{GuildLaunchFinish, GuildLaunchOutcome};
 pub use owners::{
     GuildLaunchNoticeRound, GuildLaunchOwnerPass, GuildLaunchOwners, GuildLaunchWithdrawal,
 };

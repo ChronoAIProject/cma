@@ -5,6 +5,7 @@ use layer2_core::profiles::ProfileCapacityBounds;
 use std::sync::Arc;
 
 mod secret_scanner;
+pub(crate) use secret_scanner::{GitleaksScanner, REDACTED};
 
 /// Resource range accepted by this deployment's supported sandbox provider.
 /// The default profile reservation sits within this range, but does not define

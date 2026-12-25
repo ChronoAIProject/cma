@@ -462,3 +462,5 @@ async fn a_share_keeps_a_bounded_number_of_bare_refusals_and_none_younger_than_a
 
 #[path = "guild_launch_marks_tests.rs"]
 mod marks;
+#[path = "guild_launch_outcome_tests.rs"]
+mod outcome;

@@ -254,8 +254,22 @@ async fn audited_owner_and_linked_fixtures_are_erased_without_touching_other_own
     for share in ["row_a", "row_b"] {
         put(&db, registrations, told(share)).await;
     }
+    // The work a share holds from its workspace names nobody: it stays
+    // until the workspace has heard how it came out, or its deadline.
+    let runs = crate::store::guild_runs::COLLECTION;
+    let run = doc! {"_id":"row_a","document_schema_version":1_i64,
+    "guild_workspace_id":"gws_a","agent_ref":"agt_a","work_item_id":"wki_a",
+    "ask_key":"cma-ask-a","phase":"claiming","attempts":0_i64,"claim":1_i64,
+    "asked_at":mongodb::bson::DateTime::from_millis(1_800_000_000_000),
+    "held_from":mongodb::bson::DateTime::from_millis(1_800_000_000_000),
+    "due_at":mongodb::bson::DateTime::from_millis(4_000_000_000_000),
+    "lease_until":mongodb::bson::DateTime::from_millis(1_700_000_000_000),
+    "expire_at":mongodb::bson::DateTime::from_millis(4_000_000_000_000)};
+    put(&db, runs, run.clone()).await;
     let deleted = drain(&db, "acct:a", &mut ErasureInventory::default()).await;
     assert_eq!(deleted, expected);
+    let kept = db.collection::<Document>(runs).find_one(doc! {}).await;
+    assert_eq!(kept.unwrap(), Some(run));
     let kept = db.collection::<Document>(registrations);
     let erased = kept.find_one(doc! {"_id":"row_a"}).await.unwrap().unwrap();
     assert_eq!(erased.get_bool("share_erased").ok(), Some(true));
