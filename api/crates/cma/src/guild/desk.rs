@@ -49,29 +49,6 @@ fn refusal(status: StatusCode, problem: &Problem) -> GuildTakeRefusal {
     }
 }
 
-fn text(value: &Value, name: &str) -> String {
-    let text = value.get(name).and_then(Value::as_str);
-    text.unwrap_or_default().to_owned()
-}
-
-fn texts(value: Option<&Value>) -> Vec<String> {
-    let items = value.and_then(Value::as_array).into_iter().flatten();
-    items.filter_map(Value::as_str).map(str::to_owned).collect()
-}
-
-/// What was said of the work, oldest first whatever order Guild gives.
-fn comments(value: Option<&Value>) -> Vec<String> {
-    let items = value.and_then(Value::as_array).into_iter().flatten();
-    let mut said: Vec<(&str, &str)> = items
-        .filter_map(|item| {
-            let at = item.get("created_at").and_then(Value::as_str);
-            Some((at.unwrap_or_default(), item.get("text")?.as_str()?))
-        })
-        .collect();
-    said.sort_by_key(|(at, _)| *at);
-    said.into_iter().map(|(_, text)| text.to_owned()).collect()
-}
-
 /// The work as Guild gave it: its own names for it, and what it says the
 /// work is. `Err` says whether the answer names work that has ended.
 fn briefing(body: &[u8]) -> Result<(GuildRunHold, GuildTask), bool> {
@@ -85,20 +62,7 @@ fn briefing(body: &[u8]) -> Result<(GuildRunHold, GuildTask), bool> {
     if run.get("state").and_then(Value::as_str) != Some("active") {
         return Err(true);
     }
-    let item = said.get("work_item").filter(|item| item.is_object());
-    let item = item.ok_or(false)?;
-    let input = match item.get("input") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(input)) => Some(input.clone()),
-        Some(input) => Some(input.to_string()),
-    };
-    let task = GuildTask {
-        title: text(item, "title"),
-        goal: text(item, "goal"),
-        acceptance: texts(item.get("acceptance_criteria")),
-        input,
-        comments: comments(said.get("comments")),
-    };
+    let task = crate::guild::task::read(&said).ok_or(false)?;
     let hold = GuildRunHold {
         run_id: id.to_owned(),
         fence,
@@ -272,9 +236,10 @@ impl GuildWorkDesk for GuildAgentDirectory {
         let page: Value = serde_json::from_slice(&body).ok()?;
         let items = page.get("items")?.as_array()?.iter().filter_map(|item| {
             let id = item.get("id")?.as_str().filter(|id| work_event_text(id))?;
-            let mut agents = texts(item.get("claimable_by"));
-            agents.retain(|agent| work_event_text(agent));
-            Some((id.to_owned(), agents))
+            let agents = item.get("claimable_by").and_then(Value::as_array);
+            let agents = agents.into_iter().flatten().filter_map(Value::as_str);
+            let agents = agents.filter(|agent| work_event_text(agent));
+            Some((id.to_owned(), agents.map(str::to_owned).collect()))
         });
         let next = page.get("next_cursor").and_then(Value::as_str);
         let next = next.filter(|next| !next.is_empty() && next.len() <= MAX_CURSOR_BYTES);

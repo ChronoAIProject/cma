@@ -54,8 +54,7 @@ impl GuildWorkDesk for Desk {
             title: "Nightly build".into(),
             goal: "Say whether the build passes.".into(),
             acceptance: vec!["Each check is named.".into()],
-            input: None,
-            comments: Vec::new(),
+            ..GuildTask::default()
         };
         GuildTakeAnswer::Taken {
             hold: GuildRunHold {

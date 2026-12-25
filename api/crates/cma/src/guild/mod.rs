@@ -5,6 +5,7 @@ mod events;
 mod intake;
 mod screen;
 mod signature;
+mod task;
 
 pub(crate) use directory::GuildAgentDirectory;
 pub(crate) use intake::GuildEventIntake;

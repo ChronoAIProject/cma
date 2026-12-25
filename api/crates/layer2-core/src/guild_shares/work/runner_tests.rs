@@ -52,6 +52,7 @@ fn task() -> GuildTask {
         acceptance: vec!["All three checks are named.".into()],
         input: None,
         comments: vec!["Please be brief.".into()],
+        ..GuildTask::default()
     }
 }
 

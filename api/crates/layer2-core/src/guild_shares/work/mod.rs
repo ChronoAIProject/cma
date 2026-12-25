@@ -44,5 +44,7 @@ pub use runs::{
     GuildRunPhase, GuildRunStore, GuildTokens, HOLD_SECONDS, KEEP_SECONDS, RUN_CLAIM_SECONDS,
     RUN_KEPT_SECONDS,
 };
-pub use task::{answer_kept, GuildTask, MAX_ANSWER_CHARS};
+pub use task::{
+    answer_kept, GuildRelatedWork, GuildReplied, GuildTask, GuildTaskReply, MAX_ANSWER_CHARS,
+};
 pub use turns::{GuildTurnAnswer, GuildTurnLeft, GuildTurns, StoredTurns};

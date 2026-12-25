@@ -56,6 +56,12 @@ fn briefing(state: &str) -> Value {
             {"id": "c1", "text": "First.", "created_at": "2027-01-15T08:01:00Z"},
         ],
         "guidance": [{"text": "Not read either."}],
+        "asks": [{"id": "ask_1", "state": "answered", "answered_at": "2027-01-15T08:03:00Z",
+            "body": {"kind": "review", "run_id": RUN, "round": 1},
+            "answer": {"kind": "review", "verdict": "request_changes",
+                "feedback": "Quote the failures."}}],
+        "related": [{"work_item_id": ITEM, "key": "OPS-7", "title": "Build it",
+            "status": "completed", "result": {"summary": "Built at 02:00."}}],
         "earlier_runs": [],
     })
 }
@@ -95,8 +101,12 @@ async fn work_is_asked_for_as_the_listed_agent_and_read_as_guild_gives_it() {
     assert_eq!(input, json!({"branch": "main", "attempt": 2}));
     // Oldest first, whatever order Guild gives them in.
     assert_eq!(task.comments, ["First.", "Second."]);
-    // Nothing else of the answer reaches the Agent.
+    // What a review asked to be changed, and what the work before this
+    // came to.
     let text = task.text();
+    assert!(text.ends_with("to be changed.\nQuote the failures."));
+    assert!(text.contains("- OPS-7 (completed): Build it\nBuilt at 02:00."));
+    // Nothing else of the answer reaches the Agent.
     assert!(!text.contains("Not read") && !text.contains("unvisited.example"));
 
     let heard = guild.script.heard.lock().unwrap();
