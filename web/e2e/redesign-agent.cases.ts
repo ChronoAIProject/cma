@@ -141,7 +141,10 @@ export function registerAgentRedesignCases() {
           'Could not copy. Select the message text and copy it manually.',
         );
         await expect(status).toContainText(originalMessage);
+        const lookups = fixture.receiptReads.length;
         await page.reload();
+        // The page looks it up once by itself.
+        await expect.poll(() => fixture.receiptReads.length).toBe(lookups + 1);
         await expect(again).toBeEnabled();
         expect(fixture.writes).toEqual([original]);
         fixture.revealInputReceipt = true;
