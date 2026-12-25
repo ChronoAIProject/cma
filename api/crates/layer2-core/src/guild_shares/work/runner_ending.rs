@@ -188,9 +188,13 @@ pub(super) fn decide(
             Some(GuildLaunchFinish::Failed(code)) => {
                 let person = code.is_some_and(needs_person);
                 let again = !(person || code == Some(CommandFailureCode::AuthorityRevoked));
-                // Which of the reasons it was stays with the owner.
+                // Which of the reasons it was stays with the owner. So
+                // does an allowance that could not be asked about for a
+                // moment: by its own name, the workspace's people would
+                // read it as the owner's being used up.
                 let code = match code {
                     Some(_) if person => Some(NEEDS_PERSON.to_owned()),
+                    Some(CommandFailureCode::BudgetUnavailable) => None,
                     code => code.and_then(word),
                 };
                 failed(code.as_deref().unwrap_or(TURN_FAILED), again)
