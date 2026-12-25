@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { connectionClient } from '../../connections/client';
 import { IconLoadingOutline16, IconSendOutline16 } from '../../ui/icons';
 import { answerLost, describeRows, idle, inputRows, rowFiles, stages } from './inputRows.fixture';
 import type { Stage } from './inputSituations.fixture';
@@ -75,6 +76,32 @@ describe('a press that waits for a check', () => {
     expect(button()).toHaveAttribute('aria-busy', 'true');
     expect(glyphOf(button())).toBe(glyph(<IconLoadingOutline16 />));
     expect(screen.queryByText('Draft only')).toBeNull();
+  });
+
+  it('ends with a sentence if the check has no answer after 15 seconds', async () => {
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+      const limit = new AbortController();
+      setTimeout(() => limit.abort(new DOMException('Too late', 'TimeoutError')), ms);
+      return limit.signal;
+    });
+    const { open } = inputRows.messages['the connections are checked before a message is sent'];
+    const stage = await openPage(open);
+    vi.mocked(connectionClient.check).mockImplementationOnce(
+      (_target, _probe, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener('abort', () => reject(signal.reason as Error));
+        }),
+    );
+    await stage.send('Hello');
+    await stage.wait(14_000);
+    expect(button()).toHaveAttribute('aria-busy', 'true');
+    await stage.wait(1000);
+    expect(
+      screen.getByText('The connection check timed out. Please try sending again.'),
+    ).toBeVisible();
+    expect(stage.screen()).toMatchObject({ box: 'Hello', send: 'Send message' });
+    await stage.submit();
+    expect(stage.sent()).toEqual(['send "Hello", key-1']);
   });
 
   it('has the usual icon while an ordinary message is on its way', async () => {

@@ -58,6 +58,7 @@ export function useMessageSending({
           () => resolve(true),
           v2 && live ? connection.takePrepared : undefined,
           () => resolve(false),
+          {},
         );
       });
     const interrupt = async (target: StopTarget) => {

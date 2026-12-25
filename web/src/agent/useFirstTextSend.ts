@@ -126,7 +126,7 @@ export function useFirstTextSend({
         },
         undefined,
         settle,
-        client,
+        { cooldown: client },
       );
     },
   };

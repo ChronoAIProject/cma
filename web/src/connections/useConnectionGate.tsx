@@ -74,7 +74,8 @@ export function useConnectionGate(
     action: (report: ConnectionReport) => void,
     prepared?: () => ConnectionReport | undefined,
     onCancelled?: () => void,
-    readContext?: object,
+    /** Ends the read after 15 seconds. After a failure the next one for `cooldown` has to wait. */
+    limited?: { readonly cooldown?: object },
   ) => {
     if (!enabled || active.current !== undefined) {
       onCancelled?.();
@@ -97,9 +98,9 @@ export function useConnectionGate(
       let report = prepared?.();
       if (!report) {
         const request = readConnection(owner, (signal) => {
-          if (readContext === undefined) return readConnectionReadiness(target, signal);
+          if (limited === undefined) return readConnectionReadiness(target, signal);
           const bounded = AbortSignal.any([signal, AbortSignal.timeout(ACTION_CHECK_TIMEOUT_MS)]);
-          return readWithConnectionCooldown(readContext, owner, bounded, () =>
+          return readWithConnectionCooldown(limited.cooldown, owner, bounded, () =>
             readConnectionReadiness(target, bounded),
           );
         });
@@ -107,7 +108,7 @@ export function useConnectionGate(
         report = await request.result;
       }
       if (active.current !== value) return;
-      if (readContext !== undefined && !isConnectionReport(report))
+      if (limited !== undefined && !isConnectionReport(report))
         throw new Error('The connections could not be verified. Please try sending again.');
       if (!report.owner)
         throw new Error('The connections could not be verified. Please try sending again.');
