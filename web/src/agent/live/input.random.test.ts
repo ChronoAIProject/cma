@@ -10,6 +10,7 @@ import {
   nextKey,
   noInput,
   onScreen,
+  perhapsListed,
   perhapsShown,
   restoredInput,
   savedInput,
@@ -112,6 +113,13 @@ function world(seed: number) {
   const removals = new Set<string>();
   /** The commands that this tab knew at each press, by the key of that press. */
   const knownBefore = new Map<string, ReadonlySet<string | undefined>>();
+  /**
+   * The commands that this tab knew when it asked for a key and the server did not know that key. A
+   * person's question is left out: right after it, the request goes out once more.
+   */
+  const deniedFor = new Map<string, ReadonlySet<string | undefined>>();
+  /** Whether the last step has brought the list. */
+  let listed = false;
   /** The key under which the server has told this tab about a command, unless that is put away. */
   const told = new Map<string, string>();
   /** The new key of a press whose first key was refused, by that first key. */
@@ -130,6 +138,8 @@ function world(seed: number) {
   /** Commands whose end the server has told this tab while it knew them. */
   const over = new Set<string>();
 
+  const knownNow = () =>
+    new Set([...input.messages.map(commandOf), ...input.settled.map(({ commandId }) => commandId)]);
   const byKey = (key: string) =>
     commands.find((command) => command.key === key && command.signIn === signIn.server);
   /** `after` is the response that the message interrupts. It has to be the running one still. */
@@ -233,7 +243,9 @@ function world(seed: number) {
     for (const { id } of input.messages)
       if (!before.messages.some((row) => row.id === id)) hidden.delete(id);
     for (const message of input.messages) known.add(commandOf(message) ?? '');
-    for (const id of perhapsShown(before, input)) {
+    listed ||= event.type === 'queue';
+    const mayBeListed = event.type === 'queue' ? perhapsListed(input) : [];
+    for (const id of [...perhapsShown(before, input), ...mayBeListed]) {
       const { request } = input.messages.find((message) => message.id === id)!;
       void checkMessage(tab.owner, serverFor(request), id);
     }
@@ -361,11 +373,18 @@ function world(seed: number) {
         wait(() => {
           if (!pick(8)) throw new TypeError('Failed to fetch');
         }),
-      find: ({ id }) =>
-        wait(() => {
+      find: ({ id }) => {
+        const before = knownNow();
+        const { delivery } = input.messages.find((message) => message.id === id)!;
+        const byItself = delivery.phase === 'checking' && delivery.automatic;
+        return wait(() => {
           if (!pick(4)) throw failure(id);
-          return byKey(id)?.id;
-        }),
+          const command = byKey(id);
+          if (!command && byItself)
+            deniedFor.set(id, new Set([...(deniedFor.get(id) ?? []), ...before]));
+          return command?.id;
+        });
+      },
       refresh: () =>
         wait(() => {
           if (!pick(5)) throw new TransportError('The connection was closed');
@@ -524,8 +543,7 @@ function world(seed: number) {
         revision: 1,
       } as const;
       const request: MessageRequest = pick(3) ? { kind: 'message' } : interrupt;
-      const settled = input.settled.map(({ commandId }) => commandId);
-      knownBefore.set(id, new Set([...input.messages.map(commandOf), ...settled]));
+      knownBefore.set(id, knownNow());
       void sendMessage(tab.owner, serverFor(request), {
         id,
         text,
@@ -584,6 +602,16 @@ function world(seed: number) {
           request?.kind === 'interrupt' && delivery.phase === 'unconfirmed',
       );
       if (message) admit(`elsewhere-${commands.length}`, message.text);
+    },
+    /** The same for a message that the page can ask about, and the list names that text at once. */
+    listedElsewhere: () => {
+      const message = input.messages.find(
+        ({ request, delivery }) =>
+          request && request.kind !== 'interrupt' && delivery.phase === 'unconfirmed',
+      );
+      if (!message || queueRead) return;
+      admit(`elsewhere-${commands.length}`, message.text);
+      report({ type: 'queue', rows: waitingRows() });
     },
     elsewhere: () =>
       void admit(`elsewhere-${commands.length}`, pick(2) ? 'continue' : `other-${commands.length}`),
@@ -685,6 +713,7 @@ function world(seed: number) {
   const names = Object.keys(steps);
   return {
     step: async () => {
+      listed = false;
       let name = pick(2) ? 'answer' : names[pick(names.length)]!;
       if (rare.includes(name) && pick(2)) name = 'answer';
       if (name === 'answer') answer();
@@ -705,6 +734,8 @@ function world(seed: number) {
       changes,
       known,
       knownBefore,
+      deniedFor,
+      listed,
       told,
       violations,
       vanished,
@@ -752,6 +783,9 @@ const knew = ({ knownBefore, rekeyed }: Look, key: string, command: string) => {
   const first = [...rekeyed].find(([, next]) => next === key)?.[0] ?? key;
   return knownBefore.get(first)?.has(command) ?? false;
 };
+/** Whether the page has to know that the message with this key is not that command. */
+const isAnother = (look: Look, key: string, command: string) =>
+  knew(look, key, command) || (look.deniedFor.get(key)?.has(command) ?? false);
 /** An answer can still tell which command they are. */
 const inDoubt = ({ messages }: Input) =>
   messages.filter(
@@ -760,7 +794,7 @@ const inDoubt = ({ messages }: Input) =>
   );
 /**
  * How many of these rows can be messages without an answer at the same time: the text is the same,
- * the tab did not know the row at the press, and each message is one row at most.
+ * nothing has said that the message is not the row, and each message is one row at most.
  */
 function pairs(
   look: Look,
@@ -769,7 +803,7 @@ function pairs(
 ): number {
   if (!own) return 0;
   const taken = rows
-    .filter((row) => row.text === own.text && !knew(look, own.id, row.id))
+    .filter((row) => row.text === own.text && !isAnother(look, own.id, row.id))
     .map(
       (row) =>
         1 +
@@ -859,13 +893,14 @@ it('lets a message go only with an end that the server told, or with a press on 
 it('gives a text that was sent and has no end exactly one place', async () => {
   const seen = new Set<string>();
   let itself = 0;
+  let cameBack = 0;
   const views = [{}, { list: true }, { list: true, startsNext: true }];
   await everyStep((_before, look, story) => {
     const { input, commands } = look;
     for (const view of views) {
       const { waiting, others } = onScreen(input, view);
       // The list can name a message before this tab knows its command. Then its row is left away,
-      // and no other one is, except for one with the same text that the tab did not know before.
+      // and no other one is, except for one with the same text of which nothing says that it is not.
       const listed = input.messages.filter(
         ({ request, delivery }) =>
           !request && delivery.phase === 'accepted' && delivery.waiting && !delivery.started,
@@ -877,6 +912,18 @@ it('gives a text that was sent and has no end exactly one place', async () => {
       if (pairs(look, away) < away.length) expect.fail(`A row is missing: ${what()}. ${story()}`);
       if (pairs(look, possible) > away.length)
         expect.fail(`A message is there twice: ${what()}. ${story()}`);
+      // Every list that leaves a row away brings the question that can bring the row back. Nobody
+      // can ask about an interruption, so its row stays away until the person decides.
+      const asking = inDoubt(input).filter(
+        ({ request, delivery }) =>
+          delivery.phase !== 'unconfirmed' || request?.kind === 'interrupt',
+      );
+      if (look.listed && pairs(look, away, asking) < away.length)
+        expect.fail(`Nobody asks about a row: ${what()}. ${story()}`);
+      for (const own of inDoubt(input))
+        cameBack += Number(
+          waiting.some(({ id, text }) => text === own.text && look.deniedFor.get(own.id)?.has(id)),
+        );
       for (const { id } of away) {
         const { key } = commands.find((command) => command.id === id)!;
         itself += Number(inDoubt(input).some((own) => own.id === key));
@@ -902,6 +949,7 @@ it('gives a text that was sent and has no end exactly one place', async () => {
   expect([...seen].sort()).toEqual(['the card', 'the conversation', 'the list']);
   // Otherwise the sequences would not have tried it.
   expect(itself).toBeGreaterThan(100);
+  expect(cameBack).toBeGreaterThan(100);
 });
 
 it('gives a text back only if it did not run, or if the message says that nobody knows', async () => {
@@ -1127,6 +1175,7 @@ it('offers a way to the end of every edit and removal, whatever became of its me
     'edit, review',
     'edit, unknown',
     'edit, waits',
+    'removal, unknown',
     'removal, waits',
   ]);
 });

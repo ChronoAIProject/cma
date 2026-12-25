@@ -1,7 +1,8 @@
 import type { CmaWebClient } from '../../api/client';
 import type { AgentLiveEvent } from '../../api/types';
 import type { MessageRequests, OpenConversation } from '../live/connection';
-import { isOrdinary, MessageNotStartedError, type OrdinaryMessage } from '../live/inputDelivery';
+import { isOrdinary, type OrdinaryMessage } from '../live/input';
+import { MessageNotStartedError } from '../live/inputDelivery';
 import { changeServer, interruption, messageServer } from '../live/messageServer';
 import type { AgentV2Session } from './client';
 

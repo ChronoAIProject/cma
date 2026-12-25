@@ -147,6 +147,25 @@ describe('what went wrong before', () => {
     expect(page.view().status).toBe('Sent');
   });
 
+  it('learns which messages it is not if the server does not know its key', async () => {
+    const page = openPage();
+    const row = (commandId: string) => {
+      return { commandId, responseId: 'resp', revision: 1, text: 'Hello' };
+    };
+    const { server } = scripted(page, { submit: [lost()], find: [lost(), lost()] });
+    await sendMessage(page.owner, server, pressed('key-1', 'Hello'));
+    page.owner.report({ type: 'queue', rows: [row('cmd-1')] });
+    await checkMessage(page.owner, server, 'key-1');
+    expect(page.only().others).toBeUndefined();
+    const find = async () => {
+      // The list names one more while the question is under way. The message can still be that one.
+      page.owner.report({ type: 'queue', rows: [row('cmd-1'), row('cmd-2')] });
+      return undefined;
+    };
+    await checkMessage(page.owner, { ...server, find }, 'key-1');
+    expect(page.only()).toMatchObject({ others: ['cmd-1'], delivery: { phase: 'unconfirmed' } });
+  });
+
   it('looks up a lost answer instead of sending the text as a new message after a reload', async () => {
     const page = openPage();
     const first = scripted(page, { submit: [lost()], find: [lost()] });

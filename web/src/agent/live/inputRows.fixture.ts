@@ -1287,6 +1287,73 @@ export const inputRows = {
       another: 'Queue message',
       presses: { 'Remove queued message 1': ['remove message 2, key-2'] },
     },
+    'nobody could ask for a message, and then the list names it': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.state.lookups.push(unavailable);
+        stage.service.answers.push(answerLost);
+        await stage.send('Second');
+        await stage.wait(60_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+      },
+      sent: [...twoSent, 'look up key-2', 'look up key-2'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-3'] },
+    },
+    'nobody could ask for a message, and then the list names the same text of another tab': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.state.lookups.push(unavailable);
+        stage.service.answers.push(neverArrived);
+        await stage.send('Second');
+        stage.service.admitElsewhere('Second');
+        await stage.wait(60_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Awaiting confirmation: CMA had a problem on its side. Try again in a moment. “Dismiss” hides it here and does not take it back.',
+        ],
+        queue: ['Second'],
+        actions: [
+          'Try again',
+          'Copy message',
+          'Dismiss',
+          'Edit queued message content',
+          'Remove queued message 1',
+        ],
+      },
+      sent: [...twoSent, 'look up key-2', 'look up key-2'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Awaiting confirmation: CMA had a problem on its side. Try again in a moment. “Dismiss” hides it here and does not take it back.',
+        ],
+        queue: ['Second'],
+        actions: [
+          'Try again',
+          'Copy message',
+          'Dismiss',
+          'Edit queued message content',
+          'Remove queued message 1',
+        ],
+        sends: ['look up key-2'],
+      },
+      presses: {
+        'Try again': ['look up key-2', 'send "Second", key-2'],
+        'Remove queued message 1': ['remove message 2, key-3'],
+      },
+    },
     'two tabs send the same text and the one of this tab never arrived': {
       arrange: async (stage) => {
         stage.service.admitElsewhere('Hello');

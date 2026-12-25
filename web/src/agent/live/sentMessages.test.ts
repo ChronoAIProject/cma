@@ -313,6 +313,39 @@ describe('the status of a message', () => {
     expect(page.messages()).toEqual([]);
   });
 
+  it('is asked for with every list that may name it, until there is an answer', async () => {
+    const lost: InputMessage = { ...accepted, delivery: { phase: 'unconfirmed' } };
+    const listed = { commandId: 'cmd-9', responseId: 'resp-9', revision: 1, text: 'Hello' };
+    const page = open([lost], true);
+    const lookUps = () => page.lookUp.mock.calls.splice(0).map(([id]) => id);
+    page.sent.showList([]);
+    await settle(600_000);
+    expect(lookUps()).toEqual([]);
+    // A question without an answer has no pause of its own. The next list brings the next one.
+    for (const minutes of [1, 10]) {
+      page.sent.showList([listed]);
+      await settle(minutes * 60_000);
+      expect(lookUps()).toEqual(['key-1']);
+    }
+    // One that could not be read names nothing.
+    page.sent.showList();
+    await settle(600_000);
+    expect(lookUps()).toEqual([]);
+    page.sent.hold(Date.now() + 30_000);
+    page.sent.showList([listed]);
+    await settle(29_000);
+    expect(lookUps()).toEqual([]);
+    await settle(1_000);
+    expect(lookUps()).toEqual(['key-1']);
+
+    page.report({ type: 'asked', id: 'key-1', automatic: true });
+    const others = ['cmd-9'];
+    page.report({ type: 'answered', id: 'key-1', result: { state: 'unconfirmed', others } });
+    page.sent.showList([listed]);
+    await settle(600_000);
+    expect(lookUps()).toEqual([]);
+  });
+
   it('is asked for after a first list that could not be read', async () => {
     const lost: InputMessage = { ...accepted, id: 'key-2', delivery: { phase: 'unconfirmed' } };
     const page = open([accepted, lost], true);

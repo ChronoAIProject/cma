@@ -4,6 +4,7 @@ import type { ConversationMessage } from '../model';
 import { DueRead } from './dueRead';
 import {
   commandOf,
+  perhapsListed,
   perhapsShown,
   type Delivery,
   type InputEvent,
@@ -116,10 +117,16 @@ export class SentMessages {
 
   /**
    * The list was read, or it could not be (`rows` is absent). It says about its messages all that
-   * there is to say. One that was just accepted, or left it, has to be asked about.
+   * there is to say. One that was just accepted, or left it, has to be asked about. So has one
+   * without an answer that may be in it.
    */
   showList(rows?: readonly QueueRow[]) {
-    if (rows) this.store.report({ type: 'queue', rows });
+    if (rows) {
+      this.store.report({ type: 'queue', rows });
+      const inDoubt = perhapsListed(this.store.state());
+      for (const id of inDoubt) this.unanswered.add(id);
+      if (inDoubt.length > 0) this.questions.request();
+    }
     const { awaitsList } = this;
     this.awaitsList = false;
     this.withoutList = rows === undefined;

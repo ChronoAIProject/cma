@@ -600,7 +600,7 @@ describe('a message that was not answered before a rollback', () => {
       const other = { responseId: 'response-9', revision: 1, text: 'Other' };
       leave(request, newProtocol, [{ ...other, commandId: 'elsewhere' }]);
       expect(openStore().state().messages).toContainEqual(
-        expect.objectContaining({ id: 'key-1', from: { ...from, others: ['elsewhere'] } }),
+        expect.objectContaining({ id: 'key-1', from, others: ['elsewhere'] }),
       );
       const names = Object.entries({ ...sessionStorage })
         .filter(([, value]) => String(value).includes('elsewhere'))

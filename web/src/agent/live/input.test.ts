@@ -8,6 +8,7 @@ import {
   nextKey,
   noInput,
   onScreen,
+  perhapsListed,
   perhapsShown,
   repeatable,
   restoredInput,
@@ -522,7 +523,7 @@ describe('a message whose command is not known', () => {
       for (const events of [[starts], [starts, ran], [ran, starts]])
         expect(change(page, ...events).messages).toContainEqual({
           ...interruption,
-          from: { ...hello.from, others: ['cmd-9'] },
+          others: ['cmd-9'],
         });
   });
 
@@ -538,7 +539,7 @@ describe('a message whose command is not known', () => {
     });
     const others = (event?: InputEvent) => {
       const [, message] = change(pressed, ...(event ? [event] : [])).messages;
-      return (message as OwnMessage).from!.others;
+      return (message as OwnMessage).others;
     };
     expect(others()).toEqual(['cmd-9']);
     expect(others(answered({ state: 'unconfirmed' }))).toEqual(['cmd-9']);
@@ -745,10 +746,56 @@ describe('the messages that wait', () => {
       press('key-1', 'Hello'),
       listed(row('cmd-9', 'Hello', 2)),
     );
-    const { from, ...rest } = editing.messages.find(({ id }) => id === 'key-1') as OwnMessage;
-    const older = { ...rest, from: { ...from!, others: undefined } };
+    const older = { ...editing.messages.find(({ id }) => id === 'key-1')!, others: undefined };
     const state = { ...editing, messages: [editing.messages[0]!, older] };
     expect(onScreen(state).waiting).toMatchObject([{ id: 'cmd-9' }]);
+  });
+
+  it('come back once the server has them and does not know the message without an answer', () => {
+    const lost = change(noInput, press('key-1', 'Hello'), answered({ state: 'unconfirmed' }));
+    const both = change(lost, listed(row('cmd-1', 'Hello'), row('cmd-2', 'Hello')));
+    expect(onScreen(both).waiting).toMatchObject([{ id: 'cmd-2' }]);
+    expect(perhapsListed(both)).toEqual(['key-1']);
+    // A question without an answer says nothing.
+    const asked = change(both, { type: 'asked', id: 'key-1', automatic: true });
+    expect(perhapsListed(asked)).toEqual([]);
+    expect(perhapsListed(change(asked, answered({ state: 'unconfirmed' })))).toEqual(['key-1']);
+
+    const others = ['cmd-1', 'cmd-2'];
+    const another = change(asked, answered({ state: 'unconfirmed', others }));
+    const reloaded = change(
+      restoredInput(savedInput(another)),
+      listed(row('cmd-1', 'Hello'), row('cmd-2', 'Hello')),
+    );
+    for (const state of [another, reloaded]) {
+      expect(onScreen(state).waiting).toMatchObject([{ id: 'cmd-1' }, { id: 'cmd-2' }]);
+      expect(onScreen(state).others).toMatchObject([{ id: 'key-1' }]);
+      expect(perhapsListed(state)).toEqual([]);
+    }
+    // The answer holds for the conversation too, and for no other command.
+    const asksAbout = (commandId: string) =>
+      perhapsShown(another, change(another, shown(11, 'Hello', commandId)));
+    expect(asksAbout('cmd-1')).toEqual([]);
+    expect(asksAbout('cmd-3')).toEqual(['key-1']);
+    // One that came after the question can still be it.
+    const later = change(
+      another,
+      listed(...others.map((id) => row(id, 'Hello')), row('cmd-3', 'Hello')),
+    );
+    expect(onScreen(later).waiting).toMatchObject([{ id: 'cmd-1' }, { id: 'cmd-2' }]);
+    expect(perhapsListed(later)).toEqual(['key-1']);
+  });
+
+  it.each([
+    ['steer', false],
+    ['interrupt', true],
+  ] as const)('of the list and one with the same text that would %s', (kind, leftAway) => {
+    const request = { kind, responseId: 'response-1', turn: 7, revision: 2 } as const;
+    const lost = having({ ...hello, request, delivery: { phase: 'unconfirmed' } });
+    const both = change(lost, listed(row('cmd-1', 'Hello')));
+    expect(onScreen(both).waiting).toHaveLength(leftAway ? 0 : 1);
+    // Nobody can ask about either of them, so the page does not try.
+    expect(perhapsListed(both)).toEqual([]);
   });
 
   it('come back beside the same text sent anew if the list names one that was put away', () => {

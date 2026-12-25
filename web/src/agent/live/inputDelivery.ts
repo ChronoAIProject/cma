@@ -9,8 +9,10 @@ import { MESSAGE_NOT_SENT, messageError } from '../controllerError';
 import { isIdentityChanged } from '../transport/identity';
 import { commandOutcome, type QueuedInputOutcome } from '../transport/queuedCommandOutcomes';
 import {
+  isOrdinary,
   nextKey,
   repeatable,
+  waitingElsewhere,
   wasWritten,
   type AdmittedInput,
   type EndedInput,
@@ -18,19 +20,10 @@ import {
   type InputEvent,
   type MessageRequest,
   type MessageResult,
-  type OrdinaryRequest,
+  type OrdinaryMessage,
   type OwnMessage,
 } from './input';
 import { requireLength } from './messageLength';
-
-export type OrdinaryMessage = OwnMessage & { readonly request: OrdinaryRequest };
-
-/**
- * Only these can be looked for by their key. An interruption has no question for what became of it.
- * Its repeated request is answered with its receipt, and that needs a person.
- */
-export const isOrdinary = (message: OwnMessage): message is OrdinaryMessage =>
-  message.request.kind === 'message' || message.request.kind === 'answer';
 
 /** Nothing was admitted, and the request that had to follow never left this page. */
 export class FollowingRequestNotSentError extends Error {
@@ -151,8 +144,11 @@ export async function checkMessage(owner: InputOwner, server: InputServer, id: s
   let result: MessageResult;
   try {
     await server.check();
+    // The server has these. If it does not know the key now, the message is none of them.
+    const others = waitingElsewhere(owner.state());
     const commandId = await server.find(message);
-    result = commandId === undefined ? { state: 'unconfirmed' } : { state: 'accepted', commandId };
+    if (commandId !== undefined) result = { state: 'accepted', commandId };
+    else result = others.length > 0 ? { state: 'unconfirmed', others } : { state: 'unconfirmed' };
   } catch (error) {
     if (isIdentityChanged(error)) return owner.accountChanged();
     result = await unanswered(error, server);

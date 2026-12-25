@@ -40,11 +40,6 @@ export interface SentFrom {
   readonly after: number;
   /** Until then the server knows the key after a new sign-in too. Not every route does that. */
   readonly keptUntil?: number;
-  /**
-   * As long as it has no answer: the messages from elsewhere that the tab knew at the press and
-   * that had not started, by their command. It is none of them.
-   */
-  readonly others?: readonly string[];
 }
 
 /** Why nobody can find out any more whether a message arrived. */
@@ -140,8 +135,15 @@ export interface OwnMessage {
   readonly text: string;
   readonly request: MessageRequest;
   readonly from?: SentFrom;
+  /**
+   * As long as it has no answer: the messages from elsewhere that it is not, by their command. They
+   * had not started, and the tab knew them at the press, or before the server did not know the key.
+   */
+  readonly others?: readonly string[];
   readonly delivery: Delivery;
 }
+
+export type OrdinaryMessage = OwnMessage & { readonly request: OrdinaryRequest };
 
 /** A message from another tab or device. This tab knows it from the server's lists only. */
 export interface OtherMessage {
@@ -227,7 +229,13 @@ export const noInput: Input = {
 export type MessageResult =
   /** A route that names no command leaves nothing to follow, so the message ends here. */
   | ({ readonly state: 'accepted' } & (AdmittedInput | { readonly commandId?: undefined }))
-  | { readonly state: 'unconfirmed'; readonly reason?: string; readonly retryAt?: number }
+  | {
+      readonly state: 'unconfirmed';
+      readonly reason?: string;
+      readonly retryAt?: number;
+      /** The server does not know the key. These were known here when it was asked. */
+      readonly others?: readonly string[];
+    }
   | { readonly state: 'unknown'; readonly because: UnknownReason }
   | {
       readonly state: 'refused';
@@ -336,7 +344,7 @@ export const commandOf = ({ delivery }: InputMessage) =>
  * What the tab knows from elsewhere and the conversation does not show yet. One of its own that the
  * person put away is among them if a list can still name it, because it comes back like the others.
  */
-const waitingElsewhere = (input: Input) =>
+export const waitingElsewhere = (input: Input) =>
   [
     ...input.messages.filter((message) => !isOwn(message)).map(commandOf),
     ...input.settled
@@ -421,10 +429,8 @@ function afterEvent(input: Input, event: InputEvent, now: number): Input {
         return input;
       const sent = box ? input.messages.find((row) => row.id === input.inBox) : undefined;
       const kept = sent ? without(input, sent, { hidden: 'for-good' }) : input;
-      const others = waitingElsewhere(input);
-      const place = others.length > 0 ? { ...from, others } : from;
       const delivery = { phase: 'sending' } as const;
-      const message: OwnMessage = { id, text, request, from: place, delivery };
+      const message = isNot({ id, text, request, from, delivery }, waitingElsewhere(input));
       return { ...kept, retryAt: undefined, messages: [...kept.messages, message] };
     }
     case 'emptied':
@@ -448,13 +454,22 @@ function consistent(input: Input): Input {
   return { ...next, inBox, changes, messages: next.messages.map(withoutOthers) };
 }
 
+/** Whether the tab knows that the message is not this command. */
+const isAnother = ({ others }: OwnMessage, commandId: string | undefined) =>
+  others !== undefined && commandId !== undefined && others.includes(commandId);
+
+const isNot = (message: OwnMessage, commands: readonly string[] = []): OwnMessage =>
+  commands.length > 0
+    ? { ...message, others: [...new Set([...(message.others ?? []), ...commands])] }
+    : message;
+
 /** Once a message has its answer, nothing is left to be told apart. */
 function withoutOthers(message: InputMessage): InputMessage {
-  if (!isOwn(message) || !message.from) return message;
-  const { others, ...from } = message.from;
+  if (!isOwn(message)) return message;
+  const { others, ...answered } = message;
   const { delivery } = message;
   const open = onItsWay(delivery) || uncertain(delivery);
-  return others && !open ? { ...message, from } : message;
+  return others && !open ? answered : message;
 }
 
 function withConversation(input: Input, id: string): Input {
@@ -564,7 +579,9 @@ function afterAnswer(input: Input, message: OwnMessage, result: MessageResult): 
   const known = delivery.phase === 'checking' ? delivery.reason : undefined;
   const reason = result.reason ?? known;
   const closed = result.state === 'refused' ? result.closed : undefined;
-  const next = replaced(input, message, { ...message, delivery: { phase: state, reason, closed } });
+  const others = result.state === 'unconfirmed' ? result.others : undefined;
+  const after = { ...message, delivery: { phase: state, reason, closed } } as const;
+  const next = replaced(input, message, isNot(after, others));
   return retryAt === undefined ? next : { ...next, retryAt: Math.max(retryAt, input.retryAt ?? 0) };
 }
 
@@ -606,7 +623,7 @@ function shownInterruption(input: Input, message: OwnMessage) {
   if (!uncertain(delivery) || request.kind !== 'interrupt' || !from) return undefined;
   const next = input.conversation.find(({ sequence }) => sequence > from.after);
   if (next?.text !== text || attributed(input, next.commandId)) return undefined;
-  return from.others?.some((command) => command === next.commandId) ? undefined : next;
+  return isAnother(message, next.commandId) ? undefined : next;
 }
 
 /**
@@ -620,11 +637,23 @@ export function perhapsShown(before: Input, after: Input): readonly string[] {
     (row) => !known.has(row.sequence) && !attributed(after, row.commandId),
   );
   return after.messages
-    .filter(({ delivery, text }) => {
-      return delivery.phase === 'unconfirmed' && added.some((row) => row.text === text);
+    .filter((message) => {
+      if (!isOwn(message) || message.delivery.phase !== 'unconfirmed') return false;
+      return added.some(
+        ({ text, commandId }) => text === message.text && !isAnother(message, commandId),
+      );
     })
     .map(({ id }) => id);
 }
+
+/**
+ * Unconfirmed messages that may be a row of the list, which is left away for that. Only the answer
+ * to a question about the key can bring it back, and every list that still names it asks for one.
+ */
+export const perhapsListed = (input: Input): readonly string[] =>
+  [...perhapsOwn(input).values()]
+    .filter((message) => message.delivery.phase === 'unconfirmed' && isOrdinary(message))
+    .map(({ id }) => id);
 
 /** Whether this tab knows which of its own messages the command is. */
 function attributed({ messages, settled }: Input, commandId: string | undefined) {
@@ -943,35 +972,44 @@ function waitingOf(input: Input, message: InputMessage, list: boolean): Waiting 
     return { responseId: open.responseId, revision: open.revision, place: -1, locked: true };
   if (!list || left || !isOwn(message) || perhapsRepeated(input, message)) return undefined;
   // The other two never wait: they come into the reply that runs, or take its place.
-  const { kind } = message.request;
-  return kind === 'message' || kind === 'answer' ? unlisted : undefined;
+  return isOrdinary(message) ? unlisted : undefined;
 }
 
 /**
  * The list can name a message of this tab whose request has no answer. Only the answer tells that
  * both are one. Until then the text would stand on the screen twice, and "Remove" could take away
  * the message that the page still asks about. So the row stays away for as long as an answer can
- * come. It is not one that the tab knew before the press, nor one that somebody is changing here.
+ * come. It is none of those that the message is known not to be, nor one that somebody is changing
+ * here. Gives the message for each such row.
  */
-function perhapsOwn({ messages, changes }: Input): ReadonlySet<string> {
-  const found = new Set<string>();
+function perhapsOwn({ messages, changes }: Input): ReadonlyMap<string, OwnMessage> {
+  const found = new Map<string, OwnMessage>();
   // The later one knew more of them at its press, so it chooses first.
   for (const own of [...messages].reverse()) {
     const { text, delivery } = own;
     if (!isOwn(own) || !(onItsWay(delivery) || delivery.phase === 'unconfirmed')) continue;
+    // It comes into the reply that runs, so no list ever names it.
+    if (own.request.kind === 'steer') continue;
     const row = messages.find(
       (other) =>
         !isOwn(other) &&
         other.text === text &&
         placeOf(other) !== undefined &&
         !found.has(other.id) &&
-        !own.from?.others?.includes(other.id) &&
+        !isAnother(own, other.id) &&
         !changes.some(({ commandId }) => commandId === other.id),
     );
-    if (row) found.add(row.id);
+    if (row) found.set(row.id, own);
   }
   return found;
 }
+
+/**
+ * Only these can be looked for by their key. An interruption has no question for what became of it.
+ * Its repeated request is answered with its receipt, and that needs a person.
+ */
+export const isOrdinary = (message: OwnMessage): message is OrdinaryMessage =>
+  message.request.kind === 'message' || message.request.kind === 'answer';
 
 /** On its way or taken, so nobody has to decide anything about it. */
 export const isSent = ({ delivery }: InputMessage) =>
