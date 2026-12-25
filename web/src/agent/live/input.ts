@@ -1235,9 +1235,8 @@ function outcome(
     label: 'Restore to draft',
     enabled: canReturn(input, message),
   } as const;
-  const decide: MessageView['actions'] = inBox
-    ? []
-    : [...(mayGoOutAnew(delivery) ? [restore] : []), discard];
+  const restorable = mayGoOutAnew(delivery) && textOf(input, message).trim() !== '';
+  const decide: MessageView['actions'] = inBox ? [] : [...(restorable ? [restore] : []), discard];
   switch (delivery.phase) {
     case 'sending':
       return { status: 'Sending…', actions: [] };

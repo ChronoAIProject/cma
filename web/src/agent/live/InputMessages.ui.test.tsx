@@ -194,7 +194,7 @@ describe('the text of a message that was not sent', () => {
 
   it('is offered for no message without a text', () => {
     render(page('in-use', having({ ...refused('1'), text: '' })));
-    expect(button('Restore to draft')).toBeDisabled();
+    expect(button('Restore to draft')).toBeNull();
     expect(button('Copy message')).toBeNull();
     expect(hint()).toBeNull();
   });

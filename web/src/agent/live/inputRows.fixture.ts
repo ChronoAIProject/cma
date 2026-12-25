@@ -2919,6 +2919,22 @@ export const inputRows = {
       another: 'Send message',
       presses: { 'Refresh status': [] },
     },
+    // This page has never had the text, so there is nothing to restore or to copy.
+    'a message from another tab expires after its review': {
+      open: {
+        before: (service) => service.park(service.admitElsewhere('From another tab')),
+      },
+      arrange: async (stage) => {
+        stage.service.expire(stage.service.admitted[0]!);
+        await stage.wait(60_000);
+      },
+      sees: {
+        messages: ['Previously submitted message: Expired before starting'],
+        actions: ['Dismiss'],
+      },
+      received: ['From another tab (expired)'],
+      another: 'Send message',
+    },
 
     // The status of a message that waits no longer cannot be read.
     'the status of a message cannot be read': {
