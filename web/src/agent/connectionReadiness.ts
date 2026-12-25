@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { subscriptionService, type ConnectionReport } from '../connections/client';
 import { createPreparedConnectionHandoff, readAgentConnections } from '../connections/preparation';
+import { OtherAccount } from '../connections/otherAccount';
 import { connectionReadWait } from '../connections/readCooldown';
 import type { useConnectionGate } from '../connections/useConnectionGate';
 import { subscribeToPageFocus } from '../data/pageFocus';
@@ -15,27 +16,18 @@ export function useAgentConnectionReadiness(
   context: object | undefined,
   enabled: boolean,
 ) {
+  const otherAccount = use(OtherAccount);
   const startRead = useTransientRead();
   const { ready: sessionReady, signal: sessionSignal } = useQuerySession();
   const [revision, setRevision] = useState(0);
   const identityScope = useMemo(() => ({ agentId, owner, context }), [agentId, owner, context]);
   const scope = useMemo(
-    () => ({ ...identityScope, identityScope, enabled, revision }),
+    () => ({ ...identityScope, enabled, revision }),
     [identityScope, enabled, revision],
   );
   const readContext = context ?? identityScope;
   const [retryScope, setRetryScope] = useState<typeof scope>();
-  const contradicted = useRef<typeof identityScope | undefined>(undefined);
-  const [ownerMismatch, setOwnerMismatch] = useState<typeof identityScope>();
   const active = useRef<typeof scope | undefined>(undefined);
-  const ownerIdentityCurrent = useCallback(
-    () =>
-      owner !== undefined &&
-      active.current?.identityScope === identityScope &&
-      active.current.enabled &&
-      contradicted.current !== identityScope,
-    [identityScope, owner],
-  );
   const prepared = useRef<
     | {
         readonly scope: typeof scope;
@@ -75,25 +67,18 @@ export function useAgentConnectionReadiness(
       if (!enabled || active.current !== scope) return;
       prepared.current = undefined;
       setRetryScope(undefined);
-      if (owner !== undefined && report.owner !== owner) {
-        contradicted.current = identityScope;
-        setOwnerMismatch(identityScope);
-        setResult({
-          scope,
-          error: 'Your CMA account changed. Open the Agent again to continue.',
-        });
+      // An answer that names no account proves nothing.
+      const named = owner === undefined || report.owner === owner;
+      if (!named && report.owner && otherAccount) {
+        otherAccount();
         return;
       }
-      if (owner !== undefined && report.owner === owner) {
-        contradicted.current = undefined;
-        setOwnerMismatch(undefined);
-      }
-      if (report.ready) setResult({ scope, verified: report });
+      if (named && report.ready) setResult({ scope, verified: report });
       else if (report.services.some((row) => row.state === 'missing' || row.state === 'inactive'))
         setResult({ scope, needed: true });
       else setResult({ scope, error: 'The connections could not be verified. Please try again.' });
     },
-    [enabled, identityScope, owner, scope],
+    [enabled, otherAccount, owner, scope],
   );
   useEffect(() => {
     if (!enabled || !sessionReady) return;
@@ -155,8 +140,6 @@ export function useAgentConnectionReadiness(
   return {
     scope,
     verified: current?.verified,
-    ownerMismatch: ownerMismatch === identityScope,
-    ownerIdentityCurrent,
     needed: current?.needed === true,
     error: current?.error,
     retryScheduled,

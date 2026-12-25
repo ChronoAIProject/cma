@@ -10,6 +10,14 @@ import {
 import type { InputOwner, InputPress } from './inputDelivery';
 import type { SavedMessages } from './savedMessages';
 
+/** A press needs the record. The browser's own words are not for a person. */
+export class NotSavedError extends Error {
+  constructor(cause: unknown) {
+    super('Nothing was sent, because this browser can’t save it.', { cause });
+    this.name = 'NotSavedError';
+  }
+}
+
 /** The input state of one open conversation. The record of the tab has every change of it. */
 export class InputStore implements InputOwner {
   private input: Input;
@@ -21,18 +29,28 @@ export class InputStore implements InputOwner {
     private readonly records: SavedMessages,
     readonly signIn: InputOwner['signIn'],
     readonly restore: InputOwner['restore'],
+    /** The browser could not save what has just happened. */
+    private readonly unsaved: () => void = () => {},
   ) {
     this.input = restoredInput(records.read());
   }
 
   readonly state = () => this.input;
 
+  /** Another account has answered. From then on nothing is shown or taken here. */
+  get isForeign() {
+    return this.otherAccount;
+  }
+
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
     return () => void this.listeners.delete(listener);
   };
 
-  /** If the browser cannot save, nothing changes. An unsaved message is never sent. */
+  /**
+   * If the browser cannot save, nothing changes. An unsaved message is never sent. A question that
+   * the page asks by itself sends nothing, so it needs no record.
+   */
   readonly request = (press: InputPress) => {
     if (this.otherAccount) throw new IdentityChangedError();
     const next = this.after(press);
@@ -41,7 +59,8 @@ export class InputStore implements InputOwner {
       this.records.write(savedInput(next));
     } catch (error) {
       if (isIdentityChanged(error)) this.accountChanged();
-      throw error;
+      if (this.otherAccount) throw error;
+      if (press.type !== 'asked' || !press.automatic) throw new NotSavedError(error);
     }
     this.publish(next);
     return true;
@@ -56,6 +75,7 @@ export class InputStore implements InputOwner {
     } catch (error) {
       if (isIdentityChanged(error)) return this.accountChanged();
       // The record still names the request, so nothing goes out a second time.
+      this.unsaved();
     }
     this.publish(next);
   };

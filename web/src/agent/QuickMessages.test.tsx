@@ -2,8 +2,10 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { Composer } from './Composer';
+import type { MessagePress } from './ComposerProps';
 import { QuickMessages } from './QuickMessages';
-import type { ComponentProps } from 'react';
+import { useState, type ComponentProps } from 'react';
+import { aPress } from './messagePress.fixture';
 
 const messages = [
   {
@@ -25,19 +27,29 @@ const defaults: ComponentProps<typeof Composer> = {
 it('sends the exact shortcut once through normal admission while preserving a typed draft', async () => {
   const actor = userEvent.setup();
   let finish!: () => void;
-  const onSend = vi.fn((_text: string, accepted: () => void) => {
-    accepted();
+  const onSend = vi.fn((_text: string, press: MessagePress) => {
+    press.saved();
     return new Promise<void>((resolve) => {
       finish = resolve;
     });
   });
-  render(<Composer {...defaults} onSend={onSend} />);
+  // The page takes no second press until the first one has ended.
+  function Page() {
+    const [sending, setSending] = useState(false);
+    const send = async (...press: Parameters<typeof onSend>) => {
+      setSending(true);
+      await onSend(...press);
+      setSending(false);
+    };
+    return <Composer {...defaults} sending={sending} onSend={(...press) => void send(...press)} />;
+  }
+  render(<Page />);
   const draft = screen.getByRole('textbox', { name: 'Message' });
   await actor.type(draft, '  My unfinished draft  ');
   const button = screen.getByRole('button', { name: messages[0].name });
   expect(onSend).not.toHaveBeenCalled();
   await actor.dblClick(button);
-  expect(onSend).toHaveBeenCalledExactlyOnceWith(messages[0].text, expect.any(Function));
+  expect(onSend).toHaveBeenCalledExactlyOnceWith(messages[0].text, aPress);
   expect(draft).toHaveValue('  My unfinished draft  ');
   expect(button).toBeDisabled();
   await act(async () => finish());
@@ -48,7 +60,7 @@ it('sends the exact shortcut once through normal admission while preserving a ty
 it.each([
   { busy: true },
   { running: true },
-  { starting: true },
+  { sending: true },
   { status: 'waiting_approval' as const },
   { status: 'deleted' as const },
   { inputAvailability: { allowed: false } },

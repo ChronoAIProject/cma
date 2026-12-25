@@ -1,6 +1,6 @@
-import '../test/connectedAccounts';
+import { mockConnectedAccount } from '../test/connectedAccounts';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import type { SandboxDetail } from '../api/types';
@@ -8,7 +8,9 @@ import { AGENT_DETAIL, agentClient } from '../test/agent';
 import { sandboxFixture } from '../test/hierarchy';
 import { AgentSurface } from './AgentSurface';
 import { useAgentController } from './controller';
+import { olderProtocol } from './olderProtocol.fixture';
 
+beforeEach(() => sessionStorage.clear());
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -24,6 +26,7 @@ it('keeps the Sandbox status neutral until its own lifecycle read resolves', asy
     )
     .mockResolvedValue({ ...sandboxFixture('retired'), revision: 4 });
   const client = agentClient({
+    ...olderProtocol(),
     readAgent: async () => ({
       ...AGENT_DETAIL,
       sandbox: { ...AGENT_DETAIL.sandbox, status: 'retired' },
@@ -31,7 +34,7 @@ it('keeps the Sandbox status neutral until its own lifecycle read resolves', asy
     readSandbox,
   });
   function ObservedAgent() {
-    const controller = useAgentController(client, 'agt_1');
+    const controller = useAgentController(client, 'agt_1', { viewerId: 'alice' });
     return <AgentSurface agentId="agt_1" controller={controller} onNavigate={vi.fn()} />;
   }
   render(
@@ -53,9 +56,9 @@ it('submits exactly once during a slow successful Sandbox refresh without losing
   vi.useFakeTimers();
   const readSandbox = vi.fn(async () => sandboxFixture());
   const runAgent = vi.fn().mockResolvedValue(undefined);
-  const client = agentClient({ readSandbox, runAgent });
+  const client = agentClient({ ...olderProtocol(), readSandbox, runAgent });
   function ObservedAgent() {
-    const controller = useAgentController(client, 'agt_1');
+    const controller = useAgentController(client, 'agt_1', { viewerId: 'alice' });
     return (
       <AgentSurface
         agentId="agt_1"
@@ -98,12 +101,16 @@ it('submits exactly once during a slow successful Sandbox refresh without losing
 
 it('keeps the Sandbox badge and draft steady through one missed poll', async () => {
   vi.useFakeTimers();
-  const readSandbox = vi.fn(async () => sandboxFixture());
+  mockConnectedAccount('alice');
+  const own = (): SandboxDetail => ({ ...sandboxFixture(), owner: 'alice' });
+  const readSandbox = vi.fn(async () => own());
   const runAgent = vi.fn();
-  const client = agentClient({ readSandbox, runAgent });
+  const client = agentClient({ ...olderProtocol(), readSandbox, runAgent });
   function ObservedAgent({ suspended }: { readonly suspended: boolean }) {
-    const controller = useAgentController(client, 'agt_1', { suspended });
-    return <AgentSurface agentId="agt_1" controller={controller} onNavigate={vi.fn()} />;
+    const controller = useAgentController(client, 'agt_1', { suspended, viewerId: 'alice' });
+    return (
+      <AgentSurface agentId="agt_1" viewerId="alice" controller={controller} onNavigate={vi.fn()} />
+    );
   }
   const view = (suspended: boolean) => (
     <CmaClientProvider client={client}>
@@ -183,9 +190,9 @@ it('retains usage and drafts across lifecycle changes without polling machine re
     };
   });
   const runAgent = vi.fn();
-  const client = agentClient({ readSandbox, readAgentResources, runAgent });
+  const client = agentClient({ ...olderProtocol(), readSandbox, readAgentResources, runAgent });
   function ObservedAgent() {
-    const controller = useAgentController(client, 'agt_1');
+    const controller = useAgentController(client, 'agt_1', { viewerId: 'alice' });
     return (
       <AgentSurface
         agentId="agt_1"
@@ -239,14 +246,14 @@ it.each(['minimum', 'maximum', 'changing'] as const)(
       if (unavailable) throw new Error('read unavailable');
       return sandbox;
     });
-    const client = agentClient({ readSandbox, runAgent });
+    const client = agentClient({ ...olderProtocol(), readSandbox, runAgent });
     const observeNext = async (interval: number) => {
       const previous = readSandbox.mock.calls.length;
       await act(() => vi.advanceTimersByTimeAsync(interval));
       expect(readSandbox.mock.calls.length).toBeGreaterThan(previous);
     };
     function ObservedAgent() {
-      const controller = useAgentController(client, 'agt_1');
+      const controller = useAgentController(client, 'agt_1', { viewerId: 'alice' });
       return (
         <AgentSurface
           agentId="agt_1"

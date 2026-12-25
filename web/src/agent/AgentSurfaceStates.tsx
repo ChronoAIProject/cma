@@ -149,37 +149,31 @@ export function AgentCommandNotices({
   stop = readyStop,
 }: {
   readonly controller: React.ComponentProps<typeof PendingRequestPanel>['controller'] &
-    Pick<AgentController, 'initialSendPending' | 'controlNotice' | 'continueStop'>;
+    Pick<AgentController, 'pendingControl' | 'controlNotice' | 'continueStop'>;
   readonly unavailable: boolean;
   readonly starting: boolean;
   /** What this view shows, which is not the live state while access is checked again. */
   readonly stop?: StopState;
 }) {
-  const pendingMessage = controller.initialSendPending ? undefined : controller.pendingMessage;
   const stopExplained =
     stop.phase === 'sending' ||
     stop.phase === 'checking' ||
     stop.phase === 'retrying' ||
     (stop.phase === 'needs_recovery' && !stop.withMessage);
-  const showPendingControl =
-    controller.pendingControl && controller.pending !== 'send' && !stopExplained;
   return (
     <>
-      {pendingMessage === undefined && !showPendingControl ? null : (
+      {controller.pendingControl && !stopExplained ? (
         <PendingRequestPanel
-          key={pendingMessage}
-          controller={{ ...controller, pendingMessage }}
+          controller={controller}
           unavailable={unavailable}
           starting={starting}
         />
-      )}
-      {pendingMessage === undefined ? (
-        <StopRecoveryPanel
-          stop={stop}
-          disabled={unavailable || controller.pending !== undefined}
-          onContinue={controller.continueStop}
-        />
       ) : null}
+      <StopRecoveryPanel
+        stop={stop}
+        disabled={unavailable || controller.pending !== undefined}
+        onContinue={controller.continueStop}
+      />
       {controller.controlNotice === undefined ? null : (
         <Alert tone="info">{controller.controlNotice}</Alert>
       )}

@@ -1,8 +1,9 @@
 import { waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ReadOptions } from '../../api/client';
-import { loadAgent } from '../loadAgent';
+import { loadAgent } from '../loadAgent.fixture';
 import { harness } from './controller.fixture';
+import { pendingApproval } from './controls.fixture';
 import { agentTransportJournal, clearAgentTransport } from './journal';
 import { IdentityChangedError } from './identity';
 import { createAgentTransport } from './client';
@@ -75,13 +76,13 @@ it.each(['different owner', 'new epoch'] as const)(
       'agt_1',
     );
     newer.select(true);
-    const pending = newer.retain('Keep the newer request');
+    const pending = newer.retainControl(pendingApproval());
     preparation.handoff();
     const loading = h.client.agentTransport!.openForLoad('agt_1');
     const rejected = expect(loading).rejects.toBeInstanceOf(IdentityChangedError);
     current.resolve('alice');
     await rejected;
-    expect(newer.read()).toEqual(pending);
+    expect(newer.readControl()).toEqual(pending);
     expect(h.eligibility).not.toHaveBeenCalled();
   },
 );
@@ -122,12 +123,12 @@ it('keeps a newer journal intact when a transferred old session is loaded', asyn
   clearAgentTransport(sessionStorage);
   const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
   journal.select(true);
-  const pending = journal.retain('New epoch');
+  const pending = journal.retainControl(pendingApproval());
   preparation.handoff();
   await expect(loadAgent(h.client, 'agt_1', new AbortController().signal)).rejects.toBeInstanceOf(
     IdentityChangedError,
   );
-  expect(journal.read()).toEqual(pending);
+  expect(journal.readControl()).toEqual(pending);
   expect(h.snapshot).not.toHaveBeenCalled();
 });
 
@@ -249,7 +250,7 @@ it.each(['agui', 'responses_v2'] as const)(
     const h = harness();
     const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
     journal.select(transport === 'responses_v2');
-    if (transport === 'responses_v2') journal.retain('Keep original key and body');
+    if (transport === 'responses_v2') journal.retainControl(pendingApproval());
     const before = { ...sessionStorage };
     h.eligibility.mockRejectedValue(new Error('Flag changed or unavailable'));
     h.client.agentTransport!.prepare('agt_1', 'alice').handoff();

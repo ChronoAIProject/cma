@@ -26,12 +26,7 @@ it('edits and removes only the chosen entry, keeping another row draft and origi
   const edit = vi.fn().mockResolvedValue(undefined),
     remove = vi.fn().mockResolvedValue(undefined);
   const draw = (items: readonly QueuedMessageItem[]) => (
-    <QueuedMessages
-      items={items}
-      onEdit={edit}
-      onRemove={remove}
-      user={{ displayName: 'Sam Owner', handle: 'sam' }}
-    />
+    <QueuedMessages items={items} onEdit={edit} onRemove={remove} />
   );
   const { rerender } = render(draw([first, second]));
   expect(screen.getAllByText('Queued ·')).toHaveLength(2);

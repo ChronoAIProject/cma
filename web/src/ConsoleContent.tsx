@@ -1,7 +1,7 @@
 import { AgentAccessPending, taskUnavailableTitle } from './agent/AgentAccessPending';
 import { ComputerContext } from './agent/environment/context';
 import { Documents, SharedAgent } from './ConsolePages';
-import { AgentDraftReconciliation, LiveAgentPanel, LiveAgentSurface } from './ConsoleLiveAgent';
+import { LiveAgentPanel, LiveAgentSurface } from './ConsoleLiveAgent';
 import { BotManagement } from './BotManagement';
 import { useContext, useMemo, useRef, useState } from 'react';
 import { useCmaClient, useOperatorClient, usePublisherClient } from './api/context';
@@ -456,10 +456,6 @@ export function ConsoleContent({
             </RouteBoundary>
           </main>
         }
-      />
-      <AgentDraftReconciliation
-        accessUncertain={accessUncertain}
-        recoveryBlocked={draft.recoveryBlocked}
       />
     </ComputerContext>
   );

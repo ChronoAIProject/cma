@@ -65,7 +65,7 @@ export function QueuedMessageEditor({
     [remaining],
   );
   const attachments = useComposerAttachments(
-    { content: text, setContent: setText, attachments: files, setAttachments },
+    { attachments: files, setAttachments },
     uploadAttachment,
     !locked,
   );

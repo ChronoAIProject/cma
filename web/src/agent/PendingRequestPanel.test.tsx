@@ -1,12 +1,10 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AgentCommandNotices, AgentSurfaceIssue } from './AgentSurfaceStates';
 import { PendingRequestPanel } from './PendingRequestPanel';
 import { StopRecoveryPanel } from './StopRecoveryPanel';
 
-const message = 'Keep this exact message.\n包含原始文本';
 const controller = {
-  pendingMessage: message,
   inputAvailability: { allowed: true },
   recoverPending: vi.fn().mockResolvedValue(undefined),
 };
@@ -24,7 +22,7 @@ it('removes the history notice as soon as the conversation is ready', () => {
 it.each([
   { unavailable: true, starting: false, allowed: true, pending: undefined },
   { unavailable: false, starting: true, allowed: false, pending: undefined },
-  { unavailable: false, starting: false, allowed: true, pending: 'send' as const },
+  { unavailable: false, starting: false, allowed: true, pending: 'approval' as const },
 ])('preserves recovery admission %#', (state) => {
   render(
     <PendingRequestPanel
@@ -65,82 +63,6 @@ it('only calls existing recovery on explicit input and does not pass a replaceme
   expect(recoverPending).toHaveBeenCalledExactlyOnceWith();
 });
 
-it('waits for the input cooldown without blocking a pending stop', () => {
-  const { rerender } = render(
-    <PendingRequestPanel
-      controller={{ ...controller, inputCoolingDown: true }}
-      unavailable={false}
-      starting={false}
-    />,
-  );
-  expect(screen.getByRole('button', { name: 'Recover pending request' })).toBeDisabled();
-  rerender(
-    <PendingRequestPanel
-      controller={{ ...controller, inputCoolingDown: true, pendingControl: true }}
-      unavailable={false}
-      starting={false}
-    />,
-  );
-  expect(screen.getByRole('button', { name: 'Recover pending request' })).toBeEnabled();
-});
-
-it('keeps message receipt checking separate from pending control recovery', () => {
-  const { rerender } = render(
-    <PendingRequestPanel
-      controller={{ ...controller, checkingInputReceipt: true }}
-      unavailable={false}
-      starting={false}
-    />,
-  );
-  expect(screen.queryByRole('button', { name: 'Recover pending request' })).not.toBeInTheDocument();
-  rerender(
-    <PendingRequestPanel
-      controller={{ ...controller, checkingInputReceipt: true, pendingControl: true }}
-      unavailable={false}
-      starting={false}
-    />,
-  );
-  expect(screen.getByRole('button', { name: 'Recover pending request' })).toBeEnabled();
-});
-
-it('copies the original message only after a click and reports success after completion', async () => {
-  let finish!: () => void;
-  const writeText = vi.fn(
-    () =>
-      new Promise<void>((resolve) => {
-        finish = resolve;
-      }),
-  );
-  vi.stubGlobal('navigator', { clipboard: { writeText } });
-  try {
-    render(<PendingRequestPanel controller={controller} unavailable={false} starting={false} />);
-    expect(writeText).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }));
-    expect(writeText).toHaveBeenCalledExactlyOnceWith(message);
-    expect(screen.queryByText('Message copied.')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Copy message' })).toBeDisabled();
-    finish();
-    expect(await screen.findByText('Message copied.')).toBeVisible();
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
-it('offers selectable original text when clipboard access fails', async () => {
-  vi.stubGlobal('navigator', {});
-  try {
-    render(<PendingRequestPanel controller={controller} unavailable={false} starting={false} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Copy message' }));
-    await waitFor(() =>
-      expect(screen.getByRole('textbox', { name: 'Message to copy' })).toHaveValue(message),
-    );
-    expect(screen.queryByText('Message copied.')).not.toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Message to copy' })).toHaveAttribute('readonly');
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
 it('uses the pending panel instead of the generic incomplete-operation error for an unknown result', () => {
   const { rerender } = render(
     <AgentSurfaceIssue
@@ -160,29 +82,6 @@ it('uses the pending panel instead of the generic incomplete-operation error for
     />,
   );
   expect(screen.getByRole('alert')).toHaveTextContent('Access denied');
-});
-
-it('keeps an interrupting send quiet until it needs help and retries the original action', () => {
-  const recoverPending = vi.fn();
-  const held = {
-    inputAvailability: { allowed: true },
-    pendingControl: true,
-    pendingInterruption: true,
-    recoverPending,
-  };
-  const { rerender } = render(
-    <AgentCommandNotices
-      controller={{ ...held, pending: 'send' }}
-      starting={false}
-      unavailable={false}
-    />,
-  );
-  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-  rerender(<AgentCommandNotices controller={held} starting={false} unavailable={false} />);
-  expect(screen.getByRole('alert')).toHaveTextContent('Your draft is saved');
-  expect(screen.queryByText(/recover pending request/i)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-  expect(recoverPending).toHaveBeenCalledOnce();
 });
 
 it('shows recovery only after the initial matching Stop becomes uncertain', () => {

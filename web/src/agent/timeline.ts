@@ -8,7 +8,6 @@ import type {
   ToolCall,
 } from './model';
 import { toolOutcome } from './toolStatus';
-import type { OptimisticMessage } from './optimisticMessages';
 
 export type Entry =
   | { kind: 'message'; item: ConversationMessage }
@@ -29,8 +28,17 @@ export interface ToolGroup {
   readonly failed: boolean;
 }
 
-export type OptimisticEntry = { kind: 'optimistic'; item: OptimisticMessage; runId: string };
-export type TimelineEntry = Entry | OptimisticEntry;
+/** A message of this tab that the conversation does not show yet. */
+export interface SentMessage {
+  readonly id: string;
+  readonly text: string;
+  readonly status: string;
+  readonly sending: boolean;
+  /** The server has it. */
+  readonly commandId?: string;
+}
+export type SentEntry = { kind: 'sent'; item: SentMessage; runId: string };
+export type TimelineEntry = Entry | SentEntry;
 export type TimelineItem = TimelineEntry | ToolGroup;
 
 /**

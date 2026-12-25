@@ -1,37 +1,30 @@
-import { useAgentDetailRefresh } from './detailRefresh';
-import { useOpenAgent } from './historyPublication';
 import * as controlReadiness from './controlReadiness';
 import { useAgentTitle } from './useAgentTitle';
-import { usePreparationProgress } from './preparationProgress';
-import { queueObservationRevision } from './queueObservationRevision';
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
-import { useControllerMode } from './controllerMode';
-import { agentReadRetryAt, errorMessage } from './controllerError';
-export { loadAgent, type ReadyAgent } from './loadAgent';
-import { CommandKeys, type CmaWebClient } from '../api/client';
-import type { AgentDetail, AgentLiveEvent } from '../api/types';
-import { accessCheckedInputAvailability, useSandboxInput } from './sandboxInput';
-import { ConversationHydration } from './transport/hydration';
-import { useSelectedAgent, type LiveAgent } from './live';
+import { usePreparation } from './usePreparation';
 import {
-  observeApprovalProjection,
-  approvalProjectionView,
-} from './transport/approvalProjectionObserver';
-import { followV2Agent } from './transport/replay';
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { useControllerMode } from './controllerMode';
+import { actionNotice, errorMessage, streamNotice } from './controllerError';
+import { CommandKeys, type CmaWebClient } from '../api/client';
+import type { AgentDetail } from '../api/types';
+import { accessCheckedInputAvailability, useSandboxInput } from './sandboxInput';
+import { useSelectedAgent, type LiveAgent, type StreamView } from './live';
 import { discardOpeningReads } from './transport/openingReads';
-import { noteTerminalProjection } from './transport/terminalTiming';
 import { useAgentActions } from './actions';
-import { sameStopResponse } from './useStopCommands';
-import { useAgentActionError, useAgentIdentityChange } from './actionError';
-import { useStopObservation } from './transport/useStopObservation';
-import { useStopAvailability } from './transport/firstReplyStop';
-import { completedInterruptTarget, confirmOrdinaryInput } from './transport/interruption';
-import { useQueuedInputs } from './transport/queuedInputsStatus';
-import { usePresentedAgent, usePresentedRetainedInputs } from './presentation';
+import { useAgentMessages } from './useAgentMessages';
+import { usePresentedAgent } from './presentation';
 import { useAgentSummary } from './useAgentSummary';
-import { usePageFocused } from '../data/pageFocus';
-import { useReadRuntime } from '../data/readScheduler';
+import { usePageObserved } from '../data/readScheduler';
+import { useResourceAuthority } from '../data/resourceQuery';
 import type { AgentCommand, AgentController, AgentControllerOptions } from './controllerTypes';
+import type { AgentV2Session } from './transport/client';
 export type { AgentCommand, AgentController } from './controllerTypes';
 export type { AgentResourceState, ApprovalDecision } from './controllerTypes';
 export function useAgentController(
@@ -40,28 +33,34 @@ export function useAgentController(
   options: AgentControllerOptions = {},
 ): AgentController & { readonly live: LiveAgent } {
   const { suspended, lineage, retained } = useControllerMode(client, agentId, options);
-  const runtime = useReadRuntime();
-  const [revision, setRevision] = useState(0);
-  const [replayRevision, setReplayRevision] = useState(0);
-  const [queueReconnectRevision, setQueueReconnectRevision] = useState(0);
   const [, setRequestRevision] = useState(0);
-  const preparationHint = useRef<(() => void) | undefined>(undefined);
   const [pending, setPending] = useState<AgentCommand>();
-  const [actionError, setActionError, recoverInputError] = useAgentActionError();
+  const [actionError, setActionError] = useState<string>();
   const actionAbortRef = useRef<AbortController | undefined>(undefined);
-  const actionKindRef = useRef<AgentCommand | undefined>(undefined);
+  const { epoch, enabled } = useResourceAuthority();
+  const observed = usePageObserved();
+  const access = useMemo(
+    () =>
+      suspended ? undefined : { epoch, place: lineage, checking: !enabled, hidden: !observed },
+    [suspended, enabled, observed, epoch, lineage],
+  );
   const {
     agent: live,
     state,
     stop: stopState,
+    actionProblem,
+    stream,
+    resumedAt,
+    preparation,
+    input,
+    listUnreadable,
     stateRef,
-  } = useSelectedAgent(client, options.viewerId, agentId);
-  const setState = live.update;
+  } = useSelectedAgent(client, options.viewerId, agentId, access);
+  const { update: setState, identityChanged: onIdentityChange, refreshDetails } = live;
   const {
     inputAvailability,
     resourceAvailability,
     progressObservation,
-    requireInputProof,
     verifyInput,
     observeTerminal,
     refreshParent,
@@ -90,10 +89,11 @@ export function useAgentController(
   const conversation =
     state.status === 'ready' && state.detail.id === agentId ? state.conversation : undefined;
   // Another tab can resume a Machine without arming this tab's paused-send observation.
-  const onMachineResume = useEffectEvent((detail: AgentDetail) => {
+  const onMachineResume = useEffectEvent((resumedAt: string, detail: AgentDetail) => {
     const parent = progressObservation?.sandbox;
     if (
       !suspended &&
+      Date.parse(resumedAt) > Date.parse(detail.updatedAt) &&
       detail.desktop &&
       detail.id === agentId &&
       options.viewerId !== undefined &&
@@ -104,87 +104,48 @@ export function useAgentController(
     )
       refreshParent();
   });
+  useEffect(() => {
+    const current = stateRef.current;
+    if (resumedAt !== undefined && current.status === 'ready')
+      onMachineResume(resumedAt, current.detail);
+  }, [resumedAt, stateRef]);
   const terminal = conversation?.lastClosedResponse;
   useLayoutEffect(() => observeTerminal(terminal), [observeTerminal, terminal]);
   const activeTurn = conversation?.activeRunId !== undefined;
-  const responseTarget = activeTurn ? conversation?.responseBinding : undefined;
-  const [streamError, setStreamError] = useState<string>();
+  /** What a person has dismissed. The next loss or failure is another one and is shown again. */
+  const [hidden, hide] = useState<{ stream?: StreamView; preparation?: unknown }>({});
+  const streamError = stream === hidden.stream ? undefined : streamNotice(stream);
   const [keys] = useState(() => new CommandKeys());
-  const replayAbortRef = useRef<AbortController | undefined>(undefined);
-  const liveCursor = useRef(0);
-  const hydration = useRef(new ConversationHydration());
-  const onIdentityChange = useAgentIdentityChange(
-    actionAbortRef,
-    replayAbortRef,
-    setPending,
-    setActionError,
-    setStreamError,
-    setState,
-  );
-  const hierarchyChanged = useRef(options.onHierarchyChange);
+  const failed = state.status === 'error';
   useEffect(() => {
-    hierarchyChanged.current = options.onHierarchyChange;
-  }, [options.onHierarchyChange]);
+    if (failed) actionAbortRef.current?.abort();
+  }, [failed]);
+  const [hadFailed, setHadFailed] = useState(failed);
+  if (failed !== hadFailed) {
+    setHadFailed(failed);
+    if (failed) setActionError(undefined);
+  }
+  // What an earlier visit left behind says nothing about this one.
+  const [visit, setVisit] = useState({ live, epoch });
+  if (visit.live !== live || visit.epoch !== epoch) {
+    setVisit({ live, epoch });
+    setPending(undefined);
+    setActionError(undefined);
+  }
+  // Losing access has ended every action, so none is waiting when access is back.
+  const [wasSuspended, setWasSuspended] = useState(suspended);
+  if (suspended !== wasSuspended) {
+    setWasSuspended(suspended);
+    if (!suspended) setPending(undefined);
+  }
   const summary = options.summary;
   const detail = state.status === 'ready' ? state.detail : undefined;
   useAgentSummary(agentId, detail, summary, setState);
-  const applyLive = useCallback(
-    (event: AgentLiveEvent) => {
-      if (agentId === undefined) return;
-      setState((current) => {
-        if (current.status !== 'ready' || current.detail.id !== agentId) return current;
-        const conversation = hydration.current.apply(
-          current.conversation,
-          event,
-          agentId,
-          current.historyLoading === true || current.historyUnavailable === true,
-        );
-        liveCursor.current = conversation.cursor;
-        return { ...current, conversation };
-      });
-    },
-    [agentId, setState],
-  );
   const reload = useCallback(() => {
-    if (agentReadRetryAt(stateRef.current) > Date.now()) return;
     // An explicit retry requires fresh history even when navigation warmed the Agent.
     if (agentId !== undefined) discardOpeningReads(client, agentId);
-    setActionError(undefined);
-    setStreamError(undefined);
-    setState(agentId === undefined ? { status: 'idle' } : { status: 'loading' });
-    setRevision((value) => value + 1);
-  }, [client, agentId, setState, stateRef, setActionError]);
-  const { refreshDetail, metadataVersion } = useAgentDetailRefresh({
-    client,
-    agentId,
-    viewerId: options.viewerId,
-    suspended,
-    revision,
-    lineage,
-    ready: state.status === 'ready',
-    stateRef,
-    setState,
-    reload,
-    onIdentityChange,
-  });
-  useOpenAgent({
-    agentId,
-    viewerId: options.viewerId,
-    client,
-    lineage,
-    revision,
-    setActionError,
-    setPending,
-    setState,
-    setStreamError,
-    stateRef,
-    suspended,
-    metadataVersion,
-    hydration,
-    liveCursorRef: liveCursor,
-    actionAbortRef,
-    replayAbortRef,
-  });
+    if (live.reload()) setActionError(undefined);
+  }, [client, agentId, live]);
   const historyUnavailable =
     state.status === 'ready' && state.detail.id === agentId && state.historyUnavailable === true;
   const historyLoading =
@@ -193,144 +154,36 @@ export function useAgentController(
   const controlReady = controlReadiness.controlBaselineReady(state, agentId, suspended);
   const selectedV2 = state.status === 'ready' && state.detail.id === agentId ? state.v2 : undefined;
   const v2 = suspended ? undefined : selectedV2;
-  const legacyVisible = usePageFocused();
-  const { controlNotice, stop } = useStopObservation(
-    live,
-    v2,
-    responseTarget,
-    stateRef,
-    onIdentityChange,
-    pending,
-  );
-  const replayEnabled =
-    !suspended &&
-    agentId !== undefined &&
-    state.status === 'ready' &&
-    state.detail.id === agentId &&
-    (state.v2 === undefined
-      ? legacyVisible && (state.replayReady === true || !historyIncomplete)
-      : state.conversation.agentCursor !== undefined) &&
-    (state.v2 !== undefined || (pending !== 'send' && pending !== 'approval'));
-  const provisioning =
-    !suspended &&
-    state.status === 'ready' &&
-    state.detail.id === agentId &&
-    !historyIncomplete &&
-    (state.detail.status === 'starting' ||
-      (state.detail.firstMessage !== undefined &&
-        !['completed', 'failed', 'recovery_required'].includes(state.detail.firstMessage.state)));
-  const setupAuthority = usePreparationProgress({
-    agentId,
+  const { setupAuthority, preparationError } = usePreparation({
     client,
-    pending,
-    provisioning,
-    stateRef,
-    setState,
-    setActionError,
-    liveCursor,
-    hierarchyChanged,
-    onIdentityChange,
-    hintRef: preparationHint,
-    authority: options,
+    agentId,
+    preparation,
+    hidden: hidden.preparation,
+    epoch,
+    permitted: access !== undefined && !access.checking && !access.hidden,
+    options,
   });
-  useEffect(() => {
-    if (!replayEnabled || agentId === undefined) return;
-    const controller = new AbortController();
-    replayAbortRef.current = controller;
-    queueMicrotask(() => {
-      if (!controller.signal.aborted) setStreamError(undefined);
-    });
-    const after =
-      stateRef.current.status === 'ready'
-        ? stateRef.current.conversation.cursor
-        : liveCursor.current;
-    hydration.current.replayFrom(after);
-    const replay =
-      v2 === undefined
-        ? client.replayAgent(agentId, {
-            after,
-            signal: controller.signal,
-            onEvent: (event) => {
-              if (!controller.signal.aborted) applyLive(event);
-            },
-          })
-        : followV2Agent(
-            v2,
-            stateRef.current.status === 'ready' ? stateRef.current.conversation.agentCursor! : '',
-            controller.signal,
-            (frame) => {
-              if (
-                frame.type === 'cma.agent.event' &&
-                frame.data.kind?.type === 'conversation_available'
-              )
-                preparationHint.current?.();
-              const current = stateRef.current;
-              if (current.status !== 'ready' || current.detail.id !== agentId)
-                throw new Error('The Agent view no longer accepts live updates.');
-              const conversation = hydration.current.applyV2(
-                current.conversation,
-                frame,
-                agentId,
-                current.historyLoading === true || current.historyUnavailable === true,
-              );
-              if (
-                frame.type === 'cma.agent.event' &&
-                frame.data.kind?.type === 'status_changed' &&
-                frame.data.kind.from === 'paused' &&
-                (frame.data.kind.to === 'ready' || frame.data.kind.to === 'working') &&
-                conversation.cursor > current.conversation.cursor &&
-                Date.parse(frame.data.appended_at) > Date.parse(current.detail.updatedAt)
-              )
-                onMachineResume(current.detail);
-              noteTerminalProjection(current.conversation, conversation, frame, controller.signal);
-              liveCursor.current = conversation.cursor;
-              setState({ ...current, conversation });
-            },
-            setStreamError,
-            observeApprovalProjection(v2, agentId, controller.signal, stateRef, setState),
-            stop,
-            (signal) => v2.authorizeReplay(runtime, options.authEpoch ?? 0, signal),
-            () => setQueueReconnectRevision((revision) => revision + 1),
-          );
-    void replay.catch((error: unknown) => {
-      if (controller.signal.aborted || onIdentityChange(error)) return;
-      setStreamError(`Live Agent updates are unavailable. ${errorMessage(error)}`);
-    });
-    return () => {
-      controller.abort();
-      if (replayAbortRef.current === controller) replayAbortRef.current = undefined;
-    };
-  }, [
-    agentId,
-    applyLive,
-    client,
-    replayEnabled,
-    replayRevision,
-    v2,
-    setState,
-    stateRef,
-    onIdentityChange,
-    stop,
-    runtime,
-    options.authEpoch,
-  ]);
   useLayoutEffect(() => {
     return () => {
       const controller = actionAbortRef.current;
       controller?.abort();
-      if (actionAbortRef.current === controller) {
-        actionAbortRef.current = undefined;
-        actionKindRef.current = undefined;
-      }
+      if (actionAbortRef.current === controller) actionAbortRef.current = undefined;
     };
   }, [agentId, client, options.viewerId, suspended]);
   const applyAgentTitle = useAgentTitle(agentId, setState);
+  const messages = useAgentMessages({
+    live,
+    state,
+    suspended,
+    inputAvailability,
+    verifyInput,
+    setActionError,
+  });
   const {
-    run,
+    approve,
     restart,
     stop: stopActions,
     recoverPending,
-    initialSend,
   } = useAgentActions({
     agentId: suspended ? undefined : agentId,
     client,
@@ -338,19 +191,14 @@ export function useAgentController(
     commandsBlocked: !controlReady,
     activeTurn,
     inputAvailability,
-    requireInputProof,
     verifyInput,
     actionAbortRef,
-    actionKindRef,
-    replayAbortRef,
     stateRef,
     keys,
     v2,
     setPending,
     setActionError,
-    setReplayRevision,
     setRequestRevision,
-    applyLive,
     reload,
     errorMessage,
     onIdentityChange,
@@ -358,44 +206,19 @@ export function useAgentController(
     live,
     displayed: state,
   });
-  const presented = usePresentedAgent(approvalProjectionView(state), summary);
-  const legacy = client.agentTransport?.legacySession(
-    suspended ? undefined : agentId,
-    options.viewerId,
-  );
-  const retainedInputs = usePresentedRetainedInputs(
-    v2,
-    legacy,
-    pending,
-    onIdentityChange,
-    recoverInputError,
-  );
-  useStopAvailability(
-    state,
-    controlReadiness.responseControlAvailability(state, agentId, suspended),
-    live.report,
-  );
-  const queuedInputs = useQueuedInputs(
-    selectedV2,
-    controlReady,
-    activeTurn,
-    state.status === 'ready' ? queueObservationRevision(state.conversation) : '',
-    onIdentityChange,
-    selectedV2?.admittedInputCount,
-    conversation?.messages,
-    responseTarget,
-    queueReconnectRevision,
-  );
+  const presented = usePresentedAgent(state, summary);
   return {
     live,
     retained,
-    ...retainedInputs,
-    queuedInputs: v2 === undefined ? undefined : queuedInputs,
-    controlNotice,
+    input,
+    listUnreadable,
+    messages,
+    pendingControl: v2 && hasUnansweredAction(v2),
+    controlNotice: suspended ? undefined : actionNotice(actionProblem),
     controlBaselineReady: controlReady,
     stop: stopState,
     controlsUnavailable: controlReadiness.controlsUnavailable(state, v2 !== undefined, suspended),
-    recoverPending: v2 === undefined && legacy === undefined ? undefined : recoverPending,
+    recoverPending: v2 && recoverPending,
     state: presented,
     inputAvailability: accessCheckedInputAvailability(inputAvailability, suspended),
     resourceAvailability: suspended
@@ -403,40 +226,28 @@ export function useAgentController(
       : resourceAvailability,
     progressObservation,
     setupAuthority,
-    pending,
-    initialSendPending: pending === 'send' && initialSend,
-    actionError: actionError ?? streamError,
+    pending: pending ?? (controlReadiness.restartPending(state) ? 'restart' : undefined),
+    actionError: actionError ?? preparationError ?? streamError,
     streamError,
     reload,
-    refreshDetail,
+    accountChanged: live.accountChanged,
+    refreshDetail: refreshDetails,
     applyAgentTitle,
     clearActionError: () => {
       setActionError(undefined);
-      setStreamError(undefined);
+      hide({ stream, preparation: preparation.failure });
     },
-    send: (content, onAccepted, onReceiptObserved, onRefused, answerContext) =>
-      run(content, onAccepted, onReceiptObserved, onRefused, 'send', undefined, answerContext),
-    steer:
-      v2 === undefined
-        ? undefined
-        : (content, onAccepted, onReceiptObserved, onRefused) =>
-            run(content, onAccepted, onReceiptObserved, onRefused, 'steer'),
-    interruptWithMessage:
-      v2 === undefined
-        ? undefined
-        : async (content, onAccepted, onReceiptObserved, onRefused, onOrdinaryInput) => {
-            if (!sameStopResponse(state, stateRef.current)) {
-              if (!completedInterruptTarget(state, stateRef.current)) return onRefused?.();
-              return run(content, onAccepted, onReceiptObserved, onRefused, 'send', {
-                confirm: () => confirmOrdinaryInput(state, stateRef.current, onOrdinaryInput),
-              });
-            }
-            await run(content, onAccepted, onReceiptObserved, onRefused, 'interrupt', {
-              notify: onOrdinaryInput,
-            });
-          },
-    approve: (approvalId, decision) => run({ id: approvalId, decision }),
+    approve,
     restart,
     ...stopActions,
   };
+}
+
+/** The record cannot be read any more once another account has signed in. */
+function hasUnansweredAction({ journal }: AgentV2Session) {
+  try {
+    return journal.saved.readControl()?.commandId === null;
+  } catch {
+    return false;
+  }
 }

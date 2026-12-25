@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { resetAsyncStatusAnnouncements } from '../../ui/asyncStatus.fixture';
-import { noInput, type Delivery, type Input, type OwnMessage } from './input';
+import { noInput, type Delivery, type EndedInput, type Input, type OwnMessage } from './input';
 import { InputMessages } from './InputMessages';
 
 afterEach(() => {
@@ -194,14 +194,14 @@ describe('the text of a message that was not sent', () => {
 
   it('is offered for no message without a text', () => {
     render(page('in-use', having({ ...refused('1'), text: '' })));
-    expect(button('Restore to draft')).toBeDisabled();
+    expect(button('Restore to draft')).toBeNull();
     expect(button('Copy message')).toBeNull();
     expect(hint()).toBeNull();
   });
 });
 
 describe('the focus', () => {
-  const page = (input: Input) => (
+  const page = (input: Input, mayTakeFocus?: () => boolean) => (
     <>
       <div tabIndex={-1} data-testid="conversation" />
       <InputMessages
@@ -213,6 +213,7 @@ describe('the focus', () => {
             ? screen.getByTestId('conversation')
             : screen.getByRole('textbox')
         }
+        mayTakeFocus={mayTakeFocus}
       />
       <textarea aria-label="Message" />
     </>
@@ -252,6 +253,30 @@ describe('the focus', () => {
     expect(screen.getByRole('textbox')).toHaveFocus();
   });
 
+  it('goes to the reason why a message was refused that was just sent, if nobody uses it', () => {
+    const sending = having(message('1', { phase: 'sending' }));
+    const [free, used] = [() => true, () => false];
+    const { rerender } = render(page(sending, free));
+    screen.getByRole('textbox').focus();
+    rerender(page({ ...having(refused('1')), inBox: '1' }, free));
+    expect(line(0)).toHaveFocus();
+    // Once is enough.
+    screen.getByRole('textbox').focus();
+    rerender(page(having(refused('1')), free));
+    expect(screen.getByRole('textbox')).toHaveFocus();
+    // The next one: the person writes again.
+    rerender(page(sending, used));
+    rerender(page(having(refused('1')), used));
+    expect(screen.getByRole('textbox')).toHaveFocus();
+  });
+
+  it('stays where it is for a refusal from before this page', () => {
+    const { rerender } = render(page(having(refused('1'), unconfirmed('2')), () => true));
+    screen.getByRole('textbox').focus();
+    rerender(page(having(refused('1'), refused('2')), () => true));
+    expect(screen.getByRole('textbox')).toHaveFocus();
+  });
+
   it('stays where the person put it', () => {
     const { rerender } = render(page(having(unconfirmed('1'))));
     screen.getByRole('textbox').focus();
@@ -261,24 +286,65 @@ describe('the focus', () => {
   });
 });
 
+it('looks like a failure only if the message did not run and nobody wanted that', () => {
+  const ended = (outcome: EndedInput): Delivery => ({ phase: 'ended', commandId: 'cmd', outcome });
+  const failed = [
+    ...(['expired', 'unsent', 'failed', 'access', 'setup'] as const).map(ended),
+    { phase: 'refused' } as const,
+  ];
+  const others = [
+    ...(['cancelled', 'uncertain'] as const).map(ended),
+    { phase: 'unconfirmed' } as const,
+    { phase: 'unknown', because: 'moved-on' } as const,
+    { phase: 'accepted', commandId: 'cmd', notice: 'review' } as const,
+  ];
+  show(having(...[...failed, ...others].map((delivery, index) => message(`${index}`, delivery))));
+  const marked = screen.getAllByRole('article').map((row) => row.querySelector('svg') !== null);
+  expect(marked).toEqual([...failed.map(() => true), ...others.map(() => false)]);
+});
+
+it('gives the outline to the safe answer only', () => {
+  const ended: Delivery = { phase: 'ended', commandId: 'cmd', outcome: 'expired' };
+  const doubtful: Delivery = { phase: 'accepted', commandId: 'cmd', notice: 'review' };
+  show(having(unconfirmed('1'), message('2', doubtful), message('3', ended)));
+  const outlined = screen
+    .getAllByRole('button')
+    .filter((button) => button.classList.contains('button--outline'));
+  expect(outlined.map((button) => button.textContent)).toEqual([
+    'Try again',
+    'Refresh status',
+    'Restore to draft',
+  ]);
+  expect(screen.getAllByRole('button', { name: /Copy message|Dismiss/ })).toHaveLength(6);
+});
+
 it('tells a screen reader which message it is about, and why', () => {
+  resetAsyncStatusAnnouncements();
   vi.useFakeTimers();
   const reason = 'The Agent can’t take this message.';
-  const page = (delivery: Delivery) => (
+  const page = (delivery: Delivery, inBox?: string) => (
     <InputMessages
       box="empty"
-      input={having(message('1', delivery))}
+      input={{ ...having(message('1', delivery)), inBox }}
       onAction={() => {}}
       find={() => null}
     />
   );
+  const heard = (live: 'polite' | 'assertive') =>
+    [...document.querySelectorAll(`[data-live-announcer] [aria-live="${live}"] > *`)].map(
+      ({ textContent }) => textContent,
+    );
   const { rerender } = render(page({ phase: 'sending' }));
   act(() => vi.advanceTimersByTime(100));
+  expect(heard('assertive')).toEqual([]);
   rerender(page({ phase: 'refused', reason }));
   act(() => vi.advanceTimersByTime(100));
-  expect(document.querySelector('[data-live-announcer] [aria-live="polite"]')).toHaveTextContent(
-    `Your message “Text of 1”: Not sent. ${reason}`,
-  );
+  // The text goes back into the box, and the line has the focus. Neither says it again.
+  rerender(page({ phase: 'refused', reason }, '1'));
+  screen.getByRole('article', { name: 'You' }).focus();
+  act(() => vi.advanceTimersByTime(100));
+  expect(heard('assertive')).toEqual([`Your message “Text of 1”: Not sent. ${reason}`]);
+  expect(heard('polite').join()).not.toContain('Not sent');
   resetAsyncStatusAnnouncements();
   vi.useRealTimers();
 });

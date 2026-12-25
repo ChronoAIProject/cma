@@ -1,20 +1,13 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { useMemo, useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../../api/context';
-import { watchCurrentAccount } from '../../auth/retryMetadata';
-import type { AuthProvider } from '../../auth/types';
 import { connectionClient } from '../../connections/client';
-import { bindAuthRuntime, createReadRuntime, registerReadAuthority } from '../../data/readRuntime';
 import { AGENT_DETAIL, AGENT_USAGE } from '../../test/agent';
-import { renderWithQueryClient } from '../../test/query';
 import { accessRequests } from '../accessRequests';
 import { AgentSurface } from '../AgentSurface';
 import { useAgentController } from '../controller';
-import type { StopEvent } from '../live/stop';
 import { binding, cursor, harness, incarnation, item, json, page } from './controller.fixture';
-import { commandStatus, observation } from './controls.fixture';
-import { useControlStatus } from './controlStatus';
+import { observation } from './controls.fixture';
 import { deferred } from './load.test.fixture';
 
 const agentId = 'agt_1';
@@ -68,102 +61,6 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-it.each(['alice', 'another-account'])(
-  'checks the account once on return for a failed Stop with account %s',
-  async (nextAccount) => {
-    const h = harness();
-    const session = await h.client.agentTransport!.open(agentId);
-    const intent = session!.journal.retainControl({
-      key: 'failed-stop',
-      responseId: 'resp_1',
-      commandId: null,
-      body: { turn_sequence: 1, expected_agent_revision: 10, command: { type: 'cancel' } },
-    });
-    session!.journal.acceptedControl(intent.key, 'cmd_control');
-    h.command.mockResolvedValue(
-      json({
-        ...commandStatus(null),
-        status: 'failed',
-        failure: 'runtime_lost',
-        delivery: 'runtime_lost',
-      }),
-    );
-    const verified = (id: string) => ({
-      status: 'authenticated' as const,
-      user: { id, handle: 'Fixture', capabilities: [], visitor: false },
-    });
-    const reply = deferred<ReturnType<typeof verified>>();
-    const provider: AuthProvider = {
-      current: vi.fn().mockResolvedValueOnce(verified('alice')).mockReturnValue(reply.promise),
-      signIn: vi.fn(),
-      signOut: vi.fn(),
-    };
-    const runtime = createReadRuntime();
-    bindAuthRuntime(provider, runtime);
-    const release = registerReadAuthority(runtime, {
-      viewer: 'alice',
-      epoch: 0,
-      canRead: () => true,
-    });
-    const changed = vi.fn(() => true);
-    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
-    const account = watchCurrentAccount(runtime, provider, vi.fn());
-    function View() {
-      const [delivery, setDelivery] = useState<string>();
-      const live = useMemo(
-        () => ({
-          report: (event: StopEvent) => {
-            if (event.type === 'delivery') setDelivery(event.result);
-          },
-          undelivered: [],
-        }),
-        [],
-      );
-      useControlStatus(
-        session,
-        {
-          responseId: 'resp_1',
-          commandId: 'cmd_input',
-          turnSequence: 1,
-        },
-        changed,
-        undefined,
-        live,
-      );
-      return <output>{delivery}</output>;
-    }
-    const view = renderWithQueryClient(<View />, { queryClient: runtime.queryClient });
-    try {
-      await screen.findByText('failed');
-      expect(h.command).toHaveBeenCalledOnce();
-      expect(provider.current).toHaveBeenCalledOnce();
-      hidden.mockReturnValue(true);
-      fireEvent(document, new Event('visibilitychange', { bubbles: true }));
-      expect(provider.current).toHaveBeenCalledOnce();
-      hidden.mockReturnValue(false);
-      fireEvent(document, new Event('visibilitychange', { bubbles: true }));
-      await waitFor(() => expect(provider.current).toHaveBeenCalledTimes(2));
-      expect(screen.getByText('failed')).toBeInTheDocument();
-      await act(async () => reply.resolve(verified(nextAccount)));
-      if (nextAccount === 'alice') {
-        expect(changed).not.toHaveBeenCalled();
-        expect(screen.getByText('failed')).toBeInTheDocument();
-      } else {
-        await waitFor(() => expect(changed).toHaveBeenCalledOnce());
-      }
-      expect(provider.current).toHaveBeenCalledTimes(2);
-      expect(h.command).toHaveBeenCalledOnce();
-      expect(h.snapshot).not.toHaveBeenCalled();
-      expect(h.control).not.toHaveBeenCalled();
-    } finally {
-      view.unmount();
-      account.dispose();
-      release();
-      runtime.queryClient.clear();
-    }
-  },
-);
-
 it.each([
   ['task', false],
   ['setup', true],
@@ -171,25 +68,23 @@ it.each([
   'stops the exact inline %s reply after a live binding on desktop=%s',
   async (purpose, desktop) => {
     const { transport, mount, captureStop } = openFirstReply(purpose, desktop);
-    const availability = deferred<Response>();
+    const controls = deferred<Response>();
     const admission = deferred<Response>();
-    transport.observe.mockReturnValueOnce(availability.promise);
+    transport.observe.mockReturnValueOnce(controls.promise);
     transport.control.mockReturnValueOnce(admission.promise);
     mount();
     await waitFor(() => expect(transport.streaming).toBe(true));
     expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
     await act(async () => transport.durable(1, firstTurn, binding));
-    expect(stop()).toBeDisabled();
-    expect(stop()).toHaveAccessibleDescription('Checking response controls…');
-    escape();
-    fireEvent.click(stop());
-    expect(transport.control).not.toHaveBeenCalled();
-    await act(async () => availability.resolve(json(observation())));
     expect(stop()).toBeEnabled();
+    expect(transport.observe).not.toHaveBeenCalled();
     const staleStop = captureStop();
     fireEvent.click(stop());
     escape();
     fireEvent.click(screen.getByRole('button', { name: 'Stopping response' }));
+    await waitFor(() => expect(transport.observe).toHaveBeenCalledOnce());
+    expect(transport.control).not.toHaveBeenCalled();
+    await act(async () => controls.resolve(json(observation())));
     await waitFor(() => expect(transport.control).toHaveBeenCalledOnce());
     expect(transport.observe).toHaveBeenCalledOnce();
     const [responseId, request] = transport.control.mock.lastCall!;
@@ -271,7 +166,11 @@ it('enables Stop for a turn in the event snapshot while usage is pending', async
     await waitFor(() => expect(readUsage).toHaveBeenCalledOnce());
     await waitFor(() => expect(stop()).toBeEnabled());
     await waitFor(() => expect(transport.streaming).toBe(true));
-    await act(async () => transport.durable(2, { type: 'turn_completed', turn_sequence: 1 }));
+    await act(async () => {
+      // A stream that starts at the head also brings the start of the turn.
+      transport.durable(1, firstTurn, binding);
+      transport.durable(2, { type: 'turn_completed', turn_sequence: 1 });
+    });
     expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
 
     await act(async () => usage.resolve(AGENT_USAGE));
@@ -326,27 +225,22 @@ it.each([
     'This Agent’s runtime does not support stopping this response.',
   ],
   [
-    'denied',
-    binding,
-    json(
-      { error: { type: 'permission_error', code: 'forbidden', message: 'Denied', param: null } },
-      403,
-    ),
-    'Only the owner can stop this response.',
-  ],
-  [
     'inactive',
     binding,
     json({ ...observation(), target_active: false }),
     'This response is no longer active.',
   ],
 ] as const)(
-  'explains why Stop is unavailable for a %s first reply',
-  async (_, target, availability, reason) => {
+  'explains why a %s first reply cannot be stopped',
+  async (_, target, controls, reason) => {
     const { transport, mount } = openFirstReply();
     transport.snapshot.mockResolvedValueOnce(json(page([item(1, firstTurn, target)], 1)));
-    if (availability) transport.observe.mockResolvedValueOnce(availability);
+    if (controls) transport.observe.mockResolvedValueOnce(controls);
     mount();
+    if (controls) {
+      await waitFor(() => expect(stop()).toBeEnabled());
+      fireEvent.click(stop());
+    }
     await waitFor(() => expect(stop()).toHaveAccessibleDescription(reason));
     expect(stop()).toBeDisabled();
     escape();

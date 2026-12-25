@@ -16,7 +16,8 @@ import { traceOpeningReads, openingReads } from './agent-v2-reads.fixture';
 
 const message = (page: Page) => page.getByRole('textbox', { name: 'Message', exact: true });
 const thinking = (page: Page) => page.getByRole('status').filter({ hasText: /^Running a tool$/ });
-const recover = (page: Page) => page.getByRole('button', { name: 'Recover pending request' });
+const messageStatus = (page: Page) => page.getByRole('region', { name: 'Message status' });
+const again = (page: Page) => messageStatus(page).getByRole('button', { name: 'Try again' });
 function clean(fixture: LocalAgentV2) {
   expect(fixture.boundary.writes).toEqual([]);
   expect(fixture.boundary.unexpected).toEqual([]);
@@ -40,13 +41,14 @@ for (const theme of ['light', 'dark']) {
       await open(page, fixture, baseURL!);
       await expect.poll(() => fixture.streams.size).toBe(1);
       await page.evaluate(() => {
-        document.body.dataset.recoveryPanelSeen = 'false';
+        document.body.dataset.noticeSeen = 'false';
         const observe = (node: Node) => {
           if (
             node instanceof Element &&
-            (node.matches('.agent-pending-panel') || node.querySelector('.agent-pending-panel'))
+            (node.matches('[aria-label="Message status"]') ||
+              node.querySelector('[aria-label="Message status"]'))
           )
-            document.body.dataset.recoveryPanelSeen = 'true';
+            document.body.dataset.noticeSeen = 'true';
         };
         new MutationObserver((records) => {
           for (const record of records) for (const node of record.addedNodes) observe(node);
@@ -93,13 +95,12 @@ for (const theme of ['light', 'dark']) {
       await expect(page.locator('.message--user').filter({ hasText: 'Sending…' })).toContainText(
         'Inspect the repository.',
       );
-      await expect(recover(page)).toHaveCount(0);
-      await expect(page.getByLabel('Pending request')).toHaveCount(0);
+      await expect(messageStatus(page)).toHaveCount(0);
       expect(fixture.streams.size).toBe(1);
       fixture.acceptInput();
       await expect(message(page)).toHaveValue('');
-      await expect(recover(page)).toHaveCount(0);
-      await expect(page.locator('body')).toHaveAttribute('data-recovery-panel-seen', 'false');
+      await expect(messageStatus(page)).toHaveCount(0);
+      await expect(page.locator('body')).toHaveAttribute('data-notice-seen', 'false');
       const beforeGrowth = await activityAnchors(page);
       const text = 'Live progress remains readable.\n\n'.repeat(70);
       fixture.live('text_delta', text);
@@ -149,7 +150,7 @@ for (const theme of ['light', 'dark']) {
   });
 }
 
-test('LOCAL: explicit input recovery after reload keeps its body, key and selected transport', async ({
+test('LOCAL: a message without an answer is found after a reload with its body, key and selected transport', async ({
   page,
   baseURL,
 }) => {
@@ -160,18 +161,19 @@ test('LOCAL: explicit input recovery after reload keeps its body, key and select
     await open(page, fixture, baseURL!);
     await message(page).fill('First line\nSecond line 🛰️');
     await page.getByRole('button', { name: 'Send message', exact: true }).click();
-    await expect(recover(page)).toBeEnabled();
-    await expect(page.getByLabel('Pending request').getByRole('alert')).toContainText(
-      'We can’t confirm this message arrived',
-    );
+    await expect(again(page)).toBeEnabled();
+    await expect(messageStatus(page)).toContainText('Awaiting confirmation');
     expect(fixture.writes).toHaveLength(1);
     fixture.enabled = false;
+    const lookups = fixture.receiptReads.length;
     await page.reload();
-    await expect(recover(page)).toBeEnabled();
+    // The page looks it up once by itself.
+    await expect.poll(() => fixture.receiptReads.length).toBe(lookups + 1);
+    await expect(again(page)).toBeEnabled();
     expect(fixture.writes).toHaveLength(1);
     fixture.revealInputReceipt = true;
-    await recover(page).click();
-    await expect(recover(page)).toHaveCount(0);
+    await again(page).click();
+    await expect(messageStatus(page)).toHaveCount(0);
     expect(fixture.writes).toHaveLength(1);
     expect(fixture.writes[0]!.key).toBeTruthy();
     expect(fixture.receiptReads.length).toBeGreaterThanOrEqual(2);
@@ -540,33 +542,31 @@ test('LOCAL: newest transcript and sending stay available during history loading
       returning = true;
       await page.getByRole('link', { name: 'CMA home', exact: true }).click();
       await expect(page).toHaveURL(new URL('/agent-manager', baseURL!).href);
+      await expect.poll(() => fixture.streams.size).toBe(0);
       await page.goBack();
       await expect(page).toHaveURL(/\/agents\/agt_contract$/);
       // One authorized opening batch may prepare a transcript and first page.
-      // Cached rendering must not wait for it or restart paginated replay.
+      // The conversation is complete, so it is there without them and can be written to.
       await expect(page.getByText(nextReply, { exact: true })).toBeVisible();
-      await expect
-        .poll(async () => (await openingReads(page)).slice(completedReads).length)
-        .toBe(2);
+      await expect(message(page)).toHaveValue('Keep this unsent follow-up.');
+      await expect(send).toBeEnabled();
+      await expect.poll(() => fixture.streams.size).toBe(1);
       const returnReads = () => openingReads(page).then((reads) => reads.slice(completedReads));
-      expect(await returnReads()).toEqual(
-        expect.arrayContaining([
-          { kind: 'transcript', page: 'first', phases: ['started'] },
-          { kind: 'snapshot', page: 'first', phases: expect.arrayContaining(['started']) },
-        ]),
-      );
+      const transcripts = async () =>
+        (await returnReads()).filter((read) => read.kind === 'transcript');
+      // The transcript is still held. If its read has begun, it ends unused, at once or when it
+      // expires, and nothing asks for it again.
       await page.clock.fastForward(5001);
       await expect
-        .poll(async () =>
-          (await returnReads())
-            .find((read) => read.kind === 'transcript')
-            ?.phases.includes('aborted'),
-        )
+        .poll(async () => (await transcripts()).every((read) => read.phases.includes('aborted')))
         .toBe(true);
       const trace = await returnReads();
-      expect(trace).toHaveLength(2);
       expect(trace.filter((read) => read.page === 'next')).toHaveLength(0);
-      expect(trace.find((read) => read.kind === 'transcript')?.phases).not.toContain('consumed');
+      expect(trace.filter((read) => read.kind === 'snapshot').length).toBeLessThanOrEqual(1);
+      const prepared = await transcripts();
+      expect(prepared.length).toBeLessThanOrEqual(1);
+      expect(prepared.flatMap((read) => read.phases)).not.toContain('consumed');
+      await expect(page.getByText(nextReply, { exact: true })).toBeVisible();
       await info.attach('cached-return-read-lifecycle', {
         body: JSON.stringify(trace),
         contentType: 'application/json',

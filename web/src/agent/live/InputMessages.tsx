@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -7,13 +8,22 @@ import {
   type ComponentProps,
   type RefObject,
 } from 'react';
+import { forgetAnnouncements } from '../../ui/announcements';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { PressButton } from '../../ui/Button';
+import { IconWarningOutline16 } from '../../ui/icons';
 import { recoveryOrder } from '../../ui/focus/recoveryPolicy';
 import { recoverFocus } from '../../ui/plate';
 import { presentUserMessage } from '../attachments';
 import { UserMessage } from '../UserMessage';
-import { messageView, onScreen, type Input, type MessageView } from './input';
+import {
+  isSent,
+  messageView,
+  onScreen,
+  type Input,
+  type MessageView,
+  type QueueView,
+} from './input';
 import styles from './InputMessages.module.css';
 
 export type MessageAction = MessageView['actions'][number]['type'];
@@ -22,34 +32,48 @@ export type MessageAction = MessageView['actions'][number]['type'];
 export function InputMessages({
   placement,
   input,
+  queue,
+  sentElsewhere = false,
   box,
   onAction,
   find,
+  mayTakeFocus,
 }: {
   readonly placement?: string;
   /** From `useCurrentInput`. */
   readonly input: Input;
+  /** Absent if this page shows no list of what waits. */
+  readonly queue?: QueueView;
+  /** The conversation shows the messages about which nobody has to decide anything. */
+  readonly sentElsewhere?: boolean;
   /** A text goes back into an empty message box only. `none`: this person may not write. */
   readonly box: 'empty' | 'in-use' | 'none';
   /** The button shows that it is at work until the promise ends. */
   readonly onAction: (id: string, action: MessageAction) => Promise<void> | void;
   /** Where the focus goes when its button has left together with the last line. */
   readonly find: (place: 'message box' | 'conversation') => HTMLElement | null | undefined;
+  /** Nobody uses the focus now. Absent if a refusal never takes it. */
+  readonly mayTakeFocus?: () => boolean;
 }) {
-  const rows = onScreen(input).others.map((message) => {
+  const { others } = onScreen(input, queue);
+  const rows = (sentElsewhere ? others.filter((row) => !isSent(row)) : others).map((message) => {
     const { id, text } = message;
     const view = messageView(input, message);
     return { id, text, view, undecided: view.actions.length > 0 || input.inBox === id };
   });
   const list = useRef<HTMLOListElement>(null);
   useRevealed(list, rows);
+  useFocusOnRefusal(list, input, rows, mayTakeFocus);
   const onFocusLost = useFocusAfterButton(
     list,
     rows.map(({ id }) => id),
     input.inBox,
     find,
   );
-  if (rows.length === 0) return null;
+  const empty = rows.length === 0;
+  // They name the texts of the messages, so they leave the page together with these.
+  useEffect(() => (empty ? undefined : forgetAnnouncements), [empty]);
+  if (empty) return null;
   return (
     <section
       className={[styles.messages, placement].filter(Boolean).join(' ')}
@@ -58,14 +82,20 @@ export function InputMessages({
       <ol className={styles.list} ref={list}>
         {rows.map(({ id, text, view }) => (
           <li key={id}>
-            <article aria-label="You" data-message-key={`local:${id}`} tabIndex={-1}>
+            <article
+              aria-label={view.showsText && text === '' ? NAMELESS : 'You'}
+              data-message-key={`local:${id}`}
+              tabIndex={-1}
+            >
               {view.showsText ? <Text text={text} /> : null}
-              <AsyncStatus
-                className={styles.status}
-                kind="refresh"
-                message={view.status}
-                announcement={announcement(text, view)}
-              />
+              <div className={view.failed ? styles.failure : styles.status}>
+                {view.failed ? <IconWarningOutline16 /> : null}
+                <AsyncStatus
+                  kind={view.failed ? 'error' : 'refresh'}
+                  message={view.status}
+                  announcement={announcement(text, view)}
+                />
+              </div>
               {view.text === undefined ? null : <p className={styles.reason}>{view.text}</p>}
               {view.actions.length === 0 ? null : (
                 <Actions
@@ -132,6 +162,8 @@ function Actions({
       <ActionButton
         key={type}
         label={label}
+        // The safe answer has the outline, as in every other notice.
+        variant={type === 'discarded' ? undefined : 'outline'}
         enabled={enabled && (type !== 'returned' || box === 'empty')}
         describedBy={type === 'returned' && waitsForBox ? hint : undefined}
         act={() => act(type)}
@@ -164,22 +196,21 @@ function Actions({
 }
 
 /** After a page load the text comes with the conversation, which can take longer. */
+const NAMELESS = 'Previously submitted message';
 function Text({ text }: { readonly text: string }) {
-  return text === '' ? (
-    <p>Previously submitted message</p>
-  ) : (
-    <UserMessage message={presentUserMessage(text)} />
-  );
+  return text === '' ? <p>{NAMELESS}</p> : <UserMessage message={presentUserMessage(text)} />;
 }
 
 function ActionButton({
   label,
+  variant,
   enabled,
   describedBy,
   act,
   onFocusLost,
 }: {
   readonly label: string;
+  readonly variant?: ComponentProps<typeof PressButton>['variant'];
   readonly enabled: boolean;
   readonly describedBy?: string;
   readonly act: () => Promise<void> | void;
@@ -208,6 +239,7 @@ function ActionButton({
     <PressButton
       id={id}
       size="sm"
+      variant={variant}
       isDisabled={!enabled}
       aria-describedby={describedBy}
       busy={working}
@@ -246,6 +278,28 @@ function useRevealed(
     const seen = rows.filter(({ id, undecided }) => undecided || known.current.has(id));
     known.current = new Set(seen.map(({ id }) => id));
     reveal(list.current?.children[next]);
+  });
+}
+
+/**
+ * Whoever has just sent a message is put in front of the reason why it was refused. A message that
+ * was sent before this page opened takes no focus.
+ */
+function useFocusOnRefusal(
+  list: RefObject<HTMLOListElement | null>,
+  { messages }: Input,
+  rows: readonly { readonly id: string }[],
+  mayTakeFocus: (() => boolean) | undefined,
+) {
+  const sent = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    let refused: string | undefined;
+    for (const { id, delivery } of messages)
+      if (delivery.phase === 'sending') sent.current.add(id);
+      else if (delivery.phase === 'refused' && sent.current.delete(id)) refused = id;
+    if (refused === undefined || !mayTakeFocus?.()) return;
+    const row = list.current?.children[rows.findIndex(({ id }) => id === refused)];
+    recoverFocus(row?.querySelector('article'), { preventScroll: true });
   });
 }
 

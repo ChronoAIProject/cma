@@ -12,7 +12,6 @@ import {
   type MessageServers,
 } from '../agent';
 import { currentSignIn } from '../state/signIn';
-import { tabStorage } from '../state/persisted';
 import type { ResourceViewsClient } from './client';
 
 export interface SharedAgentPage {
@@ -25,6 +24,7 @@ export interface SharedAgentPage {
   /** An answer that can mean that the access has changed. */
   readonly onAccessDoubt: () => void;
   readonly restore: (text: string) => boolean;
+  readonly onRecordUnreadable: () => void;
 }
 
 /**
@@ -48,11 +48,11 @@ export async function openSharedAgentMessages(page: SharedAgentPage, signal: Abo
 
   const requireIdentity = transport.identityFence();
   const { record } = session.journal;
-  const place = { storage: tabStorage(), user: session.owner, agent: agentId, ...record };
-  const records = savedMessages(place, requireIdentity);
+  const place = { user: session.owner, agent: agentId, ...record };
+  const records = savedMessages(place, requireIdentity, page.onRecordUnreadable);
   const store = new InputStore(records, currentSignIn, page.restore);
   const requests: Pick<InputServer, 'find' | 'submit' | 'keepsKeyMs'> = newer
-    ? messageServer(newer.responses, agentId)
+    ? messageServer(newer.responses, agentId, () => session.authorizeInput())
     : {
         // This route finds nothing by its key and names no command. It goes with the older protocol.
         keepsKeyMs: OLDER_ROUTE_KEEPS_KEY_MS,

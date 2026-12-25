@@ -1,15 +1,9 @@
-import { parseRecord, type InputRecord, type TransportRecord } from './journalRecord';
+import { parseRecord, type TransportRecord } from './journalRecord';
 import type { ControlRecord } from './controlRecord';
 import { IdentityChangedError } from './identity';
-import type { AnswerContext, V2AgentEventItem } from '@cma/client';
-import { QueuedCancellationJournal } from './queuedJournal';
-import { QueuedInputJournal } from './queuedInputJournal';
-import { InterruptionJournal } from './interruptionJournal';
-import { LegacySuggestionJournal } from './legacySuggestionJournal';
-import { inputRefusalJournal } from './inputRefusal';
+import type { V2AgentEventItem } from '@cma/client';
 import { tabRecords, type TabStorage } from './tabRecords';
-import { bindDraftCommand, DraftBindingError } from '../draftDelivery';
-import { acceptDraftCommand, clearOwnerDrafts } from '../draftStorage';
+import { clearOwnerDrafts } from '../draftStorage';
 import {
   promptIntentJournal,
   settingsIntentJournal,
@@ -84,15 +78,13 @@ export function agentTransportJournal(
     storage.setItem(IDENTITY, JSON.stringify(identity));
   }
   records.load();
-  return new AgentTransportJournal(records.stored, identity, agent, makeKey, records.remembered);
+  return new AgentTransportJournal(records.stored, identity, agent, records.remembered);
 }
 
 export function readRetainedPromptIntent(storage: TabStorage, user: string, agent: string) {
   const identity = readIdentity(storage);
   if (!user || !agent || identity?.user !== user) return undefined;
-  return new AgentTransportJournal(storage, identity, agent, () => crypto.randomUUID())
-    .promptSettingsIntent()
-    .read();
+  return new AgentTransportJournal(storage, identity, agent).promptSettingsIntent().read();
 }
 
 type StopRecovery =
@@ -111,36 +103,20 @@ type StopRecovery =
 
 const liveStopDispatches = new Set<string>();
 
-/** What this tab has saved for one Agent, from memory. Rendering reads only this. */
+/**
+ * What this tab has saved about Stop and approvals for one Agent, from memory. Rendering reads only
+ * this. The messages have a record of their own.
+ */
 export interface SavedCommands {
   selected(): AgentTransport | undefined;
-  read(): InputRecord | null;
   readControl(): ControlRecord | null;
   readStopRecovery(control: ControlRecord): StopRecovery | undefined;
   stopRepeatableAt(control: ControlRecord): number | undefined;
-  readonly inputRefusal: Pick<ReturnType<typeof inputRefusalJournal>, 'retryAt'>;
-  readonly interruption: Pick<InterruptionJournal, 'read'>;
-  readonly legacySuggestion: Pick<LegacySuggestionJournal, 'read'>;
-  readonly queuedCancellation: Pick<QueuedCancellationJournal, 'read'>;
-  readonly queuedInputs: Pick<
-    QueuedInputJournal,
-    | 'read'
-    | 'unappliedEdits'
-    | 'managedCommands'
-    | 'observations'
-    | 'confirmedEdits'
-    | 'dismissedExpiries'
-  >;
 }
 
 export class AgentTransportJournal implements SavedCommands {
   private readonly key: string;
   private invalidated = false;
-  readonly queuedCancellation: QueuedCancellationJournal;
-  readonly queuedInputs: QueuedInputJournal;
-  readonly interruption: InterruptionJournal;
-  readonly legacySuggestion: LegacySuggestionJournal;
-  readonly inputRefusal: ReturnType<typeof inputRefusalJournal>;
   /** The same records from memory, including the account they belong to. */
   readonly saved: SavedCommands;
 
@@ -148,67 +124,26 @@ export class AgentTransportJournal implements SavedCommands {
     private readonly storage: TabStorage,
     private readonly identity: { readonly user: string; readonly epoch: string },
     private readonly agent: string,
-    private readonly makeKey: () => string,
     remembered?: TabStorage,
   ) {
-    this.saved = remembered
-      ? new AgentTransportJournal(remembered, identity, agent, makeKey)
-      : this;
+    this.saved = remembered ? new AgentTransportJournal(remembered, identity, agent) : this;
     this.key = `${PREFIX}${encodeURIComponent(identity.user)}:${encodeURIComponent(agent)}`;
-    this.inputRefusal = inputRefusalJournal(
-      storage,
-      `${this.key}:input-refusal:${identity.epoch}`,
-      () => this.read(),
-    );
-    this.legacySuggestion = new LegacySuggestionJournal(
-      storage,
-      `${this.key}:suggestion:${identity.epoch}`,
-      () => {
-        if (this.current()?.transport !== 'agui')
-          throw new Error('This Agent has not selected AG-UI.');
-      },
-      makeKey,
-    );
-    this.interruption = new InterruptionJournal(
-      storage,
-      `${this.key}:interruption:${identity.epoch}`,
-      () => {
-        if (this.current()?.transport !== 'responses_v2')
-          throw new Error('This Agent has not selected the Responses transport.');
-      },
-      (input, key) => bindDraftCommand(identity.user, agent, input, key, storage),
-      (key) => acceptDraftCommand(identity.user, agent, key, storage),
-    );
-    this.queuedInputs = new QueuedInputJournal(
-      storage,
-      `${this.key}:queued-inputs:${identity.epoch}`,
-      () => {
-        if (this.current()?.transport !== 'responses_v2')
-          throw new Error('This Agent has not selected the Responses transport.');
-      },
-    );
-    this.queuedCancellation = new QueuedCancellationJournal(
-      storage,
-      `${this.key}:queued-cancellation:v1`,
-      agent,
-      identity.epoch,
-      () => {
-        if (this.current()?.transport !== 'responses_v2')
-          throw new Error('This Agent has not selected the Responses transport.');
-      },
-    );
   }
 
   get agentId(): string {
     return this.agent;
   }
 
-  /** The name of this tab's record about the Agent, and the sign-in of the tab it belongs to. */
-  get record(): { readonly key: string; readonly epoch: string } {
-    return { key: this.key, epoch: this.identity.epoch };
+  /**
+   * This tab's record about the Agent: its place, its name and the sign-in it belongs to. Whoever
+   * writes it uses this storage, because `saved` never looks at another one.
+   */
+  get record(): { readonly storage: TabStorage; readonly key: string; readonly epoch: string } {
+    return { storage: this.storage, key: this.key, epoch: this.identity.epoch };
   }
 
-  private requireIdentity(): void {
+  /** Fails once this tab belongs to another account or sign-in. */
+  requireCurrent(): void {
     if (this.invalidated) throw new IdentityChangedError();
     const identity = readIdentity(this.storage);
     if (identity?.user !== this.identity.user || identity.epoch !== this.identity.epoch)
@@ -222,7 +157,7 @@ export class AgentTransportJournal implements SavedCommands {
     return settingsIntentJournal(
       this.storage,
       `${this.key}:configuration:${kind}:${this.identity.epoch}`,
-      () => this.requireIdentity(),
+      () => this.requireCurrent(),
       parseBody,
     );
   }
@@ -231,12 +166,12 @@ export class AgentTransportJournal implements SavedCommands {
     return promptIntentJournal(
       this.storage,
       `${this.key}:configuration:prompt-fingerprint:${this.identity.epoch}`,
-      () => this.requireIdentity(),
+      () => this.requireCurrent(),
     );
   }
 
   private current(): TransportRecord | undefined {
-    this.requireIdentity();
+    this.requireCurrent();
     const source = this.storage.getItem(this.key);
     return source === null ? undefined : parseRecord(source, this.agent, this.identity.epoch);
   }
@@ -292,28 +227,6 @@ export class AgentTransportJournal implements SavedCommands {
 
   selected(): AgentTransport | undefined {
     return this.current()?.transport;
-  }
-
-  read(): InputRecord | null {
-    return this.current()?.input ?? null;
-  }
-
-  /** Finish draft cleanup if a reload interrupted a previously confirmed receipt. */
-  reconcileDraft(): void {
-    try {
-      const input = this.saved.read();
-      const control = this.saved.readControl();
-      const interruption = this.saved.interruption.read();
-      const accepted = [
-        input?.state === 'accepted' ? input.key : undefined,
-        control?.commandId != null ? control.key : undefined,
-        interruption?.receipt != null ? interruption.key : undefined,
-      ];
-      for (const key of accepted)
-        if (key) acceptDraftCommand(this.identity.user, this.agent, key, this.storage);
-    } catch {
-      /* Preserve drafts while the journal or identity cannot be read. */
-    }
   }
 
   readControl(): ControlRecord | null {
@@ -390,7 +303,7 @@ export class AgentTransportJournal implements SavedCommands {
   }
 
   readStopRecovery(control: ControlRecord): StopRecovery | undefined {
-    this.requireIdentity();
+    this.requireCurrent();
     if (control.body.command.type !== 'cancel' || control.commandId !== null) return;
     const raw = this.storage.getItem(this.savedStopKey(control));
     if (raw === null) return;
@@ -427,18 +340,7 @@ export class AgentTransportJournal implements SavedCommands {
     );
   }
 
-  recordSpendingDispatch(kind: 'interrupt' | 'steer', key: string, prepare: () => void): void {
-    this.requireIdentity();
-    const scope = `${this.key}:spending-dispatch:${this.identity.epoch}`;
-    const dispatch = JSON.stringify([kind, key]);
-    if (this.storage.getItem(scope) === dispatch) return;
-    prepare();
-    this.storage.setItem(scope, dispatch);
-  }
-
   retainControl(control: ControlRecord, sourceCommandId?: string): ControlRecord {
-    if (this.interruption.read()?.receipt === null)
-      throw new Error('Recover your pending interruption before requesting another action.');
     const current = this.current();
     if (current?.transport !== 'responses_v2')
       throw new Error('This Agent has not selected the Responses transport.');
@@ -453,14 +355,6 @@ export class AgentTransportJournal implements SavedCommands {
     if (control.body.command.type === 'cancel' && sourceCommandId !== undefined)
       this.writeStopRecovery(control, { sourceCommandId, phase: 'pending' });
     this.save({ ...current, control });
-    if (control.body.command.type === 'steer')
-      bindDraftCommand(
-        this.identity.user,
-        this.agent,
-        control.body.command.text,
-        control.key,
-        this.storage,
-      );
     return this.readControl()!;
   }
 
@@ -476,7 +370,6 @@ export class AgentTransportJournal implements SavedCommands {
     )
       throw new Error('The action receipt does not match the retained request.');
     this.save({ ...current, control: { ...control, commandId } });
-    acceptDraftCommand(this.identity.user, this.agent, key, this.storage);
   }
 
   /** A durable turn end satisfies only a standalone Stop, never an accompanying input. */
@@ -541,66 +434,5 @@ export class AgentTransportJournal implements SavedCommands {
     if (current?.control?.key !== key || current.control.commandId !== null)
       throw new Error('The refusal does not match the pending action.');
     this.save({ ...current, control: null });
-  }
-
-  /** Reuse the pending exact intent. A different message cannot replace uncertainty. */
-  retain(input: string, answerContext?: AnswerContext, afterTurnSequence?: number): InputRecord {
-    if (this.interruption.read()?.receipt === null)
-      throw new Error('Recover your pending interruption before sending another input.');
-    const current = this.current();
-    if (current?.transport !== 'responses_v2')
-      throw new Error('This Agent has not selected the Responses transport.');
-    const previous = current.input;
-    if (previous?.state === 'pending') {
-      if (
-        previous.input !== input ||
-        previous.afterTurnSequence !== afterTurnSequence ||
-        JSON.stringify(previous.answerContext) !== JSON.stringify(answerContext)
-      )
-        throw new Error('Recover your pending message before sending a different message.');
-      return previous;
-    }
-    const intent: InputRecord = {
-      state: 'pending',
-      key: this.makeKey(),
-      input,
-      receipt: null,
-      ...(answerContext === undefined ? {} : { answerContext }),
-      ...(afterTurnSequence === undefined ? {} : { afterTurnSequence }),
-    };
-    if (
-      bindDraftCommand(this.identity.user, this.agent, input, intent.key, this.storage) ===
-      'unavailable'
-    )
-      throw new DraftBindingError();
-    this.save({ ...current, input: intent });
-    return intent;
-  }
-
-  /** Durable receipt retention must succeed before the composer clears its draft. */
-  accepted(
-    key: string,
-    receipt: { readonly responseId: string; readonly commandId: string },
-  ): void {
-    const current = this.current();
-    const input = current?.input;
-    if (current === undefined || input === null || input === undefined || input.key !== key)
-      throw new Error('The response receipt does not belong to the retained message.');
-    if (
-      input.receipt !== null &&
-      (input.receipt.responseId !== receipt.responseId ||
-        input.receipt.commandId !== receipt.commandId)
-    )
-      throw new Error('The recovered response receipt changed identity.');
-    this.save({ ...current, input: { ...input, state: 'accepted', receipt: { ...receipt } } });
-    acceptDraftCommand(this.identity.user, this.agent, key, this.storage);
-  }
-
-  /** Only an authoritative admission refusal permits replacing the pending intent. */
-  refused(key: string): void {
-    const current = this.current();
-    if (current?.input?.key !== key || current.input.state !== 'pending')
-      throw new Error('The refusal does not belong to the pending message.');
-    this.save({ ...current, input: null });
   }
 }

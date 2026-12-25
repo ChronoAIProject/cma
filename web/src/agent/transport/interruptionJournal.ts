@@ -76,58 +76,11 @@ function parse(value: unknown): InterruptionRecord {
   return result;
 }
 
-/** Separate account/Agent/epoch storage leaves old input and steering intents recoverable. */
-export class InterruptionJournal {
-  constructor(
-    private readonly storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>,
-    private readonly key: string,
-    private readonly current: () => void,
-    private readonly onRetained?: (text: string, key: string) => void,
-    private readonly onAccepted?: (key: string) => void,
-  ) {}
-
-  read(): InterruptionRecord | null {
-    this.current();
-    const source = this.storage.getItem(this.key);
-    return source === null ? null : parse(JSON.parse(source));
-  }
-
-  private save(intent: InterruptionRecord): void {
-    this.current();
-    this.storage.setItem(this.key, JSON.stringify(parse(intent)));
-  }
-
-  retain(intent: InterruptionRecord): InterruptionRecord {
-    const previous = this.read();
-    if (previous?.receipt === null) {
-      if (
-        previous.responseId !== intent.responseId ||
-        JSON.stringify(previous.body) !== JSON.stringify(intent.body)
-      )
-        throw new Error('Recover your pending interruption before sending another input.');
-      return previous;
-    }
-    this.save(intent);
-    this.onRetained?.(intent.body.text, intent.key);
-    return this.read()!;
-  }
-
-  accepted(key: string, receipt: NonNullable<InterruptionRecord['receipt']>): void {
-    const intent = this.read();
-    if (
-      intent?.key !== key ||
-      (intent.receipt !== null && JSON.stringify(intent.receipt) !== JSON.stringify(receipt))
-    )
-      throw new Error('The interruption receipt changed its retained identity.');
-    this.save({ ...intent, receipt });
-    this.onAccepted?.(key);
-  }
-
-  refused(key: string): void {
-    const intent = this.read();
-    if (intent?.key !== key || intent.receipt !== null)
-      throw new Error('The interruption refusal does not match your pending request.');
-    this.current();
-    this.storage.removeItem(this.key);
-  }
+/** What a version before `savedMessages` left about a message that interrupts. */
+export function readInterruption(
+  storage: Pick<Storage, 'getItem'>,
+  key: string,
+): InterruptionRecord | null {
+  const source = storage.getItem(key);
+  return source === null ? null : parse(JSON.parse(source));
 }

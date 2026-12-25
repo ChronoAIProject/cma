@@ -1,9 +1,10 @@
 import { ComputerContext } from './environment/context';
 import { SuggestedReplies } from './SuggestedReplies';
 import { useAgentSuggestions } from './useAgentSuggestions';
-import { useState, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
+import { focusLostToDocument } from '../ui/focus';
 import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
 import { useSandboxFunding } from '../data/sandboxStanding';
 import { Composer } from './Composer';
@@ -20,7 +21,7 @@ import { ownerAgentEnvironment } from './ownerAgentEnvironment';
 import { accessApprovalEnvironment } from './accessApprovalEnvironment';
 import { AgentStatusPanel, agentPreparation } from './AgentStatusPanel';
 import { ownerTurnAvailability, turnShowsStop, turnStatus } from './turnPresentation';
-import { stopView } from './live';
+import { composer, mayStart, replyOf, stopTarget, stopView, useCurrentInput } from './live';
 import type { SteeringMode } from './SteeringMode';
 import {
   AgentOpening,
@@ -35,14 +36,13 @@ import { agentOriginEntries } from './source';
 import { agentConnectionMenu } from './connectionReadiness';
 import { useOwnerAgentAccess } from './useOwnerAgentAccess';
 import { AgentInputQueue } from './AgentInputQueue';
-import { visibleDraftJournal } from './visibleDraftJournal';
 import { agentAttachmentUploader } from './attachmentUpload';
 import { conversationMedia } from './mediaSources';
-import { useOptimisticMessages } from './optimisticMessages';
-import { queuePresentation } from './queuePresentation';
 import { agentDisplayTitle } from './presentation';
 import { usePreparedConfiguration } from './preparedConfiguration';
-import { messageSubmission } from './messageSubmission';
+import { useMessageBox } from './useMessageBox';
+import { useMessageSending } from './useMessageSending';
+import { useShownMessages } from './useShownMessages';
 import { useFirstTextSend } from './useFirstTextSend';
 import { turnRetryAvailable } from './turnRetryAvailability';
 import { ownerAgentIssue } from './controllerError';
@@ -80,7 +80,17 @@ export function ActiveAgentSurface(
   } = props;
   const [selectedMode, setSteeringMode] = useState<SteeringMode>('queue');
   const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
-  const surfaceRef = useComposerViewport();
+  const viewportRef = useComposerViewport();
+  const surfaceElement = useRef<HTMLElement>(null);
+  /** The message box has the focus only because the button that was pressed could not keep it. */
+  const focusHeld = useRef(false);
+  const surfaceRef = useCallback(
+    (element: HTMLElement | null) => {
+      surfaceElement.current = element;
+      return viewportRef(element);
+    },
+    [viewportRef],
+  );
   const ownerAccess = useOwnerAgentAccess(props);
   const { state, source, provenance, originLabel, owner, readOnly, connection, feedback } =
     ownerAccess;
@@ -89,32 +99,26 @@ export function ActiveAgentSurface(
     viewerId !== undefined && viewerId === owner && !readOnly ? funding : undefined;
   const { verified, error: connectionError, discardPrepared } = connection;
   const canUseConnection = !readOnly && verified !== undefined;
-  const draftJournal = visibleDraftJournal({
-    accessAuthorized,
-    ownerMismatch: connection.ownerMismatch,
-    readOnly,
-    viewerId,
-    state,
-    agentId,
-  });
   const connections = useConnectionGate(!readOnly, connection.scope);
-  const optimistic = useOptimisticMessages(
-    connection.scope,
-    !readOnly && state.status === 'ready',
-    state.status === 'ready' ? state.conversation : undefined,
-    state.status === 'ready' && state.v2?.owner === (viewerId ?? verified?.owner)
-      ? state.v2
-      : undefined,
-    controller.readSuggestionRequest,
-  );
+  const input = useCurrentInput(controller.input);
+  const box = useMessageBox(controller.messages, readOnly ? undefined : draft, input.inBox);
+  const sending = useMessageSending({
+    controller,
+    beforeSend,
+    connection,
+    connections,
+    agentId,
+    viewerId,
+    readOnly,
+  });
+  const ready = state.status === 'ready' ? state : undefined;
   const editing = useAgentSuggestions({
-    conversation: state.status === 'ready' ? state.conversation : undefined,
+    conversation: ready?.conversation,
     viewerId: viewerId ?? verified?.owner ?? '',
     agentId,
     enabled: canUseConnection,
-    acceptedInput: optimistic.messages.some((message) => message.state === 'accepted'),
+    input,
     provided: suggestedReplies,
-    controller,
   });
   const firstTextSend = useFirstTextSend({
     state,
@@ -140,7 +144,14 @@ export function ActiveAgentSurface(
     verified !== undefined,
     canUseConnection ? editing.inputAvailability : undefined,
   );
-  const { controlReady } = foreground;
+  const { controlReady, stop } = foreground;
+  const shown = useShownMessages({
+    agentId,
+    input,
+    list: ready?.v2 !== undefined,
+    sandbox: controller.progressObservation?.sandbox ?? ready?.detail.sandbox,
+    reply: ready === undefined ? 'unknown' : replyOf(ready, stop.phase === 'stopping'),
+  });
   if (state.status === 'idle' || state.status === 'loading') return <AgentOpening />;
   if (state.status === 'error')
     return (
@@ -151,37 +162,22 @@ export function ActiveAgentSurface(
       />
     );
   const { detail, conversation } = state;
-  const messageQueue = queuePresentation(
-    conversation,
-    optimistic.messages,
-    controller.queuedInputs,
-  );
   const status = detail.status;
   const { activeRunId, activeRunStartedAt, latestTurnId } = conversation;
   const running = activeRunId !== undefined;
-  const { stop } = foreground;
   const stopShown = stopView(stop);
   // An accepted Stop admits ordinary follow-ups before the response has ended.
   const stopAccepted = state.v2 !== undefined && stop.phase === 'stopping' && !stop.withMessage;
   const steeringMode = running && !stopAccepted ? selectedMode : 'send';
-  const starting = controller.pending === 'send' && !running;
   const historyIncomplete = state.historyLoading === true || state.historyUnavailable === true;
   const currentHistory = !accessUncertain && !historyIncomplete;
   const showHistory = currentHistory || foreground.checking;
   const suggestions = canUseConnection && !historyIncomplete ? editing.source : undefined;
 
-  const submitMessage = messageSubmission({
-    controller,
-    beforeSend,
-    optimistic,
-    connection,
-    connections,
-    agentId,
-    viewerId,
-    readOnly,
-    steeringMode,
-    v2: state.v2,
-  });
+  const { because, text: waitText } = composer(input);
+  const underWay = sending.preparing || because === 'under-way';
+  const held = input.blocked === 'loading' || because === 'wait';
+  const interrupts = steeringMode === 'interrupt' ? stopTarget(conversation) : undefined;
   const approvalBusy =
     controller.pending === 'approval' ||
     !controlReady ||
@@ -232,8 +228,6 @@ export function ActiveAgentSurface(
     canUseConnection || foreground.checking ? lifecycleClient : undefined,
   );
   const commandPending = actionsBusy || controller.pending !== undefined;
-  const inputPending =
-    controller.pendingMessage !== undefined || controller.pendingControl === true;
   const canOpenScreen =
     detail.id === agentId && detail.desktop === true && (!accessUncertain || foreground.checking);
   const canReviewRetry = turnRetryAvailable(
@@ -296,7 +290,7 @@ export function ActiveAgentSurface(
           <AgentSurfaceIssue
             issue={historyRetry ? undefined : issue}
             restoreFocus={issue !== undefined && issue === controller.actionError}
-            unconfirmed={inputPending}
+            unconfirmed={controller.pendingControl}
             historyIncomplete={recoveryNotice}
             historyLoading={state.historyLoading && issue === historyIssue}
             onRetry={connectionError && !readOnly ? connection.retry : undefined}
@@ -328,8 +322,8 @@ export function ActiveAgentSurface(
             onReload={foreground.checking ? undefined : checkStatus}
             turnAvailability={turnAvailability}
             agentStatus={status}
-            optimisticMessages={messageQueue.messages}
-            pendingInput={controller.pending === 'send' || messageQueue.items.length > 0}
+            sentMessages={shown.sent}
+            pendingInput={sending.preparing || mayStart(input)}
             arrivalsEnabled={!accessUncertain}
             approvalBusy={approvalBusy}
             approvalReadOnly={readOnly || foreground.checking}
@@ -351,17 +345,24 @@ export function ActiveAgentSurface(
                 onEdit={editing.admissionAllowed ? editing.edit : undefined}
                 key={suggestions.id}
                 suggestions={suggestions}
-                controller={controller}
+                input={input}
                 disabled={
                   ownerFunding?.blocked ||
                   !editing.admissionAllowed ||
                   connections.pending ||
                   !controller.inputAvailability.allowed ||
                   controller.pending !== undefined ||
-                  inputPending
+                  sending.preparing ||
+                  because !== undefined
                 }
-                onSend={(text, accepted, refused) =>
-                  submitMessage(text, accepted, suggestions.scope, refused)
+                onSend={(text, accepted) =>
+                  sending.send({
+                    text,
+                    request: { kind: 'answer', answer: suggestions.scope },
+                    accepted,
+                    // It never was in the message box.
+                    press: { fromBox: false, current: () => true, saved: () => {} },
+                  })
                 }
               />
             )}
@@ -380,16 +381,21 @@ export function ActiveAgentSurface(
           />
           <AgentInputQueue
             controller={controller}
-            queue={messageQueue}
-            readOnly={readOnly}
-            controlReady={controlReady}
-            verified={verified !== undefined}
-            draftJournal={draftJournal}
-            draftIdentityCurrent={connection.ownerIdentityCurrent}
-            draftBlocked={draft?.recoveryBlocked}
-            onRestore={editing.restore}
+            input={readOnly && !input.blocked ? { ...input, blocked: 'read-only' } : input}
+            waiting={shown.waiting}
+            queue={shown.queue}
+            sandbox={shown.sandbox}
+            box={box}
+            find={(place) =>
+              surfaceElement.current?.querySelector<HTMLElement>(
+                place === 'conversation' ? '[data-conversation]' : '.agent-composer textarea',
+              )
+            }
+            mayTakeFocus={() => focusHeld.current || focusLostToDocument()}
+            showEdits={accessAuthorized && !readOnly}
+            disabled={readOnly || !controlReady || !controller.inputAvailability.allowed}
             uploadAttachment={uploadAttachment}
-            user={user}
+            onEditing={shown.onEditing}
           />
           <Composer
             rechecking={foreground.checking}
@@ -404,9 +410,7 @@ export function ActiveAgentSurface(
             editorRef={editing.editorRef}
             suggestionScope={suggestions?.id}
             settings={
-              ownerAccess.ownerMismatch ||
-              connection.ownerMismatch ||
-              (readOnly && !keepSettings && !foreground.checking)
+              ownerAccess.ownerMismatch || (readOnly && !keepSettings && !foreground.checking)
                 ? undefined
                 : (statusSlot) => (
                     <SessionSettings
@@ -438,28 +442,35 @@ export function ActiveAgentSurface(
             running={running}
             queueWhileRunning={state.v2 !== undefined}
             queueWhileStarting={state.v2 !== undefined}
-            starting={starting}
             controlsUnavailable={controller.controlsUnavailable || !controlReady}
             stop={stop}
             stopShownAtReply={turnShowsStop(conversationTurn, stop)}
-            inputCoolingDown={controller.inputCoolingDown}
-            requestPending={inputPending}
-            acceptedMessage={controller.acceptedMessage}
-            acceptedSteeringMessage={controller.acceptedSteeringMessage}
-            acceptedInterruptionMessage={controller.acceptedInterruptionMessage}
             uploadAttachment={uploadAttachment}
             attachmentMedia={conversationMedia(agentId, lifecycleClient?.files, canReadFiles)}
             firstTextSend={firstTextSend}
-            inputAvailability={foreground.inputAvailability}
+            inputAvailability={
+              held
+                ? { allowed: false, notice: waitText ?? foreground.inputAvailability.notice }
+                : foreground.inputAvailability
+            }
             busy={
               connections.pending ||
-              (controller.pending !== undefined && controller.pending !== 'send')
+              controller.pending !== undefined ||
+              input.blocked === 'stopping'
             }
-            onSend={(content, accepted, brokerReport) =>
-              brokerReport
-                ? submitMessage(content, accepted, undefined, undefined, brokerReport)
-                : editing.send(submitMessage, content, accepted)
-            }
+            sending={underWay}
+            waiting={sending.waiting}
+            onSend={(text, press) => {
+              const answer = editing.asAnswer();
+              const saved = () => {
+                press.saved();
+                answer?.saved();
+              };
+              return sending.send({ text, ...answer, interrupts, press: { ...press, saved } });
+            }}
+            onFocusHeld={(held) => {
+              focusHeld.current = held;
+            }}
             onStop={controller.interrupt}
             onReload={checkStatus}
           />

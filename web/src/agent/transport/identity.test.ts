@@ -2,9 +2,10 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ProtocolError, TransportError } from '@cma/client';
 import { agentTransportJournal } from './journal';
 import { IdentityChangedError, isIdentityChanged } from './identity';
-import { accepted, cursor, harness, item, json, page } from './controller.fixture';
+import { harness, item, json, page } from './controller.fixture';
+import { pendingApproval } from './controls.fixture';
 import { loadV2Agent } from './load';
-import { followV2Agent } from './replay';
+import { followed } from '../live/followed.fixture';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { useAgentController } from '../controller';
 import { AGENT_DETAIL } from '../../test/agent';
@@ -44,14 +45,11 @@ it.each(['bob', undefined])(
   'invalidates a retained session after account becomes %s',
   async (user) => {
     const h = await opened();
-    h.session.journal.retain('Alice private draft');
+    h.session.journal.retainControl(pendingApproval());
     h.currentUser.mockResolvedValue(user);
-    await expect(h.session.send('Alice private draft', vi.fn())).rejects.toBeInstanceOf(
-      IdentityChangedError,
-    );
-    expect(h.post).not.toHaveBeenCalled();
+    await expect(h.session.authorizeInput()).rejects.toBeInstanceOf(IdentityChangedError);
     expect(sessionStorage.length).toBe(0);
-    expect(() => h.session.journal.read()).toThrow(IdentityChangedError);
+    expect(() => h.session.journal.readControl()).toThrow(IdentityChangedError);
   },
 );
 
@@ -67,25 +65,12 @@ it('does not let an old account check erase a newly selected account journal', a
   const rejected = expect(authorized).rejects.toBeInstanceOf(IdentityChangedError);
   const bob = agentTransportJournal(sessionStorage, 'bob', 'agt_1');
   bob.select(true);
-  const pending = bob.retain('Bob retained message');
+  const pending = bob.retainControl(pendingApproval());
   finish('bob');
   await rejected;
-  expect(bob.read()).toEqual(pending);
+  expect(bob.readControl()).toEqual(pending);
   expect(() => h.session.journal.invalidate()).toThrow(IdentityChangedError);
-  expect(bob.read()).toEqual(pending);
-});
-
-it('does not acknowledge an input receipt delivered after the account changes', async () => {
-  const h = await opened();
-  h.post.mockImplementationOnce(async () => {
-    h.currentUser.mockResolvedValue('bob');
-    return accepted();
-  });
-  const onAccepted = vi.fn();
-  const failure = await h.session.send('Alice input', onAccepted).catch((error: unknown) => error);
-  expect(isIdentityChanged(failure)).toBe(true);
-  expect(onAccepted).not.toHaveBeenCalled();
-  expect(sessionStorage.length).toBe(0);
+  expect(bob.readControl()).toEqual(pending);
 });
 
 it('rejects a snapshot page before releasing any projection under a changed account', async () => {
@@ -96,7 +81,15 @@ it('rejects a snapshot page before releasing any projection under a changed acco
     return json(page([item(1, { type: 'turn_started', turn_sequence: 1 })], 2, 1));
   });
   await expect(
-    loadV2Agent(h.client, 'agt_1', new AbortController().signal, h.session, true, progress),
+    loadV2Agent(
+      h.client,
+      'agt_1',
+      new AbortController().signal,
+      h.session,
+      true,
+      undefined,
+      progress,
+    ),
   ).rejects.toBeInstanceOf(IdentityChangedError);
   expect(progress).not.toHaveBeenCalled();
   expect(h.snapshot).toHaveBeenCalledOnce();
@@ -112,10 +105,18 @@ it('checks identity again before releasing the final snapshot page', async () =>
       return json(page([item(2, { type: 'message', role: 'assistant', content: 'Bob text' })], 2));
     });
   await expect(
-    loadV2Agent(h.client, 'agt_1', new AbortController().signal, h.session, true, progress),
+    loadV2Agent(
+      h.client,
+      'agt_1',
+      new AbortController().signal,
+      h.session,
+      true,
+      undefined,
+      progress,
+    ),
   ).rejects.toBeInstanceOf(IdentityChangedError);
-  expect(progress).toHaveBeenCalledOnce();
-  expect(progress.mock.calls[0]![0].conversation.messages).toEqual([]);
+  expect(progress).toHaveBeenCalled();
+  for (const [ready] of progress.mock.calls) expect(ready.conversation.messages).toEqual([]);
 });
 
 it('does not release incomplete history after a transient read crosses accounts', async () => {
@@ -137,13 +138,7 @@ it('revalidates account identity before reconnecting an otherwise retryable Agen
     throw new TransportError('connection lost');
   });
   const onEvent = vi.fn();
-  const following = followV2Agent(
-    h.session,
-    cursor(0),
-    new AbortController().signal,
-    onEvent,
-    vi.fn(),
-  );
+  const following = followed(h.session, new AbortController().signal, onEvent);
   const rejected = expect(following).rejects.toBeInstanceOf(IdentityChangedError);
   await vi.advanceTimersByTimeAsync(500);
   await rejected;
@@ -169,9 +164,9 @@ it('rejects frames from a locally invalidated epoch before the view or cursor ad
     } as Parameters<typeof options.onEvent>[0]);
     acknowledge();
   });
-  await expect(
-    followV2Agent(h.session, cursor(0), new AbortController().signal, onEvent, vi.fn()),
-  ).rejects.toBeInstanceOf(IdentityChangedError);
+  await expect(followed(h.session, new AbortController().signal, onEvent)).rejects.toBeInstanceOf(
+    IdentityChangedError,
+  );
   expect(onEvent).not.toHaveBeenCalled();
   expect(acknowledge).not.toHaveBeenCalled();
 });

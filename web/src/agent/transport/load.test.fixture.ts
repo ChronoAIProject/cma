@@ -1,9 +1,8 @@
-import { vi } from 'vitest';
 import type { AgentDetail } from '../../api/types';
 import { AGENT_DETAIL } from '../../test/agent';
 import { harness } from './controller.fixture';
 import { loadV2Agent } from './load';
-import type { AgentLoadLineage } from '../loadAgent';
+import type { AgentLoadLineage, ReadyAgent } from '../loadAgent';
 
 export function deferred<Value>() {
   let resolve!: (value: Value) => void;
@@ -19,14 +18,13 @@ export async function setup(lineage?: AgentLoadLineage) {
   const h = harness();
   const v2 = await h.client.agentTransport!.open('agt_1');
   if (!v2) throw new Error('Expected v2 fixture');
-  const progress = vi.fn();
   const abort = new AbortController();
-  const start = (allowIncomplete = false) =>
-    loadV2Agent(h.client, 'agt_1', abort.signal, v2, allowIncomplete, progress, lineage).then(
+  const start = (allowIncomplete = false, show?: (ready: ReadyAgent) => void) =>
+    loadV2Agent(h.client, 'agt_1', abort.signal, v2, allowIncomplete, lineage, show).then(
       (value) => ({ value, error: undefined }),
       (error: unknown) => ({ value: undefined, error }),
     );
-  return { ...h, v2, progress, abort, start };
+  return { ...h, v2, abort, start };
 }
 
 export const lineage: AgentLoadLineage = {

@@ -4,6 +4,7 @@ import { ApiError } from '@cma/client';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from '../test/agent';
 import { useAgentController } from './controller';
 import type { SelectedRetiredAgent } from '../useDeletionNoticeReconciliation';
+import { olderProtocol } from './olderProtocol.fixture';
 import { harness } from './transport/controller.fixture';
 
 const retiredWitness: SelectedRetiredAgent = {
@@ -18,6 +19,7 @@ afterEach(() => {
 
 function fixture() {
   return agentClient({
+    ...olderProtocol(),
     readAgent: vi.fn(async (id) => ({ ...AGENT_DETAIL, id })),
     readAgentTranscript: vi.fn(async (agentId) => ({ ...AGENT_TRANSCRIPT, agentId })),
     readAgentUsage: vi.fn(async (agentId) => ({ ...AGENT_USAGE, agentId })),
@@ -57,7 +59,9 @@ it('restores a visited Agent immediately and resumes replay without downloading 
       ]),
     },
   });
-  await act(() => view.result.current.send('Not authorized yet'));
+  act(() => {
+    expect(view.result.current.messages.send('Not authorized yet')).toBe(false);
+  });
   expect(client.runAgent).not.toHaveBeenCalled();
   view.rerender({ id: 'agt_1', suspended: false });
   await waitFor(() => expect(client.readAgent).toHaveBeenCalledTimes(3));
@@ -161,7 +165,7 @@ it('suspends live work and captured commands without reopening on loss of the wi
   ].map((read) => vi.mocked(read).mock.calls.length);
   for (const control of [captured, hook.result.current]) {
     await act(async () => {
-      await control.send('Refuse after retirement');
+      expect(control.messages.send('Refuse after retirement')).toBe(false);
       await control.approve('approval', 'allow');
     });
   }
@@ -178,21 +182,17 @@ it('suspends live work and captured commands without reopening on loss of the wi
   expect(hook.result.current.state).toBe(captured.state);
 });
 
-it.each(['pending', 'accepted'] as const)(
-  'keeps exact %s v2 responsibility when retirement suspends the runtime',
-  async (admission) => {
+it.each(['unconfirmed', 'accepted'] as const)(
+  'keeps an exact %s message when retirement suspends the runtime',
+  async (phase) => {
     sessionStorage.clear();
     const h = harness();
-    if (admission === 'pending')
-      h.post.mockImplementationOnce(
-        (request) =>
-          new Promise((_resolve, reject) => {
-            request!.signal!.addEventListener(
-              'abort',
-              () => reject(new DOMException('Aborted', 'AbortError')),
-              { once: true },
-            );
-          }),
+    let lose!: () => void;
+    if (phase === 'unconfirmed')
+      h.post.mockReturnValueOnce(
+        new Promise((_resolve, reject) => {
+          lose = () => reject(new TypeError('connection closed'));
+        }),
       );
     const hook = renderHook(
       ({ witness }: { witness?: SelectedRetiredAgent }) =>
@@ -207,27 +207,30 @@ it.each(['pending', 'accepted'] as const)(
       expect(h.streaming && hook.result.current.inputAvailability.allowed).toBe(true),
     );
     const captured = hook.result.current;
-    let sent!: Promise<void>;
     act(() => {
-      sent = captured.send('Exact original responsibility');
+      captured.messages.send('Exact original responsibility');
     });
     await waitFor(() => expect(h.post).toHaveBeenCalledTimes(1));
-    if (admission === 'accepted') await act(() => sent);
+    const messages = () => hook.result.current.input.messages;
+    if (phase === 'accepted')
+      await waitFor(() => expect(messages()).toMatchObject([{ delivery: { phase } }]));
     const active = hook.result.current.state;
-    if (active.status !== 'ready' || !active.v2) throw new Error('Expected real v2 session');
-    const original = structuredClone(active.v2.journal.read());
-    expect(original?.state).toBe(admission);
     hook.rerender({ witness: retiredWitness });
-    await act(() => sent);
+    if (phase === 'unconfirmed') act(() => lose());
     await waitFor(() => expect(hook.result.current.retained?.status).toBe('ready'));
-    expect(active.v2.journal.read()).toEqual(original);
+    await waitFor(() =>
+      expect(messages()).toMatchObject([
+        { text: 'Exact original responsibility', delivery: { phase } },
+      ]),
+    );
+    const original = messages();
     expect(hook.result.current.state).toBe(active);
     await act(async () => {
-      await captured.send('Cannot replace');
-      await captured.recoverPending?.();
+      expect(captured.messages.send('Cannot replace')).toBe(false);
+      if (phase === 'unconfirmed') await captured.messages.act(original[0]!.id, 'asked');
     });
     expect(h.post).toHaveBeenCalledTimes(1);
-    expect(h.inputReceipt).not.toHaveBeenCalled();
-    expect(active.v2.journal.read()).toEqual(original);
+    expect(messages()).toMatchObject(original.map(({ id, text }) => ({ id, text })));
+    expect(messages()).toMatchObject([{ delivery: { phase } }]);
   },
 );

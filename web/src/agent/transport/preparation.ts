@@ -1,6 +1,6 @@
 import { raceWithAbortSignal } from '@cma/client';
 import type { ReadOptions } from '../../api/client';
-import type { AgentV2Session } from './client';
+import type { AgentV2Session, OpenOptions } from './client';
 import { createIdentityHandoff, type CurrentUser } from './identityGate';
 
 export interface AgentTransportPreparation {
@@ -11,8 +11,11 @@ export interface AgentTransportPreparation {
 }
 
 export interface AgentOpeningPreparation extends AgentTransportPreparation {
-  /** Speculative reads can transfer only with their exact transport selection. */
-  readonly canAdoptNavigation?: () => boolean;
+  /**
+   * Speculative reads can transfer only with their exact transport selection. An open conversation
+   * already has one, so this one ends with the transfer. `false` if they cannot transfer.
+   */
+  readonly adoptNavigation?: (connected: boolean) => boolean;
   /** Only a classified personal route may admit reads before selection finishes. */
   readonly authorizeRead: (signal: AbortSignal) => Promise<{
     readonly owner: string;
@@ -45,7 +48,7 @@ export function createTransportPreparation(
     onIdentity: (session: AgentV2Session) => void,
     onFinalCheck: () => void,
   ) => Promise<AgentV2Session | undefined>,
-  open: (agent: string, read: ReadOptions) => Promise<AgentV2Session | undefined>,
+  open: (agent: string, read: OpenOptions) => Promise<AgentV2Session | undefined>,
   check: CurrentUser,
 ) {
   let prepared: PreparedTransport | undefined;
@@ -53,9 +56,16 @@ export function createTransportPreparation(
     const lease = {};
     value.leases.add(lease);
     return {
-      canAdoptNavigation:
+      adoptNavigation:
         kind === 'navigation'
-          ? () => prepared === value && value.transferred && !value.request.signal.aborted
+          ? (connected) => {
+              if (prepared !== value || value.request.signal.aborted) return false;
+              if (connected && !value.transferred) {
+                value.transferred = true;
+                prepared = undefined;
+              }
+              return value.transferred;
+            }
           : undefined,
       async authorizeRead(signal) {
         const current = AbortSignal.any([signal, value.request.signal]);
@@ -72,7 +82,7 @@ export function createTransportPreparation(
         session.assertOwner(owner);
         const assertCurrent = () => {
           current.throwIfAborted();
-          session.journal.read();
+          session.journal.requireCurrent();
         };
         // The selection's final check follows eligibility IO. A retained v2
         // selection has no eligibility IO and this admission is already fresh.
@@ -172,12 +182,12 @@ export function createTransportPreparation(
           : create(agent, owner);
       return retain(value, 'opening');
     },
-    async openForLoad(agent: string, read: ReadOptions = {}): Promise<AgentV2Session | undefined> {
+    async openForLoad(agent: string, read: OpenOptions = {}): Promise<AgentV2Session | undefined> {
       read.signal?.throwIfAborted();
       const value = prepared;
       if (value === undefined || !value.transferred) return open(agent, read);
       prepared = undefined;
-      if (value.agent !== agent) {
+      if (value.agent !== agent || (read.owner !== undefined && value.owner !== read.owner)) {
         value.request.abort();
         return open(agent, read);
       }

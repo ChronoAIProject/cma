@@ -3,7 +3,7 @@ import { createClient } from '@cma/client';
 import { expect, it, vi } from 'vitest';
 import { createRestWebClient } from '../api/rest';
 import { NOW, WIRE_AGENT, WIRE_WORKSPACE_DETAIL } from '../test/rest';
-import { loadAgent } from './loadAgent';
+import { loadAguiAgent } from './transport/loadAgui';
 
 it.each([
   ['ready', 'pre_write_failed'],
@@ -76,7 +76,7 @@ it.each([
     );
   });
   const client = createRestWebClient(createClient({ baseUrl: 'https://cma.example.test', fetch }));
-  const ready = await loadAgent(client, 'agent-1', new AbortController().signal, true);
+  const ready = await loadAguiAgent(client, 'agent-1', new AbortController().signal, true);
   expect(ready.detail.status).toBe(status);
   expect(ready.historyUnavailable).toBe(false);
   expect(ready.historyLoading).toBe(false);

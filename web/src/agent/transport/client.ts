@@ -1,20 +1,11 @@
-import {
-  ApiError,
-  type Cma,
-  type V2ResponseReceipt,
-  type V2ResponseControls,
-  type AnswerContext,
-} from '@cma/client';
+import { ApiError, type Cma } from '@cma/client';
 import type { ReadOptions } from '../../api/client';
-import { currentTransportUser } from '../../auth/retryMetadata';
-import { foregroundAccount, readAuthority, type ReadRuntime } from '../../data/readRuntime';
 import {
   agentTransportJournal,
   guardAgentTransportIdentity,
   type AgentTransportJournal,
 } from './journal';
 import { IdentityChangedError } from './identity';
-import { inputRetryAt, recoverAgentInput, submitAgentInput } from './submit';
 import { createTransportPreparation } from './preparation';
 import { withRequestRecovery, type RecoveryPolicy, type RequestRecovery } from './requestRecovery';
 import {
@@ -33,66 +24,10 @@ export interface AgentTransportOptions {
 }
 
 export class AgentV2Session {
-  private static readonly usedFirstReplyControls = new WeakSet<V2ResponseControls>();
-  private approvalProjectionInvalidated = false;
-
-  invalidateApprovalProjection() {
-    this.approvalProjectionInvalidated = true;
-  }
-  get approvalProjectionAvailable() {
-    return !this.approvalProjectionInvalidated;
-  }
-
   readonly events: Cma['agentEventsV2'];
   readonly responses: Cma['responsesV2'];
-  private firstReplyControls?: V2ResponseControls;
+  readonly findOlderInput: Cma['agui']['findInputReceipt'];
   private entryHandoff?: () => boolean;
-  private lastReplay?: { epoch: number; at: number };
-  private admissions = {
-    entries: new Map<string, { receipt: V2ResponseReceipt; input: string }>(),
-    count: 0,
-  };
-
-  recordAcceptedInput(receipt: V2ResponseReceipt, input: string): void {
-    const previous = this.admissions.entries.get(receipt.commandId);
-    if (previous && previous.receipt.responseId !== receipt.responseId)
-      throw new Error('Command response changed.');
-    if (!previous) this.admissions.count += 1;
-    this.admissions.entries.set(receipt.commandId, { receipt, input });
-    try {
-      this.journal.queuedInputs.remember([receipt]);
-    } catch {
-      // Status reconciliation retains the in-memory receipt and retries persistence.
-    }
-  }
-
-  knownInputs() {
-    return this.admissions.entries.values();
-  }
-
-  forgetAcceptedInput(commandId: string, responseId: string | undefined) {
-    const previous = this.admissions.entries.get(commandId);
-    if (previous?.receipt.responseId === responseId) this.admissions.entries.delete(commandId);
-  }
-
-  retainedQueueCommands() {
-    const { interruption, queuedInputs, queuedCancellation } = this.journal;
-    const latest = this.journal.read();
-    const cancellation = queuedCancellation.read();
-    return new Set([
-      latest?.state === 'accepted' ? latest.receipt.commandId : undefined,
-      interruption.read()?.receipt?.commandId,
-      cancellation?.commandId === null ? cancellation.body.source_command_id : undefined,
-      ...[...queuedInputs.read(), ...queuedInputs.unappliedEdits()].map(
-        (intent) => intent.commandId,
-      ),
-    ]);
-  }
-
-  /** Control receipts rerender the view but do not admit another queued input. */
-  get admittedInputCount() {
-    return this.admissions.count;
-  }
 
   constructor(
     private readonly sdk: Cma,
@@ -104,73 +39,26 @@ export class AgentV2Session {
   ) {
     this.events = sdk.agentEventsV2;
     this.responses = sdk.responsesV2;
+    this.findOlderInput = (request, options) => sdk.agui.findInputReceipt(request, options);
   }
 
   get owner(): string {
     return this.user;
   }
 
-  /** Only the current view may offer a single-use first-reply revision. */
-  offerFirstReplyControls(observed: V2ResponseControls) {
-    if (AgentV2Session.usedFirstReplyControls.has(observed)) return;
-    this.firstReplyControls = observed;
-    return () => {
-      if (this.firstReplyControls === observed) this.firstReplyControls = undefined;
-    };
-  }
-
-  takeFirstReplyControls() {
-    const observed = this.firstReplyControls;
-    this.firstReplyControls = undefined;
-    if (observed) AgentV2Session.usedFirstReplyControls.add(observed);
-    return observed;
-  }
-
-  /** A fresh replay handle keeps the tab's selection and pending-input journal. */
-  forSnapshotRefresh(): AgentV2Session {
-    const refreshed = new AgentV2Session(
-      this.sdk,
-      this.journal,
-      this.user,
-      this.options,
-      this.cancelUser,
-      this.inputUser,
-    );
-    refreshed.admissions = this.admissions;
-    return refreshed;
-  }
-
   async authorize(signal?: AbortSignal): Promise<void> {
     return this.checkIdentity(this.options.currentUser, signal);
-  }
-
-  async authorizeReplay(runtime: ReadRuntime, epoch: number, signal: AbortSignal) {
-    const previous = this.lastReplay;
-    this.lastReplay = { epoch, at: Date.now() };
-    return previous?.epoch === epoch && previous.at < foregroundAccount(runtime).after
-      ? this.authorizeForeground(runtime, epoch, signal)
-      : this.authorize(signal);
-  }
-
-  async authorizeForeground(runtime: ReadRuntime, epoch: number, signal: AbortSignal) {
-    const { provider, after } = foregroundAccount(runtime);
-    if (!provider) return this.authorize(signal);
-    const authority = readAuthority(runtime, [
-      this.owner,
-      epoch,
-      'responses',
-      'agent',
-      this.journal.agentId,
-      'replay',
-    ]);
-    if (!authority.canRead()) throw new DOMException('Read unavailable', 'AbortError');
-    await this.checkIdentity(currentTransportUser(provider, after), signal);
-    if (!authority.canRead()) throw new DOMException('Read unavailable', 'AbortError');
   }
 
   /** A message must not wait for the check of a background read either. */
   async authorizeInput(signal?: AbortSignal): Promise<void> {
     return this.checkIdentity(this.inputUser, signal);
+  }
+
+  /** The conversation, its stream and Stop never wait for this check. */
+  async authorizeBackground(signal?: AbortSignal): Promise<void> {
+    const { currentUser } = this.options;
+    return this.checkIdentity((attempt) => currentUser(attempt, { background: true }), signal);
   }
 
   /** Cancel must not wait for an unrelated projection's identity request. */
@@ -195,14 +83,14 @@ export class AgentV2Session {
   private async checkIdentity(currentUser: CurrentUser, signal?: AbortSignal): Promise<void> {
     this.discardEntryHandoff();
     signal?.throwIfAborted();
-    this.journal.read();
+    this.journal.requireCurrent();
     const current = await currentUser(signal);
     signal?.throwIfAborted();
     this.assertOwner(current);
   }
 
   assertOwner(current: string | undefined): void {
-    this.journal.read();
+    this.journal.requireCurrent();
     if (current !== this.user) {
       this.journal.invalidate();
       throw new IdentityChangedError();
@@ -219,130 +107,12 @@ export class AgentV2Session {
 
   async authorizeLoad(signal: AbortSignal): Promise<void> {
     signal.throwIfAborted();
-    this.journal.read();
+    this.journal.requireCurrent();
     const handoff = this.entryHandoff;
     this.discardEntryHandoff();
     if (!handoff?.()) await this.authorize(signal);
     signal.throwIfAborted();
-    this.journal.read();
-  }
-
-  pending(): {
-    readonly input?: string;
-    readonly accepted?: string;
-    readonly acceptedSteering?: string;
-    readonly acceptedInterruption?: string;
-    readonly interrupting?: boolean;
-    readonly control?: boolean;
-    readonly inputRetryAt?: number;
-  } {
-    try {
-      const { saved } = this.journal;
-      const input = saved.read();
-      const control = saved.readControl();
-      const interruption = saved.interruption.read();
-      return {
-        accepted: input?.state === 'accepted' ? input.input : undefined,
-        acceptedSteering:
-          control?.commandId != null && control.body.command.type === 'steer'
-            ? control.body.command.text
-            : undefined,
-        input: input?.state === 'pending' ? input.input : undefined,
-        acceptedInterruption: interruption?.receipt != null ? interruption.body.text : undefined,
-        interrupting: interruption?.receipt === null,
-        inputRetryAt: inputRetryAt(saved),
-        control: control?.commandId === null || interruption?.receipt === null,
-      };
-    } catch {
-      // A stale view may finish rendering while sign-out invalidates its journal.
-      // Every mutation still rechecks identity and refuses a stale handle.
-      return {};
-    }
-  }
-
-  async send(
-    input: string,
-    onAccepted: (receipt: V2ResponseReceipt) => void,
-    signal?: AbortSignal,
-    onReceiptObserved?: (receipt: V2ResponseReceipt) => void,
-    answerContext?: AnswerContext,
-    onRetained?: (key: string) => void,
-    beforeSubmit?: () => number | undefined,
-    onDispatch?: () => void,
-  ) {
-    return this.withRecovery(signal, async (recovery) => {
-      await recovery.retry(() => this.checkIdentity(this.inputUser, recovery.signal));
-      const afterTurnSequence = beforeSubmit?.();
-      return submitAgentInput(this.sdk, this.journal, input, {
-        onAccepted: (receipt) => {
-          this.recordAcceptedInput(receipt, input);
-          onAccepted(receipt);
-        },
-        onReceiptObserved,
-        onRetained,
-        onDispatch,
-        answerContext,
-        afterTurnSequence,
-        signal: recovery.signal,
-        recovery,
-        authorize: () => this.checkIdentity(this.inputUser, recovery.signal),
-      });
-    });
-  }
-
-  async recover(
-    onAccepted: (receipt: V2ResponseReceipt) => void,
-    signal?: AbortSignal,
-    retryAborted = false,
-    canRetryAborted?: () => boolean,
-  ) {
-    return this.withRecovery(signal, async (recovery) => {
-      await recovery.retry(() => this.checkIdentity(this.inputUser, recovery.signal));
-      const input = this.journal.read()?.input;
-      return recoverAgentInput(
-        this.sdk,
-        this.journal,
-        {
-          onAccepted: (receipt) => {
-            if (input !== undefined) this.recordAcceptedInput(receipt, input);
-            onAccepted(receipt);
-          },
-          signal: recovery.signal,
-          recovery,
-          authorize: () => this.checkIdentity(this.inputUser, recovery.signal),
-          canRetryAborted,
-        },
-        retryAborted,
-      );
-    });
-  }
-
-  async recoverLegacySuggestion(signal?: AbortSignal) {
-    return this.withRecovery(signal, async (recovery) => {
-      await recovery.retry(() => this.checkIdentity(this.inputUser, recovery.signal));
-      const input = this.journal.legacySuggestion.read();
-      if (!input || input.state !== 'pending') return input?.receipt?.runId;
-      const receipt = await recovery.retry(() =>
-        this.sdk.agui.findInputReceipt(
-          {
-            threadId: this.journal.agentId,
-            runId: input.key,
-            forwardedProps: { answerContext: input.answerContext },
-            messages: [{ role: 'user', content: input.input }],
-          },
-          {
-            idempotencyKey: input.key,
-            signal: recovery.signal,
-            timeoutMs: recovery.timeoutMs ?? 5000,
-          },
-        ),
-      );
-      if (!receipt?.runId) return undefined;
-      await recovery.retry(() => this.checkIdentity(this.inputUser, recovery.signal));
-      recovery.signal.throwIfAborted();
-      this.journal.legacySuggestion.accepted(input.key, receipt.runId);
-      return receipt.runId;
-    });
+    this.journal.requireCurrent();
   }
 
   withRecovery<T>(
@@ -360,6 +130,11 @@ export class AgentV2Session {
   }
 }
 
+export interface OpenOptions extends ReadOptions {
+  /** The account that the page shows. Nothing is saved or read for another one. */
+  readonly owner?: string;
+}
+
 /** The authenticated server flag selects a new tab; retained v2 work keeps its transport. */
 export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
   const gate = createIdentityGate(options.currentUser);
@@ -373,7 +148,7 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
   const sessions = new Map<string, AgentV2Session>();
   const select = async (
     agent: string,
-    read: ReadOptions = {},
+    read: OpenOptions = {},
     expectedOwner?: string,
     onIdentity?: (session: AgentV2Session) => void,
     onFinalCheck?: () => void,
@@ -386,6 +161,7 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     checkIdentity?.();
     if (expectedOwner !== undefined && user !== expectedOwner) throw new IdentityChangedError();
     if (user === undefined) throw new Error('Sign in to open this Agent.');
+    if (read.owner !== undefined && user !== read.owner) throw new IdentityChangedError();
     const journal = agentTransportJournal(options.storage, user, agent);
     const session = new AgentV2Session(
       sdk,
@@ -400,7 +176,9 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     let enabled = false;
     if (selected === undefined) {
       try {
-        const eligibility = await sdk.agentEventsV2.readTransportEligibility(read);
+        const eligibility = await sdk.agentEventsV2.readTransportEligibility({
+          signal: read.signal,
+        });
         enabled = eligibility.enabled && eligibility.live_fragments;
       } catch (error) {
         read.signal?.throwIfAborted();
@@ -421,7 +199,7 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     sessions.set(agent, session);
     return selected === 'responses_v2' ? session : undefined;
   };
-  const open = (agent: string, read: ReadOptions = {}) => select(agent, read);
+  const open = (agent: string, read: OpenOptions = {}) => select(agent, read);
   const legacySession = (agent: string | undefined, owner: string | undefined) => {
     const session = agent === undefined ? undefined : sessions.get(agent);
     if (session?.owner !== owner) return undefined;

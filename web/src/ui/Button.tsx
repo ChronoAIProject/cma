@@ -3,6 +3,7 @@ import {
   Button as AriaButton,
   type ButtonProps as AriaButtonProps,
 } from 'react-aria-components/Button';
+import { IconLoadingOutline16 } from './icons';
 import styles from './Button.module.css';
 
 /**
@@ -34,6 +35,8 @@ interface ButtonProps extends Omit<ComponentPropsWithRef<'button'>, 'className'>
   readonly size?: ButtonSize;
   /** A leading 16px glyph. Sized by the button so callers cannot drift. */
   readonly icon?: ReactNode;
+  /** The press is taken and waits for something else. The loading glyph turns in place of `icon`. */
+  readonly waiting?: boolean;
   /**
    * Extra classes for placement only. Never for colour, depth or size.
    * Sole exception: task-home landing controls (composer toolbar, send,
@@ -48,6 +51,7 @@ export function Button({
   variant = 'ghost',
   size = 'md',
   icon,
+  waiting = false,
   placement,
   type = 'button',
   ...rest
@@ -62,8 +66,11 @@ export function Button({
   return (
     <button type={type} className={buttonClassName(variant, size, iconOnly, placement)} {...rest}>
       {icon == null ? null : (
-        <span className={`button__icon ${styles['button__icon']}`} aria-hidden="true">
-          {icon}
+        <span
+          className={`button__icon ${styles['button__icon']} ${waiting ? styles.waiting : ''}`.trim()}
+          aria-hidden="true"
+        >
+          {waiting ? <IconLoadingOutline16 /> : icon}
         </span>
       )}
       {children}

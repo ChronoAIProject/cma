@@ -78,6 +78,9 @@ async function problem(refused: Response) {
 
 const never = () => new Promise<Response>(() => {});
 const lost = () => Promise.reject(new TypeError('connection closed'));
+/** The same after the client has read it. */
+const closed = () => new TransportError('cannot reach the control plane');
+const unreachable = () => Promise.reject(closed());
 
 /** Both lists of the server have at most this many rows on a page, and by default as many. */
 const PAGE = 4;
@@ -112,7 +115,8 @@ function workspaceWithBothAgents() {
 /** One Agent's recorded events. A page that opens later reads the same history. */
 class History {
   readonly items: ReturnType<typeof item>[] = [];
-  readonly listeners = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  /** Each open stream with the position after which it was asked to start. */
+  readonly listeners = new Map<ReadableStreamDefaultController<Uint8Array>, number>();
 
   constructor(private readonly agent: string) {}
 
@@ -122,17 +126,24 @@ class History {
       ...(messageCommandId ? { message_command_id: messageCommandId } : {}),
     };
     this.items.push(row);
-    for (const listener of this.listeners) this.write(listener, row);
+    for (const [listener, after] of this.listeners) {
+      // The server never sends what came before that position.
+      if (row.sequence <= after)
+        throw new Error(`The stream starts after ${after}, so it cannot bring ${row.sequence}.`);
+      this.write(listener, row);
+    }
   }
 
-  open(after: number) {
+  /** The server closes a stream that does not follow at the recorded end. */
+  open(after: number, follow: boolean) {
     let own: ReadableStreamDefaultController<Uint8Array>;
     return new Response(
       new ReadableStream<Uint8Array>({
         start: (controller) => {
           own = controller;
-          this.listeners.add(controller);
           for (const row of this.items) if (row.sequence > after) this.write(controller, row);
+          if (follow) this.listeners.set(controller, after);
+          else controller.close();
         },
         cancel: () => void this.listeners.delete(own),
       }),
@@ -141,7 +152,8 @@ class History {
   }
 
   heartbeat() {
-    for (const listener of this.listeners) listener.enqueue(new TextEncoder().encode(':\n\n'));
+    for (const listener of this.listeners.keys())
+      listener.enqueue(new TextEncoder().encode(':\n\n'));
   }
 
   page() {
@@ -169,6 +181,13 @@ class History {
 
 type Turn = AgentTranscript['turns'][number];
 
+export interface RecordedEvent {
+  readonly sequence: number;
+  readonly appended_at: string;
+  readonly kind: unknown;
+  readonly message_command_id?: string;
+}
+
 /**
  * `GET /api/v1/agents/{id}/transcript`, folded from the recorded events as the server does it
  * (`AgentTranscriptFold`, then `public_transcript`). A turn is in it from its start:
@@ -189,7 +208,11 @@ type Turn = AgentTranscript['turns'][number];
  *   `failure`, whose text is made safe for both (`sanitize_agent_transcript`).
  * - Not built here: `retained_output`, which both get when a turn failed because the history is full.
  */
-function transcript(agent: string, events: History, shared: boolean): AgentTranscript {
+export function transcript(
+  agent: string,
+  events: { readonly items: readonly RecordedEvent[] },
+  shared: boolean,
+): AgentTranscript {
   const turns: (Omit<Turn, 'outcome' | 'messages'> & {
     outcome: Turn['outcome'];
     messages: Turn['messages'][number][];
@@ -261,12 +284,20 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     shared: false,
     /** Whether the owner still lets this person write to it. */
     mayWrite: true,
+    /** Neither the Agent nor its conversation can be read. A number is the status that says so. */
+    unreadable: false as boolean | number,
     /** When a message that still waits expires. */
     queueDeadline: at,
     /** Answers to an edit or a removal of a queued message, before the ordinary one. */
     changes: [] as Answer[],
     /** Answers to the question about a command in place of the ordinary one, as long as it is set. */
     status: undefined as (() => Promise<Response>) | undefined,
+    /** The same for the question about what waits. */
+    list: undefined as (() => Promise<Response>) | undefined,
+    /** Nobody gets to read the conversation before this. */
+    conversation: undefined as Promise<void> | undefined,
+    /** The list of reviews asks one thing more than a status, so it can leave a message out. */
+    silentReviews: false,
     /** Answers to "was this key admitted?", before the ordinary one. */
     lookups: [] as (() => Promise<Response>)[],
     interruptions: [] as Answer[],
@@ -361,6 +392,14 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     return heard === 'nothing' ? never() : lost();
   };
   const ordinary: Answer = { admitted: true, heard: 'receipt' };
+  const receiptOf = (command: Admitted) =>
+    new Response(new ReadableStream(), {
+      headers: {
+        'content-type': 'text/event-stream',
+        'x-cma-response-id': id('resp', command),
+        'x-cma-command-id': id('cmd', command),
+      },
+    });
 
   const message = (agent: string, key: string, body: { input: string }) => {
     const answer = answers.shift() ?? ordinary;
@@ -368,17 +407,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     if (known && known.sent !== body.input)
       return Promise.resolve(refusal(422, 'agent_command_key_conflict'));
     const command = answer.admitted ? admit(agent, key, body.input) : known;
-    return hear(
-      answer,
-      () =>
-        new Response(new ReadableStream(), {
-          headers: {
-            'content-type': 'text/event-stream',
-            'x-cma-response-id': id('resp', command!),
-            'x-cma-command-id': id('cmd', command!),
-          },
-        }),
-    );
+    return hear(answer, () => receiptOf(command!));
   };
   /**
    * The page of a shared Agent. This route keeps a key within one sign-in, and for a day after a
@@ -520,15 +549,21 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     if (agent === undefined) return refusal(404, 'not_found');
     const path = url.pathname.slice(`/api/v2/agents/${agent}/`.length);
     const target = /^responses\/([^/]+)\/(.+)$/.exec(path);
-    if (path === 'events/snapshot') return json(history(agent).page());
-    if (path === 'events/head') return refusal(503, 'agent_read_unavailable');
-    if (path === 'events')
-      return history(agent).open(Number(url.searchParams.get('after_cursor')?.split('.').at(-1)));
+    if (path === 'events/head' || (state.unreadable && path.startsWith('events')))
+      return refusal(503, 'agent_read_unavailable');
+    if (path === 'events/snapshot') {
+      await state.conversation;
+      return json(history(agent).page());
+    }
+    if (path === 'events') {
+      const after = Number(url.searchParams.get('after_cursor')?.split('.').at(-1));
+      return history(agent).open(after, url.searchParams.get('follow') !== 'false');
+    }
     const ofAgent = (wanted: CommandState) =>
       admitted.filter((row) => row.agent === agent && row.state === wanted);
     if (path === 'command-reviews') {
       if (state.viewer !== state.owner) return refusal(404, 'response_not_found');
-      const { data, next } = page(ofAgent('parked'), url);
+      const { data, next } = page(state.silentReviews ? [] : ofAgent('parked'), url);
       return json({
         object: 'cma.agent.command_reviews',
         agent_id: agent,
@@ -543,6 +578,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       });
     }
     if (path === 'queued-inputs') {
+      if (state.list) return state.list();
       const { data, next } = page(ofAgent('queued'), url);
       return json({
         object: 'cma.agent.queued_inputs',
@@ -581,7 +617,26 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     return refusal(404, 'not_found');
   };
 
-  const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+  /** What the present page has under way. When a page goes away, the browser lets all of it fail. */
+  let visit = new AbortController();
+  const whileOpen = <T>(request: () => Promise<T>, error = new TypeError('Failed to fetch')) => {
+    const { signal } = visit;
+    return new Promise<T>((resolve, reject) => {
+      const fail = () => reject(error);
+      if (signal.aborted) return fail();
+      signal.addEventListener('abort', fail, { once: true });
+      request().then(resolve, reject);
+    });
+  };
+  const fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const { signal } = visit;
+    return whileOpen(async () => {
+      const response = await reply(input, init);
+      if (!response.headers.get('content-type')?.includes('event-stream')) return response;
+      return new Response(response.body!.pipeThrough(new TransformStream(), { signal }), response);
+    });
+  };
+  const reply = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'https://cma.test');
     record(
       `${init?.method ?? 'GET'} ${url.pathname}`,
@@ -594,8 +649,15 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
 
   /** A page load. Everything the previous page kept in memory is gone. */
   const connect = (recovery?: RecoveryPolicy): CmaWebClient => {
+    visit = new AbortController();
     const sdk = createClient({ fetch });
-    const online = async <T>(value: () => T) => (state.offline ? lost() : value()) as Promise<T>;
+    const online = <T>(value: () => T) =>
+      whileOpen(async () => (state.offline ? unreachable() : value()) as Promise<T>, closed());
+    const requireReadable = () => {
+      const { unreadable } = state;
+      if (unreadable)
+        throw new ApiError(unreadable === true ? 503 : unreadable, 'Refused by the fixture');
+    };
     return agentClient({
       ...(state.shared
         ? {
@@ -610,19 +672,23 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       taskExperience: taskExperience(VIEWER),
       agentTransport: createAgentTransport(sdk, {
         storage: tabStorage(),
-        currentUser: () => state.accountChecks.shift()?.() ?? online(() => state.viewer),
+        currentUser: () =>
+          whileOpen(() => state.accountChecks.shift()?.() ?? online(() => state.viewer), closed()),
         recovery,
       }),
       readAgent: (agent) =>
-        online((): AgentDetail => ({
-          ...state.detail,
-          id: agent,
-          worktree: {
-            ...state.detail.worktree,
-            agentId: agent,
-            ...(agent === 'agt_2' ? { id: 'wkt_2' } : {}),
-          },
-        })),
+        online((): AgentDetail => {
+          requireReadable();
+          return {
+            ...state.detail,
+            id: agent,
+            worktree: {
+              ...state.detail.worktree,
+              agentId: agent,
+              ...(agent === 'agt_2' ? { id: 'wkt_2' } : {}),
+            },
+          };
+        }),
       readSandbox: () => online(() => ({ ...state.sandbox, owner: state.owner })),
       readWorkspace: () => online(workspaceWithBothAgents),
       runAgent: async (request, options) => {
@@ -652,10 +718,21 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
         );
       },
       readAgentUsage: async (agent) => ({ ...AGENT_USAGE, agentId: agent }),
-      readAgentTranscript: async (agent) => transcript(agent, history(agent), state.shared),
+      readAgentTranscript: async (agent) => {
+        await state.conversation;
+        requireReadable();
+        return transcript(agent, history(agent), state.shared);
+      },
       readAgentEvents: async () => ({ items: [] }),
-      replayAgent: async (_agent, { onEvent, signal }) =>
-        new Promise<void>((resolve) => {
+      replayAgent: async (agent, { after = 0, follow = true, onEvent, signal }) => {
+        if (!follow) {
+          if (state.offline) return lost();
+          // It ends at the recorded end, and here nothing was recorded that the page does not have.
+          if (history(agent).items.length > after)
+            throw new Error('This fixture does not record the older kind of events.');
+          return;
+        }
+        return new Promise<void>((resolve) => {
           legacyListeners.add(onEvent);
           signal?.addEventListener(
             'abort',
@@ -665,7 +742,8 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
             },
             { once: true },
           );
-        }),
+        });
+      },
     });
   };
 
@@ -686,6 +764,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
 
   return {
     fetch,
+    cutOff: () => visit.abort(new TypeError('Failed to fetch')),
     state,
     requests,
     admitted,
@@ -726,6 +805,15 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       if (state.shared) toSharedPage(command, 'assistant', answerTo(command));
     },
     expire: (command: Admitted) => become(command, 'expired'),
+    /** Another tab takes it out of the queue. */
+    removeElsewhere: (command: Admitted) => become(command, 'cancelled'),
+    /** Another tab changes the text of a message that waits. */
+    editElsewhere(command: Admitted, text: string) {
+      command.text = text;
+      become(command, 'queued');
+    },
+    /** The answer to its request, for a test that lets it arrive later. */
+    receiptOf,
     /** Before its turn is in the conversation, or during its turn. Nothing says so there. */
     park(command: Admitted) {
       become(command, 'parked');

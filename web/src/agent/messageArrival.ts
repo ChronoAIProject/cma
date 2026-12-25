@@ -1,12 +1,12 @@
 import { useLayoutEffect, useRef } from 'react';
 import { animateArrival } from '../ui/arrivalMotion';
 import type { ConversationState } from './model';
-import type { OptimisticMessage } from './optimisticMessages';
+import type { SentMessage } from './timeline';
 
 /** History is a baseline, and tokens update an existing row rather than arriving again. */
 export function useMessageArrival(
   conversation: ConversationState,
-  optimistic: readonly OptimisticMessage[] | undefined,
+  sent: readonly SentMessage[] | undefined,
   enabled: boolean,
 ) {
   const ref = useRef<HTMLDivElement>(null);
@@ -31,9 +31,9 @@ export function useMessageArrival(
         arriving.add(key);
       seen.current.add(key);
     }
-    for (const message of optimistic ?? []) {
+    for (const message of sent ?? []) {
       const key = `local:${message.id}`;
-      if (initialized.current && enabled && !seen.current.has(key) && message.state === 'sending')
+      if (initialized.current && enabled && !seen.current.has(key) && message.sending)
         arriving.add(key);
       seen.current.add(key);
     }
@@ -53,7 +53,7 @@ export function useMessageArrival(
       animation.addEventListener('finish', release);
       animation.addEventListener('cancel', release);
     }
-  }, [conversation, optimistic, enabled]);
+  }, [conversation, sent, enabled]);
 
   useLayoutEffect(() => {
     const active = animations.current;

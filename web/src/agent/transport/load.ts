@@ -1,4 +1,9 @@
-import { TransportError, type V2AgentEventItem, type V2AgentEventPage } from '@cma/client';
+import {
+  serverDelay,
+  TransportError,
+  type V2AgentEventItem,
+  type V2AgentEventPage,
+} from '@cma/client';
 import type { CmaWebClient } from '../../api/client';
 import type { AgentTranscript } from '../../api/types';
 import { conversationFromTranscript } from '../conversation';
@@ -23,30 +28,31 @@ export async function loadV2Agent(
   signal: AbortSignal,
   v2: AgentV2Session,
   allowIncomplete = false,
-  onProgress?: (ready: ReadyAgent) => void,
   lineage?: AgentLoadLineage,
   onInputReady?: (ready: ReadyAgent) => void,
   onReadAuthorized?: () => void,
   opening?: () => Promise<AuthorizedOpeningReads>,
-): Promise<ReadyAgent & { readonly durableEvents: readonly [] }> {
+): Promise<
+  ReadyAgent & { readonly durableEvents: readonly []; readonly historyFailure?: unknown }
+> {
   await v2.authorizeLoad(signal);
   // The same fresh check can publish observed preparation and admit this batch.
   // This synchronous callback cannot supply or retain authorization itself.
   onReadAuthorized?.();
   signal.throwIfAborted();
-  v2.journal.read();
+  v2.journal.requireCurrent();
   const prepared = opening === undefined ? undefined : await opening();
   signal.throwIfAborted();
   prepared?.assertCurrent();
   if (prepared !== undefined && prepared.owner !== v2.owner) throw new IdentityChangedError();
   const reads = prepared?.reads ?? readAgentProjections(client, agentId, signal, lineage);
-  const tolerateIncomplete = async <Value>(read: () => Promise<Value>) => {
-    try {
-      return await read();
-    } catch (error) {
-      if (signal.aborted || !allowIncomplete || !transientReadFailure(error)) throw error;
-    }
+  let historyFailure: unknown;
+  const tolerate = (error: unknown): undefined => {
+    if (signal.aborted || !allowIncomplete || !transientReadFailure(error)) throw error;
+    // Whoever repeats the read has to wait as long as the server asked for.
+    if ((serverDelay(error) ?? 0) >= (serverDelay(historyFailure) ?? 0)) historyFailure = error;
   };
+  const tolerateIncomplete = <Value>(read: () => Promise<Value>) => read().catch(tolerate);
   let pageHandoff: (() => boolean) | undefined;
   const readPage = (pageCursor?: string) =>
     tolerateIncomplete(async () => {
@@ -55,7 +61,7 @@ export async function loadV2Agent(
       if (pageCursor !== undefined && !pageHandoff?.()) await v2.authorize(signal);
       pageHandoff = undefined;
       signal.throwIfAborted();
-      v2.journal.read();
+      v2.journal.requireCurrent();
       return await v2.events.snapshot(agentId, {
         limit: OPENING_EVENT_PAGE_LIMIT,
         pageCursor,
@@ -95,6 +101,16 @@ export async function loadV2Agent(
   // A later head or final history always requires its own publication proof.
   let previewChecked =
     onInputReady && reads.completedTranscript() ? prepared?.previewChecked : undefined;
+  let transcriptOffered = false;
+  let headOffered = false;
+  const checkHistory = () => {
+    const usageReady = usageComplete;
+    const proof = v2.authorize(signal);
+    // The load can end before anybody waits for this.
+    void proof.catch(() => undefined);
+    return { proof, usageReady };
+  };
+  let historyCheck: ReturnType<typeof checkHistory> | undefined;
   const publish = createProjectionPublication(
     hierarchy,
     async () => {
@@ -102,9 +118,14 @@ export async function loadV2Agent(
       previewChecked = undefined;
       if (!checked) await v2.authorize(signal);
     },
-    () => v2.journal.read(),
+    () => v2.journal.requireCurrent(),
     signal,
     preparedHistoryComplete,
+    () => {
+      // The head that was just shown can start the stream, which asks for the account at once. The
+      // history asks in the same step, so one check serves both and the next page does not wait.
+      if (headOffered && transcriptOffered && completedFirstPage) historyCheck ??= checkHistory();
+    },
   );
   const blank = conversationFromTranscript({ agentId, turns: [], throughSeq: 0 });
   const publishPreview = (preview: ConversationState, skipIfComplete = true) =>
@@ -120,6 +141,7 @@ export async function loadV2Agent(
     });
   const hierarchyPublished = onInputReady ? publishPreview(blank) : hierarchy;
   const publishTranscript = async (transcript: AgentTranscript | undefined) => {
+    transcriptOffered = true;
     if (!transcript) return;
     const preview = conversationFromTranscript(transcript);
     if (onInputReady) await publishPreview(preview);
@@ -136,16 +158,10 @@ export async function loadV2Agent(
     ...metadata,
     preview,
   }));
-  const firstPageRead = (prepared?.replay?.firstPage ?? readPage()).then(
-    (page) => {
-      completedFirstPage = page;
-      return page;
-    },
-    (error: unknown) => {
-      if (signal.aborted || !allowIncomplete || !transientReadFailure(error)) throw error;
-      return undefined;
-    },
-  );
+  const firstPageRead = (prepared?.replay?.firstPage ?? readPage()).then((page) => {
+    completedFirstPage = page;
+    return page;
+  }, tolerate);
   const liveHead = tolerateIncomplete(async () => {
     if (onInputReady === undefined) return undefined;
     const head =
@@ -173,21 +189,25 @@ export async function loadV2Agent(
       completedFirstPage.next_page_cursor !== null ||
       conversation.cursor > Number(completedFirstPage.through_cursor.split('.').at(-1)) ||
       waitingAtHead
-    )
+    ) {
+      headOffered = true;
       await publishPreview(conversation, false);
+    }
     return conversation;
   });
   const loadHistory = async () => {
-    const [{ detail, workspace, preview }, firstPage, head, previewUsage] = await Promise.all([
+    const [{ detail, workspace, preview }, firstPage, head] = await Promise.all([
       projections,
       firstPageRead,
       liveHead,
-      onInputReady === undefined ? usageRead : undefined,
       hierarchyPublished,
+      // Nothing is shown before the end here, so the usage shares the check below.
+      onInputReady === undefined ? usageRead : undefined,
     ]);
-    const usageReadyBeforeCheck = usageComplete;
     // Check authority after every early publication callback.
-    await v2.authorize(signal);
+    historyCheck ??= checkHistory();
+    const { proof, usageReady: usageReadyBeforeCheck } = historyCheck;
+    await proof;
     pageHandoff = createIdentityHandoff(IDENTITY_HANDOFF_ENABLED);
     let conversation = blank;
     const items: V2AgentEventItem[] = [];
@@ -215,7 +235,9 @@ export async function loadV2Agent(
         page = undefined;
       }
     }
-    let previewPublished = onInputReady !== undefined && preview !== undefined;
+    // One complete transcript is the visible baseline. Historical event pages
+    // rebuild tools and approvals offscreen; replaying each page in the view
+    // briefly resurrects old turns and makes the conversation jump backwards.
     while (page !== undefined) {
       if (incarnation !== undefined && incarnation !== page.incarnation)
         throw new Error('Agent snapshot changed conversation identity.');
@@ -232,10 +254,8 @@ export async function loadV2Agent(
                 page!.externalApprovalProjection!,
               ),
           )
-        ) {
-          v2.invalidateApprovalProjection();
+        )
           throw new ApprovalBaselineRequired('policy');
-        }
         conversation = withApprovalProjection(conversation, page.externalApprovalProjection);
       }
       conversation = { ...conversation, agentIncarnation: incarnation };
@@ -245,23 +265,6 @@ export async function loadV2Agent(
       if (pageCursor === undefined) {
         conversation = { ...conversation, agentCursor: page.through_cursor };
         break;
-      }
-      // One complete transcript is the visible baseline. Historical event pages
-      // rebuild tools and approvals offscreen; replaying each page in the view
-      // briefly resurrects old turns and makes the conversation jump backwards.
-      if (!previewPublished && preview !== undefined) {
-        if (onProgress !== undefined) {
-          pageHandoff = undefined;
-          onProgress({
-            detail,
-            workspace,
-            conversation: { ...preview, usage: previewUsage },
-            v2,
-            v2Items: [],
-            historyLoading: true,
-          });
-        }
-        previewPublished = true;
       }
       page = await readPage(pageCursor);
       await v2.authorize(signal);
@@ -296,5 +299,6 @@ export async function loadV2Agent(
     durableEvents: [],
     historyLoading: false,
     historyUnavailable: !history.complete,
+    historyFailure: history.complete ? undefined : historyFailure,
   };
 }

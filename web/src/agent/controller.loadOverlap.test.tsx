@@ -37,9 +37,11 @@ it('allows an authorized input before the first history page resolves', async ()
   await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   expect(view.result.current.state).toMatchObject({ status: 'ready', historyLoading: true });
   const accepted = vi.fn();
-  await act(async () => view.result.current.send('Send while history loads', accepted));
+  act(() => {
+    view.result.current.messages.send('Send while history loads', undefined, accepted);
+  });
+  await waitFor(() => expect(accepted).toHaveBeenCalledOnce());
   expect(h.post).toHaveBeenCalledOnce();
-  expect(accepted).toHaveBeenCalledOnce();
   await act(async () => history.resolve(json(page([], 0))));
   await waitFor(() => expect(view.result.current.state.status).toBe('ready'));
   expect(view.result.current.inputAvailability.allowed).toBe(true);
@@ -229,19 +231,17 @@ it('does not lose an in-flight send receipt when history finishes', async () => 
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
   const onAccepted = vi.fn();
-  let sent!: Promise<void>;
   act(() => {
-    sent = view.result.current.send('Message during history', onAccepted);
+    view.result.current.messages.send('Message during history', undefined, onAccepted);
   });
   await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
   await act(async () => history.resolve(json(page([], 0))));
   await waitFor(() => expect(h.streaming).toBe(true));
-  await act(async () => {
-    response.resolve(accepted());
-    await sent;
-  });
-  expect(onAccepted).toHaveBeenCalledOnce();
-  expect(view.result.current.acceptedMessage).toBe('Message during history');
+  await act(async () => response.resolve(accepted()));
+  await waitFor(() => expect(onAccepted).toHaveBeenCalledOnce());
+  expect(view.result.current.input.messages).toMatchObject([
+    { text: 'Message during history', delivery: { phase: 'accepted' } },
+  ]);
   expect(h.post).toHaveBeenCalledOnce();
   view.unmount();
 });

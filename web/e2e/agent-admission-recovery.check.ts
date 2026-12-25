@@ -39,22 +39,25 @@ for (const width of [390, 1600]) {
         const field = page.getByRole('textbox', { name: 'Message', exact: true });
         const send = page.getByRole('button', { name: 'Send message', exact: true });
         const attach = page.getByRole('button', { name: 'Attach files', exact: true });
-        const recover = page.getByRole('button', { name: 'Recover pending request', exact: true });
+        const status = page.getByRole('region', { name: 'Message status' });
+        const again = status.getByRole('button', { name: 'Try again', exact: true });
         await field.fill(input);
         await send.click();
-        await expect(recover).toBeEnabled();
-        await expect(field).toHaveValue(input);
-        await expect(send).toBeDisabled();
-        await expect(attach).toBeDisabled();
+        await expect(again).toBeEnabled();
+        await expect(status.getByText('Awaiting confirmation', { exact: true })).toBeVisible();
+        await expect(status.getByText(input, { exact: true })).toBeVisible();
+        // The box is free for the next message.
+        await expect(field).toHaveValue('');
+        await expect(attach).toBeEnabled();
         expect(attempts).toHaveLength(1);
         expect(fixture.receiptReads).toHaveLength(1);
         await page.screenshot({
-          path: info.outputPath('recover-pending.png'),
+          path: info.outputPath('message-unconfirmed.png'),
           animations: 'disabled',
         });
 
-        await recover.click();
-        await expect(recover).toHaveCount(0);
+        await again.click();
+        await expect(status).toHaveCount(0);
         await expect(field).toHaveValue('');
         expect(attempts).toHaveLength(2);
         expect(attempts[0]?.key).toBeTruthy();

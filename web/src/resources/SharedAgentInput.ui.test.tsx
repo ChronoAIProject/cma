@@ -1,12 +1,12 @@
 import { act, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { IdentityChangedError } from '../agent';
 import { refusal, STARTED_AT, VIEWER, type Answer } from '../agent/live/inputService.fixture';
 import { openStage, type Stage } from '../agent/live/inputSituations.fixture';
+import { deferred } from '../data/testing/deferred.test-support';
+import { openSharedAgentMessages } from './openSharedAgentMessages';
 
-vi.mock('../agent/transport/recoveryConfig', () => ({
-  replicaRecoveryEnabled: false,
-  inputRefusalRecoveryEnabled: false,
-}));
+vi.mock('./openSharedAgentMessages', { spy: true });
 
 let stage: Stage;
 beforeEach(() => sessionStorage.clear());
@@ -52,11 +52,31 @@ it('sends nothing again if the conversation that it has just read has the messag
 
 it('sends nothing again if the live updates have shown the message', async () => {
   await unconfirmed();
-  // The message is on the page now, so the page asks by itself, and nobody answers.
-  stage.service.state.lookups.push(() => Promise.resolve(refusal(503, 'response_unavailable')));
+  // The message is on the page now, so the page asks by itself, also when more comes, and nobody
+  // answers.
+  const nobody = () => Promise.resolve(refusal(503, 'response_unavailable'));
+  stage.service.state.lookups.push(nobody, nobody);
   await stage.start(0);
   await stage.finish(0);
   await tryAgain();
+});
+
+it('says why the conversation does not show a message that ran, until it can be read', async () => {
+  stage = await openStage({ shared: true });
+  const { service } = stage;
+  await stage.send('Hello');
+  service.state.shared = false;
+  service.start(service.admitted[0]!);
+  service.finish(service.admitted[0]!);
+  service.state.shared = true;
+  service.state.unreadable = true;
+  await stage.reload();
+  await stage.wait(180_000);
+  expect(stage.screen().messages).toEqual(['Hello: Sent']);
+  expect(screen.getByRole('alert')).toHaveTextContent('Conversation history could not be loaded.');
+  service.state.unreadable = false;
+  await stage.press('Retry conversation activity');
+  expect(stage.screen().messages).toEqual(['Hello']);
 });
 
 it('says that a message expired, also if the server writes that late', async () => {
@@ -194,4 +214,82 @@ it.each([
   await stage.settle(5000);
   expect(stage.sent().join()).toContain('stop response');
   expect(stage.screen().status.join()).not.toMatch(/your message|this message|reach this Agent/);
+});
+
+describe('a press before the messages of the page are open', () => {
+  const CHANGED =
+    'Your message wasn’t sent, because you changed it. Send it again when it is ready.';
+  const WAITS = 'Send message (disabled)';
+
+  /** "Hello" is pressed. Gives what ends the opening, or lets it fail. */
+  async function pressedTooEarly() {
+    const held = deferred<void>();
+    vi.mocked(openSharedAgentMessages).mockImplementationOnce(async (...page) => {
+      await held.promise;
+      // Only this first call is held.
+      return openSharedAgentMessages(...page);
+    });
+    stage = await openStage({ shared: true });
+    await stage.send('Hello');
+    return async (failure?: Error) => {
+      await act(async () => (failure ? held.reject(failure) : held.resolve()));
+      await stage.settle();
+    };
+  }
+
+  it('waits in the box and goes out once', async () => {
+    const open = await pressedTooEarly();
+    expect(stage.screen()).toMatchObject({ box: 'Hello', send: WAITS, messages: [], status: [] });
+    await open();
+    expect(stage.sent()).toEqual(['send "Hello", key-1']);
+    expect(stage.screen()).toMatchObject({ box: '', messages: ['Hello: Sent'], status: [] });
+  });
+
+  it.each([
+    ['changed', 'Hello there'],
+    ['cleared', ''],
+  ])('ends and says so if the text is %s, and nothing goes out later', async (_, text) => {
+    const open = await pressedTooEarly();
+    await stage.type(text);
+    const changed = stage.screen();
+    await open();
+    expect(stage.sent()).toEqual([]);
+    expect(changed).toMatchObject({ box: text, status: [CHANGED] });
+    expect(stage.screen()).toMatchObject({ box: text, messages: [], status: [CHANGED] });
+  });
+
+  it('sends only the new text, and once, if that is pressed before they are open', async () => {
+    const open = await pressedTooEarly();
+    await stage.type('Hello there');
+    await stage.submit();
+    const pressed = stage.screen();
+    await open();
+    expect(stage.sent()).toEqual(['send "Hello there", key-1']);
+    expect(pressed).toMatchObject({ box: 'Hello there', send: WAITS });
+    expect(stage.screen()).toMatchObject({ box: '', messages: ['Hello there: Sent'], status: [] });
+  });
+
+  it('keeps the text and says why if they cannot be opened, and the next press opens them', async () => {
+    const open = await pressedTooEarly();
+    await open(new TypeError('Failed to fetch'));
+    expect(stage.sent()).toEqual([]);
+    expect(stage.screen()).toMatchObject({
+      box: 'Hello',
+      send: 'Send message',
+      status: ['Your message wasn’t sent. Please try again.'],
+    });
+    await stage.submit();
+    expect(stage.sent()).toEqual(['send "Hello", key-1']);
+    expect(stage.screen()).toMatchObject({ box: '', messages: ['Hello: Sent'] });
+  });
+
+  it('says only that another account has signed in, although the page empties the box', async () => {
+    const open = await pressedTooEarly();
+    await open(new IdentityChangedError());
+    expect(stage.sent()).toEqual([]);
+    expect(stage.screen()).toMatchObject({
+      box: '',
+      status: ['Your sign-in changed. Open the Agent again to continue.'],
+    });
+  });
 });

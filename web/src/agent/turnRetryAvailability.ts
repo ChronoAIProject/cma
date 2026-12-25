@@ -1,5 +1,6 @@
 import type { AgentController } from './controllerTypes';
 import type { AgentDraft } from './draft';
+import { mayStart } from './live';
 
 export function turnRetryAvailable(
   controller: AgentController,
@@ -17,13 +18,8 @@ export function turnRetryAvailable(
     !actionsBusy &&
     !draft?.recoveryBlocked &&
     controller.pending === undefined &&
-    controller.pendingMessage === undefined &&
     !controller.pendingControl &&
-    !controller.checkingInputReceipt &&
-    !controller.queuedInputs?.items.length &&
-    !controller.queuedInputs?.error &&
-    controller.acceptedMessage === undefined &&
-    controller.acceptedSteeringMessage === undefined &&
-    controller.acceptedInterruptionMessage === undefined
+    !controller.listUnreadable &&
+    !mayStart(controller.input)
   );
 }

@@ -366,7 +366,7 @@ for (const width of [390, 1600]) {
 }
 
 for (const edit of [false, true]) {
-  test(`LOCAL uncertain submission survives reload and recovers the same command; newer draft=${edit}`, async ({
+  test(`LOCAL an unconfirmed message survives a reload and is found under its key; newer draft=${edit}`, async ({
     page,
     baseURL,
   }) => {
@@ -391,24 +391,29 @@ for (const edit of [false, true]) {
       await page.goto('/agents/agt_contract');
       await field(page).fill(original);
       await send(page).click();
-      const recover = page.getByRole('button', { name: 'Recover pending request', exact: true });
-      await expect(recover).toBeEnabled();
+      const status = page.getByRole('region', { name: 'Message status' });
+      const again = status.getByRole('button', { name: 'Try again', exact: true });
+      await expect(again).toBeEnabled();
       expect(fixture.writes).toHaveLength(1);
-      const key = fixture.writes[0]!.key;
-      expect(JSON.parse((await saved(page))!).commandKey).toBe(key);
+      expect(await saved(page)).toBeNull();
       await settled();
+      const lookups = fixture.receiptReads.length;
       await page.reload();
-      await expect(field(page)).toHaveValue(original);
-      await expect(recover).toBeEnabled();
+      await expect(field(page)).toHaveValue('');
+      await expect(status).toContainText('Unsent 草稿 🧪');
+      // The page looks it up once by itself. The next question is the one of the press.
+      await expect.poll(() => fixture.receiptReads.length).toBe(lookups + 1);
+      await expect(again).toBeEnabled();
       // The loading notice's exit frame can move the button between pointer-down and pointer-up.
       await expect(page.locator('.agent-surface__history-notice')).toHaveCount(0);
       expect(fixture.writes).toHaveLength(1);
       if (edit) await field(page).fill('A newer unsent draft');
       fixture.revealInputReceipt = true;
-      await recover.click();
-      await expect(recover).not.toBeVisible();
+      await again.click();
+      await expect(status).toHaveCount(0);
       await expect(field(page)).toHaveValue(edit ? 'A newer unsent draft' : '');
       expect(fixture.writes).toHaveLength(1);
+      expect(fixture.receiptReads).toHaveLength(lookups + 2);
       expect(fixture.receiptReads.at(-1)).toEqual({
         ...fixture.writes[0],
         path: `${fixture.writes[0]!.path}/receipt`,

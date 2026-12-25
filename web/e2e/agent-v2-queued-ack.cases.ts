@@ -69,7 +69,7 @@ test('LOCAL: interrupt handoff never presents the replacement as a queued draft'
       new MutationObserver((changes) => {
         for (const change of changes) {
           for (const node of change.addedNodes) {
-            const match = /Queued\s*·|Try stopping again|Recover pending request/.exec(
+            const match = /Queued\s*·|Try stopping again|Awaiting confirmation/.exec(
               node.textContent ?? '',
             );
             if (match) found.add(match[0]);
@@ -164,6 +164,26 @@ test('LOCAL: a queued billing failure stays in the transcript across follow-up a
       turn_sequence: fixture.items.length + 1,
     };
     const endpoint = '/api/v2/agents/agt_contract/responses';
+    // The server names a command only after it has recorded it, so its status is never unknown.
+    await page.route('**/api/v2/commands/' + next.command_id, (route) => {
+      if (fixture.items.some((item) => item.response_binding?.command_id === next.command_id))
+        return route.fallback();
+      const status = commandStatus(fixture.started);
+      return route.fulfill({
+        json: {
+          ...status,
+          receipt: {
+            ...status.receipt,
+            command_id: next.command_id,
+            response_id: next.response_id,
+          },
+          status: 'queued',
+          turn_sequence: null,
+          observed_cursor: null,
+          delivery: null,
+        },
+      });
+    });
     await page.route('**' + endpoint, (route) => {
       const request = route.request();
       fixture.writes.push({
@@ -220,7 +240,7 @@ test('LOCAL: dismissing a failed message notice with no matching turn is local',
     page.on('request', (request) => {
       if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) changes.push(request.method());
     });
-    await notice.getByRole('button', { name: 'Dismiss message notice' }).click();
+    await notice.getByRole('button', { name: 'Dismiss', exact: true }).click();
     await expect(notice).toHaveCount(0);
     await expect(field).toHaveValue('Keep this draft');
     expect(changes).toEqual([]);
@@ -402,7 +422,8 @@ for (const width of [1440, 390]) {
       await expect.poll(() => listRequested).toBe(true);
       await expect(sent).toHaveCount(0, { timeout: 1500 });
       await expect(queued.getByText(queuedText, { exact: true })).toBeVisible({ timeout: 1500 });
-      await expect(queued.getByRole('button', { name: 'Remove queued message 1' })).toBeDisabled();
+      // The request names the revision that this tab saved, so the server refuses an old one.
+      await expect(queued.getByRole('button', { name: 'Remove queued message 1' })).toBeEnabled();
       await expect(page.getByText('Checking status', { exact: true })).toHaveCount(0);
 
       const heldRow = await queued.elementHandle();

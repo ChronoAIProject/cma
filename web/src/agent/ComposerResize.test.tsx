@@ -2,12 +2,14 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Composer } from './Composer';
+import type { MessagePress } from './ComposerProps';
+import { aPress } from './messagePress.fixture';
 
 afterEach(() => vi.restoreAllMocks());
 
 it('measures the draft off-flow and clears the requested height when sending', async () => {
   const user = userEvent.setup();
-  const onSend = vi.fn((_content: string, accepted: () => void) => accepted());
+  const onSend = vi.fn((_content: string, press: MessagePress) => press.saved());
   const measure = vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get');
   render(
     <Composer
@@ -32,7 +34,7 @@ it('measures the draft off-flow and clears the requested height when sending', a
   expect(measure.mock.contexts).not.toContain(field);
   field.scrollTop = 200;
   await user.click(screen.getByRole('button', { name: 'Send message' }));
-  expect(onSend).toHaveBeenCalledWith(content, expect.any(Function));
+  expect(onSend).toHaveBeenCalledWith(content, aPress);
   expect(field).toHaveValue('');
   expect(field.style.getPropertyValue('--composer-draft-height')).toBe('');
   expect(field.scrollTop).toBe(0);

@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { QueryIdentityReady } from '../data/queryIdentity';
 import type { UploadAttachment, UploadedAttachment } from './attachments';
 import { Composer } from './Composer';
+import { aPress } from './messagePress.fixture';
 
 it('offers a retry with the original upload key after a pending read authority refresh', async () => {
   const file = new File(['note'], 'note.txt', { type: 'text/plain' });
@@ -58,7 +59,7 @@ it('offers a retry with the original upload key after a pending read authority r
   const sendButton = screen.getByRole('button', { name: 'Send message' });
   await waitFor(() => expect(sendButton).toBeEnabled());
   fireEvent.click(sendButton);
-  expect(send).toHaveBeenCalledWith(expect.stringContaining(recovered.path), expect.any(Function));
+  expect(send).toHaveBeenCalledWith(expect.stringContaining(recovered.path), aPress);
 });
 
 it('drains the queued file after both occupied upload slots are interrupted', async () => {

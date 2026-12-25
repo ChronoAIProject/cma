@@ -1,5 +1,4 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { useEffect } from 'react';
 import { vi } from 'vitest';
 import type { CmaWebClient } from '../../api/client';
 import { CmaClientProvider } from '../../api/context';
@@ -10,6 +9,7 @@ import { useAgentController } from '../controller';
 import { useAgentDraft } from '../draft';
 import { readAgentDraft } from '../draftStorage';
 import { SharedAgent } from '../../resources/SharedAgent';
+import { tabStorage } from '../../state/persisted';
 import type { RecoveryPolicy } from '../transport/requestRecovery';
 import {
   inputService,
@@ -46,11 +46,15 @@ export interface InputScreen {
   readonly status: readonly string[];
   /** The draft that a reload brings back. */
   readonly saved: string;
+  /** What a waiting message, its editor or a saved edit says besides all this. */
+  readonly notes: readonly string[];
 }
 
 function name(button: HTMLElement) {
   const label = button.getAttribute('aria-label') ?? button.textContent;
-  return (button as HTMLButtonElement).disabled ? `${label} (disabled)` : label;
+  const disabled =
+    (button as HTMLButtonElement).disabled || button.getAttribute('aria-disabled') === 'true';
+  return disabled ? `${label} (disabled)` : label;
 }
 
 const stopButton = () => screen.queryByRole('button', { name: /^Stop(ping)? response/ });
@@ -84,11 +88,7 @@ export function inputScreen(agent = 'agt_1'): InputScreen {
         (line) => [...line.querySelectorAll('p')].map((part) => part.textContent).join(': '),
       ),
     ],
-    queue: [
-      ...document.querySelectorAll<HTMLElement>(
-        '.queued-message__content, .queued-input-outcomes li',
-      ),
-    ]
+    queue: [...document.querySelectorAll<HTMLElement>('.queued-message__content')]
       .filter(present)
       .map((row) => row.textContent),
     actions: screen
@@ -101,7 +101,31 @@ export function inputScreen(agent = 'agt_1'): InputScreen {
       .filter((row) => row !== queue && row.textContent && !unrelated.test(row.textContent))
       .map((row) => `${row.textContent}${inside(row, '.sr-only') ? ' (quiet)' : ''}`),
     saved: savedDraft(agent),
+    notes: sentences(),
   };
+}
+
+/** Every sentence of a row, an editor or a saved edit that no other field has. */
+function sentences(): string[] {
+  const places = '.queued-message, [aria-label="Unapplied queued edits"]';
+  const elsewhere =
+    'button, [role="button"], [role="status"], [role="alert"], .queued-message__content, .user-message';
+  return [...document.querySelectorAll<HTMLElement>(places)]
+    .filter(present)
+    .flatMap((place) => [...place.querySelectorAll<HTMLElement>('*')])
+    .filter((element) => present(element) && !inside(element, '[hidden]'))
+    .filter((element) => !inside(element, elsewhere))
+    .flatMap((element) => {
+      if (element instanceof HTMLTextAreaElement) return [`[${element.value}]`];
+      const text = [...element.childNodes]
+        .filter((node) => node.nodeType === Node.TEXT_NODE)
+        .map((node) => node.textContent)
+        .join('')
+        .trim();
+      return text === '' || text === 'Queued ·'
+        ? []
+        : [`${text}${inside(element, '.sr-only') ? ' (quiet)' : ''}`];
+    });
 }
 
 function savedDraft(agent: string) {
@@ -160,6 +184,8 @@ export interface StageOptions {
   /** The page that opens for an Agent somebody shared. */
   readonly shared?: true;
   readonly recovery?: RecoveryPolicy;
+  /** A reload that cuts off requests ends the page before it draws what it makes of that. */
+  readonly endsAtOnce?: true;
   /** What the service already knows when the page opens. */
   readonly before?: (service: InputService) => void;
 }
@@ -191,11 +217,6 @@ export async function openStage(options: StageOptions = {}) {
       viewerId: VIEWER,
       suspended: checking,
     });
-    // The page clears a saved draft once its command is known to be accepted.
-    const { state } = controller;
-    useEffect(() => {
-      if (!checking && state.status === 'ready') state.v2?.journal.reconcileDraft();
-    }, [checking, state, draft.recoveryBlocked]);
     return (
       <CmaClientProvider client={client}>
         {withdrawn ? (
@@ -273,7 +294,13 @@ export async function openStage(options: StageOptions = {}) {
       await this.type(text);
       await this.submit();
     },
-    press: (label: string | RegExp) => press(screen.getByRole('button', { name: label })),
+    /** `position` if more than one button has this label. The first one is 1. */
+    press: (label: string | RegExp, position?: number) =>
+      press(
+        position === undefined
+          ? screen.getByRole('button', { name: label })
+          : screen.getAllByRole('button', { name: label })[position - 1]!,
+      ),
     stop: () => press(stopButton()!),
     async chooseInterrupt() {
       fireEvent.click(screen.getByRole('button', { name: 'Steering mode: Queue' }));
@@ -308,10 +335,28 @@ export async function openStage(options: StageOptions = {}) {
       await act(async () => window.dispatchEvent(new Event(offline ? 'offline' : 'online')));
       await settle();
     },
-    /** A page load: storage stays, everything in memory is new. */
-    async reload() {
+    /**
+     * A page load: storage stays, everything in memory is new. A browser can let the requests under
+     * way fail first, while the page before still runs and saves what it makes of that.
+     */
+    async reload(cutsOff = false) {
+      let kept: readonly (readonly [string, string])[] | undefined;
+      if (cutsOff && options.endsAtOnce)
+        await act(async () => {
+          service.cutOff();
+          for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
+          kept = Object.entries<string>(tabStorage());
+        });
+      else if (cutsOff) {
+        service.cutOff();
+        await settle();
+      }
       view.unmount();
       await settle();
+      if (kept) {
+        tabStorage().clear();
+        for (const [key, value] of kept) tabStorage().setItem(key, value);
+      }
       client = service.connect(options.recovery);
       view = render(page());
       await settle();

@@ -10,7 +10,7 @@ import { ConnectionFailure, connectionClient, type ConnectionReport } from '../c
 import { AgentSurface } from './AgentSurface';
 import { accessRequests } from './accessRequests';
 import { conversationFromTranscript } from './conversation';
-import type { AgentController } from './controller';
+import { controller as controllerOf, messageCommands } from './AgentSurface.fixture';
 
 const connected: ConnectionReport = {
   owner: 'owner',
@@ -48,9 +48,9 @@ afterEach(() => {
 async function setup(prepared = false, finishConnections?: () => void) {
   const lifecycleClient = agentClient();
   if (prepared) prepareAgentConnections(lifecycleClient, 'agt_1', 'owner').handoff();
-  const send = vi.fn<AgentController['send']>().mockResolvedValue(undefined);
-  const controller: AgentController = {
-    state: {
+  const send = vi.fn(() => true);
+  const controller = controllerOf(
+    {
       status: 'ready',
       detail: AGENT_DETAIL,
       workspace: workspaceFixture(),
@@ -66,16 +66,9 @@ async function setup(prepared = false, finishConnections?: () => void) {
           }
         : {}),
     },
-    stop: { phase: 'ready' },
-    inputAvailability: { allowed: true },
-    resourceAvailability: { state: 'live', runtimeVersion: 'runtime-one' },
-    send,
-    reload: vi.fn(),
-    refreshDetail: vi.fn(),
-    clearActionError: vi.fn(),
-    interrupt: vi.fn(),
-    approve: vi.fn(),
-  };
+    undefined,
+    { messages: messageCommands({ send }) },
+  );
   const draw = (nextController = controller) => (
     <AgentSurface
       agentId="agt_1"
@@ -100,22 +93,12 @@ it('sends ordinary live v2 messages without repeating the initial connection cat
   const test = await setup(true);
   expect(connectionClient.check).toHaveBeenCalledOnce();
   await act(async () => submit());
-  expect(test.send).toHaveBeenCalledExactlyOnceWith(
-    'Keep this message',
-    expect.any(Function),
-    expect.any(Function),
-    expect.any(Function),
-  );
+  expect(test.send).toHaveBeenCalledExactlyOnceWith('Keep this message', undefined, undefined);
   expect(connectionClient.check).toHaveBeenCalledOnce();
   fireEvent.change(test.field, { target: { value: 'Next message' } });
   await act(async () => submit());
   expect(connectionClient.check).toHaveBeenCalledOnce();
-  expect(test.send).toHaveBeenLastCalledWith(
-    'Next message',
-    expect.any(Function),
-    expect.any(Function),
-    expect.any(Function),
-  );
+  expect(test.send).toHaveBeenLastCalledWith('Next message', undefined, undefined);
 });
 
 it('keeps a live v2 send independent of the connection catalog while Desktop is open', async () => {
@@ -235,7 +218,7 @@ it('cancels a pending connection check when access becomes uncertain and never r
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
-it('checks each send in the background, holds duplicate submissions, and sends the captured draft once', async () => {
+it('checks each send in the background, takes no second press, and sends once', async () => {
   const test = await setup();
   let finish!: (report: ConnectionReport) => void;
   vi.mocked(connectionClient.check).mockImplementationOnce(
@@ -243,19 +226,16 @@ it('checks each send in the background, holds duplicate submissions, and sends t
   );
   submit();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(screen.getByText('Sending…', { selector: '.message__delivery' })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+  const button = screen.getByRole('button', { name: 'Send message' });
+  expect(button).toHaveAttribute('aria-busy', 'true');
+  expect(button).toBeDisabled();
   expect(test.field).toBeEnabled();
-  expect(test.send).not.toHaveBeenCalled();
+  expect(test.field).toHaveValue('  Keep this message  ');
   submit();
-  fireEvent.change(test.field, { target: { value: 'A later draft' } });
+  expect(test.send).not.toHaveBeenCalled();
   await act(async () => finish(connected));
-  expect(test.send).toHaveBeenCalledExactlyOnceWith(
-    'Keep this message',
-    expect.any(Function),
-    expect.any(Function),
-    expect.any(Function),
-  );
+  expect(test.send).toHaveBeenCalledExactlyOnceWith('Keep this message', undefined, undefined);
+  expect(test.field).toHaveValue('');
   expect(connectionClient.check).toHaveBeenCalledTimes(2);
   expect(connectionClient.check).toHaveBeenLastCalledWith(
     { type: 'agent', id: 'agt_1' },
@@ -264,17 +244,23 @@ it('checks each send in the background, holds duplicate submissions, and sends t
   );
   expect(window.open).not.toHaveBeenCalled();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  act(() => test.send.mock.calls[0]?.[1]?.());
+});
+
+it('does not send a text that was changed during the check, until it is sent again', async () => {
+  const test = await setup();
+  let finish!: (report: ConnectionReport) => void;
+  vi.mocked(connectionClient.check).mockImplementationOnce(
+    () => new Promise((resolve) => (finish = resolve)),
+  );
+  submit();
+  fireEvent.change(test.field, { target: { value: 'A later draft' } });
+  await act(async () => finish(connected));
+  expect(test.send).not.toHaveBeenCalled();
   expect(test.field).toHaveValue('A later draft');
   await act(async () => submit());
   expect(connectionClient.check).toHaveBeenCalledTimes(3);
-  expect(test.send).toHaveBeenCalledTimes(2);
-  expect(test.send).toHaveBeenLastCalledWith(
-    'A later draft',
-    expect.any(Function),
-    expect.any(Function),
-    expect.any(Function),
-  );
+  expect(test.send).toHaveBeenCalledExactlyOnceWith('A later draft', undefined, undefined);
+  expect(test.field).toHaveValue('');
 });
 
 it('opens connection recovery only for a missing connection and sends once after server verification', async () => {
@@ -284,18 +270,11 @@ it('opens connection recovery only for a missing connection and sends once after
   expect(await screen.findByRole('dialog', { name: 'Connect your accounts' })).toBeInTheDocument();
   expect(screen.getByText('Connection needed')).toBeInTheDocument();
   expect(test.send).not.toHaveBeenCalled();
-  expect(test.field).toHaveValue('');
-  expect(screen.getByText('Sending…', { selector: '.message__delivery' })).toBeInTheDocument();
+  expect(test.field).toHaveValue('  Keep this message  ');
   expect(window.open).not.toHaveBeenCalled();
   vi.mocked(connectionClient.check).mockResolvedValue(connected);
   await waitFor(() => expect(test.send).toHaveBeenCalledOnce(), { timeout: 4000 });
-  expect(test.send).toHaveBeenCalledWith(
-    'Keep this message',
-    expect.any(Function),
-    expect.any(Function),
-    expect.any(Function),
-  );
-  act(() => test.send.mock.calls[0]?.[1]?.());
+  expect(test.send).toHaveBeenCalledWith('Keep this message', undefined, undefined);
   expect(test.field).toHaveValue('');
 });
 
@@ -308,7 +287,6 @@ it('cancels connection recovery without sending or changing the draft', async ()
   await act(async () => undefined);
   expect(test.send).not.toHaveBeenCalled();
   expect(test.field).toHaveValue('  Keep this message  ');
-  expect(screen.getByText('Not sent', { selector: '.message__delivery' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
 });
 
@@ -319,6 +297,7 @@ it.each([new ConnectionFailure(503), new ConnectionFailure(401)])(
     vi.mocked(connectionClient.check).mockRejectedValueOnce(error);
     submit();
     expect(await screen.findByText(error.message)).toBeInTheDocument();
+    expect(test.controller.accountChanged).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(test.send).not.toHaveBeenCalled();
     expect(test.field).toHaveValue('  Keep this message  ');
@@ -344,9 +323,8 @@ it('refuses a different owner before releasing a background send', async () => {
   const test = await setup();
   vi.mocked(connectionClient.check).mockResolvedValue({ ...connected, owner: 'different-owner' });
   submit();
-  await screen.findByText('Your CMA account changed. Open the Agent again to continue.');
+  await waitFor(() => expect(test.controller.accountChanged).toHaveBeenCalledOnce());
   expect(test.send).not.toHaveBeenCalled();
-  expect(test.field).toHaveValue('  Keep this message  ');
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
 
@@ -356,12 +334,9 @@ it('keeps the original owner bound when background verification opens recovery',
     .mockResolvedValueOnce(missing)
     .mockResolvedValue({ ...connected, owner: 'different-owner' });
   submit();
-  await screen.findByText('Your CMA account changed. Reopen this connection step to continue.');
+  await waitFor(() => expect(test.controller.accountChanged).toHaveBeenCalled());
   expect(test.send).not.toHaveBeenCalled();
   expect(connectionClient.start).not.toHaveBeenCalled();
-  expect(test.field).toHaveValue('');
-  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-  await waitFor(() => expect(test.field).toHaveValue('  Keep this message  '));
 });
 
 it('aborts a background check and ignores its late reply after leaving the Agent', async () => {
@@ -376,28 +351,6 @@ it('aborts a background check and ignores its late reply after leaving the Agent
   expect(signal?.aborted).toBe(true);
   await act(async () => finish(connected));
   expect(test.send).not.toHaveBeenCalled();
-});
-
-it('does not clear the draft when an already dispatched send accepts after access changes', async () => {
-  const test = await setup();
-  await act(async () => submit());
-  expect(test.send).toHaveBeenCalledOnce();
-  test.rerender(
-    <AgentSurface
-      agentId="agt_1"
-      viewerId="owner"
-      controller={test.controller}
-      accessUncertain
-
-      onNavigate={vi.fn()}
-    />,
-  );
-  act(() => test.send.mock.calls[0]?.[1]?.({ runId: 'old-generation' }));
-  expect(test.field).toHaveValue('  Keep this message  ');
-  expect(
-    screen.queryByText('Sending…', { selector: '.message__delivery' }),
-  ).not.toBeInTheDocument();
-  expect(screen.queryByText('Sent', { selector: '.message__delivery' })).not.toBeInTheDocument();
 });
 
 it('keeps one durable access dialog when the Agent surface and resource footer refresh', async () => {

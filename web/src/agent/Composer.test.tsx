@@ -2,11 +2,13 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { Composer } from './Composer';
+import type { MessagePress } from './ComposerProps';
+import { aPress } from './messagePress.fixture';
 
-it('allows a v2 Starting message with the normal composer and retains its draft until acceptance', async () => {
-  let accept: (() => void) | undefined;
-  const onSend = vi.fn((_content: string, onAccepted: () => void) => {
-    accept = onAccepted;
+it('allows a v2 Starting message with the normal composer and retains its draft until it is saved', async () => {
+  let press: MessagePress | undefined;
+  const onSend = vi.fn((_content: string, pressed: MessagePress) => {
+    press = pressed;
   });
   render(
     <Composer
@@ -26,9 +28,9 @@ it('allows a v2 Starting message with the normal composer and retains its draft 
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
   await user.type(field, 'Follow the setup');
   await user.click(screen.getByRole('button', { name: 'Send message' }));
-  expect(onSend).toHaveBeenCalledExactlyOnceWith('Follow the setup', expect.any(Function));
+  expect(onSend).toHaveBeenCalledExactlyOnceWith('Follow the setup', aPress);
   expect(field).toHaveValue('Follow the setup');
-  await act(async () => accept?.());
+  act(() => press?.saved());
   expect(field).toHaveValue('');
 });
 
@@ -82,7 +84,7 @@ it('preserves the draft when Enter confirms composition, including missing nativ
   await act(async () => {
     fireEvent.keyDown(field, { key: 'Enter' });
   });
-  expect(onSend).toHaveBeenCalledExactlyOnceWith('draft in composition', expect.any(Function));
+  expect(onSend).toHaveBeenCalledExactlyOnceWith('draft in composition', aPress);
 });
 
 it.each([{ isComposing: true }, { isComposing: false, keyCode: 229 }])(
@@ -104,10 +106,7 @@ it('retains Shift+Enter newlines and sends only on ordinary Enter', async () => 
   expect(field).toHaveValue('  draft in composition  \nsecond line');
   expect(onSend).not.toHaveBeenCalled();
   await actor.keyboard('{Enter}');
-  expect(onSend).toHaveBeenCalledExactlyOnceWith(
-    'draft in composition  \nsecond line',
-    expect.any(Function),
-  );
+  expect(onSend).toHaveBeenCalledExactlyOnceWith('draft in composition  \nsecond line', aPress);
 });
 
 it('retains an editable draft and reports saving while holding both Enter and Send', async () => {
@@ -154,7 +153,7 @@ it('retains an editable draft and reports saving while holding both Enter and Se
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
   expect(onSend).not.toHaveBeenCalled();
   await actor.click(screen.getByRole('button', { name: 'Send message' }));
-  expect(onSend).toHaveBeenCalledWith('Keep this draft', expect.any(Function));
+  expect(onSend).toHaveBeenCalledWith('Keep this draft', aPress);
 });
 
 it('silently awaits admission and preserves Stop for actual ongoing work during saving', async () => {
@@ -164,7 +163,6 @@ it('silently awaits admission and preserves Stop for actual ongoing work during 
     <Composer
       status="ready"
       running={false}
-      starting
       busy={false}
       inputAvailability={{ allowed: true }}
       onSend={vi.fn()}
@@ -207,36 +205,7 @@ it('renders the paused notice verbatim and sends through the normal composer flo
   expect(composer).toHaveAttribute('placeholder', 'Reply to Chrono Agent…');
   expect(composer).toHaveFocus();
   await actor.type(composer, 'Revive and continue.{Enter}');
-  expect(onSend).toHaveBeenCalledWith('Revive and continue.', expect.any(Function));
-});
-
-it('keeps a failed admission draft byte-for-byte and clears only the accepted draft', async () => {
-  const actor = userEvent.setup();
-  let accept: (() => void) | undefined;
-  const onSend = vi.fn((_content: string, onAccepted: () => void) => {
-    accept = onAccepted;
-  });
-  render(
-    <Composer
-      status="ready"
-      running={false}
-      inputAvailability={{ allowed: true }}
-      busy={false}
-      onSend={onSend}
-      onStop={vi.fn()}
-    />,
-  );
-  const field = screen.getByRole('textbox', { name: 'Message' });
-  await actor.type(field, '  Keep this draft.  ');
-  await actor.click(screen.getByRole('button', { name: 'Send message' }));
-  expect(field).toHaveValue('  Keep this draft.  ');
-  act(() => accept?.());
-  expect(field).toHaveValue('');
-  await actor.type(field, 'First draft');
-  await actor.click(screen.getByRole('button', { name: 'Send message' }));
-  await actor.type(field, ' edited');
-  act(() => accept?.());
-  expect(field).toHaveValue('First draft edited');
+  expect(onSend).toHaveBeenCalledWith('Revive and continue.', aPress);
 });
 
 it('keeps the same fixed editor when a multiline draft is cleared', () => {
@@ -443,7 +412,7 @@ it('uses one primary action and handles follow-up and stop keys without losing t
   expect(onStop).toHaveBeenCalledOnce();
   expect(field).toHaveValue('Keep my follow-up');
   await act(async () => fireEvent.keyDown(field, { key: 'Enter' }));
-  expect(onSend).toHaveBeenCalledWith('Keep my follow-up', expect.any(Function));
+  expect(onSend).toHaveBeenCalledWith('Keep my follow-up', aPress);
 });
 
 it('keeps Stop clickable with a draft when running input cannot be queued', async () => {

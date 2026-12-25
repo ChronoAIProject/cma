@@ -3,6 +3,7 @@ import { harness, json } from './controller.fixture';
 import { controlReceipt } from './controls.fixture';
 import { recoverV2Control, submitV2Control } from './controls';
 import { IdentityChangedError } from './identity';
+import { anotherSession } from './anotherSession.fixture';
 
 beforeEach(() => sessionStorage.clear());
 const target = { responseId: 'resp_1', commandId: 'cmd_1', turnSequence: 1 };
@@ -51,7 +52,7 @@ it('recovers an uncertain Cancel with its exact original intent while a backgrou
   );
   const background = h.session.authorize();
   await Promise.resolve();
-  await recoverV2Control(h.session.forSnapshotRefresh(), new AbortController().signal);
+  await recoverV2Control(anotherSession(h.session), new AbortController().signal);
   expect(h.observe).toHaveBeenCalledTimes(2);
   expect(h.control).toHaveBeenCalledTimes(2);
   const [first, recovered] = h.control.mock.calls;

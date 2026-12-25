@@ -110,24 +110,23 @@ export function registerAgentRedesignCases() {
         await page.goto('/agents/agt_contract');
         await page.getByRole('textbox', { name: 'Message', exact: true }).fill(originalMessage);
         await page.getByRole('button', { name: 'Send message', exact: true }).click();
-        const recover = page.getByRole('button', { name: 'Recover pending request', exact: true });
-        await expect(recover).toBeEnabled();
+        const status = page.getByRole('region', { name: 'Message status', exact: true });
+        const again = status.getByRole('button', { name: 'Try again', exact: true });
+        await expect(again).toBeEnabled();
         expect(fixture.writes).toHaveLength(1);
         const original = structuredClone(fixture.writes[0]);
-        await expect(
-          page.getByRole('heading', { name: 'We can’t confirm this message arrived' }),
-        ).toBeVisible();
+        await expect(status).toContainText('Awaiting confirmation');
         await capture(page, info, '09-unknown', theme);
         await page.setViewportSize({ width: 390, height: 844 });
-        await recover.focus();
-        await expect(recover).toBeFocused();
+        await again.focus();
+        await expect(again).toBeFocused();
         await noClipping(page);
         await capture(page, info, '09-unknown-narrow-focus', theme);
         await page.setViewportSize({ width: 1440, height: 900 });
         await page.evaluate(() => {
           document.documentElement.style.zoom = '2';
         });
-        await recover.focus();
+        await again.focus();
         await noClipping(page);
         await capture(page, info, '09-unknown-zoom-200', theme);
         await page.evaluate(() => {
@@ -137,16 +136,20 @@ export function registerAgentRedesignCases() {
             value: { writeText: () => Promise.reject(new Error('Synthetic clipboard denial')) },
           });
         });
-        await page.getByRole('button', { name: 'Copy message', exact: true }).click();
-        await expect(page.getByRole('textbox', { name: 'Message to copy' })).toHaveValue(
-          originalMessage,
+        await status.getByRole('button', { name: 'Copy message', exact: true }).click();
+        await expect(status).toContainText(
+          'Could not copy. Select the message text and copy it manually.',
         );
+        await expect(status).toContainText(originalMessage);
+        const lookups = fixture.receiptReads.length;
         await page.reload();
-        await expect(recover).toBeEnabled();
+        // The page looks it up once by itself.
+        await expect.poll(() => fixture.receiptReads.length).toBe(lookups + 1);
+        await expect(again).toBeEnabled();
         expect(fixture.writes).toEqual([original]);
         fixture.revealInputReceipt = true;
-        await recover.click();
-        await expect(recover).toHaveCount(0);
+        await again.click();
+        await expect(status).toHaveCount(0);
         expect(fixture.writes).toEqual([original]);
         expect(fixture.receiptReads.length).toBeGreaterThan(0);
         for (const lookup of fixture.receiptReads)

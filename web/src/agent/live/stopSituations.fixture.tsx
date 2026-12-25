@@ -75,7 +75,9 @@ export function stopScreen(): StopScreen {
     button: stop ? name(stop) : 'absent',
     describedAs: stop ? describe(stop) : undefined,
     actions: screen
-      .queryAllByRole('button', { name: /^(Check status|Try stopping again|Recover pending)/ })
+      .queryAllByRole('button', {
+        name: /^(Check status|Checking…|Try stopping again|Recover pending)/,
+      })
       .map(name),
     status: [...document.querySelectorAll<HTMLElement>('[role="status"], [role="alert"]')]
       .filter((row) => !banner?.contains(row) && row.textContent)
@@ -309,7 +311,6 @@ export type Stage = Awaited<ReturnType<typeof openStage>>;
 /** Server answers that a Stop can meet. */
 export const server = {
   neverAnswers: (h: Harness) => h.control.mockReturnValueOnce(deferred<Response>().promise),
-  neverObserves: (h: Harness) => h.observe.mockReturnValue(deferred<Response>().promise),
   neverLooksUp: (h: Harness) => h.controlLookup.mockReturnValue(deferred<Response>().promise),
   stillDelivering: (h: Harness) => h.command.mockImplementation(async () => json(queuedStatus())),
   deliveryFailed: (h: Harness) =>

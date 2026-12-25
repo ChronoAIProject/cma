@@ -2,16 +2,19 @@ import type { SetStateAction } from 'react';
 import {
   IdentityChangedError,
   isIdentityChanged,
-  MESSAGE_NOT_SENT,
   messageDraft,
   MessageTooLongError,
   noInput,
+  NOTHING_REPEATED,
+  RECORD_UNREADABLE,
   tooLongText,
+  whyNotSent,
   type AgentMessages,
   type ConversationState,
   type DraftAttachment,
   type Input,
 } from '../agent';
+import type { Preparation } from '../agent/usePreparedPress';
 import { openSharedAgentMessages, type SharedAgentPage } from './openSharedAgentMessages';
 
 interface Box {
@@ -24,11 +27,9 @@ export interface SharedAgentInputSnapshot {
   readonly messages: Input;
   /** Why the last press did nothing. The text is still in the box then. */
   readonly error?: string;
+  /** Another account answered. The page has emptied the box then, not the person. */
+  readonly foreign?: boolean;
 }
-
-/** Another copy of the message can be on its way, so this must not say that it was not sent. */
-const NOTHING_REPEATED =
-  'Nothing was sent again, because this browser can’t save it. Your message may already have arrived.';
 
 const emptyBox: Box = { content: '', attachments: [] };
 export const isEmpty = ({ content, attachments }: Box) =>
@@ -92,20 +93,58 @@ export class SharedAgentInput {
     this.changeBox({ ...box, attachments });
   };
 
-  /** `saved` is called when the message is safe in the tab's record and can leave the box. */
-  readonly send = (text: string, saved: () => void) =>
-    this.press(async () => (await this.open()).send(text, saved), MESSAGE_NOT_SENT);
+  readonly setMessage = (change: (box: Box) => Box) => this.changeBox(change(this.held.box));
+
+  /** Begins a press. Gives what has to happen before `send`, which is nothing once this is open. */
+  readonly begin = (): readonly Preparation[] => {
+    this.publish({ error: undefined, foreign: undefined });
+    return this.sent ? [] : [this.opened];
+  };
+
+  /** If it fails, the page says why, unless the press has ended before that. */
+  private readonly opened: Preparation = async (ended) => {
+    try {
+      await this.open();
+      return true;
+    } catch (error) {
+      if (!ended.aborted) this.sayWhy(error);
+      return false;
+    }
+  };
+
+  /**
+   * Tells whether the message was taken. `saved` is called when it is safe in the tab's record and
+   * can leave the box. Nothing here may wait: the text could change in the box meanwhile.
+   */
+  readonly send = (text: string, saved: () => void): boolean => {
+    try {
+      if (!this.sent?.send(text)) return false;
+      saved();
+      return true;
+    } catch (error) {
+      this.sayWhy(error);
+      return false;
+    }
+  };
+
+  /** The text is too long, or the account or the record of the tab is out of reach. */
+  private sayWhy(error: unknown) {
+    this.publish({ error: this.reason(error) ?? whyNotSent(error) });
+  }
 
   readonly act: AgentMessages['act'] = (id, action) =>
-    this.press(async () => this.sent?.act(id, action), NOTHING_REPEATED);
+    this.press(
+      async () => this.sent?.act(id, action),
+      () => NOTHING_REPEATED,
+    );
 
-  /** It fails if the text is too long, or if the account or the record of the tab is out of reach. */
-  private async press(start: () => Promise<void>, failed: string) {
+  /** It fails if the account or the record of the tab is out of reach. */
+  private async press(start: () => Promise<void>, failed: (error: unknown) => string) {
     this.publish({ error: undefined });
     try {
       await start();
     } catch (error) {
-      this.publish({ error: this.reason(error) ?? failed });
+      this.publish({ error: this.reason(error) ?? failed(error) });
     }
   }
 
@@ -124,13 +163,17 @@ export class SharedAgentInput {
         requireAccess: () => this.access.requireAccess(),
         onAccessDoubt: () => this.access.onAccessDoubt(),
         restore: this.restore,
+        onRecordUnreadable: () => this.publish({ error: RECORD_UNREADABLE }),
       },
       request.signal,
     ).then((messages) => {
       if (request.signal.aborted) messages.close();
       request.signal.throwIfAborted();
       this.sent = messages;
-      const show = () => this.publish({ messages: messages.store.state() });
+      const show = () => {
+        this.publish({ messages: messages.store.state() });
+        if (messages.store.isForeign) this.leaveNothing();
+      };
       messages.store.subscribe(show);
       // A text that was back in the box before a page load is not there any more.
       if (isEmpty(this.held.box)) messages.store.report({ type: 'emptied' });
@@ -140,10 +183,17 @@ export class SharedAgentInput {
     });
     const opening = { result, cancel: () => request.abort() };
     this.opening = opening;
-    result.catch(() => {
-      if (this.opening === opening) this.opening = undefined;
+    result.catch((error: unknown) => {
+      if (this.opening !== opening) return;
+      this.opening = undefined;
+      if (isIdentityChanged(error)) this.leaveNothing();
     });
     return result;
+  }
+
+  /** Another account answers now, so no text of this person stays on the screen. */
+  private leaveNothing() {
+    this.publish({ box: emptyBox, error: new IdentityChangedError().message, foreign: true });
   }
 
   private report(messages: AgentMessages) {

@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE, agentClient } from '../test/agent';
 import { ApiError } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
@@ -12,9 +12,13 @@ import { useAgentController } from './controller';
 import { AgentSurface } from './AgentSurface';
 import { controller } from './AgentSurface.fixture';
 import { stopUnavailable } from './live';
+import { olderProtocol } from './olderProtocol.fixture';
 
 const { announcement } = vi.hoisted(() => ({ announcement: vi.fn() }));
-vi.mock('@react-aria/live-announcer', () => ({ announce: announcement }));
+vi.mock('@react-aria/live-announcer', () => ({
+  announce: announcement,
+  clearAnnouncer: () => {},
+}));
 
 vi.mock('@novnc/novnc', () => ({
   default: class extends EventTarget {
@@ -22,6 +26,7 @@ vi.mock('@novnc/novnc', () => ({
   },
 }));
 
+beforeEach(() => sessionStorage.clear());
 afterEach(() => announcement.mockClear());
 
 it('shows authorized history while later pages load and preserves the editable draft when hydration finishes', async () => {
@@ -30,13 +35,14 @@ it('shows authorized history while later pages load and preserves the editable d
     finish = resolve;
   });
   const client = agentClient({
+    ...olderProtocol(),
     readAgentEvents: vi
       .fn()
       .mockResolvedValueOnce({ items: [], next: 2 })
       .mockReturnValueOnce(laterPage),
   });
   function HydratingAgent() {
-    const controller = useAgentController(client, 'agt_1');
+    const controller = useAgentController(client, 'agt_1', { viewerId: 'alice' });
     return <AgentSurface agentId="agt_1" controller={controller} onNavigate={vi.fn()} />;
   }
   render(
@@ -74,9 +80,9 @@ it('preserves a draft and visible history while incomplete event activity retrie
       throw new ApiError(503, 'Authentication authority is temporarily unavailable.');
     return { items: [] };
   });
-  const client = agentClient({ readAgentEvents });
+  const client = agentClient({ ...olderProtocol(), readAgentEvents });
   function RecoveringAgent() {
-    const controller = useAgentController(client, 'agt_1');
+    const controller = useAgentController(client, 'agt_1', { viewerId: 'alice' });
     return (
       <>
         <button onClick={controller.reload}>Reload conversation</button>
@@ -330,12 +336,12 @@ it('holds approvals while saving and distinguishes pending admission from an act
   expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
-  rerender(draw({ pending: 'send', inputAvailability: { allowed: true } }));
+  rerender(draw({ inputAvailability: { allowed: true } }));
   expect(screen.queryByText('Starting.', { exact: true })).not.toBeInTheDocument();
   expect(within(screen.getByRole('banner')).getByText('Working', { exact: true })).toBeVisible();
   expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();
   expect(draft).toHaveValue('Keep my draft');
-  rerender(draw({ pending: 'send', inputAvailability }, 'run-active'));
+  rerender(draw({ inputAvailability }, 'run-active'));
   expect(screen.queryByRole('button', { name: 'Queue message' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Stop response' })).toBeEnabled();
   fireEvent.keyDown(draft, { key: 'Escape' });

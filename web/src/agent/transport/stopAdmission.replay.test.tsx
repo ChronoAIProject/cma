@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { bubbles, optimisticSetup, setup } from '../AgentSurface.optimistic.fixture';
 import { ApiError } from '@cma/client';
 import { useAgentController } from '../controller';
-import { binding, cursor, harness, item, json, page } from './controller.fixture';
+import { binding, cursor, harness, interruptWith, item, json, page } from './controller.fixture';
 import {
   commandStatus,
   controlReceipt,
@@ -51,7 +51,7 @@ async function active() {
 async function disconnect(h: ReturnType<typeof harness>) {
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(1);
-  // Four clean closes at the same cursor. The next regular reconnect is due in 4 s.
+  // Four clean closes at the same cursor. The next regular reconnect is due in 2.5 s.
   for (const wait of [500, 1000, 2000, 0]) {
     await act(async () => h.end());
     await advance(wait);
@@ -71,7 +71,11 @@ it.each(['Stop', 'Interrupt + Send'])(
     const { h, view, status } = await disconnected();
     const accepted = vi.fn();
     if (action === 'Stop') await act(() => view.result.current.interrupt());
-    else await act(() => view.result.current.interruptWithMessage!('Follow up', accepted));
+    else
+      await act(async () => {
+        await interruptWith(view.result.current.messages, 'Follow up', accepted);
+        await advance(0);
+      });
     expect(h.control).toHaveBeenCalledTimes(action === 'Stop' ? 1 : 0);
     expect(h.interrupt).toHaveBeenCalledTimes(action === 'Stop' ? 0 : 1);
     expect(accepted).toHaveBeenCalledTimes(action === 'Stop' ? 0 : 1);
@@ -104,7 +108,7 @@ it('keeps the regular reconnect deadline if the early tail closes without progre
   await advance(0);
   expect(h.streaming).toBe(true);
   await act(async () => h.end());
-  await advance(3999);
+  await advance(2499);
   expect(h.streaming).toBe(false);
   await advance(1);
   expect(h.streaming).toBe(true);
@@ -116,7 +120,10 @@ it('keeps the regular reconnect deadline if the early tail closes without progre
 it('uses the paired completion if the healthy tail closes after admission', async () => {
   const { h, view, status } = await active();
   vi.useFakeTimers();
-  await act(() => view.result.current.interruptWithMessage!('Follow up'));
+  await act(async () => {
+    await interruptWith(view.result.current.messages, 'Follow up');
+    await advance(0);
+  });
   expect(h.cancel).not.toHaveBeenCalled();
   await act(async () => h.end());
   expect(h.streaming).toBe(false);

@@ -63,8 +63,10 @@ for (const source of ['sending', 'reloaded'] as const) {
         <MessageStream
           conversation={conversation}
           onApproval={vi.fn()}
-          optimisticMessages={
-            source === 'sending' ? [{ id: 'local', content, state: 'sending' }] : undefined
+          sentMessages={
+            source === 'sending'
+              ? [{ id: 'local', text: content, status: 'Sending…', sending: true }]
+              : undefined
           }
         />,
       );

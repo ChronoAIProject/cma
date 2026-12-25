@@ -9,6 +9,7 @@ import { AgentSurface } from './AgentSurface';
 import { useAgentController } from './controller';
 import { useAgentDraft } from './draft';
 import { accessRequests } from './accessRequests';
+import { olderProtocol } from './olderProtocol.fixture';
 import { binding, cursor, harness, incarnation, json, page } from './transport/controller.fixture';
 
 afterEach(() => {
@@ -20,7 +21,7 @@ afterEach(() => {
 it('preserves the same draft and uploaded attachment while opening and closing the model dialog and sends them unchanged', async () => {
   const user = userEvent.setup();
   vi.spyOn(connectionClient, 'check').mockResolvedValue({
-    owner: 'owner',
+    owner: 'alice',
     ready: true,
     checked_at: '2026-11-03T10:00:00Z',
     services: [],
@@ -38,6 +39,7 @@ it('preserves the same draft and uploaded attachment while opening and closing t
     sha256: 'a'.repeat(64),
   });
   const client = agentClient({
+    ...olderProtocol(),
     readAgentSettings: async () => ({
       model: 'gpt-6',
       reasoning_effort: 'high',
@@ -49,12 +51,12 @@ it('preserves the same draft and uploaded attachment while opening and closing t
     runAgent,
   });
   function Agent() {
-    const controller = useAgentController(client, 'agt_1', { viewerId: 'owner' });
+    const controller = useAgentController(client, 'agt_1', { viewerId: 'alice' });
     return (
       <CmaClientProvider client={client}>
         <AgentSurface
           agentId="agt_1"
-          viewerId="owner"
+          viewerId="alice"
           lifecycleClient={client}
           controller={controller}
 
@@ -229,6 +231,18 @@ it.each([
     if (!loadingHistory) await waitFor(() => expect(transport.streaming).toBe(true));
     const field = await screen.findByRole('textbox', { name: 'Message' });
     fireEvent.change(field, { target: { value: 'Use my selected model' } });
+    // Until the settings are confirmed the message stays where it was written.
+    const expectHeld = () => {
+      expect(field).toHaveValue('Use my selected model');
+      expect(
+        screen.queryByText('Use my selected model', { selector: ':not(textarea)' }),
+      ).toBeNull();
+      expect(screen.getByRole('button', { name: /^(Send|Queue) message$/ })).toHaveAttribute(
+        'aria-busy',
+        'true',
+      );
+      expect(transport.post).not.toHaveBeenCalled();
+    };
     await user.click(await screen.findByRole('button', { name: /^Model and reasoning effort:/ }));
     if (effort) {
       const slider = await screen.findByRole('slider', { name: 'Reasoning effort' });
@@ -242,8 +256,7 @@ it.each([
       await waitFor(() => expect(send).toBeEnabled());
       await user.click(send);
       if (!live) expect(update).not.toHaveBeenCalled();
-      expect(field).toHaveValue('');
-      expect(screen.getByText('Use my selected model')).toBeVisible();
+      expectHeld();
       if (!live) {
         await act(async () => finishHistory());
         await waitFor(() => expect(transport.streaming).toBe(true));
@@ -261,11 +274,9 @@ it.each([
     }
     const sendLabel = queued ? 'Queue message' : 'Send message';
     if (!loadingHistory) await user.click(screen.getByRole('button', { name: sendLabel }));
-    expect(screen.getByText('Use my selected model', { selector: ':not(textarea)' })).toBeVisible();
-    expect(field).toHaveValue('');
+    expectHeld();
     fireEvent.keyDown(field, { key: 'Enter' });
-    expect(screen.getAllByText('Use my selected model')).toHaveLength(1);
-    expect(transport.post).not.toHaveBeenCalled();
+    expectHeld();
     if (result === 'late' || result === 'pending') {
       if (result === 'pending') await act(async () => finish());
       await act(async () => vi.advanceTimersByTimeAsync(15000));

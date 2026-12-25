@@ -287,6 +287,7 @@
     "spec": "e2e/single-command.check.ts",
     "projects": ["manual", "automatic"],
     "titles": [
+      "LOCAL a quiet reconnect leaves no notice",
       "LOCAL cancel lost before admission waits for a press after a reload",
       "LOCAL cancel reaches the next replica when the first is lost before admission",
       "LOCAL cancel survives a reload while its answer is awaited",
@@ -294,8 +295,10 @@
       "LOCAL second cancel press by keyboard while sending",
       "LOCAL second send press by click while sending",
       "LOCAL second send press by keyboard while sending",
+      "LOCAL send lost before admission goes out with the same key",
+      "LOCAL send lost before admission goes out with the same key after a reload",
       "LOCAL send survives a reload while its answer is awaited",
-      "LOCAL send with a lost answer blocks another message until it is recovered"
+      "LOCAL send with a lost answer leaves the box free and is found by one press"
     ]
   },
   {

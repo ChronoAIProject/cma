@@ -5,9 +5,9 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { agentClient } from '../test/agent';
 import { Composer } from './Composer';
 import type { ComposerSuggestionEditorHandle } from './ComposerSuggestionEditor';
-import { QueuedInputOutcomes } from './QueuedInputOutcomes';
 import { useAgentDraft } from './draft';
 import { agentDraftKey, readAgentDraft } from './draftStorage';
+import { aPress } from './messagePress.fixture';
 
 beforeEach(() => sessionStorage.clear());
 
@@ -19,20 +19,14 @@ function setup() {
     const editorRef = useRef<ComposerSuggestionEditorHandle>(null);
     return (
       <>
-        <QueuedInputOutcomes
-          items={[
-            {
-              commandId: 'cmd_expired',
-              responseId: 'resp_expired',
-              kind: 'expired',
-              terminal: true,
-              input: 'Original message\nwith a second line',
-            },
-          ]}
-          onRefresh={vi.fn()}
-          onRestore={(text) => editorRef.current?.restore(text, () => {})}
-          restoreDisabled={draft.recoveryBlocked || pending}
-        />
+        <button
+          disabled={draft.recoveryBlocked || pending}
+          onClick={() =>
+            editorRef.current?.restore('Original message\nwith a second line', () => {})
+          }
+        >
+          Restore to draft
+        </button>
         <button
           onClick={() =>
             draft.setAttachments([
@@ -52,7 +46,7 @@ function setup() {
           draft={draft}
           status="ready"
           running={false}
-          requestPending={pending}
+          sending={pending}
           inputAvailability={{ allowed: true }}
           busy={false}
           onSend={send}
@@ -77,10 +71,7 @@ it('restores and focuses an empty composer, persists through reload, and waits f
   expect(field()).toHaveValue('Original message\nwith a second line');
   expect(send).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-  expect(send).toHaveBeenCalledExactlyOnceWith(
-    'Original message\nwith a second line',
-    expect.any(Function),
-  );
+  expect(send).toHaveBeenCalledExactlyOnceWith('Original message\nwith a second line', aPress);
 });
 
 it('defaults to Keep editing and appends only after a separate explicit choice', async () => {

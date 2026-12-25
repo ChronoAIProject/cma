@@ -51,10 +51,9 @@ type MessageGates = Pick<
   | 'queueWhileStarting'
   | 'steeringMode'
   | 'controlsUnavailable'
-  | 'starting'
   | 'busy'
-  | 'requestPending'
-  | 'inputCoolingDown'
+  | 'sending'
+  | 'waiting'
   | 'fundingBlocked'
   | 'inputAvailability'
   | 'draft'
@@ -69,28 +68,20 @@ type DraftDispatch =
       readonly start: NonNullable<ComposerProps['firstTextSend']>['start'];
     };
 
-export function messageCapability(gates: MessageGates, submitting: boolean) {
-  const { status, running, queueWhileRunning, starting, busy, requestPending, firstTextSend } =
-    gates;
+export function messageCapability(gates: MessageGates) {
+  const { status, running, queueWhileRunning, busy, firstTextSend } = gates;
   const recoveryBlocked = gates.draft?.recoveryBlocked === true;
   const inputBlocked = !gates.inputAvailability.allowed || recoveryBlocked;
-  const preparing = status === 'starting' && gates.queueWhileStarting;
-  const usable = canMessage(status) || preparing === true;
+  const starting = status === 'starting' && gates.queueWhileStarting === true;
+  const usable = canMessage(status) || starting;
   const steering =
     running && queueWhileRunning && gates.steeringMode !== 'send'
       ? (gates.steeringMode ?? 'queue')
       : undefined;
   const controlsBlocked =
     (running && !queueWhileRunning) || (steering === 'interrupt' && gates.controlsUnavailable);
-  const locked = submitting || requestPending === true;
-  const canDispatch =
-    usable &&
-    !controlsBlocked &&
-    !locked &&
-    !starting &&
-    !busy &&
-    !gates.fundingBlocked &&
-    !gates.inputCoolingDown;
+  const locked = gates.sending === true;
+  const canDispatch = usable && !controlsBlocked && !locked && !busy && !gates.fundingBlocked;
   const canQuickSend = canDispatch && !inputBlocked;
   const mode = canQuickSend ? (steering ?? 'send') : 'draft-only';
   const canEditCommands = usable && !inputBlocked && !busy && !locked;
@@ -116,15 +107,19 @@ export function messageCapability(gates: MessageGates, submitting: boolean) {
     steering,
     canQuickSend,
     canEditCommands,
-    canFocus: canEditCommands && !controlsBlocked && !starting,
+    canFocus: canEditCommands && !controlsBlocked,
     restoreDisabled: !usable || inputBlocked || locked,
     attachmentsLocked: locked,
-    attachmentEnabled:
-      (status === 'ready' || status === 'working') && !inputBlocked && !starting && !busy,
+    attachmentEnabled: (status === 'ready' || status === 'working') && !inputBlocked && !busy,
     forMessage(facts: Parameters<typeof dispatchFor>[0]) {
       const dispatch = dispatchFor(facts);
-      const draftOnly = usable && mode === 'draft-only' && dispatch.kind === 'blocked';
-      const steeringHint = usable && !draftOnly && !preparing ? steering : undefined;
+      // A text that waits to go out is more than a draft.
+      const draftOnly =
+        usable &&
+        mode === 'draft-only' &&
+        dispatch.kind === 'blocked' &&
+        gates.waiting?.text !== 'in-box';
+      const steeringHint = usable && !draftOnly && !starting ? steering : undefined;
       const inputPlaceholder =
         steeringHint === 'interrupt'
           ? 'Interrupt with a new message'
@@ -166,7 +161,7 @@ export function ComposerStatusNotice({
   id,
   notice,
 }: {
-  readonly id: string;
+  readonly id?: string;
   readonly notice?: string;
 }) {
   return (

@@ -2,34 +2,33 @@ import type { ConversationMessage, ConversationState, ToolCall } from './model';
 import {
   groupToolCalls,
   type Entry,
-  type OptimisticEntry,
+  type SentEntry,
+  type SentMessage,
   type TimelineEntry,
   type TimelineItem,
 } from './timeline';
-import type { OptimisticMessage } from './optimisticMessages';
 import { isPendingTool, toolOutcome } from './toolStatus';
 
 const entryCache = new WeakMap<Entry['item'], Entry>();
-const emptyTail: readonly OptimisticMessage[] = [];
+const emptyTail: readonly SentMessage[] = [];
 
 /** React identity follows a turn across its live and durable message ids. */
 export function messageStreamKey(item: TimelineItem): string {
   if (item.kind === 'tools') return item.id;
-  if (item.kind === 'optimistic') return optimisticStreamKey(item.item);
+  if (item.kind === 'sent') return sentMessageKey(item.item);
   if (item.kind === 'message') {
     const message = item.item;
-    if (isOpeningInput(message)) return `input:${message.commandId}:${message.responseId}`;
+    if (isOpeningInput(message)) return inputKey(message.commandId);
     if (message.renderKey !== undefined) return `message:${message.renderKey}`;
   }
   return `${item.kind}:${item.item.id}`;
 }
 
-export function optimisticStreamKey(message: OptimisticMessage) {
-  const { receipt } = message;
-  return receipt && 'commandId' in receipt
-    ? `input:${receipt.commandId}:${receipt.responseId}`
-    : `local:${message.id}`;
-}
+/** A message keeps its row when the conversation takes it over. */
+const inputKey = (commandId: string) => `input:${commandId}`;
+
+export const sentMessageKey = ({ id, commandId }: SentMessage) =>
+  commandId === undefined ? `local:${id}` : inputKey(commandId);
 
 function isOpeningInput(
   message: ConversationMessage,
@@ -42,28 +41,19 @@ function isOpeningInput(
   );
 }
 
-function bindOptimisticInputs(
-  conversation: ConversationState,
-  optimistic: readonly OptimisticMessage[],
-) {
-  const bound: OptimisticEntry[] = [];
-  const tail: OptimisticMessage[] = [];
-  for (const message of optimistic) {
-    const { receipt } = message;
+/** An accepted message whose response is known stands at the start of that turn. */
+function bindSentMessages(conversation: ConversationState, sent: readonly SentMessage[]) {
+  const bound: SentEntry[] = [];
+  const tail: SentMessage[] = [];
+  for (const item of sent) {
+    const { commandId } = item;
     const binding =
-      receipt && 'commandId' in receipt
-        ? (conversation.pendingResponseBindings?.get(receipt.commandId) ??
-          conversation.responseBinding)
-        : undefined;
-    if (
-      message.state === 'accepted' &&
-      receipt &&
-      'commandId' in receipt &&
-      binding?.commandId === receipt.commandId &&
-      binding.responseId === receipt.responseId
-    )
-      bound.push({ kind: 'optimistic', item: message, runId: String(binding.turnSequence) });
-    else tail.push(message);
+      commandId === undefined
+        ? undefined
+        : (conversation.pendingResponseBindings?.get(commandId) ?? conversation.responseBinding);
+    if (binding && binding.commandId === commandId)
+      bound.push({ kind: 'sent', item, runId: String(binding.turnSequence) });
+    else tail.push(item);
   }
   return { bound, tail };
 }
@@ -93,19 +83,12 @@ function samePosition(previous: Entry, next: Entry) {
   );
 }
 
-function sameOptimisticPresentation(previous: OptimisticMessage, next: OptimisticMessage) {
-  return (
-    previous.id === next.id &&
-    previous.content === next.content &&
-    previous.at === next.at &&
-    previous.state === next.state &&
-    previous.queued === next.queued
-  );
-}
+const sameSentMessage = (previous: SentMessage, next: SentMessage) =>
+  previous.id === next.id && previous.text === next.text && previous.status === next.status;
 
 function placeOpeningInputs(
   entries: readonly Entry[],
-  bound: readonly OptimisticEntry[],
+  bound: readonly SentEntry[],
 ): TimelineEntry[] {
   const ordered = [...entries].sort(
     (left, right) => (left.item.order ?? 0) - (right.item.order ?? 0),
@@ -130,13 +113,13 @@ function placeOpeningInputs(
   return result;
 }
 
-function layout(entries: readonly Entry[], bound: readonly OptimisticEntry[]) {
+function layout(entries: readonly Entry[], bound: readonly SentEntry[]) {
   const ordered = placeOpeningInputs(entries, bound);
   const finalReply = new Map<string, string>();
   const continued = new Set<string>();
   let previousRole: 'user' | 'assistant' | undefined;
   for (const current of ordered) {
-    if (current.kind === 'optimistic') previousRole = 'user';
+    if (current.kind === 'sent') previousRole = 'user';
     if (current.kind !== 'message') continue;
     const message = current.item;
     if (message.role === 'assistant' && message.runId !== undefined && !message.liveOnly)
@@ -149,7 +132,7 @@ function layout(entries: readonly Entry[], bound: readonly OptimisticEntry[]) {
   items.forEach((item, index) => {
     if (item.kind === 'tools')
       for (const tool of item.items) positions.set(`tool:${tool.id}`, index);
-    else if (item.kind === 'optimistic') positions.set(messageStreamKey(item), index);
+    else if (item.kind === 'sent') positions.set(messageStreamKey(item), index);
     else positions.set(`${item.kind}:${item.item.id}`, index);
   });
   return { items, positions, finalReply, continued, tail: emptyTail };
@@ -162,17 +145,17 @@ export function createStreamTimeline() {
         conversation: ConversationState;
         showLiveCommands: boolean;
         entries: readonly Entry[];
-        bound: readonly OptimisticEntry[];
+        bound: readonly SentEntry[];
         projection: ReturnType<typeof layout>;
       }
     | undefined;
   const project = (
     conversation: ConversationState,
     showLiveCommands = false,
-    optimistic: readonly OptimisticMessage[] = [],
+    sent: readonly SentMessage[] = [],
   ) => {
     const before = previous?.conversation;
-    const { bound, tail } = bindOptimisticInputs(conversation, optimistic);
+    const { bound, tail } = bindSentMessages(conversation, sent);
     const boundMoved =
       previous?.bound.length !== bound.length ||
       bound.some((entry, index) => {
@@ -185,9 +168,7 @@ export function createStreamTimeline() {
       });
     const updatedBound = boundMoved
       ? []
-      : bound.filter(
-          (entry, index) => !sameOptimisticPresentation(previous!.bound[index]!.item, entry.item),
-        );
+      : bound.filter((entry, index) => !sameSentMessage(previous!.bound[index]!.item, entry.item));
     if (before?.agentIncarnation !== conversation.agentIncarnation) liveCommands.clear();
     const activeRunId = conversation.activeRunId;
     for (const tool of conversation.toolCalls) {

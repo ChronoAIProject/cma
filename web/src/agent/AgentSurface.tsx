@@ -1,3 +1,4 @@
+import { OtherAccount } from '../connections/otherAccount';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { AgentPreparationBoundary } from './AgentPreparationBoundary';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
@@ -48,7 +49,9 @@ export function AgentSurface(props: AgentSurfaceProps) {
       onRetry={props.controller.reload}
       onBack={() => props.onNavigate({ kind: 'inventory' })}
     >
-      <AgentPreparationBoundary {...props} />
+      <OtherAccount value={props.controller.accountChanged}>
+        <AgentPreparationBoundary {...props} />
+      </OtherAccount>
     </AgentDetailBoundary>
   );
 }

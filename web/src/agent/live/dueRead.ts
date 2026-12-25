@@ -71,8 +71,6 @@ export class DueRead {
     const next = await this.read(run.signal);
     if (this.running !== run) return;
     this.running = undefined;
-    // A read that failed can leave requests behind that nobody waits for any more.
-    run.abort();
     if (next === undefined) this.watch();
     else this.request(Date.now() + next);
   }

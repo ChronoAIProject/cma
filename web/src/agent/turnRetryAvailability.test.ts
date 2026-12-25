@@ -3,7 +3,8 @@ import { AGENT_DETAIL } from '../test/agent';
 import { workspaceFixture } from '../test/hierarchy';
 import { controller } from './AgentSurface.fixture';
 import type { AgentController } from './controllerTypes';
-import { stopUnavailable } from './live';
+import { noInput, stopUnavailable } from './live';
+import type { Delivery, InputMessage } from './live/input';
 import { turnTimeoutFixture } from './turnTimeout.fixture';
 import { turnRetryAvailable } from './turnRetryAvailability';
 
@@ -14,17 +15,22 @@ const ready = () =>
     workspace: workspaceFixture(),
     conversation: turnTimeoutFixture(),
   });
-const queuedInputs = {
-  items: [
-    { responseId: 'resp_queued', commandId: 'cmd_queued', revision: 1, input: 'Keep queued' },
-  ],
-  outcomes: [],
-  managedCommandIds: new Set(['cmd_queued']),
-  edit: vi.fn(),
-  remove: vi.fn(),
-  recover: vi.fn(),
-  refresh: vi.fn(),
+const waiting: InputMessage = {
+  id: 'cmd_queued',
+  text: 'Keep queued',
+  delivery: {
+    phase: 'accepted',
+    commandId: 'cmd_queued',
+    waiting: { responseId: 'resp_queued', revision: 1, place: 0 },
+  },
 };
+const own = (delivery: Delivery): InputMessage => ({
+  id: 'key-1',
+  text: 'Hello',
+  request: { kind: 'message' },
+  delivery,
+});
+const holding = (...messages: InputMessage[]) => ({ input: { ...noInput, messages } });
 
 it('allows local preparation only with a ready authorized history and usable draft', () => {
   expect(turnRetryAvailable(ready(), true)).toBe(true);
@@ -35,6 +41,7 @@ it('allows local preparation only with a ready authorized history and usable dra
       attachments: [],
       setContent: vi.fn(),
       setAttachments: vi.fn(),
+      setMessage: vi.fn(),
       recoveryBlocked: true,
     }),
   ).toBe(false);
@@ -42,29 +49,30 @@ it('allows local preparation only with a ready authorized history and usable dra
 });
 
 it.each([
-  { pending: 'send' },
-  { pendingMessage: 'Unconfirmed input' },
-  { checkingInputReceipt: true },
+  { pending: 'restart' },
   { pendingControl: true },
-  { acceptedMessage: 'Accepted original' },
-  { acceptedSteeringMessage: 'Accepted steering' },
-  { acceptedInterruptionMessage: 'Accepted interruption' },
   { controlBaselineReady: false },
   { inputAvailability: { allowed: false, notice: 'The previous turn is not safe to reuse.' } },
-  { queuedInputs },
-  { queuedInputs: { ...queuedInputs, items: [], error: 'Queue status unknown' } },
+  holding(own({ phase: 'sending' })),
+  holding(own({ phase: 'unconfirmed' })),
+  holding(own({ phase: 'checking' })),
+  holding(own({ phase: 'accepted', commandId: 'cmd_1' })),
+  holding(waiting),
+  { listUnreadable: true },
 ] satisfies Partial<AgentController>[])(
   'does not prepare over uncertain/admitted work or a server gate %#',
   (overrides) => {
     const state = { ...ready(), ...overrides };
-    const snapshot = state.queuedInputs?.items;
     expect(turnRetryAvailable(state, true)).toBe(false);
-    expect(state.queuedInputs?.items).toBe(snapshot);
-    expect(state.send).not.toHaveBeenCalled();
-    for (const action of [queuedInputs.edit, queuedInputs.remove, queuedInputs.recover])
-      expect(action).not.toHaveBeenCalled();
+    for (const command of [state.messages.send, state.messages.act, state.messages.change])
+      expect(command).not.toHaveBeenCalled();
   },
 );
+
+it('is there when the only message left can start nothing any more', () => {
+  const state = { ...ready(), ...holding(own({ phase: 'refused' })) };
+  expect(turnRetryAvailable(state, true)).toBe(true);
+});
 
 it.each(['loading', 'unavailable'] as const)('waits for complete history when %s', (history) => {
   const original = ready();

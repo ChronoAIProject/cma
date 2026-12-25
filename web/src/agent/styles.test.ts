@@ -19,6 +19,36 @@ function declaration(rules: CSSRuleList, selector: string): CSSStyleDeclaration 
   return (rule as CSSStyleRule).style;
 }
 
+/** The cards between the conversation and the message box, from the top of the screen down. */
+function onScreen(cards: readonly string[]) {
+  const style = document.createElement('style');
+  style.textContent = readFileSync(
+    resolve(process.cwd(), 'src/agent/TurnLayout.module.css'),
+    'utf8',
+  );
+  const stack = document.createElement('div');
+  stack.className = 'inputStack';
+  for (const card of [...cards, 'composer'])
+    stack.append(Object.assign(document.createElement('div'), { className: card }));
+  document.body.append(style, stack);
+  const order = (card: Element) => Number(getComputedStyle(card).order || 0);
+  const names = [...stack.children]
+    .sort((left, right) => order(left) - order(right))
+    .map(({ className }) => className);
+  if (getComputedStyle(stack).flexDirection === 'column-reverse') names.reverse();
+  style.remove();
+  stack.remove();
+  return names;
+}
+
+it('keeps the order of the other cards when a message joins them', () => {
+  const others = ['funding', 'queuedMessages', 'unappliedQueuedEdits'];
+  expect(onScreen(others)).toEqual([...others, 'composer']);
+  const joined = ['funding', 'messagesPlacement', 'queuedMessages', 'unappliedQueuedEdits'];
+  expect(onScreen(joined)).toEqual([...joined, 'composer']);
+  expect(onScreen(['messagesPlacement'])).toEqual(['messagesPlacement', 'composer']);
+});
+
 describe('conversation geometry with readable labels', () => {
   it('draws one rounded Composer box with a bounded scrolling draft', () => {
     const rules = sheet('Composer.css');

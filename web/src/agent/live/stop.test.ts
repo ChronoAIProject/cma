@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { random } from './random.fixture';
 import {
   changeStop,
   currentStop,
@@ -360,9 +361,11 @@ describe('a plain Stop and a message that interrupts the same response', () => {
 
   it('starts no plain Stop while one is on its way', () => {
     const may = (phase: Phase, event: Partial<StopEvent>) =>
-      mayRequestStop(at(phase), { type: 'pressed', target, ...event } as Parameters<
-        typeof mayRequestStop
-      >[1]);
+      mayRequestStop(
+        at(phase),
+        { type: 'pressed', target, ...event } as Parameters<typeof mayRequestStop>[1],
+        0,
+      );
     for (const phase of allPhases) {
       const waits = phase === 'stopping' || phase === 'overdue';
       expect(may(phase, {}), phase).toBe(!waits);
@@ -372,6 +375,68 @@ describe('a plain Stop and a message that interrupts the same response', () => {
       expect(may(phase, { target: other }), phase).toBe(true);
     }
   });
+});
+
+describe('a response that cannot be stopped now', () => {
+  const press = { type: 'pressed', target } as const;
+
+  it.each(['checking', 'checking-access', 'unbound'] as const)(
+    'takes no press, but a message that interrupts it (%s)',
+    (reason) => {
+      const blocked = changeStop(at('ready'), { type: 'availability', reason }, 0);
+      expect(mayRequestStop(blocked, press, 0)).toBe(false);
+      expect(mayRequestStop(blocked, { ...press, withMessage: true }, 0)).toBe(true);
+    },
+  );
+
+  it('takes the next step only when the time that the server has named is over', () => {
+    const waiting = changeStop(
+      at('sending'),
+      { type: 'settled', target, saved: [{ state: 'repeatable', retryAt: 5 }] },
+      0,
+    );
+    const again = { type: 'continued', target, action: 'retry' } as const;
+    for (const step of [press, again]) {
+      expect(mayRequestStop(waiting, step, 4)).toBe(false);
+      expect(mayRequestStop(waiting, step, 5)).toBe(true);
+    }
+  });
+
+  it.each(['inactive', 'unsupported'] as const)(
+    'keeps what a press has learned until there is another response or a new reading (%s)',
+    (refused) => {
+      const learned = changeStop(at('sending'), { type: 'settled', target, refused }, 0);
+      expect(stopState(learned)).toEqual({ phase: 'unavailable', reason: refused });
+      expect(stopView(stopState(learned))).toMatchObject({
+        enabled: false,
+        text: expect.any(String) as string,
+      });
+      expect(mayRequestStop(learned, press, 0)).toBe(false);
+      const again: readonly StopEvent[] = [
+        { type: 'response', target: other },
+        { type: 'renewed' },
+      ];
+      for (const event of again)
+        expect(stopState(changeStop(learned, event, 0))).toEqual(phases.ready);
+      expect(stopState(changeStop(learned, { type: 'availability' }, 0))).toEqual(
+        stopState(learned),
+      );
+    },
+  );
+});
+
+it('offers "Check status" again only after the conversation was read', () => {
+  const next = { action: 'reload', label: 'Check status' };
+  for (const phase of ['overdue', 'failed'] as const) {
+    const before = at(phase);
+    expect(stopView(stopState(before)).next).toEqual(next);
+    const reading = changeStop(before, { type: 'rereading', active: true }, 0);
+    expect(stopView(stopState(reading)).next).toEqual({ ...next, working: true });
+    // One object for one state, because screens compare it.
+    expect(stopState(reading)).toBe(stopState(reading));
+    const after = changeStop(reading, { type: 'rereading', active: false }, 0);
+    expect(stopState(after)).toBe(stopState(before));
+  }
 });
 
 describe('a Stop of the older protocol, which names no command', () => {
@@ -387,8 +452,8 @@ describe('a Stop of the older protocol, which names no command', () => {
   it('can be asked again only after 30 seconds', () => {
     const waiting = accept(0);
     expect(changeStop(waiting, { type: 'pressed', target: early }, 1)).toBe(waiting);
-    expect(mayRequestStop(waiting, { type: 'pressed', target: early })).toBe(false);
-    expect(mayRequestStop(late, { type: 'pressed', target: early })).toBe(true);
+    expect(mayRequestStop(waiting, { type: 'pressed', target: early }, 0)).toBe(false);
+    expect(mayRequestStop(late, { type: 'pressed', target: early }, 0)).toBe(true);
     expect(stopView(stopState(waiting)).enabled).toBe(false);
     expect(stopView(stopState(late))).toEqual({
       label: 'Stop response',
@@ -493,15 +558,6 @@ describe('what a screen shows', () => {
   });
 });
 
-/** A small seeded generator keeps a failing sequence repeatable. */
-function random(seed: number) {
-  let state = seed;
-  return (count: number) => {
-    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
-    return Math.floor((state / 2_147_483_648) * count);
-  };
-}
-
 /**
  * A tab, its saved records and a server, driven the way the transport drives them: a request is
  * reported when it starts and when it ends, and its end reports what is saved then. The tab has
@@ -545,7 +601,7 @@ function world(seed: number) {
       kind === 'press'
         ? { type: 'pressed', target: about, withMessage }
         : { type: 'continued', target: about, action: kind, withMessage };
-    if (!mayRequestStop(stop, event)) return;
+    if (!mayRequestStop(stop, event, now)) return;
     request = { kind, withMessage, target: about };
     // The tab refuses a plain Stop while a message is unresolved.
     if (kind !== 'check' && (withMessage || message?.state !== 'repeatable')) {

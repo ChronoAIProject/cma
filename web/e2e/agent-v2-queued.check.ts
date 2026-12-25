@@ -45,7 +45,8 @@ test('LOCAL: a parked message still needs review after reload without replay or 
 
     await page.reload();
     await expect(review).toBeVisible();
-    expect(commandReads).toEqual(['GET', 'GET']);
+    // What was saved stands there before the question goes out.
+    await expect.poll(() => commandReads).toEqual(['GET', 'GET']);
     expect(fixture.writes.map(({ path }) => path)).toEqual([
       '/api/v2/agents/agt_contract/responses',
     ]);
@@ -126,6 +127,7 @@ for (const theme of ['light', 'dark']) {
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       const saved = page.getByRole('textbox', { name: 'Edit awaiting confirmation' });
       await expect(saved).toHaveValue(text);
+      await expect.poll(() => edits.length).toBe(1);
       await page.reload();
       await expect(saved).toHaveValue(text);
       await expect(saved).toHaveAttribute('readonly', '');
@@ -179,6 +181,56 @@ for (const theme of ['light', 'dark']) {
     }
   });
 }
+
+test('LOCAL: keep a saved edit that a reload cuts off before it leaves', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  fixture.queued.enabled = true;
+  fixture.append(
+    { type: 'turn_started', turn_sequence: 1 },
+    { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
+  );
+  const text = 'Revised instruction';
+  const edits: unknown[] = [];
+  let answering = true;
+  try {
+    await fixture.route(page, baseURL!);
+    await page.route('**/responses/resp_1/queued-input', async (route) => {
+      edits.push((route.request().postDataJSON() as { text: string }).text);
+      await route.fulfill({ status: 503, json: {} });
+    });
+    // The page asks who is signed in before every edit.
+    await page.route('**/auth/session', (route) =>
+      answering ? route.fallback() : new Promise<void>(() => undefined),
+    );
+    await page.goto('/agents/agt_contract');
+    await page
+      .getByRole('textbox', { name: 'Message', exact: true })
+      .fill('Original queued message');
+    await page.getByRole('button', { name: 'Queue message', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit queued message content' }).click();
+    await page.getByRole('textbox', { name: 'Queued message', exact: true }).fill(text);
+    answering = false;
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    // Whether the page still notices that the check was cut off differs from one reload to the next.
+    const saved = page.getByRole('textbox', {
+      name: /^(Edit awaiting confirmation|Unapplied edit)$/,
+    });
+    await expect(saved).toHaveValue(text);
+    answering = true;
+    await page.reload();
+    await expect(saved).toHaveValue(text);
+    expect(edits).toEqual([]);
+    await page.getByRole('button', { name: 'Retry edit', exact: true }).click();
+    await expect.poll(() => edits).toEqual([text]);
+    await expect(saved).toHaveValue(text);
+    expect(fixture.writes).toHaveLength(1);
+  } finally {
+    await fixture.close(page);
+  }
+});
 
 for (const theme of ['light', 'dark']) {
   test(`LOCAL ${theme}: cancel a queued message and recover its exact lost receipt`, async ({
@@ -315,11 +367,11 @@ for (const theme of ['light', 'dark']) {
                 },
               }
             : {
-                status: 404,
+                status: 503,
                 json: {
                   error: {
-                    type: 'invalid_request_error',
-                    code: 'not_found',
+                    type: 'server_error',
+                    code: 'response_unavailable',
                     message: 'Unavailable',
                     param: null,
                   },
@@ -335,9 +387,9 @@ for (const theme of ['light', 'dark']) {
       await expect(
         outcomes.getByRole('button', { name: 'Restore to draft', exact: true }),
       ).toHaveCount(0);
-      await expect(outcomes.getByRole('button', { name: 'Copy message', exact: true })).toHaveCount(
-        0,
-      );
+      await expect(
+        outcomes.getByRole('button', { name: 'Copy message', exact: true }),
+      ).toBeVisible();
       expect(fixture.writes).toHaveLength(1);
       expired = true;
       await outcomes.getByRole('button', { name: 'Refresh status', exact: true }).click();
@@ -380,30 +432,13 @@ for (const theme of ['light', 'dark']) {
       expect(fixture.writes).toHaveLength(1);
       await page.reload();
       await expect(field).toHaveValue('Retain this admitted instruction');
-      await expect(restore).toBeEnabled();
+      // The text stands in the box, so it does not have to be restored a second time.
+      await expect(restore).toHaveCount(0);
       await page.evaluate(
         (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
         theme === 'dark',
       );
       await field.fill('Keep the current draft');
-      await restore.click();
-      const dialog = page.getByRole('dialog', { name: 'Keep your draft?', exact: true });
-      await expect(dialog.getByRole('button', { name: 'Keep editing', exact: true })).toBeFocused();
-      await page.screenshot({
-        path: info.outputPath(`restore-confirmation-${theme}-320.png`),
-        animations: 'disabled',
-      });
-      await page.keyboard.press('Enter');
-      await expect(dialog).toHaveCount(0);
-      await expect(field).toHaveValue('Keep the current draft');
-      await restore.click();
-      await dialog.getByRole('button', { name: 'Add to current draft', exact: true }).click();
-      await expect(dialog).toHaveCount(0);
-      await expect(field).toBeFocused();
-      await expect(field).toHaveValue('Keep the current draft\nRetain this admitted instruction');
-      expect(fixture.writes).toHaveLength(1);
-      await page.reload();
-      await expect(field).toHaveValue('Keep the current draft\nRetain this admitted instruction');
       await page.evaluate(
         (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
         theme === 'dark',
@@ -411,9 +446,7 @@ for (const theme of ['light', 'dark']) {
       expect(fixture.writes).toHaveLength(1);
       await page.getByRole('button', { name: 'Queue message', exact: true }).click();
       await expect.poll(() => fixture.writes.length).toBe(2);
-      expect(fixture.writes[1]!.body.input).toBe(
-        'Keep the current draft\nRetain this admitted instruction',
-      );
+      expect(fixture.writes[1]!.body.input).toBe('Keep the current draft');
       expect(fixture.writes[1]!.key).toBeTruthy();
       expect(fixture.writes[1]!.key).not.toBe(fixture.writes[0]!.key);
       expect(fixture.boundary.unexpected).toEqual([]);
@@ -470,25 +503,25 @@ for (const delivery of ['runtime_lost', 'recovery_required'] as const) {
       const outcomes = page.getByRole('region', { name: 'Message status', exact: true });
       await expect(
         outcomes.getByText(
-          'Message execution could not be confirmed. Review the conversation before trying again.',
+          'We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
         ),
       ).toBeVisible();
       await expect(outcomes.getByText('Retain the uncertain original')).toBeVisible();
       await expect(
         outcomes.getByRole('button', { name: 'Restore to draft', exact: true }),
       ).toHaveCount(0);
-      await expect(outcomes.getByRole('button', { name: 'Copy message', exact: true })).toHaveCount(
-        0,
-      );
+      await expect(
+        outcomes.getByRole('button', { name: 'Copy message', exact: true }),
+      ).toBeVisible();
       await expect(field).toHaveValue('');
       await page.reload();
       await expect(outcomes.getByText('Retain the uncertain original')).toBeVisible();
       await expect(
         outcomes.getByRole('button', { name: 'Restore to draft', exact: true }),
       ).toHaveCount(0);
-      await expect(outcomes.getByRole('button', { name: 'Copy message', exact: true })).toHaveCount(
-        0,
-      );
+      await expect(
+        outcomes.getByRole('button', { name: 'Copy message', exact: true }),
+      ).toBeVisible();
       expect(fixture.writes).toHaveLength(1);
       expect(fixture.boundary.unexpected).toEqual([]);
       expect(fixture.boundary.errors).toEqual([]);

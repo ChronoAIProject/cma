@@ -95,6 +95,17 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
     const text = 'Revised instruction\n保留原文';
     let conflict = true;
     let needsReview = false;
+    /** The Agent has taken the message. Its turn begins as soon as the running one has ended. */
+    const inReview = () => {
+      const started = fixture.items.find((item) => item.response_binding?.command_id === 'cmd_1');
+      return {
+        ...commandStatus(fixture.started),
+        turn_sequence: started?.response_binding?.turn_sequence ?? fixture.items.length + 2,
+        observed_cursor: started ? fixture.items.length : null,
+        delivery: 'recovery_required',
+        review_required: true,
+      };
+    };
     try {
       await fixture.route(page, baseURL!);
       await page.route('**/command-reviews*', (route) =>
@@ -117,6 +128,10 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
             })
           : route.fallback(),
       );
+      // The server reads this from the same record as the list of the reviews.
+      await page.route('**/api/v2/commands/cmd_1', (route) =>
+        needsReview ? route.fulfill({ json: inReview() }) : route.fallback(),
+      );
       await page.route('**/responses/resp_1/queued-input', async (route) => {
         const body = route.request().postDataJSON() as {
           text: string;
@@ -136,8 +151,7 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
               },
             },
           });
-        fixture.queued.admit(body.text);
-        fixture.queued.revision = body.expected_command_revision + 1;
+        // It had arrived before the Agent took the message, and this key keeps its first answer.
         await route.fulfill({
           json: {
             object: 'cma.response.queued_input',
@@ -147,13 +161,13 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
               observed_cursor: null,
               delivery: null,
             },
-            response: fixture.queued.items()[0]!.response,
+            response: inReview(),
             target: {
               response_id: 'resp_1',
               source_command_id: body.source_command_id,
               expected_command_revision: body.expected_command_revision,
             },
-            command_revision: fixture.queued.revision,
+            command_revision: body.expected_command_revision + 1,
             text: body.text,
           },
         });
@@ -175,6 +189,8 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
       if (scenario !== 'dispatch then reload')
         await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toHaveCount(0);
       needsReview = true;
+      // The list names only what the Agent has not taken.
+      fixture.queued.enabled = false;
       await page.reload();
       const recovery = page.getByRole('article', { name: 'Queued message 1', exact: true });
       await expect(recovery.getByText('Needs review', { exact: true })).toBeVisible();
@@ -188,27 +204,39 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
       if (scenario === 'dispatch then reload') {
         const original = 'Original queued message';
         const transcript = page.locator('.message--user').getByText(original, { exact: true });
-        const inRecovery = recovery.getByText(original, { exact: true });
-        fixture.queued.enabled = false;
+        const status = page.getByRole('region', { name: 'Message status', exact: true });
+        const unapplied = page.getByRole('region', { name: 'Unapplied queued edits' });
+        const edit = unapplied.getByRole('textbox', { name: 'Unapplied edit', exact: true });
         startQueuedTurn(fixture);
-        await expect(inRecovery).toBeVisible();
+        await expect(recovery.getByText(original, { exact: true })).toBeVisible();
         await expect(transcript).toHaveCount(0);
         fixture.append({ type: 'message', role: 'user', content: original });
+        // The conversation shows which text the Agent got, so the edit can only be refused now.
         for (const phase of ['live', 'reloaded']) {
           if (phase === 'reloaded') await page.reload();
           await expect(transcript).toBeVisible();
-          await expect(recovery.getByText('Needs review', { exact: true })).toBeVisible();
-          await expect.soft(inRecovery, phase).toHaveCount(0, { timeout: 1000 });
-          await expect(saved).toHaveValue(text);
-          await expect(saved).toHaveAttribute('readonly', '');
-          await expect(recovery.getByRole('button', { name: 'Copy edit' })).toBeEnabled();
-          await expect(recovery.getByRole('button', { name: 'Retry edit' })).toBeEnabled();
-          await expect(recovery.getByRole('button', { name: 'Refresh status' })).toBeEnabled();
+          await expect(status.getByText('Needs review', { exact: true })).toBeVisible();
+          await expect(recovery).toHaveCount(0);
+          await expect(edit).toHaveValue(text);
+          await expect(edit).toHaveAttribute('readonly', '');
+          await expect(unapplied.getByRole('button', { name: 'Copy edit' })).toBeEnabled();
         }
         await expect(composer).toHaveValue('Keep my separate draft');
-        await recovery.getByRole('button', { name: 'Retry edit' }).click();
-        await expect.poll(() => edits.length).toBe(2);
-        expect(edits[1]).toEqual(edits[0]);
+        // Nothing that can still be pressed sends the edit or the message again.
+        await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+        await expect(unapplied.getByRole('button')).toHaveText(['Copy edit', 'Dismiss draft']);
+        await unapplied.getByRole('button', { name: 'Copy edit' }).click();
+        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
+        const buttons = ['Refresh status', 'Copy message', 'Dismiss'];
+        await expect(status.getByRole('button')).toHaveText(buttons);
+        const checked = page.waitForResponse('**/api/v2/commands/cmd_1');
+        await status.getByRole('button', { name: 'Refresh status' }).click();
+        await (await checked).finished();
+        await expect(edit).toHaveValue(text);
+        await unapplied.getByRole('button', { name: 'Dismiss draft' }).click();
+        await expect(unapplied).toHaveCount(0);
+        await expect(composer).toHaveValue('Keep my separate draft');
+        expect(edits).toHaveLength(1);
         expect(fixture.writes).toHaveLength(1);
         expect(fixture.errors).toEqual([]);
         return;
@@ -256,7 +284,6 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
       await expect(saved).toHaveValue(text);
       await expect(recover).toBeEnabled();
       conflict = false;
-      needsReview = false;
       await recover.click();
       await expect(saved).toHaveCount(0);
       expect(edits).toHaveLength(3);
@@ -279,6 +306,55 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
     }
   });
 }
+
+test('LOCAL an edit whose answer was lost has arrived when the conversation shows its text', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  const original = 'Review the handoff notes.';
+  const revised = 'Review the handoff notes and list the open points.';
+  fixture.queued.enabled = true;
+  fixture.queued.admit(original);
+  fixture.append(
+    { type: 'turn_started', turn_sequence: 1 },
+    { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
+  );
+  let edits = 0;
+  try {
+    await fixture.route(page, baseURL!);
+    await page.route('**/responses/resp_1/queued-input', (route) => {
+      edits += 1;
+      fixture.queued.admit(revised);
+      fixture.queued.revision += 1;
+      return route.abort('connectionreset');
+    });
+    await page.goto('/agents/agt_contract');
+    await page.getByRole('button', { name: 'Edit queued message content' }).click();
+    await page.getByRole('textbox', { name: 'Queued message', exact: true }).fill(revised);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect.poll(() => edits).toBe(1);
+    fixture.queued.enabled = false;
+    dispatchQueuedMessage(fixture, revised);
+    const transcript = page.locator('.message--user').getByText(revised, { exact: true });
+    for (const phase of ['live', 'reloaded']) {
+      if (phase === 'reloaded') await page.reload();
+      await expect(transcript, phase).toBeVisible();
+      await expect(page.getByRole('textbox', { name: 'Unapplied edit' }), phase).toHaveCount(0);
+      await expect(
+        page.getByRole('textbox', { name: 'Edit awaiting confirmation' }),
+        phase,
+      ).toHaveCount(0);
+      await expect(page.getByText(revised, { exact: true }), phase).toHaveCount(1);
+      await expect(page.getByText(original, { exact: true }), phase).toHaveCount(0);
+    }
+    expect(edits).toBe(1);
+    expect(fixture.writes).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
 
 for (const theme of ['light', 'dark'] as const) {
   for (const viewport of [

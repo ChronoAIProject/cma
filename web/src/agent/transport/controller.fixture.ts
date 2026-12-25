@@ -4,6 +4,7 @@ import { agentClient } from '../../test/agent';
 import { createAgentTransport } from './client';
 import type { CurrentUser } from './identityGate';
 import type { RecoveryPolicy } from './requestRecovery';
+import type { MessageCommands } from '../useAgentMessages';
 import {
   commandStatus,
   controlReceipt,
@@ -16,6 +17,17 @@ export const incarnation = 'a'.repeat(64);
 export const cursor = (seq: number) => `ag1.${incarnation}.${seq}`;
 export const binding = { response_id: 'resp_1', command_id: 'cmd_1', turn_sequence: 1 };
 export const at = '2026-09-16T00:00:00Z';
+/** What the message box does in the mode that interrupts the response. */
+export async function interruptWith(
+  { interruption, send }: MessageCommands,
+  text: string,
+  accepted?: (commandId: string) => void,
+  target = { turn: '1', responseId: 'resp_1' },
+) {
+  const request = await interruption(target);
+  if (!request) throw new Error('The response cannot be interrupted');
+  return send(text, request, accepted);
+}
 export const json = (value: unknown, status = 200) =>
   new Response(JSON.stringify(value), {
     status,
@@ -64,6 +76,7 @@ export function queuedPage(text = 'Cancel this waiting message', revision = 7) {
 }
 export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPolicy) {
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
+  let streamAfter = 0;
   const post = vi.fn<(init?: RequestInit) => Promise<Response>>().mockResolvedValue(accepted());
   const inputReceipt = vi.fn<(init?: RequestInit) => Promise<Response>>(async () => json(null));
   const snapshot = vi
@@ -155,7 +168,9 @@ export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPo
     if (target) return init?.method === 'POST' ? control(target[1]!, init) : observe(target[1]!);
     if (url.startsWith('/api/v2/agents/agt_1/events/snapshot')) return snapshot(url);
     if (url === '/api/v2/agents/agt_1/events/head') return head();
-    if (url.startsWith('/api/v2/agents/agt_1/events?'))
+    if (url.startsWith('/api/v2/agents/agt_1/events?')) {
+      const after = new URL(url, 'https://cma.test').searchParams.get('after_cursor');
+      streamAfter = Number(after?.split('.').at(-1) ?? 0);
       return new Response(
         new ReadableStream({
           start(controller) {
@@ -165,6 +180,7 @@ export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPo
         }),
         { headers: { 'content-type': 'text/event-stream' } },
       );
+    }
     if (url === '/api/v2/agents/agt_1/responses/receipt' || url === '/api/v1/agui/run/receipt')
       return inputReceipt(init);
     if (url === '/api/v2/agents/agt_1/responses') return post(init);
@@ -241,6 +257,9 @@ export function harness(storage: Storage = sessionStorage, recovery?: RecoveryPo
       response_binding: unknown = null,
       messageCommandId?: string,
     ) {
+      // The stream carries only what comes after the position that it was asked for.
+      if (sequence <= streamAfter)
+        throw new Error(`The stream starts after ${streamAfter}, so it cannot bring ${sequence}.`);
       emit(
         'cma.agent.event',
         {

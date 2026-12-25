@@ -2,7 +2,7 @@ import { renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { harness } from './transport/controller.fixture';
 import { useOpeningPreparation } from './useOpeningPreparation';
-import { loadAgent } from './loadAgent';
+import { loadAgent } from './loadAgent.fixture';
 import { agentTransportJournal } from './transport/journal';
 
 beforeEach(() => sessionStorage.clear());
@@ -41,7 +41,7 @@ it('reuses a transferred creation selection without restarting or replacing it',
   expect(h.currentUser).toHaveBeenCalledTimes(5);
   expect(h.eligibility).toHaveBeenCalledOnce();
   view.unmount();
-  expect(() => result.v2?.journal.read()).not.toThrow();
+  expect(() => result.v2?.journal.requireCurrent()).not.toThrow();
 });
 
 it('avoids preparing the same opening when authority returns within its epoch', async () => {

@@ -34,7 +34,7 @@ export function responseStop({
       repeated && offered
         ? undefined
         : (text ?? (busy ? 'Another Agent action is pending.' : undefined)),
-    reloads: !repeated && !locked && view.next?.action === 'reload',
+    checkStatus: !repeated && !locked && view.next?.action === 'reload' ? view.next : undefined,
   };
 }
 
@@ -68,9 +68,9 @@ export function ResponseStop({
           {hint}
         </span>
       ) : null}
-      {control.reloads && onReload ? (
-        <Button size="sm" onClick={onReload}>
-          Check status
+      {control.checkStatus && onReload ? (
+        <Button size="sm" disabled={control.checkStatus.working} onClick={onReload}>
+          {control.checkStatus.working ? 'Checking…' : control.checkStatus.label}
         </Button>
       ) : null}
     </>

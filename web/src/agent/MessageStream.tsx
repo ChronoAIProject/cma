@@ -6,12 +6,12 @@ import type { TaskAcceptance } from '@cma/client';
 import type { ApprovalDecision } from './controller';
 import type { ConversationState } from './conversation';
 import { StreamEntry, type ReplyFooterMode } from './StreamEntry';
-import { createStreamTimeline, messageStreamKey, optimisticStreamKey } from './streamTimeline';
-import { OptimisticMessageRow } from './OptimisticMessageRow';
+import { createStreamTimeline, messageStreamKey, sentMessageKey } from './streamTimeline';
+import { SentMessageRow } from './SentMessageRow';
 import { LiveCommandRow, ToolCallDialog, ToolCallGroup } from './ToolCallRows';
 import type { ToolCall } from './model';
 import { toolOutcome } from './toolStatus';
-import type { OptimisticMessage } from './optimisticMessages';
+import type { SentMessage } from './timeline';
 import type { AgentViewPosition } from './viewPosition';
 import { useConversationScroll } from './useConversationScroll';
 import { messageAuthor, type MessageUser } from './MessageIdentity';
@@ -50,7 +50,9 @@ interface MessageStreamProps {
   readonly emptyMessage?: string;
   /** The Agent's recorded status, which poses the empty conversation's character. */
   readonly agentStatus?: ResourceStatus;
-  readonly optimisticMessages?: readonly OptimisticMessage[];
+  /** What this tab has sent and the conversation does not show yet. */
+  readonly sentMessages?: readonly SentMessage[];
+  /** Another message can still start a turn. */
   readonly pendingInput?: boolean;
   readonly viewPosition?: AgentViewPosition;
   readonly historyLoading?: boolean;
@@ -81,7 +83,7 @@ export function MessageStream({
   children,
   emptyMessage = 'Tell the Agent what you need in your own words, for example “Compare three project management tools for a small team.”',
   agentStatus,
-  optimisticMessages,
+  sentMessages,
   pendingInput = false,
   viewPosition,
   historyLoading = false,
@@ -106,7 +108,7 @@ export function MessageStream({
     (turnAvailability === undefined || turnAvailability === 'available') &&
     !historyLoading &&
     !pendingInput &&
-    !optimisticMessages?.some((message) => message.state !== 'not_sent') &&
+    !sentMessages?.length &&
     !(lastMessage?.role === 'user' && lastMessage.runId !== latestTurnId) &&
     latestTurnId !== undefined &&
     conversation.turnOutcomes?.[latestTurnId] === 'completed';
@@ -153,7 +155,7 @@ export function MessageStream({
   const { items, continued, tail } = projectTimeline(
     retained.conversation,
     showLiveCommands && !historyOnly,
-    historyOnly ? undefined : optimisticMessages,
+    historyOnly ? undefined : sentMessages,
   );
   const stopAtReply = stop !== undefined && stopView(stop).atReply;
   const pendingStopRun = stopAtReply ? activeRunId : undefined;
@@ -198,7 +200,7 @@ export function MessageStream({
         : { agentId, files, workingDirectory },
     [agentId, files, workingDirectory],
   );
-  const streamRef = useMessageArrival(conversation, optimisticMessages, arrivalsEnabled);
+  const streamRef = useMessageArrival(conversation, sentMessages, arrivalsEnabled);
   const author = messageAuthor('user', user, unknownUserName);
   const endRef = useConversationScroll(viewPosition, historyLoading);
 
@@ -207,15 +209,15 @@ export function MessageStream({
       <Transcript historyOnly={historyOnly} scrollName={scrollName} streamRef={streamRef}>
         {!historyLoading &&
         items.length === 0 &&
-        !optimisticMessages?.length &&
+        !sentMessages?.length &&
         activeRunId === undefined ? (
           <ConversationEmpty message={emptyMessage} status={agentStatus} />
         ) : null}
         {[
           ...items.map((entry) =>
-            entry.kind === 'optimistic' ? (
+            entry.kind === 'sent' ? (
               <Fragment key={messageStreamKey(entry)}>
-                <OptimisticMessageRow message={entry.item} author={author} />
+                <SentMessageRow message={entry.item} author={author} />
               </Fragment>
             ) : entry.kind === 'message' && isAccessNotificationMessage(entry.item) ? (
               <AccessReceipt
@@ -323,11 +325,11 @@ export function MessageStream({
               />
             ))}
           </div>,
-          ...(tail?.map((message) => (
-            <Fragment key={optimisticStreamKey(message)}>
-              <OptimisticMessageRow message={message} author={author} />
+          ...tail.map((message) => (
+            <Fragment key={sentMessageKey(message)}>
+              <SentMessageRow message={message} author={author} />
             </Fragment>
-          )) ?? []),
+          )),
         ]}
         {retained.error ? (
           <div className="message-footer__error">

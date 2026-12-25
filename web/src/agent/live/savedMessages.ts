@@ -19,23 +19,41 @@ const nothing: SavedInput = { messages: [], changes: [], settled: [] };
 /** A record of another version is not read. Raise it with every change that is not optional. */
 const VERSION = 1;
 
+export const RECORD_UNREADABLE =
+  'Messages saved in this browser could not be read. Check the conversation before you send again.';
+export const RECORD_UNSAVED =
+  'This browser couldn’t save what became of your message. Keep this page open.';
+
 /**
  * The one record of the messages of one Agent in this tab. It survives a reload.
- * `requireCurrent` fails once the tab belongs to another account.
+ * `requireCurrent` fails once the tab belongs to another account. `unreadable` is called when the
+ * page opens without what the record says.
  */
-export function savedMessages(place: RecordPlace, requireCurrent: () => void): SavedMessages {
+export function savedMessages(
+  place: RecordPlace,
+  requireCurrent: () => void,
+  unreadable: () => void,
+): SavedMessages {
   const { storage } = place;
   // It starts with the name that a sign-out clears, in every version.
   const key = `${place.key}:messages:${place.epoch}`;
+  let written: string | undefined;
   const write = (input: SavedInput) => {
     requireCurrent();
-    storage.setItem(key, JSON.stringify({ version: VERSION, ...input }));
+    const record = JSON.stringify({ version: VERSION, ...input });
+    // Much that happens to a message box says nothing about a message, for example its lock while
+    // the page is left. This compares text, so another order of the fields only writes once more.
+    if (record === written) return;
+    storage.setItem(key, record);
+    written = record;
     emptyMessageBox(place, input.messages);
     writeOlderRecords(place, input);
   };
   return {
     read() {
-      const saved = parsed(storage.getItem(key)) ?? nothing;
+      const record = parsed(storage.getItem(key));
+      if (record === 'unreadable') unreadable();
+      const saved = record === 'unreadable' ? nothing : (record ?? nothing);
       let input = saved;
       try {
         const earlier = earlierMessages(place);
@@ -106,7 +124,7 @@ function withEarlier(
   };
 }
 
-function parsed(source: string | null): SavedInput | undefined {
+function parsed(source: string | null): SavedInput | 'unreadable' | undefined {
   if (source === null) return undefined;
   try {
     const { version, ...saved } = JSON.parse(source) as SavedInput & { readonly version?: unknown };
@@ -114,6 +132,5 @@ function parsed(source: string | null): SavedInput | undefined {
   } catch {
     // Handled like a record of another version.
   }
-  console.warn('Could not read the saved messages of this tab.');
-  return undefined;
+  return 'unreadable';
 }

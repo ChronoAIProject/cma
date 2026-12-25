@@ -1,6 +1,7 @@
 import type { CmaWebClient } from '../../api/client';
 import type { AgentLoadLineage } from '../loadAgent';
 import type { AgentTranscript } from '../../api/types';
+import type { Details, Place } from '../live/connection';
 
 /** Call only after fresh access/identity admission; publication needs its own proof. */
 export function readAgentProjections(
@@ -55,3 +56,31 @@ export function readAgentProjections(
 }
 
 export type AgentProjectionReads = ReturnType<typeof readAgentProjections>;
+
+/** The detail and Workspace of an Agent that is already shown. */
+export async function readAgentDetails(
+  client: CmaWebClient,
+  agentId: string,
+  { workspaceId, sandboxId }: Place,
+  signal: AbortSignal,
+): Promise<Details> {
+  const attempt = new AbortController();
+  const lifetime = AbortSignal.any([signal, attempt.signal]);
+  const [detail, workspace] = await Promise.all([
+    client.readAgent(agentId, { signal: lifetime }),
+    client.readWorkspace(workspaceId, { signal: lifetime }),
+  ]).catch((error: unknown) => {
+    attempt.abort();
+    throw error;
+  });
+  signal.throwIfAborted();
+  if (
+    detail.id !== agentId ||
+    detail.workspace.id !== workspaceId ||
+    detail.sandbox.id !== sandboxId ||
+    workspace.id !== workspaceId ||
+    workspace.sandboxId !== sandboxId
+  )
+    throw new Error('Agent projections changed identity.');
+  return { detail, workspace };
+}

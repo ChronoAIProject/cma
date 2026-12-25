@@ -26,7 +26,6 @@ it('offers an already completed route transcript before metadata publication aut
     session,
     true,
     undefined,
-    undefined,
     () => {
       proofCounts.push(h.currentUser.mock.calls.length);
     },
@@ -35,7 +34,7 @@ it('offers an already completed route transcript before metadata publication aut
       owner: 'alice',
       reads,
       assertCurrent: () => {
-        session.journal.read();
+        session.journal.requireCurrent();
       },
     }),
   );
@@ -80,7 +79,6 @@ it('batches completed projections behind one fresh check, then checks again afte
     new AbortController().signal,
     session,
     false,
-    undefined,
     {
       agentId: AGENT_DETAIL.id,
       workspaceId: AGENT_DETAIL.workspace.id,
@@ -134,16 +132,7 @@ it('rejects an account switch made by an early publication before releasing the 
   );
   const input = vi.fn(() => h.currentUser.mockResolvedValue('bob'));
   await expect(
-    loadV2Agent(
-      h.client,
-      'agt_1',
-      new AbortController().signal,
-      session,
-      false,
-      undefined,
-      undefined,
-      input,
-    ),
+    loadV2Agent(h.client, 'agt_1', new AbortController().signal, session, false, undefined, input),
   ).rejects.toMatchObject({ name: 'IdentityChangedError' });
   expect(input).toHaveBeenCalled();
   expect(sessionStorage.length).toBe(0);

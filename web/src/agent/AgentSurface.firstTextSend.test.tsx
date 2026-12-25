@@ -5,7 +5,7 @@ import { connectionClient, type ConnectionReport } from '../connections/client';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from '../test/agent';
 import { workspaceFixture } from '../test/hierarchy';
 import { accessRequests } from './accessRequests';
-import { controller } from './AgentSurface.fixture';
+import { controller, messageCommands } from './AgentSurface.fixture';
 import { AgentSurface } from './AgentSurface';
 import { conversationFromTranscript } from './conversation';
 import type { AgentResourceState } from './controllerTypes';
@@ -69,8 +69,8 @@ function compose() {
     conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
     v2,
   };
-  const send = vi.fn().mockResolvedValue(undefined);
-  const ready = controller(state, undefined, { send });
+  const send = vi.fn(() => true);
+  const ready = controller(state, undefined, { messages: messageCommands({ send }) });
   const draw = (overrides: Partial<Parameters<typeof AgentSurface>[0]> = {}) => (
     <AgentSurface
       agentId={AGENT_DETAIL.id}
@@ -109,21 +109,11 @@ it('retains the local draft and releases one send only after the newer action ch
   expect(send).not.toHaveBeenCalled();
   expect(field).toHaveValue(draft);
   await act(async () => completeAction(connected));
-  expect(send).toHaveBeenCalledExactlyOnceWith(
-    'Keep this message',
-    expect.any(Function),
-    expect.any(Function),
-    expect.any(Function),
-  );
+  expect(send).toHaveBeenCalledExactlyOnceWith('Keep this message', undefined, undefined);
   expect(screen.queryByRole('button', { name: 'Cancel send' })).not.toBeInTheDocument();
   fireEvent.change(field, { target: { value: 'Second ordinary message' } });
   await act(async () => fireEvent.click(sendButton()));
-  expect(send).toHaveBeenLastCalledWith(
-    'Second ordinary message',
-    expect.any(Function),
-    expect.any(Function),
-    expect.any(Function),
-  );
+  expect(send).toHaveBeenLastCalledWith('Second ordinary message', undefined, undefined);
   expect(connectionClient.check).toHaveBeenCalledTimes(2);
 });
 
@@ -152,6 +142,7 @@ it.each([
           content: draft,
           setContent: vi.fn(),
           setAttachments: vi.fn(),
+          setMessage: vi.fn(),
           attachments: [
             {
               key: 'photo',

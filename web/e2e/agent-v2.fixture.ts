@@ -449,6 +449,8 @@ export class LocalAgentV2 {
             { ...item, agent_id: agent, incarnation },
             item.cursor,
           );
+        // The server ends a stream that does not follow at the recorded end.
+        if (url.searchParams.get('follow') === 'false') return response.end();
         this.streams.add(response);
         const keepAlive =
           this.streamKeepAliveMs === undefined

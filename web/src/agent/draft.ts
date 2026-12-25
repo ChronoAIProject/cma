@@ -21,7 +21,9 @@ import {
   type DraftValue,
 } from './draftStorage';
 import { requireDraftIdentity, retainAgentDraftOwner } from './draftIdentity';
-import { watchDraftSubmission } from './draftDelivery';
+
+/** What the message box holds. */
+export type DraftMessage = Pick<DraftValue, 'content' | 'attachments'>;
 
 export interface AgentDraft {
   readonly importText?: (
@@ -32,11 +34,15 @@ export interface AgentDraft {
   readonly setContent: Dispatch<SetStateAction<string>>;
   readonly attachments: readonly DraftAttachment[];
   readonly setAttachments: Dispatch<SetStateAction<readonly DraftAttachment[]>>;
+  /**
+   * Changes text and files in one step. React can save the first of two steps at once and the second
+   * one only when it draws, and a page that is left in between keeps half of the message.
+   */
+  readonly setMessage: (change: (message: DraftMessage) => DraftMessage) => void;
   readonly error?: string;
   readonly recoveryBlocked?: boolean;
   readonly retryStorage?: () => void;
   readonly discardSaved?: () => void;
-  readonly beginSubmission?: (message: string) => { accepted: () => void; settled: () => void };
 }
 interface Entry {
   readonly value: DraftValue;
@@ -63,6 +69,33 @@ function persist(owner: string, agentId: string | undefined, value: DraftValue):
   }
 }
 
+/** The setters for one of the two alone. */
+function useFields(setMessage: AgentDraft['setMessage']) {
+  const setContent = useCallback<Dispatch<SetStateAction<string>>>(
+    (change) =>
+      setMessage((message) => ({
+        ...message,
+        content: typeof change === 'function' ? change(message.content) : change,
+      })),
+    [setMessage],
+  );
+  const setAttachments = useCallback<Dispatch<SetStateAction<readonly DraftAttachment[]>>>(
+    (change) =>
+      setMessage((message) => ({
+        ...message,
+        attachments: typeof change === 'function' ? change(message.attachments) : change,
+      })),
+    [setMessage],
+  );
+  return { setContent, setAttachments };
+}
+
+/** For a message box whose page keeps no draft. */
+export function useUnsavedDraft(): AgentDraft {
+  const [message, setMessage] = useState<DraftMessage>({ content: '', attachments: [] });
+  return { ...message, setMessage, ...useFields(setMessage) };
+}
+
 /** Browser identity is stable across clients; callbacks still belong to one visit. */
 export function useAgentDraft(
   client: CmaWebClient,
@@ -80,7 +113,6 @@ export function useAgentDraft(
   const { scope } = stored;
   const active = useRef<typeof stored | undefined>(undefined);
   const editing = useRef(false);
-  const submissions = useRef(new Set<{ scope: typeof scope }>());
   useLayoutEffect(() => {
     active.current = stored;
     editing.current = false;
@@ -155,22 +187,11 @@ export function useAgentDraft(
     },
     [scope],
   );
-  const setContent = useCallback<Dispatch<SetStateAction<string>>>(
-    (change) =>
-      update((value) => ({
-        ...value,
-        content: typeof change === 'function' ? change(value.content) : change,
-      })),
+  const setMessage = useCallback<AgentDraft['setMessage']>(
+    (change) => update((value) => ({ ...value, ...change(value) })),
     [update],
   );
-  const setAttachments = useCallback<Dispatch<SetStateAction<readonly DraftAttachment[]>>>(
-    (change) =>
-      update((value) => ({
-        ...value,
-        attachments: typeof change === 'function' ? change(value.attachments) : change,
-      })),
-    [update],
-  );
+  const fields = useFields(setMessage);
   const retryStorage = () =>
     setStored((previous) => {
       if (previous.scope !== scope) return previous;
@@ -201,71 +222,6 @@ export function useAgentDraft(
         return { ...previous, entry: { ...previous.entry, error: draftWriteError } };
       }
     });
-  const beginSubmission = (message: string) => {
-    const submission = { scope };
-    submissions.current.add(submission);
-    const snapshot = stored.entry.value;
-    const stopWatching = watchDraftSubmission({
-      owner: viewerId,
-      agentId: agentId ?? '',
-      message,
-      bind: (key, storage) => {
-        const current = active.current;
-        if (!agentId || (current && current.scope.viewerId !== viewerId)) return 'superseded';
-        const mounted = current?.scope.agentId === agentId;
-        const entry = mounted ? current.entry : current?.cache.get(agentId);
-        if ((mounted && editing.current) || (entry && entry.value.revision !== snapshot.revision))
-          return 'superseded';
-        const updateEntry = (update: (value: Entry) => Entry) => {
-          if (!current) return;
-          setStored((previous) => {
-            if (previous.scope.viewerId !== viewerId) return previous;
-            if (previous.scope.agentId === agentId) {
-              if (previous.entry.value.revision !== snapshot.revision) return previous;
-              return { ...previous, entry: update(previous.entry) };
-            }
-            const cached = previous.cache.get(agentId);
-            if (cached?.value.revision !== snapshot.revision) return previous;
-            return { ...previous, cache: new Map(previous.cache).set(agentId, update(cached)) };
-          });
-        };
-        try {
-          requireDraftIdentity();
-          const saved = readAgentDraft(viewerId, agentId, storage);
-          if (entry?.unread) throw new Error(draftWriteError);
-          if (saved.revision !== snapshot.revision) {
-            if (entry) throw new Error(draftWriteError);
-            return 'superseded';
-          }
-          saveAgentDraft(viewerId, agentId, { ...saved, commandKey: key }, storage);
-          updateEntry((entry) => ({
-            ...entry,
-            value: { ...entry.value, commandKey: key },
-            error: entry.error === draftWriteError ? undefined : entry.error,
-          }));
-          return 'bound';
-        } catch {
-          updateEntry((entry) => (entry.unread ? entry : { ...entry, error: draftWriteError }));
-          return 'unavailable';
-        }
-      },
-    });
-    const settled = () => {
-      submissions.current.delete(submission);
-      stopWatching();
-    };
-    return {
-      settled,
-      accepted: () => {
-        settled();
-        setStored((previous) => {
-          if (previous.scope !== scope || previous.entry.value.revision !== snapshot.revision)
-            return previous;
-          return { ...previous, entry: persist(viewerId, agentId, emptyDraft) };
-        });
-      },
-    };
-  };
   const entry = current ? stored.entry : { value: emptyDraft };
   return {
     importText: ({ owner, agentId: targetAgent, text }, permitted) => {
@@ -273,7 +229,6 @@ export function useAgentDraft(
       const canImport = () =>
         active.current?.scope === scope &&
         !editing.current &&
-        ![...submissions.current].some((submission) => submission.scope === scope) &&
         owner === scope.viewerId &&
         targetAgent === scope.agentId &&
         active.current.entry === entry &&
@@ -312,10 +267,9 @@ export function useAgentDraft(
     ...entry.value,
     error: entry.error,
     recoveryBlocked: entry.unread,
-    setContent,
-    setAttachments,
+    ...fields,
+    setMessage,
     retryStorage,
     discardSaved,
-    beginSubmission,
   };
 }

@@ -28,10 +28,12 @@ afterEach(() => {
 
 async function openConsole() {
   const h = harness();
-  const state = { stopped: false };
+  const state = { stopped: false, restartAvailable: false };
   const readAgent = vi.spyOn(h.client, 'readAgent').mockImplementation(async () => ({
     ...AGENT_DETAIL,
     status: state.stopped ? 'stopped' : 'ready',
+    // As the server does it: only for an Agent that has stopped.
+    ...(state.stopped && { restartAvailable: state.restartAvailable }),
   }));
   const stopAgent = vi.fn(async (...request: Parameters<typeof h.client.stopAgent>) => {
     void request;
@@ -106,8 +108,8 @@ it('stops the Agent from its header without reloading the open conversation', as
   expect(h.cancel).not.toHaveBeenCalled();
 });
 
-it('explains a message refused because the Agent stopped while it was being sent', async () => {
-  const { h } = await openConsole();
+/** Sends a message and gives what refuses it, because the Agent has stopped. */
+async function sendUnanswered(h: ReturnType<typeof harness>) {
   const refusal = deferred<Response>();
   h.post.mockReturnValue(refusal.promise);
   const composer = screen.getByRole('textbox', { name: 'Message' });
@@ -115,25 +117,42 @@ it('explains a message refused because the Agent stopped while it was being sent
   fireEvent.change(composer, { target: { value: 'Rejected after stopping' } });
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Send message' })));
   await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
-  await act(async () => h.durable(1, { type: 'stopped', reason: 'Owner requested stop' }));
-  await act(async () =>
-    refusal.resolve(
-      json(
-        {
-          error: {
-            type: 'invalid_request_error',
-            code: 'agent_not_ready',
-            message: 'Agent is stopped.',
-            param: null,
+  return () =>
+    act(async () =>
+      refusal.resolve(
+        json(
+          {
+            error: {
+              type: 'invalid_request_error',
+              code: 'agent_not_ready',
+              message: 'Agent is stopped.',
+              param: null,
+            },
           },
-        },
-        409,
+          409,
+        ),
       ),
-    ),
-  );
-  await screen.findByText(
-    'This Agent has stopped and cannot be restarted. To end only the current turn, use Stop response in the message composer.',
-  );
+    );
+}
+
+it('explains a message refused because the Agent stopped while it was being sent', async () => {
+  const { h } = await openConsole();
+  const refuse = await sendUnanswered(h);
+  await act(async () => h.durable(1, { type: 'stopped', reason: 'Owner requested stop' }));
+  await refuse();
+  await screen.findByText('This Agent has stopped.');
+  expect(h.post).toHaveBeenCalledOnce();
+});
+
+it('names the restart at a message if the owner has stopped the Agent meanwhile', async () => {
+  const { h, state } = await openConsole();
+  state.restartAvailable = true;
+  const refuse = await sendUnanswered(h);
+  await confirmStop();
+  await screen.findByRole('dialog', { name: 'Agent stopped' });
+  await act(async () => screen.getByText('Done', { selector: 'button' }).click());
+  await refuse();
+  await screen.findByText('This Agent has stopped. Use Restart Agent to continue.');
   expect(h.post).toHaveBeenCalledOnce();
 });
 

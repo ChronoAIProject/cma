@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { use, useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
   navigateToServiceAuthorization,
   startServiceAuthorization,
@@ -22,6 +22,7 @@ import {
 } from './client';
 import { ConnectionIntentRecovery } from './intentRecovery';
 import { needsManualGitHubRepair } from './RepositoryConnectionRepair';
+import { OtherAccount } from './otherAccount';
 import { rememberSameTabReturn } from './sameTabReturn';
 import { POLL_MS, type useConnectionRetry } from './connectionRetry';
 import type { WizardProps } from './ConnectionWizard.types';
@@ -80,6 +81,8 @@ export function ConnectionWizardSequence({
   const completed = useRef(false);
   const forceDone = useRef(!forceSubscription);
   const ready = useEffectEvent(onReady);
+  const endPage = use(OtherAccount);
+  const otherAccount = useEffectEvent(() => endPage?.());
   const owner = useRef<string | undefined>(expectedOwner);
   const attempt = useRef<StartedConnection | undefined>(undefined);
   const sequence = useRef(false);
@@ -146,6 +149,7 @@ export function ConnectionWizardSequence({
         void client.cancel(target, created).catch(() => undefined);
         return;
       }
+      if (created.owner && created.owner !== current.owner) endPage?.();
       if (
         created.owner !== current.owner ||
         created.service_id !== pending.service_id ||
@@ -232,8 +236,10 @@ export function ConnectionWizardSequence({
       const active = attempt.current ?? intentRecovery.pending;
       if (active?.intent_id !== intentId) return;
       try {
-        if (owner.current !== undefined && result.owner !== owner.current)
+        if (owner.current !== undefined && result.owner !== owner.current) {
+          if (result.owner) otherAccount();
           throw new Error('Your CMA account changed. Reopen this connection step to continue.');
+        }
         owner.current = result.owner;
         intentRecovery.bind(result, forceSubscription ? undefined : saved);
         if (repositoryRecovery && needsManualGitHubRepair(result)) {

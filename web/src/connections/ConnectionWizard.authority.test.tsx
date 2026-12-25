@@ -5,6 +5,7 @@ import { QueryAuthorityEpoch, QueryIdentityReady } from '../data/queryIdentity';
 import { renderHookWithQueryClient, renderWithQueryClient } from '../test/query';
 import { ConnectionWizard } from './ConnectionWizard';
 import type { ConnectionClient } from './client';
+import { OtherAccount } from './otherAccount';
 import { useConnectionGate } from './useConnectionGate';
 
 const session = vi.hoisted(() => ({
@@ -296,3 +297,27 @@ it.each([false, true])(
     expect(check).toHaveBeenCalledOnce();
   },
 );
+
+it.each([
+  { names: 'another account', owner: 'viewer-b', ended: 1 },
+  { names: 'no account', owner: '', ended: 0 },
+])('ends the Agent page only if an answer names another account ($names)', async (row) => {
+  const report = { owner: row.owner, ready: true, checked_at: '', services: [] };
+  const endPage = vi.fn();
+  const onReady = vi.fn();
+  renderWithQueryClient(
+    <OtherAccount value={endPage}>
+      <ConnectionWizard
+        target={{ type: 'agent', id: 'agent' }}
+        client={{ check: async () => report, start: vi.fn(), cancel: vi.fn() }}
+        expectedOwner="viewer-a"
+        presentation="dialog"
+        openWhileChecking
+        onReady={onReady}
+      />
+    </OtherAccount>,
+  );
+  expect(await screen.findByText(/Your CMA account changed/)).toBeVisible();
+  expect(onReady).not.toHaveBeenCalled();
+  expect(endPage).toHaveBeenCalledTimes(row.ended);
+});

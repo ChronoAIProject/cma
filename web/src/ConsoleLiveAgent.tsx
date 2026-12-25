@@ -1,6 +1,5 @@
-import { useEffect, type ComponentProps } from 'react';
+import type { ComponentProps } from 'react';
 import { useOpenController } from './agent/AgentControllerProvider';
-import { useLiveAgent } from './agent';
 import { AgentSidePanel } from './agent/AgentSidePanel';
 import { desktopResumeRefresh } from './agent/DesktopWorkspace';
 import { computerAvailability } from './ConsoleComputer';
@@ -49,19 +48,4 @@ export function LiveAgentPanel({
       controlReady={agent.controlBaselineReady}
     />
   );
-}
-
-/** Clears a saved draft once the journal shows that its command was accepted. */
-export function AgentDraftReconciliation({
-  accessUncertain,
-  recoveryBlocked,
-}: {
-  readonly accessUncertain: boolean;
-  readonly recoveryBlocked?: boolean;
-}) {
-  const state = useLiveAgent((live) => live.state);
-  useEffect(() => {
-    if (!accessUncertain && state.status === 'ready') state.v2?.journal.reconcileDraft();
-  }, [accessUncertain, state, recoveryBlocked]);
-  return null;
 }

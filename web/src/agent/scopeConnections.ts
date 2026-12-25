@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { use, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   connectionClient,
   isConnectionReport,
   type ConnectionReport,
   type ConnectionTarget,
 } from '../connections/client';
+import { OtherAccount } from '../connections/otherAccount';
 import { useResourceAuthority, useResourceQuery } from '../data/resourceQuery';
 import { subscribeToPageFocus } from '../data/pageFocus';
 
@@ -32,6 +33,7 @@ export function useServiceConnections<Target extends ConnectionTarget | undefine
   owner: string | undefined,
   enabled: boolean,
 ) {
+  const otherAccount = use(OtherAccount);
   const authority = useResourceAuthority();
   const authorized =
     enabled &&
@@ -60,8 +62,10 @@ export function useServiceConnections<Target extends ConnectionTarget | undefine
             signal.throwIfAborted();
             if (!isConnectionReport(report))
               throw new Error('Service connections could not be verified.');
-            if (report.owner !== owner)
+            if (report.owner !== owner) {
+              otherAccount?.();
               throw new Error('Your CMA account changed. Open the Agent again.');
+            }
             return { value: report };
           }
         : undefined,

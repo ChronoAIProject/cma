@@ -252,11 +252,6 @@
   line-height: 19px;
 }
 
-.message--queued .message__body {
-  border: 1px dashed var(--dsw-alias-border-l2);
-  border-radius: 12px;
-  padding: 8px;
-}
 /* Conversation text follows the same inherited preference as the rest of CMA. */
 .message-stream {
   font-size: var(--text-ui);

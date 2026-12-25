@@ -92,15 +92,6 @@ it('refuses an independently stored command-bound draft even when mounted memory
   expect(readPreparationDraft(scope)).toEqual(source);
 });
 
-it('does not transfer while the existing draft has a submission in flight', () => {
-  const { hook, source, transfer } = setup();
-  const submission = hook.result.current.beginSubmission!('Pending input');
-  act(() => expect(transfer()).toBe('retained'));
-  expect(readPreparationDraft(scope)).toEqual(source);
-  submission.settled();
-  act(() => expect(transfer()).toBe('transferred'));
-});
-
 it.each(['owner', 'client', 'agent', 'unmount'] as const)(
   'rejects a captured destination after %s changes',
   (change) => {

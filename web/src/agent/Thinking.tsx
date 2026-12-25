@@ -93,7 +93,7 @@ export function Thinking({
             : phase;
   const showElapsed = status === 'activity' && !stalled && seconds !== undefined;
   const stopped = stop && stopView(stop, status === 'stopping');
-  const showCheckStatus = stopped?.next?.action === 'reload';
+  const checkStatus = stopped?.next?.action === 'reload' ? stopped.next : undefined;
 
   useEffect(() => {
     const body = bodyRef.current;
@@ -103,14 +103,14 @@ export function Thinking({
   return (
     <section className={`thinking ${timeline.turn}`} aria-label="What the agent is working through">
       <div className="thinking__key">
-        {showCheckStatus ? (
+        {checkStatus ? (
           <button
             type="button"
             className="thinking__activity-toggle"
-            disabled={!onReload}
+            disabled={!onReload || checkStatus.working}
             onClick={onReload}
           >
-            Check status
+            {checkStatus.working ? 'Checking…' : checkStatus.label}
           </button>
         ) : null}
         {showElapsed ? (
@@ -118,7 +118,7 @@ export function Thinking({
             {elapsedTime(seconds * 1000)}
           </span>
         ) : null}
-        {showCheckStatus || showElapsed ? <span aria-hidden="true">·</span> : null}
+        {checkStatus || showElapsed ? <span aria-hidden="true">·</span> : null}
         <button
           type="button"
           className="thinking__activity-toggle"

@@ -1,13 +1,14 @@
-import { renderHook } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { AuthState } from '../../auth/types';
 import { currentTransportUser } from '../../auth/retryMetadata';
-import { LiveAgent } from '../live';
+import { createReadRuntime } from '../../data/readRuntime';
 import { harness } from './controller.fixture';
+import { pendingApproval } from './controls.fixture';
 import { checkStop } from './controls';
 import { IdentityChangedError } from './identity';
 import { agentTransportJournal, clearAgentTransport } from './journal';
-import { useStopObservation } from './useStopObservation';
+import { responsesConnection } from './responsesConnection';
+import { anotherSession } from './anotherSession.fixture';
 
 beforeEach(() => sessionStorage.clear());
 
@@ -48,9 +49,7 @@ it('shares one bounded Cancel gate across 200 sessions while background work als
   await vi.waitFor(() => expect(reads).toHaveLength(1));
   const first = Promise.all(sessions.map((session) => session!.authorizeCancel()));
   await vi.waitFor(() => expect(reads).toHaveLength(2));
-  const later = Promise.all(
-    sessions.map((session) => session!.forSnapshotRefresh().authorizeCancel()),
-  );
+  const later = Promise.all(sessions.map((session) => anotherSession(session!).authorizeCancel()));
   await Promise.resolve();
   expect(reads).toHaveLength(2);
   reads[1]!.resolve('alice');
@@ -90,19 +89,16 @@ it('holds the lookup of a saved Stop back after a failed account check, but not 
   h.currentUser.mockImplementation(currentTransportUser({ current }));
   await expect(session.authorizeStopLookup()).rejects.toMatchObject({ status: 503 });
 
-  const live = new LiveAgent('agt_1', { status: 'loading' }, vi.fn());
-  const state = { current: live.snapshot().state };
-  const failed = vi.fn(() => false);
-  const page = renderHook(() => useStopObservation(live, session, undefined, state, failed));
-  await vi.waitFor(() => expect(failed).toHaveBeenCalledOnce());
+  const { signal } = new AbortController();
+  const { commands } = responsesConnection(h.client, createReadRuntime(), session);
+  await expect(commands!.findStop(signal)).rejects.toMatchObject({ status: 503 });
   expect(current).toHaveBeenCalledOnce();
 
-  const person = { signal: new AbortController().signal, timeoutMs: 5000 };
+  const person = { signal, timeoutMs: 5000 };
   await expect(checkStop(session, control, person)).rejects.toMatchObject({ status: 503 });
   expect(current).toHaveBeenCalledTimes(2);
   expect(h.controlLookup).not.toHaveBeenCalled();
   expect(session.journal.readControl()).toEqual(control);
-  page.unmount();
 });
 
 it('an abort-resistant background request cannot delay fresh Cancel checks', async () => {
@@ -163,11 +159,11 @@ it.each(['background', 'cancel'] as const)(
     ).rejects.toBeInstanceOf(IdentityChangedError);
     const replacement = agentTransportJournal(sessionStorage, 'bob', 'agt_1');
     replacement.select(true);
-    const retained = replacement.retain('New account draft');
+    const retained = replacement.retainControl(pendingApproval());
     old.resolve('alice');
     await pending;
-    expect(replacement.read()).toEqual(retained);
-    expect(() => session.journal.read()).toThrow(IdentityChangedError);
+    expect(replacement.readControl()).toEqual(retained);
+    expect(() => session.journal.readControl()).toThrow(IdentityChangedError);
   },
 );
 
@@ -183,9 +179,9 @@ it('same-account sign-out and sign-in invalidate both outstanding gates', async 
   clearAgentTransport(sessionStorage);
   const replacement = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
   replacement.select(true);
-  const retained = replacement.retain('New sign-in draft');
+  const retained = replacement.retainControl(pendingApproval());
   normal.resolve('alice');
   cancel.resolve('alice');
   await Promise.all([background, control]);
-  expect(replacement.read()).toEqual(retained);
+  expect(replacement.readControl()).toEqual(retained);
 });

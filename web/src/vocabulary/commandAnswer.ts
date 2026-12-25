@@ -21,7 +21,7 @@ const keyTaken = new Set([
  * The server finds the earlier request by its key before it gives one of these, so they are
  * certain even after a lost answer. Their status alone would not be.
  */
-const refusedAfterLookup = new Set([
+export const refusedAfterLookup: ReadonlySet<string> = new Set([
   // 409
   'agent_command_not_admissible',
   'agent_not_ready',
@@ -66,10 +66,15 @@ export function commandAnswer(error: unknown, earlier: 'none' | 'unanswered'): C
   const { status, code = '' } = error;
   if (keyTaken.has(code)) return 'key-taken';
   if (refusedAfterLookup.has(code)) return 'refused';
-  // The server compares the model with the Agent's current one before it looks up the key.
-  if (code === 'model_mismatch') return thisAttemptRefused;
+  // Neither says anything about an earlier request with this key.
+  if (code === 'model_mismatch' || code === 'sandbox_checkpoint_in_progress')
+    return thisAttemptRefused;
   // The same content was wrong the first time, too.
   if ([400, 413, 422].includes(status)) return 'refused';
+  // The browser signs in with a cookie, and the server checks these before it stores anything. So
+  // they are taken for certain, with one exception: it checks the access once more after it has
+  // stored a message. If that was withdrawn in this moment, a stored message counts as refused. A
+  // client whose bearer token can expire has to look up its key first.
   return [401, 402, 403, 404, 410, 429].includes(status) ? thisAttemptRefused : 'uncertain';
 }
 

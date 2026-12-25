@@ -12,6 +12,7 @@ import {
 } from './attachments';
 import { useComposerAttachments } from './useComposerAttachments';
 import { receipt } from './ComposerAttachments.fixture';
+import { aPress } from './messagePress.fixture';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -113,10 +114,7 @@ it.each(['ready', 'uploading'] as const)(
       expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     } else {
       fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
-      expect(send).toHaveBeenCalledWith(
-        expect.stringContaining(metadata.path),
-        expect.any(Function),
-      );
+      expect(send).toHaveBeenCalledWith(expect.stringContaining(metadata.path), aPress);
       expect(upload).not.toHaveBeenCalled();
     }
   },
@@ -140,11 +138,7 @@ it('reuses only matching interrupted slots when a restored draft is at the attac
   const upload = vi.fn<UploadAttachment>(async (selected) => receipt(selected));
   const hook = renderHook(() => {
     const [attachments, setAttachments] = useState<readonly DraftAttachment[]>(original);
-    return useComposerAttachments(
-      { content: '', setContent: vi.fn(), attachments, setAttachments },
-      upload,
-      true,
-    );
+    return useComposerAttachments({ attachments, setAttachments }, upload, true);
   });
   const wrongSize = new File(['a'], file.name, { type: file.type });
   const wrongType = new File(['abc'], file.name, { type: 'text/html' });
@@ -180,16 +174,7 @@ it('does not mark a completed upload interrupted while its ready update is waiti
   );
   const hook = renderHook(
     ({ files }: { files: Items }) =>
-      useComposerAttachments(
-        {
-          content: '',
-          setContent: vi.fn(),
-          attachments: files,
-          setAttachments: setItems,
-        },
-        upload,
-        true,
-      ),
+      useComposerAttachments({ attachments: files, setAttachments: setItems }, upload, true),
     { initialProps: { files: items } },
   );
   await act(async () => {});

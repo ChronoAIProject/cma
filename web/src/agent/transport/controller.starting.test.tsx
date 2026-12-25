@@ -5,8 +5,8 @@ import { sandboxFixture } from '../../test/hierarchy';
 import { BOOTSTRAP_AGENT, bootstrapSandbox } from '../../test/bootstrap';
 import type { SandboxDetail } from '../../api/types';
 import { useAgentController } from '../controller';
-import { agentTransportJournal } from './journal';
-import { accepted, harness, completedInputReceipt } from './controller.fixture';
+import { olderProtocol } from '../olderProtocol.fixture';
+import { harness } from './controller.fixture';
 
 const starting = {
   ...AGENT_DETAIL,
@@ -33,16 +33,18 @@ it('durably queues bootstrap input during provisioning without claiming runtime 
   expect(detail.mock.calls.length).toBeGreaterThanOrEqual(2);
   expect(view.result.current.resourceAvailability.state).toBe('inactive');
   const accepted = vi.fn();
-  await act(() => view.result.current.send('Queue after the original first message', accepted));
+  const text = 'Queue after the original first message';
+  act(() => {
+    expect(view.result.current.messages.send(text, undefined, accepted)).toBe(true);
+  });
+  await waitFor(() => expect(accepted).toHaveBeenCalledOnce());
   expect(h.post).toHaveBeenCalledOnce();
-  expect(accepted).toHaveBeenCalledOnce();
   expect(view.result.current.state).toMatchObject({
     detail: { status: 'starting', firstMessage: { state: 'queued' } },
   });
-  expect(agentTransportJournal(sessionStorage, 'alice', 'agt_1').read()).toMatchObject({
-    state: 'accepted',
-    input: 'Queue after the original first message',
-  });
+  expect(view.result.current.input.messages).toMatchObject([
+    { text, delivery: { phase: 'accepted', commandId: 'cmd_1' } },
+  ]);
   expect(h.client.runAgent).not.toHaveBeenCalled();
   view.unmount();
 });
@@ -55,94 +57,37 @@ it('invalidates a captured bootstrap send when current lineage proof is withdraw
   const view = renderHook(() => useAgentController(h.client, 'agt_1', { viewerId: 'alice' }));
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(view.result.current.inputAvailability.allowed).toBe(true);
-  const oldSend = view.result.current.send;
+  const { send } = view.result.current.messages;
   detail.mockResolvedValue({ ...BOOTSTRAP_AGENT, bootstrap: undefined });
   await act(() => vi.advanceTimersByTimeAsync(1500));
   expect(view.result.current.inputAvailability.allowed).toBe(false);
-  await act(() => oldSend('Do not send from stale bootstrap proof'));
+  act(() => {
+    expect(send('Do not send from stale bootstrap proof')).toBe(false);
+  });
+  await act(() => vi.advanceTimersByTimeAsync(0));
   expect(h.post).not.toHaveBeenCalled();
   view.unmount();
 });
 
-it('holds bootstrap input on AG-UI even with valid server lineage', async () => {
+it.each([
+  ['with valid server lineage', BOOTSTRAP_AGENT, bootstrapSandbox()],
+  ['of an existing tab', starting, preparing],
+] as const)('holds early input on AG-UI %s', async (_name, agent, sandbox) => {
   const runAgent = vi.fn();
   const client = agentClient({
-    readAgent: async () => BOOTSTRAP_AGENT,
-    readSandbox: async () => bootstrapSandbox(),
+    ...olderProtocol(),
+    readAgent: async () => agent,
+    readSandbox: async () => sandbox,
     runAgent,
   });
   const view = renderHook(() => useAgentController(client, 'agt_1', { viewerId: 'alice' }));
   await waitFor(() => expect(view.result.current.progressObservation).toBeDefined());
-  expect(view.result.current.inputAvailability.allowed).toBe(false);
-  await act(() => view.result.current.send('Do not submit through AG-UI'));
+  await waitFor(() => expect(view.result.current.input.blocked).toBe('sandbox'));
+  await act(async () => {
+    expect(view.result.current.messages.send('Do not submit through AG-UI')).toBe(false);
+  });
   expect(runAgent).not.toHaveBeenCalled();
   view.unmount();
-});
-
-it('accepts a Starting message only through the durable v2 receipt while retaining observation', async () => {
-  const h = harness();
-  vi.spyOn(h.client, 'readAgent').mockResolvedValue(starting);
-  vi.spyOn(h.client, 'readSandbox').mockResolvedValue(preparing);
-  let resolve!: (response: Response) => void;
-  h.post.mockReturnValueOnce(
-    new Promise((done) => {
-      resolve = done;
-    }),
-  );
-  const view = renderHook(() => useAgentController(h.client, 'agt_1'));
-  await waitFor(() =>
-    expect(h.streaming && view.result.current.inputAvailability.allowed).toBe(true),
-  );
-  const onAccepted = vi.fn();
-  let sent!: Promise<void>;
-  act(() => {
-    sent = view.result.current.send('Follow the repository setup', onAccepted);
-  });
-  await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
-  const saved = agentTransportJournal(sessionStorage, 'alice', 'agt_1').read();
-  expect(saved).toMatchObject({ state: 'pending', input: 'Follow the repository setup' });
-  expect(new Headers(h.post.mock.calls[0]![0]!.headers).get('idempotency-key')).toBe(saved?.key);
-  expect(onAccepted).not.toHaveBeenCalled();
-  expect(h.cancel).not.toHaveBeenCalled();
-  await act(async () => {
-    resolve(accepted());
-    await sent;
-  });
-  expect(onAccepted).toHaveBeenCalledOnce();
-  expect(view.result.current.state).toMatchObject({
-    detail: { status: 'starting', firstMessage: { state: 'queued' } },
-  });
-  expect(saved?.key).toBe(agentTransportJournal(sessionStorage, 'alice', 'agt_1').read()?.key);
-  expect(agentTransportJournal(sessionStorage, 'alice', 'agt_1').read()?.state).toBe('accepted');
-  expect(h.client.runAgent).not.toHaveBeenCalled();
-  view.unmount();
-});
-
-it('retains an uncertain Starting request across Ready and reload, then explicitly recovers the exact body/key', async () => {
-  const h = harness();
-  const detail = vi.spyOn(h.client, 'readAgent').mockResolvedValue(starting);
-  h.post.mockRejectedValueOnce(new TypeError('connection lost'));
-  const first = renderHook(() => useAgentController(h.client, 'agt_1'));
-  await waitFor(() => expect(first.result.current.inputAvailability.allowed).toBe(true));
-  await act(() => first.result.current.send('Exact Starting input'));
-  expect(first.result.current.pendingMessage).toBe('Exact Starting input');
-  first.unmount();
-  detail.mockResolvedValue(AGENT_DETAIL);
-  const second = renderHook(() => useAgentController(h.client, 'agt_1'));
-  await waitFor(() => expect(second.result.current.inputAvailability.allowed).toBe(true));
-  expect(second.result.current.pendingMessage).toBe('Exact Starting input');
-  expect(h.post).toHaveBeenCalledOnce();
-  h.inputReceipt.mockImplementationOnce(async () => completedInputReceipt());
-  await act(() => second.result.current.recoverPending!());
-  expect(h.post).toHaveBeenCalledOnce();
-  const before = h.post.mock.lastCall![0]!;
-  const after = h.inputReceipt.mock.lastCall![0]!;
-  expect(after!.body).toBe(before!.body);
-  expect(new Headers(after!.headers).get('idempotency-key')).toBe(
-    new Headers(before!.headers).get('idempotency-key'),
-  );
-  expect(h.client.runAgent).not.toHaveBeenCalled();
-  second.unmount();
 });
 
 it.each([
@@ -175,7 +120,9 @@ it.each([
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(view.result.current.progressObservation).toBeDefined());
   expect(view.result.current.inputAvailability.allowed).toBe(false);
-  await act(() => view.result.current.send('Hold this message'));
+  await act(async () => {
+    expect(view.result.current.messages.send('Hold this message')).toBe(false);
+  });
   expect(h.post).not.toHaveBeenCalled();
   expect(h.client.runAgent).not.toHaveBeenCalled();
   view.unmount();
@@ -191,50 +138,14 @@ it('invalidates a captured early-send callback after a parent observation become
   const view = renderHook(() => useAgentController(h.client, 'agt_1'));
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(view.result.current.inputAvailability.allowed).toBe(true);
-  const capturedSend = view.result.current.send;
+  const { send } = view.result.current.messages;
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(view.result.current.inputAvailability.allowed).toBe(false);
-  await act(() => capturedSend('Stale callback'));
-  await act(() => view.result.current.send('Current callback'));
-  expect(h.post).not.toHaveBeenCalled();
-  view.unmount();
-});
-
-it('refuses direct early sends on existing AG-UI transport', async () => {
-  const runAgent = vi.fn();
-  const client = agentClient({ readAgent: async () => starting, runAgent });
-  const view = renderHook(() => useAgentController(client, 'agt_1'));
-  await waitFor(() => expect(view.result.current.state.status).toBe('ready'));
-  await act(() => view.result.current.send('Do not use unjournaled AG-UI'));
-  expect(runAgent).not.toHaveBeenCalled();
-  view.unmount();
-});
-
-it('holds uncertain Starting recovery while the parent is paused and preserves the original request', async () => {
-  vi.useFakeTimers();
-  const h = harness();
-  vi.spyOn(h.client, 'readAgent').mockResolvedValue(starting);
-  const read = vi.spyOn(h.client, 'readSandbox').mockResolvedValue(parent);
-  h.post.mockRejectedValueOnce(new TypeError('connection lost'));
-  const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+  act(() => {
+    expect(send('Stale callback')).toBe(false);
+    expect(view.result.current.messages.send('Current callback')).toBe(false);
+  });
   await act(() => vi.advanceTimersByTimeAsync(0));
-  await act(() => view.result.current.send('Keep this Starting request'));
-  expect(h.post).toHaveBeenCalledOnce();
-  const saved = agentTransportJournal(sessionStorage, 'alice', 'agt_1').read();
-  read.mockResolvedValue(sandboxFixture('paused'));
-  await act(() => vi.advanceTimersByTimeAsync(5000));
-  expect(view.result.current.inputAvailability.allowed).toBe(false);
-  await act(() => view.result.current.recoverPending!());
-  expect(h.post).toHaveBeenCalledOnce();
-  expect(agentTransportJournal(sessionStorage, 'alice', 'agt_1').read()).toEqual(saved);
-  read.mockResolvedValue(parent);
-  await act(() => vi.advanceTimersByTimeAsync(5000));
-  h.inputReceipt.mockImplementationOnce(async () => completedInputReceipt());
-  await act(() => view.result.current.recoverPending!());
-  expect(h.post).toHaveBeenCalledOnce();
-  const before = h.post.mock.lastCall![0]!;
-  const after = h.inputReceipt.mock.lastCall![0]!;
-  expect(after!.body).toBe(before!.body);
-  expect(new Headers(after!.headers).get('idempotency-key')).toBe(saved?.key);
+  expect(h.post).not.toHaveBeenCalled();
   view.unmount();
 });

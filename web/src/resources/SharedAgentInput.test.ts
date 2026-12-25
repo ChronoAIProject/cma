@@ -68,7 +68,9 @@ async function openPage(service: InputService, viewerId = VIEWER, mayWrite = tru
     async write(text: string) {
       input.setContent(text);
       const taken = vi.fn(() => input.setContent((now) => (now === text ? '' : now)));
-      void input.send(text, taken);
+      const [open] = input.begin();
+      if (!open) input.send(text, taken);
+      else void open(new AbortController().signal).then((is) => is && input.send(text, taken));
       await settle();
       return taken;
     },
@@ -195,6 +197,44 @@ it('looks for it again each time the page is back, until somebody knows', async 
   expect(posts(service)).toHaveLength(1);
 });
 
+it('looks for it only after the time that the server named, however often the page is back', async () => {
+  const service = sharedService();
+  const page = await openPage(service);
+  service.answers.push({ admitted: true, heard: 'connection lost' });
+  service.state.lookups.push(() => Promise.resolve(refusal(429, 'rate_limited', 60)));
+  await page.write('Hello');
+  const lookups = () => service.requests.filter(({ request }) => /receipt$/.test(request)).length;
+  expect(lookups()).toBe(1);
+  for (let back = 0; back < 3; back += 1) {
+    await page.look(false);
+    await settle(10_000);
+    await page.look(true);
+  }
+  expect(lookups()).toBe(1);
+  expect(page.lines()[0]).toMatch(/^Hello: Awaiting confirmation/);
+  await settle(29_999);
+  expect(lookups()).toBe(1);
+  await settle(1);
+  expect(lookups()).toBe(2);
+  expect(page.lines()).toEqual(['Hello: Sent']);
+  expect(posts(service)).toHaveLength(1);
+});
+
+it('keeps the line of a message that ran until the page has read the conversation', async () => {
+  const service = sharedService();
+  const page = await openPage(service);
+  await page.write('Hello');
+  await page.look(false);
+  service.start(service.admitted[0]!);
+  service.finish(service.admitted[0]!);
+  // The computer was asleep. The status is there at once, the live updates come later.
+  await page.look(true);
+  await settle(10_000);
+  expect(page.lines()).toEqual(['Hello: Sent']);
+  await page.show();
+  expect(page.lines()).toEqual([]);
+});
+
 it('gives a refused text back without touching what is being written', async () => {
   const service = sharedService();
   const page = await openPage(service);
@@ -253,7 +293,7 @@ it('gives the files of a refused message back', async () => {
     },
   ]);
   const sent = vi.fn();
-  void page.input.send(text, sent);
+  page.input.send(text, sent);
   await settle();
   expect(sent).toHaveBeenCalledOnce();
   const { content, attachments } = page.box();
@@ -272,8 +312,27 @@ it('keeps the text in the box if the tab cannot save the message', async () => {
   vi.restoreAllMocks();
   expect(taken).not.toHaveBeenCalled();
   expect(page.box().content).toBe('Hello');
-  expect(page.input.snapshot().error).toBe('Your message wasn’t sent. Please try again.');
+  expect(page.input.snapshot().error).toBe('Nothing was sent, because this browser can’t save it.');
   expect(posts(service)).toEqual([]);
+});
+
+it('says so if the messages that the tab had saved cannot be read', async () => {
+  const service = sharedService();
+  const first = await openPage(service);
+  await first.write('Hello');
+  first.input.close();
+  const record = Object.keys(sessionStorage).find((key) => key.includes(':messages:'))!;
+  sessionStorage.setItem(record, '{');
+  const page = await openPage(service);
+  expect(page.lines()).toEqual([]);
+  expect(page.input.snapshot().error).toBe(
+    'Messages saved in this browser could not be read. Check the conversation before you send again.',
+  );
+  // The next message can go out, and the record is whole again.
+  await page.write('Next');
+  expect(page.input.snapshot().error).toBeUndefined();
+  page.input.close();
+  expect((await openPage(service)).input.snapshot().error).toBeUndefined();
 });
 
 it('keeps a text in the box that the server never takes, and goes on with the next one', async () => {
@@ -350,11 +409,15 @@ it('asks and keeps nothing for another account that signed in with this browser'
   const records = () => Object.keys({ ...sessionStorage }).filter((key) => /:messages:/.test(key));
   expect(records()).toHaveLength(1);
   const before = service.requests.length;
+  page.input.setContent('Not sent yet');
   service.state.viewer = 'bob';
   await page.act('asked');
   expect(JSON.stringify(service.requests.slice(before))).not.toContain('Hello');
   expect(page.lines()).toEqual([]);
-  expect(page.box().content).toBe('');
+  expect(page.box()).toEqual({ content: '', attachments: [] });
+  expect(page.input.snapshot().error).toBe(
+    'Your sign-in changed. Open the Agent again to continue.',
+  );
   expect(page.access.onAccessDoubt).toHaveBeenCalled();
   // As in every version, the tab forgets everything about the account before.
   expect(records()).toEqual([]);
@@ -535,7 +598,7 @@ it('says that the owner removed a waiting message', async () => {
   service.start(other);
   service.finish(other);
   await page.show();
-  expect(page.lines()).toEqual(['Hello: Removed before it started']);
+  expect(page.lines()).toEqual(['Hello: Cancelled before it started']);
 });
 
 it('uses the older route in a tab without the newer protocol, with one key for each press', async () => {

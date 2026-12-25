@@ -52,6 +52,23 @@
   flex-direction: column-reverse;
 }
 
+/* Reversed, the cards would change places when one joins them. They stay in the order of the page. */
+.inputStack:has(> .messagesPlacement) > :nth-last-child(2) {
+  order: 1;
+}
+.inputStack:has(> .messagesPlacement) > :nth-last-child(3) {
+  order: 2;
+}
+.inputStack:has(> .messagesPlacement) > :nth-last-child(4) {
+  order: 3;
+}
+.inputStack:has(> .messagesPlacement) > :nth-last-child(5) {
+  order: 4;
+}
+.inputStack:has(> .messagesPlacement) > :nth-last-child(6) {
+  order: 5;
+}
+
 .messagesPlacement {
   min-block-size: var(--space-16);
 }
@@ -80,6 +97,23 @@
   [data-active-conversation] > .inputStack {
     flex-direction: column-reverse;
   }
+
+  [data-active-conversation] > .inputStack > :nth-last-child(2) {
+    order: 1;
+  }
+  [data-active-conversation] > .inputStack > :nth-last-child(3) {
+    order: 2;
+  }
+  [data-active-conversation] > .inputStack > :nth-last-child(4) {
+    order: 3;
+  }
+  [data-active-conversation] > .inputStack > :nth-last-child(5) {
+    order: 4;
+  }
+  [data-active-conversation] > .inputStack > :nth-last-child(6) {
+    order: 5;
+  }
+
   .inputStack > .composer {
     order: -1;
     flex: none;

@@ -144,7 +144,7 @@ export async function noClipping(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   for (const panel of await page
     .locator(
-      '.agent-status-panel, .agent-pending-panel, .computer-recovery-panel, .agent-skills__catalog-failure',
+      '.agent-status-panel, .agent-pending-panel, [aria-label="Message status"], .computer-recovery-panel, .agent-skills__catalog-failure',
     )
     .all()) {
     if (await panel.isVisible())

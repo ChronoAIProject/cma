@@ -1,12 +1,16 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../api/types';
+import { deferred } from '../data/testing/deferred.test-support';
 import { readableClient } from '../test/agentController';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE } from '../test/agent';
-import { loadAgent, useAgentController } from './controller';
+import { useAgentController } from './controller';
+import { loadAgent } from './loadAgent.fixture';
+import { olderProtocol } from './olderProtocol.fixture';
 import { ApiError } from '@cma/client';
 import { failureMessage } from './failureMessage';
 
+beforeEach(() => sessionStorage.clear());
 afterEach(() => vi.useRealTimers());
 
 describe('Agent controller loading', () => {
@@ -45,8 +49,10 @@ describe('Agent controller loading', () => {
         );
       return { items: events.slice(2) };
     });
-    const client = readableClient({ readAgentEvents, runAgent: vi.fn() });
-    const { result, unmount } = renderHook(() => useAgentController(client, 'agt_1'));
+    const client = readableClient({ ...olderProtocol(), readAgentEvents, runAgent: vi.fn() });
+    const { result, unmount } = renderHook(() =>
+      useAgentController(client, 'agt_1', { viewerId: 'alice' }),
+    );
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(result.current.state).toMatchObject({
       status: 'ready',
@@ -60,7 +66,10 @@ describe('Agent controller loading', () => {
       },
     });
     expect(client.replayAgent).toHaveBeenCalledWith('agt_1', expect.objectContaining({ after: 4 }));
-    await act(() => result.current.send('Continue while activity recovers'));
+    await act(async () => {
+      expect(result.current.messages.send('Continue while activity recovers')).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+    });
     expect(client.runAgent).toHaveBeenCalledOnce();
     failSecondPage = false;
     await act(() => vi.advanceTimersByTimeAsync(5000));
@@ -191,6 +200,40 @@ describe('Agent controller loading', () => {
       );
     },
   );
+  it.each([
+    ['the conversation is read again', undefined],
+    ['its history has to wait', new ApiError(429, 'Busy', 'rate_limited', undefined, 20_000)],
+  ])('offers no second restart before the new details are there, while %s', async (_, busy) => {
+    const restartAgent = vi.fn().mockResolvedValue(undefined);
+    const details = deferred<typeof AGENT_DETAIL>();
+    const client = readableClient({
+      restartAgent,
+      readAgent: vi
+        .fn()
+        .mockResolvedValueOnce({ ...AGENT_DETAIL, status: 'stopped', restartAvailable: true })
+        .mockReturnValue(details.promise),
+      ...(busy && { readAgentEvents: vi.fn().mockRejectedValue(busy) }),
+    });
+    const { result, unmount } = renderHook(() => useAgentController(client, 'agt_1'));
+    await waitFor(() =>
+      expect(result.current.state).toMatchObject({
+        status: 'ready',
+        historyLoading: false,
+        historyUnavailable: busy !== undefined,
+      }),
+    );
+    await act(() => result.current.restart!());
+    expect(result.current.state).toMatchObject({ detail: { status: 'stopped' } });
+    expect(result.current.pending).toBe('restart');
+    await act(() => result.current.restart!());
+    expect(restartAgent).toHaveBeenCalledOnce();
+    await act(async () => details.resolve(AGENT_DETAIL));
+    await waitFor(() =>
+      expect(result.current.state).toMatchObject({ detail: { status: AGENT_DETAIL.status } }),
+    );
+    expect(result.current.pending).toBeUndefined();
+    unmount();
+  });
   it('restores historical tool calls and approvals without duplicating transcript messages', async () => {
     const events = [
       { type: 'turn_started', turn_sequence: 1 },
