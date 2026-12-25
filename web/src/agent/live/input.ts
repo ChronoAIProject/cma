@@ -918,6 +918,8 @@ export interface MessageView {
   readonly showsText: boolean;
   /** The word under the message. */
   readonly status: string;
+  /** It did not run, and nobody wanted that. A doubt is no failure, and neither is a removal. */
+  readonly failed?: true;
   /** Stands at the message, so that nobody can take it for another one. */
   readonly text?: string;
   readonly actions: readonly {
@@ -927,6 +929,8 @@ export interface MessageView {
     readonly enabled: boolean;
   }[];
 }
+
+const failures = new Set<EndedInput>(['expired', 'unsent', 'failed', 'access', 'setup']);
 
 const unknownReasons: Record<UnknownReason, string> = {
   'signed-in-again': 'You signed in again after sending it.',
@@ -1028,11 +1032,16 @@ function outcome(
     case 'refused':
       return {
         status: 'Not sent',
+        failed: true,
         text: delivery.reason,
         actions: decide,
       };
     case 'ended':
-      return { status: outcomeText[delivery.outcome], actions: decide };
+      return {
+        status: outcomeText[delivery.outcome],
+        failed: failures.has(delivery.outcome) || undefined,
+        actions: decide,
+      };
     default:
       return delivery satisfies never;
   }

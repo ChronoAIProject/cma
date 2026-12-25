@@ -11,6 +11,7 @@ import {
 import { forgetAnnouncements } from '../../ui/announcements';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { PressButton } from '../../ui/Button';
+import { IconWarningOutline16 } from '../../ui/icons';
 import { recoveryOrder } from '../../ui/focus/recoveryPolicy';
 import { recoverFocus } from '../../ui/plate';
 import { presentUserMessage } from '../attachments';
@@ -73,12 +74,14 @@ export function InputMessages({
           <li key={id}>
             <article aria-label="You" data-message-key={`local:${id}`} tabIndex={-1}>
               {view.showsText ? <Text text={text} /> : null}
-              <AsyncStatus
-                className={styles.status}
-                kind="refresh"
-                message={view.status}
-                announcement={announcement(text, view)}
-              />
+              <div className={view.failed ? styles.failure : styles.status}>
+                {view.failed ? <IconWarningOutline16 /> : null}
+                <AsyncStatus
+                  kind={view.failed ? 'error' : 'refresh'}
+                  message={view.status}
+                  announcement={announcement(text, view)}
+                />
+              </div>
               {view.text === undefined ? null : <p className={styles.reason}>{view.text}</p>}
               {view.actions.length === 0 ? null : (
                 <Actions
@@ -145,7 +148,8 @@ function Actions({
       <ActionButton
         key={type}
         label={label}
-        variant={type === 'status' ? 'outline' : undefined}
+        // The safe answer has the outline, as in every other notice.
+        variant={type === 'discarded' ? undefined : 'outline'}
         enabled={enabled && (type !== 'returned' || box === 'empty')}
         describedBy={type === 'returned' && waitsForBox ? hint : undefined}
         act={() => act(type)}

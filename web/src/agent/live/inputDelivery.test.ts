@@ -740,7 +740,13 @@ describe('what an answer proves', () => {
     });
     await sendMessage(page.owner, server, pressed('key-1', 'Hello'));
     for (const { view } of [page, openPage(page.owner.state())])
-      expect(view()).toEqual({ showsText: false, status: 'Not sent', text, actions: [] });
+      expect(view()).toEqual({
+        showsText: false,
+        status: 'Not sent',
+        failed: true,
+        text,
+        actions: [],
+      });
     expect(page.box()).toBe('Hello');
     expect(page.canSend()).toBe(seconds === 0);
     vi.setSystemTime(START + seconds * 1000);
