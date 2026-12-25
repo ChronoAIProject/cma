@@ -397,9 +397,12 @@ for (const edit of [false, true]) {
       expect(fixture.writes).toHaveLength(1);
       expect(await saved(page)).toBeNull();
       await settled();
+      const lookups = fixture.receiptReads.length;
       await page.reload();
       await expect(field(page)).toHaveValue('');
       await expect(status).toContainText('Unsent 草稿 🧪');
+      // The page looks it up once by itself. The next question is the one of the press.
+      await expect.poll(() => fixture.receiptReads.length).toBe(lookups + 1);
       await expect(again).toBeEnabled();
       // The loading notice's exit frame can move the button between pointer-down and pointer-up.
       await expect(page.locator('.agent-surface__history-notice')).toHaveCount(0);
@@ -410,6 +413,7 @@ for (const edit of [false, true]) {
       await expect(status).toHaveCount(0);
       await expect(field(page)).toHaveValue(edit ? 'A newer unsent draft' : '');
       expect(fixture.writes).toHaveLength(1);
+      expect(fixture.receiptReads).toHaveLength(lookups + 2);
       expect(fixture.receiptReads.at(-1)).toEqual({
         ...fixture.writes[0],
         path: `${fixture.writes[0]!.path}/receipt`,
