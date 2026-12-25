@@ -247,6 +247,19 @@ it.each([400, 422])('says nothing about the text after another refusal (%i)', as
   expect(change!.reason ?? '').not.toContain('text');
 });
 
+it('has a reason for a refusal whose code this page does not know', async () => {
+  const reason = 'CMA didn’t take this change. Check the message, then try again.';
+  const page = waiting();
+  const heard = () => refusal(422, 'a_code_that_nobody_knows');
+  page.service.state.changes.push({ admitted: false, heard: heard() });
+  await page.edit('edit-1', 'Better');
+  expect(page.changes()).toMatchObject([{ phase: 'refused', reason, anew: true }]);
+  page.store.report({ type: 'change-discarded', key: 'edit-1' });
+  page.service.state.changes.push({ admitted: false, heard: heard() });
+  await page.remove('remove-1');
+  expect(page.changes()).toMatchObject([{ key: 'remove-1', phase: 'refused', reason }]);
+});
+
 it('sends and keeps nothing for another account', async () => {
   const page = waiting();
   page.check.mockRejectedValue(new IdentityChangedError());

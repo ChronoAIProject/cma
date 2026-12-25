@@ -37,6 +37,9 @@ export const queuedInputFeedback = {
   remove: {
     uncertain: "We couldn't confirm that this message was removed. It may still be sent.",
     refused: 'This message was not removed. It may still be sent.',
+    late: 'This message was not removed, because it has changed or no longer waits. Check it before you try again.',
+    unsaved:
+      'This message was not removed, because this browser can’t save it. It may still be sent.',
     retry: 'Retry removal',
     retrying: 'Retrying removal…',
     description: 'Retry the saved removal.',
@@ -295,7 +298,7 @@ function QueueRow({
       if (kind === 'recover' && available.current) close();
     } catch {
       // Whatever the server says comes in the item. This press never left, and it was not saved.
-      setError(kind === 'remove' ? queuedInputFeedback.remove.refused : REPEAT_UNSAVED);
+      setError(kind === 'remove' ? queuedInputFeedback.remove.unsaved : REPEAT_UNSAVED);
     } finally {
       active.current = false;
     }

@@ -78,6 +78,8 @@ async function submit(
 }
 
 const TEXT_REFUSED = 'The Agent can’t take this text. It may be too long.';
+/** For a code that this page does not know. */
+const CHANGE_REFUSED = 'CMA didn’t take this change. Check the message, then try again.';
 /** The only answers that are about the text. The same text can go out again after any other one. */
 const isAboutText = ({ status, code }: ApiError) =>
   status === 413 || code === 'invalid_queued_input_request';
@@ -87,13 +89,13 @@ function failed(error: unknown, answer: CommandAnswer, { text }: QueueChange): C
   const known = answered && stated(answered);
   switch (answer) {
     case 'refused': {
-      // The message has changed or does not wait any more. That needs no other reason.
+      // The message has changed or does not wait any more. The list has its own sentence for that.
       if (tooLate.has(answered?.code ?? '')) return { state: 'refused' };
       const { reason, retryAt } = known ?? { reason: messageError(error), retryAt: undefined };
-      if (text === undefined) return { state: 'refused', reason, retryAt };
-      return answered && isAboutText(answered)
-        ? { state: 'refused', reason: reason ?? TEXT_REFUSED }
-        : { state: 'refused', reason, retryAt, anew: true };
+      if (text !== undefined && answered && isAboutText(answered))
+        return { state: 'refused', reason: reason ?? TEXT_REFUSED };
+      const refused = { state: 'refused', reason: reason ?? CHANGE_REFUSED, retryAt } as const;
+      return text === undefined ? refused : { ...refused, anew: true };
     }
     case 'uncertain':
       return { state: 'unconfirmed', ...known };

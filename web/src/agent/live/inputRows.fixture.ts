@@ -2808,7 +2808,9 @@ export const inputRows = {
         messages: ['First'],
         queue: ['Second'],
         actions: ['Edit queued message content', 'Dismiss', 'Remove queued message 1'],
-        status: ['This message was not removed. It may still be sent.'],
+        status: [
+          'This message was not removed, because it has changed or no longer waits. Check it before you try again.',
+        ],
       },
       sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
       received: ['First (running)', 'Second (queued)'],
@@ -3016,7 +3018,9 @@ export const inputRows = {
         messages: ['First'],
         queue: ['Second, from another tab'],
         actions: ['Edit queued message content', 'Dismiss', 'Remove queued message 1'],
-        status: ['This message was not removed. It may still be sent.'],
+        status: [
+          'This message was not removed, because it has changed or no longer waits. Check it before you try again.',
+        ],
       },
       sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
       received: ['First (running)', 'Second, from another tab (queued)'],
@@ -3052,7 +3056,9 @@ export const inputRows = {
         messages: ['First'],
         queue: ['Second, from another tab'],
         actions: ['Edit queued message content', 'Dismiss', 'Remove queued message 1'],
-        status: ['This message was not removed. It may still be sent.'],
+        status: [
+          'This message was not removed, because it has changed or no longer waits. Check it before you try again.',
+        ],
       },
       sent: [...twoSent, 'remove message 2, key-3'],
       received: ['First (running)', 'Second, from another tab (queued)'],
@@ -4887,6 +4893,33 @@ export const inputRows = {
         status: ['This browser couldn’t save what became of your message. Keep this page open.'],
       },
       presses: { Cancel: [], Save: [] },
+    },
+    'the browser cannot save a removal': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        saveNothing();
+        await stage.press('Remove queued message 1');
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: [
+          'This message was not removed, because this browser can’t save it. It may still be sent.',
+        ],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Dismiss error', 'Edit queued message content', 'Remove queued message 1'],
+        status: ['This browser couldn’t save what became of your message. Keep this page open.'],
+      },
+      presses: { 'Remove queued message 1': [] },
     },
     'the browser cannot save that an edit is repeated': {
       arrange: async (stage) => {

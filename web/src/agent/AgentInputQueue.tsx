@@ -156,6 +156,12 @@ function savedEdit({ messages }: Input, { key, commandId, text, phase, reason, a
   return { key, text, label: label.refused, description };
 }
 
+function savedRemoval({ phase, reason }: QueueChange) {
+  const { uncertain, refused, late } = queuedInputFeedback.remove;
+  if (phase !== 'unknown' && !reason) return late;
+  return [phase === 'unknown' ? uncertain : refused, reason].filter(Boolean).join(' ');
+}
+
 /** The time that the server has named for the next change of this message. */
 function heldUntil(input: Input, commandId: string) {
   const until = Math.max(0, ...changesOf(input, commandId).map(({ retryAt }) => retryAt ?? 0));
@@ -175,7 +181,6 @@ function queuedItem(
   const change = changeAtRow(input, commandId);
   const edit = change && isEdit(change) ? change : undefined;
   const removal = endedRemoval(input, commandId);
-  const { remove, edit: said } = queuedInputFeedback;
   // The edit goes out for the present message then, which the person may not have read again.
   const changedSince = edit?.anew && !waiting.locked && edit.revision !== waiting.revision;
   const accepted = delivery.phase === 'accepted' ? delivery : undefined;
@@ -197,13 +202,11 @@ function queuedItem(
     canRepeat: change && changeActions(input, change, Infinity).repeat,
     pendingEdit: edit?.text,
     refusedEdit: edit?.anew,
-    reason: [change?.reason, changedSince && said.changedSince].filter(Boolean).join(' '),
+    reason: [change?.reason, changedSince && queuedInputFeedback.edit.changedSince]
+      .filter(Boolean)
+      .join(' '),
     retryAt: heldUntil(input, commandId),
-    error:
-      removal &&
-      [removal.phase === 'unknown' ? remove.uncertain : remove.refused, removal.reason]
-        .filter(Boolean)
-        .join(' '),
+    error: removal && savedRemoval(removal),
     editBlocked: changesOf(input, commandId).some((row) => isEdit(row) && !isOpen(row)),
   };
 }
