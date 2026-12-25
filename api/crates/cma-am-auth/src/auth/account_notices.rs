@@ -7,9 +7,9 @@
 //! from a delivery, and nothing touches storage, before its signature has
 //! been checked.
 use async_trait::async_trait;
-use layer2_core::account_presence::{
-    AccountDisableNotice, AccountNoticeDelivery, AccountNoticeIntake, AccountNoticeOutcome,
-    AccountNoticeStore,
+use layer2_core::account_presence::{AccountDisableNotice, AccountNoticeStore};
+use layer2_core::signed_delivery::{
+    signing_seconds, DeliveryIntake, DeliveryOutcome, SignedDelivery,
 };
 use layer2_core::SubjectId;
 use ring::hmac;
@@ -74,11 +74,8 @@ impl IdentityEventIntake {
         self
     }
 
-    async fn judge(
-        &self,
-        delivery: AccountNoticeDelivery<'_>,
-    ) -> (AccountNoticeOutcome, &'static str) {
-        use AccountNoticeOutcome::{Accepted, Malformed, Unauthentic, Unavailable};
+    async fn judge(&self, delivery: SignedDelivery<'_>) -> (DeliveryOutcome, &'static str) {
+        use DeliveryOutcome::{Accepted, Malformed, Unauthentic, Unavailable};
         let headers = (
             delivery.header(DELIVERY_ID),
             delivery.header(TIMESTAMP),
@@ -98,11 +95,7 @@ impl IdentityEventIntake {
         }
         drop(secret);
         // From here on the delivery is NyxID's own.
-        let signed_at = timestamp
-            .parse::<u64>()
-            .ok()
-            .filter(|_| timestamp.bytes().all(|byte| byte.is_ascii_digit()));
-        let Some(signed_at) = signed_at else {
+        let Some(signed_at) = signing_seconds(timestamp) else {
             return (Malformed, "malformed");
         };
         let now = (self.clock)()
@@ -194,8 +187,8 @@ fn whole_seconds(stamp: &str) -> Option<String> {
 }
 
 #[async_trait]
-impl AccountNoticeIntake for IdentityEventIntake {
-    async fn deliver(&self, delivery: AccountNoticeDelivery<'_>) -> AccountNoticeOutcome {
+impl DeliveryIntake for IdentityEventIntake {
+    async fn deliver(&self, delivery: SignedDelivery<'_>) -> DeliveryOutcome {
         let (outcome, reason) = self.judge(delivery).await;
         metrics::counter!("cma_identity_event_deliveries_total", "outcome" => reason).increment(1);
         outcome

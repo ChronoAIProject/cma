@@ -241,10 +241,18 @@ async fn audited_owner_and_linked_fixtures_are_erased_without_touching_other_own
     "guild_workspace_id":"gws_a","state":"archived","owed_at":"2026-12-24T00:00:00Z",
     "expire_at":mongodb::bson::DateTime::from_millis(1_800_000_000_000)};
     put(&db, notices, notice.clone()).await;
+    // What Guild reported names no person either, and goes the same way.
+    let events = crate::store::guild_events::COLLECTION;
+    let event = doc! {"_id":"evt_a","document_schema_version":1_i64,"kind":"work_offered",
+    "guild_workspace_id":"gws_a","work_item_id":"wrk_a","agent_ids":["agt_a"],
+    "expire_at":mongodb::bson::DateTime::from_millis(1_800_000_000_000)};
+    put(&db, events, event.clone()).await;
     let deleted = drain(&db, "acct:a", &mut ErasureInventory::default()).await;
     assert_eq!(deleted, expected);
     let kept = db.collection::<Document>(notices).find_one(doc! {}).await;
     assert_eq!(kept.unwrap(), Some(notice));
+    let kept = db.collection::<Document>(events).find_one(doc! {}).await;
+    assert_eq!(kept.unwrap(), Some(event));
     for (collection, row) in &other {
         let actual = db
             .collection::<Document>(collection)

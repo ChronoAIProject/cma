@@ -1,0 +1,95 @@
+//! What a deployment sets about its Agents' work for Guild workspaces:
+//! launches under a grant, the identity source's account events that end
+//! grants, and the events of the workspaces themselves.
+use super::{guild_launch, guild_runtime, identity_events};
+use layer2_core::guild_shares::launch::GuildLaunchPolicy;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GuildConfig {
+    pub launch: GuildLaunchPolicy,
+    /// How long a turn begun under a launch grant may wait for one approval.
+    pub launch_approval_wait: Option<std::time::Duration>,
+    /// Whether the identity source's signed account events are taken and
+    /// acted on. Their signing secret is not kept here.
+    pub identity_events: bool,
+    /// Set when Guild's signed events are taken. Their signing secrets are
+    /// not kept here.
+    pub runtime: Option<guild_runtime::GuildRuntime>,
+}
+
+pub(super) fn from_lookup(
+    lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
+    shares: bool,
+) -> Result<GuildConfig, String> {
+    let launch = guild_launch::from_lookup(lookup, shares)?;
+    let launch_approval_wait = guild_launch::approval_wait(lookup, launch.enabled)?;
+    let identity_events = identity_events::from_lookup(lookup, shares, launch.enabled)?;
+    let runtime = guild_runtime::from_lookup(lookup, shares)?;
+    Ok(GuildConfig {
+        launch,
+        launch_approval_wait,
+        identity_events,
+        runtime,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::config::test_fixture::configured;
+
+    #[test]
+    fn the_guild_runtime_is_off_unless_configured_and_needs_guild_shares() {
+        let key = "CHRONO_GUILD_RUNTIME_ENABLED";
+        let shares = "CHRONO_GUILD_SHARES_ENABLED";
+        let id = "CHRONO_GUILD_RUNTIME_ID";
+        let secrets = "CHRONO_GUILD_EVENT_SIGNING_SECRETS";
+        let runtime = "rtm_01kd2yq6v8w3x5z7a9b1c2d3e9";
+        let secret = {
+            use base64::{engine::general_purpose::STANDARD, Engine as _};
+            format!("whsec_{}", STANDARD.encode([7; 32]))
+        };
+        let secret = secret.as_str();
+        for off in [
+            vec![],
+            vec![(key, "false")],
+            vec![(shares, "true")],
+            // An id and secrets alone switch nothing on.
+            vec![(shares, "true"), (id, runtime), (secrets, secret)],
+        ] {
+            assert_eq!(configured(&off).unwrap().guild.runtime, None);
+        }
+        // On without launches and without the identity source's events.
+        let whole = [(shares, "true"), (id, runtime), (secrets, secret)];
+        let with = |name, value| {
+            let mut set = vec![(name, value)];
+            set.extend(whole);
+            set
+        };
+        let on = configured(&with(key, "true")).unwrap();
+        let taken = on.guild.runtime.as_ref().unwrap();
+        assert_eq!(taken.runtime_id, runtime);
+        assert!(!on.guild.launch.enabled && !on.guild.identity_events);
+        let bundled = format!("{key}=true");
+        let on = configured(&with("CHRONO_FEATURE_SWITCHES", bundled.as_str()));
+        assert!(on.unwrap().guild.runtime.is_some());
+
+        // Each of the three it needs is named when it is missing.
+        for (missing, named) in [(shares, shares), (id, id), (secrets, secrets)] {
+            let mut set = with(key, "true");
+            set.retain(|(name, _)| *name != missing);
+            let error = configured(&set).unwrap_err();
+            assert!(error.contains(key) && error.contains(named), "{missing}");
+        }
+        // What the secrets are never appears in a refusal.
+        let bare = secret.trim_start_matches("whsec_");
+        let set = [
+            (key, "true"),
+            (shares, "true"),
+            (id, runtime),
+            (secrets, bare),
+        ];
+        let error = configured(&set).unwrap_err();
+        // Nor in this test's own failure, which says nothing of the refusal.
+        assert!(error.contains(secrets) && !error.contains(bare));
+    }
+}

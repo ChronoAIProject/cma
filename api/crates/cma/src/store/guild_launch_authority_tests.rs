@@ -3,8 +3,10 @@
 use super::tests::grant;
 use super::*;
 use crate::store::account_notices::{self, MongoAccountNoticeStore};
+use crate::store::guild_events::{self, MongoGuildWorkEventStore};
 use crate::store::guild_shares::{ready, MongoGuildShareStore};
 use layer2_core::account_presence::{AccountDisableNotice, AccountNoticeStore as _};
+use layer2_core::guild_shares::work::{GuildWorkChange, GuildWorkEvent, GuildWorkEventStore as _};
 use layer2_core::guild_shares::{
     launch::{
         GuildArchiveTodo, GuildLaunchEndPhase, GuildLaunchEndingStore as _,
@@ -52,6 +54,7 @@ pub(in crate::store) async fn verify_runtime() {
     crate::store::prepare_guild_launch_for_test(&database).await;
     crate::store::prepare_guild_launch_marks_for_test(&database).await;
     crate::store::prepare_account_notices_for_test(&database).await;
+    crate::store::prepare_guild_events_for_test(&database).await;
     let role = crate::store::isolation::role(&name);
     database.run_command(role.clone()).await.unwrap();
     let served = runtime(&uri, &database, "guild-runtime").await;
@@ -277,6 +280,27 @@ pub(in crate::store) async fn verify_runtime() {
     assert!(account_notices::ready(&unheard).await.is_err());
     let notices = MongoAccountNoticeStore::handles(&unheard);
     assert!(notices.record(&disabled).await.is_err());
+    // What Guild reports is one more collection with a grant of its own.
+    // The role records an event, and confirms one that was there already.
+    let reported = [GuildWorkEvent {
+        event_id: "evt_1".into(),
+        guild_workspace_id: "wsp_1".into(),
+        sequence: None,
+        change: GuildWorkChange::ConnectionChanged,
+    }];
+    assert_eq!(guild_events::ready(&unheard).await, Ok(()));
+    let events = MongoGuildWorkEventStore::handles(&unheard);
+    assert_eq!(events.record(&reported).await, Ok(1));
+    assert_eq!(events.record(&reported).await, Ok(0));
+    let reports = privilege(guild_events::COLLECTION);
+    database
+        .run_command(doc! {"revokePrivilegesFromRole": ROLE, "privileges": [reports]})
+        .await
+        .unwrap();
+    let untold = runtime(&uri, &database, "guild-runtime-untold").await;
+    assert!(guild_events::ready(&untold).await.is_err());
+    let events = MongoGuildWorkEventStore::handles(&untold);
+    assert!(events.record(&reported).await.is_err());
 
     // Take the role's grant on the collection away: the store is refused and
     // serving would be too, while the clock still reads.

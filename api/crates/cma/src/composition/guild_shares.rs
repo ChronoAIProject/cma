@@ -48,7 +48,7 @@ pub(super) fn launches(
         presence,
         commands,
         stores.sandbox_model.clone(),
-        config.guild_launch,
+        config.guild.launch,
     ))
 }
 
@@ -94,7 +94,7 @@ pub(super) fn ending(
             launches,
             Arc::new(stores.sandbox_model.guild_launch_ending()),
             stores.sandbox_model.clone(),
-            config.guild_launch_approval_wait,
+            config.guild.launch_approval_wait,
         ))
     })
 }
@@ -118,7 +118,7 @@ pub(super) fn router(
         Arc::new(stores.sandbox_model.guild_launch_uses()),
         standing,
         presence,
-        config.guild_launch,
+        config.guild.launch,
     ));
     layer1_public::rest::guild_shares_router(shares, grants)
 }

@@ -58,6 +58,7 @@ pub mod sandbox_usage_cursor;
 pub mod sandbox_usage_evidence;
 pub mod sandbox_usage_service;
 pub mod sequence;
+pub mod signed_delivery;
 pub mod trigger_domain;
 pub mod warm_pool;
 
