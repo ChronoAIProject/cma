@@ -92,6 +92,8 @@ pub(super) static OUTSIDE_MANIFEST: LazyLock<Vec<&'static str>> = LazyLock::new(
         crate::store::guild_launch::ARCHIVE_TODOS,
         // A notice is about a person's account, not about a Sandbox.
         crate::store::account_notices::COLLECTION,
+        // What a Guild workspace reported is about its work, not a Sandbox.
+        crate::store::guild_events::COLLECTION,
         // Account erasure control is bound to receipts, never to a Sandbox.
         crate::store::account_deletions::PROGRESS,
         crate::store::account_deletions::DRAIN_EVIDENCE,

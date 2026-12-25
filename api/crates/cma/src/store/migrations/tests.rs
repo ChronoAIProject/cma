@@ -7,6 +7,7 @@ mod activity_page;
 mod binding_collections;
 mod collection;
 mod failpoints;
+mod guild_event_schema;
 mod guild_launch_marks_schema;
 mod guild_launch_schema;
 mod guild_share_schema;
