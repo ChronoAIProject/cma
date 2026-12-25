@@ -21,14 +21,16 @@ Each HTML reference is one file with a relative stylesheet link to `../../src/st
 
 Compose shared controls and feedback with safe display data and action callbacks. Use feature kits to compose domain-free controls for one feature. Put shared variants, their contracts, and their tests in `web/src/ui/`. Keep the live announcer there. Reuse shared native controls and use shared wrappers for interactions that need React Aria's keyboard or focus behavior. Keep skinned component libraries out of the application. See the library and import rules in [CLAUDE.md §7](../../CLAUDE.md#7-frontend-rules).
 
-Use semantic tokens in colocated CSS Modules. Do not introduce literal colors, copied theme values, page-specific palette variables, or overrides of palette definitions.
-Preserve shared colors, borders, typography, control dimensions, and spacing through component APIs. Keep new page styling out of global sheets and migrate legacy CSS within its assigned scope.
+Write new styles as Tailwind utilities on the element they belong to. Use only the tokens of our theme, and use each color only in its own role. Do not introduce literal colors, arbitrary values, copied theme values, page-specific palette variables, or overrides of palette definitions. Do not assemble class names from strings, because Tailwind only finds complete names in the source.
+Preserve shared colors, borders, typography, control dimensions, and spacing through component APIs. Keep the variants of a shared component in one typed object of class strings inside that component.
+
+The existing global sheets and CSS Modules are being converted one directory at a time. Convert a component completely and delete its sheet in the same pull request. Never style one component with both systems, and add no new sheet or module. Plain CSS remains only where there is no element of ours to carry a class: rendered Markdown, code highlighting, scrollbars, fonts, and keyframes. Keep it in `web/src/styles/`.
 
 ### Placement and overlays
 
-Pass a module-local `styles.<name>Placement` class to `placement`. Limit it to layout properties such as margins, grid positioning, alignment, flex, order, insets, and inline sizes. The shared component owns colors, borders, fonts, and focus treatments.
+Pass layout utilities to `placement`: margins, grid positioning, alignment, flex, order, insets, and inline sizes. An unconverted caller passes a module-local `styles.<name>Placement` class with the same limits. The shared component owns colors, borders, fonts, and focus treatments, and takes no `className`.
 
-For React Aria overlays, pass a module-local class and use React Aria's state attributes such as `data-entering`, `data-focused`, and `data-placement`. Portals preserve the module class. Use the shared layer tokens and variants for overlay presentation.
+For React Aria overlays, use variants of React Aria's state attributes such as `data-entering:`, `data-focused:`, and `data-placement`. Portals preserve the classes. Use the shared layer tokens and variants for overlay presentation.
 
 ## Use soft hairlines with honest contrast
 
