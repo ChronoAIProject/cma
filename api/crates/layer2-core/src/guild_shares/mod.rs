@@ -7,6 +7,7 @@ pub mod launch;
 mod model;
 mod service;
 mod store;
+pub mod work;
 
 pub use crate::ids::GuildShareId;
 pub use agents::{AgentFacts, AgentPresence, GuildShareAgents, StoredAgents};
