@@ -1,7 +1,12 @@
 import { ApiError } from '@cma/client';
 import { describe, expect, it } from 'vitest';
+import type { AgentDetail } from '../api/types';
 import { refusedAfterLookup } from '../vocabulary/commandAnswer';
-import { errorMessage, messageError } from './controllerError';
+import { AGENT_DETAIL } from '../test/agent';
+import { workspaceFixture } from '../test/hierarchy';
+import { conversationFromTranscript } from './conversation';
+import { errorMessage, messageError, stoppedMessage } from './controllerError';
+import type { ConversationState } from './model';
 
 it.each([
   [422, 'invalid_response_input', /^The Agent can’t take this message\./],
@@ -61,5 +66,33 @@ describe('a code that certainly refuses a command', () => {
     const words = (of: string) => messageError(new ApiError(status, 'From the server', of));
     expect(words(code)).not.toBe('From the server');
     expect(words(code)).not.toBe(words('a_code_that_nobody_knows'));
+  });
+});
+
+describe('an Agent that has stopped', () => {
+  const empty = conversationFromTranscript({ agentId: 'agt_1', turns: [], throughSeq: 0 });
+  /** What the conversation says after the last reading of the details. */
+  const stopped = {
+    ...empty,
+    agentStatus: 'stopped' as const,
+    agentStatusAt: '2099-01-01T00:00:00Z',
+  };
+  const says = (detail: Partial<AgentDetail>, conversation: ConversationState = stopped) =>
+    stoppedMessage({
+      status: 'ready',
+      detail: { ...AGENT_DETAIL, ...detail },
+      workspace: workspaceFixture(),
+      conversation,
+    });
+
+  it('says whether it can be restarted only if its details were read after the stop', () => {
+    expect(says({})).toBe('This Agent has stopped.');
+    expect(says({ status: 'stopped' })).toMatch(
+      /^This Agent has stopped and cannot be restarted\./,
+    );
+    expect(says({ status: 'stopped', restartAvailable: true })).toBe(
+      'This Agent has stopped. Use Restart Agent to continue.',
+    );
+    expect(says({}, empty)).toBeUndefined();
   });
 });

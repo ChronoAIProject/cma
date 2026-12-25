@@ -2,6 +2,7 @@ import type { AgentController, AgentResourceState } from './controllerTypes';
 import { transientReadFailure } from './loadAgent';
 import { currentAgentStatus } from './status';
 import {
+  AGENT_STOPPED,
   RESTART_AVAILABLE_MESSAGE,
   STOP_RESPONSE_GUIDANCE,
   STOPPED_AGENT_MESSAGE,
@@ -104,6 +105,8 @@ export function stoppedMessage(current: AgentResourceState): string | undefined 
     currentAgentStatus(current.detail, current.conversation) !== 'stopped'
   )
     return;
+  // The details from before the stop cannot say whether a restart is possible.
+  if (current.detail.status !== 'stopped') return AGENT_STOPPED;
   return current.detail.restartAvailable
     ? RESTART_AVAILABLE_MESSAGE
     : `${STOPPED_AGENT_MESSAGE} ${STOP_RESPONSE_GUIDANCE}`;

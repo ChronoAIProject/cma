@@ -480,23 +480,7 @@ export const inputRows = {
       sees: {
         box: 'Hello',
         editable: false,
-        messages: [
-          'Not sent: This Agent has stopped and cannot be restarted. To end only the current turn, use Stop response in the message composer.',
-        ],
-        saved: 'Hello',
-      },
-      sent: ['send "Hello", key-1'],
-      another: '-',
-    },
-    'refused, because the Agent stopped, and it can be restarted': {
-      open: {
-        before: ({ state }) => (state.detail = { ...state.detail, restartAvailable: true }),
-      },
-      arrange: stoppedMeanwhile,
-      sees: {
-        box: 'Hello',
-        editable: false,
-        messages: ['Not sent: This Agent has stopped. Use Restart Agent to continue.'],
+        messages: ['Not sent: This Agent has stopped.'],
         saved: 'Hello',
       },
       sent: ['send "Hello", key-1'],
