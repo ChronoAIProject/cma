@@ -141,6 +141,7 @@ function Actions({
       <ActionButton
         key={type}
         label={label}
+        variant={type === 'status' ? 'outline' : undefined}
         enabled={enabled && (type !== 'returned' || box === 'empty')}
         describedBy={type === 'returned' && waitsForBox ? hint : undefined}
         act={() => act(type)}
@@ -183,12 +184,14 @@ function Text({ text }: { readonly text: string }) {
 
 function ActionButton({
   label,
+  variant,
   enabled,
   describedBy,
   act,
   onFocusLost,
 }: {
   readonly label: string;
+  readonly variant?: ComponentProps<typeof PressButton>['variant'];
   readonly enabled: boolean;
   readonly describedBy?: string;
   readonly act: () => Promise<void> | void;
@@ -217,6 +220,7 @@ function ActionButton({
     <PressButton
       id={id}
       size="sm"
+      variant={variant}
       isDisabled={!enabled}
       aria-describedby={describedBy}
       busy={working}
