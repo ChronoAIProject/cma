@@ -45,7 +45,8 @@ test('LOCAL: a parked message still needs review after reload without replay or 
 
     await page.reload();
     await expect(review).toBeVisible();
-    expect(commandReads).toEqual(['GET', 'GET']);
+    // What was saved stands there before the question goes out.
+    await expect.poll(() => commandReads).toEqual(['GET', 'GET']);
     expect(fixture.writes.map(({ path }) => path)).toEqual([
       '/api/v2/agents/agt_contract/responses',
     ]);
@@ -315,11 +316,11 @@ for (const theme of ['light', 'dark']) {
                 },
               }
             : {
-                status: 404,
+                status: 503,
                 json: {
                   error: {
-                    type: 'invalid_request_error',
-                    code: 'not_found',
+                    type: 'server_error',
+                    code: 'response_unavailable',
                     message: 'Unavailable',
                     param: null,
                   },

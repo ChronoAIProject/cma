@@ -95,6 +95,17 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
     const text = 'Revised instruction\n保留原文';
     let conflict = true;
     let needsReview = false;
+    /** The Agent has taken the message. Its turn begins as soon as the running one has ended. */
+    const inReview = () => {
+      const started = fixture.items.find((item) => item.response_binding?.command_id === 'cmd_1');
+      return {
+        ...commandStatus(fixture.started),
+        turn_sequence: started?.response_binding?.turn_sequence ?? fixture.items.length + 2,
+        observed_cursor: started ? fixture.items.length : null,
+        delivery: 'recovery_required',
+        review_required: true,
+      };
+    };
     try {
       await fixture.route(page, baseURL!);
       await page.route('**/command-reviews*', (route) =>
@@ -118,19 +129,9 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
           : route.fallback(),
       );
       // The server reads this from the same record as the list of the reviews.
-      await page.route('**/api/v2/commands/cmd_1', (route) => {
-        if (!needsReview) return route.fallback();
-        const turn = fixture.items.find((item) => item.response_binding?.command_id === 'cmd_1');
-        return route.fulfill({
-          json: {
-            ...commandStatus(fixture.started),
-            turn_sequence: turn?.response_binding?.turn_sequence ?? null,
-            observed_cursor: turn ? fixture.items.length : null,
-            delivery: 'recovery_required',
-            review_required: true,
-          },
-        });
-      });
+      await page.route('**/api/v2/commands/cmd_1', (route) =>
+        needsReview ? route.fulfill({ json: inReview() }) : route.fallback(),
+      );
       await page.route('**/responses/resp_1/queued-input', async (route) => {
         const body = route.request().postDataJSON() as {
           text: string;
@@ -150,8 +151,7 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
               },
             },
           });
-        fixture.queued.admit(body.text);
-        fixture.queued.revision = body.expected_command_revision + 1;
+        // It had arrived before the Agent took the message, and this key keeps its first answer.
         await route.fulfill({
           json: {
             object: 'cma.response.queued_input',
@@ -161,13 +161,13 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
               observed_cursor: null,
               delivery: null,
             },
-            response: fixture.queued.items()[0]!.response,
+            response: inReview(),
             target: {
               response_id: 'resp_1',
               source_command_id: body.source_command_id,
               expected_command_revision: body.expected_command_revision,
             },
-            command_revision: fixture.queued.revision,
+            command_revision: body.expected_command_revision + 1,
             text: body.text,
           },
         });
@@ -189,6 +189,8 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
       if (scenario !== 'dispatch then reload')
         await expect(page.getByRole('button', { name: 'Remove queued message 1' })).toHaveCount(0);
       needsReview = true;
+      // The list names only what the Agent has not taken.
+      fixture.queued.enabled = false;
       await page.reload();
       const recovery = page.getByRole('article', { name: 'Queued message 1', exact: true });
       await expect(recovery.getByText('Needs review', { exact: true })).toBeVisible();
@@ -205,7 +207,6 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
         const status = page.getByRole('region', { name: 'Message status', exact: true });
         const unapplied = page.getByRole('region', { name: 'Unapplied queued edits' });
         const edit = unapplied.getByRole('textbox', { name: 'Unapplied edit', exact: true });
-        fixture.queued.enabled = false;
         startQueuedTurn(fixture);
         await expect(status.getByText(original, { exact: true })).toBeVisible();
         await expect(transcript).toHaveCount(0);
@@ -282,7 +283,6 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
       await expect(saved).toHaveValue(text);
       await expect(recover).toBeEnabled();
       conflict = false;
-      needsReview = false;
       await recover.click();
       await expect(saved).toHaveCount(0);
       expect(edits).toHaveLength(3);
