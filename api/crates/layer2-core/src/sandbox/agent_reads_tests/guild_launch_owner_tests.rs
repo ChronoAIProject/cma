@@ -4,8 +4,8 @@
 //! grant is the ending rounds' work and is tested with them.
 use super::*;
 use crate::account_presence::{
-    AccountDisableNotice, AccountNoticeStore, AccountPresence, AccountPresenceUnknown,
-    InMemoryAccountNoticeStore,
+    AccountAnswer, AccountDisableNotice, AccountNoticeStore, AccountPresence,
+    AccountPresenceUnknown, InMemoryAccountNoticeStore,
 };
 use crate::guild_shares::launch::{
     GuildLaunchEndPhase, GuildLaunchNoticeRound, GuildLaunchOwnerPass, GuildLaunchOwners,
@@ -17,6 +17,11 @@ use GuildLaunchReadiness::{Ready, Refused};
 const GRACE_OVER: &str = "2026-12-23T10:05:00Z";
 /// After `SOON`.
 const LATER: &str = "2026-12-23T12:30:00Z";
+/// 2026-12-22T08:00:00Z in milliseconds since the Unix epoch: a time the
+/// source of identities may name as when a person was last disabled.
+const DISABLED_ONCE: i64 = 1_797_926_400_000;
+/// The next instant that can be told from it.
+const DISABLED_AGAIN: i64 = DISABLED_ONCE + 1;
 
 struct Owners {
     owners: GuildLaunchOwners,
@@ -87,6 +92,19 @@ impl Launches {
         let grant = self.grants.get(&grant.grant_id).await.unwrap().unwrap();
         grant.state == GuildLaunchGrantState::Active
     }
+
+    /// Records `grant` as given while the source named `at` as when its
+    /// owner was last disabled, or named no such time.
+    fn given_knowing(&self, grant: &GuildLaunchGrant, at: Option<i64>) {
+        let keep = |grant: &mut GuildLaunchGrant| grant.owner_last_disabled_ms = at;
+        self.grants.amend(&grant.grant_id, keep);
+    }
+
+    /// From now on the source names `at` as when `owner` was last disabled.
+    fn back_since(&self, owner: &str, at: Option<i64>) {
+        let owner = SubjectId::new(owner);
+        self.accounts.set_last_disabled(&owner, at);
+    }
 }
 
 #[tokio::test]
@@ -130,6 +148,68 @@ async fn a_run_is_taken_only_once_its_owner_is_known_to_sign_in() {
 }
 
 #[tokio::test]
+async fn a_run_is_not_taken_on_a_grant_its_owner_was_disabled_after_giving() {
+    let unavailable = Err(GuildLaunchStartError::Unavailable);
+
+    // The owner can sign in, but the source names a time they were
+    // disabled and the grant was given when it named none: they were
+    // disabled since. The grant is ended as if they had revoked it, and
+    // asked again the share is refused from the records.
+    let launches = Launches::granted().await;
+    launches.back_since("owner", Some(DISABLED_ONCE));
+    assert_eq!(launches.ready_now().await, unavailable);
+    assert!(launches.revoked_at(SOON).await);
+    assert_eq!(
+        launches.ready_now().await,
+        Ok(Refused(refusal::NOT_GRANTED))
+    );
+    assert_eq!(launches.accounts.asked().len(), 1);
+    assert_eq!(launches.uses.rows(), vec![]);
+
+    // Disabled once before the grant and again after it: the time named
+    // is another one, a millisecond apart or more. A run asked for
+    // outright is refused for good in the same call.
+    let launches = Launches::granted().await;
+    launches.given_knowing(&launches.grant, Some(DISABLED_ONCE));
+    launches.back_since("owner", Some(DISABLED_AGAIN));
+    let refused = launches.admit("run-1").await.unwrap();
+    assert_eq!(refused.state, GuildLaunchUseState::Refused);
+    assert_eq!(refused.refusal.as_deref(), Some(refusal::NOT_GRANTED));
+    assert_eq!((&refused.command_id, refused.turn_sequence), (&None, None));
+    assert!(launches.revoked_at(SOON).await);
+
+    // Only the grant asked about is ended. What the owner gave after they
+    // came back was given knowing that time, and stands.
+    let launches = Launches::granted().await;
+    let since = launches.another_grant("owner", GRANTED).await;
+    launches.given_knowing(&since, Some(DISABLED_ONCE));
+    launches.back_since("owner", Some(DISABLED_ONCE));
+    assert_eq!(launches.ready_now().await, unavailable);
+    assert!(launches.revoked_at(SOON).await);
+    assert!(launches.active(&since).await);
+}
+
+#[tokio::test]
+async fn a_grant_stands_while_the_source_names_the_time_kept_with_it_or_none() {
+    // The same time as when the grant was given: nothing happened since.
+    let launches = Launches::granted().await;
+    launches.given_knowing(&launches.grant, Some(DISABLED_ONCE));
+    launches.back_since("owner", Some(DISABLED_ONCE));
+    assert_eq!(launches.ready_now().await, Ok(Ready));
+    assert!(launches.stands().await);
+
+    // No time at all, where one was kept. Being disabled does not take
+    // the time away, so this is the source answering as an earlier
+    // version of itself, and nobody's grant is ended for that.
+    let launches = Launches::granted().await;
+    launches.given_knowing(&launches.grant, Some(DISABLED_ONCE));
+    launches.back_since("owner", None);
+    assert_eq!(launches.ready_now().await, Ok(Ready));
+    assert!(launches.stands().await);
+    assert_eq!(launches.accounts.asked().len(), 1);
+}
+
+#[tokio::test]
 async fn without_an_answer_a_run_waits_and_nothing_is_ended_or_recorded() {
     let launches = Launches::granted().await;
     launches.accounts.fall_silent(true);
@@ -148,8 +228,11 @@ async fn without_an_answer_a_run_waits_and_nothing_is_ended_or_recorded() {
     struct Garbled(usize);
     #[async_trait]
     impl AccountPresence for Garbled {
-        async fn present(&self, _: &[SubjectId]) -> Result<Vec<bool>, AccountPresenceUnknown> {
-            Ok(vec![false; self.0])
+        async fn present(
+            &self,
+            _: &[SubjectId],
+        ) -> Result<Vec<AccountAnswer>, AccountPresenceUnknown> {
+            Ok(vec![AccountAnswer::ABSENT; self.0])
         }
     }
     for answers in [0, 2] {
@@ -217,7 +300,7 @@ struct LetBackIn {
 
 #[async_trait]
 impl AccountPresence for LetBackIn {
-    async fn present(&self, _: &[SubjectId]) -> Result<Vec<bool>, AccountPresenceUnknown> {
+    async fn present(&self, _: &[SubjectId]) -> Result<Vec<AccountAnswer>, AccountPresenceUnknown> {
         let revoked = GuildLaunchEndReason::Revoked;
         self.grants.end(&self.old.grant_id, revoked).await.unwrap();
         self.grants.set_now(LATER);
@@ -228,7 +311,7 @@ impl AccountPresence for LetBackIn {
             ..self.old.clone()
         };
         self.grants.insert(&renewed).await.unwrap();
-        Ok(vec![false])
+        Ok(vec![AccountAnswer::ABSENT])
     }
 }
 
@@ -433,6 +516,7 @@ async fn a_pass_asks_about_every_owner_once_and_ends_the_grants_of_the_absent() 
         GuildLaunchOwnerPass {
             asked: 3,
             absent: 1,
+            returned: 0,
             ended: 1,
             unreadable: 0,
             complete: true,
@@ -452,6 +536,60 @@ async fn a_pass_asks_about_every_owner_once_and_ends_the_grants_of_the_absent() 
     // With nobody left to end, a pass ends nothing.
     let pass = rounds.owners.pass().await;
     assert_eq!((pass.asked, pass.absent, pass.ended), (2, 0, 0));
+    assert!(pass.complete);
+}
+
+#[tokio::test]
+async fn a_pass_ends_the_grants_given_before_their_owner_was_last_disabled() {
+    let launches = Launches::granted().await;
+    let rounds = owners_of(&launches);
+    // The owner was disabled and let back in. One grant they gave before,
+    // when the source named no such time, and one after.
+    let since = launches.another_grant("owner", GRANTED).await;
+    launches.given_knowing(&since, Some(DISABLED_ONCE));
+    launches.back_since("owner", Some(DISABLED_ONCE));
+    // Disabled a second time since their grant.
+    let twice = launches.another_grant("twice", GRANTED).await;
+    launches.given_knowing(&twice, Some(DISABLED_ONCE));
+    launches.back_since("twice", Some(DISABLED_AGAIN));
+    // The source names no time where one was kept: not a change.
+    let unnamed = launches.another_grant("unnamed", GRANTED).await;
+    launches.given_knowing(&unnamed, Some(DISABLED_ONCE));
+    // Never disabled, and cannot sign in.
+    let steady = launches.another_grant("steady", GRANTED).await;
+    let gone = launches.another_grant("gone", GRANTED).await;
+    launches
+        .accounts
+        .set_present(&SubjectId::new("gone"), false);
+    // Given after the question was asked, by this store's clock: not this
+    // answer's to end, whatever time it names.
+    let late = launches.another_grant("late", LATER).await;
+    launches.back_since("late", Some(DISABLED_ONCE));
+
+    let pass = rounds.owners.pass().await;
+    assert_eq!(
+        pass,
+        GuildLaunchOwnerPass {
+            asked: 6,
+            absent: 1,
+            returned: 3,
+            ended: 3,
+            unreadable: 0,
+            complete: true,
+        }
+    );
+    assert_eq!(launches.accounts.asked().len(), 1);
+    assert!(launches.revoked_at(SOON).await);
+    for ended in [&twice, &gone] {
+        assert!(!launches.active(ended).await);
+    }
+    for standing in [&since, &unnamed, &steady, &late] {
+        assert!(launches.active(standing).await);
+    }
+
+    // What was ended stays ended and nothing else follows it.
+    let pass = rounds.owners.pass().await;
+    assert_eq!((pass.asked, pass.absent, pass.ended), (4, 0, 0));
     assert!(pass.complete);
 }
 

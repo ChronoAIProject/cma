@@ -236,6 +236,7 @@ fn grant(owner: &str, granted_at: &str) -> GuildLaunchGrant {
         used_today: 0,
         admission_fence: 0,
         key_sha256: layer2_core::document_artifacts::digest(granted_at.as_bytes()),
+        owner_last_disabled_ms: None,
     }
 }
 

@@ -263,11 +263,12 @@ impl ControlPlaneComposition {
             adapter.clone(),
         )?;
         let cancel_wake = media::cancel_wake(config, ownership.is_some());
+        let account_presence = account_notices::presence(&auth);
         let guild_launches = guild_shares::launches(
             config,
             &stores,
             standing.clone(),
-            account_notices::presence(&auth),
+            account_presence.clone(),
             layer2_core::sandbox::agent_io::AgentCommandService::new(
                 stores.sandbox_model.clone(),
                 resource_access.clone(),
@@ -346,7 +347,8 @@ impl ControlPlaneComposition {
         )?;
         let event_workers = bots::event_worker_profiles(config, &stores, &settings);
         let metadata = routes::agent_metadata(&stores, resource_access.clone(), config);
-        let guild_shares = guild_shares::router(config, &stores, standing.clone());
+        let guild_shares =
+            guild_shares::router(config, &stores, standing.clone(), account_presence);
         let accounts = routes::accounts(
             config,
             &stores,

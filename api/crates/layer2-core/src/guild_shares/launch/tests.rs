@@ -2,6 +2,7 @@ use super::model::Instant;
 use super::*;
 use crate::{
     account_deletion::{AccountStanding, AvailableAccounts},
+    account_presence::KnownAccounts,
     authz::Authorization,
     guild_shares::{test_support::*, GuildShare, GuildShareId, GuildShareState},
     Caller, SubjectId,
@@ -115,11 +116,20 @@ impl GuildLaunchGrantStore for Interleaved {
     ) -> Result<usize, GuildShareError> {
         self.inner.end_for_owner(owner, until).await
     }
+    async fn end_if_given_by(
+        &self,
+        id: &GuildLaunchGrantId,
+        until: &str,
+    ) -> Result<bool, GuildShareError> {
+        self.inner.end_if_given_by(id, until).await
+    }
 }
 
 struct Launch {
     world: World,
     grants: Arc<InMemoryGuildLaunchGrantStore>,
+    /// What the source of identities says of people when the service asks.
+    accounts: Arc<KnownAccounts>,
     service: GuildLaunchGrantService,
 }
 
@@ -128,10 +138,13 @@ impl Launch {
         let world = World::new();
         let grants = Arc::new(InMemoryGuildLaunchGrantStore::default());
         grants.set_now(NOW);
-        let service = serving(&world, &grants, policy(), Arc::new(AvailableAccounts));
+        let accounts = Arc::new(KnownAccounts::default());
+        let standing = Arc::new(AvailableAccounts);
+        let service = serving(&world, &grants, policy(), standing, accounts.clone());
         Self {
             world,
             grants,
+            accounts,
             service,
         }
     }
@@ -142,7 +155,8 @@ impl Launch {
         policy: GuildLaunchPolicy,
         standing: Arc<dyn AccountStanding>,
     ) -> GuildLaunchGrantService {
-        serving(&self.world, &self.grants, policy, standing)
+        let accounts = self.accounts.clone();
+        serving(&self.world, &self.grants, policy, standing, accounts)
     }
 
     async fn granted(&self, share: &GuildShare, key: &str) -> GuildLaunchGrant {
@@ -182,7 +196,9 @@ impl Launch {
             arriving: Mutex::default(),
             pause: Mutex::new(Some(pause.clone())),
         };
-        let service = over(&self.world, store, policy(), Arc::new(AvailableAccounts));
+        let standing = Arc::new(AvailableAccounts);
+        let accounts = self.accounts.clone();
+        let service = over(&self.world, store, policy(), standing, accounts);
         (service, pause)
     }
 
@@ -200,13 +216,14 @@ fn serving(
     grants: &Arc<InMemoryGuildLaunchGrantStore>,
     policy: GuildLaunchPolicy,
     standing: Arc<dyn AccountStanding>,
+    accounts: Arc<KnownAccounts>,
 ) -> GuildLaunchGrantService {
     let store = Interleaved {
         inner: grants.clone(),
         arriving: Mutex::default(),
         pause: Mutex::default(),
     };
-    over(world, store, policy, standing)
+    over(world, store, policy, standing, accounts)
 }
 
 fn over(
@@ -214,12 +231,14 @@ fn over(
     store: Interleaved,
     policy: GuildLaunchPolicy,
     standing: Arc<dyn AccountStanding>,
+    accounts: Arc<KnownAccounts>,
 ) -> GuildLaunchGrantService {
     GuildLaunchGrantService::new(
         Arc::new(world.service(Arc::new(AvailableAccounts), true)),
         Arc::new(store),
         Arc::new(InMemoryGuildLaunchUseStore::default()),
         standing,
+        accounts,
         policy,
     )
 }
@@ -272,6 +291,8 @@ async fn a_grant_binds_the_share_as_the_owner_decided_on_it() {
         (0, 0, 0)
     );
     assert_eq!(grant.usage_day, "2026-12-23");
+    // The source of identities named no time the owner was disabled.
+    assert_eq!(grant.owner_last_disabled_ms, None);
     assert!(grant.covers(&share));
 
     // The same request key returns the same grant, whatever else it says.
@@ -420,6 +441,63 @@ async fn a_refused_grant_writes_nothing() {
         .unwrap();
     assert!(created);
     assert_eq!(longest.grant.validate(), Ok(()));
+}
+
+#[tokio::test]
+async fn a_grant_waits_for_the_source_of_identities_and_keeps_what_it_said() {
+    const DISABLED_MS: i64 = 1_798_128_000_123;
+    let launch = Launch::new();
+    let share = launch.world.shared("agt_a").await;
+    let (id, owner) = (&share.share_id, caller(OWNER));
+    let person = SubjectId::new(OWNER);
+    let ask = |version: u64| {
+        let (service, owner) = (&launch.service, owner.clone());
+        async move {
+            let body = request(version, IN_A_WEEK);
+            service.grant(&owner, id, &body, "key-1").await
+        }
+    };
+
+    // No answer gives no grant, and neither does an owner who cannot sign
+    // in. Nothing is written for either.
+    launch.accounts.fall_silent(true);
+    assert_eq!(
+        ask(1).await.map(|_| ()),
+        Err(GuildShareError::Unavailable.into())
+    );
+    launch.accounts.fall_silent(false);
+    launch.accounts.set_present(&person, false);
+    assert_eq!(
+        ask(1).await.map(|_| ()),
+        Err(GuildShareError::Forbidden.into())
+    );
+    assert_eq!(launch.stored(id).await, vec![]);
+
+    // Nobody is asked about for a request that is refused anyway.
+    assert_eq!(launch.accounts.asked().len(), 2);
+    assert_eq!(
+        ask(2).await.map(|_| ()),
+        Err(GuildShareError::VersionConflict.into())
+    );
+    assert_eq!(launch.accounts.asked().len(), 2);
+
+    // The owner is back, and the source names when they were disabled:
+    // that time is kept with the grant, asked for before it is written.
+    launch.accounts.set_present(&person, true);
+    launch
+        .accounts
+        .set_last_disabled(&person, Some(DISABLED_MS));
+    let (view, created) = ask(1).await.unwrap();
+    assert!(created);
+    assert_eq!(view.grant.owner_last_disabled_ms, Some(DISABLED_MS));
+    assert_eq!(launch.stored(id).await, vec![view.grant.clone()]);
+    assert_eq!(launch.accounts.asked(), vec![vec![person.clone()]; 3]);
+
+    // A repeat returns that grant as it was given. Nobody is asked again.
+    launch.accounts.fall_silent(true);
+    let (again, created) = ask(1).await.unwrap();
+    assert_eq!((again.grant, created), (view.grant, false));
+    assert_eq!(launch.accounts.asked().len(), 3);
 }
 
 #[tokio::test]
@@ -816,7 +894,8 @@ async fn concurrent_requests_settle_on_one_grant() {
             arriving: Mutex::new(Some(first.clone())),
             pause: Mutex::default(),
         };
-        let service = over(&launch.world, store, policy(), Arc::new(AvailableAccounts));
+        let (standing, accounts) = (Arc::new(AvailableAccounts), launch.accounts.clone());
+        let service = over(&launch.world, store, policy(), standing, accounts);
         let outcome = service.grant(&owner, &late.share_id, &body, key).await;
         assert_eq!(
             outcome.map(|(view, created)| {

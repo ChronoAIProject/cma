@@ -8,6 +8,7 @@ use axum::{
 };
 use layer2_core::{
     account_deletion::{AccountDeletionError, AccountStanding},
+    account_presence::KnownAccounts,
     guild_shares::{
         launch::{
             GuildLaunchGrantStore, GuildLaunchPolicy, GuildLaunchUseStore,
@@ -168,6 +169,7 @@ fn launch_router(
         grants,
         uses,
         Arc::new(Standing { erasing }),
+        Arc::new(KnownAccounts::default()),
         policy,
     ));
     guild_shares_router(shares, grants)

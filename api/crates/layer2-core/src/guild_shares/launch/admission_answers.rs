@@ -94,8 +94,8 @@ impl GuildLaunchService {
             return Err(GuildLaunchStartError::AgentBusy);
         }
         // Asked last, and only for a run that would begin: whether the
-        // owner can still sign in.
-        if self.owner_present(&share.owner, &now).await? {
+        // owner can still sign in, and was not disabled since the grant.
+        if self.owner_stands(&grant, &now).await? {
             Ok(GuildLaunchReadiness::Ready)
         } else {
             Err(GuildLaunchStartError::Unavailable)

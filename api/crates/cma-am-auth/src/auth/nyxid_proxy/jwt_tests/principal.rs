@@ -246,6 +246,7 @@ fn app(require_request_proof: bool) -> Router {
         Arc::new(InMemoryGuildLaunchGrantStore::default()),
         Arc::new(InMemoryGuildLaunchUseStore::default()),
         Arc::new(AvailableAccounts),
+        Arc::new(layer2_core::account_presence::UnaskedAccounts),
         // Launches are off: reading a share's grants does not depend on it.
         GuildLaunchPolicy::default(),
     ));

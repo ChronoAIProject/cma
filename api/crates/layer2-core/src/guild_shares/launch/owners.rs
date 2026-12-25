@@ -7,7 +7,8 @@
 //! Nothing is restored when the person is let back in: an ended grant stays
 //! ended, and a new one is theirs to give.
 use super::{
-    GuildLaunchEndingStore, GuildLaunchService, GuildLaunchStartError, GuildShareError, ROUND_ROWS,
+    GuildLaunchEndingStore, GuildLaunchGrant, GuildLaunchService, GuildLaunchStartError,
+    GuildShareError, ROUND_ROWS,
 };
 use crate::{
     account_presence::{AccountNoticeStore, MAX_PRESENCE_SUBJECTS},
@@ -76,29 +77,63 @@ impl GuildLaunchService {
         Ok(ended)
     }
 
-    /// Whether `owner` can still sign in, asked of the source of identities
-    /// now. Told that they cannot, this ends every grant they gave up to
-    /// `asked_at`, the store's clock as it was read before asking: a grant
-    /// given while the answer was on its way is not this answer's to end.
+    /// Ends `grant` alone, as its owner's own revocation would, if it was
+    /// given at or before `until`. For an owner who can sign in again but
+    /// was disabled since this grant: what they gave after coming back is
+    /// theirs to keep.
+    async fn withdraw_grant(
+        &self,
+        grant: &GuildLaunchGrant,
+        until: &str,
+        learned_by: GuildLaunchWithdrawal,
+    ) -> Result<usize, GuildShareError> {
+        let ended = self.grants.end_if_given_by(&grant.grant_id, until);
+        let ended = usize::from(ended.await?);
+        if ended > 0 {
+            metrics::counter!("cma_guild_launch_grants_withdrawn_total",
+                "learned_by" => learned_by.as_str())
+            .increment(1);
+            tracing::info!(
+                parent: None,
+                grant_id = grant.grant_id.as_str(),
+                learned_by = learned_by.as_str(),
+                "guild launch grant ended: its owner was disabled after giving it"
+            );
+        }
+        Ok(ended)
+    }
+
+    /// Whether `grant` still has its owner's word, asked of the source of
+    /// identities now. It does not once they cannot sign in, and it does
+    /// not once they were disabled after giving it, even if they can sign
+    /// in again. Either way this ends what they gave up to `asked_at`, the
+    /// store's clock as it was read before asking: a grant given while the
+    /// answer was on its way is not this answer's to end.
     ///
     /// No answer is a reason to come back later. It ends nothing and stops
     /// nothing.
-    pub(super) async fn owner_present(
+    pub(super) async fn owner_stands(
         &self,
-        owner: &SubjectId,
+        grant: &GuildLaunchGrant,
         asked_at: &str,
     ) -> Result<bool, GuildLaunchStartError> {
         let door = GuildLaunchWithdrawal::Door;
+        let owner = &grant.owner;
         let answers = self.presence.present(std::slice::from_ref(owner)).await;
         match answers.as_deref() {
-            Ok([true]) => {
-                answered(door, "present", 1);
-                Ok(true)
-            }
-            Ok([false]) => {
+            Ok([seen]) if !seen.present => {
                 answered(door, "absent", 1);
                 self.withdraw(owner, asked_at, door).await?;
                 Ok(false)
+            }
+            Ok([seen]) if grant.owner_disabled_since(seen) => {
+                answered(door, "returned", 1);
+                self.withdraw_grant(grant, asked_at, door).await?;
+                Ok(false)
+            }
+            Ok([_]) => {
+                answered(door, "present", 1);
+                Ok(true)
             }
             _ => {
                 answered(door, "unknown", 1);
@@ -128,6 +163,9 @@ pub struct GuildLaunchOwnerPass {
     pub asked: usize,
     /// Of those, the ones who can no longer sign in.
     pub absent: usize,
+    /// Of those, the ones who can sign in again but were disabled after
+    /// giving a grant that was still active.
+    pub returned: usize,
     /// Grants ended in this pass.
     pub ended: usize,
     /// Grants passed over because they could not be read.
@@ -276,10 +314,11 @@ impl GuildLaunchOwners {
         round
     }
 
-    /// Asks the source of identities about every owner of an active grant
-    /// and ends the grants of those who can no longer sign in. The grants
-    /// ended are those given up to the store's clock as it was read before
-    /// each question.
+    /// Asks the source of identities about every owner of an active grant.
+    /// It ends the grants of those who can no longer sign in, and each
+    /// grant whose owner was disabled after giving it, whether or not they
+    /// can sign in again. The grants ended are those given up to the
+    /// store's clock as it was read before each question.
     ///
     /// An unanswered question ends nothing: the pass stops there and is
     /// reported as incomplete.
@@ -295,9 +334,9 @@ impl GuildLaunchOwners {
             };
             pass.unreadable += page.unreadable;
             let mut owners: Vec<SubjectId> = Vec::new();
-            for grant in page.rows {
+            for grant in &page.rows {
                 if !owners.contains(&grant.owner) {
-                    owners.push(grant.owner);
+                    owners.push(grant.owner.clone());
                 }
             }
             if !owners.is_empty() {
@@ -312,18 +351,37 @@ impl GuildLaunchOwners {
                     }
                 };
                 pass.asked += owners.len();
-                let mut absent = 0;
-                for (owner, _) in owners.iter().zip(answers).filter(|(_, present)| !present) {
-                    absent += 1;
-                    let withdrawn = self.launches.withdraw(owner, &asked_at, learned_by);
-                    match withdrawn.await {
-                        Ok(ended) => pass.ended += ended,
-                        Err(_) => failed = true,
+                let (mut absent, mut returned) = (0, 0);
+                for (owner, seen) in owners.iter().zip(&answers) {
+                    let launches = &self.launches;
+                    let mut withdrawn = Vec::new();
+                    if !seen.present {
+                        absent += 1;
+                        withdrawn.push(launches.withdraw(owner, &asked_at, learned_by).await);
+                    } else {
+                        // Back, or never gone: only what they gave before
+                        // they were last disabled is ended.
+                        let outdated = |grant: &&GuildLaunchGrant| {
+                            &grant.owner == owner && grant.owner_disabled_since(seen)
+                        };
+                        for grant in page.rows.iter().filter(outdated) {
+                            let ended = launches.withdraw_grant(grant, &asked_at, learned_by);
+                            withdrawn.push(ended.await);
+                        }
+                        returned += usize::from(!withdrawn.is_empty());
+                    }
+                    for ended in withdrawn {
+                        match ended {
+                            Ok(ended) => pass.ended += ended,
+                            Err(_) => failed = true,
+                        }
                     }
                 }
                 pass.absent += absent;
-                answered(learned_by, "present", owners.len() - absent);
+                pass.returned += returned;
+                answered(learned_by, "present", owners.len() - absent - returned);
                 answered(learned_by, "absent", absent);
+                answered(learned_by, "returned", returned);
             }
             let Some(next) = page.next else {
                 pass.complete = !failed;
