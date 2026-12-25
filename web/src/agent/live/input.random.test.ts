@@ -119,6 +119,8 @@ function world(seed: number) {
    * with this very key: after a new sign-in the server says wrongly that it is not known.
    */
   const deniedFor = new Map<string, ReadonlySet<string | undefined>>();
+  /** The keys that the server did not know although it had a command of an earlier sign-in for them. */
+  const disowned = new Set<string>();
   /** Whether the last step has brought the list. */
   let listed = false;
   /** The key under which the server has told this tab about a command, unless that is put away. */
@@ -281,7 +283,13 @@ function world(seed: number) {
       for (const message of before.messages)
         if (commandOf(message) !== event.commandId && !input.messages.includes(message))
           violations.push(`${event.type} of ${event.commandId} changed ${message.id}`);
-    if (about === undefined || event.type === 'pressed') return;
+    if (about === undefined) return;
+    // What the person puts away with this event: its row, or the text that was back in the box.
+    const inBox = event.type === 'pressed' && event.box ? before.inBox : undefined;
+    const putAway = before.messages.find(
+      ({ id }) => id === (event.type === 'discarded' ? about[0] : inBox),
+    );
+    if (event.type === 'pressed') about.push(putAway?.id);
     // An interruption leaves the text in the conversation to another message with the same words, as
     // long as that one can have it. The answer about that one then settles both, each with its own.
     const same = before.messages.find(({ id }) => id === about[0])?.text;
@@ -300,11 +308,12 @@ function world(seed: number) {
     };
     // Nobody can tell two equal ones apart any more after one of them was put away without an answer.
     // The page notes that at an interruption, and nothing else of it may change.
+    const inTheAir = ['unconfirmed', 'unknown'].includes(putAway?.delivery.phase ?? '');
     const marked = (message: InputMessage) => {
-      if (event.type !== 'discarded' || message.request?.kind !== 'interrupt') return false;
+      if (!inTheAir || message.request?.kind !== 'interrupt') return false;
       const now = input.messages.find(({ id }) => id === message.id);
       const noted = (row: InputMessage) => JSON.stringify({ ...row, doubled: true });
-      return message.text === same && now !== undefined && noted(now) === noted(message);
+      return message.text === putAway?.text && now !== undefined && noted(now) === noted(message);
     };
     const isMeant = (message: InputMessage) =>
       about.includes(message.id) || settledToo(message) || passedOn(message) || marked(message);
@@ -422,14 +431,12 @@ function world(seed: number) {
         if (!pick(4)) throw failure(id);
         const command = byKey(id);
         if (!command && byItself) {
-          // After a new sign-in the server does not find the message itself either. It has ended
-          // it, so its text stands there twice only until the next list.
-          const isDenied = (known: string | undefined) => {
-            const row = commands.find((command) => command.id === known);
-            return row !== undefined && (row.key !== id || row.signIn !== signIn.server);
-          };
-          const others = [...before].filter(isDenied);
+          const isOwn = (known: string | undefined) =>
+            commands.some((row) => row.id === known && row.key === id);
+          const others = [...before].filter((known) => !isOwn(known));
           deniedFor.set(id, new Set([...(deniedFor.get(id) ?? []), ...others]));
+          // Under the same sign-in the server finds it.
+          if (commands.some(({ key }) => key === id)) disowned.add(id);
         }
         return command?.id;
       });
@@ -822,6 +829,7 @@ function world(seed: number) {
       known,
       knownBefore,
       deniedFor,
+      disowned,
       listed,
       told,
       taken,
@@ -874,6 +882,14 @@ const knew = ({ knownBefore, rekeyed }: Look, key: string, command: string) => {
 /** Whether the page has to know that the message with this key is not that command. */
 const isAnother = (look: Look, key: string, command: string) =>
   knew(look, key, command) || (look.deniedFor.get(key)?.has(command) ?? false);
+/**
+ * The same as the page sees it. After a new sign-in the server does not know its own message by its
+ * key any more. The page cannot tell that, so the text stands there twice until the server has
+ * ended that message.
+ */
+const seemsAnother: typeof isAnother = (look, key, command) =>
+  isAnother(look, key, command) ||
+  (look.disowned.has(key) && look.commands.some((row) => row.id === command && row.key === key));
 /** An answer can still tell which command they are. */
 const inDoubt = ({ messages }: Input) =>
   messages.filter(
@@ -888,10 +904,11 @@ function pairs(
   look: Look,
   rows: readonly { readonly id: string; readonly text: string }[],
   [own, ...rest]: readonly InputMessage[] = inDoubt(look.input),
+  isNot = isAnother,
 ): number {
   if (!own) return 0;
   const taken = rows
-    .filter((row) => row.text === own.text && !isAnother(look, own.id, row.id))
+    .filter((row) => row.text === own.text && !isNot(look, own.id, row.id))
     .map(
       (row) =>
         1 +
@@ -899,9 +916,10 @@ function pairs(
           look,
           rows.filter((other) => other !== row),
           rest,
+          isNot,
         ),
     );
-  return Math.max(pairs(look, rows, rest), ...taken);
+  return Math.max(pairs(look, rows, rest, isNot), ...taken);
 }
 const started = ({ state }: Command) => ['running', 'parked', 'ran', 'lost'].includes(state);
 
@@ -1014,7 +1032,7 @@ it('gives a text that was sent and has no end exactly one place', async () => {
       const possible = listed.filter((row) => !changing(row));
       const what = () => JSON.stringify({ away, possible, messages: input.messages });
       if (pairs(look, away) < away.length) expect.fail(`A row is missing: ${what()}. ${story()}`);
-      if (pairs(look, possible) > away.length)
+      if (pairs(look, possible, inDoubt(input), seemsAnother) > away.length)
         expect.fail(`A message is there twice: ${what()}. ${story()}`);
       // Every list that leaves a row away brings the question that can bring the row back. Nobody
       // can ask about an interruption, so its row stays away until the person decides.
@@ -1087,11 +1105,10 @@ it('comes to the truth, whatever was lost on the way and in whatever order it is
       if (row?.delivery.phase !== 'accepted' || row.delivery.notice !== 'review') continue;
       if (unlisted) seen.add('its status alone says that it needs a look');
       const changes = input.changes.filter(({ commandId }) => commandId === id);
-      if (changes.some(isOpen)) {
-        if (!onScreen(input).waiting.some((next) => next.id === row.id))
-          expect.fail(`${id} has an open edit or removal and no row. ${story()}`);
-        seen.add('keeps its row');
-      }
+      const isOpenYet = changes.some(isOpen);
+      if (onScreen(input).waiting.some((next) => next.id === row.id) !== isOpenYet)
+        expect.fail(`${id} has an open edit or removal and no row, or the reverse. ${story()}`);
+      if (isOpenYet) seen.add('keeps its row');
       for (const { text, phase } of changes)
         if (text !== undefined && phase === 'unconfirmed') seen.add('an edit to ask about');
         else if (text === undefined && phase === 'refused') seen.add('a failed removal');
