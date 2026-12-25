@@ -1172,7 +1172,7 @@ describe('a conversation that is loaded again', () => {
         "30 ms: refresh the sidebar + cancelled: stream after 10 + account",
         "30 ms:   shows | notice: Loading conversation activity. (quiet)",
         "40 ms: agent + workspace + transcript + usage + events + head",
-        "50 ms: account + cancelled: workspace + cancelled: transcript + cancelled: usage + cancelled: events + cancelled: head",
+        "50 ms: cancelled: workspace + cancelled: transcript + cancelled: usage + cancelled: events + cancelled: head + account",
         "50 ms:   no longer | notice: Loading conversation activity. (quiet)",
         "50 ms:   shows | notice: Earlier activity could not be loaded. Retrying…",
         "60 ms: stream after 10",

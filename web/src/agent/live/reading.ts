@@ -8,7 +8,16 @@ import { ApprovalBaselineRequired } from '../transport/approvalBaseline';
 import { noReviews, withApprovalProjection } from '../transport/externalApprovalProjection';
 import { isIdentityChanged } from '../transport/identity';
 import { rateLimitDelay, retrySchedule } from '../transport/readRetry';
-import type { Answer, Connected, Details, LoadedPart, Place, StreamFact } from './connection';
+import type {
+  Answer,
+  Connected,
+  Connection,
+  Details,
+  LoadedPart,
+  LoadRequest,
+  Place,
+  StreamFact,
+} from './connection';
 import { DueRead } from './dueRead';
 import { Following, type StreamState } from './following';
 import { Preparation, type PreparationView, type ReadSandboxEvents } from './preparation';
@@ -332,7 +341,7 @@ export class Reading {
         this.showDetails(details, read);
       } else {
         const { arriving } = this;
-        await connection.load({ signal, place, anew: !repairing, arriving }, (part) => {
+        await load(connection, { signal, place, anew: !repairing, arriving }, (part) => {
           signal.throwIfAborted();
           // Another part can still arrive after the load has failed. It must not hide the failure.
           if (over) return;
@@ -478,7 +487,8 @@ export class Reading {
   private async complete(signal: AbortSignal, onChecked: () => void) {
     const read = ++this.reads;
     const place = placeOf(this.owner.state() as Ready);
-    await this.connected!.connection.load({ signal, place, anew: false, onChecked }, (part) => {
+    const { connection } = this.connected!;
+    await load(connection, { signal, place, anew: false, onChecked }, (part) => {
       signal.throwIfAborted();
       this.show(part, read);
     });
@@ -534,4 +544,20 @@ function sameVisit(left: Access, right: Access | undefined) {
     left.place?.workspaceId === right.place?.workspaceId &&
     left.place?.sandboxId === right.place?.sandboxId
   );
+}
+
+/** A load that fails can leave requests behind that nobody waits for any more. They end with it. */
+async function load(
+  connection: Connection,
+  request: LoadRequest,
+  show: (part: LoadedPart) => void,
+) {
+  const attempt = new AbortController();
+  const signal = AbortSignal.any([request.signal, attempt.signal]);
+  try {
+    await connection.load({ ...request, signal }, show);
+  } catch (error) {
+    attempt.abort();
+    throw error;
+  }
 }
