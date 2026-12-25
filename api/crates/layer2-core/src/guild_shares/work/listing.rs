@@ -1,0 +1,289 @@
+//! How a share stands in the Guild workspace it was made with: what the
+//! workspace is told of it, and what the workspace can answer. How the
+//! workspace is reached is known below this layer.
+use crate::{
+    guild_shares::{GuildShare, GuildShareError, GuildShareId},
+    sandbox::{AgentTitleSource, AgentTitleStore, AgentTitleStoreError},
+    AgentId, SubjectId,
+};
+use async_trait::async_trait;
+use std::{fmt, sync::Arc, time::Duration};
+
+/// The longest name a workspace shows for a listed Agent, in characters.
+pub const MAX_LISTING_NAME_CHARS: usize = 100;
+/// What an Agent its owner gave no name is listed as, before the last
+/// characters of its share's id.
+const UNNAMED: &str = "CMA Agent";
+const UNNAMED_ID_CHARS: usize = 6;
+
+/// How a listed share takes work. This service takes none yet, so no
+/// share is listed as open to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildAvailability {
+    /// Keeps what it has and is offered nothing new.
+    Paused,
+}
+
+impl GuildAvailability {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Paused => "paused",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        (value == Self::Paused.as_str()).then_some(Self::Paused)
+    }
+}
+
+/// What a workspace is told of a share while the share is listed there.
+#[derive(Clone, PartialEq, Eq)]
+pub struct GuildListing {
+    pub share_id: GuildShareId,
+    pub guild_workspace_id: String,
+    /// The person who shared the Agent, and the only one who may start it.
+    pub owner: SubjectId,
+    /// Shown to every member of the workspace.
+    pub name: String,
+    pub availability: GuildAvailability,
+}
+
+impl GuildListing {
+    /// The listing of `share`. It carries the name the owner gave the
+    /// Agent. A title made from a conversation is the owner's private
+    /// matter and never stands in for one: without a name of the owner's
+    /// choosing, the listing is told apart by the end of the share's id.
+    pub fn of(share: &GuildShare, owner_given: Option<&str>) -> Self {
+        let name = owner_given
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(|name| name.chars().take(MAX_LISTING_NAME_CHARS).collect())
+            .unwrap_or_else(|| unnamed(&share.share_id));
+        Self {
+            share_id: share.share_id.clone(),
+            guild_workspace_id: share.guild_workspace_id.clone(),
+            owner: share.owner.clone(),
+            name,
+            availability: GuildAvailability::Paused,
+        }
+    }
+}
+
+fn unnamed(share: &GuildShareId) -> String {
+    let id: Vec<char> = share.as_str().chars().collect();
+    let tail: String = id[id.len().saturating_sub(UNNAMED_ID_CHARS)..]
+        .iter()
+        .collect();
+    format!("{UNNAMED} {tail}")
+}
+
+/// The name is the owner's own text and is not shown here.
+impl fmt::Debug for GuildListing {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("GuildListing")
+            .field("share_id", &self.share_id)
+            .field("guild_workspace_id", &self.guild_workspace_id)
+            .field("availability", &self.availability)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Why a workspace would not list a share. None of these is settled by
+/// asking again at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildListingRefusal {
+    /// Those who run the workspace's service have stopped the workspace.
+    WorkspaceStopped,
+    /// The workspace lists as many Agents as it may.
+    WorkspaceFull,
+    /// The share's owner is not a member the workspace lets work there.
+    OwnerNotMember,
+    /// The workspace is gone, or no longer works with this service.
+    NotConnected,
+    /// The workspace does not let this service list or withdraw Agents.
+    NotPermitted,
+    /// Refused for a reason this service does not tell apart.
+    Other,
+}
+
+impl GuildListingRefusal {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::WorkspaceStopped => "workspace_stopped",
+            Self::WorkspaceFull => "workspace_full",
+            Self::OwnerNotMember => "owner_not_member",
+            Self::NotConnected => "not_connected",
+            Self::NotPermitted => "not_permitted",
+            Self::Other => "other",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        [
+            Self::WorkspaceStopped,
+            Self::WorkspaceFull,
+            Self::OwnerNotMember,
+            Self::NotConnected,
+            Self::NotPermitted,
+            Self::Other,
+        ]
+        .into_iter()
+        .find(|refusal| refusal.as_str() == value)
+    }
+}
+
+/// What came of telling a workspace of a listing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GuildListingAnswer {
+    /// Listed as told. `agent_ref` is the workspace's own id for the
+    /// listed Agent.
+    Listed {
+        agent_ref: String,
+    },
+    Refused(GuildListingRefusal),
+    /// Nothing is known: not reached, not answered in time, not
+    /// understood, or told to wait, at least as long as it said.
+    Later(Option<Duration>),
+}
+
+/// What came of taking a share back from a workspace.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildWithdrawalAnswer {
+    /// The share is not listed there, whether or not it ever was.
+    Withdrawn,
+    /// The workspace is not there for the caller it was asked as: it is
+    /// gone, or no longer works with this service. That says nothing
+    /// unless the workspace's service knows the caller.
+    NotConnected,
+    /// The workspace no longer lets this service withdraw Agents.
+    NotPermitted,
+    /// Refused for a reason this service does not tell apart.
+    Refused,
+    /// Nothing is known, as for a listing.
+    Later(Option<Duration>),
+}
+
+/// Whether the workspaces' service knows this service by the identity it
+/// calls with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildRecognition {
+    Recognised,
+    /// It answered, and not as to the service it has registered.
+    Unrecognised,
+    /// It did not answer.
+    Unknown,
+}
+
+impl GuildRecognition {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Recognised => "recognised",
+            Self::Unrecognised => "unrecognised",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+/// Where shares are listed. Every call is safe to make again: the same
+/// listing told twice leaves one, and a share taken back twice stays so.
+#[async_trait]
+pub trait GuildDirectory: Send + Sync {
+    /// Lists the share, or changes what its listing says.
+    async fn list(&self, listing: &GuildListing) -> GuildListingAnswer;
+    /// Takes the share back. Needs nothing but the two ids, so it can be
+    /// done once nothing else is known of the share.
+    async fn withdraw(
+        &self,
+        guild_workspace_id: &str,
+        share: &GuildShareId,
+    ) -> GuildWithdrawalAnswer;
+    async fn recognition(&self) -> GuildRecognition;
+}
+
+/// The names owners gave their Agents.
+#[async_trait]
+pub trait GuildListingNames: Send + Sync {
+    /// The name `agent`'s owner chose for it. `Ok(None)` when the owner
+    /// chose none, or no such Agent is left.
+    async fn owner_given(&self, agent: &AgentId) -> Result<Option<String>, GuildShareError>;
+}
+
+/// The owner's own names among the stored titles.
+pub struct StoredTitles<S: ?Sized>(pub Arc<S>);
+
+#[async_trait]
+impl<S: AgentTitleStore + ?Sized> GuildListingNames for StoredTitles<S> {
+    async fn owner_given(&self, agent: &AgentId) -> Result<Option<String>, GuildShareError> {
+        match self.0.agent_title(agent).await {
+            Ok(title) => Ok(title
+                .filter(|title| title.source == AgentTitleSource::User)
+                .map(|title| title.title.as_str().to_owned())),
+            Err(AgentTitleStoreError::Unavailable) => Err(GuildShareError::Unavailable),
+            // A listing can go without its name: it is told again once
+            // the name can be read.
+            Err(_) => Ok(None),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::guild_shares::GuildShareState;
+
+    fn share(id: &str) -> GuildShare {
+        let agent = AgentId("agt_1".into());
+        GuildShare {
+            share_id: GuildShareId(id.into()),
+            owner: SubjectId::new("person-1"),
+            guild_workspace_id: "wsp_1".into(),
+            current_agent_id: agent.clone(),
+            agent_lineage: vec![agent],
+            state: GuildShareState::Active,
+            mapping_version: 1,
+            created_at: "2026-12-25T00:00:00Z".into(),
+            updated_at: "2026-12-25T00:00:00Z".into(),
+        }
+    }
+
+    #[test]
+    fn a_listing_carries_the_owners_name_or_the_end_of_the_shares_id() {
+        let shared = share("gsh_0123456789abcdef");
+        let named = GuildListing::of(&shared, Some("  Release notes  "));
+        assert_eq!(named.name, "Release notes");
+        assert_eq!(named.owner, shared.owner);
+        assert_eq!(named.availability, GuildAvailability::Paused);
+        for none in [None, Some(""), Some("   ")] {
+            assert_eq!(GuildListing::of(&shared, none).name, "CMA Agent abcdef");
+        }
+        // An id shorter than the tail is all of the tail.
+        assert_eq!(GuildListing::of(&share("gsh"), None).name, "CMA Agent gsh");
+        // No longer than a workspace shows, counted in characters.
+        let long = "名".repeat(MAX_LISTING_NAME_CHARS + 1);
+        let cut = GuildListing::of(&shared, Some(&long)).name;
+        assert_eq!(cut.chars().count(), MAX_LISTING_NAME_CHARS);
+        // What the owner wrote is not shown where records are printed.
+        let shown = format!("{named:?}");
+        assert!(shown.contains("gsh_0123456789abcdef") && !shown.contains("Release"));
+    }
+
+    #[test]
+    fn a_refusal_is_recorded_under_a_name_it_is_read_back_from() {
+        for refusal in [
+            GuildListingRefusal::WorkspaceStopped,
+            GuildListingRefusal::WorkspaceFull,
+            GuildListingRefusal::OwnerNotMember,
+            GuildListingRefusal::NotConnected,
+            GuildListingRefusal::NotPermitted,
+            GuildListingRefusal::Other,
+        ] {
+            assert_eq!(GuildListingRefusal::parse(refusal.as_str()), Some(refusal));
+        }
+        assert_eq!(GuildListingRefusal::parse("stopped"), None);
+        let paused = GuildAvailability::Paused;
+        assert_eq!(GuildAvailability::parse(paused.as_str()), Some(paused));
+        // No record reads as a share open to work.
+        assert_eq!(GuildAvailability::parse("active"), None);
+    }
+}
