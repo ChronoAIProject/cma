@@ -8,6 +8,7 @@ import {
   startsNext,
   type Input,
   type QueueView,
+  type Reply,
   type SandboxStart,
   type WaitingMessage,
 } from './live';
@@ -31,7 +32,7 @@ export function useShownMessages({
   readonly list: boolean;
   /** The latest known one. */
   readonly sandbox: SandboxRuntimeObservation | undefined;
-  readonly reply: 'none' | 'running' | 'stopping';
+  readonly reply: Reply;
 }): {
   readonly sent: readonly SentMessage[];
   readonly waiting: readonly WaitingMessage[];

@@ -2268,6 +2268,20 @@ export const inputRows = {
       },
       presses: { 'Try again': ['look up key-2', 'send "Second", key-2'] },
     },
+    'a message waits, and the page has not read the conversation yet': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        stage.service.state.conversation = new Promise(() => {});
+        await stage.reload();
+      },
+      sees: {
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Remove queued message 1 (disabled)'],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Send message',
+    },
     'a waiting message is edited': {
       arrange: async (stage) => {
         await withQueued(stage);

@@ -64,7 +64,7 @@ describe('the Sandbox of a waiting message', () => {
 
 it('runs next only if no reply goes on and the Sandbox runs or starts', () => {
   const starts: string[] = [];
-  for (const reply of ['none', 'running', 'stopping'] as const)
+  for (const reply of ['none', 'running', 'stopping', 'unknown'] as const)
     for (const sandbox of ['running', 'starting', 'paused', 'start-failed', 'gone'] as const) {
       expect(startsNext({ reply, sandbox, editing: true })).toBe(false);
       if (startsNext({ reply, sandbox, editing: false })) starts.push(`${reply}, ${sandbox}`);

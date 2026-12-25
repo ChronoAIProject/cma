@@ -21,7 +21,7 @@ import { ownerAgentEnvironment } from './ownerAgentEnvironment';
 import { accessApprovalEnvironment } from './accessApprovalEnvironment';
 import { AgentStatusPanel, agentPreparation } from './AgentStatusPanel';
 import { ownerTurnAvailability, turnShowsStop, turnStatus } from './turnPresentation';
-import { composer, mayStart, stopTarget, stopView, useCurrentInput } from './live';
+import { composer, mayStart, replyOf, stopTarget, stopView, useCurrentInput } from './live';
 import type { SteeringMode } from './SteeringMode';
 import {
   AgentOpening,
@@ -150,12 +150,7 @@ export function ActiveAgentSurface(
     input,
     list: ready?.v2 !== undefined,
     sandbox: controller.progressObservation?.sandbox ?? ready?.detail.sandbox,
-    reply:
-      ready?.conversation.activeRunId === undefined
-        ? 'none'
-        : stop.phase === 'stopping'
-          ? 'stopping'
-          : 'running',
+    reply: ready === undefined ? 'unknown' : replyOf(ready, stop.phase === 'stopping'),
   });
   if (state.status === 'idle' || state.status === 'loading') return <AgentOpening />;
   if (state.status === 'error')

@@ -2,6 +2,7 @@ import {
   sandboxHasParkedRuntimeUpdate,
   type SandboxRuntimeObservation,
 } from '../../sandbox/parkedRuntimeUpdate';
+import { historyOf, type Ready } from './readyState';
 
 /** What the Sandbox still has to do before the Agent can take a message. */
 export type SandboxStart =
@@ -43,9 +44,21 @@ export function sandboxStart(
   }
 }
 
+/**
+ * `stopping`: the server has accepted that this reply ends. `unknown`: the page has not read the
+ * conversation yet, so nothing says that the next message can run.
+ */
+export type Reply = 'none' | 'running' | 'stopping' | 'unknown';
+
+export function replyOf(state: Ready, stopping: boolean): Reply {
+  const { activeRunId, agentCursor } = state.conversation;
+  if (activeRunId !== undefined) return stopping ? 'stopping' : 'running';
+  // Until its place in the stream is known, a text does not say what runs.
+  return historyOf(state) === 'complete' || agentCursor !== undefined ? 'none' : 'unknown';
+}
+
 export interface NextMessage {
-  /** `stopping`: the server has accepted that this reply ends. */
-  readonly reply: 'none' | 'running' | 'stopping';
+  readonly reply: Reply;
   readonly sandbox: SandboxStart;
   /** A person changes the text of a waiting message, and its row must not leave meanwhile. */
   readonly editing: boolean;
@@ -53,7 +66,8 @@ export interface NextMessage {
 
 /** Whether the first message that waits runs without anything else that has to happen first. */
 export function startsNext({ reply, sandbox, editing }: NextMessage): boolean {
-  return !editing && reply !== 'running' && (sandbox === 'running' || sandbox === 'starting');
+  const free = reply === 'none' || reply === 'stopping';
+  return !editing && free && (sandbox === 'running' || sandbox === 'starting');
 }
 
 /** What the first message in the list waits for, if it is the Sandbox. */

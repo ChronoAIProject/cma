@@ -293,6 +293,8 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     status: undefined as (() => Promise<Response>) | undefined,
     /** The same for the question about what waits. */
     list: undefined as (() => Promise<Response>) | undefined,
+    /** Nobody gets to read the conversation before this. */
+    conversation: undefined as Promise<void> | undefined,
     /** The list of reviews asks one thing more than a status, so it can leave a message out. */
     silentReviews: false,
     /** Answers to "was this key admitted?", before the ordinary one. */
@@ -548,7 +550,10 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     const target = /^responses\/([^/]+)\/(.+)$/.exec(path);
     if (path === 'events/head' || (state.unreadable && path.startsWith('events')))
       return refusal(503, 'agent_read_unavailable');
-    if (path === 'events/snapshot') return json(history(agent).page());
+    if (path === 'events/snapshot') {
+      await state.conversation;
+      return json(history(agent).page());
+    }
     if (path === 'events') {
       const after = Number(url.searchParams.get('after_cursor')?.split('.').at(-1));
       return history(agent).open(after, url.searchParams.get('follow') !== 'false');
@@ -692,6 +697,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       },
       readAgentUsage: async (agent) => ({ ...AGENT_USAGE, agentId: agent }),
       readAgentTranscript: async (agent) => {
+        await state.conversation;
         requireReadable();
         return transcript(agent, history(agent), state.shared);
       },

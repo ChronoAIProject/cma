@@ -33,7 +33,14 @@ export {
   type MessageServers,
 } from './messages';
 export { messageServer } from './messageServer';
-export { sandboxStart, startsNext, waitsForSandbox, type SandboxStart } from './nextMessage';
+export {
+  replyOf,
+  sandboxStart,
+  startsNext,
+  waitsForSandbox,
+  type Reply,
+  type SandboxStart,
+} from './nextMessage';
 export { RECORD_UNREADABLE, RECORD_UNSAVED, savedMessages } from './savedMessages';
 export { useCurrentInput } from './useCurrentInput';
 export {
