@@ -78,7 +78,6 @@ export default defineConfig(({ command, mode }) => {
       __CHRONO_BUILD_SHA__: JSON.stringify(identity.revision),
       __CHRONO_BUILD_LOCAL__: JSON.stringify(identity.local),
       __CHRONO_WEB_REPLICA_RECOVERY_ENABLED__: JSON.stringify(recovery),
-      __CHRONO_WEB_INPUT_REFUSAL_RECOVERY_ENABLED__: JSON.stringify(inputRefusal),
     },
     test: {
       include:

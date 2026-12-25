@@ -13,19 +13,8 @@ import {
   type StageOptions,
 } from './inputSituations.fixture';
 
-const build = vi.hoisted(() => ({ refusalRecovery: false }));
-vi.mock('../transport/recoveryConfig', () => ({
-  replicaRecoveryEnabled: false,
-  get inputRefusalRecoveryEnabled() {
-    return build.refusalRecovery;
-  },
-}));
-
 let opened: Stage | undefined;
-beforeEach(() => {
-  sessionStorage.clear();
-  build.refusalRecovery = false;
-});
+beforeEach(() => sessionStorage.clear());
 afterEach(() => {
   opened?.close();
   opened = undefined;
@@ -35,8 +24,6 @@ afterEach(() => {
 
 interface Situation {
   readonly open?: StageOptions;
-  /** Built with the recovery of refused messages switched on. */
-  readonly refusalRecovery?: boolean;
   readonly arrange?: (stage: Stage) => Promise<unknown>;
   /** What the page shows. Anything left out is as on an idle page. */
   readonly sees: Partial<InputScreen>;
@@ -658,69 +645,6 @@ const situations: Record<string, Situation> = {
     presses: { 'Send message': ['send "Hello", key-2'] },
   },
   'the queue is full, with a time': {
-    arrange: refused(429, 'agent_command_queue_full', 40),
-    sees: {
-      box: 'Hello',
-      messages: [
-        'Not sent: The Agent request queue is full. Try again after 16 Sept 2026, 00:00:40 UTC.',
-      ],
-      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
-      saved: 'Hello',
-    },
-    sent: ['send "Hello", key-1'],
-    another: 'Send message (disabled)',
-    reloaded: {
-      box: 'Hello',
-      messages: [
-        'Not sent: The Agent request queue is full. Try again after 16 Sept 2026, 00:00:40 UTC.',
-      ],
-      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
-      saved: 'Hello',
-    },
-  },
-  'refusal recovery: too many requests, with a time': {
-    refusalRecovery: true,
-    arrange: refused(429, 'rate_limited', 40),
-    sees: {
-      box: 'Hello',
-      messages: [
-        'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
-      ],
-      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
-      saved: 'Hello',
-    },
-    sent: ['send "Hello", key-1'],
-    another: 'Send message (disabled)',
-    reloaded: {
-      box: 'Hello',
-      messages: [
-        'Not sent: Too many requests in a short time. Try again after 16 Sept 2026, 00:00:40 UTC.',
-      ],
-      status: ['Try again after 16 Sept 2026, 00:00:40 UTC.'],
-      saved: 'Hello',
-    },
-  },
-  'refusal recovery: too many requests, without a time': {
-    refusalRecovery: true,
-    arrange: refused(429, 'rate_limited'),
-    sees: {
-      box: 'Hello',
-      send: 'Send message',
-      messages: ['Not sent: Too many requests in a short time. Wait a moment, then try again.'],
-      saved: 'Hello',
-    },
-    sent: ['send "Hello", key-1'],
-    another: 'Send message',
-    reloaded: {
-      box: 'Hello',
-      send: 'Send message',
-      messages: ['Not sent: Too many requests in a short time. Wait a moment, then try again.'],
-      saved: 'Hello',
-    },
-    presses: { 'Send message': ['send "Hello", key-2'] },
-  },
-  'refusal recovery: the queue is full, with a time': {
-    refusalRecovery: true,
     arrange: refused(429, 'agent_command_queue_full', 40),
     sees: {
       box: 'Hello',
@@ -3029,7 +2953,6 @@ describe.each(Object.entries(situations))('%s', (_, situation) => {
   const { sends = [], ...afterReload } = situation.reloaded;
 
   async function reach() {
-    build.refusalRecovery = situation.refusalRecovery === true;
     opened = await openStage(open);
     await arrange?.(opened);
     return opened;

@@ -3,11 +3,6 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { refusal, STARTED_AT, VIEWER, type Answer } from '../agent/live/inputService.fixture';
 import { openStage, type Stage } from '../agent/live/inputSituations.fixture';
 
-vi.mock('../agent/transport/recoveryConfig', () => ({
-  replicaRecoveryEnabled: false,
-  inputRefusalRecoveryEnabled: false,
-}));
-
 let stage: Stage;
 beforeEach(() => sessionStorage.clear());
 afterEach(() => {
