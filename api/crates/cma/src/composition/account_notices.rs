@@ -63,7 +63,7 @@ pub(super) fn compose(
     stores: &MongoStores,
     launches: Arc<GuildLaunchService>,
 ) -> AccountNotices {
-    if !config.identity_events {
+    if !config.guild.identity_events {
         return AccountNotices {
             router: Router::new(),
             worker: None,

@@ -29,6 +29,7 @@ mod anonymous_public;
 mod auth_mode;
 mod debug;
 mod global_admission;
+mod guild;
 mod guild_launch;
 mod http_connections;
 pub(crate) mod identity_events;
@@ -183,12 +184,7 @@ pub struct Config {
     pub(crate) account_erasure_transaction_drain_seconds: u64,
     pub(crate) global_sandbox_limit: u16,
     pub(crate) public_owner_sandbox_limit: Option<std::num::NonZeroU16>,
-    pub(crate) guild_launch: layer2_core::guild_shares::launch::GuildLaunchPolicy,
-    /// How long a turn begun under a launch grant may wait for one approval.
-    pub(crate) guild_launch_approval_wait: Option<std::time::Duration>,
-    /// Whether the identity source's signed account events are taken and
-    /// acted on. Their signing secret is not kept here.
-    pub(crate) identity_events: bool,
+    pub(crate) guild: guild::GuildConfig,
     pub(crate) agent_log_fleet_percent: u8,
     pub(crate) bounded_admission_agents: Vec<layer2_core::AgentId>,
     pub bind: SocketAddr,
@@ -319,11 +315,7 @@ impl Config {
             account_deletion::transaction_drain(&mut lookup)?;
         let global_sandbox_limit = global_admission::from_lookup(&mut lookup)?;
         let public_owner_sandbox_limit = public_owner_sandbox_limit::from_lookup(&mut lookup)?;
-        let guild_launch = guild_launch::from_lookup(&mut lookup, features.guild_shares)?;
-        let guild_launch_approval_wait =
-            guild_launch::approval_wait(&mut lookup, guild_launch.enabled)?;
-        let identity_events =
-            identity_events::from_lookup(&mut lookup, features.guild_shares, guild_launch.enabled)?;
+        let guild = guild::from_lookup(&mut lookup, features.guild_shares)?;
         let bounded_admission_agents = admission_log::from_lookup(&mut lookup)?;
         let rate_limits = RateLimitConfig::from_lookup(&mut lookup)?;
         let trusted_proxies = TrustedProxyConfig::from_lookup(&mut lookup)?;
@@ -380,9 +372,7 @@ impl Config {
             runtime_switch_writes,
             global_sandbox_limit,
             public_owner_sandbox_limit,
-            guild_launch,
-            guild_launch_approval_wait,
-            identity_events,
+            guild,
             account_deletion_enabled,
             legal_terms,
             creation_outcomes,
