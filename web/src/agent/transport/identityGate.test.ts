@@ -101,6 +101,45 @@ it('lets a check in the background wait for the others', async () => {
   expect(await Promise.all([page, list])).toEqual(['alice', 'bob']);
 });
 
+it('starts no check for the background that others can still join', async () => {
+  const current = vi.fn<CurrentUser>().mockResolvedValue('alice');
+  const gate = createIdentityGate(current);
+  const list = gate.check(undefined, { background: true });
+  const text = Promise.resolve().then(() => gate.check());
+  const stop = gate.check();
+  expect(await Promise.all([list, text, stop])).toEqual(['alice', 'alice', 'alice']);
+  expect(current).toHaveBeenCalledOnce();
+});
+
+it('waits for no check that only the background still needs', async () => {
+  const reads = [deferred(), deferred(), deferred()];
+  let begun = 0;
+  const current = vi.fn<CurrentUser>(() => reads[begun++]!.promise);
+  const gate = createIdentityGate(current);
+  const leave = new AbortController();
+  const list = gate.check(undefined, { background: true });
+  const left = expect(gate.check(leave.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  await Promise.resolve();
+  await Promise.resolve();
+  const page = gate.check();
+  await Promise.resolve();
+  expect(current).toHaveBeenCalledOnce();
+  leave.abort();
+  await left;
+  expect(current).toHaveBeenCalledTimes(2);
+  reads[1]!.resolve('alice');
+  expect(await page).toBe('alice');
+  // The same before it has begun: the list still gets its answer.
+  const early = new AbortController();
+  const reviews = gate.check(undefined, { background: true });
+  const gone = expect(gate.check(early.signal)).rejects.toMatchObject({ name: 'AbortError' });
+  early.abort();
+  await gone;
+  reads[0]!.resolve('alice');
+  reads[2]!.resolve('bob');
+  expect(await Promise.all([list, reviews])).toEqual(['alice', 'bob']);
+});
+
 it('isolates cancellation and aborts the underlying request only after the last subscriber leaves', async () => {
   const pending = deferred();
   const current = vi.fn<CurrentUser>().mockReturnValue(pending.promise);

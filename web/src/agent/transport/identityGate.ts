@@ -10,6 +10,7 @@ export type CurrentUser = (
 ) => Promise<string | undefined>;
 
 interface Subscriber {
+  readonly background: boolean;
   readonly resolve: (user: string | undefined) => void;
   readonly reject: (error: unknown) => void;
   readonly detach: () => void;
@@ -20,7 +21,7 @@ interface Batch {
   readonly subscribers: Set<Subscriber>;
   /** One of the callers acts for a person. */
   manual: boolean;
-  /** None of the callers may hold up another check. */
+  /** All callers that are left are in the background. */
   background: boolean;
 }
 
@@ -50,14 +51,17 @@ export function createIdentityHandoff(enabled = IDENTITY_HANDOFF_ENABLED) {
 /**
  * One in-flight read and one queued batch; completed authority is never cached. A background read
  * comes on top: the next batch starts beside it, unless that one is in the background as well.
+ *
+ * Nobody has to wait because of a caller in the background. That caller does not start a batch that
+ * others have joined either, because who asks a moment later would then miss it.
  */
 export function createIdentityGate(currentUser: CurrentUser) {
   const running = new Set<Batch>();
   let queued: Batch | undefined;
 
-  const start = () => {
+  const start = (background = false) => {
     const batch = queued;
-    if (batch === undefined) return;
+    if (batch === undefined || (background && !batch.background)) return;
     if ([...running].some(({ background }) => batch.background || !background)) return;
     queued = undefined;
     if (batch.subscribers.size === 0) return;
@@ -72,7 +76,7 @@ export function createIdentityGate(currentUser: CurrentUser) {
       running.delete(batch);
       // Start only after queued callers have registered. No caller can join a
       // request that began before its own check, even when results resolve fast.
-      queueMicrotask(start);
+      startNext();
     };
     try {
       void currentUser(batch.request.signal, { manual: batch.manual }).then(
@@ -82,6 +86,11 @@ export function createIdentityGate(currentUser: CurrentUser) {
     } catch (error) {
       settle((subscriber) => subscriber.reject(error));
     }
+  };
+
+  const startNext = () => {
+    const background = queued?.background;
+    queueMicrotask(() => start(background));
   };
 
   return {
@@ -98,6 +107,7 @@ export function createIdentityGate(currentUser: CurrentUser) {
       batch.background &&= background;
       const result = new Promise<string | undefined>((resolve, reject) => {
         const subscriber: Subscriber = {
+          background,
           resolve,
           reject,
           detach: () => signal?.removeEventListener('abort', abort),
@@ -109,12 +119,15 @@ export function createIdentityGate(currentUser: CurrentUser) {
           if (batch.subscribers.size === 0) {
             batch.request.abort();
             if (queued === batch) queued = undefined;
+          } else if ([...batch.subscribers].every((left) => left.background)) {
+            batch.background = true;
+            startNext();
           }
         };
         batch.subscribers.add(subscriber);
         signal?.addEventListener('abort', abort, { once: true });
       });
-      queueMicrotask(start);
+      queueMicrotask(() => start(background));
       return result;
     },
   };
