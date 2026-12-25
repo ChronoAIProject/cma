@@ -581,6 +581,22 @@ describe('a request that is repeated right after a new sign-in elsewhere', () =>
     },
   );
 
+  it('counts that time from the answer, however long the reading after it takes', async () => {
+    const page = openPage();
+    const { server } = scripted(page, { submit: [lost(), paused()] });
+    let readings = 0;
+    const refresh = async () => {
+      readings += 1;
+      if (readings === 2) vi.setSystemTime(START + 5_000);
+    };
+    const slow = { ...server, find: undefined, refresh };
+    await sendMessage(page.owner, slow, pressed('key-1', 'Hello', interrupt));
+    await continueMessage(page.owner, slow, 'key-1');
+    expect(readings).toBe(2);
+    expect(page.only().delivery.phase).toBe('refused');
+    expect(page.owner.state().retryAt).toBe(START + 40_000);
+  });
+
   it('ends for another account that answers this reading', async () => {
     const { page, requests } = await repeat({
       submit: [lost(), notAdmitted()],

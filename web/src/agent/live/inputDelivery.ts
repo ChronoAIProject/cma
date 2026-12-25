@@ -26,6 +26,9 @@ import {
 } from './input';
 import { requireLength } from './messageLength';
 
+type Refused = Extract<MessageResult, { state: 'refused' }>;
+type Unanswered = Extract<MessageResult, { state: 'unconfirmed' | 'unknown' }>;
+
 /** Nothing was admitted, and the request that had to follow never left this page. */
 export class FollowingRequestNotSentError extends Error {
   constructor(cause: unknown) {
@@ -195,8 +198,8 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
   if (!message) return;
   let id = pressed;
   let sent = false;
-  /** The server has named it, so it holds whatever the reading after the refusal finds. */
-  let retryAt: number | undefined;
+  /** The time that it names holds whatever the reading after it finds, and counts from here. */
+  let first: { readonly error: unknown; readonly refusal: Refused } | undefined;
   let result: MessageResult;
   try {
     await server.requireAccess?.();
@@ -210,8 +213,8 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
     };
     const admitted = await server.submit(message, rekeyed).catch(async (error: unknown) => {
       const refusal = refused(error, earlier, sent);
-      if (refusal?.state === 'refused') {
-        ({ retryAt } = refusal);
+      if (refusal) {
+        first = { error, refusal };
         await requireNoCopy(owner, server, id, earlier);
       }
       throw error;
@@ -219,11 +222,16 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
     result = { state: 'accepted', ...admitted };
   } catch (error) {
     if (isIdentityChanged(error)) return owner.accountChanged();
-    result = refused(error, earlier, sent) ?? (await unanswered(error, server));
-    if (result.state === 'refused' && isClosed(message, error))
-      result = { ...result, closed: true };
-    if (result.state !== 'accepted' && retryAt !== undefined)
-      result = { ...result, retryAt: Math.max(retryAt, result.retryAt ?? 0) };
+    let failed: Refused | Unanswered;
+    if (first && first.error === error) failed = first.refusal;
+    else {
+      failed = refused(error, earlier, sent) ?? (await unanswered(error, server));
+      const retryAt = Math.max(first?.refusal.retryAt ?? 0, failed.retryAt ?? 0);
+      if (retryAt > 0) failed = { ...failed, retryAt };
+    }
+    if (failed.state === 'refused' && isClosed(message, error))
+      failed = { ...failed, closed: true };
+    result = failed;
   }
   owner.report({ type: 'answered', id, result });
   if (result.state === 'unconfirmed') await checkMessage(owner, server, id);
@@ -260,7 +268,7 @@ const isClosed = ({ request }: OwnMessage, error: unknown) =>
   request.kind === 'answer' && error instanceof ApiError && closing.has(error.code ?? '');
 
 /** The request may have arrived. A question about it that fails ends the same way. */
-async function unanswered(error: unknown, server: InputServer): Promise<MessageResult> {
+async function unanswered(error: unknown, server: InputServer): Promise<Unanswered> {
   if (error instanceof EarlierCopyError) return { state: 'unknown', because: error.because };
   if (commandAnswer(error, 'unanswered') === 'key-taken') {
     // Neither this key nor a new one can help. The conversation may show what happened.
@@ -277,7 +285,7 @@ async function unanswered(error: unknown, server: InputServer): Promise<MessageR
 const answerIn = (error: unknown) =>
   error instanceof FollowingRequestNotSentError ? error.cause : error;
 
-function refused(error: unknown, earlier: Earlier, sent: boolean): MessageResult | undefined {
+function refused(error: unknown, earlier: Earlier, sent: boolean): Refused | undefined {
   const certain =
     !sent || error instanceof FollowingRequestNotSentError
       ? earlier === 'none'
