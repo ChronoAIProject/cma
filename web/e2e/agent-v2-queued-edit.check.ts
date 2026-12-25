@@ -227,7 +227,8 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
         await expect(unapplied.getByRole('button')).toHaveText(['Copy edit', 'Dismiss draft']);
         await unapplied.getByRole('button', { name: 'Copy edit' }).click();
         await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
-        await expect(status.getByRole('button')).toHaveText(['Refresh status', 'Dismiss']);
+        const buttons = ['Refresh status', 'Copy message', 'Dismiss'];
+        await expect(status.getByRole('button')).toHaveText(buttons);
         const checked = page.waitForResponse('**/api/v2/commands/cmd_1');
         await status.getByRole('button', { name: 'Refresh status' }).click();
         await (await checked).finished();

@@ -142,6 +142,12 @@ for (const [theme, receivesLateText] of [
           },
         });
       });
+      // The server knows the command from the moment it has accepted it, not only from its turn on.
+      await page.route('**/api/v2/commands/cmd_2', (route) =>
+        fixture.items.some((item) => item.response_binding?.command_id === 'cmd_2')
+          ? route.fallback()
+          : route.fulfill({ json: response }),
+      );
       await page.goto(path);
       await expect.poll(() => fixture.streams.size).toBeGreaterThan(0);
       fixture.live('text_delta', firstAnswer);
@@ -416,6 +422,8 @@ test('two tabs keep two quick identical messages attached to their own replies',
     fixture.append({ type: 'message', role: 'assistant', content: firstAnswer });
     fixture.append({ type: 'turn_completed', turn_sequence: 1 });
     const turn = fixture.items.length + 1;
+    // The server writes the start and the end of the waiting in one step (`agent_io/binding.rs`).
+    waiting = false;
     fixture.append(
       { type: 'turn_started', turn_sequence: turn },
       { command_id: 'cmd_2', response_id: 'resp_2', turn_sequence: turn },
@@ -428,8 +436,7 @@ test('two tabs keep two quick identical messages attached to their own replies',
       expect.stringContaining(same),
       expect.stringContaining(nextAnswer),
     ];
-    expect(await rows(page)).toEqual(transcript);
-    waiting = false;
+    await expect.poll(() => rows(page)).toEqual(transcript);
     fixture.append({ type: 'message', role: 'user', content: same });
     fixture.append({ type: 'message', role: 'assistant', content: nextAnswer });
     fixture.append({ type: 'turn_completed', turn_sequence: turn });
