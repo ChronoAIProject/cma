@@ -140,6 +140,11 @@ export interface OwnMessage {
    * had not started, and the tab knew them at the press, or before the server did not know the key.
    */
   readonly others?: readonly string[];
+  /**
+   * The person put away another message with this text that had no answer. The conversation can show
+   * that one, so nothing in it is taken for this message any more.
+   */
+  readonly doubled?: true;
   readonly delivery: Delivery;
 }
 
@@ -190,9 +195,12 @@ export interface ShownMessage {
 export type InputBlock =
   'loading' | 'checking-access' | 'denied' | 'read-only' | 'sandbox' | 'stopping';
 
-/** A command whose message is gone from here. A list that was read earlier still has it. */
+/** A message that is gone from here. A list that was read earlier can still have its command. */
 export interface Settled {
-  readonly commandId: string;
+  /** Only a message that the person put away without an answer has none. It has `text` instead. */
+  readonly commandId?: string;
+  /** How that message begins. The conversation can still show it, and nobody can say so then. */
+  readonly text?: string;
   /** Whether this tab sent the message. */
   readonly own: boolean;
   /**
@@ -342,6 +350,9 @@ const underWay = ({ delivery }: InputMessage) =>
 /** The server names these two only for a message that the Agent already has. */
 const handedOver = ({ notice }: Accepted) => notice === 'review' || notice === 'uncertain';
 const isOwn = (message: InputMessage): message is OwnMessage => message.request !== undefined;
+const isInterruption = ({ request }: OwnMessage) => request.kind === 'interrupt';
+/** No answer says yet what became of it. */
+const isOpenMessage = ({ delivery }: OwnMessage) => onItsWay(delivery) || uncertain(delivery);
 export const commandOf = ({ delivery }: InputMessage) =>
   delivery.phase === 'accepted' || delivery.phase === 'ended' ? delivery.commandId : undefined;
 /**
@@ -383,7 +394,15 @@ const replaced = (input: Input, message: InputMessage, next: InputMessage): Inpu
   messages: input.messages.map((row) => (row === message ? next : row)),
 });
 
-/** The record stays small: only a very recent command can still be in an earlier list. */
+/** The record stays small. Only a very recent command can still be in an earlier list. */
+const remembered = (rows: readonly Settled[], last: Settled) =>
+  [
+    ...rows.filter(({ commandId, text }) => commandId !== last.commandId || text !== last.text),
+    last,
+  ].slice(-200);
+/** The same beginning is enough to leave the decision to the person, and it keeps texts short. */
+const beginning = (text: string) => text.slice(0, 200);
+
 function without(
   input: Input,
   message: InputMessage,
@@ -391,12 +410,34 @@ function without(
 ): Input {
   const messages = input.messages.filter((row) => row !== message);
   if (commandId === undefined) return { ...input, messages };
-  const others = input.settled.filter((row) => row.commandId !== commandId);
   // The list can have named it again after it was put away. It is still from this tab then.
   const own = isOwn(message) || attributed(input, commandId);
-  const settled = [...others, { commandId, own, hidden, cancelled }].slice(-200);
+  const settled = remembered(input.settled, { commandId, own, hidden, cancelled });
   return { ...input, messages, settled };
 }
+
+/**
+ * The person no longer wants to see it. That proves nothing about where its text went, so an equal
+ * interruption does not take that text because of it, whether it is here already or comes later.
+ */
+function putAway(input: Input, message: InputMessage): Input {
+  const next = without(input, message, { hidden: 'for-good' });
+  if (!isOwn(message) || !uncertain(message.delivery)) return next;
+  const messages = next.messages.map((row) =>
+    isOwn(row) && isOpenMessage(row) && isInterruption(row) && row.text === message.text
+      ? { ...row, doubled: true as const }
+      : row,
+  );
+  const text = beginning(message.text);
+  return {
+    ...next,
+    messages,
+    settled: remembered(next.settled, { own: true, hidden: 'for-good', text }),
+  };
+}
+
+const wasPutAway = ({ settled }: Input, text: string) =>
+  settled.some((row) => row.text === beginning(text));
 
 /**
  * The key of a press that goes on as another request. It follows from the first one, so a page
@@ -432,9 +473,11 @@ function afterEvent(input: Input, event: InputEvent, now: number): Input {
       if (!composer(input, now).canSend || input.messages.some((row) => row.id === id))
         return input;
       const sent = box ? input.messages.find((row) => row.id === input.inBox) : undefined;
-      const kept = sent ? without(input, sent, { hidden: 'for-good' }) : input;
+      const kept = sent ? putAway(input, sent) : input;
       const delivery = { phase: 'sending' } as const;
-      const message = isNot({ id, text, request, from, delivery }, waitingElsewhere(input));
+      const doubled = request.kind === 'interrupt' && wasPutAway(kept, text);
+      const pressed: OwnMessage = { id, text, request, from, delivery };
+      const message = isNot(doubled ? { ...pressed, doubled } : pressed, waitingElsewhere(input));
       return { ...kept, retryAt: undefined, messages: [...kept.messages, message] };
     }
     case 'emptied':
@@ -470,10 +513,8 @@ const isNot = (message: OwnMessage, commands: readonly string[] = []): OwnMessag
 /** Once a message has its answer, nothing is left to be told apart. */
 function withoutOthers(message: InputMessage): InputMessage {
   if (!isOwn(message)) return message;
-  const { others, ...answered } = message;
-  const { delivery } = message;
-  const open = onItsWay(delivery) || uncertain(delivery);
-  return others && !open ? answered : message;
+  const { others, doubled, ...answered } = message;
+  return (others ?? doubled) && !isOpenMessage(message) ? answered : message;
 }
 
 function withConversation(input: Input, id: string): Input {
@@ -530,8 +571,7 @@ function afterMessage(input: Input, event: MessageEvent, now: number): Input {
   if (event.type === 'returned')
     return canReturn(input, message) ? { ...input, inBox: message.id } : input;
   if (event.type === 'discarded') {
-    if (delivery.phase !== 'accepted')
-      return onItsWay(delivery) ? input : without(input, message, { hidden: 'for-good' });
+    if (delivery.phase !== 'accepted') return onItsWay(delivery) ? input : putAway(input, message);
     if (!delivery.notice) return input;
     // If it still waits, the list has to show it again, or it could not be removed any more.
     return without(input, message, {
@@ -622,25 +662,32 @@ function admitted(input: Input, message: OwnMessage, by: AdmittedInput): Input {
  * An interruption is the one exception, because the server has no way to look it up without
  * sending it again. It runs right after the response that it stopped, so it is the very next
  * message or it is not there. The same text from elsewhere in that place is taken for it, unless
- * the tab knew that message before the press. While another message of this tab with that text has
- * no answer, the row can belong to that one, and then the interruption would leave without a word.
+ * the tab knew that message before the press.
+ *
+ * While another message of this tab can be that row, none is taken for it, or one of the two would
+ * leave without a word. Only an answer of the server ends that. For an ordinary message the page
+ * asks for one. Two equal interruptions wait until the person tries one again or puts it away.
  */
 function shownInterruption(input: Input, message: OwnMessage) {
-  const { text, request, from, delivery } = message;
-  if (!uncertain(delivery) || request.kind !== 'interrupt' || !from) return undefined;
+  const { text, from, delivery, doubled } = message;
+  if (doubled || !from || !uncertain(delivery) || !isInterruption(message)) return undefined;
   const next = input.conversation.find(({ sequence }) => sequence > from.after);
   if (next?.text !== text || attributed(input, next.commandId)) return undefined;
-  if (isAnother(message, next.commandId)) return undefined;
-  const candidates = input.messages.filter(isOwn).filter((row) => {
-    const open = onItsWay(row.delivery) || uncertain(row.delivery);
-    return open && row.request.kind !== 'interrupt' && row.text === text;
-  });
-  return candidates.every((row) => isAnother(row, next.commandId)) ? next : undefined;
+  const mayBe = input.messages.filter((row) => isOwn(row) && mayBeRow(row, next));
+  return mayBe.length === 1 && mayBe[0] === message ? next : undefined;
 }
+
+/** Whether nothing says that this message without an answer is not that row of the conversation. */
+const mayBeRow = (message: OwnMessage, { text, sequence, commandId }: ShownMessage) =>
+  isOpenMessage(message) &&
+  message.text === text &&
+  sequence > (message.from?.after ?? 0) &&
+  !isAnother(message, commandId);
 
 /**
  * Unconfirmed messages whose text just came into the conversation. Asking the server about them
- * gives the command, which settles the right one.
+ * gives the command, which settles the right one. If it does not know the key, that says nothing
+ * about the row: after a new sign-in it does not find its own message.
  */
 export function perhapsShown(before: Input, after: Input): readonly string[] {
   if (before.conversation === after.conversation) return [];
@@ -649,12 +696,12 @@ export function perhapsShown(before: Input, after: Input): readonly string[] {
     (row) => !known.has(row.sequence) && !attributed(after, row.commandId),
   );
   return after.messages
-    .filter((message) => {
-      if (!isOwn(message) || message.delivery.phase !== 'unconfirmed') return false;
-      return added.some(
-        ({ text, commandId }) => text === message.text && !isAnother(message, commandId),
-      );
-    })
+    .filter(
+      (message) =>
+        isOwn(message) &&
+        message.delivery.phase === 'unconfirmed' &&
+        added.some((row) => mayBeRow(message, row)),
+    )
     .map(({ id }) => id);
 }
 

@@ -596,8 +596,75 @@ describe('a message whose command is not known', () => {
       { ...interruption, id: 'key-2' },
     );
     expect(change(apart, starts).messages).toMatchObject([{ id: 'key-1' }, started]);
-    const dismissed = change(twice, starts, { type: 'discarded', id: 'key-1' });
-    expect(dismissed.messages).toMatchObject([started]);
+    // The other one was pressed after this text was there.
+    const later = having(
+      { ...phases.unconfirmed, from: { ...hello.from!, after: 11 } },
+      { ...interruption, id: 'key-2' },
+    );
+    expect(change(later, starts).messages).toMatchObject([{ id: 'key-1' }, started]);
+  });
+
+  const discard = { type: 'discarded', id: 'key-1' } as const;
+  it.each([
+    ['another message, whose text is there', twice, [starts, discard]],
+    ['another message, whose text comes later', twice, [discard, starts]],
+    [
+      'an equal interruption',
+      having(interruption, { ...interruption, id: 'key-2' }),
+      [discard, starts],
+    ],
+  ])('that interrupts stays when the person puts away %s', (_, both, events) => {
+    const after = change(both, ...events);
+    for (const page of [after, change(restoredInput(savedInput(after)), starts)]) {
+      expect(page.messages).toMatchObject([{ id: 'key-2', delivery: { phase: 'unconfirmed' } }]);
+      expect(messageView(page, page.messages[0]!, NOW).actions).toMatchObject([
+        { type: 'asked', enabled: true },
+        { type: 'discarded', enabled: true },
+      ]);
+    }
+    // The answer to its own request ends the doubt.
+    const asked = change(after, { type: 'asked', id: 'key-2' }, { type: 'repeated', id: 'key-2' });
+    const result = { state: 'accepted', commandId: 'cmd-9' } as const;
+    const [known] = change(asked, { type: 'answered', id: 'key-2', result }).messages;
+    expect(known).toMatchObject({ delivery: { commandId: 'cmd-9', started: true } });
+    expect(known).not.toHaveProperty('doubled');
+  });
+
+  const pressAgain = (text = 'Hello'): readonly InputEvent[] => [
+    { ...interruption, id: 'key-2', text, from: hello.from!, type: 'pressed', box: true },
+    answered({ state: 'unconfirmed' }, 'key-2'),
+  ];
+  it.each([
+    ['another message', unconfirmed, [discard]],
+    ['an equal interruption', having(interruption), [discard]],
+    ['another message by sending it anew from the message box', inPhase('unknown, in the box'), []],
+  ] as const)('that interrupts stays if the person had put away %s before', (_, before, events) => {
+    const away = change(before, ...events);
+    for (const page of [away, restoredInput(savedInput(away))]) {
+      const pressed = change(page, ...pressAgain());
+      for (const again of [pressed, restoredInput(savedInput(pressed))])
+        expect(change(again, starts).messages).toMatchObject([
+          { id: 'key-2', text: 'Hello', delivery: { phase: 'unconfirmed' } },
+        ]);
+      // Another text is no reason to doubt.
+      const other = change(page, ...pressAgain('Other'), shown(11, 'Other', 'cmd-9'));
+      expect(other.messages).toMatchObject([{ id: 'key-2', delivery: { started: true } }]);
+    }
+  });
+
+  it('is kept by the beginning of its text only, once, and among the last 200', () => {
+    const text = 'Hello '.repeat(1000);
+    const long = having({ ...interruption, text }, { ...interruption, id: 'key-3', text });
+    const away = change(long, discard, { type: 'discarded', id: 'key-3' });
+    expect(away.settled).toEqual([{ own: true, hidden: 'for-good', text: text.slice(0, 200) }]);
+    const [message] = change(away, ...pressAgain(text), shown(11, text, 'cmd-9')).messages;
+    expect(message).toMatchObject({ id: 'key-2', delivery: { phase: 'unconfirmed' } });
+    const texts = Array.from({ length: 201 }, (_, index) => `Text ${String(index)}`);
+    const many = texts.reduce(
+      (page, next) => change({ ...page, messages: [{ ...interruption, text: next }] }, discard),
+      noInput,
+    );
+    expect(many.settled.map((row) => row.text)).toEqual(texts.slice(1));
   });
 
   it('can be tried again and dismissed if neither of two equal ones ever gets an answer', () => {
@@ -612,11 +679,45 @@ describe('a message whose command is not known', () => {
       });
   });
 
-  it('that interrupts is one of two equal ones, so the other stays', () => {
-    const twins = having(interruption, { ...interruption, id: 'key-2' });
-    expect(change(twins, shown(11, 'Hello', 'cmd-9')).messages).toMatchObject([
-      { id: 'key-1', delivery: { started: true } },
+  it.each([
+    ['is lost', { state: 'unconfirmed' }, { phase: 'unconfirmed' }, true],
+    [
+      'comes',
+      { state: 'accepted', commandId: 'cmd-9' },
+      { commandId: 'cmd-9', started: true },
+      undefined,
+    ],
+  ] as const)(
+    'that interrupts is still on its way when the person puts away an equal one, and its answer %s',
+    (_, result, delivery, doubled) => {
+      const sending = { ...interruption, id: 'key-2', delivery: { phase: 'sending' } } as const;
+      const both = having(phases.unconfirmed, sending);
+      const answer = { type: 'answered', id: 'key-2', result } as const;
+      for (const events of [
+        [discard, answer, starts],
+        [discard, starts, answer],
+        [starts, discard, answer],
+      ]) {
+        const [left, ...others] = change(both, ...events).messages;
+        expect(others).toEqual([]);
+        expect(left).toMatchObject({ id: 'key-2', delivery });
+        expect((left as OwnMessage).doubled).toBe(doubled);
+      }
+    },
+  );
+
+  it('that interrupts is one of two equal ones, so both stay until one has its answer', () => {
+    const twins = change(having(interruption, { ...interruption, id: 'key-2' }), starts);
+    expect(twins.messages).toMatchObject([
+      { id: 'key-1', delivery: { phase: 'unconfirmed' } },
       { id: 'key-2', delivery: { phase: 'unconfirmed' } },
+    ]);
+    const asked = change(twins, { type: 'asked', id: 'key-2' }, { type: 'repeated', id: 'key-2' });
+    const result = { state: 'accepted', commandId: 'cmd-9' } as const;
+    // The text belongs to the one that the server has named, and the other one never arrived.
+    expect(change(asked, { type: 'answered', id: 'key-2', result }).messages).toMatchObject([
+      { id: 'key-1', text: 'Hello', delivery: { phase: 'unconfirmed' } },
+      { id: 'key-2', delivery: { commandId: 'cmd-9', started: true } },
     ]);
   });
 

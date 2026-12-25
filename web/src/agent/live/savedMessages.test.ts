@@ -40,7 +40,10 @@ const saved: SavedInput = {
   messages: [message, { ...message, id: 'new-2', delivery: { phase: 'refused' } }],
   inBox: 'new-2',
   changes: [{ key: 'change-1', commandId: 'c', responseId: 'r', revision: 2, phase: 'refused' }],
-  settled: [{ commandId: 'command-1', own: true }],
+  settled: [
+    { commandId: 'command-1', own: true },
+    { own: true, hidden: 'for-good', text: 'Put away without an answer' },
+  ],
 };
 const empty: SavedInput = { messages: [], changes: [], settled: [] };
 

@@ -27,7 +27,7 @@ interface Situation {
   readonly another: string;
   /** What a page load at this moment shows and sends. Left out if it changes and sends nothing. */
   readonly reloaded?: Partial<InputScreen> & { readonly sends?: readonly string[] };
-  /** Each enabled button that acts on a message, and what a press sends. */
+  /** Each enabled button that acts on a message, and what a press sends. Equal ones are counted. */
   readonly presses?: Readonly<Record<string, readonly string[]>>;
 }
 
@@ -2172,6 +2172,108 @@ export const inputRows = {
         ],
       },
     },
+    // Putting the first one away proves nothing about the running text, so the other one stays.
+    'the first of these two is put away': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.state.list = () => new Promise(() => {});
+        stage.service.state.lookups.push(unavailable, unavailable);
+        stage.service.answers.push(answerLost);
+        await stage.send('Continue');
+        await stage.chooseInterrupt();
+        stage.service.state.interruptions.push(neverArrived);
+        await stage.send('Continue');
+        await stage.press('Dismiss', 1);
+        await stage.finish(0);
+        await stage.start(1);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Continue', unanswered('Continue')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: [
+        'send "First", key-1',
+        'send "Continue", key-2',
+        'look up key-2',
+        'stop response 1 and send "Continue", key-3',
+      ],
+      received: ['First (completed)', 'Continue (running)'],
+      another: 'Interrupt with message',
+      presses: { 'Try again': [] },
+    },
+    // The page still knows that the first one can be the running text.
+    'interrupt and send is put away without an answer, and the same text never arrives after that':
+      {
+        arrange: async (stage) => {
+          await whileRunning(stage);
+          // The list would name the first one before the second press, and then nothing is in doubt.
+          stage.service.state.list = () => new Promise(() => {});
+          await stage.chooseInterrupt();
+          stage.service.state.interruptions.push(answerLost, neverArrived);
+          await stage.send('Continue');
+          await stage.press('Dismiss');
+          await stage.send('Continue');
+          await stage.finish(0);
+          await stage.start(1);
+        },
+        sees: {
+          send: 'Stop response',
+          messages: ['First', 'Continue', unanswered('Continue')],
+          actions: ['Try again', 'Copy message', 'Dismiss'],
+        },
+        sent: [
+          'send "First", key-1',
+          'stop response 1 and send "Continue", key-2',
+          'stop response 1 and send "Continue", key-3',
+        ],
+        received: ['First (completed)', 'Continue (running)'],
+        another: 'Interrupt with message',
+        presses: { 'Try again': [] },
+      },
+    // The server cannot look up an interruption without sending it. So both wait for the person.
+    'interrupt and send goes out twice with the same text, and only the second one arrives': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        await stage.chooseInterrupt();
+        stage.service.state.interruptions.push(neverArrived, answerLost);
+        await stage.send('Continue');
+        await stage.send('Continue');
+        await stage.finish(0);
+        await stage.start(1);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Continue', unanswered('Continue'), unanswered('Continue')],
+        actions: ['Try again', 'Copy message', 'Dismiss', 'Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: [
+        'send "First", key-1',
+        'stop response 1 and send "Continue", key-2',
+        'stop response 1 and send "Continue", key-3',
+      ],
+      received: ['First (completed)', 'Continue (running)'],
+      another: 'Interrupt with message',
+      presses: { 'Try again (1)': [], 'Try again (2)': [] },
+    },
+    // The text is there, but nobody could say whose it is. The next list brings the next question.
+    'a message lost its answer and runs, and nobody could ask for it at first': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.state.list = () => new Promise(() => {});
+        stage.service.state.lookups.push(unavailable, unavailable);
+        stage.service.answers.push(answerLost);
+        await stage.send('Second');
+        await stage.finish(0);
+        await stage.start(1);
+        stage.service.state.list = undefined;
+        await stage.wait(60_000);
+      },
+      sees: { send: 'Stop response', messages: ['First', 'Second'] },
+      sent: [...twoSent, 'look up key-2', 'look up key-2', 'look up key-2'],
+      received: ['First (completed)', 'Second (running)'],
+      another: 'Queue message',
+    },
     // What a person hears when the browser or a look at the status fails.
     'the browser cannot save that a message was accepted': {
       arrange: unsaved,
@@ -2735,6 +2837,42 @@ export const inputRows = {
         status: ['This message was not removed. It may still be sent.'],
       },
       sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
+      received: ['First (running)', 'Second, from another tab (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    // Before its first list the page knows the message as this tab saved it, with that revision.
+    'a message is removed right after a reload': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        stage.service.state.list = () => new Promise(() => {});
+        await stage.reload();
+        await stage.press('Remove queued message 1');
+      },
+      sees: { send: 'Stop response', messages: ['First'] },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (cancelled)'],
+      another: 'Queue message',
+    },
+    'a removal right after a reload met a change in another tab': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        const { list } = stage.service.state;
+        stage.service.state.list = () => new Promise(() => {});
+        stage.service.editElsewhere(stage.service.admitted[1]!, 'Second, from another tab');
+        await stage.reload();
+        await stage.press('Remove queued message 1');
+        stage.service.state.list = list;
+        await stage.wait(60_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second, from another tab'],
+        actions: ['Edit queued message content', 'Dismiss', 'Remove queued message 1'],
+        status: ['This message was not removed. It may still be sent.'],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
       received: ['First (running)', 'Second, from another tab (queued)'],
       another: 'Queue message',
       presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
@@ -4719,6 +4857,12 @@ export const inputRows = {
 /** Buttons that act on a message. Copying, dismissing and opening an editor send nothing. */
 const acts = (label: string) =>
   label !== 'absent' && !/\(disabled\)$|^(Copy|Dismiss|Edit queued|Stop)/.test(label);
+const counted = (labels: readonly string[]) =>
+  labels.map((label, index) => {
+    const equal = labels.filter((other) => other === label).length;
+    const before = labels.slice(0, index).filter((other) => other === label).length;
+    return equal > 1 ? `${label} (${String(before + 1)})` : label;
+  });
 
 /** Opens pages for the tests of a file, one after the other, and closes the last one. */
 export function stages() {
@@ -4755,7 +4899,7 @@ export const describeRows = (group: keyof typeof inputRows) =>
       expect(seen).toEqual({ ...idle, ...sees });
       expect(stage.sent()).toEqual(sent);
       expect(stage.service.received()).toEqual(received);
-      expect([seen.send, ...seen.actions].filter(acts)).toEqual(Object.keys(presses));
+      expect(counted([seen.send, ...seen.actions].filter(acts))).toEqual(Object.keys(presses));
       if (!seen.editable) return expect(another).toBe('-');
       await stage.type('Something else');
       expect(stage.screen().send).toBe(another);
@@ -4773,7 +4917,8 @@ export const describeRows = (group: keyof typeof inputRows) =>
       it(`"${label}" is pressed`, async () => {
         const stage = await reach();
         const before = stage.service.requests.length;
-        await stage.press(label);
+        const [, equal, position] = /^(.*) \((\d)\)$/.exec(label) ?? [];
+        await (equal ? stage.press(equal, Number(position)) : stage.press(label));
         expect(stage.sent(before)).toEqual(requests);
       });
   });

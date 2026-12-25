@@ -291,7 +291,13 @@ export async function openStage(options: StageOptions = {}) {
       await this.type(text);
       await this.submit();
     },
-    press: (label: string | RegExp) => press(screen.getByRole('button', { name: label })),
+    /** `position` if more than one button has this label. The first one is 1. */
+    press: (label: string | RegExp, position?: number) =>
+      press(
+        position === undefined
+          ? screen.getByRole('button', { name: label })
+          : screen.getAllByRole('button', { name: label })[position - 1]!,
+      ),
     stop: () => press(stopButton()!),
     async chooseInterrupt() {
       fireEvent.click(screen.getByRole('button', { name: 'Steering mode: Queue' }));

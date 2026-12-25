@@ -72,8 +72,8 @@ interface Command {
   readonly texts: string[];
   revision: number;
   /**
-   * `parked`: the Agent has it, and the server stopped there until somebody looks at it. The
-   * conversation does not have to show it by then. `lost`: nobody knows what it did.
+   * `parked`: the Agent has it, so the conversation of the server shows it, and the server stopped
+   * there until somebody looks at it. `lost`: nobody knows what it did.
    */
   state: 'waiting' | 'running' | 'parked' | 'ran' | 'lost' | 'removed' | 'expired' | 'revoked';
   /**
@@ -115,15 +115,16 @@ function world(seed: number) {
   const knownBefore = new Map<string, ReadonlySet<string | undefined>>();
   /**
    * The commands that this tab knew when it asked for a key and the server did not know that key. A
-   * person's question is left out: right after it, the request goes out once more.
+   * person's question is left out: right after it, the request goes out once more. So is the command
+   * with this very key: after a new sign-in the server says wrongly that it is not known.
    */
   const deniedFor = new Map<string, ReadonlySet<string | undefined>>();
   /** Whether the last step has brought the list. */
   let listed = false;
   /** The key under which the server has told this tab about a command, unless that is put away. */
   const told = new Map<string, string>();
-  /** The command that the conversation showed and that the page took for an interruption, by key. */
-  const taken = new Map<string, string>();
+  /** What the conversation showed when the page took it for an interruption, by key. */
+  const taken = new Map<string, { readonly command: string; readonly text: string }>();
   /** The new key of a press whose first key was refused, by that first key. */
   const rekeyed = new Map<string, string>();
   let pending: Pending[] = [];
@@ -249,11 +250,11 @@ function world(seed: number) {
       if (!before.messages.some((row) => row.id === id)) hidden.delete(id);
     for (const message of input.messages) known.add(commandOf(message) ?? '');
     const takenNow = new Set<string>();
-    for (const { id, delivery } of before.messages) {
+    for (const { id, text, delivery } of before.messages) {
       const command = 'commandId' in delivery ? undefined : guessed(before, id);
       const now = input.messages.find((message) => message.id === id);
       if (command === undefined || (now && commandOf(now) !== command)) continue;
-      taken.set(id, command);
+      taken.set(id, { command, text });
       takenNow.add(id);
     }
     listed ||= event.type === 'queue';
@@ -280,22 +281,34 @@ function world(seed: number) {
           violations.push(`${event.type} of ${event.commandId} changed ${message.id}`);
     if (about === undefined || event.type === 'pressed') return;
     // An interruption leaves the text in the conversation to another message with the same words, as
-    // long as that one can have it. The event about that one then settles both, each with its own.
+    // long as that one can have it. The answer about that one then settles both, each with its own.
     const same = before.messages.find(({ id }) => id === about[0])?.text;
     const settledToo = ({ id, text }: InputMessage) => {
-      const command = commands.find((row) => row.id === taken.get(id));
+      const command = commands.find((row) => row.id === taken.get(id)?.command);
       const isRight = command?.key === id || !command?.key.startsWith('key-');
-      return text === same && takenNow.has(id) && isRight;
+      return event.type === 'answered' && text === same && takenNow.has(id) && isRight;
     };
     // The server can have named that command before. Its row goes, and the interruption says the same.
     const passedOn = (row: InputMessage) => {
-      const owner = before.messages.find(({ id }) => id !== row.id && taken.get(id) === row.id);
+      const owner = before.messages.find(
+        ({ id }) => id !== row.id && taken.get(id)?.command === row.id,
+      );
       const now = input.messages.find(({ id }) => id === owner?.id);
       return owner && now && settledToo(owner) && noticeOf(now) === noticeOf(row);
     };
+    // Nobody can tell two equal ones apart any more after one of them was put away without an answer.
+    // The page notes that at an interruption, and nothing else of it may change.
+    const marked = (message: InputMessage) => {
+      if (event.type !== 'discarded' || message.request?.kind !== 'interrupt') return false;
+      const now = input.messages.find(({ id }) => id === message.id);
+      const noted = (row: InputMessage) => JSON.stringify({ ...row, doubled: true });
+      return message.text === same && now !== undefined && noted(now) === noted(message);
+    };
+    const isMeant = (message: InputMessage) =>
+      about.includes(message.id) || settledToo(message) || passedOn(message) || marked(message);
     const changed = before.messages.filter((row) => !input.messages.includes(row));
     for (const message of changed)
-      if (!about.includes(message.id) && !settledToo(message) && !passedOn(message))
+      if (!isMeant(message))
         violations.push(`${event.type} of ${about.join()} changed ${message.id}`);
   };
   const readConversation = (from = page) =>
@@ -351,7 +364,8 @@ function world(seed: number) {
       new ApiError(403, 'Forbidden', 'response_forbidden'),
       new ApiError(429, 'Busy', 'rate_limited', undefined, 5000),
       new ApiError(429, 'Busy', 'rate_limited'),
-      // Only a key that has no message, and cannot get one any more, is refused for certain.
+      // Only a key that has no message, and cannot get one any more, is refused for certain. Left
+      // out here: the first request can still be on its way when the second one is refused.
       ...(byKey(key) || late.some((request) => request.key === key)
         ? []
         : [
@@ -412,8 +426,16 @@ function world(seed: number) {
         return wait(() => {
           if (!pick(4)) throw failure(id);
           const command = byKey(id);
-          if (!command && byItself)
-            deniedFor.set(id, new Set([...(deniedFor.get(id) ?? []), ...before]));
+          if (!command && byItself) {
+            // After a new sign-in the server does not find the message itself either. It has ended
+            // it, so its text stands there twice only until the next list.
+            const isDenied = (known: string | undefined) => {
+              const row = commands.find((command) => command.id === known);
+              return row !== undefined && (row.key !== id || row.signIn !== signIn.server);
+            };
+            const others = [...before].filter(isDenied);
+            deniedFor.set(id, new Set([...(deniedFor.get(id) ?? []), ...others]));
+          }
           return command?.id;
         });
       },
@@ -564,8 +586,15 @@ function world(seed: number) {
 
   const steps: Record<string, () => void> = {
     send: () => {
-      // Equal texts are ordinary: "yes", "continue".
-      const text = box || (pick(3) ? `text-${presses + 1}` : 'continue');
+      // Equal texts are ordinary: "yes", "continue". And whoever interrupts and gets no answer often
+      // does the same once more.
+      const words = pick(3) ? `text-${presses + 1}` : 'continue';
+      const unheard = input.messages.find(
+        ({ request, delivery }) =>
+          request?.kind === 'interrupt' && delivery.phase === 'unconfirmed',
+      );
+      const again = !box && presses % 2 === 0 ? unheard?.text : undefined;
+      const text = box || (again ?? words);
       if (!composer(input, Date.now()).canSend) return;
       presses += 1;
       const id = `key-${presses}`;
@@ -583,7 +612,8 @@ function world(seed: number) {
         turn: after,
         revision: 1,
       } as const;
-      const request: MessageRequest = pick(3) ? { kind: 'message' } : interrupt;
+      const ordinary = pick(3) > 0 && again === undefined;
+      const request: MessageRequest = ordinary ? { kind: 'message' } : interrupt;
       knownBefore.set(id, knownNow());
       void sendMessage(tab.owner, serverFor(request), {
         id,
@@ -763,6 +793,7 @@ function world(seed: number) {
     look: () => ({
       input,
       page,
+      signIn: signIn.server,
       commands,
       submissions,
       asked,
@@ -893,8 +924,9 @@ it('sends one message under one key and only after a press', async () => {
  * Decided: two tabs, same words. An interruption cannot be asked about, so the page takes the text
  * that another tab sent for it. A person sees that text in the conversation when the notice goes.
  */
-const isTaken = ({ input, commands, taken }: Look, id: string, text: string) => {
-  const other = commands.find((command) => command.id === taken.get(id));
+const isTaken = ({ input, commands, taken }: Look, id: string) => {
+  const { command, text } = taken.get(id) ?? {};
+  const other = commands.find((row) => row.id === command);
   if (!other || other.key.startsWith('key-')) return false;
   return input.conversation.some((row) => row.commandId === other.id && row.text === text);
 };
@@ -906,8 +938,11 @@ it('loses no message', async () => {
       const id = rekeyed.get(message.id) ?? message.id;
       if (input.messages.some((row) => row.id === id)) continue;
       if (takenBack.has(message.id) || hidden.has(message.id)) continue;
-      if (isTaken(look, message.id, message.text)) continue;
-      const own = commands.filter((row) => row.key === id || row.id === commandOf(message));
+      if (isTaken(look, message.id)) continue;
+      // The key says which command it is. The page can have taken the one of another press for it.
+      const own = commands.filter((row) =>
+        message.request ? row.key === id : row.id === commandOf(message),
+      );
       const quiet = (command: Command) =>
         command.state === 'ran' ||
         (command.state === 'removed' && (removals.has(command.id) || !message.request));
@@ -928,7 +963,7 @@ it('takes only an interruption for a message from elsewhere, and none that it kn
       const key = look.commands.find((row) => row.id === command)?.key;
       if (!request || !command || key === id) continue;
       taken += 1;
-      if (request.kind !== 'interrupt' || knew(look, id, command))
+      if (request.kind !== 'interrupt' || knew(look, id, command) || key?.startsWith('key-'))
         expect.fail(`${id} is taken for ${command}. ${story()}`);
     }
   });
@@ -1026,22 +1061,25 @@ it('gives a text back only if it did not run, or if the message says that nobody
 it('comes to the truth, whatever was lost on the way and in whatever order it is read', async () => {
   const seen = new Set<string>();
   /** A page can hear that a message needs a look before it reads the conversation with its text. */
-  const seeReviews = ({ input, commands }: Look) => {
+  const seeReviews = ({ input, commands }: Look, story: () => string) => {
     for (const { id, state, unlisted } of commands) {
       if (state !== 'parked' || input.conversation.some((row) => row.commandId === id)) continue;
       const row = input.messages.find((message) => commandOf(message) === id);
       if (row?.delivery.phase !== 'accepted' || row.delivery.notice !== 'review') continue;
       if (unlisted) seen.add('its status alone says that it needs a look');
       const changes = input.changes.filter(({ commandId }) => commandId === id);
-      if (changes.some(isOpen) && onScreen(input).waiting.some((next) => next.id === row.id))
+      if (changes.some(isOpen)) {
+        if (!onScreen(input).waiting.some((next) => next.id === row.id))
+          expect.fail(`${id} has an open edit or removal and no row. ${story()}`);
         seen.add('keeps its row');
+      }
       for (const { text, phase } of changes)
         if (text !== undefined && phase === 'unconfirmed') seen.add('an edit to ask about');
         else if (text === undefined && phase === 'refused') seen.add('a failed removal');
     }
   };
   const onTheWay: Parameters<typeof everyStep>[0] = (_before, look, story) => {
-    seeReviews(look);
+    seeReviews(look, story);
     const { input } = look;
     for (const { key, commandId, anew } of input.changes) {
       if (!anew) continue;
@@ -1100,7 +1138,7 @@ it('comes to the truth, whatever was lost on the way and in whatever order it is
         records.some((message) => message.request && !takenBack.has(message.id));
       const hasNotice =
         state === 'removed'
-          ? missed(command) && !isTaken(last, sentAs, texts[0]!)
+          ? missed(command) && !isTaken(last, sentAs)
           : ['lost', 'expired', 'revoked', 'parked'].includes(state) && (own || !takenBack.has(id));
       if (own && takenBack.has(id)) seen.add('dismissed as from elsewhere');
       // This tab can have asked for the removal, and does not always know who was first.
@@ -1152,13 +1190,13 @@ it('comes to the truth, whatever was lost on the way and in whatever order it is
 
 it('says "Not sent" only about a message that did not run and never will', async () => {
   let refused = 0;
-  await everyStep((_before, { input, commands }, story) => {
+  await everyStep((_before, { input, commands, signIn }, story) => {
     for (const { id, delivery } of input.messages) {
       if (delivery.phase !== 'refused') continue;
       refused += 1;
-      // One that waited under an earlier sign-in has ended with it, so it may be sent once more.
-      const canRun = (command: Command) => started(command) || command.state === 'waiting';
-      if (commands.some((command) => command.key === id && canRun(command)))
+      // Only one that waited under an earlier sign-in has ended with it, and may be sent once more.
+      const isKnown = (command: Command) => started(command) || command.signIn === signIn;
+      if (commands.some((command) => command.key === id && isKnown(command)))
         expect.fail(`${id}. ${story()}`);
     }
   });

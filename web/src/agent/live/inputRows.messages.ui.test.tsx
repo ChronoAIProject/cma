@@ -10,6 +10,45 @@ it('has a file for every group', () => {
   );
 });
 
+/** The text can belong to either, so a press on one card says nothing about the other. */
+describe('two equal interruptions, of which only one arrived', () => {
+  const openPage = stages();
+  const { arrange } =
+    inputRows.messages[
+      'interrupt and send goes out twice with the same text, and only the second one arrives'
+    ];
+  const open =
+    'Continue: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.';
+  const left =
+    'Continue: Not confirmed: We can’t find out whether this message arrived. The conversation has other messages since then. Check the conversation before you send it again. “Dismiss” hides it here and does not take it back.';
+  it.each([
+    ['the first', 1, [left, open]],
+    ['the second', 2, [open, left]],
+  ])('leaves %s to the person after "Try again", and the other as it was', async (...row) => {
+    const [, position, cards] = row;
+    const stage = await openPage();
+    await arrange(stage);
+    const before = stage.service.requests.length;
+    await stage.press('Try again', position);
+    expect(stage.screen().messages).toEqual(['First', 'Continue', ...cards]);
+    expect(stage.sent(before)).toEqual([]);
+    // That one can go back to the message box now. The other one can still be tried again.
+    expect(stage.screen().actions.filter((label) => !/^(Copy|Dismiss)/.test(label))).toEqual(
+      position === 1 ? ['Restore to draft', 'Try again'] : ['Try again', 'Restore to draft'],
+    );
+    expect(stage.service.received()).toEqual(['First (completed)', 'Continue (running)']);
+  });
+
+  it.each([1, 2])('keeps the other one if the person puts away card %i', async (position) => {
+    const stage = await openPage();
+    await arrange(stage);
+    await stage.press('Dismiss', position);
+    expect(stage.screen().messages).toEqual(['First', 'Continue', open]);
+    await stage.reload();
+    expect(stage.screen().messages).toEqual(['First', 'Continue', open]);
+  });
+});
+
 /** Without the details of the Agent there is no conversation, so its error stands alone. */
 describe('a message without an answer, whose Agent cannot be read after a page load', () => {
   const openPage = stages();
