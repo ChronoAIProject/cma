@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from './App';
 import {
   channelName,
@@ -21,7 +21,7 @@ import { createMockAuthProvider } from './test/mock';
 import type { AuthProvider, AuthState } from './auth/types';
 import { agentClient } from './test/agent';
 import { renderAgentRoute } from './test/renderAgentRoute';
-import './test/connectedAccounts';
+import { mockConnectedAccount } from './test/connectedAccounts';
 
 const session = {
   authenticated: true,
@@ -53,6 +53,7 @@ function portalOption(name: 'Agent Manager' | 'Event Gateway') {
     { name },
   );
 }
+beforeEach(() => mockConnectedAccount('mock-subject'));
 afterEach(() => {
   window.history.replaceState({}, '', '/');
   vi.unstubAllGlobals();

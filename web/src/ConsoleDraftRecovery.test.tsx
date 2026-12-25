@@ -6,7 +6,7 @@ import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
 import { AGENT_DETAIL } from './test/agent';
 import { consoleDraftFixture as fixture } from './test/consoleDraft.fixture';
-import './test/connectedAccounts';
+import { mockConnectedAccount } from './test/connectedAccounts';
 import { agentDraftKey, readAgentDraft, saveAgentDraft } from './agent/draftStorage';
 import { AuthContextProvider, useAuth } from './auth/context';
 import { tabCleanup } from './tabCleanup';
@@ -369,6 +369,7 @@ it.each(['viewer', 'agent', 'client'])(
     fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
       target: { value: 'Private original draft' },
     });
+    if (scope === 'viewer') mockConnectedAccount('other-owner');
     rerender(
       test.show(
         scope === 'viewer' ? 'other-owner' : 'owner',
@@ -380,6 +381,7 @@ it.each(['viewer', 'agent', 'client'])(
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
       scope === 'client' ? 'Private original draft' : '',
     );
+    mockConnectedAccount('owner');
     rerender(test.show());
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
@@ -467,6 +469,7 @@ it('waits for verified identity, retains data through identity 503, and clears i
   fireEvent.submit(screen.getByRole('form', { name: 'Message Agent' }));
   expect(test.runAgent).not.toHaveBeenCalled();
   current.mockResolvedValue(signedIn('other-owner'));
+  mockConnectedAccount('other-owner');
   await act(async () => window.dispatchEvent(new Event('focus')));
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.queryByDisplayValue('Private owner draft')).not.toBeInTheDocument();
