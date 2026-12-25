@@ -7,6 +7,7 @@ use crate::guild_shares::work::{
 use crate::guild_shares::GuildShareError;
 use crate::sandbox::agent_output_index::{AgentOutputChange, AgentToolOutputState};
 use crate::sandbox::store::{
+    breaks_answer_turn,
     indexed::{AgentOutputMetadata, AgentOutputReader, AgentOutputTurn},
     AgentLogFinalAnswer, AgentLogStore, AgentResponseLogStore, AgentResponseLogWindow,
 };
@@ -19,7 +20,8 @@ const LAST: u64 = 12;
 /// How opening the record of a turn goes.
 #[derive(Clone)]
 enum Opened {
-    /// Kept in the older form, which is not read here.
+    /// Kept in the older form, with no index of its turns: its rows are
+    /// read.
     OlderForm,
     /// Open, and saying this of the turn asked for.
     Saying(Option<Box<AgentLogTurnFacts>>),
@@ -41,8 +43,11 @@ enum Words {
 struct Record {
     opened: Mutex<Opened>,
     words: Mutex<Words>,
-    /// Every turn a record was opened for, and every place words were
-    /// read from.
+    /// The rows of a record in the older form, its first row first.
+    /// `None` while they are out of reach.
+    rows: Mutex<Option<Vec<AgentLogKind>>>,
+    /// Every turn a record was opened for, every place words were read
+    /// from, and every row after which rows were read.
     asked: Mutex<Vec<(&'static str, Option<u64>)>>,
 }
 
@@ -132,11 +137,27 @@ impl AgentLogStore for Record {
     }
     async fn agent_log(
         &self,
-        _: &AgentId,
-        _: u64,
-        _: u16,
+        id: &AgentId,
+        after: u64,
+        limit: u16,
     ) -> Result<Vec<AgentLogEntry>, SandboxStoreError> {
-        unreachable!("the conversation was paged")
+        self.asked.lock().unwrap().push(("rows", Some(after)));
+        let rows = self.rows.lock().unwrap();
+        let rows = rows
+            .as_ref()
+            .ok_or_else(|| SandboxStoreError::Unavailable("down".into()))?;
+        let from = usize::try_from(after).unwrap().min(rows.len());
+        let page = rows[from..]
+            .iter()
+            .take(usize::from(limit))
+            .zip(after + 1..);
+        let page = page.map(|(kind, seq)| AgentLogEntry {
+            agent_id: id.clone(),
+            seq,
+            appended_at: SOON.into(),
+            kind: kind.clone(),
+        });
+        Ok(page.collect())
     }
     async fn agent_log_final_answer(
         &self,
@@ -199,6 +220,7 @@ fn finished() -> AgentLogTurnFacts {
 struct Turns {
     record: Arc<Record>,
     turns: StoredTurns<InMemorySandboxStore, Record>,
+    store: Arc<InMemorySandboxStore>,
     agent: AgentId,
 }
 
@@ -208,6 +230,7 @@ impl Turns {
         let record = Arc::new(Record {
             opened: Mutex::new(Opened::Saying(Some(Box::new(finished())))),
             words: Mutex::new(Words::Of(TURN, "All three checks pass.")),
+            rows: Mutex::new(Some(Vec::new())),
             asked: Mutex::default(),
         });
         Self {
@@ -216,8 +239,29 @@ impl Turns {
                 logs: record.clone(),
             },
             record,
+            store: launches.store.clone(),
             agent: launches.agent.id.clone(),
         }
+    }
+
+    /// The record is in the older form and holds `rows`, and the Agent
+    /// counts `counted` rows as written.
+    async fn keeps(&self, rows: Vec<AgentLogKind>, counted: usize) {
+        let mut agent = self.store.get_agent(&self.agent).await.unwrap().unwrap();
+        let revision = agent.revision;
+        agent.revision += 1;
+        agent.conversation.last_seq = counted as u64;
+        self.store.save_agent(revision, agent).await.unwrap();
+        *self.record.opened.lock().unwrap() = Opened::OlderForm;
+        *self.record.rows.lock().unwrap() = Some(rows);
+        self.record.asked.lock().unwrap().clear();
+    }
+
+    /// What the turn left in a record of `rows` that are all counted.
+    async fn left_of(&self, rows: Vec<AgentLogKind>) -> Result<GuildTurnLeft, GuildShareError> {
+        let counted = rows.len();
+        self.keeps(rows, counted).await;
+        self.left().await
     }
 
     fn says(&self, opened: Opened, words: Words) {
@@ -340,12 +384,11 @@ async fn a_turn_without_last_words_that_can_be_read_whole_leaves_none() {
 }
 
 #[tokio::test]
-async fn a_record_in_the_older_form_is_not_read_and_one_out_of_reach_is_not_guessed_at() {
+async fn words_a_record_cannot_place_are_not_read_and_one_out_of_reach_is_not_guessed_at() {
     let turns = Turns::new().await;
     let words = Words::Of(TURN, "All three checks pass.");
-    // The whole record is in the older form, or only its words are.
-    turns.says(Opened::OlderForm, words);
-    assert_eq!(turns.left().await, left(GuildTurnAnswer::Unread, None));
+    // The record says which turn it was, and cannot say where its words
+    // stand.
     turns.says(Opened::Saying(Some(Box::new(finished()))), Words::OlderForm);
     assert_eq!(turns.left().await, left(GuildTurnAnswer::Unread, USED));
 
@@ -357,4 +400,231 @@ async fn a_record_in_the_older_form_is_not_read_and_one_out_of_reach_is_not_gues
         Words::OutOfReach,
     );
     assert_eq!(turns.left().await, Err(GuildShareError::Unavailable));
+
+    // Neither are the rows of a record in the older form.
+    turns.keeps(Vec::new(), 16).await;
+    *turns.record.rows.lock().unwrap() = None;
+    assert_eq!(turns.left().await, Err(GuildShareError::Unavailable));
+}
+
+fn started(turn_sequence: u64) -> AgentLogKind {
+    AgentLogKind::TurnStarted {
+        turn_sequence,
+        model: None,
+        origin_key: None,
+    }
+}
+
+fn owner(content: &str) -> AgentLogKind {
+    let content = content.into();
+    AgentLogKind::OwnerMessage { content }
+}
+
+fn agent(content: &str) -> AgentLogKind {
+    let content = content.into();
+    AgentLogKind::AgentMessage { content }
+}
+
+/// The count of what `turn` used so far.
+fn used(turn: u64, input: u64, output: u64) -> AgentLogKind {
+    AgentLogKind::UsageUpdated {
+        input_tokens: 9_000,
+        output_tokens: 900,
+        context_used: 9_900,
+        context_window: None,
+        turn_sequence: Some(turn),
+        turn_input_tokens: input,
+        turn_output_tokens: output,
+    }
+}
+
+fn completed(turn_sequence: u64) -> AgentLogKind {
+    AgentLogKind::TurnCompleted { turn_sequence }
+}
+
+/// A record in the older form: an earlier turn in its first six rows,
+/// the turn asked about from row `TURN` with `said` after its first row,
+/// and a later turn after that.
+fn record(said: Vec<AgentLogKind>) -> Vec<AgentLogKind> {
+    let mode = "plan".to_owned();
+    let mut rows = vec![
+        started(1),
+        owner("An earlier question."),
+        agent("An earlier answer."),
+        used(1, 77, 7),
+        completed(1),
+        AgentLogKind::ModeChanged { mode },
+        started(TURN),
+    ];
+    rows.extend(said);
+    let next = rows.len() as u64 + 1;
+    rows.extend([
+        started(next),
+        owner("A later question."),
+        agent("A later answer."),
+        used(next, 55, 5),
+        completed(next),
+    ]);
+    rows
+}
+
+/// What a turn that finished by itself wrote after its first row.
+fn said() -> Vec<AgentLogKind> {
+    vec![
+        owner("Does the build pass?"),
+        agent("Looking at the checks."),
+        used(TURN, 100, 20),
+        agent("All three checks pass."),
+        completed(TURN),
+        used(TURN, 1_200, 340),
+    ]
+}
+
+#[tokio::test]
+async fn a_turn_in_a_record_of_the_older_form_leaves_the_same_read_from_its_own_rows() {
+    let turns = Turns::new().await;
+    let whole = || GuildTurnAnswer::Whole("All three checks pass.".into());
+    assert_eq!(turns.left_of(record(said())).await, left(whole(), USED));
+    // The turn's first row was read, and then the rows after it. No row
+    // before the turn was.
+    let asked = turns.record.asked.lock().unwrap().clone();
+    let rows = [("rows", Some(TURN - 1)), ("rows", Some(TURN))];
+    assert_eq!(asked[0], ("opened", Some(TURN)));
+    assert_eq!(asked[1..], rows);
+
+    // What it used may be counted the older way, and after its end. A
+    // count of another turn's is not this one's.
+    let mut counted = said();
+    counted.pop();
+    counted.push(AgentLogKind::Usage {
+        input_tokens: 800,
+        output_tokens: 80,
+        context_used: 880,
+        context_window: None,
+    });
+    counted.push(used(1, 5, 5));
+    let counted_as = Some(GuildTokens {
+        input: 800,
+        output: 80,
+    });
+    let expected = left(whole(), counted_as);
+    assert_eq!(turns.left_of(record(counted)).await, expected);
+    // Not counted yet: the answer is there all the same.
+    let uncounted = vec![owner("Well?"), agent("Done."), completed(TURN)];
+    let done = GuildTurnAnswer::Whole("Done.".into());
+    assert_eq!(turns.left_of(record(uncounted)).await, left(done, None));
+    // The turn is the last thing in the record.
+    let mut rows = record(said());
+    rows.truncate(TURN as usize + said().len());
+    assert_eq!(turns.left_of(rows).await, left(whole(), USED));
+}
+
+#[tokio::test]
+async fn a_turn_whose_own_rows_do_not_end_in_an_answer_leaves_none_in_the_older_form() {
+    let turns = Turns::new().await;
+    let broken = |counted| left(GuildTurnAnswer::Broken, counted);
+    let counted = Some(GuildTokens {
+        input: 100,
+        output: 20,
+    });
+    let class = "runtime_lost".to_owned();
+    let failure = TypedFailure {
+        class,
+        detail: "The runtime went away.".into(),
+    };
+    let ends = [
+        // It failed, was stopped, or ended under another turn's name.
+        AgentLogKind::TurnFailed {
+            turn_sequence: TURN,
+            failure,
+        },
+        AgentLogKind::TurnInterrupted {
+            turn_sequence: TURN,
+        },
+        completed(1),
+        // Part of what it put out was lost.
+        AgentLogKind::ConversationGap { frames: 2 },
+        // Its last words were the owner's, or it ended on none.
+        owner("Stop there."),
+        agent("  "),
+    ];
+    for row in ends {
+        // Each stands where the turn's end stood, or just before it.
+        let mut rows = said();
+        rows.pop();
+        if breaks_answer_turn(&row) && !matches!(row, AgentLogKind::ConversationGap { .. }) {
+            rows.pop();
+        }
+        let end = rows.len().min(4);
+        rows.insert(end, row);
+        assert_eq!(turns.left_of(record(rows)).await, broken(counted));
+    }
+    // The next turn began before it ended, or the record ends before
+    // it does.
+    let mut unended = said();
+    unended.truncate(4);
+    assert_eq!(
+        turns.left_of(record(unended.clone())).await,
+        broken(counted)
+    );
+    let mut rows = record(unended);
+    rows.truncate(TURN as usize + 4);
+    assert_eq!(turns.left_of(rows).await, broken(counted));
+
+    // The row named is not the first of a turn, or of this turn, or the
+    // record holds fewer rows than are counted.
+    let mut rows = record(said());
+    rows[TURN as usize - 1] = owner("Not a turn.");
+    assert_eq!(turns.left_of(rows).await, broken(None));
+    let mut rows = record(said());
+    rows[TURN as usize - 1] = started(TURN + 1);
+    assert_eq!(turns.left_of(rows).await, broken(None));
+    let rows = record(said());
+    let counted = rows.len() + 3;
+    turns.keeps(rows, counted).await;
+    assert_eq!(turns.left().await, broken(None));
+    turns.keeps(record(said()), TURN as usize - 1).await;
+    assert_eq!(turns.left().await, broken(None));
+}
+
+#[tokio::test]
+async fn a_turn_too_long_to_read_through_in_the_older_form_is_not_told() {
+    let turns = Turns::new().await;
+    let unread = || left(GuildTurnAnswer::Unread, None);
+    let step = || AgentLogKind::ModeChanged {
+        mode: "plan".into(),
+    };
+    // Its end stands past the last row that is read: 2,048 rows, the
+    // turn's first among them.
+    let mut long = vec![owner("Go on."), used(TURN, 100, 20)];
+    long.extend(std::iter::repeat_with(step).take(2_044));
+    long.extend([agent("All three checks pass."), completed(TURN)]);
+    assert_eq!(turns.left_of(record(long.clone())).await, unread());
+    let asked = turns.record.asked.lock().unwrap().clone();
+    let last = asked.iter().filter_map(|(_, after)| *after).max();
+    assert!(last < Some(TURN + 2_047), "{asked:?}");
+    // One row fewer, and its end is the last row read.
+    long.remove(2);
+    let whole = GuildTurnAnswer::Whole("All three checks pass.".into());
+    let counted = Some(GuildTokens {
+        input: 100,
+        output: 20,
+    });
+    assert_eq!(turns.left_of(record(long)).await, left(whole, counted));
+
+    // Its rows weigh more than is read.
+    let heavy = "x".repeat(1024 * 1024);
+    let mut rows = vec![owner("Go on.")];
+    rows.extend(std::iter::repeat_with(|| agent(&heavy)).take(4));
+    rows.extend([agent("All three checks pass."), completed(TURN)]);
+    assert_eq!(turns.left_of(record(rows)).await, unread());
+
+    // A turn that ended within what is read is told, with what it was
+    // seen to use by then.
+    let mut rows = said();
+    rows.pop();
+    rows.extend(std::iter::repeat_with(step).take(2_100));
+    rows.push(used(TURN, 1_200, 340));
+    let whole = GuildTurnAnswer::Whole("All three checks pass.".into());
+    assert_eq!(turns.left_of(record(rows)).await, left(whole, counted));
 }

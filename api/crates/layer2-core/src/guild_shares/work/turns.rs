@@ -1,12 +1,17 @@
 //! What a finished turn left in its Agent's own record: its last words
 //! and what it used. Read for the one turn that is named, and for nothing
 //! else of the conversation.
-use super::runs::GuildTokens;
+use super::{
+    runs::GuildTokens,
+    turns_rows::{TurnRows, MAX_BYTES, MAX_ROWS},
+};
 use crate::{
     guild_shares::GuildShareError,
     sandbox::{
-        store::{AgentLogStore, AgentResponseLogStore, AgentStore, SandboxStoreError},
-        AgentLogTurnFacts,
+        store::{
+            AgentLogStore, AgentResponseLogStore, AgentStore, SandboxStoreError, MAX_PAGE_SIZE,
+        },
+        Agent, AgentLogEntry, AgentLogKind, AgentLogTurnFacts,
     },
     AgentId,
 };
@@ -21,7 +26,8 @@ pub enum GuildTurnAnswer {
     /// finish by itself, said nothing at its end, or part of what it said
     /// was lost.
     Broken,
-    /// The record is kept in a form whose words are not read here.
+    /// The turn's words are not read here: it is too long to be read
+    /// through, or its record cannot say which of them were its last.
     Unread,
 }
 
@@ -86,13 +92,8 @@ where
                 .turn
                 .as_ref()
                 .map(|turn| turn.facts.clone()),
-            Ok(None) => {
-                let answer = GuildTurnAnswer::Unread;
-                return Ok(GuildTurnLeft {
-                    answer,
-                    tokens: None,
-                });
-            }
+            // The record keeps no index of its turns.
+            Ok(None) => return self.rows(&agent, turn).await,
             Err(SandboxStoreError::NotFound | SandboxStoreError::Corrupt(_)) => return Ok(gone),
             Err(error) => return Err(unavailable(error)),
         };
@@ -115,5 +116,81 @@ where
             },
         };
         Ok(GuildTurnLeft { answer, tokens })
+    }
+}
+
+impl<A, L> StoredTurns<A, L>
+where
+    A: AgentStore + ?Sized,
+    L: AgentResponseLogStore + AgentLogStore + ?Sized,
+{
+    /// What the turn left in a record that keeps no index of its turns.
+    /// The rows are read from the turn's first to the next turn's first,
+    /// and no others: nothing else of the conversation is looked at. A
+    /// turn with more rows than are read here, or heavier ones, is not
+    /// told.
+    async fn rows(&self, agent: &Agent, turn: u64) -> Result<GuildTurnLeft, GuildShareError> {
+        let gone = || GuildTurnLeft {
+            answer: GuildTurnAnswer::Broken,
+            tokens: None,
+        };
+        // A record with rows missing, or rows that are not its own, says
+        // nothing that can be told. One that cannot be read now may later.
+        let read = |error: SandboxStoreError| match error {
+            SandboxStoreError::NotFound
+            | SandboxStoreError::Corrupt(_)
+            | SandboxStoreError::SequenceConflict => None,
+            _ => Some(GuildShareError::Unavailable),
+        };
+        let last = agent.conversation.last_seq;
+        if turn == 0 || turn > last {
+            return Ok(gone());
+        }
+        let first = match self.logs.agent_log_entry(&agent.id, turn).await {
+            Ok(first) => first.filter(|row| row.seq == turn && row.agent_id == agent.id),
+            Err(error) => return read(error).map_or_else(|| Ok(gone()), Err),
+        };
+        let weight = |row: &AgentLogEntry| {
+            let written = serde_json::to_vec(row);
+            written.map_or(usize::MAX, |written| written.len())
+        };
+        let begins = |row: &AgentLogEntry| {
+            matches!(row.kind, AgentLogKind::TurnStarted { turn_sequence, .. }
+                if turn_sequence == turn)
+        };
+        let Some(mut bytes) = first
+            .filter(begins)
+            .and_then(|row| MAX_BYTES.checked_sub(weight(&row)))
+        else {
+            return Ok(gone());
+        };
+        let through = last.min(turn.saturating_add(MAX_ROWS - 1));
+        let (mut rows, mut after) = (TurnRows::of(turn), turn);
+        while after < through {
+            let page = (through - after).min(u64::from(MAX_PAGE_SIZE)) as u16;
+            let asked = self.logs.agent_log_answer_range(agent, after, page, bytes);
+            let page = match asked.await {
+                Ok(Some(page)) => page,
+                Ok(None) => return Ok(rows.left(true)),
+                Err(error) => return read(error).map_or_else(|| Ok(gone()), Err),
+            };
+            if page.is_empty() {
+                return Ok(gone());
+            }
+            for row in page {
+                after += 1;
+                if row.seq != after || row.agent_id != agent.id {
+                    return Ok(gone());
+                }
+                let Some(left) = bytes.checked_sub(weight(&row)) else {
+                    return Ok(rows.left(true));
+                };
+                bytes = left;
+                if !rows.take(row.kind) {
+                    return Ok(rows.left(false));
+                }
+            }
+        }
+        Ok(rows.left(through < last))
     }
 }

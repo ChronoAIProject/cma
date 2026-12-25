@@ -13,13 +13,15 @@ use layer2_core::guild_shares::work::{
     StoredTurns,
 };
 use layer2_core::sandbox::AgentLogKind;
-use layer3_adapter::{ContentBlock, ContentChunk, SessionUpdate};
+use layer3_adapter::{ContentBlock, ContentChunk, ConversationUsage, SessionUpdate};
 use std::sync::atomic::AtomicBool;
 
 const GUILD_AGENT: &str = "agt_guild_1";
 const ITEM: &str = "wki_1";
 const RUN: &str = "run_1";
 const ANSWER: &str = "The build passes.";
+/// What the Agent's turn used, as the workspace is to hear it.
+const USED: (u64, u64) = (1_200, 340);
 
 /// A workspace that gives the work once it is told to, counts it as held
 /// whenever it is told so, and remembers everything it heard.
@@ -74,11 +76,14 @@ impl GuildWorkDesk for Desk {
         run: &GuildRun,
         _: &str,
         ending: &GuildEnding,
-        _: Option<GuildTokens>,
+        used: Option<GuildTokens>,
     ) -> GuildEndAnswer {
         let fence = run.hold.as_ref().map(|hold| hold.fence);
+        let used = used.map(|used| (used.input, used.output));
         let said = match ending {
-            GuildEnding::Done { answer } => format!("done under {fence:?}: {answer}"),
+            GuildEnding::Done { answer } => {
+                format!("done under {fence:?} using {used:?}: {answer}")
+            }
             other => other.kind().to_owned(),
         };
         self.hear(said);
@@ -140,15 +145,27 @@ impl World {
         self.write(RUNS, id, doc! {"$set": set}).await;
     }
 
-    /// The Agent says `text` and its turn ends by itself.
+    /// The Agent says `text`, what its turn used is counted, and the turn
+    /// ends by itself.
     async fn answers(&self, command: &AdmittedAgentCommand, text: &str) -> AgentResponseStatus {
         let store = &self.process.store;
         let generation = self.agent_now().await.conversation.runtime_generation;
         let recorder = DurableAgentUpdateRecorder::new(store.clone());
         let mut assembly = AgentMessageAssembly::default();
         let said = SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from(text)));
+        let used = ConversationUsage {
+            turn_id: "guild-turn".into(),
+            input_tokens: USED.0,
+            output_tokens: USED.1,
+            last_input_tokens: USED.0,
+            last_output_tokens: USED.1,
+            context_used: 4_000,
+            context_window: Some(8_000),
+            counters_reset: false,
+        };
         for update in [
             ConversationUpdate::Said(said),
+            ConversationUpdate::Usage(used),
             ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
         ] {
             let at = layer2_core::now_rfc3339();
@@ -170,8 +187,8 @@ impl World {
 
 /// Carries one piece of work from the offer to its end, and gives what
 /// the workspace heard of that end. `in_parts` keeps the Agent's record
-/// in the form whose words can be read; without it the record stays in
-/// the older form.
+/// in the form that has an index of its turns; without it the record
+/// stays in the older form, which is read row by row.
 async fn carried(prefix: &str, in_parts: bool) -> Vec<String> {
     let world = World::new(prefix, limits(5, 20)).await;
     crate::store::prepare_guild_runs_for_test(&world.database).await;
@@ -316,19 +333,21 @@ async fn carried(prefix: &str, in_parts: bool) -> Vec<String> {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn work_a_workspace_gave_starts_one_turn_and_is_given_up_once_that_turn_is_over() {
-    // The workspace is told the Agent's last words.
+    // The workspace is told the Agent's last words and what the turn
+    // used.
     let heard = carried("guild_run", true).await;
-    assert_eq!(heard, [format!("done under Some(7): {ANSWER}")]);
+    assert_eq!(heard, [told()]);
+}
+
+/// The one thing the workspace hears of work the Agent finished.
+fn told() -> String {
+    format!("done under Some(7) using {:?}: {ANSWER}", Some(USED))
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn work_whose_answer_is_kept_in_the_older_form_is_given_up_without_the_answer() {
-    // The words of such a record are not read here. The work is given up
-    // as done all the same, and the workspace is told where the answer is.
+async fn work_whose_answer_is_kept_in_the_older_form_is_given_up_with_the_same_answer() {
+    // Most records are kept this way. The workspace is told the same.
     let heard = carried("guild_run_older", false).await;
-    assert_eq!(heard.len(), 1, "{heard:?}");
-    assert!(heard[0].starts_with("done under Some(7): "), "{heard:?}");
-    assert!(heard[0].contains("was not sent to this workspace"));
-    assert!(!heard[0].contains(ANSWER), "{heard:?}");
+    assert_eq!(heard, [told()]);
 }
