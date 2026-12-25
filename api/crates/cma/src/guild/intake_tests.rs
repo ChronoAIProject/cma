@@ -199,7 +199,7 @@ async fn nothing_is_read_or_stored_before_the_signature_holds() {
     let moved = signed(&ours(), "dlv_other", &at, &body);
     let earlier = signed(&ours(), DELIVERY, "1797926399", &body);
     let changed = signed(&ours(), DELIVERY, &at, b"[]");
-    for wrong in [
+    let wrong = [
         other.as_str(),
         &moved,
         &earlier,
@@ -207,9 +207,10 @@ async fn nothing_is_read_or_stored_before_the_signature_holds() {
         "",
         "v1,",
         "v2,AAAA",
-    ] {
+    ];
+    for (case, wrong) in wrong.into_iter().enumerate() {
         let refused = guild.given(&headers(DELIVERY, &at, wrong), &body).await;
-        assert_eq!(refused, Unauthentic, "{wrong}");
+        assert_eq!(refused, Unauthentic, "case {case}");
     }
     // The bytes that were signed are the bytes that arrived: the same
     // events written with other spacing are another body.

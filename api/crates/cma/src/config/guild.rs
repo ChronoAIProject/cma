@@ -78,7 +78,7 @@ mod tests {
             let mut set = with(key, "true");
             set.retain(|(name, _)| *name != missing);
             let error = configured(&set).unwrap_err();
-            assert!(error.contains(key) && error.contains(named), "{error}");
+            assert!(error.contains(key) && error.contains(named), "{missing}");
         }
         // What the secrets are never appears in a refusal.
         let bare = secret.trim_start_matches("whsec_");
@@ -89,6 +89,7 @@ mod tests {
             (secrets, bare),
         ];
         let error = configured(&set).unwrap_err();
-        assert!(error.contains(secrets) && !error.contains(bare), "{error}");
+        // Nor in this test's own failure, which says nothing of the refusal.
+        assert!(error.contains(secrets) && !error.contains(bare));
     }
 }
