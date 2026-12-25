@@ -519,7 +519,7 @@ describe('a message whose command is not known', () => {
       [shown(11, 'Hello', 'cmd-9')],
       [{ ...interruption, text: '', delivery: { ...sent, commandId: 'cmd-9', started: true } }],
     ],
-    ['the next message, without a command', [shown(11, 'Hello')], []],
+    ['the next message, if nobody names its command', [shown(11, 'Hello')], [interruption]],
     ['an earlier message', [shown(10, 'Hello', 'cmd-9')], [interruption]],
     ['another text', [shown(11, 'Other', 'cmd-9')], [interruption]],
     [

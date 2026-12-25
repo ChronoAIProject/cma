@@ -657,8 +657,9 @@ describe('a message that was not answered before a rollback', () => {
     earlierVersion().interruption.refused('key-1');
     const store = openStore();
     expect(store.state().messages).toMatchObject([{ id: 'key-1', delivery: { phase: 'unknown' } }]);
-    store.report({ type: 'conversation', messages: [{ sequence: 11, text }] });
-    expect(store.state().messages).toEqual([]);
+    const messages = [{ sequence: 11, text, commandId: 'command-1' }];
+    store.report({ type: 'conversation', messages });
+    expect(onScreen(store.state())).toEqual({ waiting: [], others: [] });
   });
 
   it('never goes out again when the earlier version sent something else', async () => {

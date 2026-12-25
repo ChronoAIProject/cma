@@ -533,9 +533,7 @@ function withConversation(input: Input, id: string): Input {
   if (delivery.phase !== 'accepted' && delivery.phase !== 'ended') {
     const shown = isOwn(message) && shownInterruption(input, message);
     if (!shown) return input;
-    const { commandId } = shown;
-    if (commandId === undefined) return without(input, message);
-    return withConversation(admitted(input, message, { commandId }), id);
+    return withConversation(admitted(input, message, { commandId: shown }), id);
   }
   const shown = shownWith(input, delivery.commandId);
   if (!shown) return input;
@@ -686,7 +684,8 @@ function admitted(input: Input, message: OwnMessage, by: AdmittedInput): Input {
  * An interruption is the one exception, because the server has no way to look it up without
  * sending it again. It runs right after the response that it stopped, so it is the very next
  * message or it is not there. The same text from elsewhere in that place is taken for it, unless
- * the tab knew that message before the press.
+ * the tab knew that message before the press. The server names its command, so a text without one
+ * is something else. Gives the command.
  *
  * While another message of this tab can be that row, none is taken for it, or one of the two would
  * leave without a word. Only an answer of the server ends that. For an ordinary message the page
@@ -696,9 +695,11 @@ function shownInterruption(input: Input, message: OwnMessage) {
   const { text, from, delivery, doubled } = message;
   if (doubled || !from || !uncertain(delivery) || !isInterruption(message)) return undefined;
   const next = input.conversation.find(({ sequence }) => sequence > from.after);
-  if (next?.text !== text || attributed(input, next.commandId)) return undefined;
+  const { commandId } = next ?? {};
+  if (!next || next.text !== text || commandId === undefined) return undefined;
+  if (attributed(input, commandId)) return undefined;
   const mayBe = input.messages.filter((row) => isOwn(row) && mayBeRow(row, next));
-  return mayBe.length === 1 && mayBe[0] === message ? next : undefined;
+  return mayBe.length === 1 && mayBe[0] === message ? commandId : undefined;
 }
 
 /** Whether nothing says that this message without an answer is not that row of the conversation. */
