@@ -39,8 +39,6 @@ function controller(): AgentController {
     clearActionError: vi.fn(),
     interrupt: vi.fn(),
     approve: vi.fn(),
-    stop: vi.fn(),
-    delete: vi.fn(),
   };
 }
 function setup(overrides: Partial<React.ComponentProps<typeof AgentSurface>> = {}) {

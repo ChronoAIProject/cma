@@ -57,25 +57,24 @@ export function useResourceActions(
   noticeContext: DeletionNoticeContext = { view: '', environment: true },
   recheckEpoch?: number,
   navigation?: NavigationState,
-  onSidebarDeletionAccepted?: (
-    action: DeleteAction,
-    dismiss: () => void,
-  ) => HTMLElement | null | undefined,
+  /** Returns where focus goes when the accepted delete also left the open page. */
+  onDeleted?: (action: DeleteAction) => HTMLElement | null,
 ) {
   const funding = useSandboxFunding();
   const canSpend = useFundingDispatchGuard();
   const focusAfterDeletion = useRef<{ key: string; element: HTMLElement }>(undefined);
-  const callbacks = useRef({ onChanged, onSidebarDeletionAccepted });
+  const callbacks = useRef({ onChanged, onDeleted });
   useLayoutEffect(() => {
-    callbacks.current = { onChanged, onSidebarDeletionAccepted };
-  }, [onChanged, onSidebarDeletionAccepted]);
+    callbacks.current = { onChanged, onDeleted };
+  }, [onChanged, onDeleted]);
   const [deletion, setDeletion] = useState<
     | {
         request: DeletionRequest;
         restored: boolean;
         owner: string;
+        /** The page a new request was opened from. */
+        view?: string;
         getReturnFocus?: () => HTMLElement | null;
-        dismissSidebar?: () => void;
       }
     | undefined
   >(() => {
@@ -234,6 +233,19 @@ export function useResourceActions(
       setPending(false);
     }
   };
+  /** Runs for every accepted delete, however late and whatever opened its dialog. */
+  const leaveDeleted = ({ action, key }: DeletionRequest) => {
+    const current = currentAuthority.current;
+    if (
+      !current?.authorized ||
+      current.viewerId !== viewerId ||
+      current.authEpoch !== authEpoch ||
+      current.client !== client
+    )
+      return;
+    const element = callbacks.current.onDeleted?.(action);
+    if (element) focusAfterDeletion.current = { key, element };
+  };
   const viewDeletion = (sandboxId: string) => {
     if (!authorized || pending || stopping || deletion) return;
     const retained = deletionRequests.find(
@@ -257,7 +269,6 @@ export function useResourceActions(
     action: TreeAction,
     eligibility?: AbortSignal,
     getReturnFocus?: () => HTMLElement | null,
-    dismissSidebar?: () => void,
   ) => {
     if (!authorized) return;
     if (action.kind === 'new_agent' || action.kind === 'new_workspace') {
@@ -295,8 +306,8 @@ export function useResourceActions(
               },
               restored: false,
               owner: viewerId,
+              view: noticeContext.view,
               getReturnFocus,
-              dismissSidebar,
             }
           : { request: retained, restored: true, owner: viewerId, getReturnFocus },
       );
@@ -360,8 +371,6 @@ export function useResourceActions(
   }, [authorized, viewerId, authEpoch, history.completionId]);
   return {
     select,
-    selectFromSidebar: (action: TreeAction, dismiss: () => void) =>
-      select(action, undefined, undefined, dismiss),
     viewDeletion,
     environmentNotice: undefined as ReactNode,
     deletingSandboxIds,
@@ -460,36 +469,24 @@ export function useResourceActions(
               onRequestChanged={(request, stopped) =>
                 changeReceipt(deletion.request.key, request, stopped)
               }
-              onAccepted={({ action }) => {
+              onAccepted={(request) => {
                 setDeletion(undefined);
-                const current = currentAuthority.current;
-                if (
-                  deletion.dismissSidebar &&
-                  current?.authorized &&
-                  current.viewerId === viewerId &&
-                  current.authEpoch === authEpoch &&
-                  current.client === client
-                ) {
-                  const element = callbacks.current.onSidebarDeletionAccepted?.(
-                    action,
-                    deletion.dismissSidebar,
-                  );
-                  if (element) focusAfterDeletion.current = { key: deletion.request.key, element };
-                }
+                leaveDeleted(request);
               }}
               onAbandoned={(request) => keys.current.settle(JSON.stringify(request.action))}
-              getReturnFocus={
-                deletion.dismissSidebar
-                  ? () => {
-                      const target = focusAfterDeletion.current;
-                      if (target?.key === deletion.request.key) return target.element;
-                      return deletion.getReturnFocus?.() ?? null;
-                    }
-                  : deletion.getReturnFocus
-              }
-              onClose={() => {
+              getReturnFocus={() => {
+                const target = focusAfterDeletion.current;
+                if (target?.key === deletion.request.key) return target.element;
+                const focus = deletion.getReturnFocus?.() ?? null;
+                const moved = deletion.view !== undefined && deletion.view !== noticeContext.view;
+                // Leaving the page removed the button that opened the dialog.
+                return focus ?? (moved ? deletionReturnFocus(null)() : null);
+              }}
+              onClose={(accepted) => {
                 setDeletion(undefined);
                 refreshDeletions();
+                // A status check can prove an unconfirmed delete without a response to accept.
+                if (accepted && !deletion.request.accepted) leaveDeleted(deletion.request);
               }}
             />
           )}

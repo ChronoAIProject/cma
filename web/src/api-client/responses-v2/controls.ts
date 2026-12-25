@@ -36,6 +36,7 @@ export async function observeControls(
 ) {
   const result = await read(config, path(agent, response), v2ResponseControls, {
     ...options,
+    cache: 'no-store',
     headers: { Prefer: 'cma-send-now' },
   });
   if (

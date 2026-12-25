@@ -172,37 +172,32 @@ export function useConsoleAgentAccess(
   };
 }
 
-export function leaveDeletedAgent(
-  owner: string,
-  agentId: string | undefined,
-  navigate: AppRouter['navigate'],
-) {
-  if (agentId) clearDeletedAgentDraft(owner, agentId);
-  navigate({ kind: 'home' });
-}
-
-export function leaveAfterSidebarDelete(
+/** Goes home when an accepted delete removed the open Agent; any other delete changes no page. */
+export function leaveDeletedTarget(
   action: DeleteAction,
   access: ReturnType<typeof useConsoleAgentAccess>,
   detail: AgentDetail | undefined,
   navigate: AppRouter['navigate'],
-  dismissSidebar: () => void,
+  closeDrawer: () => void,
 ) {
   const agentId = access.selectedAgent;
   if (!agentId || access.accessUncertain) return false;
-  const parents = detail ?? access.agentAccess.personalLineage;
-  const lineage =
-    parents && ('id' in parents ? parents.id : parents.agentId) === agentId ? parents : undefined;
-  const matches =
+  const known = access.agentAccess.personalLineage;
+  const parents =
+    detail?.id === agentId
+      ? { workspaceId: detail.workspace.id, sandboxId: detail.sandbox.id }
+      : known?.agentId === agentId
+        ? known
+        : undefined;
+  const removed =
     action.kind === 'delete_agent'
       ? action.agentId === agentId
-      : lineage &&
-        (action.kind === 'remove_workspace'
-          ? action.workspaceId === ('id' in lineage ? lineage.workspace.id : lineage.workspaceId)
-          : action.sandboxId === ('id' in lineage ? lineage.sandbox.id : lineage.sandboxId));
-  if (!matches) return false;
+      : action.kind === 'remove_workspace'
+        ? action.workspaceId === parents?.workspaceId
+        : action.sandboxId === parents?.sandboxId;
+  if (!removed) return false;
   clearDeletedAgentDraft(access.viewerId, agentId);
-  dismissSidebar();
+  closeDrawer();
   navigate({ kind: 'home' }, { replace: true });
   return true;
 }

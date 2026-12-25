@@ -358,7 +358,6 @@ export function useAgentController(
     setRequestRevision,
     applyLive,
     reload,
-    refreshDetail,
     errorMessage,
     onIdentityChange,
     options,
@@ -455,7 +454,7 @@ export function useAgentController(
     interruptForControl: async () => {
       if (!sameStopResponse(state, stateRef.current))
         throw new Error('This response is no longer active.');
-      await lifecycle.interruptForControl();
+      return lifecycle.interruptForControl();
     },
   };
 }

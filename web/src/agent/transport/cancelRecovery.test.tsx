@@ -42,7 +42,7 @@ it.each(['accepted input', 'no input', 'denied identity'] as const)(
     try {
       await act(() => view.result.current.recoverPending!());
       expect(h.control).toHaveBeenCalledTimes(scenario === 'denied identity' ? 1 : 2);
-      expect(h.observe).toHaveBeenCalledOnce();
+      expect(h.observe).toHaveBeenCalledTimes(scenario === 'denied identity' ? 1 : 2);
       expect(h.post).not.toHaveBeenCalled();
       expect(h.interrupt).not.toHaveBeenCalled();
       expect(view.result.current.pendingControl).toBe(scenario === 'denied identity');
