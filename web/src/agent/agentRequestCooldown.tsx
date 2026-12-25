@@ -12,14 +12,13 @@ export function useAgentRequestCooldown(retryAt: number | null | undefined) {
   const waiting = useRetryCooldown(retryAt ?? undefined);
   const now = useProvisioningClock(waiting);
   if (retryAt === undefined) return;
-  if (retryAt === null) {
-    const message = 'Too many requests. Try again in a minute.';
-    return { waiting, message, announcement: message };
-  }
+  const refused = 'Too many requests. Try again.';
+  // The service stated no wait, so no later moment will announce the refusal.
+  if (retryAt === null) return { waiting, message: refused, announcement: refused };
   const seconds = Math.max(1, Math.ceil((retryAt - now) / 1000));
   return {
     waiting,
-    message: waiting ? `Too many requests. Retry in ${seconds}s.` : 'Too many requests. Try again.',
+    message: waiting ? `Too many requests. Retry in ${seconds}s.` : refused,
     announcement: waiting
       ? 'Too many requests. Retry is temporarily unavailable.'
       : 'You can try again now.',
