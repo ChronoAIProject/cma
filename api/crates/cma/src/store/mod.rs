@@ -142,6 +142,7 @@ mod gateway_interactions;
 mod gateway_records;
 #[cfg(test)]
 mod gateway_records_mongo_integration_tests;
+pub(crate) mod guild_events;
 pub(crate) mod guild_launch;
 pub(crate) mod guild_shares;
 mod hierarchy;
@@ -286,6 +287,15 @@ pub(crate) async fn prepare_guild_launch_for_test(database: &mongodb::Database) 
                 .await
                 .unwrap()
         );
+    }
+}
+/// Creates what the explicit Guild event schema step creates.
+#[cfg(test)]
+pub(crate) async fn prepare_guild_events_for_test(database: &mongodb::Database) {
+    for (_, index) in migrations::guild_events::inspect(database).await.unwrap() {
+        assert!(migrations::guild_events::create(database, index)
+            .await
+            .unwrap());
     }
 }
 /// Creates what the explicit account notice schema step creates.

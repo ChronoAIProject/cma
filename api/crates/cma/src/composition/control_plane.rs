@@ -452,7 +452,8 @@ impl ControlPlaneComposition {
                 // limit on requests from one network.
                 routes::health(&stores, &workers, config)
                     .await?
-                    .merge(account_notices.router),
+                    .merge(account_notices.router)
+                    .merge(super::guild_events::router(config, &stores)),
                 tool_routes,
             ),
             relay.as_ref(),

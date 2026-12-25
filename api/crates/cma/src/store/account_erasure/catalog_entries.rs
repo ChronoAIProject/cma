@@ -203,6 +203,9 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!(crate::store::account_notices::COLLECTION, Owner(&["subject"]) => true),
     // Names no owner or Agent. Each notice expires on its own deadline.
     entry!(crate::store::guild_launch::ARCHIVE_TODOS, Retained("guild-archive-delivery") => true),
+    // Ids and states Guild gave, of no person. Each event expires on its
+    // own deadline.
+    entry!(crate::store::guild_events::COLLECTION, Retained("guild-event-delivery") => true),
     // Retain capture authority and storage/key references for object erasure.
     entry!("home_backup_schedules", ObjectAccounting => false),
     entry!("home_backups", ObjectAccounting => false),

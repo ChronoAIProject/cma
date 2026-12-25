@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "guild-events-accepted",
+      "operation": "POST /api/v1/guild/events",
+      "scenario": "guild_events_accepted",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild/events",
+        "headers": {
+          "content-type": "application/cloudevents-batch+json",
+          "webhook-id": "dlv_01kd2yq6v8w3x5z7a9b1c2d3e4",
+          "webhook-timestamp": "1797926400",
+          "webhook-signature": "v1,HoXs4BY6WzyXcp9qTR11JOLyDXyyUKmCMp4GDHcH+W8="
+        },
+        "body": [
+          {
+            "specversion": "1.0",
+            "id": "evt_01kd2yq6v8w3x5z7a9b1c2d3e5",
+            "source": "/v1/workspaces/wsp_01kd2yq6v8w3x5z7a9b1c2d3e4",
+            "type": "work_item.offered",
+            "subject": "wrk_01kd2yq6v8w3x5z7a9b1c2d3e6",
+            "time": "2026-12-22T08:00:00.250Z",
+            "datacontenttype": "application/json",
+            "workspaceid": "wsp_01kd2yq6v8w3x5z7a9b1c2d3e4",
+            "sequence": "0000000000000000042",
+            "actortype": "system",
+            "data": {
+              "work_item": {
+                "id": "wrk_01kd2yq6v8w3x5z7a9b1c2d3e6"
+              },
+              "candidates": [
+                {
+                  "type": "agent",
+                  "id": "agt_01kd2yq6v8w3x5z7a9b1c2d3e8"
+                }
+              ],
+              "offer": 1
+            }
+          }
+        ]
+      },
+      "response": {
+        "status": 202,
+        "headers": {},
+        "body": null,
+        "bodyKind": "empty"
+      }
+    },
+    {
+      "id": "guild-events-wrongly-signed",
+      "operation": "POST /api/v1/guild/events",
+      "scenario": "guild_events_unauthentic",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/guild/events",
+        "headers": {
+          "content-type": "application/cloudevents-batch+json",
+          "webhook-id": "dlv_01kd2yq6v8w3x5z7a9b1c2d3e4",
+          "webhook-timestamp": "1797926400",
+          "webhook-signature": "v1,9hNG2mFHAIi2WL1noCd5o7QKxtOde6jRGis3cOPyD2k="
+        },
+        "body": [
+          {
+            "specversion": "1.0",
+            "id": "evt_01kd2yq6v8w3x5z7a9b1c2d3e5",
+            "source": "/v1/workspaces/wsp_01kd2yq6v8w3x5z7a9b1c2d3e4",
+            "type": "work_item.offered",
+            "subject": "wrk_01kd2yq6v8w3x5z7a9b1c2d3e6",
+            "time": "2026-12-22T08:00:00.250Z",
+            "datacontenttype": "application/json",
+            "workspaceid": "wsp_01kd2yq6v8w3x5z7a9b1c2d3e4",
+            "sequence": "0000000000000000042",
+            "actortype": "system",
+            "data": {
+              "work_item": {
+                "id": "wrk_01kd2yq6v8w3x5z7a9b1c2d3e6"
+              },
+              "candidates": [
+                {
+                  "type": "agent",
+                  "id": "agt_01kd2yq6v8w3x5z7a9b1c2d3e8"
+                }
+              ],
+              "offer": 1
+            }
+          }
+        ]
+      },
+      "response": {
+        "status": 401,
+        "headers": {},
+        "body": null,
+        "bodyKind": "empty"
+      }
+    }
+  ]
+}

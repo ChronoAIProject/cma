@@ -467,7 +467,7 @@ fn guild_launches_are_off_unless_configured_and_need_guild_shares() {
     let key = "CHRONO_GUILD_LAUNCH_ENABLED";
     let shares = "CHRONO_GUILD_SHARES_ENABLED";
     for off in [vec![], vec![(key, "false")], vec![(shares, "true")]] {
-        let policy = configured(&off).unwrap().guild_launch;
+        let policy = configured(&off).unwrap().guild.launch;
         assert!(!policy.enabled);
         assert_eq!((policy.daily_limit, policy.total_limit), (None, None));
     }
@@ -483,12 +483,12 @@ fn guild_launches_are_off_unless_configured_and_need_guild_shares() {
         (secret, "configured-for-this-test"),
     ])
     .unwrap();
-    assert!(on.identity_events);
-    let policy = on.guild_launch;
+    assert!(on.guild.identity_events);
+    let policy = on.guild.launch;
     assert!(policy.enabled);
     assert_eq!((policy.daily_limit, policy.total_limit), (None, None));
     let half_an_hour = std::time::Duration::from_secs(1800);
-    assert_eq!(on.guild_launch_approval_wait, Some(half_an_hour));
+    assert_eq!(on.guild.launch_approval_wait, Some(half_an_hour));
     // The approval wait has no default either, and launches are not on
     // without it. With launches off it is still read.
     let error = configured(&[(key, "true"), (shares, "true")]).unwrap_err();
@@ -496,8 +496,8 @@ fn guild_launches_are_off_unless_configured_and_need_guild_shares() {
     let error = configured(&[(shares, "true"), (wait, "59")]).unwrap_err();
     assert!(error.contains(wait), "{error}");
     let off = configured(&[(shares, "true"), (wait, "1800")]).unwrap();
-    assert_eq!(off.guild_launch_approval_wait, Some(half_an_hour));
-    assert_eq!(configured(&[]).unwrap().guild_launch_approval_wait, None);
+    assert_eq!(off.guild.launch_approval_wait, Some(half_an_hour));
+    assert_eq!(configured(&[]).unwrap().guild.launch_approval_wait, None);
     let bundled = format!("{key}=true");
     for alone in [
         vec![(key, "true")],
@@ -518,7 +518,8 @@ fn guild_launches_are_off_unless_configured_and_need_guild_shares() {
         ("CHRONO_GUILD_LAUNCH_TOTAL_LIMIT", "20"),
     ])
     .unwrap()
-    .guild_launch;
+    .guild
+    .launch;
     assert_eq!(
         (
             policy.daily_limit.unwrap().get(),
@@ -543,11 +544,11 @@ fn identity_events_are_off_unless_configured_and_launches_need_them() {
         // A secret alone switches nothing on.
         vec![(shares, "true"), (secret, value)],
     ] {
-        assert!(!configured(&off).unwrap().identity_events);
+        assert!(!configured(&off).unwrap().guild.identity_events);
     }
     // On without launches: a grant given earlier is still ended.
     let on = configured(&[(key, "true"), (shares, "true"), (secret, value)]).unwrap();
-    assert!(on.identity_events && !on.guild_launch.enabled);
+    assert!(on.guild.identity_events && !on.guild.launch.enabled);
     let bundled = format!("{key}=true");
     let switches = "CHRONO_FEATURE_SWITCHES";
     let on = configured(&[
@@ -555,7 +556,7 @@ fn identity_events_are_off_unless_configured_and_launches_need_them() {
         (shares, "true"),
         (secret, value),
     ]);
-    assert!(on.unwrap().identity_events);
+    assert!(on.unwrap().guild.identity_events);
 
     let error = configured(&[(key, "true"), (secret, value)]).unwrap_err();
     assert!(error.contains(key) && error.contains(shares), "{error}");

@@ -137,43 +137,6 @@ pub trait AccountNoticeStore: Send + Sync {
     async fn finish(&self, notice_id: &str) -> Result<(), AccountNoticesUnavailable>;
 }
 
-/// One delivery from the source, exactly as it arrived.
-#[derive(Debug, Clone, Copy)]
-pub struct AccountNoticeDelivery<'a> {
-    /// Request headers by lower-case name, repeated ones repeated.
-    pub headers: &'a [(String, String)],
-    pub body: &'a [u8],
-}
-
-impl<'a> AccountNoticeDelivery<'a> {
-    /// The header `name`, if it was sent exactly once.
-    pub fn header(&self, name: &str) -> Option<&'a str> {
-        let mut sent = self.headers.iter().filter(|(key, _)| key == name);
-        let (_, value) = sent.next()?;
-        sent.next().is_none().then_some(value.as_str())
-    }
-}
-
-/// What became of a delivery.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AccountNoticeOutcome {
-    /// Recorded, recorded before, or nothing this service acts on. The
-    /// source need not send it again.
-    Accepted,
-    /// Not shown to come from the source.
-    Unauthentic,
-    /// From the source, but not something that can be read.
-    Malformed,
-    /// Could not be recorded. The source should send it again.
-    Unavailable,
-}
-
-#[async_trait]
-pub trait AccountNoticeIntake: Send + Sync {
-    /// Judges one delivery. A notice is durable before `Accepted` is given.
-    async fn deliver(&self, delivery: AccountNoticeDelivery<'_>) -> AccountNoticeOutcome;
-}
-
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::{InMemoryAccountNoticeStore, KnownAccounts, StoredNotice};
 
@@ -415,22 +378,6 @@ mod tests {
             None
         );
         assert_eq!(due("2026-12-24T08:00:00Z", "").covers_until(), None);
-    }
-
-    #[test]
-    fn a_header_counts_only_when_it_came_once() {
-        let headers = vec![
-            ("x-one".to_owned(), "a".to_owned()),
-            ("x-two".to_owned(), "b".to_owned()),
-            ("x-two".to_owned(), "c".to_owned()),
-        ];
-        let delivery = AccountNoticeDelivery {
-            headers: &headers,
-            body: b"",
-        };
-        assert_eq!(delivery.header("x-one"), Some("a"));
-        assert_eq!(delivery.header("x-two"), None);
-        assert_eq!(delivery.header("x-three"), None);
     }
 
     #[tokio::test]

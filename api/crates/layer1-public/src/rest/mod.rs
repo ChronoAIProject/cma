@@ -11,12 +11,10 @@ use axum::{
 use layer2_core::StoreError;
 
 mod account_deletion;
-mod account_notices;
 pub mod account_quota;
 pub mod admin;
 pub(crate) mod admission_problem;
 pub use account_deletion::{account_deletion_problem, account_deletion_router};
-pub use account_notices::{account_notices_router, MAX_ACCOUNT_NOTICE_BYTES};
 #[cfg(test)]
 mod account_deletion_tests;
 mod bot_setups;
@@ -24,6 +22,7 @@ mod bots;
 pub mod legal_consent;
 pub mod privacy_export;
 pub mod repository_connection_facts;
+pub mod signed_deliveries;
 pub use bot_setups::bot_setup_router;
 pub use bots::bot_router;
 mod agent_access_requests;

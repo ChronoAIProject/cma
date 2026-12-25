@@ -63,7 +63,7 @@ pub(super) fn compose(
     stores: &MongoStores,
     launches: Arc<GuildLaunchService>,
 ) -> AccountNotices {
-    if !config.identity_events {
+    if !config.guild.identity_events {
         return AccountNotices {
             router: Router::new(),
             worker: None,
@@ -81,7 +81,7 @@ pub(super) fn compose(
         Arc::new(stores.sandbox_model.guild_launch_ending()),
     );
     AccountNotices {
-        router: layer1_public::rest::account_notices_router(Arc::new(intake)),
+        router: layer1_public::rest::signed_deliveries::account_notices_router(Arc::new(intake)),
         worker: Some(AccountNoticeWorker { owners, recorded }),
     }
 }
