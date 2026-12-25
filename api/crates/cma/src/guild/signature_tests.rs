@@ -98,14 +98,15 @@ fn any_one_of_the_secrets_that_count_is_enough() {
     );
     let both = format!("{ours} {theirs}");
     // Either secret here, either signature there.
-    for (secrets, signed) in [
+    let cases = [
         (ours.as_str(), new.clone()),
         (both.as_str(), new.clone()),
         (both.as_str(), old.clone()),
         (theirs.as_str(), format!("{new} {old}")),
         (ours.as_str(), format!("{old} {new}")),
-    ] {
-        assert_eq!(checked(secrets, &at, &signed), Ok(()), "{signed}");
+    ];
+    for (case, (secrets, signed)) in cases.into_iter().enumerate() {
+        assert_eq!(checked(secrets, &at, &signed), Ok(()), "case {case}");
     }
     assert_eq!(checked(&ours, &at, &old), Err(Refusal::NoMatch));
 }
@@ -118,7 +119,7 @@ fn nothing_but_a_whole_v1_signature_matches() {
     let bytes = STANDARD.decode(tag).unwrap();
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     let url_safe = base64::engine::general_purpose::URL_SAFE.encode(&bytes);
-    for wrong in [
+    let wrong = [
         String::new(),
         "v1,".into(),
         tag.to_owned(),
@@ -132,17 +133,19 @@ fn nothing_but_a_whole_v1_signature_matches() {
         format!("sha256={hex}"),
         format!("v1,{tag},v1,{tag}"),
         format!("v1,{tag}\tv1,{tag}"),
-    ] {
+    ];
+    for (case, wrong) in wrong.into_iter().enumerate() {
         let refused = Err(Refusal::NoMatch);
-        assert_eq!(checked(&ours, &at, &wrong), refused, "{wrong}");
+        assert_eq!(checked(&ours, &at, &wrong), refused, "case {case}");
     }
     // Entries that say nothing do not spoil the one that does.
-    for fine in [
+    let fine = [
         format!("  {good}  "),
         format!("v1,!!! v2,{tag} garbage {good}"),
         format!("v1,{url_safe} {good}"),
-    ] {
-        assert_eq!(checked(&ours, &at, &fine), Ok(()), "{fine}");
+    ];
+    for (case, fine) in fine.into_iter().enumerate() {
+        assert_eq!(checked(&ours, &at, &fine), Ok(()), "case {case}");
     }
 }
 
@@ -185,7 +188,7 @@ fn the_secrets_are_read_only_when_all_of_them_are_whole() {
     assert_eq!(keys(&ours).unwrap()[0].as_slice(), [1; 32]);
 
     let bare = ours.strip_prefix("whsec_").unwrap();
-    for wrong in [
+    let wrong = [
         String::new(),
         " , ".into(),
         "whsec_".into(),
@@ -196,7 +199,9 @@ fn the_secrets_are_read_only_when_all_of_them_are_whole() {
         "whsec_AAEC_w==".into(),
         format!("{ours} whsec_"),
         [ours.as_str(); MAX_SECRETS + 1].join(" "),
-    ] {
-        assert_eq!(count(&wrong), None, "{wrong}");
+    ];
+    // A failure names the case and never what was configured.
+    for (case, wrong) in wrong.into_iter().enumerate() {
+        assert_eq!(count(&wrong), None, "case {case}");
     }
 }
