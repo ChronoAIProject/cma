@@ -699,6 +699,7 @@ export function perhapsShown(before: Input, after: Input): readonly string[] {
     .filter(
       (message) =>
         isOwn(message) &&
+        isOrdinary(message) &&
         message.delivery.phase === 'unconfirmed' &&
         added.some((row) => mayBeRow(message, row)),
     )

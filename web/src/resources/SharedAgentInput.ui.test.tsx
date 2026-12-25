@@ -47,8 +47,10 @@ it('sends nothing again if the conversation that it has just read has the messag
 
 it('sends nothing again if the live updates have shown the message', async () => {
   await unconfirmed();
-  // The message is on the page now, so the page asks by itself, and nobody answers.
-  stage.service.state.lookups.push(() => Promise.resolve(refusal(503, 'response_unavailable')));
+  // The message is on the page now, so the page asks by itself, also when more comes, and nobody
+  // answers.
+  const nobody = () => Promise.resolve(refusal(503, 'response_unavailable'));
+  stage.service.state.lookups.push(nobody, nobody);
   await stage.start(0);
   await stage.finish(0);
   await tryAgain();

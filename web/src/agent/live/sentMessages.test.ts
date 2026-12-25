@@ -374,6 +374,30 @@ describe('the status of a message', () => {
     expect(lookUps()).toEqual([]);
   });
 
+  it('is not asked for because of an interruption, about which there is no question', async () => {
+    const interruption: InputMessage = {
+      ...accepted,
+      id: 'key-2',
+      request: { kind: 'interrupt', responseId: 'resp-1', turn: 9, revision: 2 },
+      delivery: { phase: 'unconfirmed' },
+      // Two equal ones, and the person has put the other one away.
+      doubled: true,
+    };
+    const page = open([{ ...accepted, text: 'First' }, interruption], true);
+    page.lookUp.mockResolvedValue(false);
+    page.sent.showConversation({ messages: [row(11, 'Hello', '11')], cursor: 11 });
+    page.sent.showList([]);
+    await settle();
+    const { length } = page.asked;
+    for (const rows of [[], [], []]) {
+      page.sent.showList(rows);
+      await settle();
+    }
+    expect(page.messages()).toHaveLength(2);
+    expect(page.lookUp).not.toHaveBeenCalled();
+    expect(page.asked).toHaveLength(length);
+  });
+
   it('is asked for after a first list that could not be read', async () => {
     const lost: InputMessage = { ...accepted, id: 'key-2', delivery: { phase: 'unconfirmed' } };
     const page = open([accepted, lost], true);

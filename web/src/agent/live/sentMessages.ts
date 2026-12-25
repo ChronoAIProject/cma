@@ -50,8 +50,8 @@ export class SentMessages {
   private running?: string;
   /** The messages without an answer that the page still has to look up. */
   private readonly unanswered = new Set<string>();
-  /** Those whose last question had no answer either. */
-  private readonly unheard = new Set<string>();
+  /** As they were after the server had answered a question. One that is sent again is not here. */
+  private readonly heard = new WeakSet<InputMessage>();
   private readonly questions = new DueRead((signal) => this.askAll(signal));
   private readonly presses: Press[] = [];
   /** The commands that need a look by the owner, as far as their list was read. */
@@ -69,7 +69,7 @@ export class SentMessages {
     private readonly store: InputStore,
     /** For the questions that nobody pressed for. A route that names no command has none. */
     private readonly server: StatusServer | undefined,
-    /** Asks whether this message arrived. Gives whether another question is of no use. */
+    /** Asks whether this message arrived. Gives whether the server has answered. */
     private readonly lookUp: (id: string) => Promise<boolean>,
     /** Absent if the page reads no list of what waits. */
     private readonly list?: { readonly hold: (until: number) => void },
@@ -115,6 +115,10 @@ export class SentMessages {
     }
     if (!changed) return;
     this.report();
+    // The page asks again after a question without an answer only when there is news: the next list,
+    // or here without one. What a status says about one message is no news about another. It comes
+    // in the same run as the question, so the two would follow each other without a pause.
+    if (!this.list) this.askWhether(this.unheard());
     this.follow();
   }
 
@@ -126,12 +130,7 @@ export class SentMessages {
   showList(rows?: readonly QueueRow[]) {
     if (rows) {
       this.store.report({ type: 'queue', rows });
-      const input = this.store.state();
-      // The text of these is in the conversation. An answer is enough, but there was none.
-      const shown = perhapsShown(noInput, input).filter((id) => this.unheard.has(id));
-      const inDoubt = [...perhapsListed(input), ...shown];
-      for (const id of inDoubt) this.unanswered.add(id);
-      if (inDoubt.length > 0) this.questions.request();
+      this.askWhether([...perhapsListed(this.store.state()), ...this.unheard()]);
     }
     const { awaitsList } = this;
     this.awaitsList = false;
@@ -195,9 +194,24 @@ export class SentMessages {
 
   /** Asks again for every message without an answer, because the last question may have failed. */
   lookUpAll() {
-    for (const { id, delivery } of this.store.state().messages)
-      if (delivery.phase === 'unconfirmed') this.unanswered.add(id);
-    if (this.unanswered.size > 0) this.questions.request();
+    const { messages } = this.store.state();
+    this.askWhether(
+      messages.flatMap(({ id, delivery }) => (delivery.phase === 'unconfirmed' ? [id] : [])),
+    );
+  }
+
+  private askWhether(ids: readonly string[]) {
+    for (const id of ids) this.unanswered.add(id);
+    if (ids.length > 0) this.questions.request();
+  }
+
+  /** Their text is in the conversation. One answer is enough, but there was none. */
+  private unheard(): readonly string[] {
+    const input = this.store.state();
+    const shown = new Set(perhapsShown(noInput, input));
+    return input.messages.flatMap((row) =>
+      shown.has(row.id) && !this.heard.has(row) ? [row.id] : [],
+    );
   }
 
   /**
@@ -224,8 +238,11 @@ export class SentMessages {
     if (this.mustWait()) return 0;
     for (const id of this.unanswered) {
       if (signal.aborted || this.mustWait()) break;
-      if (await this.lookUp(id).catch(() => false)) this.unheard.delete(id);
-      else this.unheard.add(id);
+      const answered = await this.lookUp(id).catch(() => false);
+      // Taken after the answer has written its `others`. The object before it would never be found
+      // again, and the page would ask with every list.
+      const message = this.store.state().messages.find((row) => row.id === id);
+      if (answered && message) this.heard.add(message);
       // One that was cut off, or has to wait, is still owed.
       if (!signal.aborted && !this.mustWait()) this.unanswered.delete(id);
     }
@@ -343,9 +360,6 @@ export class SentMessages {
           commandId: commandId ?? (this.server ? this.turns.get(runId ?? '') : runId),
         })),
     });
-    for (const id of perhapsShown(before, this.store.state())) {
-      this.unanswered.add(id);
-      this.questions.request();
-    }
+    this.askWhether(perhapsShown(before, this.store.state()));
   }
 }

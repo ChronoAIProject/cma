@@ -146,8 +146,8 @@ export async function continueMessage(owner: InputOwner, server: InputServer, id
 }
 
 /**
- * Without a person. It only asks, so that opening a page never sends anything. Gives whether
- * another question is of no use, because the server has answered or nobody can ask.
+ * Without a person. It only asks, so that opening a page never sends anything. Gives whether the
+ * server has answered. If another question about the message is under way, this one is not asked.
  */
 export async function checkMessage(
   owner: InputOwner,
@@ -155,8 +155,8 @@ export async function checkMessage(
   id: string,
 ): Promise<boolean> {
   const message = inPhase(owner, id, 'unconfirmed');
-  if (!server.find || !message || !isOrdinary(message)) return true;
-  if (!owner.request({ type: 'asked', id, automatic: true })) return true;
+  if (!server.find || !message || !isOrdinary(message)) return false;
+  if (!owner.request({ type: 'asked', id, automatic: true })) return false;
   let result: MessageResult;
   let answered = true;
   try {
@@ -169,7 +169,7 @@ export async function checkMessage(
   } catch (error) {
     if (isIdentityChanged(error)) {
       owner.accountChanged();
-      return true;
+      return false;
     }
     answered = false;
     result = await unanswered(error, server);
