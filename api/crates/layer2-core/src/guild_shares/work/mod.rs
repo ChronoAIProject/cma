@@ -2,11 +2,13 @@
 //! workspace is told of those shares, and the work a share holds from it.
 mod desk;
 mod events;
+mod launches;
 mod listing;
 mod registrar;
 mod registration;
 mod runs;
 mod task;
+mod turns;
 
 pub use desk::{
     GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildScreen, GuildTakeAnswer,
@@ -19,6 +21,7 @@ pub use events::{
     work_event_text, GuildWorkChange, GuildWorkEvent, GuildWorkEventStore,
     GuildWorkEventsUnavailable, MAX_OFFER_CANDIDATES, MAX_WORK_EVENT_TEXT,
 };
+pub use launches::GuildWorkLaunches;
 pub use listing::{
     GuildAvailability, GuildDirectory, GuildListing, GuildListingAnswer, GuildListingNames,
     GuildListingRefusal, GuildRecognition, GuildWithdrawalAnswer, ScreenedNames, StoredTitles,
@@ -39,3 +42,4 @@ pub use runs::{
     RUN_KEPT_SECONDS,
 };
 pub use task::{answer_kept, GuildTask, MAX_ANSWER_CHARS};
+pub use turns::{GuildTurnAnswer, GuildTurnLeft, GuildTurns, StoredTurns};
