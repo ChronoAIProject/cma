@@ -613,3 +613,17 @@ it('catches up beside the open stream, from the place it has, and fails without 
   await expect(h.live.catchUp(signal)).rejects.toThrow('not complete');
   h.close();
 });
+
+it('ends what a failed load has left behind, and nothing after one that has succeeded', async () => {
+  const { loads, close } = open();
+  await advance();
+  loads[0]!.answer.reject(new TransportError('The connection is lost.'));
+  await advance();
+  expect(loads[0]!.request.signal.aborted).toBe(true);
+  await advance(60_000);
+  expect(loads).toHaveLength(2);
+  loads[1]!.answer.resolve(loaded('First question'));
+  await advance();
+  expect(loads[1]!.request.signal.aborted).toBe(false);
+  close();
+});
