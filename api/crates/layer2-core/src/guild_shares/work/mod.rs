@@ -2,6 +2,7 @@
 //! the workspace is told of those shares.
 mod events;
 mod listing;
+mod registrar;
 mod registration;
 
 #[cfg(any(test, feature = "test-support"))]
@@ -15,6 +16,7 @@ pub use listing::{
     GuildListingRefusal, GuildRecognition, GuildWithdrawalAnswer, StoredTitles,
     MAX_LISTING_NAME_CHARS,
 };
+pub use registrar::{GuildRegistrar, GuildRegistrationRound};
 #[cfg(any(test, feature = "test-support"))]
 pub use registration::InMemoryGuildRegistrationStore;
 pub use registration::{

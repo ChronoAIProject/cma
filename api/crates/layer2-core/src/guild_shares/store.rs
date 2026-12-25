@@ -41,6 +41,13 @@ mod memory {
     #[derive(Default)]
     pub struct InMemoryGuildShareStore(Mutex<BTreeMap<String, GuildShare>>);
 
+    impl InMemoryGuildShareStore {
+        /// Removes the share, as erasing its owner's account does.
+        pub fn erase(&self, id: &GuildShareId) {
+            self.0.lock().unwrap().remove(id.as_str());
+        }
+    }
+
     fn overlaps(row: &GuildShare, share: &GuildShare) -> bool {
         row.share_id != share.share_id
             && row.owner == share.owner
