@@ -85,12 +85,12 @@ mod tests {
         assert!(on.unwrap().guild.runtime.is_some());
 
         // Each thing it needs is named when it is missing.
-        for missing in [shares, id, secrets, url, client, client_secret] {
-            let named = missing;
+        let needed = [shares, id, secrets, url, client, client_secret];
+        for (case, missing) in needed.into_iter().enumerate() {
             let mut set = with(key, "true");
             set.retain(|(name, _)| *name != missing);
             let error = configured(&set).unwrap_err();
-            assert!(error.contains(key) && error.contains(named), "{missing}");
+            assert!(error.contains(key) && error.contains(missing), "{case}");
         }
         // What the secrets are never appears in a refusal.
         let bare = secret.trim_start_matches("whsec_");
