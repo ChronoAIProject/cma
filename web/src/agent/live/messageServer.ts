@@ -72,7 +72,7 @@ export function messageServer(
           throw error;
       }
       const next = await following(request);
-      const sent = { id: rekeyed(next), text };
+      const sent = { id: await rekeyed(next), text };
       return next.kind === 'interrupt' ? interrupt(sent, next) : send(sent, next);
     },
   };

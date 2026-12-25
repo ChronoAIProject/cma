@@ -399,7 +399,7 @@ function world(seed: number) {
           if (code !== 'response_interrupt_not_admitted') throw error;
         }
         // The response ended first, so the same press goes on as an ordinary message.
-        const to = rekey({ kind: 'message' });
+        const to = await rekey({ kind: 'message' });
         rekeyed.set(id, to);
         return submit(to, text);
       },

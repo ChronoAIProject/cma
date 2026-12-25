@@ -19,7 +19,8 @@ function running() {
   const server = messageServer(responsesV2, 'agt_1', check);
   const first = service.admitElsewhere('First');
   service.start(first);
-  const rekeyed = vi.fn<(request: MessageRequest) => string>().mockReturnValue('key-1-next');
+  const rekeyed = vi.fn<(request: MessageRequest) => Promise<string>>();
+  rekeyed.mockResolvedValue('key-1-next');
   const send = (request: MessageRequest) => {
     const message: OwnMessage = {
       id: 'key-1',

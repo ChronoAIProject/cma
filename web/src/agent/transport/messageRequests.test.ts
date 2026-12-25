@@ -43,7 +43,7 @@ function older() {
     event: (next: AgentLiveEvent) => onEvent(next),
     end: (error?: unknown) => end(error),
     sent: () => sent,
-    submit: (request?: OwnMessage['request']) => requests.submit(message(request), () => ''),
+    submit: (request?: OwnMessage['request']) => requests.submit(message(request), async () => ''),
   };
 }
 

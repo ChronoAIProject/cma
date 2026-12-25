@@ -22,6 +22,7 @@ import {
   type MessageResult,
   type OrdinaryMessage,
   type OwnMessage,
+  type UnknownReason,
 } from './input';
 import { requireLength } from './messageLength';
 
@@ -30,6 +31,14 @@ export class FollowingRequestNotSentError extends Error {
   constructor(cause: unknown) {
     super(MESSAGE_NOT_SENT, { cause });
     this.name = 'FollowingRequestNotSentError';
+  }
+}
+
+/** The message can have run before, so its press ends without another request. */
+class EarlierCopyError extends Error {
+  constructor(readonly because: UnknownReason) {
+    super(because);
+    this.name = 'EarlierCopyError';
   }
 }
 
@@ -62,11 +71,11 @@ export interface InputServer {
    * Makes one request, the identical one for the same message every time, and gives what the
    * server admitted, or nothing if the route names no command. It fails with the answer to that
    * request, never with the one to a question. If nothing was admitted and the press goes on as
-   * another request, `rekeyed` gives its key.
+   * another request, `rekeyed` gives its key. It fails if the first request may have had a copy.
    */
   readonly submit: (
     message: OwnMessage,
-    rekeyed: (request: MessageRequest) => string,
+    rekeyed: (request: MessageRequest) => Promise<string>,
   ) => Promise<AdmittedInput | undefined>;
 }
 
@@ -178,10 +187,15 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
     await server.requireAccess?.();
     await server.check();
     sent = true;
-    const admitted = await server.submit(message, (request) => {
+    const rekeyed = async (request: MessageRequest) => {
+      await requireNoCopy(owner, server, id, earlier);
       owner.report({ type: 'rekeyed', id, request });
       id = nextKey(id);
       return id;
+    };
+    const admitted = await server.submit(message, rekeyed).catch(async (error: unknown) => {
+      if (refused(error, earlier, sent)) await requireNoCopy(owner, server, id, earlier);
+      throw error;
     });
     result = { state: 'accepted', ...admitted };
   } catch (error) {
@@ -197,6 +211,23 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
     owner.report({ type: 'returned', id });
 }
 
+/**
+ * After the server refused to repeat a request. It looks for the key within the present sign-in
+ * only, and the first copy can belong to an earlier one. By now that copy has run, or it has ended
+ * with its sign-in and never will. Before the refusal it could still do either, so only a
+ * conversation that is read afterwards tells.
+ */
+async function requireNoCopy(owner: InputOwner, server: InputServer, id: string, earlier: Earlier) {
+  if (earlier === 'none') return;
+  try {
+    await server.refresh();
+  } catch (error) {
+    throw isIdentityChanged(error) ? error : new FollowingRequestNotSentError(error);
+  }
+  const answer = repeatable(owner.state(), id, owner.signIn(), Date.now());
+  if (answer !== true) throw new EarlierCopyError(answer);
+}
+
 /** The conversation went on, or the server does not know suggested answers. */
 const closing = new Set([
   'agent_command_not_admissible',
@@ -209,6 +240,7 @@ const isClosed = ({ request }: OwnMessage, error: unknown) =>
 
 /** The request may have arrived. A question about it that fails ends the same way. */
 async function unanswered(error: unknown, server: InputServer): Promise<MessageResult> {
+  if (error instanceof EarlierCopyError) return { state: 'unknown', because: error.because };
   if (commandAnswer(error, 'unanswered') === 'key-taken') {
     // Neither this key nor a new one can help. The conversation may show what happened.
     await server.refresh().catch(() => undefined);
