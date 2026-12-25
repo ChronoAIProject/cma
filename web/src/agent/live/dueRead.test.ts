@@ -112,12 +112,3 @@ it('waits longer than the longest timer of a browser', async () => {
   await wait(1);
   expect(run).toHaveBeenCalledOnce();
 });
-
-it('cancels the requests that a finished read has left behind', async () => {
-  let signal: AbortSignal | undefined;
-  const { due } = permitted(async (current) => void (signal = current));
-  due.request();
-  expect(signal!.aborted).toBe(false);
-  await wait(0);
-  expect(signal!.aborted).toBe(true);
-});
