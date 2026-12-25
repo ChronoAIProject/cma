@@ -5,6 +5,7 @@ import { agentClient } from '../test/agent';
 import { messageCommands } from './AgentSurface.fixture';
 import { attachmentMessage, type DraftAttachment } from './attachments';
 import { useAgentDraft } from './draft';
+import { readAgentDraft } from './draftStorage';
 import { useMessageBox } from './useMessageBox';
 
 beforeEach(() => tabStorage().clear());
@@ -13,7 +14,11 @@ const file: DraftAttachment = {
   key: 'budget',
   status: 'ready',
   description: { name: 'budget.txt', size: 13, mediaType: 'text/plain' },
-  uploaded: { path: '/home/attachments/budget.txt', size: 13, mediaType: 'text/plain' },
+  uploaded: {
+    path: `/home/attachments/agt_1/att_${'a'.repeat(64)}/budget.txt`,
+    size: 13,
+    mediaType: 'text/plain',
+  },
 };
 
 function open() {
@@ -36,7 +41,7 @@ function open() {
     });
     return taken;
   };
-  return { back, now: () => view.result.current };
+  return { back, restore, now: () => view.result.current };
 }
 
 it.each(['Look at this', ''])('puts the text "%s" and its file back into the box', (content) => {
@@ -47,6 +52,17 @@ it.each(['Look at this', ''])('puts the text "%s" and its file back into the box
   const { status, description, uploaded } = file;
   expect(now().draft.attachments).toMatchObject([{ status, description, uploaded }]);
   expect(now().box).toBe('in-use');
+});
+
+it('saves the text and its file at once, because the page can be gone before it draws', () => {
+  const { restore } = open();
+  let saved!: ReturnType<typeof readAgentDraft>;
+  act(() => {
+    restore(attachmentMessage('Look at this', [file]));
+    saved = readAgentDraft('alice', 'agt_1');
+  });
+  expect(saved.content).toBe('Look at this');
+  expect(saved.attachments).toMatchObject([{ status: 'ready', description: file.description }]);
 });
 
 it.each([

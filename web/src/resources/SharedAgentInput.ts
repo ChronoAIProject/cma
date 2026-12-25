@@ -90,6 +90,8 @@ export class SharedAgentInput {
     this.changeBox({ ...box, attachments });
   };
 
+  readonly setMessage = (change: (box: Box) => Box) => this.changeBox(change(this.held.box));
+
   /** `saved` is called when the message is safe in the tab's record and can leave the box. */
   readonly send = (text: string, saved: () => void) =>
     this.press(async () => {

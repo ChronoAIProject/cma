@@ -11,6 +11,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Composer } from './Composer';
 import type { MessagePress } from './ComposerProps';
 import { type UploadAttachment, type UploadedAttachment } from './attachments';
+import { useUnsavedDraft } from './draft';
 import { useComposerAttachments } from './useComposerAttachments';
 
 import { receipt, surface } from './ComposerAttachments.fixture';
@@ -257,7 +258,9 @@ it('clears a selection notice on a valid add and cancels its dismissal timer on 
   vi.useFakeTimers();
   const file = new File(['notes'], 'notes.txt');
   const upload = vi.fn<UploadAttachment>().mockResolvedValue(receipt(file));
-  const { result, unmount } = renderHook(() => useComposerAttachments(undefined, upload, true));
+  const { result, unmount } = renderHook(() =>
+    useComposerAttachments(useUnsavedDraft(), upload, true),
+  );
   const tooMany = Array.from({ length: 11 }, () => file);
   act(() => result.current.add(tooMany));
   expect(result.current.error).toContain('10 files');

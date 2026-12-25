@@ -4,7 +4,6 @@ import {
   describeAttachment,
   type AttachmentDescription,
   type DraftAttachment,
-  type UploadedAttachment,
 } from './attachments';
 
 export interface StoredAttachment {
@@ -30,18 +29,29 @@ function description(value: unknown): value is AttachmentDescription {
   );
 }
 
-function uploaded(value: unknown, agentId: string): value is UploadedAttachment {
-  if (!description(value)) return false;
-  const item = value as UploadedAttachment;
+type Uploaded = NonNullable<DraftAttachment['uploaded']>;
+const uploadedPath =
+  /^\/home\/attachments\/([^/]+)\/(att_[a-f0-9]{64})\/([A-Za-z0-9_-][A-Za-z0-9._-]{0,119})$/;
+
+/**
+ * Whether the path is one of this Agent, and nothing else in the record contradicts it. A file that
+ * came back with its message has no id, no stored name and no checksum of its upload.
+ */
+function uploaded(value: unknown, agentId: string): value is Uploaded {
+  if (typeof value !== 'object' || value === null) return false;
+  const item = value as Uploaded;
+  if (typeof item.path !== 'string') return false;
+  const [, owner, id, name] = uploadedPath.exec(item.path) ?? [];
+  const agrees = (stated: unknown, inPath: unknown) => stated === undefined || stated === inPath;
   return (
-    typeof item.id === 'string' &&
-    /^att_[a-f0-9]{64}$/.test(item.id) &&
-    item.agentId === agentId &&
-    /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,119}$/.test(item.name) &&
-    item.path === `/home/attachments/${agentId}/${item.id}/${item.name}` &&
+    owner === agentId &&
+    agrees(item.agentId, owner) &&
+    agrees(item.id, id) &&
+    agrees(item.name, name) &&
+    description({ name, size: item.size, mediaType: item.mediaType }) &&
     /^[A-Za-z0-9!#$&^_.+-]+\/[A-Za-z0-9!#$&^_.+-]+$/.test(item.mediaType) &&
-    typeof item.sha256 === 'string' &&
-    /^[a-f0-9]{64}$/.test(item.sha256)
+    (item.sha256 === undefined ||
+      (typeof item.sha256 === 'string' && /^[a-f0-9]{64}$/.test(item.sha256)))
   );
 }
 

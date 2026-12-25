@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   attachmentMessage,
   messageDraft,
@@ -102,6 +102,7 @@ it.each([
   { agentId: 'agt_other' },
   { path: '/home/attachments/../secret' },
   { path: `${receipt.path}/../other` },
+  { path: [receipt.path] },
   { id: 'invalid' },
   { sha256: 'bad' },
   { size: -1 },
@@ -114,6 +115,24 @@ it.each([
   Object.assign(raw.attachments[0].uploaded, change);
   sessionStorage.setItem(key, JSON.stringify(raw));
   expect(readAgentDraft(owner, agent).attachments[0]?.status).toBe('reselect');
+});
+
+describe('a file that came back with its message, without the other facts of its upload', () => {
+  const { path, size, mediaType } = receipt;
+  const statusWith = (change: Partial<UploadedAttachment>) => {
+    const uploaded = { path, size, mediaType, ...change };
+    saveAgentDraft(owner, agent, { ...value(), attachments: [{ ...ready, uploaded }] });
+    return readAgentDraft(owner, agent).attachments[0]?.status;
+  };
+  it('stays ready', () => expect(statusWith({})).toBe('ready'));
+  it.each([
+    ['the path of another Agent', { path: path.replace(agent, 'agt_other') }],
+    ['an id that is not in the path', { id: `att_${'c'.repeat(64)}` }],
+    ['a name that is not in the path', { name: 'other.txt' }],
+    ['a checksum of another form', { sha256: 'bad' }],
+  ])('has to be picked again with %s', (_what, change) =>
+    expect(statusWith(change)).toBe('reselect'),
+  );
 });
 
 it.each(['{', 'null', '{"version":0}', '{"version":99}'])(

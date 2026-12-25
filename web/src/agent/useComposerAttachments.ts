@@ -36,13 +36,13 @@ function mergePickedFiles(
 
 /** Two uploads at a time; each retry keeps the same logical upload identity. */
 export function useComposerAttachments(
-  draft: AgentDraft | undefined,
+  {
+    attachments: items,
+    setAttachments: setItems,
+  }: Pick<AgentDraft, 'attachments' | 'setAttachments'>,
   upload: UploadAttachment | undefined,
   enabled: boolean,
 ) {
-  const [local, setLocal] = useState<readonly DraftAttachment[]>([]);
-  const items = draft?.attachments ?? local;
-  const setItems = draft?.setAttachments ?? setLocal;
   const [notice, setNotice] = useState<{ readonly message: string }>();
   const startUpload = useConcurrentCommands();
   const { ready: canUpload } = useQuerySession();
@@ -183,10 +183,6 @@ export function useComposerAttachments(
       ),
     );
   };
-  const accept = (submitted: readonly DraftAttachment[]) => {
-    const keys = new Set(submitted.map(({ key }) => key));
-    setItems((current) => current.filter((item) => !keys.has(item.key)));
-  };
   return {
     items,
     error: notice?.message,
@@ -194,7 +190,6 @@ export function useComposerAttachments(
     add,
     remove,
     retry,
-    accept,
     blocked: items.some((item) => item.status !== 'ready'),
   };
 }

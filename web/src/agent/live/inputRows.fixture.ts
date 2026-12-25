@@ -5,6 +5,8 @@ import { tabStorage } from '../../state/persisted';
 import { AGENT_DETAIL } from '../../test/agent';
 import { BOOTSTRAP_AGENT, bootstrapSandbox } from '../../test/bootstrap';
 import { sandboxFixture } from '../../test/hierarchy';
+import { attachmentMessage, type DraftAttachment } from '../attachments';
+import { saveAgentDraft } from '../draftStorage';
 import { agentTransportJournal } from '../transport/journal';
 import { refusal, VIEWER, type Answer, type InputService } from './inputService.fixture';
 import {
@@ -17,6 +19,8 @@ import {
 interface Situation {
   readonly open?: StageOptions;
   readonly arrange?: (stage: Stage) => Promise<unknown>;
+  /** `arrange` ends with a reload that lets requests under way fail. */
+  readonly cutsOff?: true;
   /** What the page shows. Anything left out is as on an idle page. */
   readonly sees: Partial<InputScreen>;
   /** Everything the page sent about messages until then. */
@@ -132,12 +136,38 @@ async function editedOther(stage: Stage) {
   await stage.editQueued(1, 'From another tab, edited');
 }
 /** A reload cuts off the question who is signed in, which goes out before the request itself. */
-const cutOff = (act: (stage: Stage) => Promise<void>) => async (stage: Stage) => {
-  const { accountChecks } = stage.service.state;
-  accountChecks.push(() => new Promise(() => {}));
-  await act(stage);
-  expect(accountChecks).toEqual([]);
-  await stage.reload(true);
+const cutOff = (
+  act: (stage: Stage) => Promise<unknown>,
+  before?: (stage: Stage) => Promise<unknown>,
+) => ({
+  arrange: async (stage: Stage) => {
+    await before?.(stage);
+    const { accountChecks } = stage.service.state;
+    accountChecks.push(() => new Promise(() => {}));
+    await act(stage);
+    expect(accountChecks).toEqual([]);
+    await stage.reload(true);
+  },
+  cutsOff: true as const,
+});
+const id = `att_${'a'.repeat(64)}`;
+const file = { name: 'budget.txt', size: 13, mediaType: 'text/plain' };
+const uploaded = {
+  ...file,
+  id,
+  agentId: 'agt_1',
+  path: `/home/attachments/agt_1/${id}/budget.txt`,
+};
+const budget: DraftAttachment = {
+  key: 'budget',
+  status: 'ready',
+  description: file,
+  uploaded: { ...uploaded, sha256: 'a'.repeat(64) },
+};
+/** The message box has a file from the start. */
+const withFile: StageOptions = {
+  before: () =>
+    saveAgentDraft(VIEWER, 'agt_1', { revision: 'one', content: '', attachments: [budget] }),
 };
 /** Nobody can say who is signed in for a while. How often the page asks meanwhile is its own affair. */
 async function withoutAccount(stage: Stage, act: () => Promise<void>) {
@@ -695,7 +725,7 @@ export const inputRows = {
     },
     // A reload while the page asks who is signed in. The page before still hears that this failed.
     'a reload cuts off a message before it leaves': {
-      arrange: cutOff((stage) => stage.send('Hello')),
+      ...cutOff((stage) => stage.send('Hello')),
       sees: {
         box: 'Hello',
         send: 'Send message',
@@ -705,9 +735,25 @@ export const inputRows = {
       another: 'Send message',
       presses: { 'Send message': ['send "Hello", key-1'] },
     },
+    'a reload cuts off a message with a file before it leaves': {
+      open: withFile,
+      ...cutOff((stage) => stage.send('Look at this')),
+      sees: {
+        box: 'Look at this',
+        send: 'Send message',
+        messages: ['Not sent: CMA could not be reached. Check your connection, then try again.'],
+        actions: ['Remove budget.txt'],
+        saved: 'Look at this',
+      },
+      another: 'Send message',
+      presses: {
+        'Send message': [`send "${attachmentMessage('Look at this', [budget])}", key-1`],
+        'Remove budget.txt': [],
+      },
+    },
     'a reload cuts off an answer before it leaves': {
       open: comparison,
-      arrange: cutOff(suggested()),
+      ...cutOff(suggested()),
       sees: {
         messages: [
           'Compare PostgreSQL and SQLite.',
@@ -726,11 +772,13 @@ export const inputRows = {
       presses: { 'Edit suggestion 1 before sending': [], 'Restore to draft': [] },
     },
     'a reload cuts off interrupt and send before it leaves': {
-      arrange: async (stage) => {
-        await whileRunning(stage);
-        await stage.chooseInterrupt();
-        await cutOff(() => stage.send('Do this first'))(stage);
-      },
+      ...cutOff(
+        (stage) => stage.send('Do this first'),
+        async (stage) => {
+          await whileRunning(stage);
+          await stage.chooseInterrupt();
+        },
+      ),
       // The page opens with "Queue" chosen.
       sees: {
         box: 'Do this first',
@@ -747,10 +795,10 @@ export const inputRows = {
       presses: { 'Queue message': ['send "Do this first", key-2'] },
     },
     'a reload cuts off "Try again" before it leaves': {
-      arrange: async (stage) => {
-        await answered(() => neverArrived)(stage);
-        await cutOff(() => stage.press('Try again'))(stage);
-      },
+      ...cutOff(
+        (stage) => stage.press('Try again'),
+        answered(() => neverArrived),
+      ),
       sees: { messages: [unanswered('Hello')], actions: ['Try again', 'Copy message', 'Dismiss'] },
       sent: ['send "Hello", key-1', 'look up key-1', 'look up key-1'],
       another: 'Send message',
@@ -4201,10 +4249,7 @@ export const inputRows = {
       presses: { 'Refresh queue': [], 'Remove queued message 1': ['remove message 2, key-3'] },
     },
     'a reload cuts off an edit before it leaves': {
-      arrange: async (stage) => {
-        await withQueued(stage);
-        await cutOff(() => stage.editQueued(1, 'Second, edited'))(stage);
-      },
+      ...cutOff((stage) => stage.editQueued(1, 'Second, edited'), withQueued),
       sees: {
         send: 'Stop response',
         messages: ['First'],
@@ -4230,10 +4275,10 @@ export const inputRows = {
       },
     },
     'a reload cuts off "Retry edit" before it leaves': {
-      arrange: async (stage) => {
-        await edited(() => neverArrived)(stage);
-        await cutOff(() => stage.press('Retry edit'))(stage);
-      },
+      ...cutOff(
+        (stage) => stage.press('Retry edit'),
+        edited(() => neverArrived),
+      ),
       sees: {
         send: 'Stop response',
         messages: ['First'],
@@ -4248,10 +4293,7 @@ export const inputRows = {
       presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
     },
     'a reload cuts off a removal before it leaves': {
-      arrange: async (stage) => {
-        await withQueued(stage);
-        await cutOff(() => stage.press('Remove queued message 1'))(stage);
-      },
+      ...cutOff((stage) => stage.press('Remove queued message 1'), withQueued),
       sees: {
         send: 'Stop response',
         messages: ['First'],
@@ -5079,6 +5121,20 @@ export const describeRows = (group: keyof typeof inputRows) =>
       await stage.type('Something else');
       expect(stage.screen().send).toBe(another);
     });
+
+    if (situation.cutsOff)
+      it('loses nothing if the page is gone before it draws that', async () => {
+        const stage = await openPage({ ...open, endsAtOnce: true });
+        await arrange!(stage);
+        // The draft was not saved any more, so the text and its files are at the message still.
+        if (sees.box) {
+          expect(stage.screen()).toMatchObject({ box: '', saved: '' });
+          await stage.press('Restore to draft');
+        }
+        expect(stage.screen()).toEqual({ ...idle, ...sees });
+        expect(stage.sent()).toEqual(sent);
+        expect(stage.service.received()).toEqual(received);
+      });
 
     it('after a reload', async () => {
       const stage = await reach();

@@ -13,6 +13,7 @@ import {
   ComposerStatusNotice,
 } from './composerPresentation';
 import { attachmentMessage, transferredFiles } from './attachments';
+import { useUnsavedDraft } from './draft';
 import { useComposerAttachments } from './useComposerAttachments';
 import { ComposerAttachmentPicker, ComposerAttachments } from './ComposerAttachments';
 import { useComposerCommands } from './ComposerCommands';
@@ -58,9 +59,9 @@ export function Composer(props: ComposerProps) {
     onReload,
   } = props;
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null);
-  const [localContent, setLocalContent] = useState('');
-  const content = draft?.content ?? localContent;
-  const setContent = draft?.setContent ?? setLocalContent;
+  const unsaved = useUnsavedDraft();
+  const box = draft ?? unsaved;
+  const { content, setContent } = box;
   const [commandError, setCommandError] = useState<string>();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const submitRef = useRef<HTMLButtonElement>(null);
@@ -93,7 +94,7 @@ export function Composer(props: ComposerProps) {
   );
   const notice = accessProgress ?? inputAvailability.notice ?? pausedNotice;
   const attachments = useComposerAttachments(
-    draft,
+    box,
     uploadAttachment,
     !rechecking && capability.attachmentEnabled,
   );
@@ -153,8 +154,11 @@ export function Composer(props: ComposerProps) {
     const saved = () => {
       if (quickMessage !== undefined || !current()) return;
       editorRef?.current?.discardUndo();
-      setContent('');
-      attachments.accept(items);
+      const sent = new Set(items.map(({ key }) => key));
+      box.setMessage(({ attachments }) => ({
+        content: '',
+        attachments: attachments.filter(({ key }) => !sent.has(key)),
+      }));
     };
     const send = (verified?: ConnectionReport) =>
       void onSend(message, { current, saved, verified });

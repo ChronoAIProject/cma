@@ -41,6 +41,7 @@ it('allows local preparation only with a ready authorized history and usable dra
       attachments: [],
       setContent: vi.fn(),
       setAttachments: vi.fn(),
+      setMessage: vi.fn(),
       recoveryBlocked: true,
     }),
   ).toBe(false);

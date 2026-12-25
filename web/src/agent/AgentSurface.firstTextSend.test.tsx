@@ -142,6 +142,7 @@ it.each([
           content: draft,
           setContent: vi.fn(),
           setAttachments: vi.fn(),
+          setMessage: vi.fn(),
           attachments: [
             {
               key: 'photo',

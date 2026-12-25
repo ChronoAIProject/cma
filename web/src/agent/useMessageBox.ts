@@ -25,9 +25,7 @@ export function useMessageBox(
       attachBox((text) => {
         const { draft, empty } = current.current;
         if (!draft || draft.recoveryBlocked || !empty) return false;
-        const { content, attachments } = messageDraft(text);
-        draft.setContent(content);
-        draft.setAttachments(attachments);
+        draft.setMessage(() => messageDraft(text));
         return true;
       }),
     [attachBox],

@@ -5,6 +5,7 @@ import type { UploadAttachment } from './attachments';
 import { Composer } from './Composer';
 import type { MessagePress } from './ComposerProps';
 import { useAgentDraft } from './draft';
+import { readAgentDraft, saveAgentDraft } from './draftStorage';
 import { agentClient } from '../test/agent';
 import { aPress } from './messagePress.fixture';
 
@@ -162,6 +163,31 @@ it('takes the files away with their message and keeps later ones', async () => {
   expect(field).toHaveValue('Next draft');
   expect(screen.getByText('next.txt')).toBeInTheDocument();
   expect(upload).toHaveBeenCalledTimes(2);
+});
+
+it('takes text and files out of the draft at once, because the page can be gone before it draws', () => {
+  const client = agentClient();
+  const { presses, send } = pressed();
+  const id = `att_${'b'.repeat(64)}`;
+  const path = `/home/attachments/agt_1/${id}/first.txt`;
+  const description = { name: 'first.txt', size: 5, mediaType: 'text/plain' };
+  const first = uploaded(new File(['first'], 'first.txt', { type: 'text/plain' }));
+  saveAgentDraft('owner', 'agt_1', {
+    revision: 'one',
+    content: 'Review my file',
+    attachments: [{ key: 'first', status: 'ready', description, uploaded: { ...first, id, path } }],
+  });
+  function Surface() {
+    return <Composer {...props} draft={useAgentDraft(client, 'owner', 'agt_1')} onSend={send} />;
+  }
+  render(<Surface />);
+  fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+  let left!: ReturnType<typeof readAgentDraft>;
+  act(() => {
+    presses[0]!.saved();
+    left = readAgentDraft('owner', 'agt_1');
+  });
+  expect(left).toMatchObject({ content: '', attachments: [] });
 });
 
 it('leaves the draft of another Agent, and of a later visit, alone', () => {

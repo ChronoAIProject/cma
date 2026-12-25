@@ -36,9 +36,9 @@ export function useSharedAgentInput(
     if (proof) input.connect();
   }, [input, proof]);
   const { box, messages, error } = useSyncExternalStore(input.subscribe, input.snapshot);
-  const { setContent, setAttachments, send, act } = input;
+  const { setContent, setAttachments, setMessage, send, act } = input;
   return {
-    draft: { ...box, setContent, setAttachments },
+    draft: { ...box, setContent, setAttachments, setMessage },
     boxInUse: !isEmpty(box),
     messages: useCurrentInput(messages),
     error,

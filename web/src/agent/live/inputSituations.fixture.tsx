@@ -9,6 +9,7 @@ import { useAgentController } from '../controller';
 import { useAgentDraft } from '../draft';
 import { readAgentDraft } from '../draftStorage';
 import { SharedAgent } from '../../resources/SharedAgent';
+import { tabStorage } from '../../state/persisted';
 import type { RecoveryPolicy } from '../transport/requestRecovery';
 import {
   inputService,
@@ -183,6 +184,8 @@ export interface StageOptions {
   /** The page that opens for an Agent somebody shared. */
   readonly shared?: true;
   readonly recovery?: RecoveryPolicy;
+  /** A reload that cuts off requests ends the page before it draws what it makes of that. */
+  readonly endsAtOnce?: true;
   /** What the service already knows when the page opens. */
   readonly before?: (service: InputService) => void;
 }
@@ -337,12 +340,23 @@ export async function openStage(options: StageOptions = {}) {
      * way fail first, while the page before still runs and saves what it makes of that.
      */
     async reload(cutsOff = false) {
-      if (cutsOff) {
+      let kept: readonly (readonly [string, string])[] | undefined;
+      if (cutsOff && options.endsAtOnce)
+        await act(async () => {
+          service.cutOff();
+          for (let turn = 0; turn < 200; turn += 1) await Promise.resolve();
+          kept = Object.entries<string>(tabStorage());
+        });
+      else if (cutsOff) {
         service.cutOff();
         await settle();
       }
       view.unmount();
       await settle();
+      if (kept) {
+        tabStorage().clear();
+        for (const [key, value] of kept) tabStorage().setItem(key, value);
+      }
       client = service.connect(options.recovery);
       view = render(page());
       await settle();
