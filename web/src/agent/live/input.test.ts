@@ -1064,11 +1064,11 @@ describe('the messages that wait', () => {
     const both = change(own, listed(row('cmd-1', 'Hello'), row('cmd-9', 'From another tab')));
     const waits = 'queued: From another tab (1)';
     const removed = change(both, ends('cancelled'));
-    expect(screen(removed)).toEqual([waits, 'Removed before it started: Hello']);
+    expect(screen(removed)).toEqual([waits, 'Cancelled before it started: Hello']);
     // A list that was read before does not bring it back, nor one from elsewhere.
     const older = listed(row('cmd-1', 'Hello'), row('cmd-9', 'From another tab'));
     expect(screen(change(removed, ends('cancelled', 'cmd-9'), older))).toEqual([
-      'Removed before it started: Hello',
+      'Cancelled before it started: Hello',
     ]);
 
     const removal = { type: 'changed', key: 'change', commandId: 'cmd-1' } as const;
@@ -1078,14 +1078,14 @@ describe('the messages that wait', () => {
       expect(screen(change(both, ...here, ends('cancelled')))).toEqual([waits]);
     expect(screen(change(both, removal, answer('refused'), ends('cancelled')))).toEqual([
       waits,
-      'Removed before it started: Hello',
+      'Cancelled before it started: Hello',
     ]);
   });
 
   it('say so too if the list brought them back after they were dismissed here', () => {
     const dismissed = change(own, observed('unknown'), { type: 'discarded', id: 'key-1' });
     const back = change(dismissed, listed(row('cmd-1', 'Hello')));
-    expect(screen(change(back, ends('cancelled')))).toEqual(['Removed before it started: Hello']);
+    expect(screen(change(back, ends('cancelled')))).toEqual(['Cancelled before it started: Hello']);
   });
 
   it('do not come back from a list that was read before they started or ended', () => {
@@ -1347,7 +1347,9 @@ describe('a message that needs the attention of the person', () => {
     const own = [listed(row('cmd-1', 'Hello')), ends('ran'), answer] as const;
     expect(screen(change(unanswered, ...own))).toEqual([]);
     const cancelled = [listed(row('cmd-1', 'Hello')), ends('cancelled'), answer] as const;
-    expect(screen(change(unanswered, ...cancelled))).toEqual(['Removed before it started: Hello']);
+    expect(screen(change(unanswered, ...cancelled))).toEqual([
+      'Cancelled before it started: Hello',
+    ]);
   });
 
   it('says that a question about it had no answer, and nothing else changes', () => {

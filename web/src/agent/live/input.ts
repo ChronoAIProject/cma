@@ -1183,7 +1183,7 @@ const unknownReasons: Record<UnknownReason, string> = {
 /** The other words are those of the list of waiting messages. */
 const outcomeText: Readonly<Record<EndedInput | Notice, string>> = {
   ...queuedOutcomeText,
-  cancelled: 'Removed before it started',
+  cancelled: 'Cancelled before it started',
   uncertain:
     'We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
 };

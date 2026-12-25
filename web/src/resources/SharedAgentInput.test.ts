@@ -596,7 +596,7 @@ it('says that the owner removed a waiting message', async () => {
   service.start(other);
   service.finish(other);
   await page.show();
-  expect(page.lines()).toEqual(['Hello: Removed before it started']);
+  expect(page.lines()).toEqual(['Hello: Cancelled before it started']);
 });
 
 it('uses the older route in a tab without the newer protocol, with one key for each press', async () => {

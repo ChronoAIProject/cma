@@ -2976,7 +2976,7 @@ export const inputRows = {
       },
       sees: {
         send: 'Stop response',
-        messages: ['First', 'Second: Removed before it started'],
+        messages: ['First', 'Second: Cancelled before it started'],
         actions: ['Restore to draft', 'Copy message', 'Dismiss'],
       },
       sent: ['send "First", key-1', 'send "Second", key-2'],
@@ -2998,7 +2998,7 @@ export const inputRows = {
       },
       sees: {
         send: 'Stop response',
-        messages: ['First', 'Second: Removed before it started'],
+        messages: ['First', 'Second: Cancelled before it started'],
         actions: ['Restore to draft', 'Copy message', 'Dismiss'],
       },
       sent: ['send "First", key-1', 'send "Second", key-2', 'look up key-2'],
@@ -3395,7 +3395,7 @@ export const inputRows = {
       },
       sees: {
         send: 'Stop response',
-        messages: ['First', 'Second: Removed before it started'],
+        messages: ['First', 'Second: Cancelled before it started'],
         actions: ['Restore to draft', 'Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
         notes: unknownEdit,
       },
