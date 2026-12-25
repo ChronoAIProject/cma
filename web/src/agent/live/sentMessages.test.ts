@@ -64,7 +64,7 @@ function open(messages = [accepted], awaitsList = false, withQuestions = true) {
       return true;
     },
   };
-  const lookUp = vi.fn<(id: string) => Promise<void>>().mockResolvedValue();
+  const lookUp = vi.fn<(id: string) => Promise<boolean>>().mockResolvedValue(true);
   const hold = vi.fn();
   const list = awaitsList ? { hold } : undefined;
   const sent = new SentMessages(store, withQuestions ? questions : undefined, lookUp, list);
@@ -267,7 +267,7 @@ describe('the status of a message', () => {
   it('is asked for only after the messages without an answer are looked up', async () => {
     const lost: InputMessage = { ...accepted, id: 'key-2', delivery: { phase: 'unconfirmed' } };
     const page = open([accepted, lost]);
-    const found = deferred<void>();
+    const found = deferred<boolean>();
     page.lookUp.mockReturnValueOnce(found.promise);
     page.sent.lookUpAll();
     await settle();
@@ -275,7 +275,7 @@ describe('the status of a message', () => {
     page.report({ type: 'asked', id: 'key-2', automatic: true });
     const result = { state: 'accepted', commandId: 'cmd-2' } as const;
     page.report({ type: 'answered', id: 'key-2', result });
-    found.resolve();
+    found.resolve(true);
     await settle();
     expect(page.lookUp.mock.calls).toEqual([['key-2']]);
     // Also for the one that was just found.
@@ -342,6 +342,34 @@ describe('the status of a message', () => {
     const others = ['cmd-9'];
     page.report({ type: 'answered', id: 'key-1', result: { state: 'unconfirmed', others } });
     page.sent.showList([listed]);
+    await settle(600_000);
+    expect(lookUps()).toEqual([]);
+  });
+
+  it('is asked for with every list after its text is shown, if no question had an answer', async () => {
+    const lost: InputMessage = { ...accepted, delivery: { phase: 'unconfirmed' } };
+    const page = open([lost], true);
+    const lookUps = () => page.lookUp.mock.calls.splice(0).map(([id]) => id);
+    page.lookUp.mockResolvedValue(false);
+    page.sent.showList([]);
+    await settle();
+    expect(lookUps()).toEqual([]);
+    page.sent.showConversation({ messages: [row(11, 'Hello', '11')], cursor: 11 });
+    await settle(600_000);
+    expect(lookUps()).toEqual(['key-1']);
+    page.sent.showList([]);
+    await settle(600_000);
+    expect(lookUps()).toEqual(['key-1']);
+    // One that could not be read brings nothing, because the server has trouble.
+    page.sent.showList();
+    await settle(600_000);
+    expect(lookUps()).toEqual([]);
+    // An answer is an answer, also if the server does not know the key.
+    page.lookUp.mockResolvedValue(true);
+    page.sent.showList([]);
+    await settle();
+    expect(lookUps()).toEqual(['key-1']);
+    page.sent.showList([]);
     await settle(600_000);
     expect(lookUps()).toEqual([]);
   });
@@ -553,6 +581,7 @@ describe('without a question for what became of a message', () => {
     page.lookUp.mockImplementation(async (id) => {
       const result = { state: 'accepted', commandId: '12' } as const;
       page.report({ type: 'answered', id, result });
+      return true;
     });
     // The text says that this may be the message, so it is asked for again.
     page.sent.showConversation(started);

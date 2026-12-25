@@ -4,6 +4,7 @@ import type { ConversationMessage } from '../model';
 import { DueRead } from './dueRead';
 import {
   commandOf,
+  noInput,
   perhapsListed,
   perhapsShown,
   type Delivery,
@@ -49,6 +50,8 @@ export class SentMessages {
   private running?: string;
   /** The messages without an answer that the page still has to look up. */
   private readonly unanswered = new Set<string>();
+  /** Those whose last question had no answer either. */
+  private readonly unheard = new Set<string>();
   private readonly questions = new DueRead((signal) => this.askAll(signal));
   private readonly presses: Press[] = [];
   /** The commands that need a look by the owner, as far as their list was read. */
@@ -66,8 +69,8 @@ export class SentMessages {
     private readonly store: InputStore,
     /** For the questions that nobody pressed for. A route that names no command has none. */
     private readonly server: StatusServer | undefined,
-    /** Asks whether this message arrived. It fails if the tab cannot save the question. */
-    private readonly lookUp: (id: string) => Promise<void>,
+    /** Asks whether this message arrived. Gives whether another question is of no use. */
+    private readonly lookUp: (id: string) => Promise<boolean>,
     /** Absent if the page reads no list of what waits. */
     private readonly list?: { readonly hold: (until: number) => void },
   ) {
@@ -123,7 +126,10 @@ export class SentMessages {
   showList(rows?: readonly QueueRow[]) {
     if (rows) {
       this.store.report({ type: 'queue', rows });
-      const inDoubt = perhapsListed(this.store.state());
+      const input = this.store.state();
+      // The text of these is in the conversation. An answer is enough, but there was none.
+      const shown = perhapsShown(noInput, input).filter((id) => this.unheard.has(id));
+      const inDoubt = [...perhapsListed(input), ...shown];
       for (const id of inDoubt) this.unanswered.add(id);
       if (inDoubt.length > 0) this.questions.request();
     }
@@ -218,7 +224,8 @@ export class SentMessages {
     if (this.mustWait()) return 0;
     for (const id of this.unanswered) {
       if (signal.aborted || this.mustWait()) break;
-      await this.lookUp(id).catch(() => undefined);
+      if (await this.lookUp(id).catch(() => false)) this.unheard.delete(id);
+      else this.unheard.add(id);
       // One that was cut off, or has to wait, is still owed.
       if (!signal.aborted && !this.mustWait()) this.unanswered.delete(id);
     }

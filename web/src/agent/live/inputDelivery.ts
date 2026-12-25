@@ -145,12 +145,20 @@ export async function continueMessage(owner: InputOwner, server: InputServer, id
   await submit(owner, server, id, 'unanswered');
 }
 
-/** Without a person. It only asks, so that opening a page never sends anything. */
-export async function checkMessage(owner: InputOwner, server: InputServer, id: string) {
+/**
+ * Without a person. It only asks, so that opening a page never sends anything. Gives whether
+ * another question is of no use, because the server has answered or nobody can ask.
+ */
+export async function checkMessage(
+  owner: InputOwner,
+  server: InputServer,
+  id: string,
+): Promise<boolean> {
   const message = inPhase(owner, id, 'unconfirmed');
-  if (!server.find || !message || !isOrdinary(message)) return;
-  if (!owner.request({ type: 'asked', id, automatic: true })) return;
+  if (!server.find || !message || !isOrdinary(message)) return true;
+  if (!owner.request({ type: 'asked', id, automatic: true })) return true;
   let result: MessageResult;
+  let answered = true;
   try {
     await server.check();
     // The server has these. If it does not know the key now, the message is none of them.
@@ -159,10 +167,15 @@ export async function checkMessage(owner: InputOwner, server: InputServer, id: s
     if (commandId !== undefined) result = { state: 'accepted', commandId };
     else result = others.length > 0 ? { state: 'unconfirmed', others } : { state: 'unconfirmed' };
   } catch (error) {
-    if (isIdentityChanged(error)) return owner.accountChanged();
+    if (isIdentityChanged(error)) {
+      owner.accountChanged();
+      return true;
+    }
+    answered = false;
     result = await unanswered(error, server);
   }
   owner.report({ type: 'answered', id, result });
+  return answered;
 }
 
 function inPhase({ state }: InputOwner, id: string, phase: OwnMessage['delivery']['phase']) {
