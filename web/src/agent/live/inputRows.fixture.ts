@@ -93,6 +93,44 @@ const interrupted = (answer: () => Answer) => async (stage: Stage) => {
   stage.service.state.interruptions.push(answer());
   await stage.send('Do this first');
 };
+const unavailable = () => Promise.resolve(refusal(503, 'unavailable'));
+/** From now on the list of what waits cannot be read, for long enough that the page knows it. */
+async function unlisted(stage: Stage) {
+  stage.service.state.list = unavailable;
+  await stage.wait(60_000);
+}
+/** The first reply ends, and the second message starts. */
+async function started(stage: Stage) {
+  await stage.finish(0);
+  await stage.start(1);
+}
+async function expired(stage: Stage) {
+  stage.service.expire(stage.service.admitted[1]!);
+  await stage.wait(60_000);
+}
+async function parked(stage: Stage) {
+  stage.service.park(stage.service.admitted[1]!);
+  await stage.wait(60_000);
+}
+/** Another part of the running reply. Everything on the page is drawn again. */
+async function saysMore(stage: Stage) {
+  stage.service
+    .history('agt_1')
+    .add({ type: 'message', role: 'assistant', content: 'One moment.' });
+  await stage.settle(1000);
+}
+const otherTab = {
+  before: (service: InputService) => {
+    service.start(service.admitElsewhere('First'));
+    service.admitElsewhere('From another tab');
+  },
+};
+/** The same for the message of another tab. It never reaches the server. */
+async function editedOther(stage: Stage) {
+  await stage.settle(2000);
+  stage.service.state.changes.push(neverArrived);
+  await stage.editQueued(1, 'From another tab, edited');
+}
 /** Nobody can say who is signed in for a while. How often the page asks meanwhile is its own affair. */
 async function withoutAccount(stage: Stage, act: () => Promise<void>) {
   const { accountChecks } = stage.service.state;
@@ -102,6 +140,33 @@ async function withoutAccount(stage: Stage, act: () => Promise<void>) {
   await stage.wait(10_000);
   accountChecks.length = 0;
 }
+const tooMany = () => notAdmitted(refusal(429, 'rate_limited', 40));
+const saveNothing = () =>
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Full', 'QuotaExceededError');
+  });
+/** From the moment on at which the server has the message, the browser saves nothing. */
+const unsaved = async (stage: Stage) => {
+  stage.service.answers.push({
+    admitted: true,
+    heard: new Promise<Response>((resolve) =>
+      setTimeout(() => {
+        saveNothing();
+        resolve(
+          new Response(new ReadableStream(), {
+            headers: {
+              'content-type': 'text/event-stream',
+              'x-cma-response-id': 'resp_1',
+              'x-cma-command-id': 'cmd_1',
+            },
+          }),
+        );
+      }, 1000),
+    ),
+  } as Answer);
+  await stage.send('Hello');
+  await stage.settle(3000);
+};
 const tooLong =
   'The Agent can’t take this message. It may be too long. Change it, then send it again.';
 const stopRefused = () => notAdmitted(refusal(409, 'response_control_not_admitted'));
@@ -181,6 +246,7 @@ const lateEdit = [
 ];
 const removalUnconfirmed =
   "We couldn't confirm that this message was removed. It may still be sent.";
+const twoSent = ['send "First", key-1', 'send "Second", key-2'];
 const unanswered = (text: string) =>
   `${text}: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.`;
 
@@ -2004,6 +2070,27 @@ export const inputRows = {
       another: 'Send message',
       presses: { 'Try again': [] },
     },
+    // What a person hears when the browser or a look at the status fails.
+    'the browser cannot save that a message was accepted': {
+      arrange: unsaved,
+      sees: { messages: ['Hello: Sent'] },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: {
+        messages: [
+          'Hello: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
+        ],
+        queue: ['Hello'],
+        actions: [
+          'Try again',
+          'Copy message',
+          'Dismiss',
+          'Edit queued message content',
+          'Remove queued message 1',
+        ],
+      },
+    },
   },
   /** Messages that wait, their edits and removals, and those that need a look. */
   waiting: {
@@ -2542,6 +2629,1720 @@ export const inputRows = {
       received: ['First (running)', 'Second, from another tab (queued)'],
       another: 'Queue message',
       presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    // Every state of a waiting message, with and without an open change, and what becomes of it.
+    'a message waits and the list cannot be read': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await unlisted(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Refresh queue', 'Edit queued message content', 'Remove queued message 1'],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Refresh queue': [], 'Remove queued message 1': ['remove message 2, key-3'] },
+    },
+    'a message waits and the list has no answer yet': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        stage.service.state.list = () => new Promise(() => {});
+        await stage.wait(15_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-3'] },
+    },
+    'a waiting message starts and the list cannot be read': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await started(stage);
+        await unlisted(stage);
+      },
+      sees: { send: 'Stop response', messages: ['First', 'Second'], actions: ['Refresh queue'] },
+      sent: twoSent,
+      received: ['First (completed)', 'Second (running)'],
+      another: 'Queue message',
+      presses: { 'Refresh queue': [] },
+    },
+    'a waiting message expired and the list cannot be read': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await expired(stage);
+        await unlisted(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Expired before starting'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss', 'Refresh queue'],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (expired)'],
+      another: 'Queue message',
+      presses: { 'Restore to draft': [], 'Refresh queue': [] },
+    },
+    'a waiting message needs a review': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await parked(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (parked)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'an edit is on its way and the reply goes on': {
+      arrange: async (stage) => {
+        await edited(() => noAnswerYet)(stage);
+        await saysMore(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Cancel (disabled)'],
+        notes: ['Queued message (quiet)', '[Second, edited]'],
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second, edited (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second, edited'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+    },
+    'an edit is on its way and the list cannot be read': {
+      arrange: async (stage) => {
+        await edited(() => noAnswerYet)(stage);
+        await unlisted(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+        ],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second, edited (queued)'],
+      another: 'Queue message',
+      presses: {
+        'Refresh queue': [],
+        'Retry edit': ['change message 2 to "Second, edited", key-3'],
+      },
+    },
+    'an edit is on its way and the original message starts': {
+      arrange: async (stage) => {
+        await edited(() => notAdmitted('nothing'))(stage);
+        await started(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second'],
+        actions: ['Dismiss', 'Copy edit', 'Dismiss draft'],
+        status: ['Draft retained'],
+        notes: [
+          'Second, edited',
+          'Unapplied edit',
+          '[Second, edited]',
+          'The queued message changed before this edit could be applied. Copy your draft to use it again.',
+        ],
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (completed)', 'Second (running)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First', 'Second'],
+        actions: ['Copy edit', 'Dismiss draft'],
+        notes: lateEdit,
+      },
+    },
+    'an edit is on its way and the message expired': {
+      arrange: async (stage) => {
+        await edited(() => notAdmitted('nothing'))(stage);
+        await expired(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Expired before starting'],
+        actions: [
+          'Restore to draft',
+          'Copy message',
+          'Dismiss',
+          'Dismiss',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        status: ['Draft retained'],
+        notes: [
+          'Second, edited',
+          'Unapplied edit',
+          '[Second, edited]',
+          'The queued message changed before this edit could be applied. Copy your draft to use it again.',
+        ],
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (expired)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Expired before starting'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
+        notes: lateEdit,
+      },
+      presses: { 'Restore to draft': [] },
+    },
+    'an edit is on its way and the message needs a review': {
+      arrange: async (stage) => {
+        await edited(() => notAdmitted('nothing'))(stage);
+        await parked(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss', 'Dismiss'],
+        status: ['Draft retained'],
+        notes: ['Second, edited'],
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (parked)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      presses: { 'Refresh status': [] },
+    },
+    'an edit never arrived and the list cannot be read': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        await unlisted(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+        ],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: {
+        'Refresh queue': [],
+        'Retry edit': ['change message 2 to "Second, edited", key-3'],
+      },
+    },
+    'an edit never arrived and the list has no answer yet': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        stage.service.state.list = () => new Promise(() => {});
+        await stage.wait(15_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
+    },
+    'an edit arrived but its answer was lost, and the message starts': {
+      arrange: async (stage) => {
+        await edited(() => answerLost)(stage);
+        await started(stage);
+      },
+      sees: { send: 'Stop response', messages: ['First', 'Second, edited'] },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (completed)', 'Second, edited (running)'],
+      another: 'Queue message',
+    },
+    'an edit never arrived and the message expired': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        await expired(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Expired before starting'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
+        notes: lateEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (expired)'],
+      another: 'Queue message',
+      presses: { 'Restore to draft': [] },
+    },
+    'an edit never arrived, the message expired, and the list cannot be read': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        stage.service.state.list = unavailable;
+        await expired(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+        ],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (expired)'],
+      another: 'Queue message',
+      presses: {
+        'Refresh queue': [],
+        'Retry edit': ['change message 2 to "Second, edited", key-3'],
+      },
+    },
+    'an edit never arrived and another tab removes the message': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        stage.service.removeElsewhere(stage.service.admitted[1]!);
+        await stage.wait(60_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Removed before it started'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
+        notes: lateEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (cancelled)'],
+      another: 'Queue message',
+      presses: { 'Restore to draft': [] },
+    },
+    'an edit never arrived and the message needs a review': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        await parked(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (parked)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'an edit never arrived and the message needs a review while it runs': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        await started(stage);
+        await parked(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
+        notes: lateEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (completed)', 'Second (parked)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'an edit never arrived and the status of its message cannot be read': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        stage.service.state.status = unavailable;
+        await expired(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (expired)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'an edit met a conflict, and so did its repetition': {
+      arrange: async (stage) => {
+        await edited(() => notAdmitted(refusal(409, 'queued_input_conflict')))(stage);
+        stage.service.state.changes.push(notAdmitted(refusal(409, 'queued_input_conflict')));
+        await stage.press('Retry edit');
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      sent: [
+        ...twoSent,
+        'change message 2 to "Second, edited", key-3',
+        'change message 2 to "Second, edited", key-3',
+      ],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
+    },
+    'a removal is on its way and the reply goes on': {
+      arrange: async (stage) => {
+        await removed(() => noAnswerYet)(stage);
+        await saysMore(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Remove queued message 1 (disabled)'],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (cancelled)'],
+      another: 'Queue message',
+      reloaded: { send: 'Stop response', messages: ['First'] },
+    },
+    'a removal is on its way and the list cannot be read': {
+      arrange: async (stage) => {
+        await removed(() => noAnswerYet)(stage);
+        await unlisted(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content (disabled)',
+          'Remove queued message 1 (disabled)',
+          'Retry removal',
+        ],
+        status: [removalUnconfirmed],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (cancelled)'],
+      another: 'Queue message',
+      presses: { 'Refresh queue': [], 'Retry removal': ['remove message 2, key-3'] },
+    },
+    'a removal is on its way and the message starts': {
+      arrange: async (stage) => {
+        await removed(() => notAdmitted('nothing'))(stage);
+        await started(stage);
+      },
+      sees: { send: 'Stop response', messages: ['First', 'Second'] },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (completed)', 'Second (running)'],
+      another: 'Queue message',
+    },
+    'a removal is on its way and the message expired': {
+      arrange: async (stage) => {
+        await removed(() => notAdmitted('nothing'))(stage);
+        await expired(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Expired before starting'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (expired)'],
+      another: 'Queue message',
+      presses: { 'Restore to draft': [] },
+    },
+    'a removal is on its way and the message needs a review': {
+      arrange: async (stage) => {
+        await removed(() => notAdmitted('nothing'))(stage);
+        await parked(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (parked)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'a removal arrived but its answer was lost': {
+      arrange: async (stage) => {
+        await removed(() => answerLost)(stage);
+        await stage.wait(15_000);
+      },
+      sees: { send: 'Stop response', messages: ['First'] },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (cancelled)'],
+      another: 'Queue message',
+    },
+    'a removal arrived, its answer was lost, and the list cannot be read': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        stage.service.state.changes.push(answerLost);
+        stage.service.state.list = unavailable;
+        await stage.press('Remove queued message 1');
+        await stage.wait(60_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content (disabled)',
+          'Remove queued message 1 (disabled)',
+          'Retry removal',
+        ],
+        status: [removalUnconfirmed],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (cancelled)'],
+      another: 'Queue message',
+      presses: { 'Refresh queue': [], 'Retry removal': ['remove message 2, key-3'] },
+    },
+    'a removal never arrived and the list cannot be read': {
+      arrange: async (stage) => {
+        await removed(() => neverArrived)(stage);
+        await unlisted(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content (disabled)',
+          'Remove queued message 1 (disabled)',
+          'Retry removal',
+        ],
+        status: [removalUnconfirmed],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Refresh queue': [], 'Retry removal': ['remove message 2, key-3'] },
+    },
+    'a removal never arrived and the list has no answer yet': {
+      arrange: async (stage) => {
+        await removed(() => neverArrived)(stage);
+        stage.service.state.list = () => new Promise(() => {});
+        await stage.wait(15_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1 (disabled)',
+          'Retry removal',
+        ],
+        status: [removalUnconfirmed],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Retry removal': ['remove message 2, key-3'] },
+    },
+    'a removal never arrived and the message starts': {
+      arrange: async (stage) => {
+        await removed(() => neverArrived)(stage);
+        await started(stage);
+      },
+      sees: { send: 'Stop response', messages: ['First', 'Second'] },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (completed)', 'Second (running)'],
+      another: 'Queue message',
+    },
+    'a removal never arrived and the message expired': {
+      arrange: async (stage) => {
+        await removed(() => neverArrived)(stage);
+        await expired(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Expired before starting'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss'],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (expired)'],
+      another: 'Queue message',
+      presses: { 'Restore to draft': [] },
+    },
+    'a removal never arrived and the message needs a review': {
+      arrange: async (stage) => {
+        await removed(() => neverArrived)(stage);
+        await parked(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (parked)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'a removal never arrived and the status of its message cannot be read': {
+      arrange: async (stage) => {
+        await removed(() => neverArrived)(stage);
+        stage.service.state.status = unavailable;
+        await expired(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (expired)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'a removal met a conflict, and so did its repetition': {
+      arrange: async (stage) => {
+        const conflict = () => notAdmitted(refusal(409, 'queued_response_cancellation_conflict'));
+        await removed(conflict)(stage);
+        stage.service.state.changes.push(conflict());
+        await stage.press('Retry removal');
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1 (disabled)',
+          'Retry removal',
+        ],
+        status: [removalUnconfirmed],
+      },
+      sent: [...twoSent, 'remove message 2, key-3', 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Retry removal': ['remove message 2, key-3'] },
+    },
+    // What an edit or a removal says that the server or the page has refused.
+    'an edit met too many requests, and the time has passed': {
+      arrange: async (stage) => {
+        await edited(tooMany)(stage);
+        await stage.wait(45_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'an edit met too many requests, and another tab changes the message': {
+      arrange: async (stage) => {
+        await edited(tooMany)(stage);
+        stage.service.editElsewhere(stage.service.admitted[1]!, 'Second, from another tab');
+        await stage.wait(45_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second, from another tab'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second, from another tab (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'an edit met too many requests, and the message is removed': {
+      arrange: async (stage) => {
+        await edited(tooMany)(stage);
+        await stage.wait(45_000);
+        await stage.press('Remove queued message 1');
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        actions: ['Copy edit', 'Dismiss draft'],
+        notes: lateEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3', 'remove message 2, key-4'],
+      received: ['First (running)', 'Second (cancelled)'],
+      another: 'Queue message',
+    },
+    'an edit met too many requests, and the message starts': {
+      arrange: async (stage) => {
+        await edited(tooMany)(stage);
+        await started(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second'],
+        actions: ['Copy edit', 'Dismiss draft'],
+        notes: lateEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (completed)', 'Second (running)'],
+      another: 'Queue message',
+    },
+    'an edit met too many requests, and the message expired': {
+      arrange: async (stage) => {
+        await edited(tooMany)(stage);
+        await expired(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Expired before starting'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
+        notes: lateEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (expired)'],
+      another: 'Queue message',
+      presses: { 'Restore to draft': [] },
+    },
+    'an edit met too many requests, and the list cannot be read': {
+      arrange: async (stage) => {
+        await edited(tooMany)(stage);
+        await unlisted(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Refresh queue': [], 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'the sign-in expired when an edit was saved': {
+      arrange: async (stage) => {
+        await edited(() => notAdmitted(refusal(401, 'session_renewal_required')))(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'the account may not edit': {
+      arrange: async (stage) => {
+        await edited(() => notAdmitted(refusal(403, 'response_forbidden')))(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'the Agent cannot be reached when an edit is saved': {
+      arrange: async (stage) => {
+        await edited(() => notAdmitted(refusal(404, 'response_not_found')))(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'an edit is refused for its text': {
+      arrange: async (stage) => {
+        await edited(() => notAdmitted(refusal(422, 'invalid_queued_input_request')))(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'an edit met a key conflict': {
+      arrange: async (stage) => {
+        await edited(() => notAdmitted(refusal(422, 'agent_command_key_conflict')))(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'the account cannot be read when an edit is saved': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await withoutAccount(stage, () => stage.editQueued(1, 'Second, edited'));
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      presses: { 'Refresh queue': [], 'Remove queued message 1': ['remove message 2, key-3'] },
+    },
+    'offline before an edit is saved': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await stage.setOffline(true);
+        await stage.editQueued(1, 'Second, edited');
+        await stage.settle(5000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: { box: 'absent', editable: false, send: 'absent' },
+      presses: { 'Remove queued message 1': [] },
+    },
+    'offline before an edit is saved, then online': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await stage.setOffline(true);
+        await stage.editQueued(1, 'Second, edited');
+        await stage.settle(5000);
+        await stage.setOffline(false);
+        await stage.settle(5000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1',
+          'Copy edit',
+          'Dismiss draft',
+        ],
+        notes: lateEdit,
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-3'] },
+    },
+    'an edit never arrived, and its repetition met too many requests': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        stage.service.state.changes.push(tooMany());
+        await stage.press('Retry edit');
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit (disabled)'],
+        status: [
+          "We couldn't confirm that this message was edited. Try again after 16 Sept 2026, 00:00:42 UTC.",
+        ],
+        notes: openEdit,
+      },
+      sent: [
+        ...twoSent,
+        'change message 2 to "Second, edited", key-3',
+        'change message 2 to "Second, edited", key-3',
+      ],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+    },
+    'an edit never arrived, and the account cannot be read at its repetition': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        await withoutAccount(stage, () => stage.press('Retry edit'));
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+        ],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      presses: {
+        'Refresh queue': [],
+        'Retry edit': ['change message 2 to "Second, edited", key-3'],
+      },
+    },
+    'a removal met too many requests': {
+      arrange: async (stage) => {
+        await removed(tooMany)(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: [
+          'This message was not removed. It may still be sent. Too many requests in a short time. Try again after 16 Sept 2026, 00:00:42 UTC.',
+        ],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'a removal met too many requests, and the time has passed': {
+      arrange: async (stage) => {
+        await removed(tooMany)(stage);
+        await stage.wait(45_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: [
+          'This message was not removed. It may still be sent. Too many requests in a short time. Try again after 16 Sept 2026, 00:00:42 UTC.',
+        ],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'the account may not remove a message': {
+      arrange: async (stage) => {
+        await removed(() => notAdmitted(refusal(403, 'response_forbidden')))(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: [
+          'This message was not removed. It may still be sent. You do not have access to this Agent.',
+        ],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'a removal met a key conflict': {
+      arrange: async (stage) => {
+        await removed(() => notAdmitted(refusal(422, 'agent_command_key_conflict')))(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: [
+          'This message was not removed. It may still be sent. CMA may already have received this message. Check the conversation before you send it again.',
+        ],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'the account cannot be read when a message is removed': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await withoutAccount(stage, () => stage.press('Remove queued message 1'));
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Refresh queue', 'Edit queued message content', 'Remove queued message 1'],
+        status: [
+          'This message was not removed. It may still be sent. CMA had a problem on its side. Try again in a moment.',
+        ],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: [
+          'This message was not removed. It may still be sent. CMA had a problem on its side. Try again in a moment.',
+        ],
+      },
+      presses: { 'Refresh queue': [], 'Remove queued message 1': ['remove message 2, key-3'] },
+    },
+    'offline before a message is removed': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await stage.setOffline(true);
+        await stage.press('Remove queued message 1');
+        await stage.settle(5000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+        status: [
+          'This message was not removed. It may still be sent. CMA could not be reached. Check your connection, then try again.',
+        ],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: { box: 'absent', editable: false, send: 'absent' },
+      presses: { 'Remove queued message 1': [] },
+    },
+    'a removal never arrived, and its repetition met too many requests': {
+      arrange: async (stage) => {
+        await removed(() => neverArrived)(stage);
+        stage.service.state.changes.push(tooMany());
+        await stage.press('Retry removal');
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Remove queued message 1 (disabled)',
+          'Retry removal (disabled)',
+        ],
+        status: [
+          "We couldn't confirm that this message was removed. It may still be sent. Try again after 16 Sept 2026, 00:00:42 UTC.",
+        ],
+      },
+      sent: [...twoSent, 'remove message 2, key-3', 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+    },
+    // An open edit whose message leaves the list.
+    'an edit never arrived and the run of its message is lost': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        stage.service.lose(stage.service.admitted[1]!);
+        await stage.wait(60_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (lost)'],
+      another: 'Queue message',
+      reloaded: {
+        box: 'absent',
+        editable: false,
+        send: 'absent',
+        actions: ['Try again'],
+        status: ['Agent unavailable'],
+      },
+      presses: { 'Refresh status': [] },
+    },
+    'an edit never arrived for a message of another tab, which expires': {
+      open: otherTab,
+      arrange: async (stage) => {
+        await editedOther(stage);
+        await expired(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'From another tab: Expired before starting'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
+        notes: [
+          'Unapplied edit',
+          '[From another tab, edited]',
+          'The queued message changed before this edit could be applied. Copy your draft to use it again.',
+        ],
+      },
+      sent: ['change message 2 to "From another tab, edited", key-1'],
+      received: ['First (running)', 'From another tab (expired)'],
+      another: 'Queue message',
+      presses: { 'Restore to draft': [] },
+    },
+    'an edit never arrived for a message of another tab, which is removed there': {
+      open: otherTab,
+      arrange: async (stage) => {
+        await editedOther(stage);
+        stage.service.removeElsewhere(stage.service.admitted[1]!);
+        await stage.wait(60_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        actions: ['Copy edit', 'Dismiss draft'],
+        notes: [
+          'Unapplied edit',
+          '[From another tab, edited]',
+          'The queued message changed before this edit could be applied. Copy your draft to use it again.',
+        ],
+      },
+      sent: ['change message 2 to "From another tab, edited", key-1'],
+      received: ['First (running)', 'From another tab (cancelled)'],
+      another: 'Queue message',
+    },
+    'an edit never arrived for a message of another tab, whose status cannot be read': {
+      open: otherTab,
+      arrange: async (stage) => {
+        await editedOther(stage);
+        stage.service.state.status = unavailable;
+        await expired(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'From another tab: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: ['change message 2 to "From another tab, edited", key-1'],
+      received: ['First (running)', 'From another tab (expired)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'an edit never arrived for a message of another tab, and the list cannot be read': {
+      open: otherTab,
+      arrange: async (stage) => {
+        await editedOther(stage);
+        await unlisted(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['From another tab'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+        ],
+        status: [editUnconfirmed],
+        notes: [
+          'Edit awaiting confirmation',
+          '[From another tab, edited]',
+          'The edit is saved in this browser. It has not been confirmed. (quiet)',
+        ],
+      },
+      sent: ['change message 2 to "From another tab, edited", key-1'],
+      received: ['First (running)', 'From another tab (queued)'],
+      another: 'Queue message',
+      presses: {
+        'Refresh queue': [],
+        'Retry edit': ['change message 2 to "From another tab, edited", key-1'],
+      },
+    },
+    'an edit never arrived for a message of another tab, which needs a review': {
+      open: otherTab,
+      arrange: async (stage) => {
+        await editedOther(stage);
+        await parked(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'From another tab: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: ['change message 2 to "From another tab, edited", key-1'],
+      received: ['First (running)', 'From another tab (parked)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'an edit never arrived for a message of another tab, which starts': {
+      open: otherTab,
+      arrange: async (stage) => {
+        await editedOther(stage);
+        await started(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'From another tab'],
+        actions: ['Copy edit', 'Dismiss draft'],
+        notes: [
+          'Unapplied edit',
+          '[From another tab, edited]',
+          'The queued message changed before this edit could be applied. Copy your draft to use it again.',
+        ],
+      },
+      sent: ['change message 2 to "From another tab, edited", key-1'],
+      received: ['First (completed)', 'From another tab (running)'],
+      another: 'Queue message',
+    },
+    'an edit never arrived for a message of another tab, which nobody knows any more': {
+      open: otherTab,
+      arrange: async (stage) => {
+        await editedOther(stage);
+        stage.service.state.status = () => Promise.resolve(refusal(404, 'response_not_found'));
+        await expired(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'From another tab: We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
+        ],
+        actions: ['Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
+        notes: [
+          'Unapplied edit',
+          '[From another tab, edited]',
+          'The queued message changed before this edit could be applied. Copy your draft to use it again.',
+        ],
+      },
+      sent: ['change message 2 to "From another tab, edited", key-1'],
+      received: ['First (running)', 'From another tab (expired)'],
+      another: 'Queue message',
+    },
+    'an edit never arrived for a message of another tab, which nobody knows any more, and the list cannot be read':
+      {
+        open: otherTab,
+        arrange: async (stage) => {
+          await editedOther(stage);
+          stage.service.state.status = () => Promise.resolve(refusal(404, 'response_not_found'));
+          stage.service.state.list = unavailable;
+          await expired(stage);
+        },
+        sees: {
+          send: 'Stop response',
+          messages: ['First'],
+          queue: ['From another tab'],
+          actions: [
+            'Refresh queue',
+            'Edit queued message content (disabled)',
+            'Copy edit',
+            'Retry edit',
+          ],
+          status: [editUnconfirmed],
+          notes: [
+            'Edit awaiting confirmation',
+            '[From another tab, edited]',
+            'The edit is saved in this browser. It has not been confirmed. (quiet)',
+          ],
+        },
+        sent: ['change message 2 to "From another tab, edited", key-1'],
+        received: ['First (running)', 'From another tab (expired)'],
+        another: 'Queue message',
+        presses: {
+          'Refresh queue': [],
+          'Retry edit': ['change message 2 to "From another tab, edited", key-1'],
+        },
+      },
+    // A message that waits although no list has said so.
+    'a message waits and the list could not be read since it was sent': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.state.list = unavailable;
+        await stage.send('Second');
+        await stage.settle(5000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Sent'],
+        actions: ['Refresh queue'],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Refresh queue': [] },
+    },
+    'a message waits and the server has no list': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.state.list = () => Promise.resolve(refusal(404, 'response_not_found'));
+        await stage.send('Second');
+        await stage.settle(5000);
+      },
+      sees: { send: 'Stop response', messages: ['First', 'Second: Sent'] },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+    },
+    'a message waits and the list has no answer since it was sent': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.state.list = () => new Promise(() => {});
+        await stage.send('Second');
+        await stage.settle(5000);
+      },
+      sees: { send: 'Stop response', messages: ['First', 'Second: Sent'] },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+    },
+    'two messages wait and the list could not be read since they were sent': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.state.list = unavailable;
+        await stage.send('Second');
+        await stage.settle(5000);
+        await stage.send('Third');
+        await stage.settle(5000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Sent', 'Third: Sent'],
+        actions: ['Refresh queue'],
+      },
+      sent: [...twoSent, 'send "Third", key-3'],
+      received: ['First (running)', 'Second (queued)', 'Third (queued)'],
+      another: 'Queue message',
+      presses: { 'Refresh queue': [] },
+    },
+    'a message without a list starts': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.state.list = unavailable;
+        await stage.send('Second');
+        await stage.settle(5000);
+        await started(stage);
+      },
+      sees: { send: 'Stop response', messages: ['First', 'Second'], actions: ['Refresh queue'] },
+      sent: twoSent,
+      received: ['First (completed)', 'Second (running)'],
+      another: 'Queue message',
+      presses: { 'Refresh queue': [] },
+    },
+    'a message without a list is the next one, and the reply before it has ended': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.state.list = unavailable;
+        await stage.send('Second');
+        await stage.settle(5000);
+        await stage.finish(0);
+        await stage.settle(5000);
+      },
+      sees: { messages: ['First', 'Second: Sent'], actions: ['Refresh queue'] },
+      sent: twoSent,
+      received: ['First (completed)', 'Second (queued)'],
+      another: 'Send message',
+      presses: { 'Refresh queue': [] },
+    },
+    'a message without a list and a status is the next one, and the reply before it has ended': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.state.list = unavailable;
+        stage.service.state.status = unavailable;
+        await stage.send('Second');
+        await stage.settle(5000);
+        await stage.finish(0);
+        await stage.settle(5000);
+      },
+      sees: {
+        messages: [
+          'First',
+          'Second: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss', 'Refresh queue'],
+      },
+      sent: twoSent,
+      received: ['First (completed)', 'Second (queued)'],
+      another: 'Send message',
+      presses: { 'Refresh status': [], 'Refresh queue': [] },
+    },
+    'a message without a list expires': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        stage.service.state.list = unavailable;
+        await stage.send('Second');
+        await stage.settle(5000);
+        await expired(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Second: Expired before starting'],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss', 'Refresh queue'],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (expired)'],
+      another: 'Queue message',
+      presses: { 'Restore to draft': [], 'Refresh queue': [] },
+    },
+    'the browser cannot save that an edit is repeated': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        saveNothing();
+        await stage.press('Retry edit');
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Retry edit': [] },
+    },
+    'a message needs a review, and its status cannot be read when somebody asks': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await parked(stage);
+        stage.service.state.status = unavailable;
+        await stage.press('Refresh status');
+        await stage.settle(5000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (parked)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'a message needs a review, and the account may not ask about it any more': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await parked(stage);
+        stage.service.state.status = () => Promise.resolve(refusal(403, 'response_forbidden'));
+        await stage.press('Refresh status');
+        await stage.settle(5000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (parked)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'a message needs a review, and the list cannot be read when somebody asks': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await parked(stage);
+        stage.service.state.list = unavailable;
+        await stage.press('Refresh status');
+        await stage.settle(5000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (parked)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss', 'Refresh queue'],
+      },
+      presses: { 'Refresh status': [] },
+    },
+    // The status can say for good that somebody has to look, while the list of reviews says nothing.
+    'a message needs a review that the list of reviews does not name': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        stage.service.state.silentReviews = true;
+        await parked(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (parked)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'an edit never arrived and the list of reviews does not name its message': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        stage.service.state.silentReviews = true;
+        await parked(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (parked)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'an edit never arrived for a message of another tab, and the list of reviews does not name it':
+      {
+        open: otherTab,
+        arrange: async (stage) => {
+          await editedOther(stage);
+          stage.service.state.silentReviews = true;
+          await parked(stage);
+        },
+        sees: {
+          send: 'Stop response',
+          messages: [
+            'First',
+            'From another tab: Needs review: “Dismiss” hides it here and does not take it back.',
+          ],
+          actions: ['Refresh status', 'Copy message', 'Dismiss'],
+        },
+        sent: ['change message 2 to "From another tab, edited", key-1'],
+        received: ['First (running)', 'From another tab (parked)'],
+        another: 'Queue message',
+        presses: { 'Refresh status': [] },
+      },
+    'a message of another tab needs a review that the list of reviews does not name': {
+      open: otherTab,
+      arrange: async (stage) => {
+        await stage.settle(2000);
+        stage.service.state.silentReviews = true;
+        await parked(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'From another tab: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
+      received: ['First (running)', 'From another tab (parked)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'a message of another tab needed a review, and that is over': {
+      open: otherTab,
+      arrange: async (stage) => {
+        await stage.settle(2000);
+        await parked(stage);
+        stage.service.lose(stage.service.admitted[1]!);
+        await stage.wait(75_000);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'From another tab: We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
+        ],
+        actions: ['Copy message', 'Dismiss'],
+      },
+      received: ['First (running)', 'From another tab (lost)'],
+      another: 'Queue message',
+      reloaded: {
+        messages: [
+          'First',
+          'From another tab: We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
+        ],
+        actions: ['Copy message', 'Dismiss'],
+      },
     },
   },
 } satisfies Record<string, Record<string, Situation>>;
