@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { relative, resolve } from 'node:path';
+import { stripVTControlCharacters } from 'node:util';
 import { browserCoordinates } from './inventory.mjs';
 
 export function verifyAttempt(test, description) {
@@ -27,6 +28,14 @@ function* reportedCases(report, { root, config }) {
 
 const finished = ['passed', 'failed', 'timedOut'];
 
+/** The start of the first error: what was expected and what the page showed. */
+const reason = (results) =>
+  stripVTControlCharacters(results.flatMap(({ errors = [] }) => errors)[0]?.message ?? '')
+    .split('\n')
+    .filter((line) => line.trim())
+    .slice(0, 12)
+    .map((line) => `    ${line}`);
+
 /** Say what a failed run leaves open: the cases that failed, and those that never finished. */
 export function describeFailedRun(report, { root, config, expected }) {
   const open = new Set(expected.keys());
@@ -34,7 +43,8 @@ export function describeFailedRun(report, { root, config, expected }) {
   for (const { key, title, test } of reportedCases(report, { root, config })) {
     const statuses = test.results.map((result) => result.status);
     if (statuses.some((status) => finished.includes(status))) open.delete(key);
-    if (statuses.some((status) => ['failed', 'timedOut'].includes(status))) failed.push(title);
+    if (statuses.some((status) => ['failed', 'timedOut'].includes(status)))
+      failed.push(`  failed: ${title}`, ...reason(test.results));
   }
   const files = new Map();
   for (const key of open) {
@@ -44,7 +54,9 @@ export function describeFailedRun(report, { root, config, expected }) {
   return [
     `${open.size} of ${expected.size} registered cases did not run to the end`,
     ...[...files].map(([file, count]) => `  not run: ${file} (${count})`),
-    ...failed.map((title) => `  failed: ${title}`),
+    // A server that does not start stops the run before its first case.
+    ...(report.errors.length ? ['  the run itself failed:', ...reason([report])] : []),
+    ...failed,
   ].join('\n');
 }
 

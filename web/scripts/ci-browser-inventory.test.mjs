@@ -93,6 +93,22 @@ test('a run that ends early says which registered cases are open', () => {
       `  failed: ${failed.specs[0].title}`,
     ].join('\n'),
   );
+  // Whoever reads the log sees the reason, without the colours of a terminal.
+  failed.specs[0].tests[0].results[0].errors = [
+    { message: '\u001b[31mError: expected 8\u001b[39m\n\nreceived 12' },
+  ];
+  assert.ok(
+    describe().endsWith(
+      `  failed: ${failed.specs[0].title}\n    Error: expected 8\n    received 12`,
+    ),
+  );
+  // The same holds if no case could begin.
+  const silent = { ...report, suites: [], errors: [{ message: 'Error: the port is in use' }] };
+  assert.ok(
+    describeFailedRun(silent, { root, config, expected: required }).endsWith(
+      '  the run itself failed:\n    Error: the port is in use',
+    ),
+  );
 });
 
 test('shard evidence rejects narrowed, extra, duplicate and incomplete results', () => {
