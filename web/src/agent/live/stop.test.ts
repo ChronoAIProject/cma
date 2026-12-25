@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { random } from './random.fixture';
 import {
   changeStop,
   currentStop,
@@ -556,15 +557,6 @@ describe('what a screen shows', () => {
     );
   });
 });
-
-/** A small seeded generator keeps a failing sequence repeatable. */
-function random(seed: number) {
-  let state = seed;
-  return (count: number) => {
-    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
-    return Math.floor((state / 2_147_483_648) * count);
-  };
-}
 
 /**
  * A tab, its saved records and a server, driven the way the transport drives them: a request is

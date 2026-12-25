@@ -32,15 +32,7 @@ import {
   type InputServer,
   type StatusServer,
 } from './inputDelivery';
-
-/** A small seeded generator keeps a failing sequence repeatable. */
-function random(seed: number) {
-  let state = seed;
-  return (count: number) => {
-    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648;
-    return Math.floor((state / 2_147_483_648) * count);
-  };
-}
+import { random } from './random.fixture';
 
 const failed = (failure: string) => ({ status: 'failed', failure });
 /** What the server says about a command. */
@@ -56,6 +48,9 @@ const statuses: Record<Command['state'], object> = {
 };
 const statusOf = ({ state }: Command) =>
   ({ failure: null, delivery: null, ...statuses[state] }) as unknown as V2CommandStatus;
+
+const noticeOf = ({ delivery }: InputMessage) =>
+  delivery.phase === 'accepted' ? delivery.notice : delivery.phase;
 
 const START = Date.parse('2026-09-16T00:00:00Z');
 beforeEach(() => void vi.useFakeTimers({ toFake: ['Date'], now: START }));
@@ -93,8 +88,7 @@ interface Pending {
  * be answered late, never, or arrive after the page gave up. The server keeps its keys per
  * sign-in, as the real one does.
  */
-function world(seed: number) {
-  const pick = random(seed);
+function world(pick: ReturnType<typeof random>) {
   const signIn = { server: 1, browser: 1 };
   const commands: Command[] = [];
   const conversation: ShownMessage[] = [];
@@ -179,9 +173,6 @@ function world(seed: number) {
   };
   const waits = (matches: (command: Command) => boolean) =>
     commands.find((command) => command.state === 'waiting' && matches(command));
-
-  const noticeOf = ({ delivery }: InputMessage) =>
-    delivery.phase === 'accepted' ? delivery.notice : delivery.phase;
 
   const removedBy = (event: InputEvent, before: Input) =>
     event.type === 'change-answered' && event.result.state === 'applied'
@@ -800,14 +791,16 @@ function world(seed: number) {
     pending = pending.filter((row) => row !== next);
     next?.answer();
   };
-  // Answers are as frequent as everything else together.
   const rare = ['expire', 'signInHere', 'signInElsewhere', 'reopen'];
   const names = Object.keys(steps);
+  /** Answers are as frequent as everything else together. */
+  const any = () => {
+    const name = pick(2) ? 'answer' : names[pick(names.length)]!;
+    return rare.includes(name) && pick(2) ? 'answer' : name;
+  };
   return {
-    step: async () => {
+    step: async (name = any()) => {
       listed = false;
-      let name = pick(2) ? 'answer' : names[pick(names.length)]!;
-      if (rare.includes(name) && pick(2)) name = 'answer';
       if (name === 'answer') answer();
       else steps[name]!();
       for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
@@ -856,22 +849,113 @@ function world(seed: number) {
 type Look = ReturnType<ReturnType<typeof world>['look']>;
 const seeds = Array.from({ length: 300 }, (_, index) => index + 1);
 
-/** Runs every sequence and gives what was before and after each step. */
+/** Steps that often lead to what random ones hardly ever reach. */
+interface Opening {
+  readonly steps: readonly string[];
+  readonly stands: (look: Look) => boolean;
+}
+/**
+ * The Agent has a message whose edit or removal has no answer or was refused, and the page hears of
+ * the message before it reads the conversation.
+ */
+const withChange = (
+  change: 'edit' | 'remove',
+  wanted: QueueChange['phase'],
+  notice: 'review' | 'unknown',
+): Opening => ({
+  steps: [
+    ...['elsewhere', 'readQueue', 'answer', change, 'answer', 'answer'],
+    ...['park', 'readQueue', 'answer', 'askStatuses', 'answer', 'answer'],
+  ],
+  stands: ({ input }) =>
+    input.changes.some(
+      ({ commandId, phase, text }) =>
+        phase === wanted &&
+        (text === undefined) === (change === 'remove') &&
+        input.messages.some((row) => commandOf(row) === commandId && noticeOf(row) === notice),
+    ),
+});
+/** The message whose request is on its way for the second time. */
+const sentAgain = ({ input, submissions }: Look) =>
+  input.messages.find(
+    ({ id, delivery }) =>
+      delivery.phase === 'sending' && submissions.filter(({ key }) => key === id).length > 1,
+  );
+const openings: readonly Opening[] = [
+  withChange('edit', 'unconfirmed', 'review'),
+  withChange('edit', 'unconfirmed', 'unknown'),
+  withChange('remove', 'unconfirmed', 'unknown'),
+  withChange('remove', 'refused', 'review'),
+  {
+    // Before the press the page asks by itself, and after it again.
+    steps: [
+      ...['send', 'answer', 'answer', 'answer', 'answer'],
+      ...['press', 'answer', 'answer', 'answer', 'answer'],
+    ],
+    stands: (look) => sentAgain(look)?.request?.kind === 'message',
+  },
+  {
+    // An interruption runs after the page has read the conversation for the second request, and the
+    // server does not find it under its key any more.
+    steps: [
+      ...['send', 'answer', 'answer', 'press', 'answer', 'answer'],
+      ...['run', 'signInElsewhere', 'answer'],
+    ],
+    stands: (look) => {
+      const { id, request } = sentAgain(look) ?? {};
+      const ranBefore = look.commands.some(
+        (command) => command.key === id && started(command) && command.signIn !== look.signIn,
+      );
+      return request?.kind === 'interrupt' && ranBefore;
+    },
+  },
+  {
+    // A message without an answer has run, but nobody can tell the page: the conversation went on,
+    // and the server does not find the key after a new sign-in.
+    steps: [
+      ...['send', 'answer', 'answer', 'answer', 'answer', 'runUnheard'],
+      ...['press', 'answer', 'answer', 'answer'],
+    ],
+    stands: ({ input, commands }) =>
+      input.messages.some(
+        ({ id, delivery }) =>
+          delivery.phase === 'unknown' && commands.some((row) => row.key === id && started(row)),
+      ),
+  },
+];
+
+/**
+ * Runs every sequence and gives what was before and after each step. One in five begins with an
+ * opening, again and again until it stands, and goes on at random like all others.
+ */
 async function everyStep(
   check: (before: Look, after: Look, story: () => string) => void,
   atTheEnd?: (last: Look, story: () => string) => void,
 ) {
   for (const seed of seeds) {
-    vi.setSystemTime(START);
-    const { step, look, readAll } = world(seed);
-    const path: string[] = [];
-    for (let index = 0; index < 160; index += 1) {
-      const before = look();
-      path.push(await step());
-      check(before, look(), () => `seed ${String(seed)}: ${path.join(', ')}`);
+    const pick = random(seed);
+    const opening = seed % 5 === 0 ? openings[(seed / 5) % openings.length] : undefined;
+    let path: string[] = [];
+    const story = () => `seed ${String(seed)}: ${path.join(', ')}`;
+    const begin = () => {
+      vi.setSystemTime(START);
+      path = [];
+      return world(pick);
+    };
+    let played = begin();
+    const play = async (name?: string) => {
+      const before = played.look();
+      path.push(await played.step(name));
+      check(before, played.look(), story);
+    };
+    for (let attempt = 0; opening && !opening.stands(played.look()); attempt += 1) {
+      if (attempt === 1000) expect.fail(`Nothing leads there: ${opening.steps.join(', ')}`);
+      played = begin();
+      for (const name of opening.steps) await play(name);
     }
-    readAll();
-    atTheEnd?.(look(), () => `seed ${String(seed)}: ${path.join(', ')}, the end`);
+    for (let index = 0; index < 160; index += 1) await play();
+    played.readAll();
+    atTheEnd?.(played.look(), () => `${story()}, the end`);
   }
 }
 /** Whether the tab knew the command when it sent the message with this key. */
