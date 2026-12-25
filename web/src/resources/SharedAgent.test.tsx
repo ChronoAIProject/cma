@@ -6,6 +6,7 @@ import type { AgentEvent, AgentLiveEvent, ResourcePage } from '../api/types';
 import { prepareAgentRoute } from '../test/renderAgentRoute';
 import { deferred } from '../data/testing/deferred.test-support';
 import { loadSharedAgent } from './loadSharedAgent';
+import { openSharedAgentMessages } from './openSharedAgentMessages';
 import {
   detail,
   fixture,
@@ -15,6 +16,8 @@ import {
 
 import { registerSharedAgentReplayCases } from '../test/sharedAgentReplayCases';
 import { registerSharedAgentAccessCases } from '../test/sharedAgentAccessCases';
+
+vi.mock('./openSharedAgentMessages', { spy: true });
 
 beforeAll(prepareAgentRoute);
 afterEach(() => vi.useRealTimers());
@@ -116,7 +119,8 @@ it('allows a writable shared Agent to change settings and checks current access 
   expect(screen.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
 });
 
-it('shows that a press waits for the settings, and ends it if the text is changed', async () => {
+/** "Review it" is pressed while the page saves other settings of the Agent. */
+async function pressedWhileSaving() {
   const defaults = {
     model: 'gpt-6',
     reasoning_effort: 'high',
@@ -141,18 +145,44 @@ it('shows that a press waits for the settings, and ends it if the text is change
   await user.type(box, 'Review it');
   await user.click(send);
   expect(send).toHaveAttribute('aria-busy', 'true');
+  const endSaving = async () => {
+    await act(async () => applied.resolve());
+    await screen.findByText('Settings applied to this Agent.');
+  };
+  const sent = () => test.fetch.mock.calls.filter(([url]) => String(url).endsWith('/input'));
+  return { user, box, send, endSaving, sent };
+}
+
+it('shows that a press waits for the settings, and ends it if the text is changed', async () => {
+  const { user, box, send, endSaving, sent } = await pressedWhileSaving();
   expect(screen.queryByText('Draft only')).toBeNull();
   await user.type(box, ' again');
   expect(send).toHaveAttribute('aria-busy', 'false');
   expect(screen.getByText(/^Your message wasn’t sent, because you changed it\./)).toBeVisible();
-  const sent = () => test.fetch.mock.calls.filter(([url]) => String(url).endsWith('/input'));
-  await act(async () => applied.resolve());
-  await screen.findByText('Settings applied to this Agent.');
+  await endSaving();
   expect(sent()).toHaveLength(0);
   expect(box).toHaveValue('Review it again');
   await user.click(send);
   await waitFor(() => expect(sent()).toHaveLength(1));
   await waitFor(() => expect(screen.queryByText(/^Your message wasn’t sent/)).toBeNull());
+});
+
+it('sends once if the settings are saved before the messages of the page are open', async () => {
+  const opened = deferred<void>();
+  vi.mocked(openSharedAgentMessages).mockImplementationOnce(async (...page) => {
+    await opened.promise;
+    // Only this first call is held.
+    return openSharedAgentMessages(...page);
+  });
+  const { box, send, endSaving, sent } = await pressedWhileSaving();
+  await endSaving();
+  expect(sent()).toHaveLength(0);
+  expect(send).toHaveAttribute('aria-busy', 'true');
+  await act(async () => opened.resolve());
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  expect(box).toHaveValue('');
+  expect(send).toHaveAttribute('aria-busy', 'false');
+  expect(sent()).toHaveLength(1);
 });
 
 it('allows current admin interaction through the public SDK and removes it on downgrade', async () => {

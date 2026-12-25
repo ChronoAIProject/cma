@@ -68,7 +68,9 @@ async function openPage(service: InputService, viewerId = VIEWER, mayWrite = tru
     async write(text: string) {
       input.setContent(text);
       const taken = vi.fn(() => input.setContent((now) => (now === text ? '' : now)));
-      void input.send(text, taken);
+      const [open] = input.begin();
+      if (!open) input.send(text, taken);
+      else void open(new AbortController().signal).then((is) => is && input.send(text, taken));
       await settle();
       return taken;
     },
@@ -291,7 +293,7 @@ it('gives the files of a refused message back', async () => {
     },
   ]);
   const sent = vi.fn();
-  void page.input.send(text, sent);
+  page.input.send(text, sent);
   await settle();
   expect(sent).toHaveBeenCalledOnce();
   const { content, attachments } = page.box();

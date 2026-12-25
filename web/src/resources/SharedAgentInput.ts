@@ -14,6 +14,7 @@ import {
   type DraftAttachment,
   type Input,
 } from '../agent';
+import type { Preparation } from '../agent/usePreparedPress';
 import { openSharedAgentMessages, type SharedAgentPage } from './openSharedAgentMessages';
 
 interface Box {
@@ -26,6 +27,8 @@ export interface SharedAgentInputSnapshot {
   readonly messages: Input;
   /** Why the last press did nothing. The text is still in the box then. */
   readonly error?: string;
+  /** Another account answered. The page has emptied the box then, not the person. */
+  readonly foreign?: boolean;
 }
 
 const emptyBox: Box = { content: '', attachments: [] };
@@ -92,11 +95,42 @@ export class SharedAgentInput {
 
   readonly setMessage = (change: (box: Box) => Box) => this.changeBox(change(this.held.box));
 
-  /** `saved` is called when the message is safe in the tab's record and can leave the box. */
-  readonly send = (text: string, saved: () => void) =>
-    this.press(async () => {
-      if ((await this.open()).send(text)) saved();
-    }, whyNotSent);
+  /** Begins a press. Gives what has to happen before `send`, which is nothing once this is open. */
+  readonly begin = (): readonly Preparation[] => {
+    this.publish({ error: undefined, foreign: undefined });
+    return this.sent ? [] : [this.opened];
+  };
+
+  /** If it fails, the page says why, unless the press has ended before that. */
+  private readonly opened: Preparation = async (ended) => {
+    try {
+      await this.open();
+      return true;
+    } catch (error) {
+      if (!ended.aborted) this.sayWhy(error);
+      return false;
+    }
+  };
+
+  /**
+   * Tells whether the message was taken. `saved` is called when it is safe in the tab's record and
+   * can leave the box. Nothing here may wait: the text could change in the box meanwhile.
+   */
+  readonly send = (text: string, saved: () => void): boolean => {
+    try {
+      if (!this.sent?.send(text)) return false;
+      saved();
+      return true;
+    } catch (error) {
+      this.sayWhy(error);
+      return false;
+    }
+  };
+
+  /** The text is too long, or the account or the record of the tab is out of reach. */
+  private sayWhy(error: unknown) {
+    this.publish({ error: this.reason(error) ?? whyNotSent(error) });
+  }
 
   readonly act: AgentMessages['act'] = (id, action) =>
     this.press(
@@ -104,7 +138,7 @@ export class SharedAgentInput {
       () => NOTHING_REPEATED,
     );
 
-  /** It fails if the text is too long, or if the account or the record of the tab is out of reach. */
+  /** It fails if the account or the record of the tab is out of reach. */
   private async press(start: () => Promise<void>, failed: (error: unknown) => string) {
     this.publish({ error: undefined });
     try {
@@ -159,7 +193,7 @@ export class SharedAgentInput {
 
   /** Another account answers now, so no text of this person stays on the screen. */
   private leaveNothing() {
-    this.publish({ box: emptyBox, error: new IdentityChangedError().message });
+    this.publish({ box: emptyBox, error: new IdentityChangedError().message, foreign: true });
   }
 
   private report(messages: AgentMessages) {

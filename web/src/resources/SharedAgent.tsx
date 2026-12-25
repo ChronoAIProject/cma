@@ -520,7 +520,7 @@ export function SharedAgent({
             queueWhileRunning
             busy={busy || sending.because === 'under-way'}
             sending={preparing || sending.because === 'under-way'}
-            waiting={waiting}
+            waiting={message.foreign ? { ...waiting, notSent: undefined } : waiting}
             stop={
               activeRunId === undefined
                 ? stopUnavailable('idle')
@@ -531,8 +531,9 @@ export function SharedAgent({
             inputAvailability={{ allowed: sending.because !== 'wait', notice: sending.text }}
             onSend={(text, pressed) =>
               press(
-                beforeSend ? [beforeSend] : [],
-                () => message.send(text, pressed.saved) !== undefined,
+                // The wait for the settings is of this moment, so it starts within the press.
+                [...(beforeSend ? [beforeSend] : []), ...message.begin()],
+                () => message.send(text, pressed.saved),
                 pressed,
               )
             }

@@ -35,13 +35,15 @@ export function useSharedAgentInput(
   useEffect(() => {
     if (proof) input.connect();
   }, [input, proof]);
-  const { box, messages, error } = useSyncExternalStore(input.subscribe, input.snapshot);
-  const { setContent, setAttachments, setMessage, send, act } = input;
+  const { box, messages, error, foreign } = useSyncExternalStore(input.subscribe, input.snapshot);
+  const { setContent, setAttachments, setMessage, begin, send, act } = input;
   return {
     draft: { ...box, setContent, setAttachments, setMessage },
     boxInUse: !isEmpty(box),
     messages: useCurrentInput(messages),
     error,
+    foreign,
+    begin,
     send,
     act,
   };
