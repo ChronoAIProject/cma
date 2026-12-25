@@ -13,7 +13,6 @@ import {
   argumentsFor,
   configure,
   verifyResults,
-  verifyDevIdentity,
   startProductionPreview,
   command,
   runSuite,
@@ -36,8 +35,6 @@ const options = {
   web: "/synthetic/web",
   origin: "http://127.0.0.1:4311",
   output: "/synthetic/output",
-  setup: "/synthetic/setup.mjs",
-  server: "/synthetic/server.mjs",
 };
 const original = () => ({
   workers: 1,
@@ -51,10 +48,6 @@ const original = () => ({
     "sign-in-landing-focus.check.ts",
     "future.check.ts",
   ],
-  webServer: {
-    command: "npm run dev -- --host 127.0.0.1 --port 4644 --strictPort",
-    reuseExistingServer: false,
-  },
 });
 
 test("fixed CLI rejects execution bypasses, including inherited selectors", () => {
@@ -96,28 +89,14 @@ test("wrapper preserves full design, future registrations, projects, timeouts an
     [...config.testMatch, ...taskHome.testMatch, ...palette.testMatch].sort(),
     [...input.testMatch].sort(),
   );
-  assert.equal(palette.webServer.cwd, options.web);
-  assert.equal(palette.globalSetup, options.setup);
   assert.deepEqual(config.projects, input.projects);
   assert.equal(config.timeout, input.timeout);
-  assert.equal(config.webServer.cwd, options.web);
-  assert.match(config.webServer.command, /server.mjs/);
-  assert.deepEqual(JSON.parse(config.webServer.env.CMA_P1_DEV_ARGS), [
-    "run",
-    "dev",
-    "--",
-    "--host",
-    "127.0.0.1",
-    "--port",
-    "4311",
-    "--strictPort",
-  ]);
+  assert.equal(config.use.baseURL, options.origin);
   assert.equal(config.use.trace, "retain-on-failure");
   assert.equal(config.use.screenshot, "only-on-failure");
   assert.equal(config.outputDir, "/synthetic/output/results");
   const shell = {
     ...input,
-    webServer: undefined,
     testMatch: ["agent-settings.check.ts", "shell-layout.check.ts"],
   };
   assert.equal(configure(shell, { ...options, suite: "shell" }).testMatch, "shell-layout.check.ts");
@@ -131,8 +110,7 @@ test("configuration mutations cannot remove coverage or reuse a server", () => {
     (c) => (c.workers = 2),
     (c) => (c.retries = 1),
     (c) => (c.forbidOnly = false),
-    (c) => (c.webServer.reuseExistingServer = true),
-    (c) => (c.webServer.command = c.webServer.command.replace("--strictPort", "")),
+    (c) => (c.webServer = { command: "npm run dev" }),
     ...["grep", "grepInvert", "shard", "testIgnore", "globalSetup", "globalTeardown"].map(
       (key) => (c) => (c[key] = "override"),
     ),
@@ -251,38 +229,17 @@ const exists = (path) =>
 async function closed(port) {
   await assert.rejects(fetch(`http://127.0.0.1:${port}`, { signal: AbortSignal.timeout(1000) }));
 }
-test("dev identity rejects a wrong checkout and HTML fallback", async (t) => {
-  let mode = "valid";
-  const server = createServer((req, res) => {
-    res.end(
-      mode === "html"
-        ? "<html>fallback</html>"
-        : req.url === "/src/shell/build.ts"
-          ? "__CHRONO_BUILD_SHA__"
-          : req.url === "/@vite/env"
-            ? JSON.stringify({ __CHRONO_BUILD_SHA__: mode === "stale" ? "old" : "checkout" }, null, 2)
-            : JSON.stringify({
-              }),
-    );
-  });
-  const port = await listen(server);
-  t.after(() => new Promise((done) => server.close(done)));
-  await verifyDevIdentity(`http://127.0.0.1:${port}`, "checkout");
-  for (mode of ["stale", "html"])
-    await assert.rejects(verifyDevIdentity(`http://127.0.0.1:${port}`, "checkout"));
-});
-
 async function fixture(t, body) {
   const directory = await temporary(t);
   const repository = join(directory, "repository");
   const web = join(repository, "web");
-  for (const path of ["web/e2e", "web/scripts", "web/dist", "web/src/shell", ".github/scripts"])
+  for (const path of ["web/e2e", "web/scripts", "web/dist", ".github/scripts"])
     await mkdir(join(repository, path), { recursive: true });
   await symlink(join(root, "web/node_modules"), join(web, "node_modules"), "dir");
   await cp(join(root, "web/scripts/preview.mjs"), join(web, "scripts/preview.mjs"));
   await cp(new URL("./p1-browser-ci.mjs", import.meta.url), join(repository, ".github/scripts/p1-browser-ci.mjs"));
   await writeFile(join(repository, ".gitignore"), "web/dist/\nweb/node_modules/\n");
-  await writeFile(join(web, "package.json"), '{"type":"module","scripts":{"dev":"vite"}}');
+  await writeFile(join(web, "package.json"), '{"type":"module","private":true}');
   await writeFile(join(web, "dist/index.html"), "<html><body>synthetic preview</body></html>");
   await writeFile(
     join(web, "e2e/agent-settings.config.ts"),
@@ -292,17 +249,11 @@ async function fixture(t, body) {
     join(web, "e2e/shell-layout.check.ts"),
     `import {test,expect} from '@playwright/test';\nimport {writeFile} from 'node:fs/promises';\ntest('synthetic contract',async({page})=>{await page.goto('/');${body}});`,
   );
-  await cp(join(web, "dist/index.html"), join(web, "index.html"));
-  await cp(join(root, "web/src/shell/build.ts"), join(web, "src/shell/build.ts"));
-  await writeFile(
-    join(web, "vite.config.mjs"),
-    "export default {define:{__CHRONO_BUILD_SHA__:JSON.stringify(process.env.CHRONO_BUILD_SHA)}};",
-  );
   const design = ["design-correction", "task-home-states", "theme-palette", "sign-in-landing-focus"];
   for (const name of design) await cp(join(web, "e2e/shell-layout.check.ts"), join(web, `e2e/${name}.check.ts`));
   await writeFile(
     join(web, "e2e/design-correction.config.ts"),
-    `export default {workers:1,retries:0,forbidOnly:true,testMatch:${JSON.stringify(design.map((n) => n + ".check.ts"))},webServer:{command:'npm run dev -- --host 127.0.0.1 --port 4644 --strictPort',reuseExistingServer:false},use:{launchOptions:{executablePath:process.env.CMA_E2E_BROWSER_PATH}}};`,
+    `export default {workers:1,retries:0,forbidOnly:true,testMatch:${JSON.stringify(design.map((n) => n + ".check.ts"))},use:{launchOptions:{executablePath:process.env.CMA_E2E_BROWSER_PATH}}};`,
   );
   const git = (...args) =>
     execFileSync("git", args, {
@@ -391,7 +342,7 @@ for (const suite of ["shell", "design"])
     assert.ok(files.some((file) => file.endsWith(".png")));
     const receipt = JSON.parse(await readFile(join(output, "receipt.json")));
     assert.equal(receipt.status, "failed");
-    assert.equal(receipt.productionPreviewClosed, suite === "shell");
+    assert.equal(receipt.productionPreviewClosed, true);
     await closed(receipt.port);
   });
 
@@ -402,7 +353,7 @@ for (const suite of ["shell", "design", "task_home", "palette"])
     assert.equal(receipt.status, "passed");
     assert.equal(receipt.revision, f.revision);
     assert.equal(receipt.cases.length, { shell: 1, design: 2, task_home: 1, palette: 1 }[suite]);
-    assert.equal(receipt.productionPreviewClosed, suite === "shell");
+    assert.equal(receipt.productionPreviewClosed, true);
     await closed(receipt.port);
     await assert.rejects(runSuite(suite, f), /EEXIST/);
   });
@@ -436,10 +387,7 @@ for (const stage of ["startup", "browser"])
           return exists(
             stage === "browser"
               ? join(f.web, "dist/started")
-              : join(
-                  f.env.RUNNER_TEMP,
-                  `cma-p1-browser/${suite}/${suite === "design" ? "server.log" : "discovery.json"}`,
-                ),
+              : join(f.env.RUNNER_TEMP, `cma-p1-browser/${suite}/discovery.json`),
           );
         });
         const browserPid =
@@ -465,6 +413,6 @@ for (const stage of ["startup", "browser"])
               return error.code === "ESRCH";
             }
           });
-        assert.equal(receipt.productionPreviewClosed, suite === "shell");
+        assert.equal(receipt.productionPreviewClosed, true);
         await closed(receipt.port);
       });
