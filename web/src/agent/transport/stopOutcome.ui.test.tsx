@@ -1,6 +1,7 @@
 import '../../test/connectedAccounts';
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@cma/client';
 import { AgentSurface } from '../AgentSurface';
 import { useAgentController } from '../controller';
 import { CmaClientProvider } from '../../api/context';
@@ -135,6 +136,53 @@ it('keeps the Stop of an Agent while another Agent is open', async () => {
   view.unmount();
 });
 
+it('tells a takeover that the response is over, and asks only once', async () => {
+  const h = active();
+  h.observe.mockImplementation(async (responseId) =>
+    json({ ...observation(responseId, 1, 12), target_active: false }),
+  );
+  const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
+  for (const press of ['first', 'second'])
+    await act(async () => {
+      expect(await view.result.current.interruptForControl!(), press).toBe('over');
+    });
+  expect(h.observe).toHaveBeenCalledOnce();
+  expect(h.control).not.toHaveBeenCalled();
+  view.unmount();
+});
+
+it.each(['at once', 'after a wait'])(
+  'does not continue the Stop of an earlier response for the running one (%s)',
+  async (when) => {
+    saveStop('pending', undefined, 'resp_earlier');
+    const h = active();
+    h.observe.mockImplementation(async (responseId) =>
+      json({ ...observation(responseId, 1, 12), target_active: responseId === target.responseId }),
+    );
+    const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+    await waitFor(() => expect(h.streaming).toBe(true));
+    await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
+    await waitFor(() => expect(h.controlLookup).toHaveBeenCalledOnce());
+    await act(async () => {});
+    if (when === 'after a wait') {
+      vi.useFakeTimers();
+      h.currentUser.mockRejectedValueOnce(new ApiError(503, 'Busy', undefined, undefined, 60_000));
+      await act(() => view.result.current.interrupt());
+      expect(view.result.current.stop).toMatchObject({ phase: 'needs_recovery', action: 'retry' });
+      await act(() => h.advanceWithHeartbeats(60_000));
+      await act(() => view.result.current.continueStop!('retry'));
+    } else await act(() => view.result.current.interrupt());
+    // The earlier Stop still has its own step, "Recover pending request".
+    expect(view.result.current.actionError).toMatch(/^Recover your pending action before/);
+    expect(view.result.current.stop).toEqual({ phase: 'ready' });
+    expect(JSON.stringify(sessionStorage)).toContain('resp_earlier');
+    expect(h.observe).not.toHaveBeenCalled();
+    expect(h.control).not.toHaveBeenCalled();
+    view.unmount();
+  },
+);
+
 describe('a press while the server asked to wait', () => {
   it('tells a takeover that nothing was sent and when to try again', async () => {
     const h = active();
@@ -152,6 +200,7 @@ describe('a press while the server asked to wait', () => {
       withMessage: false,
       action: 'retry',
       retryAt: expect.any(Number),
+      waiting: true,
     };
     const first = await stop();
     expect(first).toEqual(waiting);

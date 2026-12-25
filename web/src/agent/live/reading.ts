@@ -26,7 +26,7 @@ import { historyOf, isReady, placeOf, unopened, type Ready } from './readyState'
 const REPAIR_MS = 5000;
 const LONGEST_REPAIR_MS = 30_000;
 
-/** The page has confirmed the account and its access to the Agent, and a person looks at it. */
+/** The page has confirmed the account and its access to the Agent. */
 export interface Access {
   /** The page's own number for the account and its rights. It is not a sign-in at the server. */
   readonly epoch: number;
@@ -34,19 +34,23 @@ export interface Access {
   readonly place?: Place;
   /** The page asks for the account again. Reads wait for that, but an open stream goes on. */
   readonly checking?: boolean;
+  /** Nobody looks at the page, so nothing is read. */
+  readonly hidden?: boolean;
 }
 
 export type Connect = (signal: AbortSignal, place?: Place) => Promise<Connected>;
 
 export interface ReadingOwner {
   readonly state: () => AgentResourceState;
-  readonly update: (change: (current: AgentResourceState) => AgentResourceState) => void;
+  /** `renewed`: the conversation was read from nothing, because somebody has asked for that. */
+  readonly update: (
+    change: (current: AgentResourceState) => AgentResourceState,
+    renewed?: boolean,
+  ) => void;
   /** `refusal` is why the stream has ended. */
   readonly stream: (state: StreamState, refusal?: unknown) => void;
   /** Events may have been missed, and the conversation is up to date again. */
   readonly reconnected: () => void;
-  /** The conversation was read from nothing, because a person or the older Stop asked for it. */
-  readonly renewed: () => void;
   /** The paused Sandbox runs again, and the details do not know it yet. */
   readonly resumed: (at: string) => void;
   readonly preparation: (view: PreparationView) => void;
@@ -73,6 +77,8 @@ export class Reading {
   private awaitingText = false;
   /** Someone asked for a new conversation and waits for it, also while attempts fail. */
   private requested = false;
+  /** That conversation is not complete yet. Its first text may be there already. */
+  private unfinished = false;
   /** Reads of the details in the order of their begin. An older one does not replace a newer one. */
   private reads = 0;
   private shownRead = 0;
@@ -164,6 +170,16 @@ export class Reading {
     this.preparation.changed();
   }
 
+  /** Whether a conversation that somebody asked for again is still being read. */
+  get rereading() {
+    return this.unfinished;
+  }
+
+  /** Absent before the first load, and in the older protocol. */
+  get commands() {
+    return this.connected?.connection.commands;
+  }
+
   private canFollow(state: Ready) {
     const { connection } = this.connected ?? {};
     return connection?.canFollow(state.conversation, historyOf(state)) ?? false;
@@ -186,8 +202,7 @@ export class Reading {
   }
 
   private beginAnew(state: AgentResourceState) {
-    this.startOver(state);
-    this.requested = true;
+    this.startOver(state, true);
     this.opening.request(agentReadRetryAt(state));
   }
 
@@ -230,6 +245,17 @@ export class Reading {
   }
 
   /**
+   * The server says that the running reply is over, but the stream has not said so. A new one
+   * starts from where the conversation is and brings what the other one has missed.
+   */
+  renewStream() {
+    this.endStream();
+    this.changed();
+    // The other one can have closed just now. Then the new one would wait first.
+    this.hurryStream();
+  }
+
+  /**
    * In the older protocol the answer to a message carries its events, and the stream pauses.
    * Absent in the other one.
    */
@@ -259,14 +285,14 @@ export class Reading {
     return true;
   }
 
-  private startOver(state: AgentResourceState) {
+  private startOver(state: AgentResourceState, requested = false) {
     this.opening.clear();
     this.details.clear();
     this.failures = 0;
     this.detailsFailed = false;
     this.detailsRetryAt = 0;
     this.awaitingText = false;
-    this.requested = false;
+    this.requested = this.unfinished = requested;
     this.arriving = false;
     this.owner.update(() => state);
   }
@@ -355,6 +381,7 @@ export class Reading {
           )
         : retrySchedule(error, this.failures).next;
     const retryAt = wait === undefined ? undefined : Date.now() + wait;
+    if (wait === undefined) this.unfinished = false;
     // What was on the screen before a new load stays, and its stream goes on.
     this.awaitingText = false;
     if (isIdentityChanged(error)) this.disconnect();
@@ -385,6 +412,10 @@ export class Reading {
     }
     const newer = this.shownRead > read;
     this.shownRead = Math.max(this.shownRead, read);
+    // Whoever asked still has the old conversation until the text of the new one is there.
+    const renewed = this.requested && (!kept || next !== undefined);
+    if (renewed) this.requested = false;
+    if (part.history !== 'loading') this.unfinished = false;
     this.owner.update((current) => {
       const held = isReady(current) ? current : undefined;
       const { detail, workspace } = held && newer ? held : part.details;
@@ -400,12 +431,8 @@ export class Reading {
         historyLoading: part.history === 'loading',
         historyUnavailable: part.history === 'unavailable',
       };
-    });
-    // Whoever asked still has the old conversation until the text of the new one is there.
-    if (!this.requested || (kept && !next)) return;
-    this.requested = false;
-    if (kept) this.owner.reconnected();
-    this.owner.renewed();
+    }, renewed);
+    if (renewed && kept) this.owner.reconnected();
   }
 
   private async readDetails(signal: AbortSignal): Promise<number | undefined> {

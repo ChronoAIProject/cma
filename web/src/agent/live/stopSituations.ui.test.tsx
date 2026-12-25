@@ -84,6 +84,12 @@ const returned: StopScreen = {
   button: 'Stop response (disabled)',
   describedAs: undefined,
 };
+const cannotStop = (reason: string): StopScreen => ({
+  ...canStop,
+  button: 'Stop response (disabled)',
+  describedAs: reason,
+  status: ['Working', reason],
+});
 const unreadable = 'We couldn’t check this action. Reload the conversation to try again.';
 const accountUnavailable = new ApiError(503, 'Busy', 'unavailable', undefined, 1000);
 const connectionLost = 'CMA could not be reached. Check your connection, then try again.';
@@ -134,43 +140,36 @@ const situations: Record<string, Situation> = {
       status: ['Working', 'Stop is unavailable because this turn has no bound response.'],
     },
   },
-  'the first reply is still being identified': {
-    open: { detail: firstReply, before: server.neverObserves },
-    sees: {
-      ...canStop,
-      button: 'Stop response (disabled)',
-      describedAs: 'Checking response controls…',
-      status: ['Working', 'Checking response controls…'],
-    },
-  },
-  'the first reply belongs to a runtime that cannot stop it': {
-    open: {
-      detail: firstReply,
-      before: (h) =>
-        server.observes(h, {
-          runtime_support: { cancel: false, steer: true, resolve_approval: true },
-        }),
-    },
-    sees: {
-      ...canStop,
-      button: 'Stop response (disabled)',
-      describedAs: 'This Agent’s runtime does not support stopping this response.',
-      status: ['Working', 'This Agent’s runtime does not support stopping this response.'],
-    },
-  },
-  'the first reply could not be verified': {
-    open: {
-      detail: firstReply,
-      before: (h) => h.observe.mockImplementation(async () => refusal(404, 'not_found')),
-    },
-    sees: {
-      ...canStop,
-      button: 'Stop response (disabled)',
-      describedAs: 'Could not verify Stop for this response.',
-      status: ['Working', 'Could not verify Stop for this response.'],
-    },
+  'the first reply is running': {
+    open: { detail: firstReply },
+    sees: canStop,
+    presses: { 'Stop response': [...stop, 'read the delivery'] },
   },
 
+  'pressed, the runtime cannot stop the response': {
+    arrange: async (stage) => {
+      server.observes(stage.h, {
+        runtime_support: { cancel: false, steer: true, resolve_approval: true },
+      });
+      await stage.press();
+    },
+    sees: cannotStop('This Agent’s runtime does not support stopping this response.'),
+  },
+  'pressed, the server does not let this person read the response for a while': {
+    arrange: async (stage) => {
+      stage.h.observe.mockImplementationOnce(async () => refusal(403, 'forbidden'));
+      await stage.press();
+    },
+    sees: { ...canStop, status: ['You do not have access to this Agent.', 'Working'] },
+    presses: { 'Stop response': [...stop, 'read the delivery'] },
+  },
+  'pressed, the response is no longer active on the server': {
+    arrange: async (stage) => {
+      server.observes(stage.h, { target_active: false });
+      await stage.press();
+    },
+    sees: cannotStop('This response is no longer active.'),
+  },
   'pressed, the server has not answered': {
     arrange: async (stage) => {
       server.neverAnswers(stage.h);
@@ -298,6 +297,27 @@ const situations: Record<string, Situation> = {
     },
     presses: { 'Stop response': [...stop, 'read the delivery'] },
   },
+  'the read before the request is refused and the server says when to return': {
+    arrange: async (stage) => {
+      stage.h.observe.mockImplementationOnce(async () => refusal(429, 'rate_limited', 5));
+      await stage.press();
+      expect(stopScreen()).toEqual(waiting);
+      await stage.wait(5000);
+    },
+    sees: waitOver,
+    presses: { 'Try stopping again': [...stop, 'read the delivery'] },
+  },
+  'the read before the request is refused for a moment': {
+    arrange: async (stage) => {
+      stage.h.observe.mockImplementationOnce(async () => refusal(503, 'unavailable'));
+      await stage.press();
+    },
+    sees: {
+      ...canStop,
+      status: ['CMA had a problem on its side. Try again in a moment.', 'Working'],
+    },
+    presses: { 'Stop response': [...stop, 'read the delivery'] },
+  },
   'the account check failed and the server says when to return': {
     arrange: async (stage) => {
       stage.h.currentUser.mockRejectedValue(accountUnavailable);
@@ -376,7 +396,7 @@ const situations: Record<string, Situation> = {
       server.observes(stage.h, { target_active: false });
       await stage.press('Try stopping again');
     },
-    sees: canStop,
+    sees: cannotStop('This response is no longer active.'),
   },
 
   'reopened with a saved Stop, the lookup is running': {
@@ -523,6 +543,17 @@ const situations: Record<string, Situation> = {
     },
     sees: unresolved,
     presses: { 'Try stopping again': [...sendAgain, 'read the delivery'] },
+  },
+  'access is back, and the server has the request that this interrupted': {
+    arrange: async (stage) => {
+      server.neverAnswers(stage.h);
+      await stage.press();
+      await stage.setAccess('checking');
+      server.admitted(stage.h);
+      await stage.setAccess('granted');
+      await stage.wait(1000);
+    },
+    sees: stopping,
   },
   'access is lost: another account signed in': {
     arrange: async (stage) => {
@@ -753,19 +784,18 @@ it('keeps the Stop on the page while "Check status" waits for a busy server, and
     new ApiError(429, 'Busy', 'rate_limited', undefined, 10_000),
   );
   const before = stage.requests.length;
-  // A conversation stays on the page while it is read again, and its Stop with it.
+  // A conversation stays on the page while it is read again, and its Stop with it. The read goes
+  // on by itself, so a person has nothing to press and nothing to wait for.
   const waiting = {
     header: 'Stopping',
     button: 'Stopping response (disabled)',
-    actions: ['Check status'],
+    actions: ['Checking… (disabled)'],
   };
   await stage.press('Check status');
   expect(stopScreen()).toMatchObject(waiting);
-  await stage.press('Check status');
   expect(stage.sent(before)).toEqual(['reload the conversation']);
   await stage.settle(9999);
-  // Nothing repeats the refused read before the time that the server named, also not the second
-  // press. The delivery of the Stop is another read and is asked about as often as before.
+  // Nothing repeats the refused read before the time that the server named. The delivery of the Stop is another read and is asked about as often as before.
   const once = ['reload the conversation', 'read the delivery'];
   expect(stage.sent(before)).toEqual(once);
   expect(stopScreen()).toMatchObject(waiting);
@@ -773,6 +803,53 @@ it('keeps the Stop on the page while "Check status" waits for a busy server, and
   expect(stage.sent(before)).toEqual([...once, ...once]);
   expect(stopScreen()).toEqual(overdue);
   expect(stage.h.control).toHaveBeenCalledOnce();
+  stage.close();
+});
+
+const streamsOf = (stage: Stage) =>
+  stage.requests.map(({ request }) => request).filter((request) => request.includes('/events?'));
+
+it('reads on from its place when the server says that the response is over', async () => {
+  const stage = await openStage();
+  server.observes(stage.h, { target_active: false });
+  const first = streamsOf(stage);
+  expect(first).toHaveLength(1);
+  await stage.press();
+  // The open stream has not brought the end. The new one asks for the same place again.
+  expect(streamsOf(stage)).toEqual([...first, ...first]);
+  expect(stage.h.cancel).toHaveBeenCalledOnce();
+  const over = cannotStop('This response is no longer active.');
+  expect(stopScreen()).toEqual(over);
+  // It has not brought the end either. Nothing else is tried without another press.
+  await stage.wait(60_000);
+  expect(streamsOf(stage)).toHaveLength(2);
+  expect(stopScreen()).toEqual(over);
+  await stage.end('turn_completed');
+  expect(stopScreen()).toEqual(gone);
+  stage.close();
+});
+
+it('reads on without a wait if the stream has closed just before that answer', async () => {
+  const stage = await openStage();
+  server.observes(stage.h, { target_active: false });
+  await act(async () => stage.h.end());
+  expect(streamsOf(stage)).toHaveLength(1);
+  // No time passes during the press. By itself the next stream would come after 250 ms.
+  await stage.press();
+  expect(streamsOf(stage)).toHaveLength(2);
+  expect(stopScreen()).toEqual(cannotStop('This response is no longer active.'));
+  stage.close();
+});
+
+it('offers Stop for the next response after the server refused it for this one', async () => {
+  const stage = await openStage();
+  server.observes(stage.h, { target_active: false });
+  await stage.press();
+  expect(stopScreen()).toMatchObject({ describedAs: 'This response is no longer active.' });
+  await stage.end('turn_completed');
+  await stage.startNext();
+  expect(stopScreen()).toEqual(canStop);
+  expect(stage.h.control).not.toHaveBeenCalled();
   stage.close();
 });
 

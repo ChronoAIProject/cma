@@ -1,4 +1,5 @@
-const LONGEST_TIMER_MS = 2 ** 31 - 1;
+/** A timer that is set for longer runs at once. */
+export const LONGEST_TIMER_MS = 2 ** 31 - 1;
 
 /**
  * One kind of read. It runs when it is due, never twice at once, only while it is permitted and
@@ -28,9 +29,9 @@ export class DueRead {
     this.watch();
   }
 
-  /** Nobody may run it before this time. */
+  /** Nobody may run it before this time. Of several times the latest counts. */
   holdUntil(time: number) {
-    this.earliest = time;
+    this.earliest = Math.max(this.earliest, time);
   }
 
   permit(permitted: boolean) {

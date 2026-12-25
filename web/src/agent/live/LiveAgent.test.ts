@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../../api/client';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT } from '../../test/agent';
 import { createReadRuntime } from '../../data/readRuntime';
@@ -7,7 +8,9 @@ import type { AgentResourceState } from '../controllerTypes';
 import { conversationFromTranscript, type ConversationState } from '../conversation';
 import type { AgentV2Session } from '../transport/client';
 import { agentTransportJournal } from '../transport/journal';
-import { LiveAgents, type LiveAgent } from './LiveAgent';
+import type { Commands, Connection } from './connection';
+import { LiveAgent, LiveAgents } from './LiveAgent';
+import { confirmed } from './openLive.fixture';
 import { STOP_OVERDUE_MS } from './stop';
 
 type Ready = Extract<AgentResourceState, { status: 'ready' }>;
@@ -37,7 +40,11 @@ function ready(conversation: Partial<ConversationState> = running, v2 = session(
     status: 'ready',
     detail: { ...AGENT_DETAIL, id: 'agt_1' },
     workspace: workspaceFixture(),
-    conversation: { ...conversationFromTranscript(AGENT_TRANSCRIPT), ...conversation },
+    conversation: {
+      ...conversationFromTranscript(AGENT_TRANSCRIPT),
+      agentCursor: 'position 1',
+      ...conversation,
+    },
     v2,
   };
 }
@@ -70,7 +77,7 @@ describe('snapshot', () => {
     agent.subscribe(changed);
     const first = agent.snapshot();
     agent.update((state) => state);
-    agent.report({ type: 'time' });
+    agent.report({ type: 'time', at: Date.now() });
     agent.report({ type: 'pressed', target: { ...target, responseId: 'resp_9' } });
     expect(agent.snapshot()).toBe(first);
     expect(changed).not.toHaveBeenCalled();
@@ -183,12 +190,39 @@ describe('Stop', () => {
   it('lets only the newest request report its end', () => {
     const { agent } = open(ready());
     const first = agent.requestStop({ type: 'pressed', target })!;
-    const second = agent.requestStop({ type: 'pressed', target })!;
+    const second = agent.requestStop({ type: 'pressed', target, takeover: true })!;
     first({});
     expect(phase(agent)).toBe('sending');
     second({ saved: [{ state: 'repeatable' }] });
     first({ saved: accepted });
     expect(phase(agent)).toBe('needs_recovery');
+  });
+
+  it('offers the next step by itself once the time that the server has named is over', () => {
+    const { agent, close } = open(ready());
+    const again = { type: 'continued', target, action: 'retry' } as const;
+    const refuse = (seconds: number) =>
+      agent.requestStop({ type: 'pressed', target, takeover: true })!({
+        retryAt: Date.now() + seconds * 1000,
+      });
+    refuse(5);
+    const changed = vi.fn();
+    agent.subscribe(changed);
+    vi.advanceTimersByTime(4999);
+    expect(agent.snapshot().stop).toMatchObject({ phase: 'needs_recovery', waiting: true });
+    expect(agent.requestStop(again)).toBeUndefined();
+    expect(changed).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(agent.snapshot().stop).toMatchObject({ phase: 'needs_recovery', waiting: undefined });
+
+    // The time goes on while another Agent is open.
+    refuse(5);
+    close();
+    vi.advanceTimersByTime(5000);
+    agent.start();
+    vi.advanceTimersByTime(0);
+    expect(agent.requestStop(again)).toBeTypeOf('function');
   });
 
   it('answers a press with nothing while a Stop is on its way', () => {
@@ -201,6 +235,16 @@ describe('Stop', () => {
     // Nothing was registered, so the end of the response concerns nobody.
     agent.update(ready({ activeRunId: undefined, lastClosedResponse: running.responseBinding }));
     expect(ended).not.toHaveBeenCalled();
+  });
+
+  it('keeps a refusal until the conversation was read again', () => {
+    const { agent } = open(ready());
+    agent.requestStop({ type: 'pressed', target })!({ refused: 'unsupported' });
+    agent.update(ready());
+    expect(agent.snapshot().stop).toEqual({ phase: 'unavailable', reason: 'unsupported' });
+    expect(agent.requestStop({ type: 'pressed', target })).toBeUndefined();
+    agent.update(ready(), true);
+    expect(phase(agent)).toBe('ready');
   });
 
   it('cancels a request whose response ended and clears its record', () => {
@@ -245,4 +289,107 @@ describe('Stop', () => {
     agent.update(ready(running, v2));
     expect(phase(agent)).toBe('failed');
   });
+});
+
+describe('a Stop that was saved without an answer', () => {
+  const advance = (ms = 0) => vi.advanceTimersByTimeAsync(ms);
+  const checkingAccess = { ...confirmed, checking: true };
+
+  /** The Agent opens with such a Stop. The server refuses the lookup, or does not answer. */
+  async function opened(refusal?: ApiError) {
+    const v2 = session();
+    save(v2);
+    const { conversation, detail, workspace } = ready(running, v2);
+    const findStop = vi.fn<Commands['findStop']>(
+      (signal) =>
+        new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason as Error));
+        }),
+    );
+    if (refusal) findStop.mockRejectedValueOnce(refusal);
+    const connection: Connection = {
+      load: async (_, show) =>
+        show({ details: { detail, workspace }, history: 'complete', change: () => conversation }),
+      readDetails: async () => ({ detail, workspace }),
+      readDetail: async () => detail,
+      canFollow: () => true,
+      follow: () => new Promise(() => {}),
+      commands: { status: () => new Promise(() => {}), findStop },
+      session: v2,
+    };
+    const connect = async () => ({ connection });
+    const agent = new LiveAgent('agt_1', { status: 'loading' }, vi.fn(), connect, vi.fn());
+    const start = () => {
+      const close = agent.start();
+      agent.permit(confirmed);
+      return close;
+    };
+    const close = start();
+    await advance();
+    expect(findStop).toHaveBeenCalledOnce();
+    expect(phase(agent)).toBe(refusal ? 'needs_recovery' : 'checking');
+    return { agent, v2, findStop, start, close };
+  }
+
+  it('leaves the answer to a person who asks before the lookup can go on', async () => {
+    const { agent, v2, findStop } = await opened();
+    agent.permit(checkingAccess);
+    await advance();
+    expect(phase(agent)).toBe('needs_recovery');
+    const end = agent.requestStop({ type: 'continued', target, action: 'check' })!;
+    agent.permit(confirmed);
+    await advance(5000);
+    expect(findStop).toHaveBeenCalledOnce();
+    v2.journal.acceptedControl('one', 'cmd_stop');
+    end({ saved: accepted });
+    expect(phase(agent)).toBe('stopping');
+  });
+
+  it('looks again each time access comes back, but not after a check of the access', async () => {
+    const { agent, findStop } = await opened(new ApiError(500, 'Broken'));
+    agent.permit(checkingAccess);
+    agent.permit(confirmed);
+    await advance();
+    expect(findStop).toHaveBeenCalledOnce();
+    agent.permit(undefined);
+    agent.permit(checkingAccess);
+    await advance();
+    expect(findStop).toHaveBeenCalledOnce();
+    agent.permit(confirmed);
+    await advance();
+    expect(findStop).toHaveBeenCalledTimes(2);
+  });
+
+  it('goes on with the lookup if access is confirmed before that has noticed the end', async () => {
+    const { agent, findStop } = await opened();
+    agent.permit(checkingAccess);
+    agent.permit(confirmed);
+    await advance();
+    expect(findStop).toHaveBeenCalledTimes(2);
+    expect(phase(agent)).toBe('checking');
+  });
+
+  it.each(['a person', 'the lookup'])(
+    'keeps the time that the server has named to %s, also over another Agent',
+    async (who) => {
+      const busy = new ApiError(429, 'Busy', 'rate_limited', undefined, 20_000);
+      const { agent, findStop, start, close } = await opened(
+        who === 'the lookup' ? busy : undefined,
+      );
+      if (who === 'a person') {
+        agent.permit(checkingAccess);
+        await advance();
+        const end = agent.requestStop({ type: 'continued', target, action: 'check' })!;
+        agent.permit(confirmed);
+        end({ saved: [{ state: 'unanswered' }], retryAt: Date.now() + 20_000 });
+      }
+      close();
+      await advance(5000);
+      start();
+      await advance(14_999);
+      expect(findStop).toHaveBeenCalledOnce();
+      await advance(1);
+      expect(findStop).toHaveBeenCalledTimes(2);
+    },
+  );
 });

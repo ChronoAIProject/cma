@@ -1,4 +1,5 @@
 import type { AgentResourceState } from './controllerTypes';
+import type { StopUnavailable } from './live';
 
 // Roll back the v2 early-control boundary without changing history hydration.
 const LIVE_HEAD_CONTROLS_ENABLED = true;
@@ -30,16 +31,6 @@ export function controlBaselineReady(
   return !state.historyLoading && !state.historyUnavailable;
 }
 
-export type ResponseControlAvailability =
-  | 'available'
-  | 'checking'
-  | 'checking-access'
-  | 'check-failed'
-  | 'inactive'
-  | 'unsupported'
-  | 'unbound'
-  | 'denied';
-
 export function controlsUnavailable(
   state: AgentResourceState,
   hasV2Session: boolean,
@@ -51,14 +42,14 @@ export function controlsUnavailable(
   );
 }
 
-export function responseControlAvailability(
+/** Why the running response cannot be stopped now, as far as the page knows without asking. */
+export function stopHindrance(
   state: AgentResourceState,
   agentId: string | undefined,
   suspended = false,
-): ResponseControlAvailability {
+): Extract<StopUnavailable, 'checking' | 'checking-access' | 'unbound'> | undefined {
   if (suspended) return 'checking-access';
   if (!controlBaselineReady(state, agentId) || state.status !== 'ready') return 'checking';
   if (state.v2 !== undefined && state.conversation.responseBinding === undefined)
     return state.historyLoading || state.historyUnavailable ? 'checking' : 'unbound';
-  return 'available';
 }

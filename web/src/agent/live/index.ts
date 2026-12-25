@@ -10,6 +10,7 @@ export {
   stopWaitText,
   type StopAction,
   type StopContinuation,
+  type StopRefusal,
   type StopState,
   type StopTarget,
   type StopUnavailable,

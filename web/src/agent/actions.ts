@@ -437,6 +437,7 @@ export function useAgentActions({
           setInitialSend(false);
           setRequestRevision((value) => value + 1);
         }
+        live.requestEnded();
       }
     },
     [
@@ -512,7 +513,6 @@ export function useAgentActions({
     options,
     live,
     displayed,
-    controlsReady: () => ownsAction() && !commandsBlocked && !currentCommandsBlocked.current,
     reportFailure,
   });
   const recoverPending = async () => {

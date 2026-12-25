@@ -1,4 +1,4 @@
-import type { V2AgentEventItem } from '@cma/client';
+import type { V2AgentEventItem, V2CommandStatus } from '@cma/client';
 import type { AgentDetail, AgentLiveEvent, WorkspaceDetail } from '../../api/types';
 import type { ConversationState } from '../model';
 import type { AgentV2Session } from '../transport/client';
@@ -65,6 +65,14 @@ export type StreamFact =
       readonly about?: { readonly news: 'prepared' | 'resumed'; readonly at: string };
     };
 
+/** What became of the actions that this tab has saved. Nothing here sends or repeats one. */
+export interface Commands {
+  /** Fails if the answer belongs to another command. */
+  readonly status: (commandId: string, signal: AbortSignal) => Promise<V2CommandStatus>;
+  /** Looks for the answer to the saved Stop that has none, and saves what it finds. */
+  readonly findStop: (signal: AbortSignal) => Promise<void>;
+}
+
 /**
  * One conversation on the server, in the protocol this tab has chosen. A call makes its requests
  * once. It never waits, repeats or shows anything, and what it reports belongs to the account
@@ -89,6 +97,8 @@ export interface Connection {
     from: ConversationState,
     report: (fact: StreamFact) => void,
   ) => (event: AgentLiveEvent) => void;
+  /** Absent in the older protocol, whose stream says everything about an action. */
+  readonly commands?: Commands;
   /** For everything that is sent. This connection only reads. */
   readonly session?: AgentV2Session;
 }

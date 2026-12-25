@@ -41,7 +41,6 @@ function takeoverProgress(stop: StopState): {
         case 'checking':
         case 'checking-access':
           return { stopping: true };
-        case 'check-failed':
         case 'inactive':
         case 'unsupported':
         case 'unbound':

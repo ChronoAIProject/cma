@@ -13,6 +13,7 @@ import {
   type StopEvent,
   type StopRequest,
   type StopState,
+  type StopStep,
 } from './stop';
 
 const target = { turn: '1', responseId: 'resp_1' };
@@ -26,7 +27,12 @@ const stopping = {
   overdue: false,
   delivery: 'pending',
 } as const satisfies StopRequest;
-const recovery = { phase: 'needs_recovery', withMessage: false, retryAt: undefined } as const;
+const recovery = {
+  phase: 'needs_recovery',
+  withMessage: false,
+  retryAt: undefined,
+  waiting: undefined,
+} as const;
 const phases = {
   ready: { phase: 'ready' },
   sending: { phase: 'sending', withMessage: false },
@@ -158,12 +164,12 @@ const table: Record<string, Row> = {
     changes: {},
   },
   'just under 30 seconds passed': {
-    event: { type: 'time' },
+    event: { type: 'time', at: 0 },
     now: STOP_OVERDUE_MS - 1,
     changes: {},
   },
   '30 seconds passed': {
-    event: { type: 'time' },
+    event: { type: 'time', at: 0 },
     now: STOP_OVERDUE_MS,
     changes: { stopping: 'overdue' },
   },
@@ -218,7 +224,7 @@ describe('every phase and every event', () => {
     expect(settle({ state: 'repeatable', retryAt: 40 }, 90)).toMatchObject({ retryAt: 90 });
     expect(settle({ state: 'repeatable', retryAt: 90 }, 40)).toMatchObject({ retryAt: 90 });
     expect(settle({ state: 'unanswered' }, 40)).toMatchObject({ action: 'check', retryAt: 40 });
-    const wait = { ...recovery, action: 'retry', retryAt: 40 };
+    const wait = { ...recovery, action: 'retry', retryAt: 40, waiting: true };
     expect(settle(undefined, 40)).toEqual(wait);
     // An earlier Stop that failed is still saved.
     expect(settle({ state: 'accepted', commandId: 'cmd_a' }, 40, 'failed')).toEqual(wait);
@@ -228,7 +234,7 @@ describe('every phase and every event', () => {
     const sent = changeStop(at('ready'), { type: 'pressed', target, withMessage: true }, 0);
     const saved = [{ state: 'accepted', commandId: 'cmd_a', withMessage: true }] as const;
     const waiting = changeStop(sent, { type: 'settled', target, saved }, 0);
-    expect(changeStop(waiting, { type: 'time' }, 10 * STOP_OVERDUE_MS)).toBe(waiting);
+    expect(changeStop(waiting, { type: 'time', at: 0 }, 10 * STOP_OVERDUE_MS)).toBe(waiting);
     const failed = changeStop(
       waiting,
       { type: 'delivery', target, commandId: 'cmd_a', result: 'failed' },
@@ -365,13 +371,130 @@ describe('a plain Stop and a message that interrupts the same response', () => {
       >[1]);
     for (const phase of allPhases) {
       const waits = phase === 'stopping' || phase === 'overdue';
-      expect(may(phase, {}), phase).toBe(!waits);
+      expect(may(phase, { takeover: true }), phase).toBe(!waits);
       expect(may(phase, { type: 'continued', action: 'retry' }), phase).toBe(!waits);
       expect(may(phase, { type: 'continued', action: 'check' }), phase).toBe(true);
       expect(may(phase, { withMessage: true }), phase).toBe(true);
       expect(may(phase, { target: other }), phase).toBe(true);
     }
   });
+});
+
+describe('what is offered is taken, and nothing else', () => {
+  const ends: Record<string, readonly SavedStop[]> = {
+    'nothing saved': [],
+    'no answer': unanswered,
+    refused: repeatable,
+    'a message without an answer': [{ state: 'unanswered', withMessage: true }],
+    'a refused message': [{ state: 'repeatable', withMessage: true }],
+  };
+  const waited = (saved: readonly SavedStop[]) =>
+    changeStop(at('sending'), { type: 'settled', target, saved, retryAt: 40 }, 0);
+  const passed = (stop: Stop, at: number) => changeStop(stop, { type: 'time', at }, 0);
+  const states: Record<string, Stop> = {
+    ...Object.fromEntries(allPhases.map((phase) => [phase, at(phase)])),
+    ...Object.fromEntries(
+      Object.entries(ends).flatMap(([name, saved]) => [
+        [`${name}, no time`, changeStop(at('sending'), { type: 'settled', target, saved }, 0)],
+        [`${name}, before the time`, passed(waited(saved), 39)],
+        [`${name}, at the time`, passed(waited(saved), 40)],
+      ]),
+    ),
+  };
+
+  it.each(Object.entries(states))('%s', (name, stop) => {
+    const { enabled, next } = stopView(stopState(stop));
+    expect(mayRequestStop(stop, { type: 'pressed', target })).toBe(enabled);
+    const steps = (['check', 'retry'] as const).filter((action) => action === next?.action);
+    for (const action of steps)
+      expect(mayRequestStop(stop, { type: 'continued', target, action })).toBe(!next?.waiting);
+    if (!name.endsWith('before the time')) return;
+    expect(enabled).toBe(false);
+    for (const event of [
+      { type: 'pressed', target, takeover: true },
+      { type: 'continued', target, action: 'check' },
+      { type: 'continued', target, action: 'retry' },
+    ] as const)
+      expect(mayRequestStop(stop, event), event.type).toBe(false);
+  });
+
+  it.each(Object.entries(ends))('keeps the time when this is read again: %s', (_, saved) => {
+    const again = changeStop(waited(saved), { type: 'restored', target, saved }, 0);
+    expect(stopView(stopState(passed(again, 39))).enabled).toBe(false);
+    expect(stopState(again)).toMatchObject({ retryAt: 40, waiting: true });
+    const over = changeStop(passed(again, 40), { type: 'restored', target, saved }, 0);
+    expect(stopState(over)).not.toHaveProperty('waiting', true);
+  });
+
+  it('does not hold another response to the time that was named for this one', () => {
+    const next = changeStop(waited(repeatable), { type: 'response', target: other }, 0);
+    expect(stopView(stopState(next)).enabled).toBe(true);
+    expect(mayRequestStop(next, { type: 'pressed', target: other })).toBe(true);
+  });
+});
+
+describe('a response that cannot be stopped now', () => {
+  const press = { type: 'pressed', target } as const;
+
+  it.each(['checking', 'checking-access', 'unbound'] as const)(
+    'takes no press, but a message that interrupts it (%s)',
+    (reason) => {
+      const blocked = changeStop(at('ready'), { type: 'availability', reason }, 0);
+      expect(mayRequestStop(blocked, press)).toBe(false);
+      expect(mayRequestStop(blocked, { ...press, withMessage: true })).toBe(true);
+    },
+  );
+
+  it('takes the next step only when the time that the server has named is over', () => {
+    const waiting = changeStop(
+      at('sending'),
+      { type: 'settled', target, saved: [{ state: 'repeatable', retryAt: 5 }] },
+      0,
+    );
+    const later = (at: number) => changeStop(waiting, { type: 'time', at }, 0);
+    const again = { type: 'continued', target, action: 'retry' } as const;
+    for (const step of [{ ...press, takeover: true }, again]) {
+      expect(mayRequestStop(waiting, step)).toBe(false);
+      expect(mayRequestStop(later(4), step)).toBe(false);
+      expect(mayRequestStop(later(5), step)).toBe(true);
+    }
+  });
+
+  it.each(['inactive', 'unsupported'] as const)(
+    'keeps what a press has learned until there is another response or a new reading (%s)',
+    (refused) => {
+      const learned = changeStop(at('sending'), { type: 'settled', target, refused }, 0);
+      expect(stopState(learned)).toEqual({ phase: 'unavailable', reason: refused });
+      expect(stopView(stopState(learned))).toMatchObject({
+        enabled: false,
+        text: expect.any(String) as string,
+      });
+      expect(mayRequestStop(learned, press)).toBe(false);
+      const again: readonly StopEvent[] = [
+        { type: 'response', target: other },
+        { type: 'renewed' },
+      ];
+      for (const event of again)
+        expect(stopState(changeStop(learned, event, 0))).toEqual(phases.ready);
+      expect(stopState(changeStop(learned, { type: 'availability' }, 0))).toEqual(
+        stopState(learned),
+      );
+    },
+  );
+});
+
+it('offers "Check status" again only after the conversation was read', () => {
+  const next = { action: 'reload', label: 'Check status' };
+  for (const phase of ['overdue', 'failed'] as const) {
+    const before = at(phase);
+    expect(stopView(stopState(before)).next).toEqual(next);
+    const reading = changeStop(before, { type: 'rereading', active: true }, 0);
+    expect(stopView(stopState(reading)).next).toEqual({ ...next, working: true });
+    // One object for one state, because screens compare it.
+    expect(stopState(reading)).toBe(stopState(reading));
+    const after = changeStop(reading, { type: 'rereading', active: false }, 0);
+    expect(stopState(after)).toBe(stopState(before));
+  }
 });
 
 describe('a Stop of the older protocol, which names no command', () => {
@@ -382,7 +505,7 @@ describe('a Stop of the older protocol, which names no command', () => {
       { type: 'settled', target: early, saved: [{ state: 'accepted' }] },
       now,
     );
-  const late = changeStop(accept(0), { type: 'time' }, STOP_OVERDUE_MS);
+  const late = changeStop(accept(0), { type: 'time', at: 0 }, STOP_OVERDUE_MS);
 
   it('can be asked again only after 30 seconds', () => {
     const waiting = accept(0);
@@ -516,8 +639,7 @@ function world(seed: number) {
   let running: Response | undefined = target;
   let plain: Kept | undefined;
   let message: Kept | undefined;
-  let request:
-    { kind: 'press' | 'check' | 'retry'; withMessage: boolean; target: Response } | undefined;
+  let request: { kind: StopStep; withMessage: boolean; target: Response } | undefined;
   /** Accepted commands of this response that this page has heard of, and those that failed. */
   let heard: string[] = [];
   let failed: string[] = [];
@@ -528,7 +650,7 @@ function world(seed: number) {
   let now = 0;
   let stop = changeStop(noStop, { type: 'response', target: running }, now);
   const report = (event: StopEvent) => {
-    stop = changeStop(stop, event, now);
+    stop = changeStop(changeStop(stop, event, now), { type: 'time', at: now }, now);
   };
   const saved = (about = running) =>
     [message, plain].flatMap((record) => (record && record.response === about ? [record] : []));
@@ -537,14 +659,14 @@ function world(seed: number) {
     saved().flatMap((record) => (record.state === 'accepted' ? [record.commandId!] : []));
   const arriving = (commands: readonly string[]) => commands.filter((id) => !failed.includes(id));
 
-  const begin = (kind: 'press' | 'check' | 'retry', withMessage = false) => {
+  const begin = (kind: StopStep, withMessage = false) => {
     // A message is continued for the response it was sent for.
     const about = withMessage && kind === 'retry' ? message?.response : running;
     if (!about || request) return;
     const event: StopEvent =
-      kind === 'press'
-        ? { type: 'pressed', target: about, withMessage }
-        : { type: 'continued', target: about, action: kind, withMessage };
+      kind === 'check' || kind === 'retry'
+        ? { type: 'continued', target: about, action: kind, withMessage }
+        : { type: 'pressed', target: about, withMessage, takeover: kind === 'takeover' };
     if (!mayRequestStop(stop, event)) return;
     request = { kind, withMessage, target: about };
     // The tab refuses a plain Stop while a message is unresolved.
@@ -604,7 +726,7 @@ function world(seed: number) {
       if (stopView(stopState(stop)).enabled) begin('press');
     },
     // The desktop can ask at any time.
-    takeover: () => begin('press'),
+    takeover: () => begin('takeover'),
     message: () => {
       if (!unresolved()) begin('press', true);
     },
@@ -631,7 +753,7 @@ function world(seed: number) {
     },
     wait: () => {
       now += 10_000;
-      report({ type: 'time' });
+      report({ type: 'time', at: now });
     },
     reopen: () => {
       // The page forgets everything except the saved records.
@@ -721,6 +843,20 @@ describe('random sequences', () => {
       if (['sending', 'checking', 'retrying'].includes(state.phase))
         expect(request, story).toBeDefined();
     });
+  });
+
+  it('takes a step exactly when it is offered', () => {
+    let waits = 0;
+    everyStep(({ stop, state, running }, story) => {
+      if (!running) return;
+      const { enabled, next } = stopView(state);
+      expect(mayRequestStop(stop, { type: 'pressed', target: running }), story).toBe(enabled);
+      if (next?.action !== 'check' && next?.action !== 'retry') return;
+      const step = { type: 'continued', target: running, action: next.action } as const;
+      expect(mayRequestStop(stop, step), story).toBe(!next.waiting);
+      if (next.waiting) waits += 1;
+    });
+    expect(waits).toBeGreaterThan(100);
   });
 
   it('never offers a new Stop while a request is unresolved', () => {

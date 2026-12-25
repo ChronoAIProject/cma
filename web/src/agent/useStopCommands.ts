@@ -1,9 +1,8 @@
 import { startAction, type AgentActionOptions } from './actionOptions';
 import type { AgentResourceState } from './controllerTypes';
-import { sameResponse, savedStops, type StopAction, type StopContinuation } from './live';
+import { sameResponse, savedStops, stopView, type StopAction, type StopContinuation } from './live';
 import { runId } from './transport/runId';
 import { continueV2Stop, serverRetryAt, submitV2Control } from './transport/controls';
-import { backgrounded } from './transport/stopObservation';
 
 /** `over`: the response had already ended. Anything else shows in the Stop state. */
 export type StopRequestResult = 'requested' | 'over';
@@ -25,7 +24,6 @@ interface StopCommandOptions extends Pick<
   | 'live'
   | 'displayed'
 > {
-  readonly controlsReady: () => boolean;
   /** `explained`: the Stop state already says what happened. */
   readonly reportFailure: (error: unknown, signal: AbortSignal, explained: boolean) => void;
 }
@@ -68,13 +66,13 @@ export function useStopCommands({
   options,
   live,
   displayed,
-  controlsReady,
   reportFailure,
 }: StopCommandOptions) {
   /** Stop may replace a message that is still being sent, but no other action. */
   const refusal = () => {
     if (!sameStopResponse(displayed, stateRef.current)) return 'This response is no longer active.';
-    if (!controlsReady()) return 'Agent activity is still loading. Try again when it is available.';
+    const { stop } = live.snapshot();
+    if (stop.phase === 'unavailable') return stopView(stop).text;
     if (actionAbortRef.current !== undefined && actionKindRef.current !== 'send')
       return 'Another Agent action is still being confirmed.';
   };
@@ -83,24 +81,27 @@ export function useStopCommands({
     action: 'press' | StopContinuation,
     takeover = false,
   ): Promise<StopRequestResult> => {
+    const before = live.snapshot().stop;
+    // The desktop wants the response to end, and the server says that it has.
+    if (before.phase === 'unavailable' && before.reason === 'inactive') return 'over';
     const refused = refusal();
     if (refused !== undefined) throw new Error(refused);
     const current = stateRef.current;
     const target = live.running;
     if (!activeTurn || agentId === undefined || !target || current.status !== 'ready')
       return 'over';
-    const { stop } = live.snapshot();
-    // The desktop can ask while the conversation still counts down.
-    if (stop.phase === 'needs_recovery' && (stop.retryAt ?? 0) > Date.now()) return 'requested';
     const session = current.v2;
     const end = live.requestStop(
-      action === 'press' ? { type: 'pressed', target } : { type: 'continued', target, action },
+      action === 'press'
+        ? { type: 'pressed', target, takeover }
+        : { type: 'continued', target, action },
       () => {
         controller.abort();
         release();
       },
     );
-    // A Stop is on its way already. The desktop waits for the same end of the response.
+    // A Stop is on its way already, or the conversation counts down until the next one. The
+    // desktop waits for the same end of the response.
     if (!end) return 'requested';
     actionAbortRef.current?.abort();
     const { controller, release } = startAction(
@@ -111,8 +112,12 @@ export function useStopCommands({
     try {
       if (session) {
         const saved = session.journal.readControl();
-        const repeats = saved?.commandId === null && saved.body.command.type === 'cancel';
-        // A wait can end before anything was saved. Then "Try stopping again" is a first request.
+        // A wait can end before anything was saved for this response. Then "Try stopping again" is
+        // a first request, also if a Stop of an earlier response still has no answer.
+        const repeats =
+          saved?.commandId === null &&
+          saved.body.command.type === 'cancel' &&
+          saved.responseId === target.responseId;
         const outcome =
           action === 'check' || (action === 'retry' && repeats)
             ? await continueV2Stop(session, signal, action)
@@ -126,7 +131,13 @@ export function useStopCommands({
         end({
           saved: savedStops(session.journal.saved, target),
           retryAt: outcome.kind === 'waiting' ? outcome.retryAt : undefined,
+          refused: outcome.kind === 'refused' ? outcome.reason : undefined,
         });
+        if (outcome.kind === 'refused' && outcome.reason === 'inactive') return 'over';
+        const { stop } = live.snapshot();
+        // The button gives the reason. The desktop has to show it itself.
+        if (takeover && outcome.kind === 'refused' && stop.phase === 'unavailable')
+          throw new Error(stopView(stop).text);
         return outcome.kind === 'over' ? 'over' : 'requested';
       }
       // The key names the response. The server would answer an older one without a new Stop.
@@ -164,7 +175,7 @@ export function useStopCommands({
     interruptForControl: () => request('press', true),
     continueStop: async (action: StopAction) => {
       if (action !== 'reload') return unlessRefused(action);
-      if (!backgrounded() && sameStopResponse(displayed, stateRef.current)) reload();
+      if (!document.hidden && sameStopResponse(displayed, stateRef.current)) reload();
     },
   };
 }

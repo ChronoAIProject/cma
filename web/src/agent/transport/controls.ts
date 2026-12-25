@@ -101,12 +101,14 @@ async function submitV2ControlAttempt(
         timeoutMs: recovery.timeoutMs,
       });
     });
-    if (observed.target?.turn_sequence !== target.turnSequence || !observed.target_active)
+    if (observed.target?.turn_sequence !== target.turnSequence || !observed.target_active) {
+      if (command.type === 'cancel') return { kind: 'refused', reason: 'inactive' };
       throw new Error(
         'This response is no longer active. Its recorded outcome is available in the conversation.',
       );
+    }
     if (command.type === 'cancel' && !observed.runtime_support.cancel)
-      throw new Error('This Agent’s runtime does not support stopping this response.');
+      return { kind: 'refused', reason: 'unsupported' };
     beforeFreshSubmit?.();
     const prepared: ControlRecord = {
       key,
@@ -141,7 +143,6 @@ async function submitV2ControlAttempt(
       throw error;
     if (allowRevisionRetry && !recovery.retried && controlNotAdmitted(error)) {
       session.journal.refusedControl(intent.key);
-      session.takeFirstReplyControls();
       return submitV2ControlAttempt(
         session,
         target,
@@ -162,15 +163,6 @@ export async function observeCancelTarget(
   target: NonNullable<ConversationState['responseBinding']>,
   recovery: RequestRecovery,
 ) {
-  const prior = session.takeFirstReplyControls();
-  if (
-    prior?.target?.response_id === target.responseId &&
-    prior.target.turn_sequence === target.turnSequence &&
-    prior.response.receipt.command_id === target.commandId
-  ) {
-    await session.authorizeCancel(recovery.signal);
-    return prior;
-  }
   const observed = await readCancelControls(session, target.responseId, recovery);
   if (observed.response.receipt.command_id !== target.commandId)
     throw new Error(
@@ -357,7 +349,7 @@ async function observeOriginalStop(
     (sourceCommandId !== undefined && controls.response.receipt.command_id !== sourceCommandId)
   ) {
     session.journal.updatePendingStop(intent.key, null);
-    return { kind: 'over' };
+    return { kind: 'refused', reason: 'inactive' };
   }
   return { kind: 'active', controls };
 }

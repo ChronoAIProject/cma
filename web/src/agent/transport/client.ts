@@ -1,13 +1,5 @@
-import {
-  ApiError,
-  type Cma,
-  type V2ResponseReceipt,
-  type V2ResponseControls,
-  type AnswerContext,
-} from '@cma/client';
+import { ApiError, type Cma, type V2ResponseReceipt, type AnswerContext } from '@cma/client';
 import type { ReadOptions } from '../../api/client';
-import { currentTransportUser } from '../../auth/retryMetadata';
-import { foregroundAccount, readAuthority, type ReadRuntime } from '../../data/readRuntime';
 import {
   agentTransportJournal,
   guardAgentTransportIdentity,
@@ -33,10 +25,8 @@ export interface AgentTransportOptions {
 }
 
 export class AgentV2Session {
-  private static readonly usedFirstReplyControls = new WeakSet<V2ResponseControls>();
   readonly events: Cma['agentEventsV2'];
   readonly responses: Cma['responsesV2'];
-  private firstReplyControls?: V2ResponseControls;
   private entryHandoff?: () => boolean;
   private admissions = {
     entries: new Map<string, { receipt: V2ResponseReceipt; input: string }>(),
@@ -100,40 +90,8 @@ export class AgentV2Session {
     return this.user;
   }
 
-  /** Only the current view may offer a single-use first-reply revision. */
-  offerFirstReplyControls(observed: V2ResponseControls) {
-    if (AgentV2Session.usedFirstReplyControls.has(observed)) return;
-    this.firstReplyControls = observed;
-    return () => {
-      if (this.firstReplyControls === observed) this.firstReplyControls = undefined;
-    };
-  }
-
-  takeFirstReplyControls() {
-    const observed = this.firstReplyControls;
-    this.firstReplyControls = undefined;
-    if (observed) AgentV2Session.usedFirstReplyControls.add(observed);
-    return observed;
-  }
-
   async authorize(signal?: AbortSignal): Promise<void> {
     return this.checkIdentity(this.options.currentUser, signal);
-  }
-
-  async authorizeForeground(runtime: ReadRuntime, epoch: number, signal: AbortSignal) {
-    const { provider, after } = foregroundAccount(runtime);
-    if (!provider) return this.authorize(signal);
-    const authority = readAuthority(runtime, [
-      this.owner,
-      epoch,
-      'responses',
-      'agent',
-      this.journal.agentId,
-      'replay',
-    ]);
-    if (!authority.canRead()) throw new DOMException('Read unavailable', 'AbortError');
-    await this.checkIdentity(currentTransportUser(provider, after), signal);
-    if (!authority.canRead()) throw new DOMException('Read unavailable', 'AbortError');
   }
 
   /** A message must not wait for the check of a background read either. */
