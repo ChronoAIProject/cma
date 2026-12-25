@@ -4400,6 +4400,32 @@ export const inputRows = {
       another: 'Queue message',
       presses: { 'Restore to draft': [], 'Refresh queue': [] },
     },
+    'the browser cannot save an edit': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        saveNothing();
+        await stage.editQueued(1, 'Second, edited');
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Cancel', 'Save'],
+        status: ['Nothing was sent, because this browser can’t save it.'],
+        notes: ['Queued message (quiet)', '[Second, edited]'],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Dismiss error', 'Edit queued message content', 'Remove queued message 1'],
+        status: ['This browser couldn’t save what became of your message. Keep this page open.'],
+      },
+      presses: { Cancel: [], Save: [] },
+    },
     'the browser cannot save that an edit is repeated': {
       arrange: async (stage) => {
         await edited(() => neverArrived)(stage);

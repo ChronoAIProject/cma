@@ -6,6 +6,8 @@ import { checkMessage, sendMessage, type InputServer } from './inputDelivery';
 import { InputStore } from './InputStore';
 
 const full = () => new DOMException('Full', 'QuotaExceededError');
+/** A person can read this. The words of the browser can name the record, with the ids in it. */
+const notSaved = 'Nothing was sent, because this browser can’t save it.';
 const press = {
   id: 'key-1',
   text: 'Hello',
@@ -72,7 +74,7 @@ it('sends nothing that the browser cannot save', () => {
   write.mockImplementation(() => {
     throw full();
   });
-  expect(() => sendMessage(store, { ...server(() => undefined), submit }, press)).toThrow('Full');
+  expect(() => sendMessage(store, { ...server(() => undefined), submit }, press)).toThrow(notSaved);
   expect(submit).not.toHaveBeenCalled();
   expect(store.state()).toEqual(noInput);
 });
@@ -105,7 +107,7 @@ it('asks about a message by itself although the browser cannot save that it asks
   again.write.mockImplementation(() => {
     throw full();
   });
-  expect(() => again.store.request({ type: 'asked', id: 'key-1' })).toThrow('Full');
+  expect(() => again.store.request({ type: 'asked', id: 'key-1' })).toThrow(notSaved);
   expect(again.status()).toEqual(['Awaiting confirmation']);
   expect(submit).not.toHaveBeenCalled();
 });

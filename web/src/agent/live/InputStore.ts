@@ -10,6 +10,14 @@ import {
 import type { InputOwner, InputPress } from './inputDelivery';
 import type { SavedMessages } from './savedMessages';
 
+/** A press needs the record. The browser's own words are not for a person. */
+export class NotSavedError extends Error {
+  constructor(cause: unknown) {
+    super('Nothing was sent, because this browser can’t save it.', { cause });
+    this.name = 'NotSavedError';
+  }
+}
+
 /** The input state of one open conversation. The record of the tab has every change of it. */
 export class InputStore implements InputOwner {
   private input: Input;
@@ -51,7 +59,8 @@ export class InputStore implements InputOwner {
       this.records.write(savedInput(next));
     } catch (error) {
       if (isIdentityChanged(error)) this.accountChanged();
-      if (this.otherAccount || press.type !== 'asked' || !press.automatic) throw error;
+      if (this.otherAccount) throw error;
+      if (press.type !== 'asked' || !press.automatic) throw new NotSavedError(error);
     }
     this.publish(next);
     return true;

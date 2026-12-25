@@ -252,7 +252,9 @@ it('is not taken if the browser cannot save it, or if the text is too long', () 
   page.write.mockImplementationOnce(() => {
     throw new Error('Full');
   });
-  expect(() => page.edit('edit-1', 'Better')).toThrow('Full');
+  expect(() => page.edit('edit-1', 'Better')).toThrow(
+    'Nothing was sent, because this browser can’t save it.',
+  );
   expect(page.changes()).toEqual([]);
   expect(page.sent()).toEqual([]);
 });
