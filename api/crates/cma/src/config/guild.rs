@@ -108,6 +108,6 @@ mod tests {
         plain.retain(|(name, _)| *name != url);
         plain.push((url, "http://guild.example/"));
         let error = configured(&plain).unwrap_err();
-        assert!(error.contains(url) && error.contains("HTTPS"), "{error}");
+        assert!(error.contains(url) && error.contains("HTTPS"));
     }
 }

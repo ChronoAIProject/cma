@@ -696,22 +696,22 @@ async fn what_is_written_down_names_the_refusal_and_nothing_either_side_sent() {
 
     let written = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
     // What Guild calls each refusal, and its own id for the request.
-    for expected in [
+    // A failure here names the case. It prints neither the log nor what
+    // must not be in it.
+    let expected = [
         "invalid_state",
         "req_synthetic_1",
         "code=\"other\"",
         "not_guilds",
         "unauthenticated",
         "why=\"token\"",
-    ] {
-        assert!(
-            written.contains(expected),
-            "{expected} missing in {written}"
-        );
+    ];
+    for (case, expected) in expected.into_iter().enumerate() {
+        assert!(written.contains(expected), "case {case} is missing");
     }
     // No token, no name, no owner, none of Guild's words for a developer,
     // and nothing of a page that was not Guild's.
-    for private in [
+    let private = [
         "synthetic-token",
         "Bearer",
         "Private name",
@@ -721,7 +721,8 @@ async fn what_is_written_down_names_the_refusal_and_nothing_either_side_sent() {
         "code-nobody-knows",
         "req with spaces",
         "private",
-    ] {
-        assert!(!written.contains(private), "{private} written in {written}");
+    ];
+    for (case, private) in private.into_iter().enumerate() {
+        assert!(!written.contains(private), "case {case} was written");
     }
 }

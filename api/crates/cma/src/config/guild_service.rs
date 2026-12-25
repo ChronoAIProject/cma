@@ -149,12 +149,12 @@ mod tests {
                 let refusal = read(&set).unwrap_err();
                 assert!(
                     refusal.contains(ENABLED) && refusal.contains(missing),
-                    "{refusal}"
+                    "{missing}"
                 );
             }
         }
         // The address is HTTPS and nothing but an address.
-        for wrong in [
+        let wrong = [
             "http://guild.example",
             "guild.example",
             "ftp://guild.example",
@@ -164,16 +164,17 @@ mod tests {
             "https://guild.example/?tenant=1",
             "https://guild.example/#top",
             "not an address",
-        ] {
+        ];
+        // A failure names the case and never what was configured.
+        for (case, wrong) in wrong.into_iter().enumerate() {
             let mut set = whole();
             set[0] = (URL, wrong);
             let refusal = read(&set).unwrap_err();
-            assert!(
-                refusal.contains(URL) && refusal.contains("HTTPS"),
-                "{refusal}"
-            );
+            let named = refusal.contains(URL) && refusal.contains("HTTPS");
+            assert!(named, "case {case}");
             // What was configured is never repeated.
-            assert!(!refusal.contains(wrong) && !refusal.contains("synthetic@"));
+            let repeated = refusal.contains(wrong) || refusal.contains("synthetic@");
+            assert!(!repeated, "case {case}");
         }
         // The secret is checked for being there and is not kept.
         let shown = format!("{read_whole:?}");
