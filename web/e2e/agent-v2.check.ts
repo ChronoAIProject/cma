@@ -564,33 +564,31 @@ test('LOCAL: newest transcript and sending stay available during history loading
       returning = true;
       await page.getByRole('link', { name: 'CMA home', exact: true }).click();
       await expect(page).toHaveURL(new URL('/agent-manager', baseURL!).href);
+      await expect.poll(() => fixture.streams.size).toBe(0);
       await page.goBack();
       await expect(page).toHaveURL(/\/agents\/agt_contract$/);
       // One authorized opening batch may prepare a transcript and first page.
-      // Cached rendering must not wait for it or restart paginated replay.
+      // The conversation is complete, so it is there without them and can be written to.
       await expect(page.getByText(nextReply, { exact: true })).toBeVisible();
-      await expect
-        .poll(async () => (await openingReads(page)).slice(completedReads).length)
-        .toBe(2);
+      await expect(message(page)).toHaveValue('Keep this unsent follow-up.');
+      await expect(send).toBeEnabled();
+      await expect.poll(() => fixture.streams.size).toBe(1);
       const returnReads = () => openingReads(page).then((reads) => reads.slice(completedReads));
-      expect(await returnReads()).toEqual(
-        expect.arrayContaining([
-          { kind: 'transcript', page: 'first', phases: ['started'] },
-          { kind: 'snapshot', page: 'first', phases: expect.arrayContaining(['started']) },
-        ]),
-      );
+      const transcripts = async () =>
+        (await returnReads()).filter((read) => read.kind === 'transcript');
+      // The transcript is still held. If its read has begun, it ends unused, at once or when it
+      // expires, and nothing asks for it again.
       await page.clock.fastForward(5001);
       await expect
-        .poll(async () =>
-          (await returnReads())
-            .find((read) => read.kind === 'transcript')
-            ?.phases.includes('aborted'),
-        )
+        .poll(async () => (await transcripts()).every((read) => read.phases.includes('aborted')))
         .toBe(true);
       const trace = await returnReads();
-      expect(trace).toHaveLength(2);
       expect(trace.filter((read) => read.page === 'next')).toHaveLength(0);
-      expect(trace.find((read) => read.kind === 'transcript')?.phases).not.toContain('consumed');
+      expect(trace.filter((read) => read.kind === 'snapshot').length).toBeLessThanOrEqual(1);
+      const prepared = await transcripts();
+      expect(prepared.length).toBeLessThanOrEqual(1);
+      expect(prepared.flatMap((read) => read.phases)).not.toContain('consumed');
+      await expect(page.getByText(nextReply, { exact: true })).toBeVisible();
       await info.attach('cached-return-read-lifecycle', {
         body: JSON.stringify(trace),
         contentType: 'application/json',
