@@ -26,6 +26,10 @@ impl Fixture {
         crate::store::prepare_guild_registrations_for_test(&self.db).await;
     }
 
+    pub(in crate::startup::recovery) async fn prepare_guild_run_schema(&self) {
+        crate::store::prepare_guild_runs_for_test(&self.db).await;
+    }
+
     /// A runtime credential whose role was never granted the Guild share
     /// collection. Every other grant matches the generated runtime role.
     pub(in crate::startup::recovery) async fn uri_without_guild_share_authority(&self) -> String {

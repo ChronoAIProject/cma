@@ -12,6 +12,7 @@ use super::service::{misconfigured, serving, unready, upstream};
 use super::{Fixture, StatusCode};
 use crate::store::guild_events::COLLECTION as EVENTS;
 use crate::store::guild_registrations::COLLECTION as REGISTRATIONS;
+use crate::store::guild_runs::COLLECTION as RUNS;
 
 const SHARES: &str = "CHRONO_GUILD_SHARES_ENABLED";
 const SWITCH: &str = "CHRONO_GUILD_RUNTIME_ENABLED";
@@ -153,8 +154,9 @@ async fn exercise_guild_event_switch() {
     }
     let mut on = taken.to_vec();
     on.extend([(URL, GUILD), client, (CLIENT_SECRET, "synthetic-value")]);
-    // Then the schema steps for what is kept of the events and for what
-    // the workspaces are told, before anything is served.
+    // Then the schema steps for what is kept of the events, for what the
+    // workspaces are told, and for the work held from them, before
+    // anything is served.
     unready(
         &fixture,
         &upstream,
@@ -173,6 +175,15 @@ async fn exercise_guild_event_switch() {
     )
     .await;
     fixture.prepare_guild_registration_schema().await;
+    unready(
+        &fixture,
+        &upstream,
+        &on,
+        None,
+        "guild run schema must be migrated",
+    )
+    .await;
+    fixture.prepare_guild_run_schema().await;
 
     let (mut child, origin, _) = serving(&fixture, &upstream, &on).await;
     let events = fixture.db.collection::<Document>(EVENTS);
@@ -232,6 +243,10 @@ async fn exercise_guild_event_switch() {
     // on with a Guild that does not answer.
     let told = fixture.db.collection::<Document>(REGISTRATIONS);
     assert_eq!(told.count_documents(doc! {}).await.unwrap(), 0);
+    // So do the rounds that carry work from Guild. An offer is stored as
+    // it arrives, and nothing takes it up yet: no work is asked for.
+    let held = fixture.db.collection::<Document>(RUNS);
+    assert_eq!(held.count_documents(doc! {}).await.unwrap(), 0);
     let alive = http().get(format!("{origin}/readyz")).send().await;
     assert_eq!(alive.unwrap().status(), StatusCode::OK);
 
