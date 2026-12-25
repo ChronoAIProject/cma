@@ -1,6 +1,6 @@
 use super::*;
 use layer2_core::account_presence::InMemoryAccountNoticeStore;
-use AccountNoticeOutcome::{Accepted, Malformed, Unauthentic, Unavailable};
+use DeliveryOutcome::{Accepted, Malformed, Unauthentic, Unavailable};
 
 const SECRET: &str = "nyxid-identity-event-test-secret";
 /// 2026-12-24T08:00:00Z.
@@ -57,15 +57,13 @@ fn headers(id: &str, timestamp: &str, signature: &str) -> Vec<(String, String)> 
 }
 
 impl Receiver {
-    async fn given(&self, headers: &[(String, String)], body: &str) -> AccountNoticeOutcome {
+    async fn given(&self, headers: &[(String, String)], body: &str) -> DeliveryOutcome {
         let body = body.as_bytes();
-        self.intake
-            .deliver(AccountNoticeDelivery { headers, body })
-            .await
+        self.intake.deliver(SignedDelivery { headers, body }).await
     }
 
     /// A delivery of `body` for event `id`, signed now with the secret.
-    async fn sent(&self, id: &str, body: &str) -> AccountNoticeOutcome {
+    async fn sent(&self, id: &str, body: &str) -> DeliveryOutcome {
         let timestamp = SIGNED_AT.to_string();
         let headers = headers(id, &timestamp, &tag(SECRET, &timestamp, body));
         self.given(&headers, body).await
