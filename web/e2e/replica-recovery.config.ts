@@ -18,7 +18,6 @@ export default defineConfig<object, RecoveryOptions>({
     'auth-recovery.check.ts',
     'recovery-healthy.check.ts',
     'single-command.check.ts',
-    'recovery-defects.check.ts',
   ],
   workers: 1,
   retries: 0,

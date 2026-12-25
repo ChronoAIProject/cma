@@ -102,8 +102,6 @@ for (const action of ['send', 'cancel'] as const) {
       automatic: enabled,
     }, info) => {
       const fixture = new ReplicaFixture();
-      if (!enabled && action === 'send' && phase === 'confirmation')
-        fixture.revealInputReceipt = false;
       if (action === 'cancel') fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
       let failedAt = 0;
       let faultPosts = -1;
@@ -117,6 +115,7 @@ for (const action of ['send', 'cancel'] as const) {
         const stopping = stoppingButton(page);
         const recoverStop = phase === 'confirmation' ? checkStop(page) : retryStop(page);
         const recover = action === 'send' ? recoverMessage(page) : recoverStop;
+        const bubble = page.locator('.message--user');
         await expect(input).toBeVisible();
         await expect.poll(() => fixture.streams.size).toBe(1);
         if (action === 'send') await input.fill('Auth recovery request');
@@ -151,43 +150,48 @@ for (const action of ['send', 'cancel'] as const) {
         await submit();
         await expect.poll(() => failedAt).toBeGreaterThan(0);
         expect(faultPosts).toBe(phase === 'confirmation' ? 1 : 0);
-        if (!enabled) {
-          const problem = page
-            .getByRole('alert')
-            .filter({ hasText: 'CMA had a problem on its side. Try again in a moment.' });
+        if (action === 'send' && phase === 'before-submit') {
+          // The reason stands at the message, and its text is in the box again.
+          const status = page.getByRole('region', { name: 'Message status', exact: true });
+          await expect(status).toContainText('Not sent');
+          await expect(status).toContainText(
+            'CMA had a problem on its side. Try again in a moment.',
+          );
+          await expect(input).toHaveValue('Auth recovery request');
+          faultActive = false;
+          // Only the person sends it again, and not before the account can be checked.
+          await expect(send(page)).toBeDisabled();
+          await expect.poll(() => performance.now()).toBeGreaterThanOrEqual(failedAt + 3200);
+          expect(fixture.writes).toHaveLength(0);
+          await expect(bubble).toHaveCount(0);
+          await submit();
+        } else if (action === 'send') {
+          // The server has taken it. What the page cannot read after that is no news about it.
+          await expect(bubble).toContainText('Sent');
+          await expect.poll(() => performance.now()).toBeGreaterThanOrEqual(failedAt + 3200);
+          faultActive = false;
+          expect(fixture.receiptReads).toHaveLength(0);
+        } else if (!enabled) {
           // A Stop keeps its own status beside its recovery button, whether or not it was sent.
           const pendingStop = page
             .getByRole('status')
             .filter({ hasText: 'The reply is still running.' });
-          await expect(action === 'cancel' ? pendingStop : problem).toBeVisible();
+          await expect(pendingStop).toBeVisible();
           // The same button must not offer a second Stop during the wait.
-          if (action === 'cancel') await expect(stop).toBeDisabled();
+          await expect(stop).toBeDisabled();
           expect(fixture.writes.length).toBe(faultPosts);
           faultActive = false;
-          if (action === 'send')
-            await expect(page.locator('.message--user')).toContainText(
-              phase === 'confirmation' ? 'Awaiting confirmation' : 'Not sent',
-            );
-          // A Stop waits exactly as long as the server said. Every other account check waits
-          // for the adapter's three-second minimum, even for Retry-After: 1.
-          const retryAt = failedAt + (action === 'cancel' ? 1000 : 3200);
-          await expect.poll(() => performance.now()).toBeGreaterThanOrEqual(retryAt);
+          // It waits exactly as long as the server said.
+          await expect.poll(() => performance.now()).toBeGreaterThanOrEqual(failedAt + 1000);
           expect(fixture.writes).toHaveLength(faultPosts);
           expect(fixture.effects.size).toBe(faultPosts);
-          expect(fixture.receiptReads).toHaveLength(0);
           expect(fixture.controlLookups).toHaveLength(0);
-          if (action === 'cancel' || phase === 'confirmation') {
-            await expect(recover).toBeEnabled();
-            fixture.revealInputReceipt = true;
-            await recover.click();
-          } else {
-            await expect(page.locator('.message--user')).toContainText('Not sent');
-            await submit();
-          }
+          await expect(recover).toBeEnabled();
+          await recover.click();
         }
         if (action === 'send') {
-          await expect(page.locator('.message--user')).toHaveCount(1);
-          await expect(page.locator('.message--user')).toContainText('Sent');
+          await expect(bubble).toHaveCount(1);
+          await expect(bubble).toContainText('Sent');
         } else {
           await expect
             .poll(() => fixture.base.reads.includes('/api/v2/commands/cmd_control'))
@@ -200,12 +204,6 @@ for (const action of ['send', 'cancel'] as const) {
         if (enabled) expect(recoveredAt - failedAt).toBeGreaterThanOrEqual(1000);
         expect(recoveredAt - failedAt).toBeLessThan(10_000);
         expect(fixture.writes).toHaveLength(1);
-        if (!enabled && action === 'send' && phase === 'confirmation') {
-          expect(fixture.receiptReads.at(-1)).toMatchObject({
-            key: fixture.writes[0]!.key,
-            body: fixture.writes[0]!.body,
-          });
-        }
         expect(fixture.effects.size).toBe(1);
         if (action === 'cancel') {
           fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });

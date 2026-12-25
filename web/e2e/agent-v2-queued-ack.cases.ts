@@ -422,7 +422,8 @@ for (const width of [1440, 390]) {
       await expect.poll(() => listRequested).toBe(true);
       await expect(sent).toHaveCount(0, { timeout: 1500 });
       await expect(queued.getByText(queuedText, { exact: true })).toBeVisible({ timeout: 1500 });
-      await expect(queued.getByRole('button', { name: 'Remove queued message 1' })).toBeDisabled();
+      // The request names the revision that this tab saved, so the server refuses an old one.
+      await expect(queued.getByRole('button', { name: 'Remove queued message 1' })).toBeEnabled();
       await expect(page.getByText('Checking status', { exact: true })).toHaveCount(0);
 
       const heldRow = await queued.elementHandle();

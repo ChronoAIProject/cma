@@ -208,7 +208,7 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
         const unapplied = page.getByRole('region', { name: 'Unapplied queued edits' });
         const edit = unapplied.getByRole('textbox', { name: 'Unapplied edit', exact: true });
         startQueuedTurn(fixture);
-        await expect(status.getByText(original, { exact: true })).toBeVisible();
+        await expect(recovery.getByText(original, { exact: true })).toBeVisible();
         await expect(transcript).toHaveCount(0);
         fixture.append({ type: 'message', role: 'user', content: original });
         // The conversation shows which text the Agent got, so the edit can only be refused now.
@@ -227,7 +227,7 @@ for (const scenario of ['light', 'dark', 'dispatch then reload'] as const) {
         await expect(unapplied.getByRole('button')).toHaveText(['Copy edit', 'Dismiss draft']);
         await unapplied.getByRole('button', { name: 'Copy edit' }).click();
         await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(text);
-        await expect(status.getByRole('button')).toHaveText(['Refresh status']);
+        await expect(status.getByRole('button')).toHaveText(['Refresh status', 'Dismiss']);
         const checked = page.waitForResponse('**/api/v2/commands/cmd_1');
         await status.getByRole('button', { name: 'Refresh status' }).click();
         await (await checked).finished();

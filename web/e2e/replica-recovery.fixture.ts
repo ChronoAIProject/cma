@@ -172,6 +172,8 @@ export class ReplicaFixture {
       const sequence = Number(after?.split('.').at(-1) ?? 0);
       for (const item of this.base.items.filter((item) => item.sequence > sequence))
         response.write(this.frame(item));
+      // The real server ends a stream with `follow=false` at the recorded end.
+      if (url.searchParams.get('follow') === 'false') return void response.end();
       this.streams.add(response);
       response.on('close', () => this.streams.delete(response));
       return;

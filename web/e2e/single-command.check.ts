@@ -164,3 +164,28 @@ test('LOCAL send with a lost answer leaves the box free and is found by one pres
     await fixture.close(page);
   }
 });
+
+test('LOCAL a quiet reconnect leaves no notice', async ({ page, baseURL }) => {
+  const fixture = await open(page, baseURL!, 'cancel');
+  const notice = page.getByText('Live updates are reconnecting.');
+  try {
+    for (const stream of fixture.streams) stream.destroy();
+    await expect.poll(() => fixture.reads.length).toBe(2);
+    await expect.poll(() => fixture.streams.size).toBe(1);
+    // The notice waits 2.5 s after the loss, by which time the stream is open again.
+    await page.waitForTimeout(4000);
+    await expect(stop(page)).toBeEnabled();
+    await expect(notice).toHaveCount(0);
+
+    // A longer loss shows it. The new stream brings no event, and the notice goes all the same.
+    fixture.tailRefusals.push(...Array<number>(20).fill(503));
+    for (const stream of fixture.streams) stream.destroy();
+    await expect(notice).toBeVisible();
+    fixture.tailRefusals.length = 0;
+    await expect.poll(() => fixture.streams.size, { timeout: 10_000 }).toBe(1);
+    await expect(notice).toHaveCount(0);
+    await expect(stop(page)).toBeEnabled();
+  } finally {
+    await fixture.close(page);
+  }
+});
