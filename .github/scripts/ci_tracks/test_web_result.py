@@ -45,6 +45,7 @@ class WebResultTests(unittest.TestCase):
         self.root = self.temp / "checkout" / "web"
         self.required = needs(web_result.JOBS)
         self.jobs = [execution(name, steps) for name, steps in WORK_STEPS.items()]
+        self.jobs.append(execution("Web component styles", ("Measure shared component styles",)))
         self.jobs.append(execution("Web lint and types", ("Lint", "Type check")))
         self.files = [self.root / f"file{i}.test.ts" for i in range(1, 5)]
         self.coverage = self.write_receipt("coverage", self.files[0])
@@ -103,10 +104,10 @@ class WebResultTests(unittest.TestCase):
         self.assertIn(pattern, output)
 
     def test_required_job_results_and_discovery(self):
-        self.assertEqual(web_result.JOBS, ("web-units", "web-critical-coverage", "web-quality"))
+        self.assertEqual(web_result.JOBS, ("web-units", "web-critical-coverage", "web-quality", "web-styles"))
         status, output = self.run_result()
         self.assertEqual(status, 0)
-        self.assertIn("PASS required Web lint, typecheck, units and critical coverage: 4 discovered files", output)
+        self.assertIn("PASS required Web lint, typecheck, component styles, units and critical coverage: 4 discovered files", output)
         for name in self.required:
             for result in ("failure", "cancelled", "skipped", "timed_out", None):
                 with self.subTest(job=name, outcome=result):
@@ -311,7 +312,7 @@ class WebResultTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Missing Web execution"):
                     successful_attempts([{"jobs": incomplete}], RUN_ID, 1, {**web_result.REQUIRED_STEPS, **promoted})
         self.assertEqual(len(successful_attempts([{"jobs": required_stage1}], RUN_ID, 1,
-                                                 {**web_result.REQUIRED_STEPS, **promoted})), 9)
+                                                 {**web_result.REQUIRED_STEPS, **promoted})), 10)
         failed = dict(jobs[1], conclusion="failure")
         stage1_jobs = [*self.jobs, jobs[0], failed, jobs[2]]
         self.assertEqual(self.run_result(jobs=stage1_jobs)[0], 0)

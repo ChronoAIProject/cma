@@ -117,34 +117,6 @@ for (const width of [390, 1600]) {
         expect(fixture.errors).toEqual([]);
       });
 
-      test('labels the repository field in the shared caption style', async ({ page, baseURL }) => {
-        const fixture = new LocalStartup();
-        await fixture.route(page, baseURL!);
-        await page.goto(`/sandboxes/${fixture.sandbox.id}`);
-        await page.getByRole('tab', { name: 'Machine', exact: true }).click();
-        await page
-          .getByRole('button', { name: `New agent in ${fixture.workspace.name}`, exact: true })
-          .click();
-        await page
-          .getByRole('dialog', { name: 'New task', exact: true })
-          .getByRole('button', { name: 'Create agent without a task' })
-          .click();
-        const dialog = page.getByRole('dialog', { name: 'New agent', exact: true });
-        const label = dialog.getByText('GitHub repository (optional)', { exact: true });
-        await expect(label).toHaveCSS('font-size', '12px');
-        await expect(label).toHaveCSS('font-weight', '500');
-        await expect(label).toHaveCSS('line-height', '18px');
-        await expect(label).toHaveCSS('text-transform', 'none');
-        const caption = await dialog.evaluate((node) => {
-          const probe = node.appendChild(document.createElement('span'));
-          probe.style.color = 'var(--dsw-alias-label-caption)';
-          const { color } = getComputedStyle(probe);
-          probe.remove();
-          return color;
-        });
-        await expect(label).toHaveCSS('color', caption);
-      });
-
       test('clears an old workspace name conflict and retains submit focus', async ({
         page,
         baseURL,

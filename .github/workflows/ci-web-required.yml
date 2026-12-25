@@ -104,10 +104,29 @@ jobs:
         if: "!cancelled() && steps.npm-install.outcome == 'success'"
         timeout-minutes: 5
         run: "npm run typecheck"
+  web-styles:
+    name: "Web component styles"
+    runs-on: "ubuntu-24.04"
+    defaults: *web_defaults
+    timeout-minutes: 15
+    steps:
+      - *web_checkout
+      - *web_node
+      - *web_locate_npm_cache
+      - *web_restore_npm_cache
+      - *web_install
+      -
+        name: "Install locked Chromium"
+        timeout-minutes: 5
+        run: "node scripts/ci-pinned-browser.mjs chromium --install"
+      -
+        name: "Measure shared component styles"
+        timeout-minutes: 5
+        run: "node scripts/ui-contracts/run-browser.mjs run e2e/component-styles.config.ts"
   web-result:
     name: "Required Web test result"
     if: "always()"
-    needs: [web-units, web-critical-coverage, web-quality]
+    needs: [web-units, web-critical-coverage, web-quality, web-styles]
     runs-on: "ubuntu-latest"
     timeout-minutes: 5
     steps:

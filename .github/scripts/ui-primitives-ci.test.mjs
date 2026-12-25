@@ -17,6 +17,13 @@ const workflow = readFileSync(
   new URL("../workflows/ci-web-journeys.yml", import.meta.url),
   "utf8",
 );
+const required = readFileSync(
+  new URL("../workflows/ci-web-required.yml", import.meta.url),
+  "utf8",
+);
+// web-ci-workflow-contract.rb pins the job that runs this suite for every Web change.
+const requiredConfig = "e2e/component-styles.config.ts";
+const journeyConfigs = browserConfigs().filter((config) => config !== requiredConfig);
 const checks = "node --test ../.github/scripts/ui-contract-inventory.test.mjs";
 const fetchBase =
   'git fetch --no-tags --depth=1 origin "$CMA_UI_CONTRACT_BASE"';
@@ -27,7 +34,7 @@ const parts = { "e2e/ui-primitives.config.ts": ["1/3", "2/3", "3/3"] };
 const commands = (config) =>
   parts[config]?.map((part) => `${runner} ${config} --part=${part}`) ?? [`${runner} ${config}`];
 
-function verifyWorkflow(source, configs = browserConfigs()) {
+function verifyWorkflow(source, configs = journeyConfigs) {
   const parsed = yaml.load(source);
   const job = jobWith(
     parsed,
@@ -84,6 +91,17 @@ test("Web CI executes each registered config and its inventory check", () => {
   }
 });
 
+test("the component styles run once, and in the required workflow", () => {
+  const runs = (source) =>
+    Object.values(yaml.load(source).jobs)
+      .flatMap((job) => job.steps)
+      .map((step) => step.run)
+      .filter((run) => run?.includes("component-styles"));
+  assert.ok(browserConfigs().includes(requiredConfig));
+  assert.deepEqual(runs(required), commands(requiredConfig));
+  assert.deepEqual(runs(workflow), []);
+});
+
 test("the parts of a suite run every registered case once, in whole spec files", () => {
   for (const [config, names] of Object.entries(parts)) {
     const cases = names.map((part) => [...browserPart(config, part).keys()]);
@@ -97,7 +115,7 @@ test("the parts of a suite run every registered case once, in whole spec files",
 });
 
 test("rejects a removed or filtered workflow run and permissive failure", () => {
-  for (const command of browserConfigs().flatMap(commands)) {
+  for (const command of journeyConfigs.flatMap(commands)) {
     for (const replacement of [
       "true",
       `${command} --grep subset`,

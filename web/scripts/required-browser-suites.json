@@ -42,7 +42,7 @@
     ]
   },
   {
-    "config": "e2e/component-catalogue.config.ts",
+    "config": "e2e/component-styles.config.ts",
     "spec": "e2e/component-styles.check.ts",
     "projects": [""],
     "titles": [
@@ -61,7 +61,8 @@
       "a confirmation fills one answer and only outlines the other",
       "a dialog stays centred in one card size and scrolls only its content",
       "table rows place their actions, notes and empty message",
-      "a stacked row puts its actions under the text, an inline row beside it"
+      "a stacked row puts its actions under the text, an inline row beside it",
+      "the label of a field is a small strong caption, written as it is typed"
     ]
   },
   {

@@ -311,6 +311,26 @@ test('a text field keeps one border around the glyph and the input', async ({ pa
   await expect(input).toHaveCSS('outline-style', 'none');
 });
 
+test('the label of a field is a small strong caption, written as it is typed', async ({ page }) => {
+  const fields = await open(page, 'Input');
+  // Only a class draws this label, so the case has to put one on the page. That the forms of the
+  // product use the class is not proved here. Once the label is a component of its own, it gets a
+  // sample in the catalogue, and this case goes.
+  await fields.getByRole('textbox', { name: 'Empty input' }).evaluate((input) => {
+    const label = document.createElement('label');
+    label.className = 'field__label';
+    label.textContent = 'Project name';
+    input.parentElement!.before(label);
+  });
+  const label = fields.getByText('Project name', { exact: true });
+  await expect(label).toHaveCSS('font-size', '12px');
+  await expect(label).toHaveCSS('font-weight', '500');
+  await expect(label).toHaveCSS('line-height', '18px');
+  await expect(label).toHaveCSS('text-transform', 'none');
+  await expect(label).toHaveCSS('color', await painted(page, 'color', '--dsw-alias-label-caption'));
+  await label.evaluate((node) => node.remove());
+});
+
 test('picker rows show hover, focus and selection in different ways', async ({ page }) => {
   const pickers = await open(page, 'Picker');
   await pickers.getByRole('button', { name: /^Sort order/ }).click();
