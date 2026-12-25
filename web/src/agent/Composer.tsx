@@ -49,6 +49,7 @@ export function Composer(props: ComposerProps) {
     inputAvailability,
     busy,
     sending = false,
+    preparing,
     quickMessages = [],
     uploadAttachment,
     attachmentMedia,
@@ -353,6 +354,7 @@ export function Composer(props: ComposerProps) {
                   variant="primary"
                   type="submit"
                   icon={<IconSendOutline16 />}
+                  waiting={preparing}
                   aria-label={action.sendLabel}
                   title={action.sendLabel}
                   aria-busy={sending}

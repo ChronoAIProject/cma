@@ -110,13 +110,25 @@ test('LOCAL an idle live head applies the selected model before the next history
     await expect
       .poll(() => patches, { message: 'Idle head admits the PATCH while older history is pending' })
       .toEqual([selected]);
-    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    const send = page.getByRole('button', { name: 'Send message', exact: true });
+    const glyph = send.locator('svg');
+    await expect(glyph).toHaveCSS('animation-name', 'none');
+    await send.click();
     const prompt = page.getByRole('article').getByText(draft, { exact: true });
-    await expect(prompt).toBeVisible({ timeout: 1000 });
+    // The model has to be saved first. Until then the press only shows that it was taken.
+    await expect(send).toHaveAttribute('aria-busy', 'true');
+    await expect(send).toBeDisabled();
+    await expect(glyph).toHaveCSS('animation-name', /button-spin/);
+    await expect(page.getByText('Draft only', { exact: true })).toHaveCount(0);
+    await input.press('Enter');
+    await expect(input).toHaveValue(draft);
+    await expect(prompt).toHaveCount(0);
+    expect(history.fixture.writes).toEqual([]);
+    expect(patches).toEqual([selected]);
+    confirm();
+    await expect(prompt).toBeVisible();
     await expect(prompt).toHaveCount(1);
     await expect(input).toHaveValue('');
-    expect(history.fixture.writes).toEqual([]);
-    confirm();
     await expect
       .poll(() => history.fixture.writes.map((write) => write.body.input))
       .toEqual([draft]);

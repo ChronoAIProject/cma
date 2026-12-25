@@ -459,6 +459,7 @@ export function ActiveAgentSurface(
               input.blocked === 'stopping'
             }
             sending={underWay}
+            preparing={sending.preparing}
             onSend={(text, press) => {
               const answer = editing.asAnswer();
               const saved = () => {

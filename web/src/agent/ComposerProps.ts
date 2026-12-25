@@ -47,6 +47,8 @@ export interface ComposerProps {
   readonly busy: boolean;
   /** A press has not ended yet, so no other one is taken. The response can still be stopped. */
   readonly sending?: boolean;
+  /** The settings or the accounts are checked before that press, so its text is still in the box. */
+  readonly preparing?: boolean;
   readonly quickMessages?: readonly TriggerQuickMessage[];
   readonly uploadAttachment?: UploadAttachment;
   readonly attachmentMedia?: MessageMediaAccess;

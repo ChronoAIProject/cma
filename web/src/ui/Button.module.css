@@ -129,17 +129,19 @@
   opacity: 1;
 }
 
-.button--quiet[aria-busy='true'] .button__icon > svg {
-  animation: quiet-button-spin 800ms linear infinite;
+.button--quiet[aria-busy='true'] .button__icon > svg,
+.waiting > svg {
+  animation: button-spin 800ms linear infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .button--quiet[aria-busy='true'] .button__icon > svg {
+  .button--quiet[aria-busy='true'] .button__icon > svg,
+  .waiting > svg {
     animation: none;
   }
 }
 
-@keyframes quiet-button-spin {
+@keyframes button-spin {
   to {
     transform: rotate(360deg);
   }

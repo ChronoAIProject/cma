@@ -1,4 +1,7 @@
+import type { ReactElement } from 'react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { IconLoadingOutline16, IconSendOutline16 } from '../../ui/icons';
 import { answerLost, describeRows, idle, inputRows, rowFiles, stages } from './inputRows.fixture';
 import type { Stage } from './inputSituations.fixture';
 
@@ -46,6 +49,41 @@ describe('two equal interruptions, of which only one arrived', () => {
     expect(stage.screen().messages).toEqual(['First', 'Continue', open]);
     await stage.reload();
     expect(stage.screen().messages).toEqual(['First', 'Continue', open]);
+  });
+});
+
+/** Its text is still in the message box, so nothing else on the page says that it was taken. */
+describe('a press that waits for a check', () => {
+  const openPage = stages();
+  const glyphOf = (element: Element) => element.querySelector('svg')!.innerHTML;
+  const glyph = (icon: ReactElement) => {
+    const { container, unmount } = render(icon);
+    const drawn = glyphOf(container);
+    unmount();
+    return drawn;
+  };
+  const button = () => screen.getByRole('button', { name: 'Send message' });
+
+  it('turns the loading icon on the button until the message can go out', async () => {
+    const row = inputRows.messages['the connections are checked before a message is sent'];
+    const stage = await openPage(row.open);
+    await stage.type('Hello');
+    expect(glyphOf(button())).toBe(glyph(<IconSendOutline16 />));
+    await row.arrange(stage);
+    expect(stage.screen()).toMatchObject({ box: 'Hello', messages: [] });
+    expect(button()).toBeDisabled();
+    expect(button()).toHaveAttribute('aria-busy', 'true');
+    expect(glyphOf(button())).toBe(glyph(<IconLoadingOutline16 />));
+    expect(screen.queryByText('Draft only')).toBeNull();
+  });
+
+  it('has the usual icon while an ordinary message is on its way', async () => {
+    const stage = await openPage();
+    stage.service.answers.push({ admitted: true, heard: new Promise<Response>(() => {}) });
+    await stage.send('Hello');
+    expect(stage.screen()).toMatchObject({ box: '', messages: ['Hello: Sending…'] });
+    expect(button()).toHaveAttribute('aria-busy', 'true');
+    expect(glyphOf(button())).toBe(glyph(<IconSendOutline16 />));
   });
 });
 

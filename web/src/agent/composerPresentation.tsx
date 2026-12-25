@@ -53,6 +53,7 @@ type MessageGates = Pick<
   | 'controlsUnavailable'
   | 'busy'
   | 'sending'
+  | 'preparing'
   | 'fundingBlocked'
   | 'inputAvailability'
   | 'draft'
@@ -112,7 +113,9 @@ export function messageCapability(gates: MessageGates) {
     attachmentEnabled: (status === 'ready' || status === 'working') && !inputBlocked && !busy,
     forMessage(facts: Parameters<typeof dispatchFor>[0]) {
       const dispatch = dispatchFor(facts);
-      const draftOnly = usable && mode === 'draft-only' && dispatch.kind === 'blocked';
+      // A press that waits for a check was taken, so its text is more than a draft.
+      const draftOnly =
+        usable && mode === 'draft-only' && dispatch.kind === 'blocked' && !gates.preparing;
       const steeringHint = usable && !draftOnly && !starting ? steering : undefined;
       const inputPlaceholder =
         steeringHint === 'interrupt'
