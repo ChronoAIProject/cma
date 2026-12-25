@@ -556,6 +556,62 @@ describe('a message whose command is not known', () => {
     ]);
   });
 
+  /** Two equal messages of this tab, and no answer to either of them. */
+  const twice = having(phases.unconfirmed, { ...interruption, id: 'key-2' });
+  it('that interrupts leaves its text to another message from here, as long as that can have it', () => {
+    const both = change(twice, starts);
+    expect(both.messages).toEqual(twice.messages);
+    expect(perhapsShown(twice, both)).toContain('key-1');
+    // The server knows the other one, so the interruption is still without an answer.
+    const asked = change(both, { type: 'asked', id: 'key-1', automatic: true });
+    const known = change(asked, answered({ state: 'accepted', commandId: 'cmd-9' }));
+    expect(known.messages).toMatchObject([
+      { id: 'key-1', delivery: { commandId: 'cmd-9', started: true } },
+      { id: 'key-2', text: 'Hello', delivery: { phase: 'unconfirmed' } },
+    ]);
+  });
+
+  it('that interrupts has its text as soon as the other message cannot have it', () => {
+    const started = { id: 'key-2', delivery: { commandId: 'cmd-9', started: true } };
+    // The server knows the other one under another command, so each has its own.
+    const known = change(twice, starts, answered({ state: 'accepted', commandId: 'cmd-8' }));
+    expect(known.messages).toMatchObject([
+      { id: 'key-1', delivery: { commandId: 'cmd-8' } },
+      started,
+    ]);
+    // What the server has said about that command before stays with it.
+    const review = { type: 'observed', commandId: 'cmd-9', notice: 'review' } as const;
+    const reviewed = change(
+      twice,
+      review,
+      starts,
+      answered({ state: 'accepted', commandId: 'cmd-8' }),
+    );
+    expect(reviewed.messages).toMatchObject([
+      { id: 'key-1' },
+      { ...started, delivery: { ...started.delivery, notice: 'review' } },
+    ]);
+    const apart = having(
+      { ...phases.unconfirmed, others: ['cmd-9'] },
+      { ...interruption, id: 'key-2' },
+    );
+    expect(change(apart, starts).messages).toMatchObject([{ id: 'key-1' }, started]);
+    const dismissed = change(twice, starts, { type: 'discarded', id: 'key-1' });
+    expect(dismissed.messages).toMatchObject([started]);
+  });
+
+  it('can be tried again and dismissed if neither of two equal ones ever gets an answer', () => {
+    const both = change(twice, starts);
+    for (const message of both.messages)
+      expect(messageView(both, message, NOW)).toMatchObject({
+        status: 'Awaiting confirmation',
+        actions: [
+          { type: 'asked', enabled: true },
+          { type: 'discarded', enabled: true },
+        ],
+      });
+  });
+
   it('that interrupts is one of two equal ones, so the other stays', () => {
     const twins = having(interruption, { ...interruption, id: 'key-2' });
     expect(change(twins, shown(11, 'Hello', 'cmd-9')).messages).toMatchObject([

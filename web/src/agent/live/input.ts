@@ -616,14 +616,20 @@ function admitted(input: Input, message: OwnMessage, by: AdmittedInput): Input {
  * An interruption is the one exception, because the server has no way to look it up without
  * sending it again. It runs right after the response that it stopped, so it is the very next
  * message or it is not there. The same text from elsewhere in that place is taken for it, unless
- * the tab knew that message before the press.
+ * the tab knew that message before the press. While another message of this tab with that text has
+ * no answer, the row can belong to that one, and then the interruption would leave without a word.
  */
 function shownInterruption(input: Input, message: OwnMessage) {
   const { text, request, from, delivery } = message;
   if (!uncertain(delivery) || request.kind !== 'interrupt' || !from) return undefined;
   const next = input.conversation.find(({ sequence }) => sequence > from.after);
   if (next?.text !== text || attributed(input, next.commandId)) return undefined;
-  return isAnother(message, next.commandId) ? undefined : next;
+  if (isAnother(message, next.commandId)) return undefined;
+  const candidates = input.messages.filter(isOwn).filter((row) => {
+    const open = onItsWay(row.delivery) || uncertain(row.delivery);
+    return open && row.request.kind !== 'interrupt' && row.text === text;
+  });
+  return candidates.every((row) => isAnother(row, next.commandId)) ? next : undefined;
 }
 
 /**

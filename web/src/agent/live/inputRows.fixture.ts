@@ -2136,6 +2136,42 @@ export const inputRows = {
       another: 'Send message',
       presses: { 'Try again': [] },
     },
+    // The running text can belong to either of two equal messages until the server names its command.
+    'a message lost its answer and runs, and interrupt and send with the same text never arrived': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        // The list would name the first one before the press, and then nothing is in doubt.
+        stage.service.state.list = () => new Promise(() => {});
+        stage.service.state.lookups.push(unavailable);
+        stage.service.answers.push(answerLost);
+        await stage.send('Continue');
+        await stage.chooseInterrupt();
+        stage.service.state.interruptions.push(neverArrived);
+        await stage.send('Continue');
+        await stage.finish(0);
+        await stage.start(1);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First', 'Continue', unanswered('Continue')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+      },
+      sent: [
+        'send "First", key-1',
+        'send "Continue", key-2',
+        'look up key-2',
+        'stop response 1 and send "Continue", key-3',
+        'look up key-2',
+      ],
+      received: ['First (completed)', 'Continue (running)'],
+      another: 'Interrupt with message',
+      presses: {
+        'Try again': [
+          'stop response 1 and send "Continue", key-3',
+          'send "Continue", key-4, after turn 1',
+        ],
+      },
+    },
     // What a person hears when the browser or a look at the status fails.
     'the browser cannot save that a message was accepted': {
       arrange: unsaved,
