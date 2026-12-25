@@ -165,7 +165,10 @@ test('LOCAL: a message without an answer is found after a reload with its body, 
     await expect(messageStatus(page)).toContainText('Awaiting confirmation');
     expect(fixture.writes).toHaveLength(1);
     fixture.enabled = false;
+    const lookups = fixture.receiptReads.length;
     await page.reload();
+    // The page looks it up once by itself.
+    await expect.poll(() => fixture.receiptReads.length).toBe(lookups + 1);
     await expect(again(page)).toBeEnabled();
     expect(fixture.writes).toHaveLength(1);
     fixture.revealInputReceipt = true;
