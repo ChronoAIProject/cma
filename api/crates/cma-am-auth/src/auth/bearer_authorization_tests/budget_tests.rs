@@ -154,7 +154,10 @@ async fn admission_and_provider_share_the_original_deadline() {
         "fixture-queued",
         None,
         None,
-        budget,
+        VerificationWindow {
+            start: tokio::time::Instant::now(),
+            budget,
+        },
         false,
     );
     tokio::pin!(pending);
@@ -316,4 +319,84 @@ async fn cancellation_and_deadline_restore_verification_capacity() {
             .is_some()
     );
     assert_eq!(f.auth.verification_slots.available_permits(), 64);
+}
+
+#[tokio::test]
+async fn delayed_flight_leader_keeps_the_original_provider_deadline() {
+    let mut f = Fixture::new().await;
+    Arc::get_mut(&mut f.auth).unwrap().agent_key_service_id = Some("fixture-service".into());
+    let gate = f.block().await;
+    let token = "nyx_fixture";
+    let usage = BearerUse::Request;
+    let flight = f.auth.bearer_verifications.acquire(&usage.key(token)).await;
+    // A cancelled initializer leaves the next caller to start verification.
+    let mut first = Box::pin(flight.result.get_or_init(std::future::pending));
+    assert!(futures_util::poll!(&mut first).is_pending());
+
+    tokio::time::pause();
+    let deadline = tokio::time::Instant::now() + PROVIDER_VERIFICATION_TIMEOUT;
+    let mut pending = Box::pin(verify_subject_detailed(&f.auth, &f.metadata, token));
+    assert!(futures_util::poll!(&mut pending).is_pending());
+    tokio::time::advance(Duration::from_millis(50)).await;
+    drop(first);
+    tokio::time::resume();
+    tokio::select! {
+        _ = &mut pending => panic!("provider is still blocked"),
+        _ = f.arrived(1) => {}
+    }
+    tokio::time::pause();
+    let remaining = deadline - tokio::time::Instant::now();
+    tokio::time::advance(remaining - Duration::from_millis(1)).await;
+    assert!(futures_util::poll!(&mut pending).is_pending());
+    let failure = pending.await.err().expect("provider did not send headers");
+    crate::dependency_test_support::assert_deadline(deadline);
+    assert_eq!(failure.cause, VerificationCause::Provider);
+    assert_eq!(
+        failure.error,
+        ProviderVerificationError::Transient("timeout")
+    );
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+    gate.release.add_permits(1);
+}
+
+#[tokio::test]
+async fn short_leader_timeout_leaves_the_longer_waiter_free_to_verify() {
+    let f = Fixture::new().await;
+    let gate = f.block().await;
+    let token = "fixture-delayed-start";
+    let usage = BearerUse::Request;
+    let flight = f.auth.bearer_verifications.acquire(&usage.key(token)).await;
+    let mut first = Box::pin(flight.result.get_or_init(std::future::pending));
+    assert!(futures_util::poll!(&mut first).is_pending());
+
+    tokio::time::pause();
+    let budget = Duration::from_millis(1200);
+    let deadline = Instant::now() + budget;
+    let mut short = Box::pin(verify_optional_metadata(
+        &f.auth,
+        Some(&f.metadata),
+        token,
+        budget,
+        usage,
+    ));
+    assert!(futures_util::poll!(&mut short).is_pending());
+    let mut long = Box::pin(verify_subject_detailed(&f.auth, &f.metadata, token));
+    assert!(futures_util::poll!(&mut long).is_pending());
+    tokio::time::advance(Duration::from_millis(50)).await;
+    drop(first);
+    tokio::time::resume();
+    tokio::select! {
+        _ = &mut short => panic!("provider is still blocked"),
+        _ = f.arrived(1) => {}
+    }
+    tokio::time::pause();
+    let failure = short.await.err().expect("short caller must time out");
+    crate::dependency_test_support::assert_deadline(deadline);
+    assert_eq!(failure.cause, VerificationCause::CallerDeadline);
+    assert!(!flight.result.initialized());
+    tokio::time::resume();
+    *f.control.gate.write().await = None;
+    gate.release.add_permits(1);
+    long.await.unwrap();
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 2);
 }
