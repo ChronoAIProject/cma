@@ -83,6 +83,9 @@ pub(super) async fn connect(
     sandbox_model
         .require_guild_shares(config.features.guild_shares)
         .await?;
+    sandbox_model
+        .require_account_notices(config.identity_events)
+        .await?;
     stores.sandbox_model = Arc::new(
         sandbox_model
             .with_runtime_loss_bounded_proof(config.features.runtime_loss_bounded_proof_enabled)

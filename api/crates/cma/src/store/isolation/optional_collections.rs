@@ -15,6 +15,7 @@ pub(crate) const OPTIONAL_COLLECTIONS: &[&str] = &[
     crate::store::guild_launch::USES,
     crate::store::guild_launch::ARCHIVE_TODOS,
     crate::store::guild_launch::MARKS,
+    crate::store::account_notices::COLLECTION,
     super::super::sandbox_usage_export::CAPTURES,
     super::super::sandbox_usage_export::EVIDENCE,
     super::super::sandbox_usage_export::OUTBOX,

@@ -2,7 +2,9 @@
 //! enforces its grants. The isolation suite runs this against its fixture.
 use super::tests::grant;
 use super::*;
+use crate::store::account_notices::{self, MongoAccountNoticeStore};
 use crate::store::guild_shares::{ready, MongoGuildShareStore};
+use layer2_core::account_presence::{AccountDisableNotice, AccountNoticeStore as _};
 use layer2_core::guild_shares::{
     launch::{
         GuildArchiveTodo, GuildLaunchEndPhase, GuildLaunchEndingStore as _,
@@ -49,6 +51,7 @@ pub(in crate::store) async fn verify_runtime() {
     crate::store::prepare_guild_shares_for_test(&database).await;
     crate::store::prepare_guild_launch_for_test(&database).await;
     crate::store::prepare_guild_launch_marks_for_test(&database).await;
+    crate::store::prepare_account_notices_for_test(&database).await;
     let role = crate::store::isolation::role(&name);
     database.run_command(role.clone()).await.unwrap();
     let served = runtime(&uri, &database, "guild-runtime").await;
@@ -212,6 +215,34 @@ pub(in crate::store) async fn verify_runtime() {
         (Some(GuildLaunchStopReason::ApprovalOverdue), None)
     );
 
+    // What holds grants to their owners' accounts under the same role: a
+    // notice founded and stamped by the server, and the one write that
+    // ends what its person gave.
+    assert_eq!(account_notices::ready(&served).await, Ok(()));
+    let notices = MongoAccountNoticeStore::handles(&served);
+    let third = grant(&GuildShareId::generate(), "key-3", &now, &later);
+    grants.insert(&third).await.unwrap();
+    let disabled = AccountDisableNotice {
+        notice_id: "notice-1".into(),
+        subject: third.owner.clone(),
+        disabled_at: now.clone(),
+    };
+    assert_eq!(notices.record(&disabled).await, Ok(true));
+    assert_eq!(notices.record(&disabled).await, Ok(false));
+    let due = notices.due(10).await.unwrap();
+    assert_eq!(due.len(), 1);
+    let until = due[0].covers_until().unwrap();
+    assert_eq!(grants.end_for_owner(&third.owner, &until).await, Ok(1));
+    assert_eq!(grants.end_for_owner(&third.owner, &until).await, Ok(0));
+    notices.put_off("notice-1", &until).await.unwrap();
+    assert_eq!(notices.due(10).await.unwrap(), vec![]);
+    notices.finish("notice-1").await.unwrap();
+    let withdrawn = grants.get(&third.grant_id).await.unwrap().unwrap();
+    assert_eq!(
+        withdrawn.end.map(|end| end.reason),
+        Some(GuildLaunchEndReason::Revoked)
+    );
+
     let privilege = |collection: &str| {
         let privileges = role.get_array("privileges").unwrap().iter();
         let found = privileges.into_iter().find(|grant| {
@@ -235,6 +266,17 @@ pub(in crate::store) async fn verify_runtime() {
     assert!(ready(&unmarked).await.is_err());
     let grants = MongoGuildLaunchGrantStore::handles(&unmarked);
     assert!(grants.get(&revoked.grant_id).await.unwrap().is_some());
+    // The notices are another collection with a grant of their own.
+    assert_eq!(account_notices::ready(&unmarked).await, Ok(()));
+    let notices = privilege(account_notices::COLLECTION);
+    database
+        .run_command(doc! {"revokePrivilegesFromRole": ROLE, "privileges": [notices]})
+        .await
+        .unwrap();
+    let unheard = runtime(&uri, &database, "guild-runtime-unheard").await;
+    assert!(account_notices::ready(&unheard).await.is_err());
+    let notices = MongoAccountNoticeStore::handles(&unheard);
+    assert!(notices.record(&disabled).await.is_err());
 
     // Take the role's grant on the collection away: the store is refused and
     // serving would be too, while the clock still reads.

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "openapi_operations": 370,
+  "openapi_operations": 371,
   "operations": {
     "GET /api/v2/agents/{agent_id}/command-reviews": {
       "classification": "openapi",
@@ -4457,6 +4457,14 @@
         "invalid_output_cursor",
         "response_unavailable"
       ]
+    },
+    "POST /api/v1/identity-events": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/account_notices.rs# The identity source's signed deliveries are answered with a bare status; each outcome, the body limit and the header handling are covered by real-handler tests.",
+      "required_problems": [],
+      "non_problem_statuses": {
+        "401": "api/crates/layer1-public/src/rest/account_notices.rs# A delivery that is unsigned, signed by another key or signed too long ago is refused without a body."
+      }
     },
     "POST /api/v1/telemetry/browser": {
       "classification": "openapi",

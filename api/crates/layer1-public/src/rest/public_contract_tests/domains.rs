@@ -14,6 +14,16 @@ use super::Scenario;
 pub(super) async fn scenario(name: &str) -> Option<Scenario> {
     let (router, subject, capabilities) = match name {
         "diagnostic_report" => (super::super::browser_telemetry_router(|_| {}), None, vec![]),
+        "account_notice_accepted" | "account_notice_unsigned" => {
+            use layer2_core::account_presence::AccountNoticeOutcome::{Accepted, Unauthentic};
+            let outcome = if name == "account_notice_accepted" {
+                Accepted
+            } else {
+                Unauthentic
+            };
+            let intake = super::super::account_notices::tests::Fixed::giving(outcome);
+            (super::super::account_notices_router(intake), None, vec![])
+        }
         "discovery" => (super::super::router(), None, vec![]),
         "profiles_owner" | "profiles_forbidden" | "profiles_anonymous" | "marketplace_disabled" => {
             (

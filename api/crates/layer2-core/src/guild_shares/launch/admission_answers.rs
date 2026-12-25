@@ -37,6 +37,12 @@ impl GuildLaunchService {
     /// approval pending, or input of its owner's waiting, so the run would
     /// wait behind it. A paused Sandbox is no such reason; admitting the
     /// run wakes it.
+    ///
+    /// A run that would begin is held to its owner's account first, as
+    /// `admit` holds it. Given no answer, this says to come back later. So
+    /// it does when told that the owner can no longer sign in, after
+    /// ending their grants: what the share can take then is read from the
+    /// records the next time it is asked, not assumed from this answer.
     pub async fn ready(
         &self,
         share_id: &GuildShareId,
@@ -84,10 +90,15 @@ impl GuildLaunchService {
             .list_queued_inputs(&grant.agent_id)
             .await
             .map_err(|_| GuildLaunchStartError::Unavailable)?;
-        if waiting.is_empty() {
+        if !waiting.is_empty() {
+            return Err(GuildLaunchStartError::AgentBusy);
+        }
+        // Asked last, and only for a run that would begin: whether the
+        // owner can still sign in.
+        if self.owner_present(&share.owner, &now).await? {
             Ok(GuildLaunchReadiness::Ready)
         } else {
-            Err(GuildLaunchStartError::AgentBusy)
+            Err(GuildLaunchStartError::Unavailable)
         }
     }
 

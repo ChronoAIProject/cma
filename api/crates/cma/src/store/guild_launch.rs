@@ -133,7 +133,7 @@ fn unavailable(_: mongodb::error::Error) -> GuildShareError {
 
 /// The server's clock in the model's time format. Expiry and the UTC day are
 /// decided here, never on a replica's own clock.
-fn server_now() -> Document {
+pub(in crate::store) fn server_now() -> Document {
     doc! {"$dateToString":{"format":"%Y-%m-%dT%H:%M:%SZ","date":"$$NOW","timezone":"UTC"}}
 }
 
@@ -283,6 +283,28 @@ impl GuildLaunchGrantStore for MongoGuildLaunchGrantStore {
             .await
             .map_err(unavailable)?;
         self.get(id).await
+    }
+
+    async fn end_for_owner(
+        &self,
+        owner: &SubjectId,
+        until: &str,
+    ) -> Result<usize, GuildShareError> {
+        // Stamps are compared as text, so only one in the stored format
+        // may bound them.
+        if layer2_core::seconds_from_rfc3339(until).is_none() {
+            return Err(GuildShareError::Unavailable);
+        }
+        let active = GuildLaunchGrantState::Active.as_str();
+        let ended = self
+            .records
+            .update_many(
+                doc! {"owner":owner.as_str(),"state":active,"granted_at":{"$lte":until}},
+                ending(GuildLaunchEndReason::Revoked),
+            )
+            .await
+            .map_err(unavailable)?;
+        usize::try_from(ended.modified_count).map_err(|_| GuildShareError::Unavailable)
     }
 }
 

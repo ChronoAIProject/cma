@@ -1,5 +1,5 @@
 use super::{GuildLaunchEndReason, GuildLaunchGrant, GuildLaunchGrantId, GuildShareError};
-use crate::guild_shares::GuildShareId;
+use crate::{guild_shares::GuildShareId, SubjectId};
 
 /// What became of an attempt to record a new grant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +53,11 @@ pub trait GuildLaunchGrantStore: Send + Sync {
         id: &GuildLaunchGrantId,
         reason: GuildLaunchEndReason,
     ) -> Result<Option<GuildLaunchGrant>, GuildShareError>;
+    /// Ends, as `owner`'s own revocation would, every grant of theirs that
+    /// is still active and was given at or before `until`. Returns how
+    /// many it ended. A grant given later is left as it is.
+    async fn end_for_owner(&self, owner: &SubjectId, until: &str)
+        -> Result<usize, GuildShareError>;
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -193,6 +198,23 @@ mod memory {
                 *row = row.ended(reason, now);
             }
             Ok(Some(row.clone()))
+        }
+
+        async fn end_for_owner(
+            &self,
+            owner: &SubjectId,
+            until: &str,
+        ) -> Result<usize, GuildShareError> {
+            let now = self.clock()?;
+            let mut rows = self.rows.lock().map_err(|_| GuildShareError::Unavailable)?;
+            let mut ended = 0;
+            for row in rows.iter_mut().filter(|row| {
+                &row.owner == owner && row.state == Active && row.granted_at.as_str() <= until
+            }) {
+                *row = row.ended(GuildLaunchEndReason::Revoked, now.clone());
+                ended += 1;
+            }
+            Ok(ended)
         }
     }
 }

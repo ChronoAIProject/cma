@@ -2,6 +2,7 @@ use crate::{config::Config, store::MongoStores};
 use axum::Router;
 use layer2_core::{
     account_deletion::AccountStanding,
+    account_presence::AccountPresence,
     guild_shares::{
         launch::{
             GuildLaunchCommandAuthorizer, GuildLaunchEnding, GuildLaunchGrantService,
@@ -28,11 +29,14 @@ fn shares(
 }
 
 /// What judges, starts and stops work under launch grants. Built once: the
-/// command path and the ending rounds read the same records through it.
+/// command path, the ending rounds and the rounds that hold grants to their
+/// owners' accounts read the same records through it. `presence` is asked
+/// whether an owner can still sign in before a run of theirs is taken.
 pub(super) fn launches(
     config: &Config,
     stores: &MongoStores,
     standing: Arc<dyn AccountStanding>,
+    presence: Arc<dyn AccountPresence>,
     commands: Arc<AgentCommandService>,
 ) -> Arc<GuildLaunchService> {
     Arc::new(GuildLaunchService::new(
@@ -41,6 +45,7 @@ pub(super) fn launches(
         Arc::new(stores.sandbox_model.guild_launch_uses()),
         Arc::new(stores.sandbox_model.guild_launch_marks()),
         standing,
+        presence,
         commands,
         stores.sandbox_model.clone(),
         config.guild_launch,

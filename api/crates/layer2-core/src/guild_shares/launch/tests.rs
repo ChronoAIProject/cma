@@ -108,6 +108,13 @@ impl GuildLaunchGrantStore for Interleaved {
         tokio::task::yield_now().await;
         self.inner.end(id, reason).await
     }
+    async fn end_for_owner(
+        &self,
+        owner: &SubjectId,
+        until: &str,
+    ) -> Result<usize, GuildShareError> {
+        self.inner.end_for_owner(owner, until).await
+    }
 }
 
 struct Launch {

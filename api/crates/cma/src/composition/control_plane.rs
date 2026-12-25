@@ -267,6 +267,7 @@ impl ControlPlaneComposition {
             config,
             &stores,
             standing.clone(),
+            account_notices::presence(&auth),
             layer2_core::sandbox::agent_io::AgentCommandService::new(
                 stores.sandbox_model.clone(),
                 resource_access.clone(),
@@ -276,6 +277,7 @@ impl ControlPlaneComposition {
             .with_model_funding(adapters.model_funding.clone()),
         );
         let guild_launch_ending = guild_shares::ending(config, &stores, guild_launches.clone());
+        let account_notices = account_notices::compose(config, &stores, guild_launches.clone());
         let command_scheduler = media::commands(
             crate::commands::ProductionCommandDependencies {
                 source_guard: media::guard(&media),
@@ -444,7 +446,11 @@ impl ControlPlaneComposition {
             recorder,
             (limits, config, &stores.settings),
             (
-                routes::health(&stores, &workers, config).await?,
+                // Beside the health routes: outside sign-in, inside the
+                // limit on requests from one network.
+                routes::health(&stores, &workers, config)
+                    .await?
+                    .merge(account_notices.router),
                 tool_routes,
             ),
             relay.as_ref(),
@@ -460,6 +466,7 @@ impl ControlPlaneComposition {
             document_reclaimer,
             account_erasure,
             guild_launch_ending,
+            account_notices: account_notices.worker,
             worker_observations: runtime::worker_observations(config, &stores),
             router: agent_manager::internal_router(&relay, &agent_manager, router),
             agent_manager,

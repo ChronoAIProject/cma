@@ -4,6 +4,7 @@ mod admission_checks;
 
 pub(crate) mod account_deletions;
 pub(crate) mod account_erasure;
+pub(crate) mod account_notices;
 pub mod activity;
 pub(crate) mod admission_ceilings;
 pub(crate) mod admission_control;
@@ -285,6 +286,18 @@ pub(crate) async fn prepare_guild_launch_for_test(database: &mongodb::Database) 
                 .await
                 .unwrap()
         );
+    }
+}
+/// Creates what the explicit account notice schema step creates.
+#[cfg(test)]
+pub(crate) async fn prepare_account_notices_for_test(database: &mongodb::Database) {
+    for (_, index) in migrations::account_notices::inspect(database)
+        .await
+        .unwrap()
+    {
+        assert!(migrations::account_notices::create(database, index)
+            .await
+            .unwrap());
     }
 }
 /// Creates what the explicit Guild launch mark schema step creates.

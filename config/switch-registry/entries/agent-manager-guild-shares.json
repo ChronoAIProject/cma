@@ -7,7 +7,7 @@
       "kind": "bool",
       "default": {"literal": false},
       "definition": {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"},
-      "read_sites": [{"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "SUPPORTED"}, {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"}],
+      "read_sites": [{"path": "api/crates/cma/src/config/feature_switches.rs", "symbol": "SUPPORTED"}, {"path": "api/crates/cma/src/config/features.rs", "symbol": "from_lookup"}, {"path": "api/crates/cma/src/config/guild_launch.rs", "symbol": "SHARES"}, {"path": "api/crates/cma/src/config/identity_events.rs", "symbol": "SHARES"}],
       "owner_role": "application",
       "lifecycle": "startup",
       "supported_environments": ["development", "staging", "production"],

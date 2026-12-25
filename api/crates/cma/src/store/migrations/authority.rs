@@ -43,6 +43,7 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
                 | Step::GuildShares
                 | Step::GuildLaunch
                 | Step::GuildLaunchMarks
+                | Step::AccountNotices
         ) {
             vec!["listIndexes", "createIndex", "createCollection"]
         } else {
@@ -66,6 +67,7 @@ pub(super) fn role_for(database: &str, apply: bool, step: Step) -> Document {
             | Step::GuildShares
             | Step::GuildLaunch
             | Step::GuildLaunchMarks
+            | Step::AccountNotices
     ) {
         grants
             .push(doc! {"resource":{"db":database,"collection":""},"actions":["listCollections"]});
