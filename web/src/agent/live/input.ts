@@ -236,7 +236,11 @@ export type MessageResult =
       /** The server does not know the key. These were known here when it was asked. */
       readonly others?: readonly string[];
     }
-  | { readonly state: 'unknown'; readonly because: UnknownReason }
+  | {
+      readonly state: 'unknown';
+      readonly because: UnknownReason;
+      readonly retryAt?: number;
+    }
   | {
       readonly state: 'refused';
       readonly reason?: string;
@@ -570,19 +574,21 @@ function afterAnswer(input: Input, message: OwnMessage, result: MessageResult): 
   }
   // An answer that comes late cannot take back what is known.
   if (!onItsWay(delivery)) return input;
-  if (result.state === 'unknown') {
-    const unknown = { phase: 'unknown', because: result.because } as const;
-    return replaced(input, message, { ...message, delivery: unknown });
-  }
   const { state, retryAt } = result;
+  // Whatever the answer says about the message, a time that the server has named holds.
+  const held = (next: Input) =>
+    retryAt === undefined ? next : { ...next, retryAt: Math.max(retryAt, input.retryAt ?? 0) };
+  if (state === 'unknown') {
+    const unknown = { phase: 'unknown', because: result.because } as const;
+    return held(replaced(input, message, { ...message, delivery: unknown }));
+  }
   // An automatic check that finds nothing out leaves the reason that was there before.
   const known = delivery.phase === 'checking' ? delivery.reason : undefined;
   const reason = result.reason ?? known;
   const closed = result.state === 'refused' ? result.closed : undefined;
   const others = result.state === 'unconfirmed' ? result.others : undefined;
   const after = { ...message, delivery: { phase: state, reason, closed } } as const;
-  const next = replaced(input, message, isNot(after, others));
-  return retryAt === undefined ? next : { ...next, retryAt: Math.max(retryAt, input.retryAt ?? 0) };
+  return held(replaced(input, message, isNot(after, others)));
 }
 
 /** The command of a message of this tab. The server's list may have named it before. */

@@ -182,6 +182,8 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
   if (!message) return;
   let id = pressed;
   let sent = false;
+  /** The server has named it, so it holds whatever the reading after the refusal finds. */
+  let retryAt: number | undefined;
   let result: MessageResult;
   try {
     await server.requireAccess?.();
@@ -194,7 +196,11 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
       return id;
     };
     const admitted = await server.submit(message, rekeyed).catch(async (error: unknown) => {
-      if (refused(error, earlier, sent)) await requireNoCopy(owner, server, id, earlier);
+      const refusal = refused(error, earlier, sent);
+      if (refusal?.state === 'refused') {
+        ({ retryAt } = refusal);
+        await requireNoCopy(owner, server, id, earlier);
+      }
       throw error;
     });
     result = { state: 'accepted', ...admitted };
@@ -203,6 +209,8 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
     result = refused(error, earlier, sent) ?? (await unanswered(error, server));
     if (result.state === 'refused' && isClosed(message, error))
       result = { ...result, closed: true };
+    if (result.state !== 'accepted' && retryAt !== undefined)
+      result = { ...result, retryAt: Math.max(retryAt, result.retryAt ?? 0) };
   }
   owner.report({ type: 'answered', id, result });
   if (result.state === 'unconfirmed') await checkMessage(owner, server, id);
@@ -248,8 +256,13 @@ async function unanswered(error: unknown, server: InputServer): Promise<MessageR
   }
   if (error instanceof MessageNotStartedError)
     return { state: 'unconfirmed', reason: error.message };
-  return { state: 'unconfirmed', ...(error instanceof ApiError ? stated(error) : {}) };
+  const answer = answerIn(error);
+  return { state: 'unconfirmed', ...(answer instanceof ApiError ? stated(answer) : {}) };
 }
+
+/** What the server said, also if that was to a question on the way to a request that stayed here. */
+const answerIn = (error: unknown) =>
+  error instanceof FollowingRequestNotSentError ? error.cause : error;
 
 function refused(error: unknown, earlier: Earlier, sent: boolean): MessageResult | undefined {
   const certain =
@@ -257,9 +270,10 @@ function refused(error: unknown, earlier: Earlier, sent: boolean): MessageResult
       ? earlier === 'none'
       : commandAnswer(error, earlier) === 'refused';
   if (!certain) return;
-  return error instanceof ApiError
-    ? { state: 'refused', ...stated(error) }
-    : { state: 'refused', reason: messageError(error) };
+  if (error instanceof ApiError) return { state: 'refused', ...stated(error) };
+  const answer = answerIn(error);
+  const retryAt = answer instanceof ApiError ? stated(answer).retryAt : undefined;
+  return { state: 'refused', reason: messageError(error), retryAt };
 }
 
 /** The text and the button follow the same time. The server's own words are not for a person. */

@@ -619,6 +619,18 @@ describe('a message whose command is not known', () => {
       { id: 'key-2', delivery: { phase: 'unconfirmed' } },
     ]);
   });
+
+  it.each([
+    ['refused', { state: 'refused', retryAt: NOW + 40 }],
+    ['unconfirmed', { state: 'unconfirmed', retryAt: NOW + 40 }],
+    ['unknown', { state: 'unknown', because: 'moved-on', retryAt: NOW + 40 }],
+  ] as const)('leaves a time that the server named when it is %s', (_, result) => {
+    const waits = change({ ...inPhase('sending'), retryAt: NOW + 10 }, answered(result));
+    expect(waits.retryAt).toBe(NOW + 40);
+    // An earlier one of another answer does not shorten it.
+    const longer = change({ ...inPhase('sending'), retryAt: NOW + 90 }, answered(result));
+    expect(longer.retryAt).toBe(NOW + 90);
+  });
 });
 
 function row(commandId: string, text: string, revision = 1): QueueRow {

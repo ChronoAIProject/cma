@@ -565,6 +565,22 @@ describe('a request that is repeated right after a new sign-in elsewhere', () =>
     expect(page.view().status).toBe('Sent');
   });
 
+  // The refusal has named 40 seconds. What the page reads after it does not change them.
+  it.each([
+    ['cannot be read', offline(), 'unconfirmed', 40_000],
+    ['cannot be read for longer', problem(429, 'rate_limited', 90), 'unconfirmed', 90_000],
+    ['has gone on', [ran('Edited elsewhere')], 'unknown', 40_000],
+    ['shows nothing new', [], 'refused', 40_000],
+  ] as const)(
+    'holds the time that the server named if the conversation %s',
+    async (_, reading, phase, wait) => {
+      const { page } = await repeat({ submit: [lost(), paused()], reads: [[], reading] });
+      expect(page.only().delivery.phase).toBe(phase);
+      expect(page.owner.state().retryAt).toBe(START + wait);
+      expect(page.canSend()).toBe(false);
+    },
+  );
+
   it('ends for another account that answers this reading', async () => {
     const { page, requests } = await repeat({
       submit: [lost(), notAdmitted()],
