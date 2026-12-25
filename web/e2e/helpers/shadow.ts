@@ -7,18 +7,24 @@ const layerForm =
 const transparent = /^(?:rgba\(.*,|[a-z-]+\(.*\/) ?0(?:\.0+)?%?\)$/;
 
 /**
- * Whether anything of a computed `box-shadow` can be seen. Tailwind writes no shadow as five
- * empty layers, so a comparison with `none` proves neither that a shadow is there nor that it
- * is missing.
+ * The layers of a computed `box-shadow` that can be seen. Tailwind adds empty ones, so two equal
+ * shadows can be written differently.
  */
-export function paintsShadow(shadow: string): boolean {
-  if (shadow === 'none') return false;
-  return shadow.split(/, (?![^(]*\))/).some((layer) => {
+export function paintedLayers(shadow: string): string[] {
+  if (shadow === 'none') return [];
+  return shadow.split(/, (?![^(]*\))/).filter((layer) => {
     const [, color, lengths] = layerForm.exec(layer) ?? [];
     if (!color || !lengths) throw new Error(`Not a computed shadow: ${layer}`);
     return !transparent.test(color) && lengths.trim().split(' ').some(Number.parseFloat);
   });
 }
+
+/**
+ * Whether anything of a computed `box-shadow` can be seen. Tailwind writes no shadow as five
+ * empty layers, so a comparison with `none` proves neither that a shadow is there nor that it
+ * is missing.
+ */
+export const paintsShadow = (shadow: string) => paintedLayers(shadow).length > 0;
 
 const painted = (target: Locator) =>
   expect.poll(async () =>

@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { expectNoShadow } from './helpers/shadow';
+import { expectNoShadow, paintedLayers } from './helpers/shadow';
 
 /*
  * What the shared controls look like, measured on the painted page.
@@ -108,6 +108,18 @@ const expectNear = (actual: number, expected: number) =>
   expect(Math.abs(actual - expected), `${actual} instead of ${expected}`).toBeLessThanOrEqual(1);
 
 const parent = (element: Locator) => element.locator('xpath=..');
+
+/** Waits until the browser itself reports a state such as `:hover`. */
+const expectState = (element: Locator, state: string) =>
+  expect.poll(() => element.evaluate((node, name) => node.matches(name), state), state).toBe(true);
+
+/** The layers of its shadow that can be seen. */
+const shadowOf = async (element: Locator) =>
+  paintedLayers(await element.evaluate((node) => getComputedStyle(node).boxShadow));
+
+/** Whether an image lies over its fill. A layer of `none` does not count. */
+const washed = (element: Locator) =>
+  element.evaluate((node) => getComputedStyle(node).backgroundImage.includes('gradient'));
 
 test.describe('buttons', () => {
   for (const [width, responsive] of [
@@ -235,6 +247,204 @@ test.describe('buttons', () => {
     expect(await motions(waiting)).toEqual([{ duration: 800, endless: true }]);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect.poll(() => motions(waiting)).toEqual([]);
+  });
+
+  test('colour every variant at rest, under the pointer and pressed', async ({ page }) => {
+    // The fill and the edge of each state. Without a fill the surface shows through.
+    const looks = [
+      {
+        name: 'Primary',
+        label: '--dsw-alias-button-primary-foreground',
+        rest: ['--dsw-alias-button-primary-fill'],
+        hover: ['--dsw-alias-button-primary-hover'],
+        pressed: ['--dsw-alias-button-primary-active'],
+      },
+      {
+        name: 'ghost',
+        label: '--dsw-alias-label-primary',
+        rest: [null],
+        hover: ['--dsw-alias-interactive-bg-hover'],
+        pressed: ['--dsw-alias-interactive-bg-active'],
+      },
+      {
+        name: 'outline',
+        label: '--dsw-alias-label-primary',
+        rest: [null, '--dsw-alias-border-l3'],
+        hover: ['--dsw-alias-interactive-bg-hover', '--dsw-alias-border-l4'],
+        pressed: ['--dsw-alias-interactive-bg-hover', '--dsw-alias-border-l4'],
+      },
+      {
+        name: 'New agent',
+        label: '--dsw-alias-label-primary',
+        rest: ['--dsw-alias-bg-layer-1', '--dsw-alias-border-l2'],
+        hover: ['--dsw-alias-bg-layer-1', '--dsw-alias-border-l3'],
+        pressed: ['--dsw-alias-bg-layer-1', '--dsw-alias-border-l4'],
+      },
+      {
+        name: 'toolbar',
+        label: '--dsw-static-zinc-0',
+        rest: ['--dsw-alias-button-tool-bar-fill'],
+        hover: ['--dsw-alias-button-tool-bar-hover'],
+        pressed: ['--dsw-alias-button-tool-bar-hover'],
+      },
+      {
+        name: 'danger',
+        label: '--dsw-alias-state-error-primary',
+        rest: ['--dsw-alias-interactive-bg-hover-danger', '--dsw-alias-state-error-secondary'],
+        hover: ['--dsw-alias-interactive-bg-hover-danger', '--dsw-alias-state-error-primary'],
+        pressed: ['--dsw-alias-interactive-bg-hover-danger', '--dsw-alias-state-error-primary'],
+      },
+    ] as const;
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const buttons = await open(page, 'Button');
+    for (const { name, label, rest, hover, pressed } of looks) {
+      const button = buttons.getByRole('button', { name, exact: true });
+      const expectLook = async ([fill, edge]: readonly (string | null)[]) => {
+        await expect(button).toHaveCSS(
+          'background-color',
+          fill ? await painted(page, 'background-color', fill) : CLEAR,
+        );
+        await expect(button).toHaveCSS('border-top-width', edge ? '1px' : '0px');
+        if (edge)
+          await expect(button).toHaveCSS(
+            'border-top-color',
+            await painted(page, 'border-top-color', edge),
+          );
+        await expect(button).toHaveCSS('color', await painted(page, 'color', label));
+      };
+      await expectLook(rest);
+      await expectNoShadow(button);
+      await button.hover();
+      await expectState(button, ':hover');
+      await expectLook(hover);
+      // Only the primary one lifts, and only the dangerous one gets a second wash of its colour.
+      const lift = await painted(page, 'box-shadow', '--dsw-shadow-accent-hover');
+      await expect
+        .poll(() => shadowOf(button), name)
+        .toEqual(name === 'Primary' ? paintedLayers(lift) : []);
+      await expect.poll(() => washed(button), name).toBe(name === 'danger');
+      await page.mouse.down();
+      await expectState(button, ':active');
+      await expectLook(pressed);
+      await page.mouse.up();
+      await page.mouse.move(0, 0);
+    }
+  });
+
+  test('ignore the pointer when unavailable, and keep a pending label readable', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const disabled = (await open(page, 'Button')).getByRole('button', { name: 'Disabled' });
+    const fill = await painted(page, 'background-color', '--dsw-alias-button-primary-fill');
+    await disabled.hover({ force: true });
+    await expectState(disabled, ':hover');
+    await expect(disabled).toHaveCSS('background-color', fill);
+    await expectNoShadow(disabled);
+
+    const waiting = (await open(page, 'PressButton')).getByRole('button', { name: 'New agent' });
+    await waiting.hover({ force: true });
+    await expectState(waiting, ':hover');
+    await expect(waiting).toHaveCSS('background-color', CLEAR);
+
+    // The mark for a label that says what is going on lifts the dimming.
+    await expect(waiting).toHaveCSS('opacity', '0.4');
+    await waiting.evaluate((node) => node.setAttribute('data-visible-pending', 'true'));
+    await expect(waiting).toHaveCSS('opacity', '1');
+  });
+
+  test('set text, padding and gap by size, and grow up to 860px', async ({ page }) => {
+    const buttons = await open(page, 'Button', 861);
+    const button = (state: string, name: string) =>
+      buttons
+        .getByRole('figure', { name: state, exact: true })
+        .getByRole('button', { name, exact: true });
+    for (const [state, name, size, line, padding] of [
+      ['Default', 'Primary', '14px', '22px', '14px'],
+      ['Compact and icon-only', 'Add item', '12px', '18px', '10px'],
+      ['Responsive size', 'Continue', '14px', '22px', '14px'],
+      ['Icon-only', 'Add record', '14px', '22px', '0px'],
+      ['Compact and icon-only', 'Add', '12px', '18px', '0px'],
+      ['Responsive size', 'Add item', '14px', '22px', '0px'],
+    ] as const) {
+      const control = button(state, name);
+      await expect(control).toHaveCSS('font-size', size);
+      await expect(control).toHaveCSS('line-height', line);
+      await expect(control).toHaveCSS('padding', padding === '0px' ? '0px' : `0px ${padding}`);
+      await expect(control).toHaveCSS('column-gap', '4px');
+    }
+    const height = async () => (await button('Responsive size', 'Continue').boundingBox())!.height;
+    await expect.poll(height).toBe(36);
+    await page.setViewportSize({ width: 860, height: 900 });
+    await expect.poll(height).toBe(44);
+  });
+
+  test('show keyboard focus as a ring, or as a line at the responsive size', async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const buttons = await open(page, 'Button');
+    const ring = paintedLayers(await painted(page, 'box-shadow', '--focus-ring'));
+    expect(ring).not.toEqual([]);
+    const accent = await painted(page, 'outline-color', '--dsw-alias-brand-primary');
+    const focused = async (state: string, name: string) => {
+      const button = buttons
+        .getByRole('figure', { name: state, exact: true })
+        .getByRole('button', { name, exact: true });
+      await button.focus();
+      await expect(button.and(page.locator(':focus-visible'))).toBeFocused();
+      return button;
+    };
+    const ringed = [
+      ['Default', 'Primary'],
+      ['Default', 'danger'],
+      ['Compact and icon-only', 'Add item'],
+    ] as const;
+    for (const [state, name] of ringed) {
+      const button = await focused(state, name);
+      await expect.poll(() => shadowOf(button), name).toEqual(ring);
+      await expect(button).toHaveCSS('outline-style', 'none');
+      // The pointer does not take the ring away.
+      await button.hover();
+      await expectState(button, ':hover');
+      await expect.poll(() => shadowOf(button), name).toEqual(ring);
+      await page.mouse.move(0, 0);
+    }
+    const lined = await focused('Responsive size', 'Continue');
+    await expectNoShadow(lined);
+    await expect(lined).toHaveCSS('outline', `${accent} solid 2px`);
+    await expect(lined).toHaveCSS('outline-offset', '2px');
+
+    // Forced colors remove every shadow, so each size needs a line there.
+    await page.emulateMedia({ forcedColors: 'active' });
+    for (const [state, name] of [['Responsive size', 'Continue'], ...ringed] as const) {
+      const button = await focused(state, name);
+      await expect(button).toHaveCSS('outline-style', 'solid');
+      await expect(button).toHaveCSS('outline-width', '2px');
+    }
+  });
+
+  test('leave distances and width to the place of use', async ({ page }) => {
+    const trigger = (await open(page, 'Picker')).getByRole('button', { name: /^Sort order/ });
+    await expect(trigger).toHaveCSS('column-gap', '6px');
+    await expect(trigger).toHaveCSS('justify-content', 'space-between');
+
+    // One class is enough to give an icon-only button another width, even if its rule comes first.
+    const buttons = await open(page, 'Button');
+    await page.evaluate(() => {
+      const sheet = document.createElement('style');
+      sheet.textContent = '.place-of-use { width: 72px }';
+      document.head.prepend(sheet);
+    });
+    for (const [state, name] of [
+      ['Icon-only', 'Add record'],
+      ['Compact and icon-only', 'Add'],
+      ['Responsive size', 'Add item'],
+    ] as const) {
+      const button = buttons
+        .getByRole('figure', { name: state, exact: true })
+        .getByRole('button', { name, exact: true });
+      await button.evaluate((node) => node.classList.add('place-of-use'));
+      await expect(button).toHaveCSS('width', '72px');
+    }
   });
 });
 
