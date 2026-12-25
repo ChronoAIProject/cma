@@ -149,8 +149,10 @@ export async function continueMessage(owner: InputOwner, server: InputServer, id
 }
 
 /**
- * Without a person. It only asks, so that opening a page never sends anything. Gives whether the
- * server has answered. If another question about the message is under way, this one is not asked.
+ * Without a person, so it only asks and never sends. Nothing on the screen says that it runs. Gives
+ * whether the server has answered, and fails with what went wrong instead. "Not started yet" is
+ * shown, but the next question can say more. If another one about the message is under way, this one
+ * is not asked.
  */
 export async function checkMessage(
   owner: InputOwner,
@@ -159,26 +161,40 @@ export async function checkMessage(
 ): Promise<boolean> {
   const message = inPhase(owner, id, 'unconfirmed');
   if (!server.find || !message || !isOrdinary(message)) return false;
-  if (!owner.request({ type: 'asked', id, automatic: true })) return false;
-  let result: MessageResult;
-  let answered = true;
+  const { result, failure } = (await whetherArrived(owner, server, message)) ?? {};
+  const early = failure instanceof MessageNotStartedError;
+  if (failure !== undefined && !early) throw failure;
+  if (result) owner.report({ type: 'answered', id, result, byItself: true });
+  return result !== undefined && !early;
+}
+
+/** The same right after a request without an answer. It belongs to that press, so it is shown. */
+async function checkAtOnce(owner: InputOwner, server: InputServer, id: string) {
+  const message = inPhase(owner, id, 'unconfirmed');
+  if (!server.find || !message || !isOrdinary(message)) return;
+  if (!owner.request({ type: 'asked', id, automatic: true })) return;
+  const { result } = (await whetherArrived(owner, server, message)) ?? {};
+  if (result) owner.report({ type: 'answered', id, result });
+}
+
+/** Nothing if another account has answered. `failure` says why the question has no answer yet. */
+async function whetherArrived(
+  owner: InputOwner,
+  server: InputServer,
+  message: OrdinaryMessage,
+): Promise<{ readonly result: MessageResult; readonly failure?: unknown } | undefined> {
   try {
     await server.check();
     // The server has these. If it does not know the key now, the message is none of them.
     const others = waitingElsewhere(owner.state());
-    const commandId = await server.find(message);
-    if (commandId !== undefined) result = { state: 'accepted', commandId };
-    else result = others.length > 0 ? { state: 'unconfirmed', others } : { state: 'unconfirmed' };
+    const commandId = await server.find?.(message);
+    if (commandId !== undefined) return { result: { state: 'accepted', commandId } };
+    return { result: { state: 'unconfirmed', others: others.length > 0 ? others : undefined } };
   } catch (error) {
-    if (isIdentityChanged(error)) {
-      owner.accountChanged();
-      return false;
-    }
-    answered = false;
-    result = await unanswered(error, server);
+    if (isIdentityChanged(error)) return void owner.accountChanged();
+    const result = await unanswered(error, server);
+    return { result, failure: result.state === 'unconfirmed' ? error : undefined };
   }
-  owner.report({ type: 'answered', id, result });
-  return answered;
 }
 
 function inPhase({ state }: InputOwner, id: string, phase: OwnMessage['delivery']['phase']) {
@@ -234,7 +250,7 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
     result = failed;
   }
   owner.report({ type: 'answered', id, result });
-  if (result.state === 'unconfirmed') await checkMessage(owner, server, id);
+  if (result.state === 'unconfirmed') await checkAtOnce(owner, server, id);
   const left = inPhase(owner, id, 'refused');
   if (left && wasWritten(left.request) && owner.restore(left.text))
     owner.report({ type: 'returned', id });

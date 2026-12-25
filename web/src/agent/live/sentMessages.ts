@@ -69,7 +69,7 @@ export class SentMessages {
     private readonly store: InputStore,
     /** For the questions that nobody pressed for. A route that names no command has none. */
     private readonly server: StatusServer | undefined,
-    /** Asks whether this message arrived. Gives whether the server has answered. */
+    /** Asks whether this message arrived. Gives whether it is `heard`, or fails with the error. */
     private readonly lookUp: (id: string) => Promise<boolean>,
     /** Absent if the page reads no list of what waits. */
     private readonly list?: { readonly hold: (until: number) => void },

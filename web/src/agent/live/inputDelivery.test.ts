@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, createClient, TransportError, type V2CommandStatus } from '@cma/client';
+import { deferred } from '../../data/testing/deferred.test-support';
 import { retrySentence } from '../../vocabulary/limits';
 import { IdentityChangedError } from '../transport/identity';
 import {
@@ -160,7 +161,7 @@ describe('what went wrong before', () => {
     const { server } = scripted(page, { submit: [lost()], find: [lost(), lost()] });
     await sendMessage(page.owner, server, pressed('key-1', 'Hello'));
     page.owner.report({ type: 'queue', rows: [row('cmd-1')] });
-    await checkMessage(page.owner, server, 'key-1');
+    await expect(checkMessage(page.owner, server, 'key-1')).rejects.toThrow();
     expect(page.only().others).toBeUndefined();
     const find = async () => {
       // The list names one more while the question is under way. The message can still be that one.
@@ -315,8 +316,59 @@ const openUnconfirmed = () => {
 const offline = () => new TypeError('Failed to fetch');
 const asks = [
   ['a person asks', continueMessage],
-  ['the page asks by itself', checkMessage],
+  [
+    'the page asks by itself',
+    (...question: Parameters<typeof checkMessage>) => checkMessage(...question).catch(() => false),
+  ],
 ] as const;
+
+it('shows nothing of a question that the page asks by itself and that fails', async () => {
+  const page = openUnconfirmed();
+  const { server, requests } = scripted(page, { find: [problem(503, 'response_unavailable', 1)] });
+  const before = page.owner.state();
+  const asking = checkMessage(page.owner, server, 'key-1');
+  expect(page.owner.state()).toBe(before);
+  await expect(asking).rejects.toMatchObject({ status: 503 });
+  expect(requests).toEqual(['look up key-1']);
+  expect(page.owner.state()).toBe(before);
+});
+
+it('says what the page has found out by itself about a message that has not started', async () => {
+  const page = openUnconfirmed();
+  const { server } = scripted(page, { find: [new MessageNotStartedError(), 'turn-1'] });
+  // The message is not heard yet: only the next question can name its turn.
+  expect(await checkMessage(page.owner, server, 'key-1')).toBe(false);
+  expect(page.view().status).toBe('Awaiting confirmation');
+  expect(page.view().text).toMatch(/^CMA has this message, but the Agent has not started it yet\./);
+  expect(await checkMessage(page.owner, server, 'key-1')).toBe(true);
+  expect(page.view().status).toBe('Sent');
+});
+
+it.each([
+  ['finds the message', 'cmd-1', ['read']],
+  ['finds nothing', undefined, ['read', 'send key-1']],
+] as const)(
+  'a press on “Try again” counts while the page asks by itself and %s',
+  async (_, found, sent) => {
+    const page = openUnconfirmed();
+    const { server, requests } = scripted(page, { submit: ['cmd-1'] });
+    const [forItself, forPress] = [deferred<string | undefined>(), deferred<undefined>()];
+    const answers = ({ promise }: { promise: Promise<string | undefined> }) => ({
+      ...server,
+      find: () => promise,
+    });
+    const asking = checkMessage(page.owner, answers(forItself), 'key-1');
+    const pressing = continueMessage(page.owner, answers(forPress), 'key-1');
+    forItself.resolve(found);
+    expect(await asking).toBe(true);
+    const checking = 'Checking whether your message arrived…';
+    expect(page.view().status).toBe(found ? 'Sent' : checking);
+    forPress.resolve(undefined);
+    await pressing;
+    expect(requests).toEqual(sent);
+    expect(page.view().status).toBe('Sent');
+  },
+);
 
 describe('a question about a message holds its text', () => {
   it.each(asks)('so nobody hears it before the account is checked: %s', async (_, ask) => {

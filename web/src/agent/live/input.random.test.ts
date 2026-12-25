@@ -134,6 +134,8 @@ function world(seed: number) {
   /** Whether this person may read the Agent now, and how many questions about messages are open. */
   let access = true;
   let questions = 0;
+  /** The messages that the page asks about by itself now. Nothing on the screen says so. */
+  let asking: readonly string[] = [];
   let input: Input = noInput;
   const violations: string[] = [];
   /** Messages that left the page although nobody said what became of them. */
@@ -261,7 +263,7 @@ function world(seed: number) {
     const mayBeListed = event.type === 'queue' ? perhapsListed(input) : [];
     for (const id of [...perhapsShown(before, input), ...mayBeListed]) {
       const { request } = input.messages.find((message) => message.id === id)!;
-      void checkMessage(tab.owner, serverFor(request), id);
+      ask(id, request);
     }
     // The list can have shown the message before under its command, which is its name there.
     const about =
@@ -414,30 +416,32 @@ function world(seed: number) {
       },
       readable: () => wait(() => access),
     };
+    const lookUp = (id: string, byItself = false) => {
+      const before = knownNow();
+      return wait(() => {
+        if (!pick(4)) throw failure(id);
+        const command = byKey(id);
+        if (!command && byItself) {
+          // After a new sign-in the server does not find the message itself either. It has ended
+          // it, so its text stands there twice only until the next list.
+          const isDenied = (known: string | undefined) => {
+            const row = commands.find((command) => command.id === known);
+            return row !== undefined && (row.key !== id || row.signIn !== signIn.server);
+          };
+          const others = [...before].filter(isDenied);
+          deniedFor.set(id, new Set([...(deniedFor.get(id) ?? []), ...others]));
+        }
+        return command?.id;
+      });
+    };
     const server: InputServer = {
       check: () =>
         wait(() => {
           if (!pick(8)) throw new TypeError('Failed to fetch');
         }),
       find: ({ id }) => {
-        const before = knownNow();
         const { delivery } = input.messages.find((message) => message.id === id)!;
-        const byItself = delivery.phase === 'checking' && delivery.automatic;
-        return wait(() => {
-          if (!pick(4)) throw failure(id);
-          const command = byKey(id);
-          if (!command && byItself) {
-            // After a new sign-in the server does not find the message itself either. It has ended
-            // it, so its text stands there twice only until the next list.
-            const isDenied = (known: string | undefined) => {
-              const row = commands.find((command) => command.id === known);
-              return row !== undefined && (row.key !== id || row.signIn !== signIn.server);
-            };
-            const others = [...before].filter(isDenied);
-            deniedFor.set(id, new Set([...(deniedFor.get(id) ?? []), ...others]));
-          }
-          return command?.id;
-        });
+        return lookUp(id, delivery.phase === 'checking' && delivery.automatic);
       },
       refresh: () =>
         wait(() => {
@@ -479,7 +483,7 @@ function world(seed: number) {
         return { commandId: command.id };
       });
     };
-    return { owner, server, statuses };
+    return { owner, server, statuses, lookUp };
   };
   let tab = openPage();
   const reopen = () => {
@@ -487,6 +491,7 @@ function world(seed: number) {
     page += 1;
     pending = [];
     questions = 0;
+    asking = [];
     const { messages } = input;
     input = restoredInput(JSON.parse(saved));
     for (const message of messages)
@@ -495,7 +500,18 @@ function world(seed: number) {
     tab = openPage();
     readConversation();
     for (const { id, request, delivery } of input.messages)
-      if (delivery.phase === 'unconfirmed') void checkMessage(tab.owner, serverFor(request), id);
+      if (delivery.phase === 'unconfirmed') ask(id, request);
+  };
+  /** The page asks by itself. A failure says nothing about the message. */
+  const ask = (id: string, request?: MessageRequest) => {
+    const { owner, server, lookUp } = tab;
+    const find = request?.kind === 'interrupt' ? undefined : () => lookUp(id, true);
+    const own = page;
+    asking = [...asking, id];
+    const ended = () => {
+      if (own === page) asking = asking.filter((_, index) => index !== asking.indexOf(id));
+    };
+    checkMessage(owner, { ...server, find }, id).then(ended, ended);
   };
   /** The server has no question for an interruption. */
   const serverFor = (request?: MessageRequest): InputServer =>
@@ -797,6 +813,7 @@ function world(seed: number) {
       commands,
       submissions,
       asked,
+      asking,
       takenBack,
       hidden,
       rekeyed,
@@ -1001,11 +1018,13 @@ it('gives a text that was sent and has no end exactly one place', async () => {
         expect.fail(`A message is there twice: ${what()}. ${story()}`);
       // Every list that leaves a row away brings the question that can bring the row back. Nobody
       // can ask about an interruption, so its row stays away until the person decides.
-      const asking = inDoubt(input).filter(
-        ({ request, delivery }) =>
-          delivery.phase !== 'unconfirmed' || request?.kind === 'interrupt',
+      const askedAbout = inDoubt(input).filter(
+        ({ id, request, delivery }) =>
+          delivery.phase !== 'unconfirmed' ||
+          request?.kind === 'interrupt' ||
+          look.asking.includes(id),
       );
-      if (look.listed && pairs(look, away, asking) < away.length)
+      if (look.listed && pairs(look, away, askedAbout) < away.length)
         expect.fail(`Nobody asks about a row: ${what()}. ${story()}`);
       for (const own of inDoubt(input))
         cameBack += Number(

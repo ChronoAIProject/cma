@@ -272,9 +272,8 @@ describe('the status of a message', () => {
     page.sent.lookUpAll();
     await settle();
     expect(page.asked).toEqual([]);
-    page.report({ type: 'asked', id: 'key-2', automatic: true });
     const result = { state: 'accepted', commandId: 'cmd-2' } as const;
-    page.report({ type: 'answered', id: 'key-2', result });
+    page.report({ type: 'answered', id: 'key-2', result, byItself: true });
     found.resolve(true);
     await settle();
     expect(page.lookUp.mock.calls).toEqual([['key-2']]);
@@ -338,9 +337,8 @@ describe('the status of a message', () => {
     await settle(1_000);
     expect(lookUps()).toEqual(['key-1']);
 
-    page.report({ type: 'asked', id: 'key-1', automatic: true });
-    const others = ['cmd-9'];
-    page.report({ type: 'answered', id: 'key-1', result: { state: 'unconfirmed', others } });
+    const result = { state: 'unconfirmed', others: ['cmd-9'] } as const;
+    page.report({ type: 'answered', id: 'key-1', result, byItself: true });
     page.sent.showList([listed]);
     await settle(600_000);
     expect(lookUps()).toEqual([]);

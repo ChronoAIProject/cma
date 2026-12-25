@@ -2292,7 +2292,8 @@ export const inputRows = {
         sends: ['look up key-1'],
       },
     },
-    // The record still says that the message is on its way. Before the answer nothing offers it again.
+    // The record still says that the message is on its way. A person can ask too, and nothing goes out
+    // again without an answer.
     'the browser cannot save that a message was accepted, and a look-up has no answer yet': {
       arrange: async (stage) => {
         await unsaved(stage);
@@ -2307,8 +2308,8 @@ export const inputRows = {
       received: ['Hello (queued)'],
       another: 'Send message',
       reloaded: {
-        messages: ['Hello: Checking whether your message arrived…'],
-        actions: ['Dismiss error'],
+        messages: [unanswered('Hello')],
+        actions: ['Dismiss error', 'Try again', 'Copy message', 'Dismiss'],
         status: ['This browser couldn’t save what became of your message. Keep this page open.'],
         sends: ['look up key-1'],
       },

@@ -82,6 +82,12 @@ const answered = (result: MessageResult, id = 'key-1'): InputEvent => ({
   id,
   result,
 });
+const answeredByItself = (result: MessageResult): InputEvent => ({
+  type: 'answered',
+  id: 'key-1',
+  result,
+  byItself: true,
+});
 const shown = (sequence: number, text: string, commandId?: string): InputEvent => ({
   type: 'conversation',
   messages: [{ sequence, text, commandId }],
@@ -103,7 +109,7 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
     event: { type: 'asked', id: 'key-1' },
     to: { unconfirmed: 'checking' },
   },
-  'the page asks by itself': {
+  'the page asks right after a request without an answer': {
     event: { type: 'asked', id: 'key-1', automatic: true },
     to: { unconfirmed: 'checking by itself' },
   },
@@ -132,6 +138,26 @@ const table: Record<string, { event: InputEvent; to: Partial<Record<Phase, Phase
       refused: 'gone',
       'refused, in the box': 'gone',
     },
+  },
+  'the page finds out by itself that it was accepted': {
+    event: answeredByItself({ state: 'accepted', commandId: 'cmd-1' }),
+    to: {
+      ...fromRequest('accepted'),
+      unconfirmed: 'accepted',
+      unknown: 'accepted',
+      'unknown, in the box': 'accepted',
+      refused: 'accepted',
+      'refused, in the box': 'accepted',
+    },
+  },
+  'the page finds out by itself that nobody can tell': {
+    event: answeredByItself({ state: 'unknown', because: 'signed-in-again' }),
+    to: { unconfirmed: 'unknown' },
+  },
+  // Nobody has pressed, so that takes nothing from a press that has begun since.
+  'the page asks by itself and finds nothing out': {
+    event: answeredByItself({ state: 'unconfirmed' }),
+    to: {},
   },
   'no answer': { event: answered({ state: 'unconfirmed' }), to: fromRequest('unconfirmed') },
   'nobody can tell': {
@@ -284,6 +310,14 @@ describe('every phase and every event', () => {
     expect(nextKey('key-1')).not.toBe('key-1');
   });
 
+  it('knows which commands it is not, also if a person has asked again since', () => {
+    const event = answeredByItself({ state: 'unconfirmed', others: ['cmd-9'] });
+    for (const phase of ['sending', 'checking', 'unconfirmed', 'unknown'] as const)
+      expect(change(inPhase(phase), event).messages).toEqual([
+        { ...phases[phase], others: ['cmd-9'] },
+      ]);
+  });
+
   it('keeps the reason of the last answer while the page asks by itself and learns nothing', () => {
     const reason = 'CMA did not answer.';
     const before = having({ ...phases.unconfirmed, delivery: { phase: 'unconfirmed', reason } });
@@ -293,6 +327,17 @@ describe('every phase and every event', () => {
       answered({ state: 'unconfirmed' }),
     );
     expect(after.messages).toEqual(before.messages);
+  });
+
+  it('takes a reason that the page found out by itself only while nobody has asked since', () => {
+    const reason = 'CMA has this message.';
+    const answer = answeredByItself({ state: 'unconfirmed', reason });
+    const [open, pressed] = [having(phases.unconfirmed), having(phases.checking)];
+    expect(change(open, answer).messages[0]?.delivery).toEqual({ phase: 'unconfirmed', reason });
+    expect(change(change(open, answer), answeredByItself({ state: 'unconfirmed' }))).toEqual(
+      change(open, answer),
+    );
+    expect(change(pressed, answer)).toBe(pressed);
   });
 });
 

@@ -112,6 +112,20 @@ it('asks about a message by itself although the browser cannot save that it asks
   expect(submit).not.toHaveBeenCalled();
 });
 
+it('asks right after a request without an answer, also if the browser cannot save that', async () => {
+  const { store, write, status } = openStore();
+  const submit = async () => {
+    write.mockImplementation(() => {
+      throw full();
+    });
+    throw new TypeError('Failed to fetch');
+  };
+  const find = vi.fn(async () => 'cmd-1');
+  await sendMessage(store, { ...server(() => undefined), submit, find }, press);
+  expect(find).toHaveBeenCalledOnce();
+  expect(status()).toEqual(['Sent']);
+});
+
 it('takes the answer although a listener fails, and tells the others', async () => {
   const { store, status, canSend } = openStore();
   let told = 0;

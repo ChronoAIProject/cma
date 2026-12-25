@@ -113,7 +113,10 @@ export interface Ended {
 export type Delivery =
   /** The request is on its way. */
   | { readonly phase: 'sending' }
-  /** Asking what became of it. An automatic check never sends and holds nothing up. */
+  /**
+   * Asking what became of it. `automatic`: right after a request without an answer. That never
+   * sends and holds nothing up. A later question of the page is not shown at all.
+   */
   | { readonly phase: 'checking'; readonly automatic?: true; readonly reason?: string }
   /** It may have arrived. A person can ask again. `reason` says what went wrong. */
   | { readonly phase: 'unconfirmed'; readonly reason?: string }
@@ -270,13 +273,19 @@ export type ChangeResult =
   | { readonly state: 'withdrawn' };
 
 type MessageEvent =
-  /** Find out what became of it, for a person or because the page opened. */
+  /** Find out what became of it, for a person or right after a request without an answer. */
   | { readonly type: 'asked'; readonly id: string; readonly automatic?: true }
   /** The server does not know it, `repeatable` agreed, and the same request goes out again. */
   | { readonly type: 'repeated'; readonly id: string }
   /** Nothing was admitted under this key. The press goes on as another request under `nextKey`. */
   | { readonly type: 'rekeyed'; readonly id: string; readonly request: MessageRequest }
-  | { readonly type: 'answered'; readonly id: string; readonly result: MessageResult }
+  | {
+      readonly type: 'answered';
+      readonly id: string;
+      readonly result: MessageResult;
+      /** Nobody has pressed for it. A person can have asked again meanwhile. */
+      readonly byItself?: true;
+    }
   /** The text went back into the empty message box. */
   | { readonly type: 'returned'; readonly id: string }
   | { readonly type: 'discarded'; readonly id: string };
@@ -344,7 +353,7 @@ const mayGoOutAnew = (delivery: Delivery) =>
   (delivery.phase !== 'ended' || neverHandedOver.has(delivery.outcome));
 /** An edit or a removal without an answer that says how it ended. */
 export const isOpen = ({ phase }: QueueChange) => phase === 'sending' || phase === 'unconfirmed';
-/** One request at a time. An automatic check only reads, so it holds nobody up. */
+/** One request at a time. An automatic question only reads, so it holds nobody up. */
 const underWay = ({ delivery }: InputMessage) =>
   delivery.phase === 'sending' || (delivery.phase === 'checking' && !delivery.automatic);
 /** The server names these two only for a message that the Agent already has. */
@@ -595,7 +604,7 @@ function afterMessage(input: Input, event: MessageEvent, now: number): Input {
         ? replace({ id: nextKey(message.id), request: event.request })
         : input;
     case 'answered':
-      return afterAnswer(input, message, event.result);
+      return afterAnswer(input, message, event.result, event.byItself);
   }
 }
 
@@ -605,15 +614,30 @@ const canReturn = (input: Input, message: InputMessage) =>
   mayGoOutAnew(message.delivery) &&
   textOf(input, message).trim() !== '';
 
-function afterAnswer(input: Input, message: OwnMessage, result: MessageResult): Input {
+function afterAnswer(
+  input: Input,
+  message: OwnMessage,
+  result: MessageResult,
+  byItself = false,
+): Input {
   const { delivery } = message;
   if (result.state === 'accepted') {
     if (commandOf(message) !== undefined) return input;
     if (result.commandId === undefined) return without(input, message);
     return admitted(input, message, result);
   }
-  // An answer that comes late cannot take back what is known.
-  if (!onItsWay(delivery)) return input;
+  if (byItself && result.state === 'unconfirmed') {
+    const { reason } = result;
+    const said =
+      delivery.phase === 'unconfirmed' && reason !== undefined && reason !== delivery.reason
+        ? { ...message, delivery: { ...delivery, reason } }
+        : message;
+    const next = isNot(said, result.others);
+    return next === message ? input : replaced(input, message, next);
+  }
+  // An answer that comes late cannot take back what is known, and one that the page has asked for
+  // by itself cannot end what a person has begun since.
+  if (byItself ? delivery.phase !== 'unconfirmed' : !onItsWay(delivery)) return input;
   const { state, retryAt } = result;
   // Whatever the answer says about the message, a time that the server has named holds.
   const held = (next: Input) =>
@@ -622,7 +646,7 @@ function afterAnswer(input: Input, message: OwnMessage, result: MessageResult): 
     const unknown = { phase: 'unknown', because: result.because } as const;
     return held(replaced(input, message, { ...message, delivery: unknown }));
   }
-  // An automatic check that finds nothing out leaves the reason that was there before.
+  // An automatic question that finds nothing out leaves the reason that was there before.
   const known = delivery.phase === 'checking' ? delivery.reason : undefined;
   const reason = result.reason ?? known;
   const closed = result.state === 'refused' ? result.closed : undefined;
