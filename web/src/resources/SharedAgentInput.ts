@@ -2,13 +2,13 @@ import type { SetStateAction } from 'react';
 import {
   IdentityChangedError,
   isIdentityChanged,
-  MESSAGE_NOT_SENT,
   messageDraft,
   MessageTooLongError,
   noInput,
   NOTHING_REPEATED,
   RECORD_UNREADABLE,
   tooLongText,
+  whyNotSent,
   type AgentMessages,
   type ConversationState,
   type DraftAttachment,
@@ -96,18 +96,21 @@ export class SharedAgentInput {
   readonly send = (text: string, saved: () => void) =>
     this.press(async () => {
       if ((await this.open()).send(text)) saved();
-    }, MESSAGE_NOT_SENT);
+    }, whyNotSent);
 
   readonly act: AgentMessages['act'] = (id, action) =>
-    this.press(async () => this.sent?.act(id, action), NOTHING_REPEATED);
+    this.press(
+      async () => this.sent?.act(id, action),
+      () => NOTHING_REPEATED,
+    );
 
   /** It fails if the text is too long, or if the account or the record of the tab is out of reach. */
-  private async press(start: () => Promise<void>, failed: string) {
+  private async press(start: () => Promise<void>, failed: (error: unknown) => string) {
     this.publish({ error: undefined });
     try {
       await start();
     } catch (error) {
-      this.publish({ error: this.reason(error) ?? failed });
+      this.publish({ error: this.reason(error) ?? failed(error) });
     }
   }
 

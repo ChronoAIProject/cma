@@ -19,7 +19,7 @@ for (const theme of ['light', 'dark'] as const) {
       const text = 'Keep this text until its message can be saved';
       const outgoing = page.locator('.message--user').filter({ hasText: text });
       const status = page.getByRole('region', { name: 'Message status' });
-      const refusal = page.getByText('Your message wasn’t sent. Please try again.', {
+      const refusal = page.getByText('Nothing was sent, because this browser can’t save it.', {
         exact: true,
       });
       await field.fill(text);

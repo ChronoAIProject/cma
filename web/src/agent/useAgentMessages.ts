@@ -11,6 +11,7 @@ import {
   RECORD_UNREADABLE,
   RECORD_UNSAVED,
   tooLongText,
+  whyNotSent,
   type LiveAgent,
   type MessageAction,
   type MessageChange,
@@ -133,7 +134,7 @@ export function useAgentMessages({
           return taken;
         } catch (error) {
           const tooLong = error instanceof MessageTooLongError;
-          failed(error, tooLong ? tooLongText(true) : MESSAGE_NOT_SENT);
+          failed(error, tooLong ? tooLongText(true) : whyNotSent(error));
           return false;
         }
       },

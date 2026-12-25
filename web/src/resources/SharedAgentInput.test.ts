@@ -310,7 +310,7 @@ it('keeps the text in the box if the tab cannot save the message', async () => {
   vi.restoreAllMocks();
   expect(taken).not.toHaveBeenCalled();
   expect(page.box().content).toBe('Hello');
-  expect(page.input.snapshot().error).toBe('Your message wasn’t sent. Please try again.');
+  expect(page.input.snapshot().error).toBe('Nothing was sent, because this browser can’t save it.');
   expect(posts(service)).toEqual([]);
 });
 

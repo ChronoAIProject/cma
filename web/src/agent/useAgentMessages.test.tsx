@@ -237,7 +237,7 @@ it('leaves a text in the box that is too long or that the browser cannot save', 
   });
   expect(await send(page)).toBe(false);
   expect(page.setActionError).toHaveBeenLastCalledWith(
-    'Your message wasn’t sent. Please try again.',
+    'Nothing was sent, because this browser can’t save it.',
   );
   full.mockRestore();
   expect(page.live.snapshot().input.messages).toEqual([]);

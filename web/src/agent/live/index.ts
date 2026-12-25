@@ -29,6 +29,7 @@ export {
   AgentMessages,
   NOTHING_REPEATED,
   REPEAT_UNSAVED,
+  whyNotSent,
   type MessageChange,
   type MessageServers,
 } from './messages';

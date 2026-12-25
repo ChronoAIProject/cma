@@ -16,13 +16,18 @@ import {
   type InputServer,
   type StatusServer,
 } from './inputDelivery';
+import { MESSAGE_NOT_SENT } from '../controllerError';
 import type { MessageAction } from './InputMessages';
-import type { InputStore } from './InputStore';
+import { NotSavedError, type InputStore } from './InputStore';
 import { SentMessages } from './sentMessages';
 
 export const REPEAT_UNSAVED = 'Nothing was sent again, because this browser can’t save it.';
 /** Another copy of the message can be on its way, so this must not say that it was not sent. */
 export const NOTHING_REPEATED = `${REPEAT_UNSAVED} Your message may already have arrived.`;
+
+/** What a person reads if a press on "Send" led to nothing. Its text is still in the box. */
+export const whyNotSent = (error: unknown) =>
+  error instanceof NotSavedError ? error.message : MESSAGE_NOT_SENT;
 
 /** The requests of a page. */
 export interface MessageServers {
