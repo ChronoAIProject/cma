@@ -9,6 +9,7 @@ import {
   MessageTooLongError,
   NOTHING_REPEATED,
   RECORD_UNREADABLE,
+  RECORD_UNSAVED,
   tooLongText,
   type LiveAgent,
   type MessageAction,
@@ -108,6 +109,7 @@ export function useAgentMessages({
       restore: (text) => box.current?.(text) ?? false,
       onError: (error) => page.current.reportRefusal?.(error),
       onRecordUnreadable: () => setActionError(RECORD_UNREADABLE),
+      onRecordUnsaved: () => setActionError(RECORD_UNSAVED),
     });
   }, [live, canSpend, setActionError]);
   return useMemo(() => {

@@ -21,6 +21,8 @@ export class InputStore implements InputOwner {
     private readonly records: SavedMessages,
     readonly signIn: InputOwner['signIn'],
     readonly restore: InputOwner['restore'],
+    /** The browser could not save what has just happened. */
+    private readonly unsaved: () => void = () => {},
   ) {
     this.input = restoredInput(records.read());
   }
@@ -37,7 +39,10 @@ export class InputStore implements InputOwner {
     return () => void this.listeners.delete(listener);
   };
 
-  /** If the browser cannot save, nothing changes. An unsaved message is never sent. */
+  /**
+   * If the browser cannot save, nothing changes. An unsaved message is never sent. A question that
+   * the page asks by itself sends nothing, so it needs no record.
+   */
   readonly request = (press: InputPress) => {
     if (this.otherAccount) throw new IdentityChangedError();
     const next = this.after(press);
@@ -46,7 +51,7 @@ export class InputStore implements InputOwner {
       this.records.write(savedInput(next));
     } catch (error) {
       if (isIdentityChanged(error)) this.accountChanged();
-      throw error;
+      if (this.otherAccount || press.type !== 'asked' || !press.automatic) throw error;
     }
     this.publish(next);
     return true;
@@ -61,6 +66,7 @@ export class InputStore implements InputOwner {
     } catch (error) {
       if (isIdentityChanged(error)) return this.accountChanged();
       // The record still names the request, so nothing goes out a second time.
+      this.unsaved();
     }
     this.publish(next);
   };

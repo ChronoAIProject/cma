@@ -2,7 +2,7 @@ import { ApiError } from '@cma/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IdentityChangedError } from '../transport/identity';
 import { composer, messageView, noInput, type SavedInput } from './input';
-import { sendMessage, type InputServer } from './inputDelivery';
+import { checkMessage, sendMessage, type InputServer } from './inputDelivery';
 import { InputStore } from './InputStore';
 
 const full = () => new DOMException('Full', 'QuotaExceededError');
@@ -27,7 +27,8 @@ function openStore(first: SavedInput = noInput) {
   const written: SavedInput[] = [];
   const write = vi.fn((input: SavedInput) => void written.push(input));
   const restore = vi.fn(() => true);
-  const store = new InputStore({ read: () => first, write }, () => 'sign-in-1', restore);
+  const unsaved = vi.fn();
+  const store = new InputStore({ read: () => first, write }, () => 'sign-in-1', restore, unsaved);
   const status = () =>
     store.state().messages.map((message) => messageView(store.state(), message, 0).status);
   return {
@@ -35,6 +36,7 @@ function openStore(first: SavedInput = noInput) {
     write,
     written,
     restore,
+    unsaved,
     status,
     canSend: () => composer(store.state(), 0).canSend,
   };
@@ -75,8 +77,8 @@ it('sends nothing that the browser cannot save', () => {
   expect(store.state()).toEqual(noInput);
 });
 
-it('takes the answer although the browser cannot save it', async () => {
-  const { store, write, status, canSend } = openStore();
+it('takes the answer although the browser cannot save it, and says so', async () => {
+  const { store, write, status, canSend, unsaved } = openStore();
   const nothingSaved = () =>
     write.mockImplementation(() => {
       throw full();
@@ -84,6 +86,28 @@ it('takes the answer although the browser cannot save it', async () => {
   await sendMessage(store, server(nothingSaved), press);
   expect(status()).toEqual(['Sent']);
   expect(canSend()).toBe(true);
+  expect(unsaved).toHaveBeenCalledOnce();
+});
+
+it('asks about a message by itself although the browser cannot save that it asks', async () => {
+  const lost = { ...press, delivery: { phase: 'unconfirmed' } } as const;
+  const { store, write, status } = openStore({ ...noInput, messages: [lost] });
+  write.mockImplementation(() => {
+    throw full();
+  });
+  const submit = vi.fn();
+  const find = vi.fn(async () => 'cmd-1');
+  await checkMessage(store, { ...server(() => undefined), submit, find }, 'key-1');
+  expect(find).toHaveBeenCalledOnce();
+  expect(status()).toEqual(['Sent']);
+  // A person who asks can send it once more, so that has to be saved.
+  const again = openStore({ ...noInput, messages: [lost] });
+  again.write.mockImplementation(() => {
+    throw full();
+  });
+  expect(() => again.store.request({ type: 'asked', id: 'key-1' })).toThrow('Full');
+  expect(again.status()).toEqual(['Awaiting confirmation']);
+  expect(submit).not.toHaveBeenCalled();
 });
 
 it('takes the answer although a listener fails, and tells the others', async () => {

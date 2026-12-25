@@ -25,6 +25,7 @@ async function open(service = inputService(), write = true) {
   const page = {
     requireAccess,
     onRecordUnreadable: () => {},
+    onRecordUnsaved: () => {},
     restore(text: string) {
       if (box.text) return false;
       box.text = text;
@@ -78,6 +79,20 @@ describe('an open conversation', () => {
         delivery: { phase: 'accepted', commandId: 'cmd_2', notice: 'review' },
       }),
     );
+  });
+
+  it('writes nothing when the message box is locked while the page is left', async () => {
+    const page = await open();
+    page.live.messages!.send('Hello');
+    await settle(3000);
+    expect(page.waiting().concat(page.shown())).toHaveLength(1);
+    const write = vi.spyOn(Storage.prototype, 'setItem');
+    const forget = vi.spyOn(Storage.prototype, 'removeItem');
+    page.live.block('checking-access');
+    expect(page.input().blocked).toBe('checking-access');
+    page.live.block(undefined);
+    expect(write).not.toHaveBeenCalled();
+    expect(forget).not.toHaveBeenCalled();
   });
 
   it('gives the text back if the person may not write', async () => {

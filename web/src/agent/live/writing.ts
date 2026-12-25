@@ -22,6 +22,8 @@ export interface WritingPage {
   readonly onError?: (error: unknown) => void;
   /** The page has opened without the messages that the tab had saved. */
   readonly onRecordUnreadable: () => void;
+  /** The browser could not save what has just happened to a message. */
+  readonly onRecordUnsaved: () => void;
 }
 
 export interface WritingOwner extends Pick<OpenConversation, 'answer'> {
@@ -170,6 +172,7 @@ export class Writing {
       savedMessages(place, account.requireCurrent, () => this.page?.onRecordUnreadable()),
       currentSignIn,
       (text) => this.page?.restore(text) ?? false,
+      () => this.page?.onRecordUnsaved(),
     );
     const { change } = requests;
     const check = () => this.watched(account.check);

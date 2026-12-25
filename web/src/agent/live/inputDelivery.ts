@@ -81,7 +81,7 @@ export interface InputOwner {
   readonly state: () => Input;
   /**
    * Takes a press and says whether it starts a request. The caller sends only then. It fails if
-   * the browser cannot save the message.
+   * the browser cannot save the message. Only an automatic question goes on without that.
    */
   readonly request: (press: InputPress) => boolean;
   /**

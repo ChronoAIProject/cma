@@ -107,6 +107,31 @@ it('refuses to go on when the browser does not save the message', () => {
   expect(() => open().write(saved)).toThrow('Full');
 });
 
+it('writes its record only when something in it has changed', () => {
+  earlierVersion();
+  const records = open();
+  records.write(saved);
+  const [key] = Object.keys(sessionStorage).filter((name) => name.includes(':messages:'));
+  sessionStorage.setItem(key!, 'from elsewhere');
+  // For example the message box that is locked while the page is left.
+  records.write({ ...saved });
+  expect(sessionStorage.getItem(key!)).toBe('from elsewhere');
+  records.write({ ...saved, inBox: undefined });
+  expect(open().read()).toEqual({ ...saved, inBox: undefined });
+});
+
+it('tries again with the same record after the browser has refused it', () => {
+  earlierVersion();
+  const records = open();
+  const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('Full', 'QuotaExceededError');
+  });
+  expect(() => records.write(saved)).toThrow('Full');
+  refuse.mockRestore();
+  records.write(saved);
+  expect(open().read()).toEqual(saved);
+});
+
 it('starts empty and says so when the record is damaged or of another version', () => {
   earlierVersion();
   const unreadable = vi.fn();

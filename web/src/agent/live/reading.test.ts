@@ -105,6 +105,7 @@ function open(answer?: Connection['answer']) {
     requireAccess: async () => {},
     restore: () => false,
     onRecordUnreadable: () => {},
+    onRecordUnsaved: () => {},
   });
   const close = () => {
     closePage();

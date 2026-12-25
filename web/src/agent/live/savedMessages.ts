@@ -21,6 +21,8 @@ const VERSION = 1;
 
 export const RECORD_UNREADABLE =
   'Messages saved in this browser could not be read. Check the conversation before you send again.';
+export const RECORD_UNSAVED =
+  'This browser couldn’t save what became of your message. Keep this page open.';
 
 /**
  * The one record of the messages of one Agent in this tab. It survives a reload.
@@ -35,9 +37,15 @@ export function savedMessages(
   const { storage } = place;
   // It starts with the name that a sign-out clears, in every version.
   const key = `${place.key}:messages:${place.epoch}`;
+  let written: string | undefined;
   const write = (input: SavedInput) => {
     requireCurrent();
-    storage.setItem(key, JSON.stringify({ version: VERSION, ...input }));
+    const record = JSON.stringify({ version: VERSION, ...input });
+    // Much that happens to a message box says nothing about a message, for example its lock while
+    // the page is left. This compares text, so another order of the fields only writes once more.
+    if (record === written) return;
+    storage.setItem(key, record);
+    written = record;
     emptyMessageBox(place, input.messages);
     writeOlderRecords(place, input);
   };

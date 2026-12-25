@@ -2073,22 +2073,19 @@ export const inputRows = {
     // What a person hears when the browser or a look at the status fails.
     'the browser cannot save that a message was accepted': {
       arrange: unsaved,
-      sees: { messages: ['Hello: Sent'] },
+      sees: {
+        messages: ['Hello: Sent'],
+        actions: ['Dismiss error'],
+        status: ['This browser couldn’t save what became of your message. Keep this page open.'],
+      },
       sent: ['send "Hello", key-1'],
       received: ['Hello (queued)'],
       another: 'Send message',
       reloaded: {
-        messages: [
-          'Hello: Awaiting confirmation: We can’t confirm this message arrived. “Dismiss” hides it here and does not take it back.',
-        ],
-        queue: ['Hello'],
-        actions: [
-          'Try again',
-          'Copy message',
-          'Dismiss',
-          'Edit queued message content',
-          'Remove queued message 1',
-        ],
+        messages: ['Hello: Sent'],
+        actions: ['Dismiss error'],
+        status: ['This browser couldn’t save what became of your message. Keep this page open.'],
+        sends: ['look up key-1'],
       },
     },
   },
@@ -4166,6 +4163,22 @@ export const inputRows = {
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Dismiss error',
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+        ],
+        status: [
+          'This browser couldn’t save what became of your message. Keep this page open.',
+          editUnconfirmed,
+        ],
+        notes: openEdit,
+      },
       presses: { 'Retry edit': [] },
     },
     'a message needs a review, and its status cannot be read when somebody asks': {

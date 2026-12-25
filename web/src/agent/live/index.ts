@@ -28,7 +28,7 @@ export {
 } from './messages';
 export { messageServer } from './messageServer';
 export { sandboxStart, startsNext, waitsForSandbox, type SandboxStart } from './nextMessage';
-export { RECORD_UNREADABLE, savedMessages } from './savedMessages';
+export { RECORD_UNREADABLE, RECORD_UNSAVED, savedMessages } from './savedMessages';
 export { useCurrentInput } from './useCurrentInput';
 export {
   readyStop,
