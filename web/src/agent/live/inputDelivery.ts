@@ -186,7 +186,9 @@ async function whetherArrived(
 ): Promise<{ readonly result: MessageResult; readonly failure?: unknown } | undefined> {
   try {
     await server.check();
-    // The server has these. If it does not know the key now, the message is none of them.
+    // The server has these. If it does not know the key now, the message is none of them, unless
+    // the person has signed in again since. Then it may be one, and stand there twice until the
+    // server has ended it.
     const others = waitingElsewhere(owner.state());
     const commandId = await server.find?.(message);
     if (commandId !== undefined) return { result: { state: 'accepted', commandId } };

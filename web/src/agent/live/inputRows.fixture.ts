@@ -578,7 +578,7 @@ export const inputRows = {
       another: 'Send message (disabled)',
     },
     // The browser signs in with a cookie, which the server checks before it stores anything. So these
-    // refusals are certain. A client whose bearer token can expire has to look up its key first.
+    // refusals are taken for certain (`commandAnswer` names the one exception).
     'the sign-in expired': {
       arrange: refused(401, 'session_renewal_required'),
       sees: {

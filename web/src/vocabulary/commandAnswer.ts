@@ -71,6 +71,10 @@ export function commandAnswer(error: unknown, earlier: 'none' | 'unanswered'): C
     return thisAttemptRefused;
   // The same content was wrong the first time, too.
   if ([400, 413, 422].includes(status)) return 'refused';
+  // The browser signs in with a cookie, and the server checks these before it stores anything. So
+  // they are taken for certain, with one exception: it checks the access once more after it has
+  // stored a message. If that was withdrawn in this moment, a stored message counts as refused. A
+  // client whose bearer token can expire has to look up its key first.
   return [401, 402, 403, 404, 410, 429].includes(status) ? thisAttemptRefused : 'uncertain';
 }
 

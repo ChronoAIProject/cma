@@ -834,6 +834,8 @@ function afterEnd(input: Input, event: Extract<InputEvent, { type: 'ended' }>): 
   const outcome = event.outcome === 'missing' ? unknown : event.outcome;
   if (outcome === 'ran') return without(input, message);
   if (started && outcome !== 'uncertain') return without(input, message);
+  // Another client can also have sent it at once instead of its place in the list. That ends this
+  // command the same way, and the status does not name the new one.
   if (outcome === 'cancelled') {
     if (removedHere(input, commandId)) return without(input, message);
     if (!isOwn(message) && !attributed(input, commandId))
@@ -872,6 +874,8 @@ function afterChange(input: Input, event: ChangeEvent, now: number): Input {
         ? replace({ ...change, phase: 'sending', reason: undefined, retryAt: undefined })
         : input;
     case 'change-discarded':
+      // This ends the wait for a named time too. The server can refuse again, and with a wrong
+      // clock on this computer there would be no other way out.
       return change.phase === 'sending' ? input : replace();
     case 'change-answered': {
       if (change.phase !== 'sending') return input;
