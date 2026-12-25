@@ -1,6 +1,6 @@
 //! Guild's register of the Agents shared with its workspaces, called as
 //! this service's own account. Paths, bodies and error codes are Guild's
-//! `v1.0.0-draft.5`. An answer counts as Guild's only when it reads as
+//! `v1.0.0-draft.6`. An answer counts as Guild's only when it reads as
 //! one: a refusal has to be Guild's own error document, so that a wrong
 //! address or something in front of Guild is never taken for it.
 use crate::producer_token::ProducerTokenProvider;
@@ -19,7 +19,7 @@ use std::{
 
 /// How Guild labels a refusal of its own.
 const PROBLEM: &str = "application/problem+json";
-/// Nothing this service asks for is answered at greater length.
+/// No answer is read at greater length, but for what a work item is.
 const MAX_ANSWER_BYTES: usize = 256 * 1024;
 const MAX_PROBLEM_BYTES: usize = 16 * 1024;
 const ANSWER_WITHIN: Duration = Duration::from_secs(10);
@@ -44,6 +44,8 @@ struct Problem {
     limit: Option<String>,
     /// The parts of the request Guild found fault with.
     fields: Vec<String>,
+    /// Guild says that the work the call was about is no longer held.
+    run_ended: bool,
 }
 
 enum Said {
@@ -56,12 +58,16 @@ enum Said {
 
 /// The codes this service tells apart, as labels of what is counted.
 fn label(code: &str) -> &'static str {
-    const KNOWN: [&str; 11] = [
+    const KNOWN: [&str; 15] = [
         "invalid_request",
         "unauthenticated",
         "forbidden",
         "not_found",
         "invalid_state",
+        "not_claimable",
+        "stale_fence",
+        "idempotency_conflict",
+        "idempotency_in_flight",
         "limit_reached",
         "payload_too_large",
         "rate_limited",
@@ -106,6 +112,7 @@ fn problem(status: StatusCode, labelled: Option<&str>, body: &[u8]) -> Option<Pr
         fields: fields
             .filter_map(|error| error.get("field")?.as_str().map(str::to_owned))
             .collect(),
+        run_ended: said.get("run_ended").and_then(|ended| ended.as_bool()) == Some(true),
     })
 }
 
@@ -227,8 +234,18 @@ impl GuildAgentDirectory {
     }
 
     async fn ask(&self, call: &'static str, request: reqwest::RequestBuilder) -> Said {
+        self.ask_within(call, request, MAX_ANSWER_BYTES).await
+    }
+
+    /// Asks where the answer may be as long as `limit`.
+    async fn ask_within(
+        &self,
+        call: &'static str,
+        request: reqwest::RequestBuilder,
+        limit: usize,
+    ) -> Said {
         let said = match self.send(request).await {
-            Ok(answer) => read(answer).await,
+            Ok(answer) => read(answer, limit).await,
             Err(said) => said,
         };
         note(call, &said);
@@ -261,7 +278,7 @@ impl GuildAgentDirectory {
     }
 }
 
-async fn read(mut answer: reqwest::Response) -> Said {
+async fn read(mut answer: reqwest::Response, limit: usize) -> Said {
     let status = answer.status();
     let asked = wait(answer.headers());
     let labelled = answer.headers().get(header::CONTENT_TYPE);
@@ -269,7 +286,7 @@ async fn read(mut answer: reqwest::Response) -> Said {
     let mut body = Vec::new();
     loop {
         match answer.chunk().await {
-            Ok(Some(chunk)) if body.len() + chunk.len() <= MAX_ANSWER_BYTES => {
+            Ok(Some(chunk)) if body.len() + chunk.len() <= limit => {
                 body.extend_from_slice(&chunk);
             }
             Ok(Some(_)) => return Said::Nothing(asked, "too_long"),
@@ -383,6 +400,9 @@ impl GuildDirectory for GuildAgentDirectory {
         }
     }
 }
+
+#[path = "desk.rs"]
+mod desk;
 
 #[cfg(test)]
 #[path = "directory_tests.rs"]

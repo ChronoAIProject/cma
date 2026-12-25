@@ -1,10 +1,17 @@
 //! The work a Guild workspace has for the Agents shared with it, what the
 //! workspace is told of those shares, and the work a share holds from it.
+mod desk;
 mod events;
 mod listing;
 mod registrar;
 mod registration;
 mod runs;
+mod task;
+
+pub use desk::{
+    GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildScreen, GuildTakeAnswer,
+    GuildTakeRefusal, GuildWorkDesk,
+};
 
 #[cfg(any(test, feature = "test-support"))]
 pub use events::InMemoryGuildWorkEventStore;
@@ -31,3 +38,4 @@ pub use runs::{
     GuildRunPhase, GuildRunStore, GuildTokens, HOLD_SECONDS, KEEP_SECONDS, RUN_CLAIM_SECONDS,
     RUN_KEPT_SECONDS,
 };
+pub use task::{answer_kept, GuildTask, MAX_ANSWER_CHARS};

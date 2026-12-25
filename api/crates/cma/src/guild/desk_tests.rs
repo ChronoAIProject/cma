@@ -1,0 +1,571 @@
+//! Guild's work as this service's Agents take it and give it up, against
+//! a server in Guild's place.
+use super::*;
+use layer2_core::guild_shares::work::{
+    GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildRun, GuildRunHold,
+    GuildRunPhase, GuildTakeAnswer, GuildTakeRefusal, GuildTokens, GuildWorkDesk as _,
+};
+
+const ITEM: &str = "wki_01kd2yq6v8w3x5z7a9b1c2d3e9";
+const RUN: &str = "run_01kd2yq6v8w3x5z7a9b1c2d3e9";
+const ASK_KEY: &str = "cma-ask-1";
+
+fn held() -> GuildRunHold {
+    GuildRunHold {
+        run_id: RUN.into(),
+        fence: 7,
+    }
+}
+
+/// The record of work asked for, and of the same work once given.
+fn run(hold: Option<GuildRunHold>) -> GuildRun {
+    GuildRun {
+        share_id: GuildShareId(SHARE.into()),
+        guild_workspace_id: WORKSPACE.into(),
+        agent_ref: GUILD_AGENT.into(),
+        work_item_id: ITEM.into(),
+        ask_key: ASK_KEY.into(),
+        phase: match hold {
+            Some(_) => GuildRunPhase::Held,
+            None => GuildRunPhase::Claiming,
+        },
+        hold,
+        ending: None,
+        now: 1_800_000_000,
+        asked_at: 1_800_000_000,
+        taken_at: None,
+        held_from: 1_800_000_000,
+        keep_due: None,
+        attempts: 0,
+        claim: 1,
+    }
+}
+
+fn briefing(state: &str) -> Value {
+    json!({
+        "run": {"id": RUN, "work_item_id": ITEM, "fence": 7, "state": state,
+            "lease_expires_at": "2027-01-15T08:05:00Z"},
+        "work_item": {"id": ITEM, "title": "Check the nightly build",
+            "goal": "Say whether it **passes**.",
+            "acceptance_criteria": ["Each check is named.", "Failures are quoted."],
+            "input": {"branch": "main", "attempt": 2},
+            "resources": [{"kind": "link", "name": "n", "uri": "https://unvisited.example/x"}]},
+        "department": {"instructions": "Not read."},
+        "comments": [
+            {"id": "c2", "text": "Second.", "created_at": "2027-01-15T08:02:00Z"},
+            {"id": "c1", "text": "First.", "created_at": "2027-01-15T08:01:00Z"},
+        ],
+        "guidance": [{"text": "Not read either."}],
+        "earlier_runs": [],
+    })
+}
+
+fn given(state: &str) -> Reply {
+    reply(201, Some(JSON), briefing(state))
+}
+
+fn over() -> Reply {
+    refused(409, "stale_fence", json!({"run_ended": true}))
+}
+
+fn waiting(mut reply: Reply, seconds: &str) -> Reply {
+    reply.wait = Some(seconds.to_owned());
+    reply
+}
+
+fn run_address(call: &str) -> String {
+    format!("/guild/v1/workspaces/{WORKSPACE}/runs/{RUN}/{call}")
+}
+
+#[tokio::test]
+async fn work_is_asked_for_as_the_listed_agent_and_read_as_guild_gives_it() {
+    let guild = Guild::answering(vec![given("active")]).await;
+    let GuildTakeAnswer::Taken { hold, task } = guild.client.take(&run(None)).await else {
+        panic!("the work was given");
+    };
+    assert_eq!(hold, held());
+    assert_eq!(task.title, "Check the nightly build");
+    assert_eq!(task.goal, "Say whether it **passes**.");
+    assert_eq!(
+        task.acceptance,
+        ["Each check is named.", "Failures are quoted."]
+    );
+    // What it was given to work on, as Guild wrote it down.
+    let input: Value = serde_json::from_str(task.input.as_deref().unwrap()).unwrap();
+    assert_eq!(input, json!({"branch": "main", "attempt": 2}));
+    // Oldest first, whatever order Guild gives them in.
+    assert_eq!(task.comments, ["First.", "Second."]);
+    // Nothing else of the answer reaches the Agent.
+    let text = task.text();
+    assert!(!text.contains("Not read") && !text.contains("unvisited.example"));
+
+    let heard = guild.script.heard.lock().unwrap();
+    let call = &heard[0];
+    assert_eq!(heard.len(), 1);
+    let address = format!("/guild/v1/workspaces/{WORKSPACE}/work-items/{ITEM}/claim");
+    assert_eq!(
+        (&call.method, call.address.as_str()),
+        (&Asked::POST, address.as_str())
+    );
+    assert_eq!(call.headers["idempotency-key"], ASK_KEY);
+    assert_eq!(call.headers["acting-as"], GUILD_AGENT);
+    assert_eq!(call.headers["authorization"], "Bearer synthetic-token-1");
+    assert!(!call.headers.contains_key("fencing-token"));
+    let body: Value = serde_json::from_str(&call.body).unwrap();
+    assert_eq!(
+        body,
+        json!({"lease_seconds": 300, "accepts_guidance": false})
+    );
+}
+
+#[tokio::test]
+async fn each_refusal_to_give_work_is_told_apart() {
+    for (said, expected) in [
+        (
+            refused(409, "not_claimable", json!({})),
+            GuildTakeRefusal::NotOffered,
+        ),
+        // Given under this key before, and over since.
+        (over(), GuildTakeRefusal::Over),
+        (given("revoked"), GuildTakeRefusal::Over),
+        (given("submitted"), GuildTakeRefusal::Over),
+        (
+            refused(409, "invalid_state", json!({"current": "stopped"})),
+            GuildTakeRefusal::WorkspaceStopped,
+        ),
+        (
+            refused(409, "limit_reached", json!({"limit": "runs_per_period"})),
+            GuildTakeRefusal::Limit,
+        ),
+        (
+            refused(403, "forbidden", json!({})),
+            GuildTakeRefusal::NotConnected,
+        ),
+        (
+            refused(404, "not_found", json!({})),
+            GuildTakeRefusal::NotConnected,
+        ),
+        (
+            refused(400, "invalid_request", json!({})),
+            GuildTakeRefusal::Other,
+        ),
+        (
+            refused(409, "invalid_state", json!({"current": "erasing"})),
+            GuildTakeRefusal::Other,
+        ),
+        (
+            refused(409, "idempotency_conflict", json!({})),
+            GuildTakeRefusal::Other,
+        ),
+    ] {
+        let guild = Guild::answering(vec![said]).await;
+        let answer = guild.client.take(&run(None)).await;
+        assert_eq!(answer, GuildTakeAnswer::Refused(expected));
+        assert_eq!(guild.calls(), 1);
+    }
+}
+
+#[tokio::test]
+async fn an_asking_that_settled_nothing_is_to_be_made_again() {
+    let unreadable = |change: fn(&mut Value)| {
+        let mut said = briefing("active");
+        change(&mut said);
+        reply(201, Some(JSON), said)
+    };
+    let seventeen = Some(Duration::from_secs(17));
+    for (said, asked) in [
+        (
+            waiting(refused(429, "rate_limited", json!({})), "17"),
+            seventeen,
+        ),
+        (
+            waiting(refused(503, "unavailable", json!({"reason": "busy"})), "17"),
+            seventeen,
+        ),
+        (
+            waiting(refused(503, "identity_unavailable", json!({})), "17"),
+            seventeen,
+        ),
+        // The first asking under this key is still being answered.
+        (
+            waiting(refused(409, "idempotency_in_flight", json!({})), "17"),
+            seventeen,
+        ),
+        (refused(500, "internal", json!({})), None),
+        // Not an answer that can be taken as giving the work.
+        (reply(200, Some(JSON), briefing("active")), None),
+        (reply(201, Some(JSON), "{"), None),
+        (unreadable(|said| said["run"]["fence"] = json!(0)), None),
+        (unreadable(|said| said["run"]["fence"] = json!("7")), None),
+        (
+            unreadable(|said| said["run"]["id"] = json!("two words")),
+            None,
+        ),
+        (unreadable(|said| said["work_item"] = Value::Null), None),
+        (
+            reply(404, Some("text/html"), "<html>not found</html>"),
+            None,
+        ),
+    ] {
+        let guild = Guild::answering(vec![said]).await;
+        assert_eq!(
+            guild.client.take(&run(None)).await,
+            GuildTakeAnswer::Later(asked)
+        );
+        assert_eq!(guild.calls(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_long_account_of_the_work_is_read_and_an_endless_one_is_not() {
+    let mut said = briefing("active");
+    said["work_item"]["goal"] = json!("g".repeat(600 * 1024));
+    let guild = Guild::answering(vec![reply(201, Some(JSON), said.clone())]).await;
+    let answer = guild.client.take(&run(None)).await;
+    assert!(matches!(answer, GuildTakeAnswer::Taken { .. }));
+
+    said["work_item"]["goal"] = json!("g".repeat(5 * 1024 * 1024));
+    let guild = Guild::answering(vec![reply(201, Some(JSON), said)]).await;
+    assert_eq!(
+        guild.client.take(&run(None)).await,
+        GuildTakeAnswer::Later(None)
+    );
+}
+
+#[tokio::test]
+async fn guild_is_told_that_work_is_held_under_the_number_it_gave() {
+    let kept = json!({"run_id": RUN, "fence": 7, "state": "active", "lease_seconds": 300});
+    let guild = Guild::answering(vec![reply(202, Some(JSON), kept)]).await;
+    let held = run(Some(held()));
+    assert_eq!(
+        guild.client.keep(&held, "working").await,
+        GuildKeepAnswer::Kept
+    );
+
+    let heard = guild.script.heard.lock().unwrap();
+    let call = &heard[0];
+    let address = run_address("heartbeat");
+    assert_eq!(
+        (&call.method, call.address.as_str()),
+        (&Asked::POST, address.as_str())
+    );
+    assert_eq!(call.headers["fencing-token"], "7");
+    assert_eq!(call.headers["acting-as"], GUILD_AGENT);
+    // Guild may count the work as held without waiting for its database.
+    assert_eq!(call.headers["prefer"], "respond-async");
+    assert!(!call.headers.contains_key("idempotency-key"));
+    let body: Value = serde_json::from_str(&call.body).unwrap();
+    assert_eq!(body, json!({"lease_seconds": 300, "progress": "working"}));
+}
+
+#[tokio::test]
+async fn work_guild_no_longer_counts_as_held_is_over_and_anything_else_is_not() {
+    let state = |state: &str| reply(200, Some(JSON), json!({"id": RUN, "state": state}));
+    for (said, expected) in [
+        (state("active"), GuildKeepAnswer::Kept),
+        (state("revoked"), GuildKeepAnswer::Over),
+        (state("expired"), GuildKeepAnswer::Over),
+        (state("a_state_from_later"), GuildKeepAnswer::Over),
+        (over(), GuildKeepAnswer::Over),
+        // Over whatever the refusal is called, when Guild says so.
+        (
+            refused(409, "a_code_from_later", json!({"run_ended": true})),
+            GuildKeepAnswer::Over,
+        ),
+        (refused(403, "forbidden", json!({})), GuildKeepAnswer::Over),
+        (refused(404, "not_found", json!({})), GuildKeepAnswer::Over),
+        // Guild did not say that the work is over, so it is not taken to be.
+        (
+            refused(409, "a_code_from_later", json!({})),
+            GuildKeepAnswer::Later(None),
+        ),
+        (
+            refused(409, "limit_reached", json!({"run_ended": false})),
+            GuildKeepAnswer::Later(None),
+        ),
+        (
+            refused(400, "invalid_request", json!({})),
+            GuildKeepAnswer::Later(None),
+        ),
+        (
+            refused(500, "internal", json!({})),
+            GuildKeepAnswer::Later(None),
+        ),
+        (
+            waiting(refused(503, "unavailable", json!({})), "17"),
+            GuildKeepAnswer::Later(Some(Duration::from_secs(17))),
+        ),
+        (
+            reply(200, Some(JSON), json!({"id": RUN})),
+            GuildKeepAnswer::Later(None),
+        ),
+        (reply(204, None, ""), GuildKeepAnswer::Later(None)),
+        (
+            reply(404, Some("text/html"), "<html>not found</html>"),
+            GuildKeepAnswer::Later(None),
+        ),
+    ] {
+        let guild = Guild::answering(vec![said]).await;
+        let answer = guild.client.keep(&run(Some(held())), "queued").await;
+        assert_eq!(answer, expected);
+        assert_eq!(guild.calls(), 1);
+    }
+    // Work that was never given has nothing to be told of.
+    let guild = Guild::answering(vec![]).await;
+    assert_eq!(
+        guild.client.keep(&run(None), "queued").await,
+        GuildKeepAnswer::Over
+    );
+}
+
+#[tokio::test]
+async fn each_ending_is_told_as_guild_writes_it() {
+    let used = Some(GuildTokens {
+        input: 1200,
+        output: 340,
+    });
+    let usage = json!({"input_tokens": 1200, "output_tokens": 340, "spend_micros": 0});
+    let done = GuildEnding::Done {
+        answer: "All three checks pass.".into(),
+    };
+    let given_back = GuildEnding::GivenBack {
+        why: "The Agent did not get to start this work.",
+        counts: false,
+    };
+    let failed = GuildEnding::Failed {
+        code: "runtime_lost".into(),
+        what: "The Agent's turn failed.",
+        again: true,
+    };
+    let waiting = GuildEnding::Waiting {
+        why: "The Agent asked its owner to approve a step.",
+    };
+    for (ending, call, expected) in [
+        (
+            done,
+            "submit",
+            json!({"result": {"summary": "All three checks pass."}, "usage": usage}),
+        ),
+        (
+            given_back,
+            "release",
+            json!({"reason": "The Agent did not get to start this work.", "counts": false,
+                "usage": usage}),
+        ),
+        (
+            failed,
+            "fail",
+            json!({"failure": {"code": "runtime_lost", "message": "The Agent's turn failed."},
+                "retryable": true, "usage": usage}),
+        ),
+        (
+            waiting,
+            "pause",
+            json!({"until": {"type": "authorization",
+                "reason": "The Agent asked its owner to approve a step."}, "usage": usage}),
+        ),
+    ] {
+        let guild = Guild::answering(vec![reply(200, Some(JSON), json!({"id": ITEM}))]).await;
+        let held = run(Some(held()));
+        let answer = guild.client.end(&held, "cma-end-1", &ending, used).await;
+        assert_eq!(answer, GuildEndAnswer::Accepted);
+        let heard = guild.script.heard.lock().unwrap();
+        let said = &heard[0];
+        let address = run_address(call);
+        assert_eq!(
+            (&said.method, said.address.as_str()),
+            (&Asked::POST, address.as_str())
+        );
+        assert_eq!(said.headers["idempotency-key"], "cma-end-1");
+        assert_eq!(said.headers["fencing-token"], "7");
+        assert_eq!(said.headers["acting-as"], GUILD_AGENT);
+        let body: Value = serde_json::from_str(&said.body).unwrap();
+        assert_eq!(body, expected, "{call}");
+    }
+
+    // What the turn used is left out when it is not known.
+    let guild = Guild::answering(vec![reply(200, Some(JSON), json!({"id": ITEM}))]).await;
+    let done = GuildEnding::Done {
+        answer: "Done.".into(),
+    };
+    guild
+        .client
+        .end(&run(Some(held())), "cma-end-1", &done, None)
+        .await;
+    let heard = guild.script.heard.lock().unwrap();
+    let body: Value = serde_json::from_str(&heard[0].body).unwrap();
+    assert_eq!(body, json!({"result": {"summary": "Done."}}));
+}
+
+#[tokio::test]
+async fn what_guild_makes_of_an_ending_is_told_apart() {
+    let done = GuildEnding::Done {
+        answer: "Done.".into(),
+    };
+    let seventeen = Some(Duration::from_secs(17));
+    for (said, expected) in [
+        (
+            reply(200, Some(JSON), json!({"id": ITEM})),
+            GuildEndAnswer::Accepted,
+        ),
+        (over(), GuildEndAnswer::Over),
+        (
+            refused(409, "a_code_from_later", json!({"run_ended": true})),
+            GuildEndAnswer::Over,
+        ),
+        (refused(403, "forbidden", json!({})), GuildEndAnswer::Over),
+        (refused(404, "not_found", json!({})), GuildEndAnswer::Over),
+        // The key was used to say something else. Said again under it,
+        // the ending would never be taken.
+        (
+            refused(409, "idempotency_conflict", json!({})),
+            GuildEndAnswer::KeyUsed,
+        ),
+        (
+            waiting(refused(409, "idempotency_in_flight", json!({})), "17"),
+            GuildEndAnswer::Later(seventeen),
+        ),
+        (
+            waiting(refused(429, "rate_limited", json!({})), "17"),
+            GuildEndAnswer::Later(seventeen),
+        ),
+        (
+            waiting(refused(503, "unavailable", json!({})), "17"),
+            GuildEndAnswer::Later(seventeen),
+        ),
+        (
+            refused(500, "internal", json!({})),
+            GuildEndAnswer::Later(None),
+        ),
+        (
+            reply(502, Some("text/html"), "<html>bad gateway</html>"),
+            GuildEndAnswer::Later(None),
+        ),
+        // Saying it again would change nothing.
+        (
+            refused(400, "invalid_request", json!({})),
+            GuildEndAnswer::Refused,
+        ),
+        (
+            refused(413, "payload_too_large", json!({})),
+            GuildEndAnswer::Refused,
+        ),
+        (
+            refused(409, "invalid_state", json!({"current": "paused"})),
+            GuildEndAnswer::Refused,
+        ),
+    ] {
+        let guild = Guild::answering(vec![said]).await;
+        let answer = guild
+            .client
+            .end(&run(Some(held())), "cma-end-1", &done, None)
+            .await;
+        assert_eq!(answer, expected);
+        assert_eq!(guild.calls(), 1);
+    }
+}
+
+#[tokio::test]
+async fn whether_a_workspace_is_stopped_is_read_from_guild_alone() {
+    let stopped = json!({"at": "2027-01-15T08:00:00Z", "reason": "review"});
+    for (said, expected) in [
+        (
+            reply(
+                200,
+                Some(JSON),
+                json!({"id": WORKSPACE, "state": "active", "stopped": null}),
+            ),
+            Some(false),
+        ),
+        (
+            reply(200, Some(JSON), json!({"id": WORKSPACE, "state": "active"})),
+            Some(false),
+        ),
+        (
+            reply(
+                200,
+                Some(JSON),
+                json!({"id": WORKSPACE, "state": "active", "stopped": stopped}),
+            ),
+            Some(true),
+        ),
+        (reply(200, Some(JSON), json!({"stopped": null})), None),
+        (reply(200, Some(JSON), "[]"), None),
+        (refused(404, "not_found", json!({})), None),
+        (refused(503, "unavailable", json!({})), None),
+        (reply(200, Some("text/html"), "<html></html>"), None),
+    ] {
+        let guild = Guild::answering(vec![said]).await;
+        assert_eq!(guild.client.stopped(WORKSPACE).await, expected);
+        let heard = guild.script.heard.lock().unwrap();
+        let address = format!("/guild/v1/workspaces/{WORKSPACE}");
+        assert_eq!(
+            (&heard[0].method, heard[0].address.as_str()),
+            (&Asked::GET, address.as_str())
+        );
+        assert!(!heard[0].headers.contains_key("acting-as"));
+    }
+}
+
+#[tokio::test]
+async fn open_work_is_asked_for_once_for_every_agent_of_this_service() {
+    let page = json!({
+        "items": [
+            {"id": "wki_1", "claimable_by": [GUILD_AGENT, "agt_other", "two words", 7]},
+            {"id": "wki_2"},
+            {"id": "two words", "claimable_by": [GUILD_AGENT]},
+            {"title": "nameless"},
+        ],
+        "next_cursor": "cur_2",
+        "as_of": 41,
+    });
+    let last = json!({"items": [], "next_cursor": null});
+    let guild = Guild::answering(vec![
+        reply(200, Some(JSON), page),
+        reply(200, Some(JSON), last),
+    ])
+    .await;
+    let first = guild.client.open_work(WORKSPACE, None).await.unwrap();
+    let expected = GuildOpenWork {
+        items: vec![
+            ("wki_1".into(), vec![GUILD_AGENT.into(), "agt_other".into()]),
+            ("wki_2".into(), vec![]),
+        ],
+        next: Some("cur_2".into()),
+    };
+    assert_eq!(first, expected);
+    let rest = guild
+        .client
+        .open_work(WORKSPACE, first.next.as_deref())
+        .await;
+    assert_eq!(rest, Some(GuildOpenWork::default()));
+
+    {
+        let heard = guild.script.heard.lock().unwrap();
+        let address = format!("/guild/v1/workspaces/{WORKSPACE}/work-items");
+        assert_eq!(
+            heard[0].address,
+            format!("{address}?claimable=true&limit=200")
+        );
+        assert_eq!(
+            heard[1].address,
+            format!("{address}?claimable=true&limit=200&cursor=cur_2")
+        );
+        // Asked as the service itself, which is how Guild answers for all of
+        // its Agents at once.
+        assert_eq!(heard[0].headers["acting-as"], RUNTIME);
+        assert_eq!(heard[0].method, Asked::GET);
+    }
+
+    // A Guild that does not know this way of asking refuses, and nothing
+    // is asked in its place.
+    for said in [
+        refused(400, "invalid_request", json!({})),
+        refused(503, "unavailable", json!({})),
+        reply(200, Some(JSON), json!({"items": "none"})),
+    ] {
+        let guild = Guild::answering(vec![said]).await;
+        assert_eq!(guild.client.open_work(WORKSPACE, None).await, None);
+        assert_eq!(guild.calls(), 1);
+    }
+}
