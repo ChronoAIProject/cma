@@ -22,6 +22,7 @@ pub(crate) mod desktop;
 mod documents;
 pub(crate) mod event_routing;
 mod guild_events;
+mod guild_registrations;
 mod guild_shares;
 mod legal_consent;
 mod media;

@@ -32,6 +32,7 @@ mod global_admission;
 mod guild;
 mod guild_launch;
 pub(crate) mod guild_runtime;
+pub(crate) mod guild_service;
 mod http_connections;
 pub(crate) mod identity_events;
 mod provider_tool_relay;

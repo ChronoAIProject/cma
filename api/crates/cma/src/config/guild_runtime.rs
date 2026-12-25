@@ -1,10 +1,12 @@
 //! Guild runtime settings: whether this deployment takes the events of the
-//! Guild workspaces its Agents are shared with, the id Guild knows it by,
-//! and the secrets the events' signatures are checked with.
+//! Guild workspaces its Agents are shared with and tells them of the
+//! shares, the id Guild knows it by, the secrets the events' signatures
+//! are checked with, and how Guild is reached.
+use super::guild_service::{self, GuildService};
 use crate::guild::{signing_keys_in, SigningKey};
 use zeroize::Zeroizing;
 
-const ENABLED: &str = "CHRONO_GUILD_RUNTIME_ENABLED";
+pub(super) const ENABLED: &str = "CHRONO_GUILD_RUNTIME_ENABLED";
 const SHARES: &str = "CHRONO_GUILD_SHARES_ENABLED";
 /// The id Guild gave this service when it was registered there.
 const RUNTIME_ID: &str = "CHRONO_GUILD_RUNTIME_ID";
@@ -20,6 +22,8 @@ pub(crate) struct GuildRuntime {
     /// The id Guild knows this service by. An event about another
     /// runtime's agent, run or connection is not this service's to act on.
     pub runtime_id: String,
+    /// Where Guild is and what this service calls it as.
+    pub service: GuildService,
 }
 
 /// Off unless configured. What the events are about are shares, so they
@@ -29,7 +33,7 @@ pub(crate) struct GuildRuntime {
 ///
 /// On, the id and the secrets have to be there and well formed, or every
 /// delivery would be refused and Guild would suspend the connection after
-/// a day.
+/// a day. So does what Guild is called with.
 pub(super) fn from_lookup(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     shares: bool,
@@ -54,7 +58,11 @@ pub(super) fn from_lookup(
             "{ENABLED} requires {SIGNING_SECRETS}: one to five secrets, each whsec_ and base64"
         ));
     }
-    Ok(Some(GuildRuntime { runtime_id }))
+    let service = guild_service::from_lookup(lookup)?;
+    Ok(Some(GuildRuntime {
+        runtime_id,
+        service,
+    }))
 }
 
 /// The keys of the signing secrets as the process has them now, or nothing
@@ -88,6 +96,10 @@ mod tests {
                     ENABLED => enabled,
                     RUNTIME_ID => runtime_id,
                     SIGNING_SECRETS => secrets,
+                    "CHRONO_GUILD_URL" => Some("https://guild.example"),
+                    "CHRONO_GUILD_CLIENT_ID" => Some("synthetic-client"),
+                    "CHRONO_GUILD_CLIENT_SECRET" => Some("synthetic-value"),
+                    "CHRONO_GUILD_TOKEN_SCOPE" | "CHRONO_GUILD_TOKEN_AUDIENCE" => None,
                     _ => panic!("unexpected configuration key {key}"),
                 }
                 .map(str::to_owned))
