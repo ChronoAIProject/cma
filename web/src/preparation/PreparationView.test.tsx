@@ -85,6 +85,8 @@ it('makes the original acceptance timestamp focusable and never turns progress i
   expect(screen.queryByText(/Last progress/)).toBeNull();
 });
 
+/** The ring that only a running dot sends out. The row carries the same state. */
+const LIVE_DOT = '[data-state="ongoing"][aria-hidden="true"] > span';
 const receipt = { id: 'operation' };
 const succeeded = { id: receipt.id, status: 'succeeded', phase: 'completed', events: [] };
 
@@ -414,7 +416,7 @@ it.each([false, true])('shows live setup immediately with a shared desktop=%s', 
   expect(within(row('Sandbox')).getByText('Ready')).toBeVisible();
   expect(within(row('Workspace')).getByText('Waiting')).toBeVisible();
   expect(row('Service access')).toHaveAttribute('aria-current', 'step');
-  expect(row('Service access').querySelector('.statedot__ping')).toBeInTheDocument();
+  expect(row('Service access').querySelector(LIVE_DOT)).toBeInTheDocument();
   expect(within(row('Agent startup')).getByText('Waiting')).toBeVisible();
   expect(screen.getByText('Setup elapsed: 2s')).toBeVisible();
   expect(screen.getByRole('status')).toHaveTextContent('Setting up service access.');
@@ -437,7 +439,7 @@ it.each([false, true])('shows live setup immediately with a shared desktop=%s', 
   view.rerender(draw(running));
   expect(within(row('Service access')).getByText('Ready')).toBeVisible();
   expect(row(label)).toHaveAttribute('aria-current', 'step');
-  expect(list.querySelectorAll('.statedot__ping')).toHaveLength(1);
+  expect(list.querySelectorAll(LIVE_DOT)).toHaveLength(1);
   await act(() => vi.advanceTimersByTimeAsync(15_000));
   expect(screen.getByRole('status')).toHaveTextContent(`Still ${activity}.`);
   expect(screen.queryByText('Retrying')).toBeNull();
@@ -446,7 +448,7 @@ it.each([false, true])('shows live setup immediately with a shared desktop=%s', 
 
   view.rerender(draw(running, { readError: 'The last update could not be read.' }));
   expect(screen.getByRole('status')).toHaveTextContent('Checking setup updates');
-  expect(list.querySelector('.statedot__ping')).toBeNull();
+  expect(list.querySelector(LIVE_DOT)).toBeNull();
   expect(within(row(label)).getByText('In progress')).toBeVisible();
   expect(screen.getByText('Setup elapsed at interruption: 21s')).toBeVisible();
   act(() => {
@@ -493,10 +495,9 @@ it.each([
   'uses one decorative %s poster with the existing setup text',
   (action, facts, title) => {
     const model = derivePreparationView(facts satisfies PreparationFacts);
-    const { container } = render(<PreparationView model={model} />);
-    const poster = container.querySelector('.agent-mascot__poster');
+    render(<PreparationView model={model} />);
+    const poster = screen.getByTestId('agent-mascot').querySelector('img');
     expect(screen.getByRole('heading', { name: title })).toBeVisible();
-    expect(container.querySelectorAll('.agent-mascot')).toHaveLength(1);
     expect(poster).toHaveAttribute('src', agentMascotAssets[action].light.posters[48]);
     expect(poster?.closest('[aria-hidden="true"]')).not.toBeNull();
     expect(screen.queryByRole('progressbar')).toBeNull();

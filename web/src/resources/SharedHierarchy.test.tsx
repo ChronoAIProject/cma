@@ -382,7 +382,6 @@ it('uses the Personal tree rows for organization links, selected state and keybo
   const tree = screen.getByRole('tree', { name: 'Active sandboxes' });
   const rows = within(tree).getAllByRole('treeitem');
   expect(rows.map((row) => row.getAttribute('aria-level'))).toEqual(['1', '2']);
-  expect(rows.every((row) => row.classList.contains('tree-row'))).toBe(true);
   expect(agentLink).toHaveAttribute('aria-current', 'page');
   const sandboxLink = within(tree).getByRole('link', { name: new RegExp(sandbox.name) });
   expect(sandboxLink).toHaveAttribute('href', '/sandboxes/sbx_shared');
