@@ -22,7 +22,9 @@ const COUNT_WAIT_SECONDS: u64 = 10;
 /// The Agent did not get to start, and trying again costs the work
 /// nothing.
 pub(super) const NOT_STARTED: &str = "not_started";
-/// The Agent cannot start until a person changes something.
+/// The Agent cannot work until a person changes something. One word for
+/// every such reason: which of them it is says something of its owner's
+/// account, and everyone in the workspace reads what is said.
 pub(super) const NEEDS_PERSON: &str = "needs_person";
 pub(super) const GRANT_ENDED: &str = "grant_ended";
 pub(super) const UNREACHABLE: &str = "unreachable";
@@ -40,13 +42,13 @@ owner's conversation with the Agent and was not sent to this workspace.";
 pub(super) fn said(word: &str) -> &'static str {
     match word {
         NOT_STARTED => "The Agent did not get to start this work.",
-        NEEDS_PERSON => "The Agent cannot start work until a person changes something on its side.",
+        NEEDS_PERSON => "The Agent cannot work until a person changes something on its side.",
         GRANT_ENDED => "The owner's permission for this Agent to take work has ended.",
         UNREACHABLE => {
             "The Agent's service did not reach the workspace in time and stopped the work."
         }
         TASK_REJECTED => "The task could not be given to the Agent as it is written.",
-        OUTPUT_INCOMPLETE => "The Agent finished, but its answer could not be read whole.",
+        OUTPUT_INCOMPLETE => "The Agent finished, but its answer could not be passed on whole.",
         INTERRUPTED => "The work was stopped on the Agent's side.",
         APPROVAL_OVERDUE => {
             "The Agent asked its owner to approve a step and got no answer in time. \
@@ -184,10 +186,13 @@ pub(super) fn decide(
                 Some(GuildTurnAnswer::Broken) | None => failed(OUTPUT_INCOMPLETE, false),
             },
             Some(GuildLaunchFinish::Failed(code)) => {
-                let again = !code.is_some_and(|code| {
-                    needs_person(code) || code == CommandFailureCode::AuthorityRevoked
-                });
-                let code = code.and_then(word);
+                let person = code.is_some_and(needs_person);
+                let again = !(person || code == Some(CommandFailureCode::AuthorityRevoked));
+                // Which of the reasons it was stays with the owner.
+                let code = match code {
+                    Some(_) if person => Some(NEEDS_PERSON.to_owned()),
+                    code => code.and_then(word),
+                };
                 failed(code.as_deref().unwrap_or(TURN_FAILED), again)
             }
             Some(GuildLaunchFinish::Cancelled) | None => failed(INTERRUPTED, false),
@@ -203,5 +208,23 @@ pub(super) fn decide(
         },
         // Work that has not settled is given up in no way yet.
         GuildLaunchUseState::Admitted | GuildLaunchUseState::Started => None,
+    }
+}
+
+/// What a workspace is told in place of an ending it refused for good,
+/// when there is something else to say. Only work the Agent finished has
+/// that: left untold, the workspace would give out again what is done
+/// already once it stops waiting. `unfinished` when it refused because
+/// work that came of this work is still open, which it then waits for.
+/// Refused that way too, or for any other reason, the work is told as
+/// failed and not to be tried again.
+pub(super) fn instead(refused: &GuildRunEnd, unfinished: bool) -> Option<GuildRunEnd> {
+    match refused {
+        GuildRunEnd::Done { .. } if unfinished => Some(GuildRunEnd::WaitingForWork),
+        GuildRunEnd::Done { .. } | GuildRunEnd::WaitingForWork => Some(GuildRunEnd::Failed {
+            code: OUTPUT_INCOMPLETE.to_owned(),
+            again: false,
+        }),
+        GuildRunEnd::GivenBack { .. } | GuildRunEnd::Failed { .. } | GuildRunEnd::Waiting => None,
     }
 }

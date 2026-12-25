@@ -219,6 +219,7 @@ async fn a_record_reads_back_as_each_change_leaves_it() {
         GuildRunChange::Finishing(ending("end-3", given_back, None)),
         GuildRunChange::Finishing(ending("end-4", failed, tokens)),
         GuildRunChange::Finishing(ending("end-5", GuildRunEnd::Waiting, None)),
+        GuildRunChange::Finishing(ending("end-6", GuildRunEnd::WaitingForWork, tokens)),
         // The workspace is told that the work is held until it has heard
         // the ending.
         GuildRunChange::Kept,

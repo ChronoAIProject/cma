@@ -126,6 +126,7 @@ impl Ending {
                 again: self.again?,
             },
             "waiting" => GuildRunEnd::Waiting,
+            "waiting_for_work" => GuildRunEnd::WaitingForWork,
             _ => return None,
         };
         let tokens = match (self.input_tokens, self.output_tokens) {
@@ -158,6 +159,9 @@ fn ending(ending: &GuildRunEnding) -> Document {
         }
         GuildRunEnd::Waiting => {
             stored.insert("call", "waiting");
+        }
+        GuildRunEnd::WaitingForWork => {
+            stored.insert("call", "waiting_for_work");
         }
     }
     if let Some(tokens) = ending.tokens {

@@ -81,6 +81,8 @@ pub enum GuildEnding {
     },
     /// Nothing can happen until a person acts. `why` says what is missing.
     Waiting { why: &'static str },
+    /// Nothing can happen until work that came of this work has closed.
+    WaitingForWork,
 }
 
 impl GuildEnding {
@@ -91,6 +93,7 @@ impl GuildEnding {
             Self::GivenBack { .. } => "given_back",
             Self::Failed { .. } => "failed",
             Self::Waiting { .. } => "waiting",
+            Self::WaitingForWork => "waiting_for_work",
         }
     }
 }
@@ -114,6 +117,9 @@ pub enum GuildEndAnswer {
     KeyUsed,
     /// Refused for good, in a way telling it again would not change.
     Refused,
+    /// Not taken as done while work that came of this work is open.
+    /// Telling it again would not change that either.
+    Unfinished,
     /// Nothing is known, as for asking.
     Later(Option<Duration>),
 }

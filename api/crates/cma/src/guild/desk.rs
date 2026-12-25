@@ -215,6 +215,7 @@ impl GuildWorkDesk for GuildAgentDirectory {
                 "pause",
                 json!({"until":{"type":"authorization","reason":why}}),
             ),
+            GuildEnding::WaitingForWork => ("pause", json!({"until":{"type":"children"}})),
         };
         if let (Some(body), Some(_)) = (body.as_object_mut(), tokens) {
             body.insert("usage".into(), usage(tokens));
@@ -230,6 +231,9 @@ impl GuildWorkDesk for GuildAgentDirectory {
             }
             Said::Refused(status, asked, problem) if again(status, &problem) => {
                 GuildEndAnswer::Later(asked)
+            }
+            Said::Refused(_, _, problem) if problem.code == "open_children" => {
+                GuildEndAnswer::Unfinished
             }
             Said::Refused(..) => GuildEndAnswer::Refused,
             Said::Nothing(asked, _) => GuildEndAnswer::Later(asked),

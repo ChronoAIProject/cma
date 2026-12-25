@@ -77,6 +77,10 @@ pub enum GuildRunEnd {
     Failed { code: String, again: bool },
     /// Nothing can happen until a person acts.
     Waiting,
+    /// The turn finished, and the workspace does not take what it made
+    /// while work that came of this work is open. The workspace keeps
+    /// the work until that has closed.
+    WaitingForWork,
 }
 
 /// The ending decided for held work, kept so that it is told the same way

@@ -364,6 +364,11 @@ async fn each_ending_is_told_as_guild_writes_it() {
             json!({"until": {"type": "authorization",
                 "reason": "The Agent asked its owner to approve a step."}, "usage": usage}),
         ),
+        (
+            GuildEnding::WaitingForWork,
+            "pause",
+            json!({"until": {"type": "children"}, "usage": usage}),
+        ),
     ] {
         let guild = Guild::answering(vec![reply(200, Some(JSON), json!({"id": ITEM}))]).await;
         let held = run(Some(held()));
@@ -440,6 +445,11 @@ async fn what_guild_makes_of_an_ending_is_told_apart() {
         (
             reply(502, Some("text/html"), "<html>bad gateway</html>"),
             GuildEndAnswer::Later(None),
+        ),
+        // Work that came of this work is still open.
+        (
+            refused(409, "open_children", json!({})),
+            GuildEndAnswer::Unfinished,
         ),
         // Saying it again would change nothing.
         (

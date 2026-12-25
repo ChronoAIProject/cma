@@ -49,9 +49,14 @@ const PAUSE: Duration = Duration::from_secs(5);
 const ADMIT_SECONDS: u64 = 120;
 /// The longest wait before the workspace is tried again unasked.
 const LONGEST_RETRY_SECONDS: u64 = 60;
-/// How long before the workspace stops waiting it is tried once more,
-/// whatever wait it asked for.
+/// How long before the last moment to tell the workspace it is tried once
+/// more, whatever wait it asked for.
 const LAST_TRY_SECONDS: u64 = 15;
+/// How long before the workspace stops waiting work is stopped when the
+/// workspace could not be told that it is still held. A stop takes a
+/// while to reach a turn, and nothing may still be done for the work by
+/// the time the workspace gives it to someone else.
+const STOP_AHEAD_SECONDS: u64 = 30;
 /// What the workspace is told of work that waits for its turn, and of
 /// work the Agent is doing.
 const QUEUED: &str = "queued";
@@ -105,13 +110,24 @@ fn key() -> String {
     format!("cma-{}", uuid::Uuid::new_v4().simple())
 }
 
+/// The last moment to tell the workspace that work is still held. Work
+/// the Agent may be doing is stopped ahead of the end of the workspace's
+/// wait if the workspace was not told by then. Work that only has its
+/// ending left to tell has nothing to stop, and has all of the wait.
+fn last_moment(run: &GuildRun) -> u64 {
+    match run.phase {
+        GuildRunPhase::Held => run.held_until().saturating_sub(STOP_AHEAD_SECONDS),
+        _ => run.held_until(),
+    }
+}
+
 /// How long to leave a workspace that did not answer. A wait it asked for
 /// is kept, except that work it still waits for is tried once more
-/// shortly before it stops waiting, and looked at again when it does.
+/// shortly before the last moment to tell it, and looked at again then.
 fn again(run: &GuildRun, asked: Option<Duration>) -> Duration {
     let doubled = PAUSE.as_secs() << run.attempts.min(4);
     let wait = asked.map_or(doubled.min(LONGEST_RETRY_SECONDS), |asked| asked.as_secs());
-    let left = run.held_until().saturating_sub(run.now);
+    let left = last_moment(run).saturating_sub(run.now);
     let wait = match left {
         _ if run.keep_due.is_none() => wait,
         0 => wait,
@@ -221,19 +237,30 @@ impl GuildRunner {
                 }
             };
             round.attended += 1;
-            if self.attend(&claimed, &mut round).await.is_err() {
-                round.deferred += 1;
-                break;
+            match self.attend(&claimed, &mut round).await {
+                Ok(true) => {}
+                // One record that cannot be gone on with now does not
+                // hold up those after it.
+                Ok(false) => round.deferred += 1,
+                // Not even that could be written down. The records are
+                // out of reach, and the round is over.
+                Err(_) => {
+                    round.deferred += 1;
+                    break;
+                }
             }
         }
         round
     }
 
+    /// One step for a record that was taken up. `false` when the step
+    /// failed and the record was left as it is for a later round. An
+    /// error when the records themselves could not be written.
     async fn attend(
         &self,
         run: &GuildRun,
         round: &mut GuildRunRound,
-    ) -> Result<(), GuildShareError> {
+    ) -> Result<bool, GuildShareError> {
         let next = match run.phase {
             GuildRunPhase::Claiming => self.ask(run, round).await,
             GuildRunPhase::Held => self.carry(run, round).await,
@@ -254,14 +281,14 @@ impl GuildRunner {
                     count("closed", why);
                 }
             }
-            Err(error) => {
+            Err(_) => {
                 // The claim is given up so that the record is not left
                 // alone for as long as a claim lasts.
-                let _ = self.rows.rest(run, PAUSE, false).await;
-                return Err(error);
+                self.rows.rest(run, PAUSE, false).await?;
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// Writes `change` under the record's claim, and gives the record as
@@ -295,8 +322,12 @@ impl GuildRunner {
         round: &mut GuildRunRound,
     ) -> Result<Next, GuildShareError> {
         if run.now >= run.asked_at + HOLD_SECONDS {
-            // Whatever the workspace made of the first asking, it has
-            // stopped waiting for this side by now. Nothing was started.
+            // Asked for this long and not answered, the work is given
+            // up. Nothing was started for it. Had the first asking
+            // arrived, the workspace would have stopped waiting by now.
+            // If only a later one did, it counts the work as held for up
+            // to one more wait from then, and only after that gives it
+            // to someone else.
             return Ok(Next::Close("unanswered"));
         }
         match self.desk.take(run).await {

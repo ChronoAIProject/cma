@@ -1,7 +1,7 @@
 //! Giving up work whose record has settled: deciding how, recording the
 //! decision, and telling the workspace until it has it. And waiting out
 //! the turn of work the workspace took back.
-use super::{ending, key, GuildRunner, Next, PAUSE, WORKING};
+use super::{count, ending, key, GuildRunner, Next, PAUSE, WORKING};
 use crate::guild_shares::{
     launch::{
         refusal, GuildLaunchOutcome, GuildLaunchStartError, GuildLaunchStopReason,
@@ -79,6 +79,8 @@ impl GuildRunner {
 
     /// Tells the workspace the ending the record holds, under the key it
     /// holds, until the workspace has it or has nobody left to hear it.
+    /// Finished work it refuses for good is told another way before the
+    /// record goes: see `ending::instead`.
     pub(super) async fn finish(
         &self,
         run: GuildRun,
@@ -104,7 +106,19 @@ impl GuildRunner {
         match answer {
             GuildEndAnswer::Accepted => Ok(Next::Close(told.kind())),
             GuildEndAnswer::Over => Ok(Next::Close("over")),
-            GuildEndAnswer::Refused => Ok(Next::Close("refused")),
+            GuildEndAnswer::Refused | GuildEndAnswer::Unfinished => {
+                count("refused", told.kind());
+                let unfinished = answer == GuildEndAnswer::Unfinished;
+                let Some(instead) = ending::instead(&ending.end, unfinished) else {
+                    return Ok(Next::Close("refused"));
+                };
+                // Said another way it is another telling. It is written
+                // down under a new key before the workspace hears it.
+                let instead = rekeyed(instead);
+                self.changed(&run, GuildRunChange::Finishing(instead))
+                    .await?;
+                Ok(Next::Rest(Duration::ZERO))
+            }
             GuildEndAnswer::KeyUsed => {
                 let again = rekeyed(ending.end.clone());
                 self.changed(&run, GuildRunChange::Finishing(again)).await?;
@@ -166,6 +180,7 @@ impl GuildRunner {
             GuildRunEnd::Waiting => GuildEnding::Waiting {
                 why: ending::said(ending::APPROVAL_OVERDUE),
             },
+            GuildRunEnd::WaitingForWork => GuildEnding::WaitingForWork,
         }))
     }
 

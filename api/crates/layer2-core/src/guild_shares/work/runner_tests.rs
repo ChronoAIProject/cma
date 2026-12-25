@@ -75,6 +75,10 @@ fn done(answer: &str, used: &str) -> String {
     format!("end done {used} {answer}")
 }
 
+/// What the workspace is told of finished work that waits for the work
+/// that came of it.
+const WAITING_FOR_WORK: &str = "end waiting_for_work";
+
 /// A workspace that answers as it is told to and remembers what it was
 /// asked. Unless told otherwise it gives the work, counts it as held and
 /// takes its ending.
@@ -93,6 +97,8 @@ struct Desk {
     stopped: Mutex<Option<bool>>,
     /// A store that goes out of reach the moment the work is given.
     breaks: Mutex<Option<Arc<InMemoryGuildRunStore>>>,
+    /// A store that goes out of reach the moment an ending is answered.
+    breaks_ending: Mutex<Option<Arc<InMemoryGuildRunStore>>>,
 }
 
 impl Desk {
@@ -174,12 +180,16 @@ impl GuildWorkDesk for Desk {
                 format!("end failed {code} again={again} {what}")
             }
             GuildEnding::Waiting { why } => format!("end waiting {why}"),
+            GuildEnding::WaitingForWork => WAITING_FOR_WORK.to_owned(),
         };
         self.heard.lock().unwrap().push(said);
         self.keys.lock().unwrap().push(key.to_owned());
         self.used.lock().unwrap().push(tokens);
         let told = self.ends.lock().unwrap().pop_front();
         let always = *self.always_ends.lock().unwrap();
+        if let Some(store) = self.breaks_ending.lock().unwrap().take() {
+            store.set_down(true);
+        }
         told.or(always).unwrap_or(GuildEndAnswer::Accepted)
     }
 
@@ -729,26 +739,73 @@ async fn work_the_workspace_took_back_is_stopped_and_the_share_takes_no_other_un
 }
 
 #[tokio::test]
-async fn work_is_stopped_when_the_workspace_was_not_told_for_as_long_as_it_waits() {
+async fn work_is_stopped_ahead_of_when_a_workspace_that_was_not_told_stops_waiting() {
     let world = World::working().await;
     world.desk.always_keeps(Some(GuildKeepAnswer::Later(None)));
-    // Told at the start, the workspace waits until then.
-    world.pass(HOLD_SECONDS - 5).await;
+    // Told at the start, the workspace waits `HOLD_SECONDS` from then.
+    // Until a while before that it is only tried.
+    world.pass(HOLD_SECONDS - STOP_AHEAD_SECONDS - 5).await;
     assert!(world.launches.stops.lock().unwrap().is_empty());
     assert!(world.desk.heard().len() > 3);
+    // Then the stop is asked for, while the workspace still waits: a
+    // stop takes a while to reach a turn. It does not wait for another
+    // try, which could take long to fail.
     world.pass(5).await;
+    assert_eq!(world.desk.heard(), [""; 0]);
     assert_eq!(
         *world.launches.stops.lock().unwrap(),
         [GuildLaunchStopReason::Unreachable]
     );
-    assert_eq!(world.phase().await, Some(GuildRunPhase::Held));
+    let run = world.rows.get(&world.share).await.unwrap().unwrap();
+    assert_eq!(run.phase, GuildRunPhase::Held);
+    assert_eq!(world.now() + STOP_AHEAD_SECONDS, run.held_until());
+    // It is asked for once, and the workspace is not told again that
+    // the work is held.
+    world.pass(10).await;
+    assert_eq!(world.desk.heard(), [""; 0]);
+    assert_eq!(world.launches.stops.lock().unwrap().len(), 1);
 
     // Once the turn has stopped the workspace is told so, if it can be.
-    world.desk.heard();
     world.launches.interrupted(world.now());
     world.turns.leave(GuildTurnAnswer::Broken, Some((7, 0)));
     world.desk.ends(GuildEndAnswer::Over);
-    world.pass(60).await;
+    world.pass(5).await;
+    assert_eq!(world.desk.heard(), [given_back(ending::UNREACHABLE, false)]);
+    assert!(world.rows.is_empty());
+}
+
+#[tokio::test]
+async fn work_no_round_looked_at_for_long_is_tried_once_before_it_is_stopped() {
+    // No round ran for nearly as long as the workspace waits, and the
+    // workspace answers: the work goes on.
+    let world = World::working().await;
+    world.rows.advance(HOLD_SECONDS - STOP_AHEAD_SECONDS + 5);
+    world.round().await;
+    assert_eq!(world.desk.heard(), ["keep working"]);
+    assert!(world.launches.stops.lock().unwrap().is_empty());
+    let run = world.rows.get(&world.share).await.unwrap().unwrap();
+    assert_eq!(run.held_until(), world.now() + HOLD_SECONDS);
+
+    // It does not answer: the work is stopped. However long it asked
+    // to be left, it is not asked again, and the work is given back as
+    // soon as its turn has stopped.
+    let world = World::working().await;
+    let long = Some(Duration::from_secs(3600));
+    world.desk.always_keeps(Some(GuildKeepAnswer::Later(long)));
+    world.rows.advance(HOLD_SECONDS - STOP_AHEAD_SECONDS + 5);
+    world.round().await;
+    assert_eq!(world.desk.heard(), ["keep working"]);
+    assert_eq!(
+        *world.launches.stops.lock().unwrap(),
+        [GuildLaunchStopReason::Unreachable]
+    );
+    world.pass(10).await;
+    assert_eq!(world.desk.heard(), [""; 0]);
+    assert_eq!(world.launches.stops.lock().unwrap().len(), 1);
+    world.launches.interrupted(world.now());
+    world.turns.leave(GuildTurnAnswer::Broken, Some((7, 0)));
+    world.desk.ends(GuildEndAnswer::Over);
+    world.pass(5).await;
     assert_eq!(world.desk.heard(), [given_back(ending::UNREACHABLE, false)]);
     assert!(world.rows.is_empty());
 }
@@ -758,9 +815,10 @@ async fn a_wait_the_workspace_asked_for_does_not_outlast_its_own() {
     let world = World::working().await;
     let long = Some(Duration::from_secs(3600));
     world.desk.always_keeps(Some(GuildKeepAnswer::Later(long)));
-    world.pass(HOLD_SECONDS).await;
-    // Tried when due, once more shortly before the end, and at the end.
-    assert_eq!(world.desk.heard(), ["keep working"; 3]);
+    world.pass(HOLD_SECONDS - STOP_AHEAD_SECONDS).await;
+    // Tried when due, and once more shortly before the work has to be
+    // stopped. Then it is stopped.
+    assert_eq!(world.desk.heard(), ["keep working"; 2]);
     assert_eq!(
         *world.launches.stops.lock().unwrap(),
         [GuildLaunchStopReason::Unreachable]
@@ -877,7 +935,7 @@ async fn a_finished_answer_still_goes_to_a_stopped_workspace() {
     world.turns.leave(GuildTurnAnswer::Broken, Some((7, 0)));
     *world.desk.stopped.lock().unwrap() = Some(true);
     world.pass(5).await;
-    let told = failed("owner_budget_exhausted", false);
+    let told = failed(ending::NEEDS_PERSON, false);
     assert_eq!(world.desk.heard(), ["stopped?".to_owned(), told]);
 
     // A workspace that is not stopped took the work back for another
@@ -1035,7 +1093,7 @@ async fn a_turn_that_ended_is_told_as_it_ended() {
         (
             Box::new(failed_for(Some(CommandFailureCode::TurnBudgetExhausted))),
             (GuildTurnAnswer::Broken, Some((7, 9))),
-            failed("turn_budget_exhausted", false),
+            failed(ending::NEEDS_PERSON, false),
         ),
         (
             Box::new(failed_for(Some(CommandFailureCode::AuthorityRevoked))),
@@ -1066,6 +1124,33 @@ async fn a_turn_that_ended_is_told_as_it_ended() {
         });
         assert_eq!(*world.desk.used.lock().unwrap(), [used], "{told}");
         assert!(world.rows.is_empty(), "{told}");
+    }
+}
+
+#[tokio::test]
+async fn a_workspace_is_not_told_what_stands_in_the_way_on_the_owners_side() {
+    // Everyone in the workspace reads what work failed for. What only the
+    // Agent's owner can mend says something of the owner's account, so
+    // each such reason leaves as the same word. The owner reads which it
+    // was in this service.
+    for code in [
+        CommandFailureCode::OwnerBudgetExhausted,
+        CommandFailureCode::TurnBudgetExhausted,
+        CommandFailureCode::PlatformBudgetExhausted,
+        CommandFailureCode::CredentialSetupRequired,
+        CommandFailureCode::ConnectionsRequired,
+    ] {
+        let world = World::working().await;
+        let finish = GuildLaunchFinish::Failed(Some(code));
+        world.launches.ends(finish, world.now());
+        world.turns.leave(GuildTurnAnswer::Broken, Some((7, 9)));
+        world.pass(5).await;
+        let heard = world.desk.heard();
+        assert_eq!(heard, [failed(ending::NEEDS_PERSON, false)], "{code:?}");
+        let told = heard[0].to_lowercase();
+        for word in ["budget", "credential", "connection", "exhausted"] {
+            assert!(!told.contains(word), "{code:?}");
+        }
     }
 }
 
@@ -1186,13 +1271,96 @@ async fn an_ending_whose_key_was_used_for_another_is_told_under_a_new_one() {
     let keys = world.desk.keys();
     assert_ne!(keys[1], keys[2]);
     assert!(world.rows.is_empty());
+}
 
-    // Refused for good: the record goes, and nothing is told again.
+#[tokio::test]
+async fn finished_work_the_workspace_will_not_take_is_told_another_way_before_it_is_let_go() {
+    use GuildEndAnswer::{Refused, Unfinished};
+    let incomplete = failed(ending::OUTPUT_INCOMPLETE, false);
+    let waiting = WAITING_FOR_WORK.to_owned();
+    // (what the workspace answers in turn, what it is told after the
+    // answer it refused)
+    let cases = [
+        // Work that came of this work is still open: the workspace keeps
+        // the work until that has closed.
+        (vec![Unfinished], vec![waiting.clone()]),
+        // Refused however often it is said: the work failed, and is not
+        // to be done again.
+        (vec![Refused], vec![incomplete.clone()]),
+        // Each in turn.
+        (
+            vec![Unfinished, Refused],
+            vec![waiting.clone(), incomplete.clone()],
+        ),
+        // That refused as well, nothing is left to say.
+        (vec![Refused, Refused], vec![incomplete.clone()]),
+        (
+            vec![Unfinished, Refused, Refused],
+            vec![waiting, incomplete],
+        ),
+    ];
+    for (answers, then) in cases {
+        let world = World::working().await;
+        world.finished();
+        for answer in &answers {
+            world.desk.ends(*answer);
+        }
+        world.pass(30).await;
+        let mut heard = vec![done(ANSWER, "7/9")];
+        heard.extend(then);
+        assert_eq!(world.desk.heard(), heard, "{answers:?}");
+        // Each way of saying it is a telling of its own, and what the
+        // turn used goes with every one of them.
+        let under = world.desk.keys();
+        let distinct: std::collections::BTreeSet<_> = under.iter().collect();
+        assert_eq!(distinct.len(), 1 + heard.len(), "{answers:?}");
+        let used = Some(GuildTokens {
+            input: 7,
+            output: 9,
+        });
+        assert_eq!(
+            *world.desk.used.lock().unwrap(),
+            vec![used; heard.len()],
+            "{answers:?}"
+        );
+        assert!(world.rows.is_empty(), "{answers:?}");
+    }
+
+    // Work that did not finish has nothing else to be said of it. The
+    // record goes, and nothing is told again.
+    let world = World::working().await;
+    world.launches.interrupted(world.now());
+    world.turns.leave(GuildTurnAnswer::Broken, Some((7, 9)));
+    world.desk.ends(Refused);
+    world.pass(30).await;
+    assert_eq!(world.desk.heard(), [failed(ending::INTERRUPTED, false)]);
+    assert!(world.rows.is_empty());
+}
+
+#[tokio::test]
+async fn an_ending_said_another_way_is_written_down_before_the_workspace_hears_it() {
     let world = World::working().await;
     world.finished();
-    world.desk.ends(GuildEndAnswer::Refused);
-    world.pass(30).await;
+    world.desk.ends(GuildEndAnswer::Unfinished);
+    // The workspace's answer arrives, and the store is out of reach
+    // before the other way of saying it is written down.
+    *world.desk.breaks_ending.lock().unwrap() = Some(world.rows.clone());
+    world.rows.advance(5);
+    assert_eq!(world.round().await.deferred, 1);
     assert_eq!(world.desk.heard(), [done(ANSWER, "7/9")]);
+    world.rows.set_down(false);
+    world.rows.release_claims();
+
+    // What is told next is what the record holds: the same ending under
+    // the same key. The other is told once it is written down.
+    world.desk.ends(GuildEndAnswer::Unfinished);
+    world.pass(5).await;
+    assert_eq!(
+        world.desk.heard(),
+        [done(ANSWER, "7/9"), WAITING_FOR_WORK.to_owned()]
+    );
+    let under = world.desk.keys();
+    assert!(under[1] == under[2] && under[2] != under[3]);
     assert!(world.rows.is_empty());
 }
 
@@ -1348,6 +1516,37 @@ async fn an_offer_is_taken_up_only_for_a_share_that_would_start_the_work() {
     assert_eq!(world.offer().await, Ok(GuildOffered::Asking));
     assert_eq!(world.offer().await, Ok(GuildOffered::Occupied));
     assert_eq!(world.rows.len(), 1);
+}
+
+#[tokio::test]
+async fn a_record_that_cannot_be_gone_on_with_does_not_hold_up_the_others() {
+    let world = World::working().await;
+    world.rows.advance(5);
+    // Two more shares ask for work. One is found before the share at
+    // work, and one after it.
+    for share in [
+        "gsh_00000000000000000000000000000000",
+        "gsh_ffffffffffffffffffffffffffffffff",
+    ] {
+        let opening = GuildRunOpening {
+            share_id: GuildShareId(share.into()),
+            guild_workspace_id: WORKSPACE.into(),
+            agent_ref: AGENT_REF.into(),
+            work_item_id: ITEM.into(),
+            ask_key: format!("cma-{share}"),
+        };
+        assert_eq!(world.rows.open(&opening).await, Ok(true));
+        world
+            .desk
+            .takes(GuildTakeAnswer::Refused(GuildTakeRefusal::NotOffered));
+    }
+    // What is recorded of the Agent's work cannot be read.
+    *world.launches.down.lock().unwrap() = true;
+    let round = world.round().await;
+    assert_eq!((round.attended, round.deferred, round.closed), (3, 1, 2));
+    assert_eq!(world.desk.heard(), ["take", "take"]);
+    assert_eq!(world.rows.len(), 1);
+    assert_eq!(world.phase().await, Some(GuildRunPhase::Held));
 }
 
 #[tokio::test]

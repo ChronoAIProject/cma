@@ -51,6 +51,95 @@ fn what_is_shaped_like_one_of_this_services_own_credentials_is_taken_out() {
     }
 }
 
+/// A line that holds `shaped` and nothing else to take out, as it leaves.
+fn without(shaped: &str) -> String {
+    own_removed(&format!("it is {shaped}, as asked"))
+}
+
+const GONE: &str = "it is [REDACTED], as asked";
+
+#[test]
+fn an_agents_access_to_this_services_tools_is_taken_out() {
+    // Issued as 64 hexadecimal digits.
+    assert_eq!(without(&format!("cma_at_{}", hex_body())), GONE);
+}
+
+#[test]
+fn an_agents_access_to_a_channels_tools_is_taken_out() {
+    // Accepted where the Agent runs as 64 hexadecimal digits.
+    assert_eq!(without(&format!("cma_ct_{}", hex_body())), GONE);
+}
+
+#[test]
+fn an_agents_access_to_a_relayed_tool_is_taken_out_whole() {
+    // Issued as an id and its signature, 64 hexadecimal digits each.
+    // Neither is left behind.
+    let signed = "fedcba9876543210".repeat(4);
+    assert_eq!(without(&format!("cma_pt_{}_{signed}", hex_body())), GONE);
+}
+
+#[test]
+fn what_the_identity_source_issues_unmarked_is_taken_out() {
+    // 64 hexadecimal digits, and 32 as it once wrote them.
+    assert_eq!(without(&format!("nyx_{}", hex_body())), GONE);
+    assert_eq!(without(&format!("nyxid_{}", &hex_body()[..32])), GONE);
+}
+
+#[test]
+fn every_marked_kind_of_the_identity_source_is_taken_out() {
+    // Each is issued as its mark and hexadecimal digits.
+    for mark in [
+        "clk",
+        "clk_custom",
+        "bcl",
+        "bwh",
+        "cwh",
+        "owk",
+        "owi",
+        "obt",
+        "trg",
+        "twh",
+        "sso_ui",
+        "nauth",
+        "nreg",
+        "pli",
+        "akl",
+        "diag",
+    ] {
+        let shaped = format!("nyx_{mark}_{}", hex_body());
+        assert_eq!(without(&shaped), GONE, "{mark}");
+    }
+    assert_eq!(without(&format!("nyxid_ag_{}", hex_body())), GONE);
+}
+
+#[test]
+fn a_sign_in_code_of_the_identity_source_is_taken_out() {
+    // Issued as 32 bytes in URL-safe encoding: letters of both cases,
+    // digits, `-` and `_`.
+    let body = format!("{}Q7k", "Ab3-_xYz".repeat(5));
+    assert_eq!(body.len(), 43);
+    for mark in ["adc", "adc2"] {
+        let shaped = format!("nyx_{mark}_{body}");
+        assert_eq!(without(&shaped), GONE, "{mark}");
+    }
+}
+
+#[test]
+fn what_the_identity_source_names_its_tools_and_fields_stays() {
+    for text in [
+        "nyx__call_tool",
+        "nyx__list_connected_services",
+        "nyxid__set_agent_operations",
+        "nyxid_service_outcome",
+        "nyxid_attachment_url",
+        "nyx_session and nyx_service_connection_names",
+        "cma_ct_ and cma_pt_ begin two kinds",
+        "cma_pt_0123_abcd",
+    ] {
+        assert_eq!(own_removed(text), text);
+    }
+}
+
 /// An executable in the scanner's place.
 struct Scanner(PathBuf);
 

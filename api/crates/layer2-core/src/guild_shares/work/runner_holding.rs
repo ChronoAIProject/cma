@@ -1,6 +1,6 @@
 //! Keeping work held while it waits or runs, and stopping it when the
 //! workspace no longer counts it as held or could not be told in time.
-use super::{count, GuildRunner, Next, PAUSE, QUEUED, WORKING};
+use super::{count, last_moment, GuildRunner, Next, PAUSE, QUEUED, WORKING};
 use crate::guild_shares::{
     launch::{GuildLaunchOutcome, GuildLaunchStopReason, GuildLaunchUseState},
     work::{
@@ -43,8 +43,8 @@ impl GuildRunner {
 
     /// Tells the workspace that work is still held while its command
     /// waits or its turn runs, and stops the work when the workspace no
-    /// longer counts it as held, or was not reached for as long as it
-    /// waits.
+    /// longer counts it as held, or was not reached until shortly before
+    /// it stops waiting.
     pub(super) async fn watch(
         &self,
         run: &GuildRun,
@@ -52,6 +52,17 @@ impl GuildRunner {
         outcome: &GuildLaunchOutcome,
     ) -> Result<Next, GuildShareError> {
         if run.keep_due.is_none_or(|due| due > run.now) {
+            return Ok(Next::Rest(PAUSE));
+        }
+        // From here on the stop is asked for. The workspace still waits,
+        // so nothing is done for the work any more by the time it gives
+        // the work to someone else.
+        let late = run.now >= last_moment(run);
+        if late && run.attempts > 0 {
+            // It was tried since it last answered, and did not answer.
+            // Another try may take long to fail, and the stop does not
+            // wait for it.
+            self.unreachable(run, hold, outcome).await?;
             return Ok(Next::Rest(PAUSE));
         }
         let progress = match outcome.record.state {
@@ -69,14 +80,33 @@ impl GuildRunner {
                 self.gone(run).await
             }
             GuildKeepAnswer::Later(wait) => {
-                if run.now >= run.held_until() {
-                    self.stop(run, hold, GuildLaunchStopReason::Unreachable)
-                        .await?;
-                    count("held", "unreachable");
+                if late {
+                    // No round tried it for that long, so it was tried
+                    // once before the work is stopped. Whatever wait
+                    // the workspace asked for, the work is looked at
+                    // again soon: until it has stopped it is only
+                    // read, and the workspace is not asked.
+                    self.unreachable(run, hold, outcome).await?;
+                    return Ok(Next::Unanswered(Some(PAUSE)));
                 }
                 Ok(Next::Unanswered(wait))
             }
         }
+    }
+
+    /// Asks once for work the workspace could not be told of to stop.
+    async fn unreachable(
+        &self,
+        run: &GuildRun,
+        hold: &GuildRunHold,
+        outcome: &GuildLaunchOutcome,
+    ) -> Result<(), GuildShareError> {
+        if outcome.stop.is_none() {
+            self.stop(run, hold, GuildLaunchStopReason::Unreachable)
+                .await?;
+            count("held", "unreachable");
+        }
+        Ok(())
     }
 
     pub(super) async fn stop(
