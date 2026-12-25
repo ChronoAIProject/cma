@@ -196,7 +196,7 @@ const documentFiles = [
   "documents-quota.check.ts",
   "documents-editor-validation.check.ts",
 ];
-const documentCommand = `npx playwright test --config e2e/documents.config.ts ${documentFiles.join(" ")}`;
+const documentCommand = `npx playwright test --config e2e/documents.config.ts ${documentFiles.join(" ")} --global-timeout=285000`;
 
 function requireLiteral(config, property, value) {
   const entries = config.matchAll(
@@ -259,14 +259,15 @@ function verifyDocuments(
   name = "Document navigation and creation recovery",
   files = documentFiles,
 ) {
-  const command = `npx playwright test --config e2e/documents.config.ts ${files.join(" ")}`;
+  const command = `npx playwright test --config e2e/documents.config.ts ${files.join(" ")} --global-timeout=285000`;
   const job = jobRunning(workflow, name);
   const step = job
     .split(`name: "${name}"`)[1]
     ?.split("\n      -")[0];
   assert.ok(step, `Web must execute ${name}`);
   assert.equal(step.match(/^\s*run: "([^"\n]+)"\s*$/m)?.[1], command);
-  assert.doesNotMatch(step, /continue-on-error|\bif:/);
+  assert.deepEqual(step.match(/\bif:.*/g), ["if: *web_browser_ready"]);
+  assert.doesNotMatch(step, /continue-on-error/);
   assert.match(step, /^\s*timeout-minutes:\s*5\s*$/m);
   const build = job.indexOf('name: "Production build"');
   assert.ok(build >= 0 && build < job.indexOf(command));
