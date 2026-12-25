@@ -1,9 +1,25 @@
-//! The work a Guild workspace has for the Agents shared with it.
+//! The work a Guild workspace has for the Agents shared with it, and what
+//! the workspace is told of those shares.
 mod events;
+mod listing;
+mod registrar;
+mod registration;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use events::InMemoryGuildWorkEventStore;
 pub use events::{
     work_event_text, GuildWorkChange, GuildWorkEvent, GuildWorkEventStore,
     GuildWorkEventsUnavailable, MAX_OFFER_CANDIDATES, MAX_WORK_EVENT_TEXT,
+};
+pub use listing::{
+    GuildAvailability, GuildDirectory, GuildListing, GuildListingAnswer, GuildListingNames,
+    GuildListingRefusal, GuildRecognition, GuildWithdrawalAnswer, StoredTitles,
+    MAX_LISTING_NAME_CHARS,
+};
+pub use registrar::{GuildRegistrar, GuildRegistrationRound};
+#[cfg(any(test, feature = "test-support"))]
+pub use registration::InMemoryGuildRegistrationStore;
+pub use registration::{
+    GuildRegistration, GuildRegistrationStep, GuildRegistrationStore, GuildTold, CLAIM_SECONDS,
+    REFRESH_SECONDS, WITHDRAWAL_KEPT_SECONDS,
 };

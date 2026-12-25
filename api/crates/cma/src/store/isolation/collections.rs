@@ -35,6 +35,7 @@ pub(crate) const COLLECTIONS: &[&str] = &[
     crate::store::guild_launch::MARKS,
     crate::store::account_notices::COLLECTION,
     crate::store::guild_events::COLLECTION,
+    crate::store::guild_registrations::COLLECTION,
     budget::COLLECTION,
     agent_observation::COLLECTION,
     sandbox_metric_bindings::COLLECTION,

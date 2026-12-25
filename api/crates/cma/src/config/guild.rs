@@ -12,8 +12,8 @@ pub(crate) struct GuildConfig {
     /// Whether the identity source's signed account events are taken and
     /// acted on. Their signing secret is not kept here.
     pub identity_events: bool,
-    /// Set when Guild's signed events are taken. Their signing secrets are
-    /// not kept here.
+    /// Set when Guild's signed events are taken and Guild is told of the
+    /// shares. No secret is kept here.
     pub runtime: Option<guild_runtime::GuildRuntime>,
 }
 
@@ -59,7 +59,16 @@ mod tests {
             assert_eq!(configured(&off).unwrap().guild.runtime, None);
         }
         // On without launches and without the identity source's events.
-        let whole = [(shares, "true"), (id, runtime), (secrets, secret)];
+        let url = "CHRONO_GUILD_URL";
+        let (client, client_secret) = ("CHRONO_GUILD_CLIENT_ID", "CHRONO_GUILD_CLIENT_SECRET");
+        let whole = [
+            (shares, "true"),
+            (id, runtime),
+            (secrets, secret),
+            (url, "https://guild.example/"),
+            (client, "synthetic-client"),
+            (client_secret, "synthetic-value"),
+        ];
         let with = |name, value| {
             let mut set = vec![(name, value)];
             set.extend(whole);
@@ -68,13 +77,16 @@ mod tests {
         let on = configured(&with(key, "true")).unwrap();
         let taken = on.guild.runtime.as_ref().unwrap();
         assert_eq!(taken.runtime_id, runtime);
+        assert_eq!(taken.service.url.as_str(), "https://guild.example/");
+        assert_eq!(taken.service.client_id, "synthetic-client");
         assert!(!on.guild.launch.enabled && !on.guild.identity_events);
         let bundled = format!("{key}=true");
         let on = configured(&with("CHRONO_FEATURE_SWITCHES", bundled.as_str()));
         assert!(on.unwrap().guild.runtime.is_some());
 
-        // Each of the three it needs is named when it is missing.
-        for (missing, named) in [(shares, shares), (id, id), (secrets, secrets)] {
+        // Each thing it needs is named when it is missing.
+        for missing in [shares, id, secrets, url, client, client_secret] {
+            let named = missing;
             let mut set = with(key, "true");
             set.retain(|(name, _)| *name != missing);
             let error = configured(&set).unwrap_err();
@@ -91,5 +103,11 @@ mod tests {
         let error = configured(&set).unwrap_err();
         // Nor in this test's own failure, which says nothing of the refusal.
         assert!(error.contains(secrets) && !error.contains(bare));
+        // Guild is not called over anything but HTTPS.
+        let mut plain = with(key, "true");
+        plain.retain(|(name, _)| *name != url);
+        plain.push((url, "http://guild.example/"));
+        let error = configured(&plain).unwrap_err();
+        assert!(error.contains(url) && error.contains("HTTPS"));
     }
 }

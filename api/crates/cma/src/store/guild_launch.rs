@@ -13,7 +13,7 @@ use layer2_core::{
     AgentId, SubjectId,
 };
 use mongodb::{
-    bson::{doc, DateTime, Document},
+    bson::{deserialize_from_document, doc, DateTime, Document},
     ClientSession, Collection, Database,
 };
 use serde::{Deserialize, Serialize};
@@ -35,8 +35,8 @@ pub(crate) use uses::MongoGuildLaunchUseStore;
 
 pub(crate) const GRANTS: &str = "guild_launch_grants";
 pub(crate) const USES: &str = "guild_launch_uses";
-/// One notice for each ended grant. Written by the ending rounds, removed
-/// by its own deadline; nothing delivers it yet.
+/// One notice for each ended grant. Written by the ending rounds, and
+/// removed by the rounds that take shares back or by its own deadline.
 pub(crate) const ARCHIVE_TODOS: &str = "guild_archive_todos";
 pub(crate) const COLLECTIONS: [&str; 3] = [GRANTS, USES, ARCHIVE_TODOS];
 /// What is recorded against a use while it holds its share. Created by its
@@ -331,6 +331,21 @@ impl GuildLaunchGrantStore for MongoGuildLaunchGrantStore {
             .await
             .map_err(unavailable)?;
         Ok(ended.modified_count == 1)
+    }
+
+    async fn unreadable(&self, share: &GuildShareId) -> Result<bool, GuildShareError> {
+        // Read as stored: a typed read of such a grant fails like a store
+        // that is out of reach.
+        let stored = self.records.clone_with_type::<Document>();
+        let grants = stored.find(doc! {"share_id":share.as_str()}).await;
+        let mut grants = grants.map_err(unavailable)?;
+        while let Some(row) = grants.try_next().await.map_err(unavailable)? {
+            let read = deserialize_from_document::<Record>(row);
+            if !read.is_ok_and(|record| record.decode().is_ok()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
