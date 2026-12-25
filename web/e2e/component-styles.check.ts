@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { expectNoShadow } from './helpers/shadow';
 
 /*
  * What the shared controls look like, measured on the painted page.
@@ -243,7 +244,7 @@ test('a text field keeps one border around the glyph and the input', async ({ pa
   await expect(field).toHaveCSS('border-top-left-radius', '10px');
   const resting = await painted(page, 'border-top-color', '--dsw-alias-border-l2');
   await expect(field).toHaveCSS('border-top-color', resting);
-  await expect(field).toHaveCSS('box-shadow', 'none');
+  await expectNoShadow(field);
 
   const size = await field.boundingBox();
   await input.focus();

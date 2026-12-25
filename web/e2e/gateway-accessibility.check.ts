@@ -9,6 +9,7 @@ import {
   gatewaySession,
   teamChannel,
 } from '../build/fixtures/eventGateway';
+import { expectShadow } from './helpers/shadow';
 
 const owner = '00000000-0000-4000-8000-000000000383';
 const createdAt = '2026-11-07T00:30:12.123456789Z';
@@ -52,9 +53,7 @@ for (const theme of ['light', 'dark'] as const) {
         await page.keyboard.press('Tab');
         await expect(close).toBeFocused();
         await expect(close).toBeInViewport({ ratio: 1 });
-        expect(await close.evaluate((element) => getComputedStyle(element).boxShadow)).not.toBe(
-          'none',
-        );
+        await expectShadow(close);
         const title = dialog.locator('.modal__title');
         expect(await title.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(
           true,
@@ -420,9 +419,7 @@ test('LOCAL New channel announces the route and restores keyboard focus on Cance
     const heading = page.getByRole('heading', { name: 'New channel' });
     await expect(heading).toBeFocused();
     await expect(heading).toBeInViewport();
-    await expect
-      .poll(() => heading.evaluate((el) => getComputedStyle(el).boxShadow))
-      .not.toBe('none');
+    await expectShadow(heading);
     const target = page.getByRole('button', { name: 'Agent target', exact: true });
     await expect(target).toBeVisible();
     expect(

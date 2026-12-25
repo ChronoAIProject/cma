@@ -3,6 +3,7 @@ import { binding, LocalAgentV2 } from './agent-v2.fixture';
 import { commandStatus } from './agent-v2-command.fixture';
 import './agent-v2-queued-edit-focus.cases';
 import './agent-v2-queued-edit-refusal.cases';
+import { expectNoShadow, paintsShadow } from './helpers/shadow';
 
 function startQueuedTurn(fixture: LocalAgentV2) {
   fixture.append({ type: 'turn_completed', turn_sequence: 1 });
@@ -435,9 +436,9 @@ for (const theme of ['light', 'dark'] as const) {
           ).toHaveCount(0);
           const panel = editor.locator('..');
           await expect(panel).toBeInViewport({ ratio: 1 });
-          await expect(panel).toHaveCSS('box-shadow', 'none');
-          const ring = () =>
-            panel.evaluate((node) => {
+          await expectNoShadow(panel);
+          const ring = async () => {
+            const { shadow, ...line } = await panel.evaluate((node) => {
               const style = getComputedStyle(node, '::after');
               return {
                 content: style.content,
@@ -448,8 +449,10 @@ for (const theme of ['light', 'dark'] as const) {
                 offset: style.outlineOffset,
               };
             });
+            return { ...line, painted: paintsShadow(shadow) };
+          };
           await expect.poll(ring).toMatchObject({ content: '""', inset: '4px' });
-          expect((await ring()).shadow).not.toBe('none');
+          expect((await ring()).painted).toBe(true);
 
           const attach = card.getByRole('button', { name: 'Attach files', exact: true });
           const cancel = card.getByRole('button', { name: 'Cancel', exact: true });
@@ -470,7 +473,7 @@ for (const theme of ['light', 'dark'] as const) {
           await page.emulateMedia({ forcedColors: 'active' });
           await expect
             .poll(ring)
-            .toMatchObject({ shadow: 'none', outline: 'solid', width: '2px', offset: '2px' });
+            .toMatchObject({ painted: false, outline: 'solid', width: '2px', offset: '2px' });
           await page.screenshot({
             path: info.outputPath(`${width}-${theme}-card-${position}-forced-colors.png`),
           });

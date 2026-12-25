@@ -6,6 +6,7 @@ import {
   checkRuntimeAccessWithdrawal,
   expectUnavailableRuntime,
 } from './runtime-overview-access.fixture';
+import { expectShadow } from './helpers/shadow';
 
 for (const width of [1440, 390]) {
   test(`LOCAL Environment detail tabs at ${width}px`, async ({ page, baseURL }, info) => {
@@ -344,9 +345,7 @@ for (const width of [1440, 390]) {
         await page.keyboard.press('Tab');
         await expect(summary).toBeFocused();
         expect(await summary.evaluate((element) => element.matches(':focus-visible'))).toBe(true);
-        expect(await summary.evaluate((element) => getComputedStyle(element).boxShadow)).not.toBe(
-          'none',
-        );
+        await expectShadow(summary);
         expect((await summary.boundingBox())!.height).toBeGreaterThanOrEqual(44);
         await page.keyboard.press('Enter');
         await expect(currentRuntime).toBeVisible();

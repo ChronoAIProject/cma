@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { LocalDocuments } from './documents.fixture';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
+import { expectShadow } from './helpers/shadow';
 
 test('restores Artifact ownership and exact search text on Back', async ({ page, baseURL }) => {
   const fixture = new LocalDocuments();
@@ -58,7 +59,7 @@ test('LOCAL Artifact ownership has separate selection and focus and an attached 
   await all.focus();
   await page.keyboard.press('Tab');
   await expect(yours).toBeFocused();
-  await expect(yours).not.toHaveCSS('box-shadow', 'none');
+  await expectShadow(yours);
   await expect(all).toHaveAttribute('aria-pressed', 'true');
   await expect(all).toHaveCSS('border-bottom-width', '2px');
   await yours.press('Enter');

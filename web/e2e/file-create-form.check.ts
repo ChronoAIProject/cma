@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
+import { expectShadow } from './helpers/shadow';
 
 const forms = [
   { trigger: 'New file', label: 'File name', draft: 'draft.txt', next: 'New folder' },
@@ -52,7 +53,7 @@ for (const width of [390, 1600]) {
             await expect(field).toHaveCount(0);
             await expect(files).toBeVisible();
             await expect(opener).toBeFocused();
-            await expect(opener).not.toHaveCSS('box-shadow', 'none');
+            await expectShadow(opener);
             await page.keyboard.press('Tab');
             await expect(files.getByRole('button', { name: next, exact: true })).toBeFocused();
           };

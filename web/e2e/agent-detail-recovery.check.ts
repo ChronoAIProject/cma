@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
+import { expectNoShadow, expectShadow } from './helpers/shadow';
 
 const title = 'Example Agent';
 
@@ -67,7 +68,7 @@ for (const width of [390, 1440]) {
           - heading "Agent unavailable" [level=1]
       `);
       await expect(heading).toHaveCSS('outline-style', 'none');
-      await expect(heading).toHaveCSS('box-shadow', 'none');
+      await expectNoShadow(heading);
       await expect(failure).not.toContainText(agentId);
       await expect(retry).toBeInViewport();
       await expect(back).toBeInViewport();
@@ -100,7 +101,7 @@ for (const width of [390, 1440]) {
       await expect(failure).not.toContainText(boundary.workspace.id);
       await page.keyboard.press('Tab');
       await expect(retry).toBeFocused();
-      await expect(retry).not.toHaveCSS('box-shadow', 'none');
+      await expectShadow(retry);
       await page.keyboard.press('Tab');
       await expect(back).toBeFocused();
       await page.keyboard.press('Enter');

@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Bot } from '../src/api-client/index';
 import { LocalStartup, recorded } from './agent-startup-fixtures';
 import { routeHistoryBot } from './bot-history.fixture';
+import { expectShadow } from './helpers/shadow';
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
@@ -29,7 +30,7 @@ for (const width of [390, 1600]) {
       await expect(popup).toBeInViewport({ ratio: 1 });
       await expect(popup).toHaveCSS('background-color', /^rgb\(/);
       await expect(popup).toHaveCSS('border-color', /^rgb\(/);
-      await expect(popup).toHaveCSS('box-shadow', /0px/);
+      await expectShadow(popup);
       await expect(option).toHaveCSS('min-height', '40px');
       await expect(
         popup.getByRole('button', { name: 'Refresh Event Gateway connections' }),

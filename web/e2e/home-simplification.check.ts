@@ -1,6 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
 import { expectActivityFocusRing, homeSimplificationFixture } from './home-simplification.fixture';
+import { expectShadow } from './helpers/shadow';
 
 async function tabTo(control: Locator) {
   const keyboard = control.page().keyboard;
@@ -225,7 +226,7 @@ for (const theme of ['dark', 'light']) {
       await page.getByRole('button', { name: 'Start task' }).focus();
       await page.keyboard.press('Tab');
       await expect(first).toBeFocused();
-      await expect(first).not.toHaveCSS('box-shadow', 'none');
+      await expectShadow(first);
       await page.keyboard.press('Enter');
       await expect(page.getByLabel('Topic', { exact: true })).toBeFocused();
       await page.getByRole('button', { name: 'Write a task without a template' }).click();
