@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { LocalDocuments, documentId } from './documents.fixture';
+import { LocalDocuments, documentId, saveStatus } from './documents.fixture';
 import type { Editor } from '@tiptap/core';
 
 const url = 'https://example.test/en/about/previous-releases';
@@ -100,7 +100,7 @@ test('LOCAL autolink bounds import, typing and paste through Preview, save and r
   });
   await page.goto(`/artifacts/${documentId}`);
   const content = page.getByRole('textbox', { name: 'Document content', exact: true });
-  const status = page.locator('.document-workspace__save-status');
+  const status = saveStatus(page);
   await expectLinks(content, [url, explicit]);
   await expect(content.locator('p').first()).toHaveText(imported);
   await expect(content.locator('a').first()).toHaveText(url);

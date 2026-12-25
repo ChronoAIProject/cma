@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from '@playwright/test';
-import { LocalDocuments, documentId } from './documents.fixture';
+import { LocalDocuments, documentId, saveStatus } from './documents.fixture';
 
 const snippet = 'const value = `delta`';
 const escapedSnippet = 'quote `one` and \\`two\\`';
@@ -76,7 +76,7 @@ for (const width of [390, 1600]) {
         };
         await expectContents();
         await editor.press('ControlOrMeta+s');
-        await expect(page.locator('.document-workspace__save-status')).toHaveText('Saved');
+        await expect(saveStatus(page)).toHaveText('Saved');
         expect(fixture.writes.map((write) => write.method)).toEqual(['PATCH']);
         await page.reload();
         await expectContents();

@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { LocalDocuments, documentId } from './documents.fixture';
+import { LocalDocuments, documentId, saveStatus } from './documents.fixture';
 
 export const weeklySummary = `# Week 47 project summary
 
@@ -85,9 +85,7 @@ export async function loseSaveResponse(page: Page, fixture: RedesignDocument) {
   await titleOf(page).fill('Weekly project summary');
   await page.getByRole('button', { name: 'Save', exact: true }).click();
   await expect(recoveryOf(page)).toBeVisible();
-  await expect(page.locator('.document-workspace__save-status')).toContainText(
-    'Save not confirmed',
-  );
+  await expect(saveStatus(page)).toContainText('Save not confirmed');
   expect(fixture.writes).toHaveLength(1);
   expect(fixture.applications).toBe(1);
 }

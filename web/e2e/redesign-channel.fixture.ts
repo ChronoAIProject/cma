@@ -340,7 +340,9 @@ export async function setupActivity(
     .getByRole('button', { name: 'Activity', exact: true })
     .click();
   await fixture.setPhase('reading Activity');
-  const view = page.getByRole('complementary').locator('.channel-activity');
+  const view = page
+    .getByRole('complementary')
+    .getByRole('region', { name: 'Activity', exact: true });
   await expect(view.getByText('demo-event-01')).toBeVisible();
   await expect(view.getByText('Live activity', { exact: true })).toBeVisible();
   return { ...fixture, view };

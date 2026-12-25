@@ -15,7 +15,7 @@ async function scan(page: Page) {
     const summarize = (results: typeof violations) =>
       results.map(({ id, nodes }) => ({
         id,
-        nodes: nodes.map(({ target, failureSummary }) => ({ target, failureSummary })),
+        nodes: nodes.map(({ html, target, failureSummary }) => ({ html, target, failureSummary })),
       }));
     return { violations: summarize(violations), incomplete: summarize(incomplete) };
   });
@@ -120,8 +120,7 @@ for (const theme of ['light', 'dark'] as const) {
           nodes
             // Keep the shared shell's mobile title finding in the audit attachment.
             .filter(
-              ({ target }) =>
-                !(id === 'region' && target.length === 1 && target[0] === '.frame__title'),
+              ({ html }) => !(id === 'region' && /^<span[^>]*>Event Gateway<\/span>$/.test(html)),
             )
             .map(({ target, failureSummary }) => ({ id, target, failureSummary })),
         );

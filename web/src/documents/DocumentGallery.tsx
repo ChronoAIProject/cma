@@ -18,7 +18,7 @@ export function DocumentGallery({
   readonly onDelete: (document: DocumentView) => void;
 }) {
   return (
-    <div className="document-gallery" aria-busy={loading}>
+    <div className="document-gallery" aria-busy={loading} data-testid="document-gallery">
       {items.map((document) => (
         <div className="document-gallery__item" key={document.id}>
           <a

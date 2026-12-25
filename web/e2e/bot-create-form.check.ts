@@ -25,7 +25,7 @@ for (const width of [390, 1600]) {
       const trigger = wizard.getByRole('button', { name: 'Event Gateway connection', exact: true });
       await trigger.press('Enter');
       const option = page.getByRole('option', { name: 'Research channel', exact: true });
-      const popup = page.locator('.picker__popup').filter({ has: option });
+      const popup = page.locator('[data-placement]').filter({ has: option });
       await expect(popup).toBeInViewport({ ratio: 1 });
       await expect(popup).toHaveCSS('background-color', /^rgb\(/);
       await expect(popup).toHaveCSS('border-color', /^rgb\(/);

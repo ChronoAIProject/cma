@@ -170,3 +170,62 @@ test('LOCAL RouteBoundary waits for the documentation chunk before moving keyboa
   expect(fixture.writes).toEqual([]);
   expect(fixture.unexpected).toEqual([]);
 });
+
+for (const width of [794, 1440]) {
+  test(`LOCAL Gateway docs print whole at ${width}px, without the console around them`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalStartup();
+    await page.setViewportSize({ width, height: 1123 });
+    await fixture.route(page, baseURL!);
+    await page.goto('/docs/event-gateway');
+    const article = page.getByRole('article');
+    const contents = page.getByRole('navigation', { name: 'On this page' });
+    await expect(contents).toBeVisible();
+    await page.emulateMedia({ media: 'print' });
+
+    await expect(contents).toBeHidden();
+    await expect(page.getByRole('complementary')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Show navigation' })).toHaveCount(0);
+    // A box that scrolls, or is shorter than the text, would cut the document off after one page.
+    expect(
+      await article.evaluate((node) => {
+        const cutting: string[] = [];
+        for (let box = node.parentElement; box; box = box.parentElement) {
+          const { display, overflow } = getComputedStyle(box);
+          const short = box.getBoundingClientRect().height < node.getBoundingClientRect().height;
+          if (display === 'grid' || overflow !== 'visible' || short)
+            cutting.push(`${box.outerHTML.slice(0, 80)} ${display} ${overflow} ${short}`);
+        }
+        return cutting;
+      }),
+    ).toEqual([]);
+
+    const diagrams = article.locator('a:has(> img)');
+    await expect(diagrams).toHaveCount(12);
+    const maxHeight = (240 / 25.4) * 96;
+    for (const diagram of await diagrams.all()) {
+      await expect(diagram).toHaveCSS('break-inside', 'avoid');
+      const image = await diagram.evaluate((link) => {
+        const img = link.querySelector('img')!;
+        const style = getComputedStyle(img);
+        return {
+          fit: style.objectFit,
+          maxHeight: Number.parseFloat(style.maxHeight),
+          narrower: link.getBoundingClientRect().width - img.getBoundingClientRect().width,
+        };
+      });
+      expect(image.fit).toBe('contain');
+      expect(image.maxHeight).toBeCloseTo(maxHeight, 0);
+      expect(image.narrower).toBeLessThanOrEqual(2);
+    }
+    expect(
+      await article
+        .locator('h2, h3, h4')
+        .evaluateAll((headings) => [
+          ...new Set(headings.map((heading) => getComputedStyle(heading).breakAfter)),
+        ]),
+    ).toEqual(['avoid']);
+  });
+}
