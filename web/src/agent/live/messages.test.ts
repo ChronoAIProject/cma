@@ -2,7 +2,15 @@ import { ApiError, TimeoutError, type V2CommandStatus } from '@cma/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { deferred } from '../../data/testing/deferred.test-support';
 import { conversationFromTranscript } from '../conversation';
-import { noInput, savedInput, type OwnMessage, type QueueRow, type SavedInput } from './input';
+import {
+  composer,
+  messageView,
+  noInput,
+  savedInput,
+  type OwnMessage,
+  type QueueRow,
+  type SavedInput,
+} from './input';
 import { InputStore } from './InputStore';
 import { AgentMessages, type MessageList } from './messages';
 
@@ -252,6 +260,102 @@ describe('a message without an answer', () => {
         : () => page.shows(14, 'Something else');
       expect(await askedAfter(news)).toBe(1);
       expect(page.status.mock.calls.length).toBeGreaterThan(3);
+    });
+  });
+
+  const busy = (ms: number) =>
+    new ApiError(503, 'Unavailable', 'response_unavailable', undefined, ms);
+
+  it.each([
+    ['the request', true, 0],
+    ['the question about it', false, 1],
+  ])('is asked about after the time that the answer to %s has named', async (_, first, before) => {
+    const page = open();
+    page.submit.mockRejectedValueOnce(first ? busy(40_000) : offline);
+    if (!first) page.find.mockRejectedValueOnce(busy(40_000));
+    page.messages.send('Hello');
+    await settle(39_999);
+    expect(page.find).toHaveBeenCalledTimes(before);
+    page.find.mockResolvedValue('cmd-1');
+    await settle(1);
+    expect(page.find).toHaveBeenCalledTimes(before + 1);
+    expect(page.input().messages).toMatchObject([{ delivery: { commandId: 'cmd-1' } }]);
+  });
+
+  describe('while every answer to a question of the page names one second', () => {
+    const lost: OwnMessage = {
+      id: 'key-1',
+      text: 'Hello',
+      request: { kind: 'message' },
+      from: { signIn: 'sign-in-1', after: 10 },
+      delivery: { phase: 'unconfirmed', reason: 'CMA did not answer.' },
+    };
+    const twin = { ...listed, text: 'Hello' };
+    beforeEach(() => void vi.spyOn(Math, 'random').mockReturnValue(0));
+    afterEach(() => void vi.restoreAllMocks());
+
+    /** Opens the page and gives the seconds of the questions, and all that a person has seen. */
+    const watched = () => {
+      const page = open({ saved: { ...noInput, messages: [lost] } });
+      const start = Date.now();
+      const asked: number[] = [];
+      const seen = new Set<string>();
+      page.find.mockImplementation(async () => {
+        asked.push((Date.now() - start) / 1000);
+        throw busy(1000);
+      });
+      const look = () => {
+        const { canSend } = composer(page.input(), Date.now());
+        const [message] = page.input().messages;
+        const { status, text } = messageView(page.input(), message!, Date.now());
+        seen.add(JSON.stringify({ canSend, status, text }));
+      };
+      page.store.subscribe(look);
+      look();
+      return { ...page, asked, seen, look };
+    };
+
+    it('is asked about after growing pauses, and nothing changes on the screen', async () => {
+      const page = watched();
+      for (let second = 0; second < 600; second += 1) {
+        // What the page reads meanwhile brings no question forward.
+        if (second % 3 === 0) page.messages.showList([twin]);
+        await settle(1000);
+        page.look();
+      }
+      expect(page.asked.slice(0, 8)).toEqual([0, 1, 3, 7, 15, 31, 61, 91]);
+      expect(page.asked).toHaveLength(24);
+      const text = expect.stringMatching(/^CMA did not answer\./);
+      expect([...page.seen].map((view) => JSON.parse(view))).toEqual([
+        { canSend: true, status: 'Awaiting confirmation', text },
+      ]);
+    });
+
+    it('is settled by the first answer, and the next one starts with the short pause', async () => {
+      const page = watched();
+      await settle(3000);
+      expect(page.asked).toEqual([0, 1, 3]);
+      page.find.mockResolvedValueOnce('cmd-1');
+      await settle(4000);
+      expect(page.input().messages).toMatchObject([{ delivery: { commandId: 'cmd-1' } }]);
+      page.submit.mockRejectedValueOnce(busy(1000));
+      page.messages.send('And this');
+      page.asked.length = 0;
+      await settle(8000);
+      // At 7 the request, whose answer holds the question for a second.
+      expect(page.asked).toEqual([8, 9, 11, 15]);
+    });
+
+    it('takes a press at any time', async () => {
+      const page = watched();
+      await settle(3500);
+      expect(page.messages.send('And this')).toBe(true);
+      await settle();
+      page.find.mockResolvedValue(undefined);
+      await page.messages.act('key-1', 'asked');
+      expect(page.submit.mock.calls.map(([{ text }]) => text)).toEqual(['And this', 'Hello']);
+      const phases = page.input().messages.map(({ delivery }) => delivery.phase);
+      expect(phases).toEqual(['accepted', 'accepted']);
     });
   });
 });

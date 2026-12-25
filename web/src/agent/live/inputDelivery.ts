@@ -9,6 +9,7 @@ import { MESSAGE_NOT_SENT, messageError } from '../controllerError';
 import { isIdentityChanged } from '../transport/identity';
 import { commandOutcome, type QueuedInputOutcome } from '../transport/queuedCommandOutcomes';
 import {
+  heldUntil,
   isOrdinary,
   nextKey,
   repeatable,
@@ -250,7 +251,9 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
     result = failed;
   }
   owner.report({ type: 'answered', id, result });
-  if (result.state === 'unconfirmed') await checkAtOnce(owner, server, id);
+  // A time that the server has named holds for this question too. The page asks after it.
+  if (result.state === 'unconfirmed' && heldUntil(owner.state()) <= Date.now())
+    await checkAtOnce(owner, server, id);
   const left = inPhase(owner, id, 'refused');
   if (left && wasWritten(left.request) && owner.restore(left.text))
     owner.report({ type: 'returned', id });

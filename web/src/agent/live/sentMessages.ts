@@ -1,9 +1,10 @@
-import { serverDelay, type V2CommandStatus } from '@cma/client';
+import { retryDelay, serverDelay, type V2CommandStatus } from '@cma/client';
 import type { ConversationState } from '../conversation';
 import type { ConversationMessage } from '../model';
 import { DueRead } from './dueRead';
 import {
   commandOf,
+  heldUntil,
   noInput,
   perhapsListed,
   perhapsShown,
@@ -50,6 +51,9 @@ export class SentMessages {
   private running?: string;
   /** The messages without an answer that the page still has to look up. */
   private readonly unanswered = new Set<string>();
+  /** The next question about them. A named time is the shortest pause, and failures lengthen it. */
+  private lookUpAt = 0;
+  private failures = 0;
   /** As they were after the server had answered a question. One that is sent again is not here. */
   private readonly heard = new WeakSet<InputMessage>();
   private readonly questions = new DueRead((signal) => this.askAll(signal));
@@ -202,7 +206,7 @@ export class SentMessages {
 
   private askWhether(ids: readonly string[]) {
     for (const id of ids) this.unanswered.add(id);
-    if (ids.length > 0) this.questions.request();
+    if (ids.length > 0) this.questions.request(this.lookUpAt);
   }
 
   /** Their text is in the conversation. One answer is enough, but there was none. */
@@ -212,6 +216,11 @@ export class SentMessages {
     return input.messages.flatMap((row) =>
       shown.has(row.id) && !this.heard.has(row) ? [row.id] : [],
     );
+  }
+
+  /** A press has ended. While a named time runs, it left the question about its message to this. */
+  askAfterWait() {
+    if (this.mustWait()) this.lookUpAll();
   }
 
   /**
@@ -237,19 +246,15 @@ export class SentMessages {
   private async askAll(signal: AbortSignal): Promise<number | undefined> {
     if (this.mustWait()) return 0;
     for (const id of this.unanswered) {
-      if (signal.aborted || this.mustWait()) break;
-      const answered = await this.lookUp(id).catch(() => false);
-      // Taken after the answer has written its `others`. The object before it would never be found
-      // again, and the page would ask with every list.
-      const message = this.store.state().messages.find((row) => row.id === id);
-      if (answered && message) this.heard.add(message);
-      // One that was cut off, or has to wait, is still owed.
-      if (!signal.aborted && !this.mustWait()) this.unanswered.delete(id);
+      if (signal.aborted || this.mustWait() || this.lookUpAt > Date.now()) break;
+      const owed = await this.askAgain(id);
+      // One that was cut off is still owed.
+      if (!owed && !signal.aborted) this.unanswered.delete(id);
     }
     if (!this.server) this.follow();
     const presses = this.presses.splice(0);
     const server = presses.at(-1)?.server ?? this.server;
-    let next = this.unanswered.size > 0 ? Date.now() : Infinity;
+    let next = this.unanswered.size > 0 ? this.lookUpAt : Infinity;
     for (const message of this.store.state().messages) {
       if (!server || signal.aborted || (this.awaitsList && presses.length === 0)) break;
       const { delivery } = message;
@@ -266,9 +271,26 @@ export class SentMessages {
     return Number.isFinite(next) ? next - Date.now() : undefined;
   }
 
-  /** A time that the server named for sending holds the questions too. */
+  /** Gives whether the server wants the same question later. Any other failure waits for news. */
+  private async askAgain(id: string): Promise<boolean> {
+    try {
+      if (!(await this.timed(() => this.lookUp(id)))) return false;
+    } catch (error) {
+      this.failures += 1;
+      if (serverDelay(error) === undefined) return false;
+      this.lookUpAt = Date.now() + retryDelay(error, this.failures, 'read');
+      return true;
+    }
+    this.failures = 0;
+    // Taken after the answer has written its `others`. The object before it would never be found
+    // again, and the page would ask with every list.
+    const message = this.store.state().messages.find((row) => row.id === id);
+    if (message) this.heard.add(message);
+    return false;
+  }
+
   private mustWait() {
-    this.questions.holdUntil(this.store.state().retryAt ?? 0);
+    this.questions.holdUntil(heldUntil(this.store.state()));
     return this.questions.held;
   }
 

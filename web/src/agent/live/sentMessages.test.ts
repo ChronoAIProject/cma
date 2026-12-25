@@ -281,6 +281,24 @@ describe('the status of a message', () => {
     expect(page.asked).toEqual([0, 0]);
   });
 
+  it('waits only for the named time when a question about another message has no answer', async () => {
+    vi.spyOn(Math, 'random').mockReturnValue(0);
+    const lost: InputMessage = { ...accepted, id: 'key-2', delivery: { phase: 'unconfirmed' } };
+    const page = open([accepted, lost]);
+    const lookedUp: number[] = [];
+    page.lookUp.mockImplementation(async () => {
+      lookedUp.push((Date.now() - NOW) / 1000);
+      throw new ApiError(503, 'Unavailable', 'response_unavailable', undefined, 2000);
+    });
+    page.sent.lookUpAll();
+    page.sent.follow();
+    await settle(40_000);
+    expect(lookedUp).toEqual([0, 2, 4, 8, 16, 32]);
+    // Their questions go out together, so one of these does not ask for the account again.
+    expect(page.asked).toEqual([6, 10, 18, 34]);
+    vi.restoreAllMocks();
+  });
+
   it('is asked for only if the list does not have the message', async () => {
     const second = { phase: 'accepted', commandId: 'cmd-2' } as const;
     const page = open([accepted, { ...accepted, id: 'key-2', delivery: second }], true);

@@ -988,6 +988,10 @@ export interface Composer {
 const isAhead = (time: number | undefined, now = -Infinity): time is number =>
   time !== undefined && now < time;
 
+/** The server has named this time for sending or for questions, and nothing is asked before it. */
+export const heldUntil = ({ retryAt, statusRetryAt }: Input) =>
+  Math.max(retryAt ?? 0, statusRetryAt ?? 0);
+
 /** Whether another message can be sent. One without a known answer never prevents it. */
 export function composer({ blocked, messages, retryAt }: Input, now?: number): Composer {
   if (blocked) return { canSend: false, because: 'blocked' };
@@ -1250,7 +1254,7 @@ function outcome(
       };
     case 'accepted': {
       if (!delivery.notice) return { status: delivery.waiting ? 'Queued' : 'Sent', actions: [] };
-      const retryAt = Math.max(input.retryAt ?? 0, input.statusRetryAt ?? 0) || undefined;
+      const retryAt = heldUntil(input) || undefined;
       const held = isAhead(retryAt, now);
       return {
         status: outcomeText[delivery.notice],

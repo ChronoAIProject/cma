@@ -109,7 +109,7 @@ export class AgentMessages {
     });
     if (!sending) return false;
     if (accepted) this.whenAccepted(id, accepted);
-    void sending.then(() => this.accepted());
+    void sending.then(() => this.pressEnded());
     return true;
   }
 
@@ -132,14 +132,14 @@ export class AgentMessages {
   change(commandId: string, change: MessageChange = {}): Promise<void> | undefined {
     if (!this.list) return undefined;
     const pressed = { key: crypto.randomUUID(), commandId, ...change };
-    return changeMessage(this.store, this.list.server, pressed)?.then(() => this.accepted());
+    return changeMessage(this.store, this.list.server, pressed)?.then(() => this.pressEnded());
   }
 
   /** Ends with the answer. */
   async repeatChange(key: string) {
     if (!this.list) return;
     await repeatChange(this.store, this.list.server, key, crypto.randomUUID());
-    this.accepted();
+    this.pressEnded();
   }
 
   discardChange(key: string) {
@@ -159,7 +159,7 @@ export class AgentMessages {
       if (this.forPress.questions) await this.sent.ask(this.forPress.questions);
     } else {
       await continueMessage(this.store, this.pressed, id);
-      this.accepted();
+      this.pressEnded();
     }
   }
 
@@ -196,8 +196,9 @@ export class AgentMessages {
     return this.sent.showReviews(commandIds);
   }
 
-  /** What waits now is in the list, and only the rest has to be asked for. */
-  private accepted() {
+  /** A press has ended. What waits now is in the list, and only the rest has to be asked for. */
+  private pressEnded() {
+    this.sent.askAfterWait();
     if (this.list) this.list.refresh();
     else this.sent.follow();
   }
