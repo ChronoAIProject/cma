@@ -149,7 +149,7 @@ impl ProducerTokenProvider for Tokens {
 struct Guild {
     script: Arc<Script>,
     tokens: Arc<Tokens>,
-    client: GuildAgentDirectory,
+    client: Arc<GuildAgentDirectory>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -182,7 +182,7 @@ impl Guild {
         Self {
             script,
             tokens,
-            client: client.unwrap(),
+            client: Arc::new(client.unwrap()),
             task,
         }
     }
@@ -199,6 +199,30 @@ impl Guild {
         self.client
             .withdraw(WORKSPACE, &GuildShareId(SHARE.into()))
             .await
+    }
+}
+
+/// A server in Guild's place for tests elsewhere in this crate. It knows
+/// this service, lists the one share it is asked to, and keeps what it
+/// was sent.
+pub(crate) struct ListingGuild(Guild);
+
+impl ListingGuild {
+    pub(crate) async fn new() -> Self {
+        let known = reply(200, Some(JSON), json!({"items": []}));
+        Self(Guild::answering(vec![known, listed()]).await)
+    }
+
+    pub(crate) fn client(&self) -> Arc<GuildAgentDirectory> {
+        self.0.client.clone()
+    }
+
+    /// What it was asked to list, as it was sent.
+    pub(crate) fn listings(&self) -> Vec<Value> {
+        let heard = self.0.script.heard.lock().unwrap();
+        let listings = heard.iter().filter(|call| call.method == Asked::PUT);
+        let listings = listings.map(|call| serde_json::from_str(&call.body).unwrap());
+        listings.collect()
     }
 }
 

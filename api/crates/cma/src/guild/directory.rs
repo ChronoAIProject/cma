@@ -407,3 +407,5 @@ mod desk;
 #[cfg(test)]
 #[path = "directory_tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::ListingGuild;

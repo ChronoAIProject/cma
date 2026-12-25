@@ -82,6 +82,42 @@ impl World {
     }
 }
 
+/// The rounds as a deployment puts them together, against a server in
+/// Guild's place: what Guild is sent is read off the request itself.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn the_name_a_workspace_is_sent_has_what_looks_like_a_credential_taken_out() {
+    use layer2_core::sandbox::{AgentTitle, AgentTitleStore as _};
+    let (world, _) = owned("guild_registration_name").await;
+    crate::store::prepare_guild_registrations_for_test(&world.database).await;
+    // The owner named the Agent, and the name holds something shaped
+    // like a credential of this service's own and something the scanner
+    // finds. Neither stands in this file as it is written there.
+    let own = format!("nyxid_{}", "0123456789abcdef".repeat(2));
+    let title = AgentTitle::new(format!("Builds {own} other-kind")).unwrap();
+    let store = &world.process.store;
+    let named = store.set_user_agent_title(&world.agent.id, &title, at(0));
+    named.await.unwrap();
+
+    let guild = crate::guild::ListingGuild::new().await;
+    let scanner = crate::guild::TestScanner::new(
+        "input=$(/bin/cat)\n\
+         case \"$input\" in *other-kind*) printf '[{\"Secret\":\"other-kind\"}]'; exit 42;; esac\n\
+         printf '[]'",
+    );
+    let screen = Arc::new(scanner.screen());
+    let rounds = crate::composition::guild_registration_rounds(store, guild.client(), screen);
+    let round = rounds.round().await;
+    assert_eq!(round.listed, 1, "{round:?}");
+
+    let listings = guild.listings();
+    assert_eq!(listings.len(), 1);
+    assert_eq!(listings[0]["name"], "Builds [REDACTED] [REDACTED]");
+    let sent = listings[0].to_string();
+    assert!(!sent.contains("0123456789abcdef") && !sent.contains("other-kind"));
+    assert_eq!(listings[0]["state"], "paused");
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn a_share_whose_owner_was_disabled_is_taken_back_by_the_ordinary_ending() {

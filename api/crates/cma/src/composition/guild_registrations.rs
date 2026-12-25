@@ -2,7 +2,7 @@
 //! keep each workspace told.
 use crate::{
     guild::{GuildAgentDirectory, GuildAnswerScreen},
-    store::MongoStores,
+    store::{MongoSandboxStore, MongoStores},
 };
 use layer2_core::guild_shares::work::{GuildRegistrar, ScreenedNames, StoredTitles};
 use std::{sync::Arc, time::Duration};
@@ -26,20 +26,28 @@ impl GuildRegistrationWorker {
     }
 }
 
-/// The name an owner gave an Agent is looked through before a workspace
-/// is told it: every member of the workspace reads it.
 pub(super) fn compose(
     stores: &MongoStores,
     directory: Arc<GuildAgentDirectory>,
     screen: Arc<GuildAnswerScreen>,
 ) -> GuildRegistrationWorker {
-    let model = &stores.sandbox_model;
+    GuildRegistrationWorker(rounds(&stores.sandbox_model, directory, screen))
+}
+
+/// The rounds over the records in `model`. The name an owner gave an
+/// Agent is looked through before a workspace is told it: every member
+/// of the workspace reads it.
+pub(crate) fn rounds(
+    model: &Arc<MongoSandboxStore>,
+    directory: Arc<GuildAgentDirectory>,
+    screen: Arc<GuildAnswerScreen>,
+) -> GuildRegistrar {
     let ending = Arc::new(model.guild_launch_ending());
     let names = ScreenedNames {
         names: Arc::new(StoredTitles(model.clone())),
         screen,
     };
-    GuildRegistrationWorker(GuildRegistrar::new(
+    GuildRegistrar::new(
         Arc::new(model.guild_shares()),
         Arc::new(model.guild_launch_grants()),
         ending.clone(),
@@ -47,5 +55,5 @@ pub(super) fn compose(
         Arc::new(names),
         Arc::new(model.guild_registrations()),
         directory,
-    ))
+    )
 }
