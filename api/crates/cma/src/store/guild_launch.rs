@@ -35,8 +35,8 @@ pub(crate) use uses::MongoGuildLaunchUseStore;
 
 pub(crate) const GRANTS: &str = "guild_launch_grants";
 pub(crate) const USES: &str = "guild_launch_uses";
-/// One notice for each ended grant. Written by the ending rounds, removed
-/// by its own deadline; nothing delivers it yet.
+/// One notice for each ended grant. Written by the ending rounds, and
+/// removed by the rounds that take shares back or by its own deadline.
 pub(crate) const ARCHIVE_TODOS: &str = "guild_archive_todos";
 pub(crate) const COLLECTIONS: [&str; 3] = [GRANTS, USES, ARCHIVE_TODOS];
 /// What is recorded against a use while it holds its share. Created by its
