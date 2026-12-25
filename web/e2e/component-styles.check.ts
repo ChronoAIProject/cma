@@ -48,21 +48,63 @@ function motions(element: Locator) {
   );
 }
 
-/** How long a change of each property takes, in seconds. */
-function transitionTimes(element: Locator) {
-  return element.evaluate((node) => {
-    const style = getComputedStyle(node);
-    const times = style.transitionDuration.split(', ').map(Number.parseFloat);
-    return Object.fromEntries(
-      style.transitionProperty
-        .split(', ')
-        .map((property, index) => [
-          property.replace(/-color$/, ''),
-          property === 'none' ? 0 : times[index % times.length]!,
-        ]),
-    );
+/** Let a change begin, and wait until it has run to its end. */
+function atRest(element: Locator) {
+  return element.evaluate(async (node) => {
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    await Promise.allSettled(node.getAnimations().map(({ finished }) => finished));
   });
 }
+
+/** Every property that changes over time from now on, with the milliseconds each change took. */
+function gradualChanges(element: Locator) {
+  return element.evaluateHandle((node) => {
+    const changes: Record<string, number[]> = {};
+    const times = (event: Event) => {
+      const { propertyName, pseudoElement } = event as TransitionEvent;
+      const property = propertyName.replace(/^(border|background).*-color$/, '$1');
+      return event.target === node && !pseudoElement ? (changes[property] ??= []) : [];
+    };
+    node.addEventListener('transitionrun', times);
+    node.addEventListener('transitionend', (event) => {
+      const took = Math.round((event as TransitionEvent).elapsedTime * 1000);
+      const seen = times(event);
+      if (!seen.includes(took)) seen.push(took);
+    });
+    return changes;
+  });
+}
+
+/** The colour in the middle of an element, read from the picture and not from its styles. */
+async function drawnColour(page: Page, element: Locator) {
+  const { x, y, width, height } = (await element.boundingBox())!;
+  const clip = { x: Math.floor(x + width / 2), y: Math.floor(y + height / 2), width: 1, height: 1 };
+  const picture = await page.screenshot({ clip });
+  return page.evaluate(async (encoded) => {
+    const png = Uint8Array.from(atob(encoded), (character) => character.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([png], { type: 'image/png' }));
+    const context = new OffscreenCanvas(1, 1).getContext('2d')!;
+    context.drawImage(bitmap, 0, 0);
+    return [...context.getImageData(0, 0, 1, 1).data];
+  }, picture.toString('base64'));
+}
+
+/** The same reading for a token, so that both colours come from a picture. */
+async function drawnToken(page: Page, token: string) {
+  const swatch = await page.evaluateHandle((token) => {
+    const node = document.createElement('span');
+    node.style.cssText = `position: fixed; inset: 0 auto auto 0; z-index: 9999; width: 10px; height: 10px; background: var(${token})`;
+    node.dataset.swatch = token;
+    return document.body.appendChild(node);
+  }, token);
+  const colour = await drawnColour(page, page.locator(`[data-swatch="${token}"]`));
+  await swatch.evaluate((node) => node.remove());
+  return colour;
+}
+
+/** Equal to the pixel. Text is not equally wide on every system, so an edge can fall between two. */
+const expectNear = (actual: number, expected: number) =>
+  expect(Math.abs(actual - expected), `${actual} instead of ${expected}`).toBeLessThanOrEqual(1);
 
 const parent = (element: Locator) => element.locator('xpath=..');
 
@@ -162,6 +204,8 @@ test.describe('buttons', () => {
         await button.hover({ force: true });
         await page.mouse.down();
         await expect.poll(() => button.evaluate((node) => node.matches(':active'))).toBe(true);
+        // A button that must keep its size keeps it after the time a change would take, too.
+        await atRest(button);
         await expect(button).toHaveCSS('scale', scale);
         await page.mouse.up();
         await expect(button).toHaveCSS('scale', 'none');
@@ -196,40 +240,47 @@ test.describe('buttons', () => {
 test('hover, focus and press ease in, and change at once under reduced motion', async ({
   page,
 }) => {
-  const normal = await (async () => {
-    await open(page, 'Button');
-    return {
-      usual: Number.parseFloat(
-        await painted(page, 'transition-duration', '--ds-transition-duration'),
-      ),
-      fast: Number.parseFloat(
-        await painted(page, 'transition-duration', '--ds-transition-duration-fast'),
-      ),
-    };
-  })();
-  expect(normal.usual).toBeGreaterThan(normal.fast);
-  expect(normal.fast).toBeGreaterThan(0);
+  await open(page, 'Button');
+  const milliseconds = async (token: string) =>
+    1000 * Number.parseFloat(await painted(page, 'transition-duration', token));
+  const usual = await milliseconds('--ds-transition-duration');
+  const fast = await milliseconds('--ds-transition-duration-fast');
+  expect(usual).toBeGreaterThan(fast);
+  expect(fast).toBeGreaterThan(0);
 
   const controls = [
-    ['Button', (region: Locator) => region.getByRole('button', { name: 'Primary', exact: true })],
-    ['Pill', (region: Locator) => region.getByRole('button', { name: 'Toggle' })],
-    // The edge, and with it every change of state, is on the field around the input.
-    ['Input', (region: Locator) => parent(region.getByRole('textbox', { name: 'Empty input' }))],
+    ['Button', 'Primary', { background: [usual], 'box-shadow': [fast], scale: [fast] }],
+    ['Pill', 'Toggle', { background: [usual], color: [usual], 'box-shadow': [fast] }],
+    ['Input', 'Empty input', { border: [usual], 'box-shadow': [fast] }],
   ] as const;
-  for (const [example, find] of controls) {
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-    const control = find(await open(page, example));
-    expect(await transitionTimes(control), example).toMatchObject({
-      background: normal.usual,
-      border: normal.usual,
-      color: normal.usual,
-      'box-shadow': normal.fast,
-      scale: normal.fast,
-    });
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await expect
-      .poll(async () => Math.max(...Object.values(await transitionTimes(control))), example)
-      .toBe(0);
+  for (const [example, name, expected] of controls) {
+    for (const reducedMotion of ['no-preference', 'reduce'] as const) {
+      await page.emulateMedia({ reducedMotion });
+      const region = await open(page, example);
+      const control = region.getByRole(example === 'Input' ? 'textbox' : 'button', {
+        name,
+        exact: true,
+      });
+      // The edge, and with it every change of state, is on the field around the input.
+      const drawn = example === 'Input' ? parent(control) : control;
+      const changes = await gradualChanges(drawn);
+      for (const step of [
+        // Focus that follows a key is drawn, as it is for somebody who uses the keyboard.
+        () => page.keyboard.press('Tab'),
+        () => control.focus(),
+        () => control.blur(),
+        () => control.hover(),
+        () => page.mouse.down(),
+        () => page.mouse.up(),
+        () => page.mouse.move(0, 0),
+      ]) {
+        await step();
+        await atRest(drawn);
+      }
+      const seen = expect.poll(() => changes.jsonValue(), `${example}, ${reducedMotion}`);
+      if (reducedMotion === 'reduce') await seen.toEqual({});
+      else await seen.toMatchObject(expected);
+    }
   }
 });
 
@@ -303,7 +354,7 @@ test('each state of the dot has its colour, and only running moves', async ({ pa
   const dots = await open(page, 'StateDot');
   const dot = (state: string) => dots.locator(`[data-state="${state}"]`);
   for (const [state, token] of Object.entries(colours)) {
-    await expect(dot(state)).toHaveCSS('color', await painted(page, 'color', token));
+    expect(await drawnColour(page, dot(state)), state).toEqual(await drawnToken(page, token));
     expect(await motions(dot(state)), state).toEqual(
       state === 'ongoing' ? [{ duration: 1800, endless: true }] : [],
     );
@@ -312,6 +363,10 @@ test('each state of the dot has its colour, and only running moves', async ({ pa
   // The ring is what moves; without it the labelled core is still there.
   const ring = dot('ongoing').locator('> *');
   await expect(ring).toBeVisible();
+  await expect(ring).toHaveCSS(
+    'border-top-color',
+    await painted(page, 'border-top-color', colours.ongoing),
+  );
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(ring).toBeHidden();
   await expect(dot('ongoing')).toBeVisible();
@@ -417,8 +472,8 @@ test('table rows place their actions, notes and empty message', async ({ page })
   const review = (await actions.getByRole('button', { name: 'Review' }).boundingBox())!;
   const publish = (await actions.getByRole('button', { name: 'Publish' }).boundingBox())!;
   // One line even on a phone: the table scrolls before its commands stack.
-  expect(publish.y).toBe(review.y);
-  expect(publish.x).toBe(review.x + review.width + 8);
+  expectNear(publish.y, review.y);
+  expectNear(publish.x, review.x + review.width + 8);
   expect(publish.x + publish.width).toBeCloseTo(cell.x + cell.width - 16, 0);
 });
 
@@ -428,7 +483,7 @@ test('a stacked row puts its actions under the text, an inline row beside it', a
   const stacked = await box(rows.getByText('Its actions sit underneath.'));
   const under = await box(rows.getByRole('button', { name: 'Choose version' }));
   expect(under.y).toBeGreaterThanOrEqual(stacked.y + stacked.height);
-  expect(under.x).toBe(stacked.x);
+  expectNear(under.x, stacked.x);
 
   const inline = await box(rows.getByRole('link', { name: /^A longer task title/ }));
   const beside = await box(rows.getByRole('button', { name: 'Details' }));
