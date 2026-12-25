@@ -1,6 +1,6 @@
 import { ApiError } from '@cma/client';
 import { useEffectEvent, useLayoutEffect, useState } from 'react';
-import { useSessionReadSignal } from '../../auth/context';
+import { useSessionReadSignal } from '../../auth/identity';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
 import actions from '../ServiceActions.module.css';

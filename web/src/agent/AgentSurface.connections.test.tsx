@@ -66,6 +66,7 @@ async function setup(prepared = false, finishConnections?: () => void) {
           }
         : {}),
     },
+    stop: { phase: 'ready' },
     inputAvailability: { allowed: true },
     resourceAvailability: { state: 'live', runtimeVersion: 'runtime-one' },
     send,
@@ -74,8 +75,6 @@ async function setup(prepared = false, finishConnections?: () => void) {
     clearActionError: vi.fn(),
     interrupt: vi.fn(),
     approve: vi.fn(),
-    stop: vi.fn(),
-    delete: vi.fn(),
   };
   const draw = (nextController = controller) => (
     <AgentSurface

@@ -3,6 +3,7 @@ import { AGENT_DETAIL } from '../test/agent';
 import { workspaceFixture } from '../test/hierarchy';
 import { controller } from './AgentSurface.fixture';
 import type { AgentController } from './controllerTypes';
+import { stopUnavailable } from './live';
 import { turnTimeoutFixture } from './turnTimeout.fixture';
 import { turnRetryAvailable } from './turnRetryAvailability';
 
@@ -82,7 +83,7 @@ it.each(['loading', 'unavailable'] as const)('waits for complete history when %s
 it('allows local review after terminal removes the active response control binding', () => {
   expect(
     turnRetryAvailable(
-      { ...ready(), controlsUnavailable: true, responseControls: 'unbound' },
+      { ...ready(), controlsUnavailable: true, stop: stopUnavailable('unbound') },
       true,
     ),
   ).toBe(true);

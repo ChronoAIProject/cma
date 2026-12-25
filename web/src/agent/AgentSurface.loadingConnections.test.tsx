@@ -31,6 +31,7 @@ function controller(): AgentController {
       workspace: workspaceFixture(),
       conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
     },
+    stop: { phase: 'ready' },
     inputAvailability: { allowed: true },
     resourceAvailability: { state: 'live', runtimeVersion: 'one' },
     send: vi.fn(async () => undefined),
@@ -39,8 +40,6 @@ function controller(): AgentController {
     clearActionError: vi.fn(),
     interrupt: vi.fn(),
     approve: vi.fn(),
-    stop: vi.fn(),
-    delete: vi.fn(),
   };
 }
 function setup(overrides: Partial<React.ComponentProps<typeof AgentSurface>> = {}) {

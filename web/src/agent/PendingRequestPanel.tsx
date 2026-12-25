@@ -10,7 +10,6 @@ export function PendingRequestPanel({
   controller,
   unavailable,
   starting,
-  stopRecovery = false,
 }: {
   readonly controller: Pick<
     AgentController,
@@ -26,7 +25,6 @@ export function PendingRequestPanel({
   >;
   readonly unavailable: boolean;
   readonly starting: boolean;
-  readonly stopRecovery?: boolean;
 }) {
   const [copy, setCopy] = useState<'idle' | 'copying' | 'copied' | 'failed'>('idle');
   const message = controller.pendingMessage;
@@ -44,11 +42,7 @@ export function PendingRequestPanel({
         }
         onClick={() => void controller.recoverPending?.()}
       >
-        {controller.pendingInterruption
-          ? 'Try again'
-          : stopRecovery
-            ? 'Try stopping again'
-            : 'Recover pending request'}
+        {controller.pendingInterruption ? 'Try again' : 'Recover pending request'}
       </Button>
     );
   if (controller.pendingInterruption)
@@ -62,7 +56,6 @@ export function PendingRequestPanel({
         {recover}
       </div>
     );
-  if (stopRecovery) return <div className="agent-pending-panel__actions">{recover}</div>;
   return (
     <section className="agent-pending-panel" aria-label="Pending request">
       <span className="agent-pending-panel__icon" aria-hidden="true">

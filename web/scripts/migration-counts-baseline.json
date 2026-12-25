@@ -14,7 +14,7 @@
       "focus": 22,
       "statusRole": 4,
       "busyState": 1,
-      "abortController": 18,
+      "abortController": 15,
       "visibilityListener": 2,
       "storage": 0,
       "widgetRole": 0
@@ -96,7 +96,7 @@
       "statusRole": 13,
       "busyState": 2,
       "abortController": 17,
-      "visibilityListener": 2,
+      "visibilityListener": 1,
       "storage": 34,
       "widgetRole": 0
     },

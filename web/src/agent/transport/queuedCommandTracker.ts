@@ -1,10 +1,10 @@
-import { ApiError, type V2CommandStatus } from '@cma/client';
+import { ApiError, retryDelay, type V2CommandStatus } from '@cma/client';
 import type { ConversationMessage, ConversationState } from '../model';
 import type { AgentV2Session } from './client';
 import { createIdentityHandoff } from './identityGate';
 import type { QueuedInputRow } from './queuedInputsStatus';
 import { commandOutcome } from './queuedCommandOutcomes';
-import { rateLimitDelay, readRetryDelay } from './readRetry';
+import { rateLimitDelay } from './readRetry';
 import { pendingRemovals, type PendingRemoval } from './queuedRemoval';
 import {
   applyConfirmedQueueEdits,
@@ -92,8 +92,9 @@ export class QueuedCommandTracker {
     let removals: PendingRemoval[] = [];
     let legacy: string[] = [];
     let edits: Iterable<ConfirmedQueuedEdit> = [];
+    const { saved } = this.session.journal;
     try {
-      const observations = this.session.journal.queuedInputs.observations();
+      const observations = saved.queuedInputs.observations();
       for (const proof of observations.values()) {
         if (transcriptOnly && proof.responseId === undefined) continue;
         const entry = retain(proof.commandId, proof.responseId);
@@ -105,13 +106,13 @@ export class QueuedCommandTracker {
           entry.outcome = mergeQueueOutcome(entry.outcome, proof.outcome, entry.delivered);
         }
       }
-      const last = this.session.journal.read();
+      const last = saved.read();
       if (last?.state === 'accepted')
         retain(last.receipt.commandId, last.receipt.responseId, last.input);
-      const interrupt = this.session.journal.interruption.read();
+      const interrupt = saved.interruption.read();
       if (interrupt?.receipt)
         retain(interrupt.receipt.commandId, interrupt.receipt.responseId, interrupt.body.text);
-      const intents = this.session.journal.queuedInputs.read();
+      const intents = saved.queuedInputs.read();
       for (const intent of intents) retain(intent.commandId, intent.responseId, intent.original);
       removals = pendingRemovals(this.session, intents);
       for (const intent of removals) retain(intent.commandId, intent.responseId, intent.input);
@@ -120,7 +121,7 @@ export class QueuedCommandTracker {
           .filter((proof) => proof.responseId === undefined)
           .map((proof) => proof.commandId);
       } else {
-        edits = this.session.journal.queuedInputs.confirmedEdits().values();
+        edits = saved.queuedInputs.confirmedEdits().values();
         this.storageError = undefined;
       }
     } catch {
@@ -200,7 +201,7 @@ export class QueuedCommandTracker {
   }
 
   restore() {
-    if (this.savedRows === undefined) this.savedRows = savedWaitingRows(this.session.journal);
+    if (this.savedRows === undefined) this.savedRows = savedWaitingRows(this.session.journal.saved);
     return this.snapshot();
   }
 
@@ -473,7 +474,7 @@ export class QueuedCommandTracker {
           if (entry.revision !== revision || entry.mutating) continue;
           if (!entry.delivered && !entry.outcome.terminal && !queueAttention(entry.outcome.kind))
             entry.outcome = { kind: 'unknown', terminal: false };
-          const delay = readRetryDelay(error, ++entry.failures, 2000);
+          const delay = retryDelay(error, ++entry.failures, 'read', 2000);
           entry.due = Date.now() + delay;
           this.throttle(error, delay);
         } finally {

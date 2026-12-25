@@ -17,7 +17,6 @@ import { IdentityChangedError } from './identity';
 import { inputRetryAt, recoverAgentInput, submitAgentInput } from './submit';
 import { createTransportPreparation } from './preparation';
 import { withRequestRecovery, type RecoveryPolicy, type RequestRecovery } from './requestRecovery';
-import { StopRetryObservation } from './stopRetryObservation';
 import {
   createIdentityGate,
   createIdentityHandoff,
@@ -46,7 +45,6 @@ export class AgentV2Session {
 
   readonly events: Cma['agentEventsV2'];
   readonly responses: Cma['responsesV2'];
-  readonly stopRetry = new StopRetryObservation();
   private firstReplyControls?: V2ResponseControls;
   private entryHandoff?: () => boolean;
   private lastReplay?: { epoch: number; at: number };
@@ -172,7 +170,21 @@ export class AgentV2Session {
 
   /** Cancel must not wait for an unrelated projection's identity request. */
   async authorizeCancel(signal?: AbortSignal): Promise<void> {
+    return this.checkIdentity((attempt) => this.cancelUser(attempt, { manual: true }), signal);
+  }
+
+  /** The same check for a lookup that nobody asked for. After a failure it waits like a poll. */
+  async authorizeStopLookup(signal?: AbortSignal): Promise<void> {
     return this.checkIdentity(this.cancelUser, signal);
+  }
+
+  async requireStopAccess(signal: AbortSignal, timeoutMs?: number): Promise<void> {
+    const access = await this.sdk.resourceAccess.effective('agent', this.journal.agentId, {
+      signal,
+      timeoutMs,
+    });
+    if (!access.capabilities.includes('operate_agent'))
+      throw new ApiError(403, 'You do not have access to this Agent.');
   }
 
   private async checkIdentity(currentUser: CurrentUser, signal?: AbortSignal): Promise<void> {
@@ -220,9 +232,10 @@ export class AgentV2Session {
     readonly inputRetryAt?: number;
   } {
     try {
-      const input = this.journal.read();
-      const control = this.journal.readControl();
-      const interruption = this.journal.interruption.read();
+      const { saved } = this.journal;
+      const input = saved.read();
+      const control = saved.readControl();
+      const interruption = saved.interruption.read();
       return {
         accepted: input?.state === 'accepted' ? input.input : undefined,
         acceptedSteering:
@@ -232,7 +245,7 @@ export class AgentV2Session {
         input: input?.state === 'pending' ? input.input : undefined,
         acceptedInterruption: interruption?.receipt != null ? interruption.body.text : undefined,
         interrupting: interruption?.receipt === null,
-        inputRetryAt: inputRetryAt(this.journal),
+        inputRetryAt: inputRetryAt(saved),
         control: control?.commandId === null || interruption?.receipt === null,
       };
     } catch {
@@ -408,7 +421,7 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     const session = agent === undefined ? undefined : sessions.get(agent);
     if (session?.owner !== owner) return undefined;
     try {
-      return session?.journal.selected() === 'agui' ? session : undefined;
+      return session?.journal.saved.selected() === 'agui' ? session : undefined;
     } catch {
       return undefined;
     }

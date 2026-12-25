@@ -1,10 +1,10 @@
 import type { ConsoleProps } from './ConsoleTypes';
 import { CmaReadScope, useCmaClient } from './api/context';
-import { useIdentityUncertain } from './auth/context';
+import { useIdentityUncertain } from './auth/identity';
 import { OwnerViewsProvider } from './resources/retainedOwnerViews';
 import { AgentInventoryRefreshProvider } from './resources/AgentInventoryRefresh';
 import { useDeletionNoticeReconciliation } from './useDeletionNoticeReconciliation';
-import { ConsoleContent } from './ConsoleContent';
+import { ConsoleAgent } from './ConsoleAgent';
 import { PublisherCommandProvider } from './trigger-publisher/PublisherCommandScope';
 import { useConfirmedRetirement } from './agent/retiredPresentation';
 
@@ -22,7 +22,7 @@ export function Console(props: ConsoleProps) {
       <OwnerViewsProvider key={props.user.id} viewerId={props.user.id}>
         <AgentInventoryRefreshProvider>
           <PublisherCommandProvider owner={props.user.id}>
-            <ConsoleContent {...props} settlements={settlements} {...retirement} />
+            <ConsoleAgent {...props} settlements={settlements} {...retirement} />
           </PublisherCommandProvider>
         </AgentInventoryRefreshProvider>
       </OwnerViewsProvider>

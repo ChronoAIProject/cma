@@ -37,6 +37,7 @@ it('keeps a delayed interrupt-with-message from cancelling a successor response'
   const h = activeHarness();
   const { result } = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   expect(result.current.state).toMatchObject({ conversation: { activeRunId: '1' } });
   const originalInterrupt = result.current.interruptWithMessage!;
   await act(async () => {
@@ -90,6 +91,7 @@ it('recovers the exact old target and new message after reload while another tur
   );
   const second = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(second.result.current.state.status).toBe('ready'));
+  await waitFor(() => expect(second.result.current.inputAvailability.allowed).toBe(true));
   await act(() => second.result.current.recoverPending!());
   expect(h.interrupt).toHaveBeenCalledTimes(2);
   const [originalTarget, original] = h.interrupt.mock.calls[0]!;
@@ -427,18 +429,19 @@ it('keeps Stop feedback on the initial turn from click until durable cancellatio
   h.observe.mockReturnValueOnce(observed.promise);
   const { result, unmount } = renderHook(() => useAgentController(h.client, 'agt_1'));
   await waitFor(() => expect(h.streaming).toBe(true));
+  await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
   let done!: Promise<void>;
   act(() => {
     done = result.current.interruptWithMessage!('New turn');
   });
-  expect(result.current.stopRequest).toBe('stopping');
+  expect(result.current.stop).toEqual({ phase: 'sending', withMessage: true });
   expect(h.interrupt).not.toHaveBeenCalled();
   await act(async () => {
     observed.resolve(json(observation()));
     await done;
   });
   await waitFor(() => expect(h.command).toHaveBeenCalledOnce());
-  expect(result.current.stopRequest).toBe('stopping');
+  expect(result.current.stop).toMatchObject({ phase: 'stopping', withMessage: true });
   expect(result.current.controlNotice).toBeUndefined();
   expect(result.current.acceptedInterruptionMessage).toBe('New turn');
   expect(result.current.state).toMatchObject({ conversation: { activeRunId: '1' } });
@@ -457,7 +460,7 @@ it('keeps Stop feedback on the initial turn from click until durable cancellatio
   await waitFor(() =>
     expect(result.current.state).toMatchObject({ conversation: { activeRunId: '3' } }),
   );
-  expect(result.current.stopRequest).toBeUndefined();
+  expect(result.current.stop).toEqual({ phase: 'ready' });
   expect(h.control).not.toHaveBeenCalled();
   expect(h.interrupt).toHaveBeenCalledOnce();
   unmount();
@@ -498,6 +501,7 @@ it.each(['none', 'active', 'finished', 'during input authorization'] as const)(
     h.observe.mockReturnValueOnce(status.promise);
     const { result } = renderHook(() => useAgentController(h.client, 'agt_1'));
     await waitFor(() => expect(h.streaming).toBe(true));
+    await waitFor(() => expect(result.current.inputAvailability.allowed).toBe(true));
     const refused = vi.fn();
     const ordinary = vi.fn();
     let done!: Promise<void>;

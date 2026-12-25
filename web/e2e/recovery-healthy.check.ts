@@ -1,14 +1,17 @@
-import { test, expect } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { ReplicaFixture } from './replica-recovery.fixture';
 import { binding } from './agent-v2.fixture';
+import {
+  input as message,
+  send,
+  stop as stopButton,
+  stopping as stoppingButton,
+  test,
+} from './recovery-project';
 
-const enabled = process.env.CMA_RECOVERY_ENABLED === 'true';
 for (const action of ['send', 'cancel'] as const) {
-  test(`LOCAL healthy ${action} critical path automatic ${enabled}`, async ({
-    context,
-    baseURL,
-  }, info) => {
+  test(`LOCAL healthy ${action} critical path`, async ({ context, baseURL, automatic }, info) => {
     const samples: { requestMs: number; visibleMs: number }[] = [];
     for (let sample = 0; sample < 10; sample += 1) {
       const fixture = new ReplicaFixture();
@@ -17,23 +20,23 @@ for (const action of ['send', 'cancel'] as const) {
       try {
         await fixture.route(page, baseURL!);
         await page.goto('/agents/agt_contract');
-        const input = page.getByRole('textbox', { name: 'Message', exact: true });
-        const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+        const input = message(page);
+        const stop = stopButton(page);
+        const stopping = stoppingButton(page);
         await expect(input).toBeVisible();
         await expect.poll(() => fixture.streams.size).toBe(1);
         if (action === 'send') await input.fill('Healthy request');
         else await expect(stop).toBeEnabled();
         const start = performance.now();
-        await (
-          action === 'send' ? page.getByRole('button', { name: 'Send message', exact: true }) : stop
-        ).click();
+        await (action === 'send' ? send(page) : stop).click();
         await expect.poll(() => fixture.writes.length, { intervals: [10, 25, 50] }).toBe(1);
         if (action === 'send') await expect(page.locator('.message--user')).toContainText('Sent');
         else {
           // Fixture terminal publication is explicit and included in the timing;
           // a control receipt alone must not hide the active response.
-          await expect(stop).toBeVisible();
+          await expect(stopping).toBeDisabled();
           fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
+          await expect(stopping).toHaveCount(0);
           await expect(stop).toHaveCount(0);
         }
         const visibleMs = performance.now() - start;
@@ -52,7 +55,7 @@ for (const action of ['send', 'cancel'] as const) {
       JSON.stringify(
         {
           source: process.env.CMA_RECOVERY_SOURCE,
-          enabled,
+          automatic,
           action,
           samples,
           scope:

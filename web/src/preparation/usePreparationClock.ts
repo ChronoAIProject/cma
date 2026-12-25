@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useProvisioningClock } from '../create/useProvisioningClock';
+import { useClock } from '../ui/useClock';
 import {
   advancePreparationAnchor,
   preparationObservationAnchor,
@@ -17,7 +17,7 @@ export function usePreparationClock(model: PreparationPresentation, visible: boo
   const { observed, end, live } = model.timing;
   const operationId = model.operation?.id;
   const { acceptedAt } = model;
-  const sample = useProvisioningClock(live && visible, monotonicNow);
+  const sample = useClock(live && visible, monotonicNow);
   const evidence = preparationObservationAnchor(model.operation);
   const interrupted = model.stage === 'interrupted';
   const [current, setCurrent] = useState(() => ({

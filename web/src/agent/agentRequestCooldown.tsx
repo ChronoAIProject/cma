@@ -1,5 +1,5 @@
 import { ApiError } from '@cma/client';
-import { useProvisioningClock } from '../create/useProvisioningClock';
+import { useClock } from '../ui/useClock';
 import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { retryDeadline } from '../vocabulary/limits';
 
@@ -10,7 +10,7 @@ export function agentRequestRetryAt(error: unknown): number | null | undefined {
 
 export function useAgentRequestCooldown(retryAt: number | null | undefined) {
   const waiting = useRetryCooldown(retryAt ?? undefined);
-  const now = useProvisioningClock(waiting);
+  const now = useClock(waiting);
   if (retryAt === undefined) return;
   if (retryAt === null) {
     const message = 'Too many requests. Try again in a minute.';

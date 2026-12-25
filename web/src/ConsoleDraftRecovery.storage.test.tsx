@@ -4,7 +4,7 @@ import './test/connectedAccounts';
 import { taskExperience } from './test/taskExperience';
 import { prepareAgentRoute } from './test/renderAgentRoute';
 import { consoleDraftFixture } from './test/consoleDraft.fixture';
-import { harness } from './agent/transport/controller.fixture';
+import { completedInputReceipt, harness } from './agent/transport/controller.fixture';
 import { agentTransportJournal } from './agent/transport/journal';
 import { agentDraftKey, readAgentDraft, saveAgentDraft } from './agent/draftStorage';
 import type { UploadedAttachment } from './agent/attachments';
@@ -118,6 +118,39 @@ it('reconciles an accepted draft and its ready attachment immediately after the 
   expect(f.transport.cancelQueued).not.toHaveBeenCalled();
   expect(f.transport.fetch).toHaveBeenCalledTimes(requests);
   expect(f.readAccessible).toHaveBeenCalledTimes(accessReads);
+});
+
+it('keeps an accepted message out of the composer when the owner returns to its Agent', async () => {
+  const f = fixture();
+  await prepareAgentRoute();
+  const view = render(f.show());
+  await act(async () => vi.dynamicImportSettled());
+  await flush();
+  f.transport.post.mockRejectedValueOnce(new TypeError('Response lost'));
+  fireEvent.change(field(), { target: { value: 'Already accepted' } });
+  fireEvent.click(send());
+  await flush();
+  const pending = f.journal.read();
+  expect(pending?.state).toBe('pending');
+
+  // The receipt is recorded, but the saved draft cannot be read and cleared at that moment.
+  f.transport.inputReceipt.mockImplementation(async () => completedInputReceipt());
+  f.fault.read = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Recover pending request' }));
+  await flush();
+  f.fault.read = false;
+  expect(f.journal.read()).toMatchObject({ key: pending?.key, state: 'accepted' });
+  expect(readAgentDraft(owner, agent).commandKey).toBe(pending?.key);
+
+  view.rerender(f.show(owner, agent, undefined, { kind: 'home' }));
+  await act(async () => vi.dynamicImportSettled());
+  await flush();
+  expect(readAgentDraft(owner, agent).content).toBe('Already accepted');
+  view.rerender(f.show());
+  await flush();
+  expect(field()).toHaveValue('');
+  expect(sessionStorage.getItem(draftKey())).toBeNull();
+  expect(f.transport.post).toHaveBeenCalledOnce();
 });
 
 it.each(['pending', 'new revision', 'another command'] as const)(

@@ -1,6 +1,7 @@
 import { vi } from 'vitest';
 import type { AgentController, AgentResourceState } from './controller';
 import type { ConversationState } from './conversation';
+import { readyStop } from './live';
 
 export function controller(
   state: AgentResourceState,
@@ -8,6 +9,7 @@ export function controller(
   overrides: Partial<AgentController> = {},
 ): AgentController {
   return {
+    stop: readyStop,
     inputAvailability: { allowed: true },
     resourceAvailability: { state: 'live', runtimeVersion: 'runtime-one' },
     state:
@@ -18,8 +20,6 @@ export function controller(
     send: vi.fn().mockResolvedValue(undefined),
     interrupt: vi.fn().mockResolvedValue(undefined),
     approve: vi.fn().mockResolvedValue(undefined),
-    stop: vi.fn().mockResolvedValue(undefined),
-    delete: vi.fn().mockResolvedValue(undefined),
     ...overrides,
   };
 }

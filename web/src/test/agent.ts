@@ -1,4 +1,5 @@
 import type { AgentDetail, AgentTranscript, AgentUsage } from '../api/types';
+import { agentTransportJournal } from '../agent/transport/journal';
 import type { QueuedCancellationRecord } from '../agent/transport/queuedJournal';
 import type { CmaWebClient } from '../api/client';
 import { testClient } from './client';
@@ -12,6 +13,8 @@ export function seedLegacyRemoval(agent: string, intent: QueuedCancellationRecor
   const { user, epoch } = JSON.parse(sessionStorage.getItem(prefix + 'identity')!);
   const key = `${prefix}${encodeURIComponent(user)}:${encodeURIComponent(agent)}:queued-cancellation:v1`;
   sessionStorage.setItem(key, JSON.stringify({ agent, epoch, intent }));
+  // The page reads the storage once, when it opens the Agent.
+  agentTransportJournal(sessionStorage, user, agent);
   return key;
 }
 

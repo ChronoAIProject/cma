@@ -1,92 +1,40 @@
-import { useId, useRef, useState } from 'react';
+import { useId } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '../ui/Button';
 import { IconStopFill16 } from '../ui/icons';
-import type { ResponseControlAvailability } from './controlReadiness';
+import { stopView, type StopState } from './live';
 import { RESPONSE_STOP_COMMAND_NOTICE } from './stopAgentCopy';
-import type { StopRequestState } from './transport/controlStatus';
-import { stopStatusText, type StopDisplay } from './transport/stopPresentation';
 
-export interface ResponseStopState {
-  readonly turn?: string;
-  readonly request?: StopRequestState;
-  readonly statusInConversation?: boolean;
-  readonly presentation?: StopDisplay;
-}
-
-const notices: Record<Exclude<ResponseControlAvailability, 'available'>, string> = {
-  checking: 'Checking response controls…',
-  'checking-access': 'Checking Agent access…',
-  'check-failed': 'Could not verify Stop for this response.',
-  inactive: 'This response is no longer active.',
-  unsupported: 'This Agent’s runtime does not support stopping this response.',
-  unbound: 'Stop is unavailable because this turn has no bound response.',
-  denied: 'Only the owner can stop this response.',
-};
-
-export function useResponseStop({
+/** What the composer shows for Stop. Everything comes from the one Stop state. */
+export function responseStop({
+  stop,
   running,
-  availability,
   busy,
-  stopping,
-  state,
-  onStop,
+  locked,
+  shownAtReply,
 }: {
-  running: boolean;
-  availability: ResponseControlAvailability;
-  busy: boolean;
-  stopping: boolean;
-  state?: ResponseStopState;
-  onStop: () => void | Promise<void>;
+  readonly stop: StopState;
+  readonly running: boolean;
+  /** Another action of this Agent is on its way. */
+  readonly busy: boolean;
+  /** Access is checked again, so nothing can be pressed for a moment. */
+  readonly locked: boolean;
+  /** The reply already shows the text, so here it only describes the button. */
+  readonly shownAtReply: boolean;
 }) {
-  const pending = useRef(false);
-  const [submitting, setSubmitting] = useState<{ turn?: string }>();
-  const request =
-    stopping || (submitting !== undefined && submitting.turn === state?.turn)
-      ? 'stopping'
-      : state?.request;
-  const canShowRequest = availability !== 'checking-access' && availability !== 'denied';
-  const inProgress = request === 'stopping' && canShowRequest;
-  const enabled = running && availability === 'available' && !busy && !request;
-  const presentation =
-    canShowRequest && !state?.statusInConversation ? state?.presentation : undefined;
-  const notice =
-    stopStatusText(presentation, running) ??
-    (inProgress
-      ? 'Stopping…'
-      : request === 'checking-request' && canShowRequest
-        ? 'Checking Stop request…'
-        : availability !== 'available'
-          ? notices[availability]
-          : busy
-            ? 'Another Agent action is pending.'
-            : undefined);
-  const stop = () => {
-    if (!enabled || pending.current) return;
-    pending.current = true;
-    setSubmitting({ turn: state?.turn });
-    const finish = () => {
-      pending.current = false;
-      setSubmitting(undefined);
-    };
-    try {
-      void Promise.resolve(onStop()).then(finish, finish);
-    } catch {
-      // The controller owns the error and retained command recovery.
-      finish();
-    }
-  };
-  const onCheckStatus =
-    presentation && 'onCheckStatus' in presentation && presentation.phase !== 'waiting'
-      ? presentation.onCheckStatus
-      : undefined;
+  const view = stopView(stop, running);
+  const offered = running && view.enabled && !busy;
+  const repeated = shownAtReply && view.atReply;
+  const text = (repeated ? view.buttonText : undefined) ?? view.text;
   return {
-    enabled,
-    inProgress,
-    notice,
-    stop,
-    onCheckStatus,
-    statusInConversation: state?.statusInConversation,
+    enabled: offered && !locked,
+    inProgress: view.inProgress,
+    repeated,
+    notice:
+      repeated && offered
+        ? undefined
+        : (text ?? (busy ? 'Another Agent action is pending.' : undefined)),
+    reloads: !repeated && !locked && view.next?.action === 'reload',
   };
 }
 
@@ -94,17 +42,19 @@ export function ResponseStop({
   control,
   shortcut,
   statusSlot,
+  onStop,
+  onReload,
 }: {
-  control: ReturnType<typeof useResponseStop>;
+  control: ReturnType<typeof responseStop>;
   shortcut: boolean;
   statusSlot?: HTMLDivElement | null;
+  onStop: () => void;
+  onReload?: () => void;
 }) {
   const id = useId();
   const scopeId = `${id}-scope`;
   const hint = control.notice ?? (shortcut ? 'Esc to stop' : undefined);
-  const hiddenHint =
-    control.statusInConversation &&
-    (control.inProgress || control.notice === 'Checking Stop request…');
+  const visible = control.notice !== undefined && !control.repeated;
   const description = [hint && id, control.enabled && scopeId].filter(Boolean).join(' ');
   const action = shortcut ? 'Stop response (Esc)' : 'Stop response';
   const feedback = (
@@ -112,14 +62,14 @@ export function ResponseStop({
       {hint ? (
         <span
           id={id}
-          className={hiddenHint || !control.notice ? 'sr-only' : 'agent-composer__stop-hint'}
-          role={control.notice && !hiddenHint ? 'status' : undefined}
+          className={visible ? 'agent-composer__stop-hint' : 'sr-only'}
+          role={visible ? 'status' : undefined}
         >
           {hint}
         </span>
       ) : null}
-      {control.onCheckStatus ? (
-        <Button size="sm" onClick={control.onCheckStatus}>
+      {control.reloads && onReload ? (
+        <Button size="sm" onClick={onReload}>
           Check status
         </Button>
       ) : null}
@@ -141,7 +91,7 @@ export function ResponseStop({
         aria-describedby={description || undefined}
         title={control.notice ?? `${action}. ${RESPONSE_STOP_COMMAND_NOTICE}`}
         disabled={!control.enabled}
-        onClick={control.stop}
+        onClick={onStop}
       />
     </>
   );

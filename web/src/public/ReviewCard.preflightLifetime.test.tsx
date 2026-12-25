@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { type Launch } from '@cma/client';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import * as credentialSetup from '../auth/credentialSetup';
 import { Presence } from '../ui/Presence';
 import { PUBLIC_RECORD, PUBLIC_TRUST, PUBLIC_USER, publicClient } from '../test/public';
@@ -74,7 +75,7 @@ function fixture(strict = false) {
     onCommit?: () => void,
   ) => {
     const content = (
-      <AuthContextProvider provider={provider}>
+      <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
         <Presence>
           {open ? (
             <ReviewCard

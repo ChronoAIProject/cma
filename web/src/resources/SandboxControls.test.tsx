@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
 import { AuthContextProvider } from '../auth/context';
+import { tabCleanup } from '../tabCleanup';
 import { createMockAuthProvider } from '../test/mock';
 import { SandboxAccessPage } from './SandboxAccessPage';
 
@@ -121,7 +122,11 @@ it('signs in after a Sandbox refusal with the Sandbox as the return destination'
   f.state.refusal = 401;
   const provider = createMockAuthProvider({ initiallyAuthenticated: true });
   const signIn = vi.spyOn(provider, 'signIn');
-  render(<AuthContextProvider provider={provider}>{f.page()}</AuthContextProvider>);
+  render(
+    <AuthContextProvider tabCleanup={tabCleanup} provider={provider}>
+      {f.page()}
+    </AuthContextProvider>,
+  );
   expect(await screen.findByRole('heading', { name: 'Sign in required' })).toBeVisible();
   expect(screen.queryByRole('textbox', { name: 'Personal draft' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Return to Agent Manager' })).not.toBeInTheDocument();
