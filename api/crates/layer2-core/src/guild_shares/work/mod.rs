@@ -6,6 +6,7 @@ mod launches;
 mod listing;
 mod registrar;
 mod registration;
+mod runner;
 mod runs;
 mod task;
 mod turns;
@@ -34,6 +35,7 @@ pub use registration::{
     GuildRegistration, GuildRegistrationStep, GuildRegistrationStore, GuildTold, CLAIM_SECONDS,
     REFRESH_SECONDS, WITHDRAWAL_KEPT_SECONDS,
 };
+pub use runner::{GuildOffered, GuildRunRound, GuildRunner};
 #[cfg(any(test, feature = "test-support"))]
 pub use runs::InMemoryGuildRunStore;
 pub use runs::{
