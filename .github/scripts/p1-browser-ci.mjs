@@ -347,7 +347,8 @@ export async function runSuite(suite, { repository = root, env = process.env, si
         "test",
         "--config",
         config,
-        ...(phase === "discovery" ? ["--list"] : []),
+        // End before this command's own bound, so that the report still counts the open cases.
+        phase === "discovery" ? "--list" : "--global-timeout=465000",
       ];
       receipt.commands.push({ phase, args });
       await command(process.execPath, args, {
@@ -376,6 +377,9 @@ export async function runSuite(suite, { repository = root, env = process.env, si
     receipt.status = "passed";
   } catch (error) {
     receipt.error = error.message;
+    const log = await readFile(join(output, "execution.log"), "utf8").catch(() => "");
+    // The list reporter closes with the failed cases and the number that did not run.
+    console.log(log.split("\n").slice(-40).join("\n"));
     throw error;
   } finally {
     await preview?.close();
