@@ -104,7 +104,6 @@ export function SharedAgent({
   }>();
   const [hydrationRevision, setHydrationRevision] = useState(0);
   const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
-  const { preparing, press } = usePreparedPress();
   const conversation = basis !== undefined && live?.basis === basis ? live.conversation : undefined;
   const observedLoaded = live?.basis === basis && live?.historyLoaded === true;
   const { toolCalls, activeRunId } = conversation ?? {};
@@ -292,6 +291,7 @@ export function SharedAgent({
     conversation,
   );
   const sending = composer(message.messages);
+  const { preparing, waiting, press } = usePreparedPress(can('interact') && sending.canSend);
   const authorizeSettings = async (signal: AbortSignal) => {
     if (ready === undefined) throw new Error('Current Agent access is unavailable.');
     try {
@@ -520,6 +520,7 @@ export function SharedAgent({
             queueWhileRunning
             busy={busy || sending.because === 'under-way'}
             sending={preparing || sending.because === 'under-way'}
+            waiting={waiting}
             stop={
               activeRunId === undefined
                 ? stopUnavailable('idle')
@@ -528,10 +529,11 @@ export function SharedAgent({
                   : readyStop
             }
             inputAvailability={{ allowed: sending.because !== 'wait', notice: sending.text }}
-            onSend={(text, { current, saved }) =>
+            onSend={(text, pressed) =>
               press(
                 beforeSend ? [beforeSend] : [],
-                () => current() && message.send(text, saved) !== undefined,
+                () => message.send(text, pressed.saved) !== undefined,
+                pressed,
               )
             }
             onStop={async () => {

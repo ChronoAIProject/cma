@@ -11,10 +11,13 @@ import type { SteeringMode } from './SteeringMode';
 import type { StopState } from './live';
 import type { ComposerSuggestionEditorHandle } from './ComposerSuggestionEditor';
 import type { FirstTextSend } from './useFirstTextSend';
+import type { WaitingPress } from './usePreparedPress';
 
 /** What the owner of the message box wants to know, and has to tell, about one press. */
 export interface MessagePress {
-  /** Whether the message box still has the text that was pressed. */
+  /** Whether the text is the one in the message box, and not a ready one beside it. */
+  readonly fromBox: boolean;
+  /** Whether the message box still has the text that was pressed. Always, if it never was there. */
   readonly current: () => boolean;
   /** The message is in the record of the tab, so its text leaves the message box. */
   readonly saved: () => void;
@@ -47,8 +50,8 @@ export interface ComposerProps {
   readonly busy: boolean;
   /** A press has not ended yet, so no other one is taken. The response can still be stopped. */
   readonly sending?: boolean;
-  /** The settings or the accounts are checked before that press, so its text is still in the box. */
-  readonly preparing?: boolean;
+  /** That press waits, because the settings or the accounts are checked first. */
+  readonly waiting?: WaitingPress;
   readonly quickMessages?: readonly TriggerQuickMessage[];
   readonly uploadAttachment?: UploadAttachment;
   readonly attachmentMedia?: MessageMediaAccess;

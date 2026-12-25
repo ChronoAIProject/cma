@@ -2,7 +2,7 @@ import type { useConnectionGate } from '../connections/useConnectionGate';
 import type { MessagePress } from './ComposerProps';
 import type { useAgentConnectionReadiness } from './connectionReadiness';
 import type { AgentController } from './controllerTypes';
-import type { MessageRequest, StopTarget } from './live';
+import { composer, type MessageRequest, type StopTarget } from './live';
 import { usePreparedPress, type Preparation } from './usePreparedPress';
 
 /** What the owner sends, from the message box or as a suggested answer. */
@@ -31,13 +31,15 @@ export function useMessageSending({
     ReturnType<typeof useAgentConnectionReadiness>,
     'verified' | 'takePrepared'
   >;
-  readonly connections: Pick<ReturnType<typeof useConnectionGate>, 'checkAndRun'>;
+  readonly connections: Pick<ReturnType<typeof useConnectionGate>, 'checkAndRun' | 'cancelFor'>;
   readonly agentId: string;
   readonly viewerId?: string;
   readonly readOnly: boolean;
 }) {
-  const { preparing, press } = usePreparedPress();
   const { messages, resourceAvailability, state } = controller;
+  const { preparing, waiting, press } = usePreparedPress(
+    !readOnly && composer(controller.input).canSend,
+  );
   const v2 = state.status === 'ready' ? state.v2 : undefined;
   /** Tells whether the message was taken. */
   const send = async ({ text, press: pressed, request, interrupts, accepted }: OwnerMessage) => {
@@ -46,10 +48,12 @@ export function useMessageSending({
     const owner = viewerId ?? verified.owner;
     const live = resourceAvailability.state === 'live';
     let wanted = request;
-    const connect = () =>
+    const connect = (ended: AbortSignal) =>
       new Promise<boolean>((resolve) => {
+        const target = { type: 'agent', id: agentId } as const;
+        ended.addEventListener('abort', () => connections.cancelFor(target), { once: true });
         void connections.checkAndRun(
-          { type: 'agent', id: agentId },
+          target,
           owner,
           () => resolve(true),
           v2 && live ? connection.takePrepared : undefined,
@@ -67,11 +71,12 @@ export function useMessageSending({
         ...(interrupts ? [() => interrupt(interrupts)] : []),
       ],
       () => {
-        if (!pressed.current() || !messages.send(text, wanted, accepted)) return false;
+        if (!messages.send(text, wanted, accepted)) return false;
         pressed.saved();
         return true;
       },
+      pressed,
     );
   };
-  return { preparing, send };
+  return { preparing, waiting, send };
 }

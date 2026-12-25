@@ -45,6 +45,22 @@ it('keeps a draft editable while every submission path respects the input hold',
   expect(field).toHaveValue('Keep this draft');
 });
 
+it.each([
+  ['in-box', 0],
+  ['elsewhere', 1],
+] as const)('shows a press whose text is %s, and "Draft only" %i times', (text, drafts) => {
+  const waiting = { text, onTextChange: vi.fn() };
+  const view = render(readyComposer());
+  fireEvent.change(messageField(), { target: { value: 'In the box' } });
+  view.rerender(readyComposer({ sending: true, waiting }));
+  expect(sendButton()).toHaveAttribute('aria-busy', 'true');
+  expect(sendButton()).toBeDisabled();
+  expect(screen.queryAllByText('Draft only')).toHaveLength(drafts);
+  waiting.onTextChange.mockClear();
+  fireEvent.change(messageField(), { target: { value: 'In the box, and more' } });
+  expect(waiting.onTextChange).toHaveBeenCalledOnce();
+});
+
 it('keeps focus and the held draft on release and clears it only once the message is saved', async () => {
   const user = userEvent.setup();
   const onSend = vi.fn<ComposerProps['onSend']>();

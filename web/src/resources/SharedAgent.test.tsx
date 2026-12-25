@@ -4,6 +4,7 @@ import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { AGENT_TRANSCRIPT } from '../test/agent';
 import type { AgentEvent, AgentLiveEvent, ResourcePage } from '../api/types';
 import { prepareAgentRoute } from '../test/renderAgentRoute';
+import { deferred } from '../data/testing/deferred.test-support';
 import { loadSharedAgent } from './loadSharedAgent';
 import {
   detail,
@@ -113,6 +114,45 @@ it('allows a writable shared Agent to change settings and checks current access 
   expect(update).toHaveBeenCalledOnce();
   expect(screen.queryByRole('button', { name: 'Permission mode' })).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
+});
+
+it('shows that a press waits for the settings, and ends it if the text is changed', async () => {
+  const defaults = {
+    model: 'gpt-6',
+    reasoning_effort: 'high',
+    permission_mode: 'autonomous',
+  } as const;
+  const applied = deferred<void>();
+  const test = fixture(['view_details', 'view_history', 'interact', 'operate_agent'], {
+    readAgentSettings: vi.fn(async () => defaults),
+    readAgentModels: vi.fn(async () => [{ id: 'gpt-6', label: 'GPT-6', available: true }]),
+    updateAgentSettings: vi.fn(async (_id, body) => {
+      await applied.promise;
+      return body;
+    }),
+  });
+  test.show();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: 'Permission mode' }));
+  await user.click(screen.getByRole('menuitemradio', { name: 'Guarded' }));
+  await user.click(screen.getByRole('button', { name: 'Apply settings' }));
+  const box = screen.getByRole('textbox', { name: 'Message' });
+  const send = screen.getByRole('button', { name: 'Send message' });
+  await user.type(box, 'Review it');
+  await user.click(send);
+  expect(send).toHaveAttribute('aria-busy', 'true');
+  expect(screen.queryByText('Draft only')).toBeNull();
+  await user.type(box, ' again');
+  expect(send).toHaveAttribute('aria-busy', 'false');
+  expect(screen.getByText(/^Your message wasn’t sent, because you changed it\./)).toBeVisible();
+  const sent = () => test.fetch.mock.calls.filter(([url]) => String(url).endsWith('/input'));
+  await act(async () => applied.resolve());
+  await screen.findByText('Settings applied to this Agent.');
+  expect(sent()).toHaveLength(0);
+  expect(box).toHaveValue('Review it again');
+  await user.click(send);
+  await waitFor(() => expect(sent()).toHaveLength(1));
+  await waitFor(() => expect(screen.queryByText(/^Your message wasn’t sent/)).toBeNull());
 });
 
 it('allows current admin interaction through the public SDK and removes it on downgrade', async () => {

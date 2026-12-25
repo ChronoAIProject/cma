@@ -49,7 +49,7 @@ export function Composer(props: ComposerProps) {
     inputAvailability,
     busy,
     sending = false,
-    preparing,
+    waiting,
     quickMessages = [],
     uploadAttachment,
     attachmentMedia,
@@ -102,12 +102,14 @@ export function Composer(props: ComposerProps) {
   useComposerResize(inputRef, content);
   const messageContent = attachmentMessage(content, attachments.items);
   const inBox = useRef<string>(undefined);
+  const { text: waitingText, notSent, onTextChange } = { ...waiting };
   useLayoutEffect(() => {
     inBox.current = messageContent;
+    onTextChange?.();
     return () => {
       inBox.current = undefined;
     };
-  }, [messageContent]);
+  }, [messageContent, onTextChange]);
   const action = capability.forMessage({
     message: messageContent,
     hasAttachments: attachments.items.length > 0,
@@ -151,9 +153,10 @@ export function Composer(props: ComposerProps) {
     if (refusal) return false;
     const { items } = attachments;
     // A quick message leaves the text in the message box alone.
-    const current = () => quickMessage !== undefined || inBox.current === message;
+    const fromBox = quickMessage === undefined;
+    const current = () => !fromBox || inBox.current === message;
     const saved = () => {
-      if (quickMessage !== undefined || !current()) return;
+      if (!fromBox || !current()) return;
       editorRef?.current?.discardUndo();
       const sent = new Set(items.map(({ key }) => key));
       box.setMessage(({ attachments }) => ({
@@ -162,7 +165,7 @@ export function Composer(props: ComposerProps) {
       }));
     };
     const send = (verified?: ConnectionReport) =>
-      void onSend(message, { current, saved, verified });
+      void onSend(message, { fromBox, current, saved, verified });
     if (dispatch.kind === 'verify-first-text') dispatch.start(current, send);
     else send();
     return true;
@@ -226,6 +229,7 @@ export function Composer(props: ComposerProps) {
         ) : null}
       </Presence>
       <ComposerStatusNotice id={noticeId} notice={notice} />
+      <ComposerStatusNotice notice={notSent} />
       <form
         className="agent-composer__form"
         aria-label="Message Agent"
@@ -354,7 +358,7 @@ export function Composer(props: ComposerProps) {
                   variant="primary"
                   type="submit"
                   icon={<IconSendOutline16 />}
-                  waiting={preparing}
+                  waiting={waitingText !== undefined}
                   aria-label={action.sendLabel}
                   title={action.sendLabel}
                   aria-busy={sending}

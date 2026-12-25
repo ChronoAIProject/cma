@@ -361,7 +361,7 @@ export function ActiveAgentSurface(
                     request: { kind: 'answer', answer: suggestions.scope },
                     accepted,
                     // It never was in the message box.
-                    press: { current: () => true, saved: () => {} },
+                    press: { fromBox: false, current: () => true, saved: () => {} },
                   })
                 }
               />
@@ -459,7 +459,7 @@ export function ActiveAgentSurface(
               input.blocked === 'stopping'
             }
             sending={underWay}
-            preparing={sending.preparing}
+            waiting={sending.waiting}
             onSend={(text, press) => {
               const answer = editing.asAnswer();
               const saved = () => {

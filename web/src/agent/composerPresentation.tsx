@@ -53,7 +53,7 @@ type MessageGates = Pick<
   | 'controlsUnavailable'
   | 'busy'
   | 'sending'
-  | 'preparing'
+  | 'waiting'
   | 'fundingBlocked'
   | 'inputAvailability'
   | 'draft'
@@ -113,9 +113,12 @@ export function messageCapability(gates: MessageGates) {
     attachmentEnabled: (status === 'ready' || status === 'working') && !inputBlocked && !busy,
     forMessage(facts: Parameters<typeof dispatchFor>[0]) {
       const dispatch = dispatchFor(facts);
-      // A press that waits for a check was taken, so its text is more than a draft.
+      // A text that waits to go out is more than a draft.
       const draftOnly =
-        usable && mode === 'draft-only' && dispatch.kind === 'blocked' && !gates.preparing;
+        usable &&
+        mode === 'draft-only' &&
+        dispatch.kind === 'blocked' &&
+        gates.waiting?.text !== 'in-box';
       const steeringHint = usable && !draftOnly && !starting ? steering : undefined;
       const inputPlaceholder =
         steeringHint === 'interrupt'
@@ -158,7 +161,7 @@ export function ComposerStatusNotice({
   id,
   notice,
 }: {
-  readonly id: string;
+  readonly id?: string;
   readonly notice?: string;
 }) {
   return (

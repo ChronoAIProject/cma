@@ -2222,7 +2222,27 @@ export const inputRows = {
         await stage.send('Hello');
       },
       sees: { box: 'Hello', saved: 'Hello' },
-      another: 'Send message (disabled)',
+      // A changed text ends the press, so the button waits for the next one.
+      another: 'Send message',
+    },
+    'the text is changed while the connections are checked': {
+      open: sandbox(() => sandboxFixture('paused')),
+      arrange: async (stage) => {
+        vi.mocked(connectionClient.check).mockReturnValueOnce(new Promise(() => {}));
+        await stage.send('Hello');
+        await stage.type('Hello there');
+      },
+      sees: {
+        box: 'Hello there',
+        send: 'Send message',
+        status: [
+          'Your message wasn’t sent, because you changed it. Send it again when it is ready.',
+        ],
+        saved: 'Hello there',
+      },
+      another: 'Send message',
+      reloaded: { box: 'Hello there', send: 'Send message', saved: 'Hello there' },
+      presses: { 'Send message': ['send "Hello there", key-1'] },
     },
     'the account cannot be read three times when a message is sent': {
       arrange: async (stage) => {

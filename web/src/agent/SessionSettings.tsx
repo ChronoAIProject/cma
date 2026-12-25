@@ -18,6 +18,7 @@ import { useAgentDetailRequest } from '../data/agentDetails/request';
 import { useQuerySession } from '../data/queryIdentity';
 import { Button } from '../ui/Button';
 import { IconRefreshOutline14 } from '../ui/icons';
+import type { Preparation } from './usePreparedPress';
 import { useSettingsEditor, type SettingsEditorAdapter } from './useSettingsEditor';
 import { unconfirmedSettingsWarning, useUnconfirmedSettings } from './useUnconfirmedSettings';
 import { parseSettingsIntentBody } from './settingsIntent';
@@ -30,7 +31,7 @@ import type { SettingsApplyBlock } from './settingsApplyBlock';
 import './ComposerSettings.css';
 
 interface SessionSettingsProps {
-  readonly beforeSend?: (wait: (() => Promise<boolean>) | null) => void;
+  readonly beforeSend?: (wait: Preparation | null) => void;
   readonly statusSlot?: HTMLDivElement | null;
   readonly usage?: AgentUsage;
   readonly agentId: string;
@@ -62,8 +63,8 @@ const sameSettings = (left: AgentSettingsView, right: AgentSettingsView) =>
   settingsFields.every((field) => left[field] === right[field]);
 
 export function useSettingsBeforeSend() {
-  const [beforeSend, setBeforeSend] = useState<(() => Promise<boolean>) | null>(null);
-  const registerBeforeSend = useCallback((wait: (() => Promise<boolean>) | null) => {
+  const [beforeSend, setBeforeSend] = useState<Preparation | null>(null);
+  const registerBeforeSend = useCallback((wait: Preparation | null) => {
     setBeforeSend(() => wait);
   }, []);
   return { beforeSend, registerBeforeSend };
@@ -212,15 +213,20 @@ function SessionSettingsForm({
     }
     if (savingChoice && !refused) {
       beforeSend(
-        () =>
+        (ended) =>
           new Promise<boolean>((resolve) => {
             if (waitingSend.current) return resolve(false);
             setSendIssue(undefined);
-            const timer = setTimeout(() => {
+            const stop = () => {
+              clearTimeout(timer);
               waitingSend.current = undefined;
-              setSendIssue('expired');
               resolve(false);
+            };
+            const timer = setTimeout(() => {
+              setSendIssue('expired');
+              stop();
             }, 10_000);
+            ended.addEventListener('abort', stop, { once: true });
             waitingSend.current = (applied) => {
               clearTimeout(timer);
               // A catalog refresh can revert the model while this send is waiting.
