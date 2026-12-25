@@ -41,9 +41,12 @@ for (const layout of limitFocusLayouts) {
       await expect(feedback).toContainText('Not sent');
       await expect(feedback).toContainText('daily model budget');
       await expect(feedback).toContainText(/Jan 20.*14:35:00.*UTC/);
+      // Whoever pressed Send with the keyboard stands at the reason. The text is one step further.
+      await expect(feedback.getByRole('article')).toBeFocused();
       await expect(feedback).toBeInViewport();
-      await expect(message).toHaveValue(draft);
+      await page.keyboard.press('Tab');
       await expect(message).toBeFocused();
+      await expect(message).toHaveValue(draft);
       await expect(send).toBeEnabled();
       expect(requests).toBe(1);
       expect(fixture.writes).toEqual([]);

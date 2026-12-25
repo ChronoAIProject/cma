@@ -29,6 +29,7 @@ export function AgentInputQueue({
   sandbox,
   box,
   find,
+  mayTakeFocus,
   showEdits,
   disabled,
   uploadAttachment,
@@ -42,6 +43,7 @@ export function AgentInputQueue({
   readonly sandbox: SandboxStart;
   readonly box: React.ComponentProps<typeof InputMessages>['box'];
   readonly find: React.ComponentProps<typeof InputMessages>['find'];
+  readonly mayTakeFocus: () => boolean;
   /** The texts that were not applied are for the owner only. */
   readonly showEdits: boolean;
   /** Nobody can change what waits at the moment. */
@@ -64,6 +66,7 @@ export function AgentInputQueue({
         box={box}
         onAction={messages.act}
         find={find}
+        mayTakeFocus={mayTakeFocus}
       />
       {listUnreadable ? (
         <p className="queued-messages__error">

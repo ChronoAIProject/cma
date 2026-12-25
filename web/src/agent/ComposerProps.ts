@@ -52,6 +52,11 @@ export interface ComposerProps {
   readonly attachmentMedia?: MessageMediaAccess;
   readonly firstTextSend?: FirstTextSend;
   readonly onSend: (content: string, press: MessagePress) => void;
+  /**
+   * The keyboard has pressed Send, so the box has the focus until there is an answer (`true`), or
+   * the person uses the box again (`false`).
+   */
+  readonly onFocusHeld?: (held: boolean) => void;
   readonly onStop: () => Promise<void> | void;
   readonly onReload?: () => void;
 }

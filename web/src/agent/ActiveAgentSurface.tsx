@@ -4,6 +4,7 @@ import { useAgentSuggestions } from './useAgentSuggestions';
 import { useCallback, useRef, useState, type ReactNode } from 'react';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
+import { focusLostToDocument } from '../ui/focus';
 import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
 import { useSandboxFunding } from '../data/sandboxStanding';
 import { Composer } from './Composer';
@@ -81,6 +82,8 @@ export function ActiveAgentSurface(
   const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
   const viewportRef = useComposerViewport();
   const surfaceElement = useRef<HTMLElement>(null);
+  /** The message box has the focus only because the button that was pressed could not keep it. */
+  const focusHeld = useRef(false);
   const surfaceRef = useCallback(
     (element: HTMLElement | null) => {
       surfaceElement.current = element;
@@ -391,6 +394,7 @@ export function ActiveAgentSurface(
                 place === 'conversation' ? '[data-conversation]' : '.agent-composer textarea',
               )
             }
+            mayTakeFocus={() => focusHeld.current || focusLostToDocument()}
             showEdits={accessAuthorized && !readOnly}
             disabled={readOnly || !controlReady || !controller.inputAvailability.allowed}
             uploadAttachment={uploadAttachment}
@@ -465,6 +469,9 @@ export function ActiveAgentSurface(
                 answer?.saved();
               };
               return sending.send({ text, ...answer, interrupts, press: { ...press, saved } });
+            }}
+            onFocusHeld={(held) => {
+              focusHeld.current = held;
             }}
             onStop={controller.interrupt}
             onReload={checkStatus}

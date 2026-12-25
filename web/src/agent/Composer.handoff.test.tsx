@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import type { UploadAttachment } from './attachments';
 import { Composer } from './Composer';
@@ -70,6 +71,58 @@ it('shows that a press is not finished and takes no second one', () => {
   expect(field).toBeEnabled();
   view.rerender(<Composer {...props} onSend={send} />);
   expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+});
+
+it('gives the message box the focus when the keyboard has pressed the button', async () => {
+  const user = userEvent.setup();
+  const { presses, send } = pressed();
+  const held = vi.fn<(held: boolean) => void>();
+  render(<Composer {...props} onSend={send} onFocusHeld={held} />);
+  const field = screen.getByRole('textbox', { name: 'Message' });
+  const button = screen.getByRole('button', { name: 'Send message' });
+  await user.type(field, 'First question');
+  while (document.activeElement !== button) await user.tab();
+  await user.keyboard('{Enter}');
+  expect(send).toHaveBeenCalledOnce();
+  expect(field).toHaveFocus();
+  expect(held).toHaveBeenLastCalledWith(true);
+  // The key is still down. That is no second press, and nobody uses the box.
+  fireEvent.keyDown(field, { key: 'Enter', repeat: true });
+  expect(send).toHaveBeenCalledOnce();
+  expect(held).toHaveBeenLastCalledWith(true);
+  act(() => presses[0]!.saved());
+  expect(field).toHaveFocus();
+  await user.type(field, 'S');
+  expect(held).toHaveBeenLastCalledWith(false);
+});
+
+it('leaves the focus where it is after a tap or a click, which would open a keyboard', async () => {
+  const { send } = pressed();
+  const held = vi.fn<(held: boolean) => void>();
+  render(<Composer {...props} onSend={send} onFocusHeld={held} />);
+  const field = screen.getByRole('textbox', { name: 'Message' });
+  fireEvent.change(field, { target: { value: 'First question' } });
+  // From a text field, the simulated browser would take the click for a keyboard press.
+  act(() => field.blur());
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Send message' }));
+  expect(send).toHaveBeenCalledOnce();
+  expect(field).not.toHaveFocus();
+  expect(held).not.toHaveBeenCalledWith(true);
+});
+
+it('leaves the focus at the button if the press has sent nothing', async () => {
+  const user = userEvent.setup();
+  const { send } = pressed();
+  const held = vi.fn<(held: boolean) => void>();
+  render(<Composer {...props} availableCommands={[]} onSend={send} onFocusHeld={held} />);
+  await user.type(screen.getByRole('textbox', { name: 'Message' }), '/unknown');
+  const button = screen.getByRole('button', { name: 'Send message' });
+  while (document.activeElement !== button) await user.tab();
+  await user.keyboard('{Enter}');
+  expect(screen.getByRole('alert')).toHaveTextContent('This command is not available');
+  expect(send).not.toHaveBeenCalled();
+  expect(button).toHaveFocus();
+  expect(held).not.toHaveBeenCalledWith(true);
 });
 
 it('does not take away what was written after the press', () => {

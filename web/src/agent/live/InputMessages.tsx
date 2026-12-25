@@ -28,6 +28,7 @@ export function InputMessages({
   box,
   onAction,
   find,
+  mayTakeFocus,
 }: {
   readonly placement?: string;
   /** From `useCurrentInput`. */
@@ -40,6 +41,8 @@ export function InputMessages({
   readonly onAction: (id: string, action: MessageAction) => Promise<void> | void;
   /** Where the focus goes when its button has left together with the last line. */
   readonly find: (place: 'message box' | 'conversation') => HTMLElement | null | undefined;
+  /** Nobody uses the focus now. Absent if a refusal never takes it. */
+  readonly mayTakeFocus?: () => boolean;
 }) {
   const { others } = onScreen(input);
   const rows = (sentElsewhere ? others.filter((row) => !isSent(row)) : others).map((message) => {
@@ -49,6 +52,7 @@ export function InputMessages({
   });
   const list = useRef<HTMLOListElement>(null);
   useRevealed(list, rows);
+  useFocusOnRefusal(list, input, rows, mayTakeFocus);
   const onFocusLost = useFocusAfterButton(
     list,
     rows.map(({ id }) => id),
@@ -259,6 +263,28 @@ function useRevealed(
     const seen = rows.filter(({ id, undecided }) => undecided || known.current.has(id));
     known.current = new Set(seen.map(({ id }) => id));
     reveal(list.current?.children[next]);
+  });
+}
+
+/**
+ * Whoever has just sent a message is put in front of the reason why it was refused. A message that
+ * was sent before this page opened takes no focus.
+ */
+function useFocusOnRefusal(
+  list: RefObject<HTMLOListElement | null>,
+  { messages }: Input,
+  rows: readonly { readonly id: string }[],
+  mayTakeFocus: (() => boolean) | undefined,
+) {
+  const sent = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    let refused: string | undefined;
+    for (const { id, delivery } of messages)
+      if (delivery.phase === 'sending') sent.current.add(id);
+      else if (delivery.phase === 'refused' && sent.current.delete(id)) refused = id;
+    if (refused === undefined || !mayTakeFocus?.()) return;
+    const row = list.current?.children[rows.findIndex(({ id }) => id === refused)];
+    recoverFocus(row?.querySelector('article'), { preventScroll: true });
   });
 }
 

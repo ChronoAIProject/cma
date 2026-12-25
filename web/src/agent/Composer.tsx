@@ -53,6 +53,7 @@ export function Composer(props: ComposerProps) {
     attachmentMedia,
     firstTextSend,
     onSend,
+    onFocusHeld,
     onStop,
     onReload,
   } = props;
@@ -62,10 +63,11 @@ export function Composer(props: ComposerProps) {
   const setContent = draft?.setContent ?? setLocalContent;
   const [commandError, setCommandError] = useState<string>();
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const submitRef = useRef<HTMLButtonElement>(null);
   const composing = useRef(false);
   const [inputFocused, setInputFocused] = useState(false);
   const [inputComposing, setInputComposing] = useState(false);
-  function focusInput(reason: 'ready' | 'stop') {
+  function focusInput(reason: 'ready' | 'pressed') {
     // History can finish after the owner has already focused a computer tab.
     if (reason === 'ready' && document.activeElement && document.activeElement !== document.body)
       return;
@@ -79,7 +81,7 @@ export function Composer(props: ComposerProps) {
     shownAtReply: stopShownAtReply,
   });
   function pressStop() {
-    focusInput('stop');
+    focusInput('pressed');
     void onStop();
   }
   const noticeId = useId();
@@ -133,16 +135,18 @@ export function Composer(props: ComposerProps) {
     if (usable) focusInput('ready');
   }, [usable]);
 
+  /** Whether the message is on its way now. */
   const submit = (quickMessage?: string) => {
     const message = quickMessage ?? messageContent;
     const dispatch =
       quickMessage === undefined
         ? action.dispatch
         : ({ kind: capability.canQuickSend ? 'direct' : 'blocked' } as const);
-    if (rechecking || message === '' || composing.current || dispatch.kind === 'blocked') return;
+    if (rechecking || message === '' || composing.current || dispatch.kind === 'blocked')
+      return false;
     const refusal = commandRefusal(message, availableCommands, attachments.items.length > 0);
     setCommandError(refusal);
-    if (refusal) return;
+    if (refusal) return false;
     const { items } = attachments;
     // A quick message leaves the text in the message box alone.
     const current = () => quickMessage !== undefined || inBox.current === message;
@@ -156,6 +160,7 @@ export function Composer(props: ComposerProps) {
       void onSend(message, { current, saved, verified });
     if (dispatch.kind === 'verify-first-text') dispatch.start(current, send);
     else send();
+    return true;
   };
 
   return (
@@ -221,7 +226,11 @@ export function Composer(props: ComposerProps) {
         aria-label="Message Agent"
         onSubmit={(event) => {
           event.preventDefault();
-          submit();
+          // The button is disabled while the message goes out, so the keyboard would lose its place.
+          const byKeyboard = submitRef.current?.matches(':focus-visible');
+          if (!submit() || !byKeyboard) return;
+          focusInput('pressed');
+          onFocusHeld?.(true);
         }}
       >
         <label className="sr-only" htmlFor="agent-message">
@@ -268,13 +277,17 @@ export function Composer(props: ComposerProps) {
               composing.current = false;
               setInputComposing(false);
               setInputFocused(false);
+              onFocusHeld?.(false);
               commands.onBlur();
             }}
             onFocus={() => {
               setInputFocused(true);
               commands.onFocus();
             }}
+            onPointerDown={() => onFocusHeld?.(false)}
             onKeyDown={(event) => {
+              // One that repeats can still be the key that has pressed the button.
+              if (!event.repeat) onFocusHeld?.(false);
               if (rechecking) return;
               // Safari can end composition before the confirming Enter and reports keyCode 229.
               if (
@@ -291,7 +304,7 @@ export function Composer(props: ComposerProps) {
               }
               if (event.key === 'Enter' && !event.shiftKey) {
                 event.preventDefault();
-                submit();
+                if (!event.repeat) submit();
               }
             }}
           />
@@ -331,6 +344,7 @@ export function Composer(props: ComposerProps) {
               ) : null}
               {action.showSubmit ? (
                 <Button
+                  ref={submitRef}
                   placement="agent-composer__submit"
                   variant="primary"
                   type="submit"

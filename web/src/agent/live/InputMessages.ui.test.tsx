@@ -201,7 +201,7 @@ describe('the text of a message that was not sent', () => {
 });
 
 describe('the focus', () => {
-  const page = (input: Input) => (
+  const page = (input: Input, mayTakeFocus?: () => boolean) => (
     <>
       <div tabIndex={-1} data-testid="conversation" />
       <InputMessages
@@ -213,6 +213,7 @@ describe('the focus', () => {
             ? screen.getByTestId('conversation')
             : screen.getByRole('textbox')
         }
+        mayTakeFocus={mayTakeFocus}
       />
       <textarea aria-label="Message" />
     </>
@@ -249,6 +250,30 @@ describe('the focus', () => {
     const { rerender } = render(page(input));
     button('Restore to draft').focus();
     rerender(page({ ...input, inBox: '1' }));
+    expect(screen.getByRole('textbox')).toHaveFocus();
+  });
+
+  it('goes to the reason why a message was refused that was just sent, if nobody uses it', () => {
+    const sending = having(message('1', { phase: 'sending' }));
+    const [free, used] = [() => true, () => false];
+    const { rerender } = render(page(sending, free));
+    screen.getByRole('textbox').focus();
+    rerender(page({ ...having(refused('1')), inBox: '1' }, free));
+    expect(line(0)).toHaveFocus();
+    // Once is enough.
+    screen.getByRole('textbox').focus();
+    rerender(page(having(refused('1')), free));
+    expect(screen.getByRole('textbox')).toHaveFocus();
+    // The next one: the person writes again.
+    rerender(page(sending, used));
+    rerender(page(having(refused('1')), used));
+    expect(screen.getByRole('textbox')).toHaveFocus();
+  });
+
+  it('stays where it is for a refusal from before this page', () => {
+    const { rerender } = render(page(having(refused('1'), unconfirmed('2')), () => true));
+    screen.getByRole('textbox').focus();
+    rerender(page(having(refused('1'), refused('2')), () => true));
     expect(screen.getByRole('textbox')).toHaveFocus();
   });
 
