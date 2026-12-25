@@ -156,12 +156,21 @@ it('waits for the time that the server named', async () => {
   expect(page.texts()).toEqual(['Better']);
 });
 
-it('stays in the editor, with the reason, if its first request never left the page', async () => {
+it('stays at its message, with the reason, and can go out anew, if its first request never left the page', async () => {
   const page = waiting();
   page.check.mockRejectedValueOnce(new Error('The account could not be read.'));
-  await expect(page.edit('edit-1', 'Better')).rejects.toThrow('The account could not be read.');
-  expect(page.changes()).toEqual([]);
+  await page.edit('edit-1', 'Better');
+  expect(page.changes()).toMatchObject([
+    {
+      key: 'edit-1',
+      text: 'Better',
+      phase: 'refused',
+      reason: 'The account could not be read.',
+      anew: true,
+    },
+  ]);
   expect(page.sent()).toEqual([]);
+  page.store.report({ type: 'change-discarded', key: 'edit-1' });
 
   page.check.mockRejectedValueOnce(new Error('The account could not be read.'));
   await page.remove('remove-1');
@@ -177,7 +186,7 @@ it('stays in the editor, with the reason, if its first request never left the pa
   expect(page.changes()).toMatchObject([{ key: 'edit-2', phase: 'unconfirmed' }]);
 });
 
-it('does not go back to an editor whose message has gone on meanwhile', async () => {
+it('stays also if its message has gone on before it could leave the page', async () => {
   const page = waiting();
   page.check.mockImplementationOnce(async () => {
     page.store.report({ type: 'queue', rows: [] });

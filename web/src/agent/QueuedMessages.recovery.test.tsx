@@ -162,9 +162,9 @@ it('shows a saved edit at a message that needs a review, with a way to ask again
   expect(refresh).toHaveBeenCalledOnce();
 });
 
-it('hides the editor while its edit is on its way, and opens it again if it never left', async () => {
-  let fail!: (error: Error) => void;
-  const save = vi.fn(() => new Promise<void>((_, reject) => (fail = reject)));
+it('hides the editor while its edit is on its way, and closes it also if the edit never left', async () => {
+  let end!: () => void;
+  const save = vi.fn(() => new Promise<void>((resolve) => (end = resolve)));
   const draw = (change: Partial<QueuedMessageItem> = {}) => (
     <QueuedMessages items={[{ ...waiting, ...change }]} onEdit={save} onRemove={vi.fn()} />
   );
@@ -176,11 +176,13 @@ it('hides the editor while its edit is on its way, and opens it again if it neve
   expect(screen.getByRole('textbox', { name: 'Edit awaiting confirmation' })).toHaveValue('Better');
   expect(screen.queryByRole('textbox', { name: 'Queued message' })).toBeNull();
   expect(screen.queryByRole('alert')).toBeNull();
+  const reason = 'The account could not be read.';
+  view.rerender(draw({ refusedEdit: true, pendingEdit: 'Better', reason }));
+  await act(async () => end());
+  expect(screen.getByRole('textbox', { name: 'Unapplied edit' })).toHaveValue('Better');
+  expect(screen.getByText(reason, { exact: false })).toBeVisible();
   view.rerender(draw());
-  await act(async () => fail(new Error('The account could not be read.')));
-  expect(screen.getByRole('textbox', { name: 'Queued message' })).toHaveValue('Better');
-  expect(screen.getByRole('alert')).toHaveTextContent('The account could not be read.');
-  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  expect(screen.queryByRole('textbox')).toBeNull();
 });
 
 it('keeps an unapplied edit copyable without locking the current queue row', async () => {

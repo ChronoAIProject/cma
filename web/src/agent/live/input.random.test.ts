@@ -21,18 +21,27 @@ import {
   type MessageRequest,
   type OwnMessage,
   type QueueChange,
+  type SavedInput,
   type ShownMessage,
 } from './input';
+import { changeMessage, repeatChange, type ChangeServer } from './changeDelivery';
 import {
   askForEnd,
   checkMessage,
   continueMessage,
   sendMessage,
   statusEvent,
+  type InputOwner,
   type InputServer,
   type StatusServer,
 } from './inputDelivery';
+import { InputStore } from './InputStore';
 import { random } from './random.fixture';
+
+/** Long enough for a page to do everything that it can do without another answer. */
+async function quiet() {
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+}
 
 const failed = (failure: string) => ({ status: 'failed', failure });
 /** What the server says about a command. */
@@ -81,12 +90,25 @@ interface Command {
 interface Pending {
   readonly page: number;
   readonly answer: () => void;
+  /** The page goes away, so the browser lets it fail. */
+  readonly cutOff: () => void;
 }
 
 /**
  * A tab, the server behind it, and other tabs and browsers of the same person. Requests can
  * be answered late, never, or arrive after the page gave up. The server keeps its keys per
  * sign-in, as the real one does.
+ *
+ * The state, its record and the way of every message, edit and question are the real code. These
+ * parts of the page are played here, so a fault in them stays unseen:
+ * - When the page asks for the list, the reviews and what became of a message (`sentMessages.ts`,
+ *   `queueWatch.ts`). Here that comes at any moment. A question that never goes out, or too often,
+ *   is found in `sentMessages.test.ts`, `messages.test.ts` and `queueWatch.test.ts`.
+ * - The message after an interruption that came too late (`messageServer.ts`).
+ * - The message box and its draft (`useMessageBox.ts`), and which button calls what (`messages.ts`).
+ *   The rows in `inputRows.fixture.ts` have them.
+ * - The storage of the browser. It never refuses here, and holds no record of an earlier version
+ *   (`savedMessages.ts`).
  */
 function world(pick: ReturnType<typeof random>) {
   const signIn = { server: 1, browser: 1 };
@@ -127,11 +149,16 @@ function world(pick: ReturnType<typeof random>) {
   let page = 0;
   let presses = 0;
   let box = '';
+  /** A page that goes away may put a text into the box and not get to save it any more. */
+  let leaving = false;
+  let unsavedBox = false;
   /** Whether this person may read the Agent now, and how many questions about messages are open. */
   let access = true;
   let questions = 0;
   /** The messages that the page asks about by itself now. Nothing on the screen says so. */
   let asking: readonly string[] = [];
+  /** What the browser keeps for this tab. */
+  let saved = JSON.stringify(savedInput(noInput));
   let input: Input = noInput;
   const violations: string[] = [];
   /** Messages that left the page although nobody said what became of them. */
@@ -213,7 +240,7 @@ function world(pick: ReturnType<typeof random>) {
     if (event.type === 'change-discarded') return event.key === key;
     if (event.type === 'changed') return event.commandId === commandId && event.text === text;
     if (event.type === 'change-answered' && event.key === key)
-      return ['applied', 'withdrawn'].includes(event.result.state);
+      return event.result.state === 'applied';
     const message = input.messages.find((row) => commandOf(row) === commandId);
     const shown = input.conversation.find((row) => row.commandId === commandId);
     return text === shown?.text || (message !== undefined && textOf(input, message) === text);
@@ -227,10 +254,14 @@ function world(pick: ReturnType<typeof random>) {
 
   const report = (event: InputEvent, from = page) => {
     if (from !== page) return;
+    const before = input;
+    tab.store.report(event);
+    noted(event, before);
+  };
+  const noted = (event: InputEvent, before: Input) => {
+    input = tab.store.state();
     if (event.type === 'answered' && event.result.state === 'accepted')
       told.set(event.result.commandId!, event.id);
-    const before = input;
-    input = changeInput(input, event, Date.now());
     for (const change of before.changes)
       if (!input.changes.some(({ key }) => key === change.key) && !mayGo(change, event))
         vanished.push(`${event.type} took the edit “${change.text!}”`);
@@ -344,7 +375,7 @@ function world(pick: ReturnType<typeof random>) {
   const reportReviews = (ids = reviews(), from = page) => {
     for (const commandId of ids) report({ type: 'observed', commandId, notice: 'review' }, from);
   };
-  const wait = <T>(answer: () => T) => {
+  const wait = <T>(answer: () => T, onCutOff?: () => void) => {
     const from = page;
     return new Promise<T>((resolve, reject) => {
       pending.push({
@@ -355,6 +386,10 @@ function world(pick: ReturnType<typeof random>) {
           } catch (error) {
             reject(error as Error);
           }
+        },
+        cutOff: () => {
+          onCutOff?.();
+          reject(new TransportError('Failed to fetch'));
         },
       });
     });
@@ -384,20 +419,31 @@ function world(pick: ReturnType<typeof random>) {
 
   const openPage = () => {
     const own = page;
-    const owner = {
-      state: () => input,
-      request: (press: InputEvent) => {
-        const before = input;
-        report(press, own);
-        return input !== before;
-      },
-      report: (event: InputEvent) => report(event, own),
-      signIn: () => `sign-in-${signIn.browser}`,
-      restore: (text: string) => {
+    const records = {
+      read: () => JSON.parse(saved) as SavedInput,
+      write: (next: SavedInput) => void (saved = JSON.stringify(next)),
+    };
+    const store = new InputStore(
+      records,
+      () => `sign-in-${signIn.browser}`,
+      (text) => {
         if (own !== page || box) return false;
         box = text;
+        unsavedBox = leaving && !pick(2);
         return true;
       },
+    );
+    const owner: InputOwner = {
+      state: store.state,
+      request: (press) => {
+        const before = input;
+        const taken = store.request(press);
+        if (taken) noted(press, before);
+        return taken;
+      },
+      report: (event) => report(event, own),
+      signIn: store.signIn,
+      restore: store.restore,
       accountChanged: () => violations.push('The account never changes here'),
     };
     const statuses: StatusServer = {
@@ -465,11 +511,16 @@ function world(pick: ReturnType<typeof random>) {
       const sentUnder = signIn.server;
       // The server can have the message long before its answer is here.
       const taken = pick(2) ? admitted(() => admit(id, text, sentUnder, after)) : undefined;
+      const arrivesLater = () =>
+        void late.push({ key: id, arrive: () => admit(id, text, sentUnder, after) });
+      const cutOff = () => {
+        if (!taken && pick(2)) arrivesLater();
+      };
       return wait(() => {
         const what = pick(5);
         if (what === 0) {
           // The page gives up, but the request is still on its way.
-          late.push({ key: id, arrive: () => admit(id, text, sentUnder, after) });
+          arrivesLater();
           throw new TransportError('The connection was closed');
         }
         // Every refusal that the page takes for certain comes before the message is taken.
@@ -479,26 +530,82 @@ function world(pick: ReturnType<typeof random>) {
         const command = taken?.command ?? admit(id, text, sentUnder, after);
         if (what === 2 || !command) throw new TransportError('The connection was closed');
         return { commandId: command.id };
-      });
+      }, cutOff);
     };
-    return { owner, server, statuses, lookUp };
+    const changing: ChangeServer = {
+      check: () =>
+        wait(() => {
+          if (!pick(4)) throw new TypeError('Failed to fetch');
+        }),
+      change: ({ key, commandId, revision, text }) => {
+        const command = commands.find(({ id }) => id === commandId)!;
+        const apply = () => {
+          const applies = command.state === 'waiting' && command.revision === revision;
+          const result = changes.get(key) ?? (applies ? 'applied' : 'refused');
+          if (!changes.has(key) && applies) {
+            if (text === undefined) command.state = 'removed';
+            else rewrite(command, text);
+          }
+          changes.set(key, result);
+          return result;
+        };
+        // The server can have done it long before its answer is here.
+        const early = pick(3) ? undefined : apply();
+        return wait(() => {
+          const what = pick(4);
+          if (what === 0) throw new TransportError('The connection was closed');
+          if (what === 1 && !early)
+            throw new ApiError(429, 'Busy', 'rate_limited', undefined, pick(2) ? 3000 : undefined);
+          const result = early ?? apply();
+          if (what === 2) throw new TransportError('The connection was closed');
+          const refusal =
+            text === undefined
+              ? 'queued_response_cancellation_not_admitted'
+              : 'queued_input_not_admitted';
+          if (result === 'refused') throw new ApiError(409, 'Conflict', refusal);
+          return revision + 1;
+        });
+      },
+    };
+    return { store, owner, server, statuses, lookUp, changing };
   };
   let tab = openPage();
   const reopen = () => {
-    const saved = JSON.stringify(savedInput(input));
+    tab.store.close();
     page += 1;
     pending = [];
     questions = 0;
     asking = [];
     const { messages } = input;
-    input = restoredInput(JSON.parse(saved));
+    const texts = input.changes.filter(({ text }) => text !== undefined);
+    leaving = false;
+    tab = openPage();
+    input = tab.store.state();
     for (const message of messages)
       if (!isHere(message)) vanished.push(`a reload took ${message.id}`);
+    for (const { key, text } of texts)
+      if (
+        !input.changes.some((change) => change.key === key) &&
+        !input.messages.some((message) => message.text === text)
+      )
+        vanished.push(`a reload took the edit “${text!}”`);
     queueRead = false;
-    tab = openPage();
+    if (unsavedBox) box = '';
+    unsavedBox = false;
+    // The page looks at its message box first.
+    if (!box) report({ type: 'emptied' });
     readConversation();
     for (const { id, request, delivery } of input.messages)
       if (delivery.phase === 'unconfirmed') ask(id, request);
+  };
+  /** The browser lets everything under way fail, and the page before still handles that. */
+  const cutOff = async () => {
+    leaving = true;
+    while (pending.length > 0) {
+      for (const request of pending.splice(0)) request.cutOff();
+      await quiet();
+    }
+    reopen();
   };
   /** The page asks by itself. A failure says nothing about the message. */
   const ask = (id: string, request?: MessageRequest) => {
@@ -525,40 +632,10 @@ function world(pick: ReturnType<typeof random>) {
     queueRead = true;
     const from = page;
     const rows = waitingRows();
-    void wait(() => {
+    wait(() => {
       queueRead = false;
       report({ type: 'queue', rows }, from);
-    });
-  };
-  /**
-   * An edit or a removal. The answer can be lost, whether the server has done it or not. Only the
-   * first request can be refused for certain, or fail before it leaves the page.
-   */
-  const sendChange = ({ key, commandId, revision, text }: QueueChange, isFirst = true) => {
-    const from = page;
-    const answered = (result: Extract<InputEvent, { type: 'change-answered' }>['result']) =>
-      report({ type: 'change-answered', key, result }, from);
-    const change = () => {
-      const command = commands.find(({ id }) => id === commandId)!;
-      const applies = command.state === 'waiting' && command.revision === revision;
-      const result = changes.get(key) ?? (applies ? 'applied' : 'refused');
-      if (!changes.has(key) && applies) {
-        if (text === undefined) command.state = 'removed';
-        else rewrite(command, text);
-      }
-      changes.set(key, result);
-      return result;
-    };
-    const what = pick(isFirst ? 6 : 4);
-    if (what === 0) change();
-    const retryAt = pick(2) ? Date.now() + 3000 : undefined;
-    void wait(() => {
-      if (what < 2) answered({ state: 'unconfirmed' });
-      else if (what < 4) answered({ state: change() });
-      else if (text === undefined) answered({ state: 'refused', reason: 'Busy.', retryAt });
-      else if (what === 4) answered({ state: 'refused', reason: 'Busy.', retryAt, anew: true });
-      else answered({ state: 'withdrawn' });
-    });
+    }).catch(() => undefined);
   };
   const oneOf = <T>(rows: readonly T[]) => (rows.length ? rows[pick(rows.length)] : undefined);
 
@@ -574,13 +651,11 @@ function world(pick: ReturnType<typeof random>) {
     submitChange(commandOf(row)!, text);
   };
   const submitChange = (commandId: string, text?: string) => {
-    const key = `change-${String((changeCount += 1))}`;
-    report({ type: 'changed', key, commandId, text });
-    const change = input.changes.find((next) => next.key === key);
-    if (!change) return;
-    if (text === undefined) removals.add(commandId);
-    sendChange(change);
+    const pressed = { key: nextChange(), commandId, text };
+    const answered = changeMessage(tab.owner, tab.changing, pressed);
+    if (answered && text === undefined) removals.add(commandId);
   };
+  const nextChange = () => `change-${String((changeCount += 1))}`;
   let changeCount = 0;
   const finish = (command = commands.find(({ state }) => state === 'running')) => {
     if (command) command.state = pick(3) ? 'ran' : 'lost';
@@ -598,7 +673,7 @@ function world(pick: ReturnType<typeof random>) {
     command.state = 'parked';
   };
 
-  const steps: Record<string, () => void> = {
+  const steps: Record<string, () => void | Promise<void>> = {
     send: () => {
       // Equal texts are ordinary: "yes", "continue". And whoever interrupts and gets no answer often
       // does the same once more.
@@ -667,12 +742,8 @@ function world(pick: ReturnType<typeof random>) {
     pressChange: () => {
       const change = oneOf(input.changes);
       if (!change) return;
-      const before = input;
       if (pick(2)) report({ type: 'change-discarded', key: change.key });
-      else if (change.anew) submitChange(change.commandId, change.text);
-      else report({ type: 'change-repeated', key: change.key });
-      if (input !== before && input.changes.some(({ key }) => key === change.key))
-        sendChange(change, false);
+      else void repeatChange(tab.owner, tab.changing, change.key, nextChange());
     },
     changeElsewhere: () => {
       const command = waits(() => true);
@@ -717,7 +788,7 @@ function world(pick: ReturnType<typeof random>) {
         ({ id, delivery }) => id === command?.key && delivery.phase === 'unconfirmed',
       );
       if (!unheard) return;
-      steps.run!();
+      void steps.run!();
       signInAgain();
     },
     finish: () => finish(),
@@ -757,7 +828,7 @@ function world(pick: ReturnType<typeof random>) {
     readReviews: () => {
       const from = page;
       const rows = reviews();
-      void wait(() => reportReviews(rows, from));
+      wait(() => reportReviews(rows, from)).catch(() => undefined);
     },
     /** Not in the middle of a question, because then the server would contradict itself. */
     access: () => {
@@ -778,6 +849,7 @@ function world(pick: ReturnType<typeof random>) {
       }
     },
     reopen,
+    cutOff,
     signInHere: () => {
       signInAgain();
       signIn.browser += 1;
@@ -791,7 +863,7 @@ function world(pick: ReturnType<typeof random>) {
     pending = pending.filter((row) => row !== next);
     next?.answer();
   };
-  const rare = ['expire', 'signInHere', 'signInElsewhere', 'reopen'];
+  const rare = ['expire', 'signInHere', 'signInElsewhere', 'reopen', 'cutOff'];
   const names = Object.keys(steps);
   /** Answers are as frequent as everything else together. */
   const any = () => {
@@ -802,12 +874,13 @@ function world(pick: ReturnType<typeof random>) {
     step: async (name = any()) => {
       listed = false;
       if (name === 'answer') answer();
-      else steps[name]!();
-      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      else await steps[name]!();
+      await quiet();
       return name;
     },
     look: () => ({
       input,
+      saved,
       page,
       signIn: signIn.server,
       commands,
@@ -1385,8 +1458,8 @@ it('offers a way to the end of every edit and removal, whatever became of its me
 
 it('is changed by a reload only where a request lost its page', async () => {
   const underWay = ['sending', 'checking'];
-  await everyStep((_before, { input }, story) => {
-    const reloaded = restoredInput(JSON.parse(JSON.stringify(savedInput(input))));
+  await everyStep((_before, { input, saved }, story) => {
+    const reloaded = restoredInput(JSON.parse(saved));
     const expected = input.messages.map((message) =>
       underWay.includes(message.delivery.phase)
         ? ({ ...message, delivery: { phase: 'unconfirmed' } } as InputMessage)

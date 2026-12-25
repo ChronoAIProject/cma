@@ -82,7 +82,7 @@ interface QueueActions {
   readonly onRefresh?: (item: QueuedMessageItem) => Promise<void>;
   readonly uploadAttachment?: UploadAttachment;
 }
-/** `saving`: nobody sees it, but its text comes back if the edit never leaves the page. */
+/** `saving`: nobody sees it, but its text comes back if the press was not taken or not saved. */
 type EditorState = 'open' | 'saving';
 /** The response is not known before the list has named the message. */
 const keyOf = (item: QueuedMessageItem) => item.commandId;

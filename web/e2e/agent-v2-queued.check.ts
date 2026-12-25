@@ -127,6 +127,7 @@ for (const theme of ['light', 'dark']) {
       await page.getByRole('button', { name: 'Save', exact: true }).click();
       const saved = page.getByRole('textbox', { name: 'Edit awaiting confirmation' });
       await expect(saved).toHaveValue(text);
+      await expect.poll(() => edits.length).toBe(1);
       await page.reload();
       await expect(saved).toHaveValue(text);
       await expect(saved).toHaveAttribute('readonly', '');
@@ -180,6 +181,56 @@ for (const theme of ['light', 'dark']) {
     }
   });
 }
+
+test('LOCAL: keep a saved edit that a reload cuts off before it leaves', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  fixture.queued.enabled = true;
+  fixture.append(
+    { type: 'turn_started', turn_sequence: 1 },
+    { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
+  );
+  const text = 'Revised instruction';
+  const edits: unknown[] = [];
+  let answering = true;
+  try {
+    await fixture.route(page, baseURL!);
+    await page.route('**/responses/resp_1/queued-input', async (route) => {
+      edits.push((route.request().postDataJSON() as { text: string }).text);
+      await route.fulfill({ status: 503, json: {} });
+    });
+    // The page asks who is signed in before every edit.
+    await page.route('**/auth/session', (route) =>
+      answering ? route.fallback() : new Promise<void>(() => undefined),
+    );
+    await page.goto('/agents/agt_contract');
+    await page
+      .getByRole('textbox', { name: 'Message', exact: true })
+      .fill('Original queued message');
+    await page.getByRole('button', { name: 'Queue message', exact: true }).click();
+    await page.getByRole('button', { name: 'Edit queued message content' }).click();
+    await page.getByRole('textbox', { name: 'Queued message', exact: true }).fill(text);
+    answering = false;
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    // Whether the page still notices that the check was cut off differs from one reload to the next.
+    const saved = page.getByRole('textbox', {
+      name: /^(Edit awaiting confirmation|Unapplied edit)$/,
+    });
+    await expect(saved).toHaveValue(text);
+    answering = true;
+    await page.reload();
+    await expect(saved).toHaveValue(text);
+    expect(edits).toEqual([]);
+    await page.getByRole('button', { name: 'Retry edit', exact: true }).click();
+    await expect.poll(() => edits).toEqual([text]);
+    await expect(saved).toHaveValue(text);
+    expect(fixture.writes).toHaveLength(1);
+  } finally {
+    await fixture.close(page);
+  }
+});
 
 for (const theme of ['light', 'dark']) {
   test(`LOCAL ${theme}: cancel a queued message and recover its exact lost receipt`, async ({

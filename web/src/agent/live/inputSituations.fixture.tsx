@@ -332,8 +332,15 @@ export async function openStage(options: StageOptions = {}) {
       await act(async () => window.dispatchEvent(new Event(offline ? 'offline' : 'online')));
       await settle();
     },
-    /** A page load: storage stays, everything in memory is new. */
-    async reload() {
+    /**
+     * A page load: storage stays, everything in memory is new. A browser can let the requests under
+     * way fail first, while the page before still runs and saves what it makes of that.
+     */
+    async reload(cutsOff = false) {
+      if (cutsOff) {
+        service.cutOff();
+        await settle();
+      }
       view.unmount();
       await settle();
       client = service.connect(options.recovery);

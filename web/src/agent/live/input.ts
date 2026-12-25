@@ -268,9 +268,7 @@ export type ChangeResult =
       readonly retryAt?: number;
       readonly anew?: true;
     }
-  | { readonly state: 'unknown' }
-  /** It never left the page, and its text still stands where it was written. */
-  | { readonly state: 'withdrawn' };
+  | { readonly state: 'unknown' };
 
 type MessageEvent =
   /** Find out what became of it, for a person or right after a request without an answer. */
@@ -812,11 +810,6 @@ function afterStatus(
   return after({ notice, unread: undefined, ...gone });
 }
 
-function waitsStill(input: Input, { commandId }: QueueChange) {
-  const delivery = withCommand(input, commandId)?.delivery;
-  return delivery?.phase === 'accepted' && delivery.waiting !== undefined;
-}
-
 /** Whether this tab asked for its removal and was not refused. */
 const removedHere = ({ changes }: Input, removed: string) =>
   changes.some(
@@ -880,9 +873,6 @@ function afterChange(input: Input, event: ChangeEvent, now: number): Input {
     case 'change-answered': {
       if (change.phase !== 'sending') return input;
       const { result } = event;
-      // If the message has gone on meanwhile, nobody can edit it any more, and the text stays here.
-      if (result.state === 'withdrawn')
-        return waitsStill(input, change) ? replace() : replace({ ...change, phase: 'refused' });
       if (result.state === 'applied') return applied(replace(), change, result.revision);
       const { state, ...why } = result;
       return replace({ ...change, reason: undefined, retryAt: undefined, ...why, phase: state });

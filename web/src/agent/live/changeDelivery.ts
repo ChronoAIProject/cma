@@ -25,13 +25,14 @@ type Changed = Omit<Extract<InputEvent, { type: 'changed' }>, 'type'>;
 
 /**
  * Without a text it removes the message. Gives nothing if the press was not taken, and fails if the
- * text is too long, the browser cannot save it, or the edit never left the page. Then the text
- * stays where it is written.
+ * text is too long or the browser cannot save it. Then the text stays where it is written. From
+ * then on it stands at its message, also if it never leaves the page: a reload cuts off the check
+ * before it, and the saved edit is the only copy that a reload keeps.
  */
 export function changeMessage(owner: InputOwner, server: ChangeServer, changed: Changed) {
   if (changed.text !== undefined) requireLength(changed.text);
   if (!owner.request({ type: 'changed', ...changed })) return undefined;
-  return submit(owner, server, changed.key, changed.text === undefined ? 'none' : 'written');
+  return submit(owner, server, changed.key);
 }
 
 /**
@@ -47,17 +48,16 @@ export async function repeatChange(
   const { commandId, text, anew } = owner.state().changes.find((row) => row.key === key) ?? {};
   if (anew && commandId !== undefined) {
     if (owner.request({ type: 'changed', key: nextKey, commandId, text }))
-      await submit(owner, server, nextKey, 'none');
+      await submit(owner, server, nextKey);
   } else if (owner.request({ type: 'change-repeated', key }))
     await submit(owner, server, key, 'unanswered');
 }
 
-/** `written`: the text still stands in the editor, so an edit that never left goes back there. */
 async function submit(
   owner: InputOwner,
   server: ChangeServer,
   key: string,
-  earlier: 'none' | 'written' | 'unanswered',
+  earlier: 'none' | 'unanswered' = 'none',
 ) {
   const change = owner.state().changes.find((row) => row.key === key);
   if (!change) return;
@@ -70,15 +70,8 @@ async function submit(
     result = { state: 'applied', revision: await server.change(change) };
   } catch (error) {
     if (isIdentityChanged(error)) return owner.accountChanged();
-    if (!sent && earlier === 'written') {
-      owner.report({ type: 'change-answered', key, result: { state: 'withdrawn' } });
-      // Its message has gone on meanwhile, so the text stands among those that came too late.
-      if (owner.state().changes.some((row) => row.key === key)) return;
-      throw new Error(messageError(error), { cause: error });
-    }
-    const unanswered = earlier === 'unanswered';
-    const notSent = unanswered ? 'uncertain' : 'refused';
-    const answer = sent ? commandAnswer(error, unanswered ? 'unanswered' : 'none') : notSent;
+    const notSent = earlier === 'none' ? 'refused' : 'uncertain';
+    const answer = sent ? commandAnswer(error, earlier) : notSent;
     result = failed(error, answer, change);
   }
   owner.report({ type: 'change-answered', key, result });

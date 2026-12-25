@@ -131,6 +131,14 @@ async function editedOther(stage: Stage) {
   stage.service.state.changes.push(neverArrived);
   await stage.editQueued(1, 'From another tab, edited');
 }
+/** A reload cuts off the question who is signed in, which goes out before the request itself. */
+const cutOff = (act: (stage: Stage) => Promise<void>) => async (stage: Stage) => {
+  const { accountChecks } = stage.service.state;
+  accountChecks.push(() => new Promise(() => {}));
+  await act(stage);
+  expect(accountChecks).toEqual([]);
+  await stage.reload(true);
+};
 /** Nobody can say who is signed in for a while. How often the page asks meanwhile is its own affair. */
 async function withoutAccount(stage: Stage, act: () => Promise<void>) {
   const { accountChecks } = stage.service.state;
@@ -684,6 +692,74 @@ export const inputRows = {
       another: 'Send message',
       reloaded: { box: 'absent', editable: false, send: 'absent', saved: 'Hello' },
       presses: { 'Send message': [] },
+    },
+    // A reload while the page asks who is signed in. The page before still hears that this failed.
+    'a reload cuts off a message before it leaves': {
+      arrange: cutOff((stage) => stage.send('Hello')),
+      sees: {
+        box: 'Hello',
+        send: 'Send message',
+        messages: ['Not sent: CMA could not be reached. Check your connection, then try again.'],
+        saved: 'Hello',
+      },
+      another: 'Send message',
+      presses: { 'Send message': ['send "Hello", key-1'] },
+    },
+    'a reload cuts off an answer before it leaves': {
+      open: comparison,
+      arrange: cutOff(suggested()),
+      sees: {
+        messages: [
+          'Compare PostgreSQL and SQLite.',
+          `${suggestion}: Not sent: CMA could not be reached. Check your connection, then try again.`,
+        ],
+        actions: [
+          'Edit suggestion 1 before sending',
+          'Restore to draft',
+          'Copy message',
+          'Dismiss',
+        ],
+        status: ['Suggestion not sent. Try again.'],
+      },
+      received: ['Compare PostgreSQL and SQLite. (completed)'],
+      another: 'Send message',
+      presses: { 'Edit suggestion 1 before sending': [], 'Restore to draft': [] },
+    },
+    'a reload cuts off interrupt and send before it leaves': {
+      arrange: async (stage) => {
+        await whileRunning(stage);
+        await stage.chooseInterrupt();
+        await cutOff(() => stage.send('Do this first'))(stage);
+      },
+      // The page opens with "Queue" chosen.
+      sees: {
+        box: 'Do this first',
+        send: 'Queue message',
+        messages: [
+          'First',
+          'Not sent: CMA could not be reached. Check your connection, then try again.',
+        ],
+        saved: 'Do this first',
+      },
+      sent: ['send "First", key-1'],
+      received: ['First (running)'],
+      another: 'Queue message',
+      presses: { 'Queue message': ['send "Do this first", key-2'] },
+    },
+    'a reload cuts off "Try again" before it leaves': {
+      arrange: async (stage) => {
+        await answered(() => neverArrived)(stage);
+        await cutOff(() => stage.press('Try again'))(stage);
+      },
+      sees: { messages: [unanswered('Hello')], actions: ['Try again', 'Copy message', 'Dismiss'] },
+      sent: ['send "Hello", key-1', 'look up key-1', 'look up key-1'],
+      another: 'Send message',
+      reloaded: {
+        messages: [unanswered('Hello')],
+        actions: ['Try again', 'Copy message', 'Dismiss'],
+        sends: ['look up key-1'],
+      },
+      presses: { 'Try again': ['look up key-1', 'send "Hello", key-1'] },
     },
     'offline while a message is on its way, then online': {
       arrange: async (stage) => {
@@ -3843,9 +3919,18 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: ['Refresh queue', 'Cancel', 'Save'],
-        status: ['CMA had a problem on its side. Try again in a moment.'],
-        notes: ['Queued message (quiet)', '[Second, edited]'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+          'Dismiss draft',
+          'Remove queued message 1',
+        ],
+        status: [
+          'This edit was not applied. CMA had a problem on its side. Try again in a moment.',
+        ],
+        notes: refusedEdit,
       },
       sent: twoSent,
       received: ['First (running)', 'Second (queued)'],
@@ -3854,12 +3939,22 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+          'Dismiss draft',
+          'Remove queued message 1',
+        ],
+        status: [
+          'This edit was not applied. CMA had a problem on its side. Try again in a moment.',
+        ],
+        notes: refusedEdit,
       },
       presses: {
         'Refresh queue': [],
-        Cancel: [],
-        Save: ['change message 2 to "Second, edited", key-3'],
+        'Retry edit': ['change message 2 to "Second, edited", key-3'],
+        'Remove queued message 1': ['remove message 2, key-3'],
       },
     },
     'offline before an edit is saved': {
@@ -3873,15 +3968,23 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: ['Cancel', 'Save'],
-        status: ['CMA could not be reached. Check your connection, then try again.'],
-        notes: ['Queued message (quiet)', '[Second, edited]'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+          'Dismiss draft',
+          'Remove queued message 1',
+        ],
+        status: [
+          'This edit was not applied. CMA could not be reached. Check your connection, then try again.',
+        ],
+        notes: refusedEdit,
       },
       sent: twoSent,
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
       reloaded: { box: 'absent', editable: false, send: 'absent' },
-      presses: { Cancel: [], Save: [] },
+      presses: { 'Retry edit': [], 'Remove queued message 1': [] },
     },
     'offline before an edit is saved, then online': {
       arrange: async (stage) => {
@@ -3896,20 +3999,25 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: ['Cancel', 'Save'],
-        status: ['CMA could not be reached. Check your connection, then try again.'],
-        notes: ['Queued message (quiet)', '[Second, edited]'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+          'Dismiss draft',
+          'Remove queued message 1',
+        ],
+        status: [
+          'This edit was not applied. CMA could not be reached. Check your connection, then try again.',
+        ],
+        notes: refusedEdit,
       },
       sent: twoSent,
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
+      presses: {
+        'Retry edit': ['change message 2 to "Second, edited", key-3'],
+        'Remove queued message 1': ['remove message 2, key-3'],
       },
-      presses: { Cancel: [], Save: ['change message 2 to "Second, edited", key-3'] },
     },
     'an edit never arrived, and its repetition met too many requests': {
       arrange: async (stage) => {
@@ -4091,6 +4199,72 @@ export const inputRows = {
         ],
       },
       presses: { 'Refresh queue': [], 'Remove queued message 1': ['remove message 2, key-3'] },
+    },
+    'a reload cuts off an edit before it leaves': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await cutOff(() => stage.editQueued(1, 'Second, edited'))(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+          'Dismiss draft',
+          'Remove queued message 1',
+        ],
+        status: [
+          'This edit was not applied. CMA could not be reached. Check your connection, then try again.',
+        ],
+        notes: refusedEdit,
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: {
+        'Retry edit': ['change message 2 to "Second, edited", key-3'],
+        'Remove queued message 1': ['remove message 2, key-3'],
+      },
+    },
+    'a reload cuts off "Retry edit" before it leaves': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        await cutOff(() => stage.press('Retry edit'))(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
+        status: [editUnconfirmed],
+        notes: openEdit,
+      },
+      sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Retry edit': ['change message 2 to "Second, edited", key-3'] },
+    },
+    'a reload cuts off a removal before it leaves': {
+      arrange: async (stage) => {
+        await withQueued(stage);
+        await cutOff(() => stage.press('Remove queued message 1'))(stage);
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Dismiss', 'Remove queued message 1'],
+        status: [
+          'This message was not removed. It may still be sent. CMA could not be reached. Check your connection, then try again.',
+        ],
+      },
+      sent: twoSent,
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-3'] },
     },
     'offline before a message is removed': {
       arrange: async (stage) => {

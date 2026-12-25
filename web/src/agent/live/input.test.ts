@@ -1505,16 +1505,6 @@ describe('edits and removals of waiting messages', () => {
       ]);
   });
 
-  it('is gone if it never left the page, unless its message has gone on meanwhile', () => {
-    const editing = change(waiting, edit);
-    const back = answer('edit-1', { state: 'withdrawn' });
-    expect(change(editing, back).changes).toEqual([]);
-    for (const event of [listed(), observed('review'), shown(11, 'Hello', 'cmd-1')])
-      expect(change(editing, event, back).changes).toMatchObject([
-        { text: 'Better', phase: 'refused' },
-      ]);
-  });
-
   it('keeps why a removal was refused, and the time that the server named', () => {
     const busy = { state: 'refused', reason: 'Too many.', retryAt: NOW + 40 } as const;
     const refused = change(waiting, remove, answer('remove-1', busy));

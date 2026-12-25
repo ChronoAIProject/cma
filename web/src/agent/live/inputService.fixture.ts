@@ -79,7 +79,8 @@ async function problem(refused: Response) {
 const never = () => new Promise<Response>(() => {});
 const lost = () => Promise.reject(new TypeError('connection closed'));
 /** The same after the client has read it. */
-const unreachable = () => Promise.reject(new TransportError('cannot reach the control plane'));
+const closed = () => new TransportError('cannot reach the control plane');
+const unreachable = () => Promise.reject(closed());
 
 /** Both lists of the server have at most this many rows on a page, and by default as many. */
 const PAGE = 4;
@@ -616,7 +617,26 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
     return refusal(404, 'not_found');
   };
 
-  const fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+  /** What the present page has under way. When a page goes away, the browser lets all of it fail. */
+  let visit = new AbortController();
+  const whileOpen = <T>(request: () => Promise<T>, error = new TypeError('Failed to fetch')) => {
+    const { signal } = visit;
+    return new Promise<T>((resolve, reject) => {
+      const fail = () => reject(error);
+      if (signal.aborted) return fail();
+      signal.addEventListener('abort', fail, { once: true });
+      request().then(resolve, reject);
+    });
+  };
+  const fetch = (input: RequestInfo | URL, init?: RequestInit) => {
+    const { signal } = visit;
+    return whileOpen(async () => {
+      const response = await reply(input, init);
+      if (!response.headers.get('content-type')?.includes('event-stream')) return response;
+      return new Response(response.body!.pipeThrough(new TransformStream(), { signal }), response);
+    });
+  };
+  const reply = async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'https://cma.test');
     record(
       `${init?.method ?? 'GET'} ${url.pathname}`,
@@ -629,9 +649,10 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
 
   /** A page load. Everything the previous page kept in memory is gone. */
   const connect = (recovery?: RecoveryPolicy): CmaWebClient => {
+    visit = new AbortController();
     const sdk = createClient({ fetch });
-    const online = async <T>(value: () => T) =>
-      (state.offline ? unreachable() : value()) as Promise<T>;
+    const online = <T>(value: () => T) =>
+      whileOpen(async () => (state.offline ? unreachable() : value()) as Promise<T>, closed());
     const requireReadable = () => {
       const { unreadable } = state;
       if (unreadable)
@@ -651,7 +672,8 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
       taskExperience: taskExperience(VIEWER),
       agentTransport: createAgentTransport(sdk, {
         storage: tabStorage(),
-        currentUser: () => state.accountChecks.shift()?.() ?? online(() => state.viewer),
+        currentUser: () =>
+          whileOpen(() => state.accountChecks.shift()?.() ?? online(() => state.viewer), closed()),
         recovery,
       }),
       readAgent: (agent) =>
@@ -742,6 +764,7 @@ export function inputService(protocol: 'v2' | 'v1' = 'v2') {
 
   return {
     fetch,
+    cutOff: () => visit.abort(new TypeError('Failed to fetch')),
     state,
     requests,
     admitted,
