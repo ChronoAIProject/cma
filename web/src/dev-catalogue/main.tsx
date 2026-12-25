@@ -1,4 +1,3 @@
-import '../styles/app.css';
 import { createRoot } from 'react-dom/client';
 import { useEffect, useState } from 'react';
 import { Button } from '../ui/Button';
