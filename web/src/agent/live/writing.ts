@@ -1,4 +1,5 @@
 import { currentSignIn } from '../../state/signIn';
+import { stoppedMessage } from '../controllerError';
 import type { AgentResourceState } from '../controllerTypes';
 import type { Connected, MessageRequests, OpenConversation } from './connection';
 import { hasStarted, noInput, type Input, type InputBlock } from './input';
@@ -185,6 +186,7 @@ export class Writing {
         submit: (message, rekeyed) => this.watched(() => requests.submit(message, rekeyed)),
         check,
         requireAccess: () => this.requireAccess(signal),
+        stopped: () => stoppedMessage(this.owner.state()),
       },
       questions: this.questions(requests, signal),
     };

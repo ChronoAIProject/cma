@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, createClient, TransportError, type V2CommandStatus } from '@cma/client';
 import { deferred } from '../../data/testing/deferred.test-support';
 import { retrySentence } from '../../vocabulary/limits';
+import { MESSAGE_REFUSED, messageError } from '../controllerError';
 import { IdentityChangedError } from '../transport/identity';
 import {
   changeInput,
@@ -216,16 +217,14 @@ describe('what went wrong before', () => {
     ],
     [404, 'response_not_found', 'Not sent', /^You can’t reach this Agent right now\. Check your/],
     [409, 'agent_command_admission_conflict', 'Awaiting confirmation', /^The Agent changed while/],
-    // Without words for a person, the status has to be enough.
-    [422, 'a_code_that_nobody_knows', 'Not sent', undefined],
+    [422, 'a_code_that_nobody_knows', 'Not sent', /^CMA didn’t take this message\. Check the/],
     [409, 'a_code_that_nobody_knows', 'Awaiting confirmation', /^We can’t confirm this message/],
   ])('never shows the server’s own words: %i %s', async (status, code, said, text) => {
     const page = openPage();
     const { server } = scripted(page, { submit: [problem(status, code)] });
     await sendMessage(page.owner, server, pressed('key-1', 'Hello'));
     expect(page.view().status).toBe(said);
-    if (text) expect(page.view().text).toMatch(text);
-    else expect(page.view().text).toBeUndefined();
+    expect(page.view().text).toMatch(text);
   });
 
   it('keeps a refused text while other text is in the box, also after a reload', async () => {
@@ -256,6 +255,35 @@ describe('what went wrong before', () => {
       expect(requests).toEqual(['send key-1']);
     },
   );
+
+  describe('the reason of a refusal', () => {
+    const stopped = () => 'It has stopped.';
+    const reasonOf = async (error: ApiError, known?: () => string | undefined) => {
+      const page = openPage();
+      const { server } = scripted(page, { submit: [error] });
+      await sendMessage(page.owner, { ...server, stopped: known }, pressed('key-1', 'Hello'));
+      return page.view().text;
+    };
+
+    it.each([400, 404, 410, 413, 422])('is not missing for an unknown code: %i', async (status) => {
+      const error = problem(status, 'a_code_that_nobody_knows');
+      expect(await reasonOf(error, stopped)).toBe(MESSAGE_REFUSED);
+    });
+
+    it.each(['agent_command_not_admissible', 'agent_not_ready'])(
+      'says that the Agent has stopped, as soon as the page knows it: %s',
+      async (code) => {
+        const error = problem(409, code);
+        expect(await reasonOf(error, stopped)).toBe('It has stopped.');
+        expect(await reasonOf(error, () => undefined)).toBe(messageError(error));
+      },
+    );
+
+    it('does not put another refusal down to that', async () => {
+      const error = problem(422, 'invalid_response_input');
+      expect(await reasonOf(error, stopped)).toBe(messageError(error));
+    });
+  });
 
   it('keeps the command that stops the response, because Stop follows it', async () => {
     const page = openPage();

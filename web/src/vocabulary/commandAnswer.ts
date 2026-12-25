@@ -21,7 +21,7 @@ const keyTaken = new Set([
  * The server finds the earlier request by its key before it gives one of these, so they are
  * certain even after a lost answer. Their status alone would not be.
  */
-const refusedAfterLookup = new Set([
+export const refusedAfterLookup: ReadonlySet<string> = new Set([
   // 409
   'agent_command_not_admissible',
   'agent_not_ready',

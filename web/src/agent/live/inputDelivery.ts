@@ -5,7 +5,7 @@
 import { ApiError, type V2CommandStatus } from '@cma/client';
 import { commandAnswer } from '../../vocabulary/commandAnswer';
 import { limitMessage } from '../../vocabulary/limits';
-import { MESSAGE_NOT_SENT, messageError } from '../controllerError';
+import { MESSAGE_NOT_SENT, MESSAGE_REFUSED, messageError } from '../controllerError';
 import { isIdentityChanged } from '../transport/identity';
 import { commandOutcome, type QueuedInputOutcome } from '../transport/queuedCommandOutcomes';
 import {
@@ -71,6 +71,8 @@ export interface InputServer {
   readonly check: () => Promise<void>;
   /** Fails if this person may not write to the Agent now. A question needs no such right. */
   readonly requireAccess?: () => Promise<void>;
+  /** Why the Agent takes no message, if the page already knows that it has stopped. */
+  readonly stopped?: () => string | undefined;
   /**
    * Makes one request, the identical one for the same message every time, and gives what the
    * server admitted, or nothing if the route names no command. It fails with the answer to that
@@ -231,7 +233,7 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
       return id;
     };
     const admitted = await server.submit(message, rekeyed).catch(async (error: unknown) => {
-      const refusal = refused(error, earlier, sent);
+      const refusal = refused(error, earlier, sent, server);
       if (refusal) {
         first = { error, refusal };
         await requireNoCopy(owner, server, id, earlier);
@@ -244,7 +246,7 @@ async function submit(owner: InputOwner, server: InputServer, pressed: string, e
     let failed: Refused | Unanswered;
     if (first && first.error === error) failed = first.refusal;
     else {
-      failed = refused(error, earlier, sent) ?? (await unanswered(error, server));
+      failed = refused(error, earlier, sent, server) ?? (await unanswered(error, server));
       const retryAt = Math.max(first?.refusal.retryAt ?? 0, failed.retryAt ?? 0);
       if (retryAt > 0) failed = { ...failed, retryAt };
     }
@@ -306,13 +308,26 @@ async function unanswered(error: unknown, server: InputServer): Promise<Unanswer
 const answerIn = (error: unknown) =>
   error instanceof FollowingRequestNotSentError ? error.cause : error;
 
-function refused(error: unknown, earlier: Earlier, sent: boolean): Refused | undefined {
+/** The server answers so if the Agent has stopped, but not only then. */
+const perhapsStopped = new Set(['agent_command_not_admissible', 'agent_not_ready']);
+
+/** Always with a reason, because the person has to decide what to do with the text. */
+function refused(
+  error: unknown,
+  earlier: Earlier,
+  sent: boolean,
+  { stopped }: Pick<InputServer, 'stopped'>,
+): Refused | undefined {
   const certain =
     !sent || error instanceof FollowingRequestNotSentError
       ? earlier === 'none'
       : commandAnswer(error, earlier) === 'refused';
   if (!certain) return;
-  if (error instanceof ApiError) return { state: 'refused', ...stated(error) };
+  if (error instanceof ApiError) {
+    const { reason = MESSAGE_REFUSED, retryAt } = stated(error);
+    const known = perhapsStopped.has(error.code ?? '') ? stopped?.() : undefined;
+    return { state: 'refused', reason: known ?? reason, retryAt };
+  }
   const answer = answerIn(error);
   const retryAt = answer instanceof ApiError ? stated(answer).retryAt : undefined;
   return { state: 'refused', reason: messageError(error), retryAt };

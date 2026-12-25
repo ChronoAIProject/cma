@@ -6,6 +6,7 @@ import { AGENT_DETAIL } from '../../test/agent';
 import { BOOTSTRAP_AGENT, bootstrapSandbox } from '../../test/bootstrap';
 import { sandboxFixture } from '../../test/hierarchy';
 import { attachmentMessage, type DraftAttachment } from '../attachments';
+import { MESSAGE_REFUSED } from '../controllerError';
 import { saveAgentDraft } from '../draftStorage';
 import { agentTransportJournal } from '../transport/journal';
 import { refusal, VIEWER, type Answer, type InputService } from './inputService.fixture';
@@ -59,6 +60,17 @@ const answered = (answer: () => Answer) => async (stage: Stage) => {
 };
 const refused = (status: number, code: string, retryAfter?: number) =>
   answered(() => notAdmitted(refusal(status, code, retryAfter)));
+
+/** The conversation says that the Agent has stopped, and only then the refusal arrives. */
+async function stoppedMeanwhile(stage: Stage) {
+  let answer!: (response: Response) => void;
+  stage.service.answers.push(notAdmitted(new Promise<Response>((resolve) => (answer = resolve))));
+  await stage.send('Hello');
+  stage.service.history('agt_1').add({ type: 'stopped', reason: 'Owner requested stop' });
+  await stage.settle();
+  answer(refusal(409, 'agent_command_not_admissible'));
+  await stage.settle();
+}
 
 async function whileRunning(stage: Stage) {
   await stage.send('First');
@@ -462,6 +474,33 @@ export const inputRows = {
       sent: ['send "Hello", key-1'],
       another: 'Send message',
       presses: { 'Send message': ['send "Hello", key-2'] },
+    },
+    'refused, because the Agent stopped while the message was on its way': {
+      arrange: stoppedMeanwhile,
+      sees: {
+        box: 'Hello',
+        editable: false,
+        messages: [
+          'Not sent: This Agent has stopped and cannot be restarted. To end only the current turn, use Stop response in the message composer.',
+        ],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: '-',
+    },
+    'refused, because the Agent stopped, and it can be restarted': {
+      open: {
+        before: ({ state }) => (state.detail = { ...state.detail, restartAvailable: true }),
+      },
+      arrange: stoppedMeanwhile,
+      sees: {
+        box: 'Hello',
+        editable: false,
+        messages: ['Not sent: This Agent has stopped. Use Restart Agent to continue.'],
+        saved: 'Hello',
+      },
+      sent: ['send "Hello", key-1'],
+      another: '-',
     },
     'refused, the budget is used up': {
       arrange: refused(402, 'owner_budget_exhausted'),
@@ -988,7 +1027,7 @@ export const inputRows = {
       arrange: interrupted(() => notAdmitted(refusal(422, 'invalid_control_target'))),
       sees: {
         send: 'Stop response',
-        messages: ['First', 'Do this first: Not sent'],
+        messages: ['First', `Do this first: Not sent: ${MESSAGE_REFUSED}`],
         actions: ['Restore to draft', 'Copy message', 'Dismiss'],
       },
       sent: ['send "First", key-1', 'stop response 1 and send "Do this first", key-2'],
@@ -1748,7 +1787,9 @@ export const inputRows = {
       open: older,
       arrange: refused(409, 'agent_not_ready'),
       sees: {
-        messages: ['Hello: Not sent'],
+        messages: [
+          'Hello: Not sent: The Agent can’t take messages right now. Check its status, then try again.',
+        ],
         actions: ['Restore to draft', 'Copy message', 'Dismiss'],
       },
       sent: ['send (older protocol) "Hello", key-1'],
@@ -2108,11 +2149,11 @@ export const inputRows = {
     'shared Agent on the older protocol: refused, invalid text': {
       open: { shared: true, protocol: 'v1' },
       arrange: refused(422, 'invalid_agent_request'),
-      sees: { box: 'Hello', send: 'Send message', messages: ['Not sent'] },
+      sees: { box: 'Hello', send: 'Send message', messages: [`Not sent: ${MESSAGE_REFUSED}`] },
       sent: ['send (shared page) "Hello", key-1'],
       another: 'Send message',
       reloaded: {
-        messages: ['Hello: Not sent'],
+        messages: [`Hello: Not sent: ${MESSAGE_REFUSED}`],
         actions: ['Restore to draft', 'Copy message', 'Dismiss'],
       },
       presses: { 'Send message': ['send (shared page) "Hello", key-2'] },

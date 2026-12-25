@@ -1,5 +1,11 @@
 import type { AgentController, AgentResourceState } from './controllerTypes';
 import { transientReadFailure } from './loadAgent';
+import { currentAgentStatus } from './status';
+import {
+  RESTART_AVAILABLE_MESSAGE,
+  STOP_RESPONSE_GUIDANCE,
+  STOPPED_AGENT_MESSAGE,
+} from './stopAgentCopy';
 import { ApiError, SandboxFundingError } from '@cma/client';
 import { IdentityChangedError, isIdentityChanged } from './transport/identity';
 import { approvalBaselineMessage } from './transport/approvalBaseline';
@@ -12,6 +18,10 @@ export const WORKSPACE_READ_RECONNECTING =
   'Workspace status is temporarily unavailable (HTTP 503). Reconnecting.';
 
 export const MESSAGE_NOT_SENT = 'Your message wasn’t sent. Please try again.';
+
+/** For a message that the server refused with a code that this page does not know. */
+export const MESSAGE_REFUSED =
+  'CMA didn’t take this message. Check the conversation, then change it or send it again.';
 
 const expiredSignIn = 'Your sign-in has expired. Reload the page to sign in again.';
 const deniedAccess = 'You do not have access to this Agent.';
@@ -74,6 +84,7 @@ const messageProblems: Readonly<Record<string, string>> = {
     'The Agent can’t take this message. It may be too long. Change it, then send it again.',
   agent_command_not_admissible:
     'The Agent didn’t take this message. Check its status and the conversation, then try again.',
+  agent_not_ready: 'The Agent can’t take messages right now. Check its status, then try again.',
   agent_command_admission_conflict: 'The Agent changed while your message was on its way.',
   agent_command_key_conflict:
     'CMA may already have received this message. Check the conversation before you send it again.',
@@ -84,6 +95,18 @@ const messageProblems: Readonly<Record<string, string>> = {
 export function messageError(error: unknown): string {
   const problem = error instanceof ApiError ? messageProblems[error.code ?? ''] : undefined;
   return problem ?? errorMessage(error);
+}
+
+/** Why the Agent takes no message, if the page already knows that it has stopped. */
+export function stoppedMessage(current: AgentResourceState): string | undefined {
+  if (
+    current.status !== 'ready' ||
+    currentAgentStatus(current.detail, current.conversation) !== 'stopped'
+  )
+    return;
+  return current.detail.restartAvailable
+    ? RESTART_AVAILABLE_MESSAGE
+    : `${STOPPED_AGENT_MESSAGE} ${STOP_RESPONSE_GUIDANCE}`;
 }
 
 export function errorMessage(error: unknown): string {
