@@ -65,7 +65,10 @@ function prepare(before: Partial<ConversationState> = {}, accountCheckMs = 0, lo
   const owner = {
     queue: vi.fn<QueueOwner['queue']>(() => queue),
     showList: vi.fn<QueueOwner['showList']>(),
-    showReviews: vi.fn<QueueOwner['showReviews']>(),
+    listStarts: vi.fn<QueueOwner['listStarts']>(),
+    reviewsLeave: vi.fn<QueueOwner['reviewsLeave']>(),
+    held: vi.fn<QueueOwner['held']>(),
+    showReviews: vi.fn<QueueOwner['showReviews']>(() => false),
     worksForUs: vi.fn(() => false),
     changed: vi.fn(),
     identityChanged: vi.fn((error: unknown): boolean => {
@@ -389,6 +392,34 @@ describe('a list that cannot be read', () => {
     expect(h.readAt).toEqual([0, 15_000]);
   });
 
+  it('tells the owner about each attempt in the step in which it starts', async () => {
+    const h = prepare();
+    const readBefore: number[] = [];
+    h.listStarts.mockImplementation(() => void readBefore.push(h.readAt.length));
+    h.answer.mockRejectedValueOnce(down()).mockRejectedValueOnce(new ApiError(404, 'Not found'));
+    h.answer.mockResolvedValue([]);
+    await h.open();
+    await advance(60_000);
+    expect(h.readAt).toEqual([0, 2000, 32_000]);
+    // Before the request, so that other questions share its checks of the account.
+    expect(readBefore).toEqual([0, 1, 2]);
+  });
+
+  it('shares a time that the server named for this or for another question', async () => {
+    const h = prepare();
+    h.answer.mockRejectedValueOnce(busy(15_000)).mockRejectedValueOnce(down());
+    await h.open();
+    expect(h.held).toHaveBeenCalledExactlyOnceWith(15_000);
+    await advance(15_000);
+    expect(h.readAt).toEqual([0, 15_000]);
+    expect(h.held).toHaveBeenCalledOnce();
+    h.watch.hold(50_000);
+    await advance(34_999);
+    expect(h.readAt).toEqual([0, 15_000]);
+    await advance(1);
+    expect(h.readAt).toEqual([0, 15_000, 50_000]);
+  });
+
   it('says nothing if the server does not know the list, and asks again later', async () => {
     const h = prepare(running);
     h.answer.mockRejectedValue(new ApiError(404, 'Not found'));
@@ -503,6 +534,39 @@ describe('messages that need a look', () => {
     await h.open();
     expect(h.reviewedAt).toEqual([0, 60_000]);
     expect(h.readAt).toEqual([0, 60_000, 65_000]);
+  });
+
+  it('asks once a minute, and on each return, while only this list can end a look', async () => {
+    const h = prepare();
+    h.showReviews.mockReturnValue(true);
+    h.reviews.mockResolvedValue(['cmd_7']);
+    await h.open();
+    await advance(120_000);
+    expect(h.reviewedAt).toEqual([0, 60_000, 120_000]);
+    // A failure does not end it, and brings nothing forward but the two attempts after it.
+    h.reviews.mockRejectedValue(new ApiError(403, 'Forbidden'));
+    await advance(120_000);
+    expect(h.reviewedAt.slice(3)).toEqual([180_000, 240_000]);
+    h.reviews.mockResolvedValue(['cmd_7']);
+    h.watch.permit();
+    await advance(5000);
+    await h.open();
+    expect(h.reviewedAt.slice(5)).toEqual([245_000]);
+    h.showReviews.mockReturnValue(false);
+    await advance(600_000);
+    expect(h.reviewedAt.slice(6)).toEqual([305_000]);
+    h.watch.permit();
+    await h.open();
+    expect(h.reviewedAt).toHaveLength(7);
+  });
+
+  it('says when its request leaves, because a newer status counts more', async () => {
+    const h = prepare({}, 50);
+    void h.open();
+    await advance(49);
+    expect(h.reviewsLeave).not.toHaveBeenCalled();
+    await advance(1);
+    expect(h.reviewsLeave).toHaveBeenCalledOnce();
   });
 
   it('shares the checks of the account with the list', async () => {

@@ -29,16 +29,18 @@ function open({
   };
   const change = vi.fn<MessageList['server']['change']>().mockResolvedValue(5);
   const refresh = vi.fn();
+  const lookAgain = vi.fn();
   const conversation = conversationFromTranscript({ agentId: 'agt_1', turns: [], throughSeq: 0 });
   const messages = new AgentMessages(
     store,
     servers,
     servers,
     async () => conversation,
-    withList ? { server: { check, change }, refresh } : undefined,
+    withList ? { server: { check, change }, refresh, lookAgain, hold: vi.fn() } : undefined,
   );
   messages.permit(true);
-  return { messages, store, submit, status, change, refresh, input: () => store.state() };
+  const mocks = { submit, status, change, refresh, lookAgain };
+  return { messages, store, ...mocks, input: () => store.state() };
 }
 
 describe('a press', () => {
@@ -93,6 +95,22 @@ describe('a page with the list of what waits', () => {
     // The new message is not in the list, so it has to be asked about.
     page.messages.showList([{ ...listed, revision: 5, text: 'Earlier' }]);
     await settle();
+    expect(page.status).toHaveBeenCalledOnce();
+  });
+
+  it('reads the list too when a person asks about a message', async () => {
+    const page = open();
+    page.messages.send('Hello');
+    await settle();
+    page.messages.showList([]);
+    await settle();
+    const { id, delivery } = page.input().messages[0]!;
+    const commandId = delivery.phase === 'accepted' ? delivery.commandId : '';
+    page.messages.showReviews([commandId]);
+    page.status.mockClear();
+    expect(page.lookAgain).not.toHaveBeenCalled();
+    await page.messages.act(id, 'status');
+    expect(page.lookAgain).toHaveBeenCalledOnce();
     expect(page.status).toHaveBeenCalledOnce();
   });
 

@@ -287,29 +287,34 @@ export interface StatusServer extends Pick<InputServer, 'check'> {
 /**
  * Asks once what became of an accepted message. The caller repeats it until the message has an
  * end. Without an answer the message stays as it is, and it says so if it stands on the page.
+ * `pressed`: a person waits for the answer. Then it also says so if this person may not ask now,
+ * which is no news about the message otherwise.
  */
 export async function askForEnd(
   owner: Pick<InputOwner, 'report' | 'accountChanged'>,
   server: StatusServer,
   commandId: string,
+  pressed = false,
 ) {
   let answer = await statusOf(owner, server, commandId);
   if (answer === 'not found') {
     // The server says the same about a command that it does not know and about an Agent that
     // this person may not read now. Access can also be back since then, so it is asked again.
-    if (!(await server.readable().catch(() => false))) return;
-    answer = await statusOf(owner, server, commandId);
+    const readable = await server.readable().catch(() => false);
+    answer = readable ? await statusOf(owner, server, commandId) : 'no access';
   }
   if (answer === 'not found') answer = { type: 'ended', commandId, outcome: 'missing' };
+  if (answer === 'no access')
+    answer = pressed ? { type: 'observed', commandId, notice: 'unknown' } : undefined;
   if (answer) owner.report(answer);
 }
 
-/** Nothing if this person may not ask any more, which says nothing about the message. */
+/** Nothing if another account has answered. */
 async function statusOf(
   owner: Pick<InputOwner, 'accountChanged'>,
   server: StatusServer,
   commandId: string,
-): Promise<InputEvent | 'not found' | undefined> {
+): Promise<InputEvent | 'not found' | 'no access' | undefined> {
   try {
     await server.check();
     return statusEvent(commandId, await server.status(commandId));
@@ -317,7 +322,7 @@ async function statusOf(
     if (isIdentityChanged(error)) return void owner.accountChanged();
     const status = error instanceof ApiError ? error.status : undefined;
     if (status === 404) return 'not found';
-    if (status === 401 || status === 403) return undefined;
+    if (status === 401 || status === 403) return 'no access';
     return { type: 'observed', commandId, notice: 'unknown' };
   }
 }

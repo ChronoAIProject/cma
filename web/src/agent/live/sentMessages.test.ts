@@ -65,13 +65,17 @@ function open(messages = [accepted], awaitsList = false, withQuestions = true) {
     },
   };
   const lookUp = vi.fn<(id: string) => Promise<void>>().mockResolvedValue();
-  const sent = new SentMessages(store, withQuestions ? questions : undefined, lookUp, awaitsList);
+  const hold = vi.fn();
+  const list = awaitsList ? { hold } : undefined;
+  const sent = new SentMessages(store, withQuestions ? questions : undefined, lookUp, list);
   sent.permit(true);
   return {
     sent,
     asked,
     questions,
     lookUp,
+    hold,
+    state: store.state,
     report: store.report,
     says: (given: Partial<V2CommandStatus>) => void (answer = async () => command(given)),
     fails,
@@ -312,11 +316,10 @@ describe('the status of a message', () => {
   it('is asked for after a first list that could not be read', async () => {
     const lost: InputMessage = { ...accepted, id: 'key-2', delivery: { phase: 'unconfirmed' } };
     const page = open([accepted, lost], true);
-    page.says({ queue_deadline: new Date(NOW + 3_600_000).toISOString() });
     page.sent.follow();
     await settle();
     expect(page.asked).toEqual([]);
-    // While it keeps failing, only a message that was accepted since then is something new.
+    // It has no pauses of its own. Only the next attempt of the list brings the next question.
     for (const failed of [1, 2, 3]) {
       page.sent.showList();
       await settle(failed * 10_000);
@@ -328,11 +331,106 @@ describe('the status of a message', () => {
       id: 'key-2',
       result: { state: 'accepted', commandId: 'cmd-2' },
     });
+    for (const attempt of [1, 2]) {
+      page.sent.listStarts();
+      page.sent.showList();
+      await settle(attempt * 60_000);
+    }
+    expect(page.asked).toEqual([0, 60, 60, 120, 120]);
+  });
+
+  it('is asked for with the list also if it waits, but only while the list cannot be read', async () => {
+    const listed = { commandId: 'cmd-1', responseId: 'resp-1', revision: 1, text: 'Hello' };
+    const page = open([accepted], true);
+    page.sent.showList([listed]);
+    page.sent.listStarts();
     page.sent.showList();
     await settle(60_000);
+    expect(page.asked).toEqual([]);
+    page.sent.listStarts();
     page.sent.showList();
     await settle(60_000);
-    expect(page.asked).toEqual([0, 60, 60]);
+    expect(page.asked).toEqual([60]);
+    page.says({ status: 'failed', failure: 'queue_timeout' } as Partial<V2CommandStatus>);
+    page.sent.listStarts();
+    await settle();
+    expect(page.messages()).toMatchObject([{ delivery: { phase: 'ended', outcome: 'expired' } }]);
+  });
+
+  it('is not asked for while the list of reviews names a message from elsewhere', async () => {
+    const page = open([], true);
+    page.sent.showList([]);
+    expect(page.sent.showReviews(['cmd-9'])).toBe(true);
+    page.sent.showConversation({ messages: [row(11, 'Hello', '10')], cursor: 11 });
+    await settle(600_000);
+    expect(page.asked).toEqual([]);
+    // It is no longer there, so only its status says why.
+    page.says({ status: 'completed', turn_sequence: 10 });
+    expect(page.sent.showReviews([])).toBe(false);
+    await settle();
+    expect(page.asked).toEqual([600]);
+    expect(page.messages()).toEqual([]);
+    // One of this tab is asked about, because its end matters here.
+    const own = open([accepted], true);
+    own.sent.showList([]);
+    await settle();
+    own.sent.reviewsLeave();
+    expect(own.sent.showReviews(['cmd-1'])).toBe(false);
+    await settle(5000);
+    expect(own.asked).toEqual([600, 605]);
+  });
+
+  it.each([
+    ['of this tab', accepted],
+    ['from elsewhere', { id: 'cmd-1', text: 'Hello', delivery: accepted.delivery } as InputMessage],
+  ])('is newer than a list of reviews that was asked for before it: %s', async (_, message) => {
+    const page = open([message], true);
+    const notice = () => page.messages()[0]!.delivery;
+    page.sent.showList([]);
+    page.sent.reviewsLeave();
+    await settle();
+    expect(page.asked).toEqual([0]);
+    page.sent.showReviews(['cmd-1']);
+    expect(notice()).not.toHaveProperty('notice', 'review');
+    // The next list knows more than that status.
+    page.sent.reviewsLeave();
+    page.sent.showReviews(['cmd-1']);
+    expect(notice()).toHaveProperty('notice', 'review');
+  });
+
+  it.each([
+    ['of this tab', [accepted]],
+    [
+      'from elsewhere',
+      [{ id: 'cmd-1', text: 'Hello', delivery: { phase: 'accepted', commandId: 'cmd-1' } }],
+    ],
+  ] as const)('is enough to say that a message %s needs a look', async (_, messages) => {
+    // The list of the reviews can leave one out for as long as it waits for its owner.
+    const page = open([...messages], true);
+    page.says({ status: 'in_progress', review_required: true });
+    page.sent.showList([]);
+    await settle();
+    for (const later of [30_000, 30_000, 600_000]) {
+      page.sent.showReviews([]);
+      await settle(later);
+      expect(page.messages()).toMatchObject([{ delivery: { notice: 'review' } }]);
+    }
+  });
+
+  it('is not asked for before a time that the server named for the list, and the reverse', async () => {
+    const page = open([accepted], true);
+    page.sent.showList();
+    await settle();
+    expect(page.asked).toEqual([0]);
+    page.sent.hold(NOW + 40_000);
+    expect(page.state().statusRetryAt).toBe(NOW + 40_000);
+    page.sent.listStarts();
+    await settle(39_999);
+    expect(page.asked).toEqual([0]);
+    page.fails.status = new ApiError(429, 'Busy', 'rate_limited', undefined, 30_000);
+    await settle(1);
+    expect(page.asked).toEqual([0, 40]);
+    expect(page.hold).toHaveBeenCalledExactlyOnceWith(NOW + 70_000);
   });
 
   it('is asked for once a minute while the conversation stays behind', async () => {

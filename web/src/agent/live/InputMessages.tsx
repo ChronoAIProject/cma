@@ -16,7 +16,14 @@ import { recoveryOrder } from '../../ui/focus/recoveryPolicy';
 import { recoverFocus } from '../../ui/plate';
 import { presentUserMessage } from '../attachments';
 import { UserMessage } from '../UserMessage';
-import { isSent, messageView, onScreen, type Input, type MessageView } from './input';
+import {
+  isSent,
+  messageView,
+  onScreen,
+  type Input,
+  type MessageView,
+  type QueueView,
+} from './input';
 import styles from './InputMessages.module.css';
 
 export type MessageAction = MessageView['actions'][number]['type'];
@@ -25,6 +32,7 @@ export type MessageAction = MessageView['actions'][number]['type'];
 export function InputMessages({
   placement,
   input,
+  queue,
   sentElsewhere = false,
   box,
   onAction,
@@ -34,6 +42,8 @@ export function InputMessages({
   readonly placement?: string;
   /** From `useCurrentInput`. */
   readonly input: Input;
+  /** Absent if this page shows no list of what waits. */
+  readonly queue?: QueueView;
   /** The conversation shows the messages about which nobody has to decide anything. */
   readonly sentElsewhere?: boolean;
   /** A text goes back into an empty message box only. `none`: this person may not write. */
@@ -45,7 +55,7 @@ export function InputMessages({
   /** Nobody uses the focus now. Absent if a refusal never takes it. */
   readonly mayTakeFocus?: () => boolean;
 }) {
-  const { others } = onScreen(input);
+  const { others } = onScreen(input, queue);
   const rows = (sentElsewhere ? others.filter((row) => !isSent(row)) : others).map((message) => {
     const { id, text } = message;
     const view = messageView(input, message);
@@ -72,7 +82,11 @@ export function InputMessages({
       <ol className={styles.list} ref={list}>
         {rows.map(({ id, text, view }) => (
           <li key={id}>
-            <article aria-label="You" data-message-key={`local:${id}`} tabIndex={-1}>
+            <article
+              aria-label={view.showsText && text === '' ? NAMELESS : 'You'}
+              data-message-key={`local:${id}`}
+              tabIndex={-1}
+            >
               {view.showsText ? <Text text={text} /> : null}
               <div className={view.failed ? styles.failure : styles.status}>
                 {view.failed ? <IconWarningOutline16 /> : null}
@@ -182,12 +196,9 @@ function Actions({
 }
 
 /** After a page load the text comes with the conversation, which can take longer. */
+const NAMELESS = 'Previously submitted message';
 function Text({ text }: { readonly text: string }) {
-  return text === '' ? (
-    <p>Previously submitted message</p>
-  ) : (
-    <UserMessage message={presentUserMessage(text)} />
-  );
+  return text === '' ? <p>{NAMELESS}</p> : <UserMessage message={presentUserMessage(text)} />;
 }
 
 function ActionButton({

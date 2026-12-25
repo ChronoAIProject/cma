@@ -254,6 +254,27 @@ describe('a page', () => {
     expect(page.service.received()).toEqual(['Hello (queued)']);
   });
 
+  it('waits for a time that the server named for the list, also after it was left', async () => {
+    const service = inputService();
+    const page = await open(service);
+    page.live.messages!.send('Hello');
+    await settle(3000);
+    service.state.list = async () => refusal(429, 'rate_limited', 60);
+    page.live.readListAgain();
+    await settle();
+    const asked = () =>
+      service.requests.filter(({ request }) => /queued-inputs|commands\//.test(request)).length;
+    const before = asked();
+    page.closePage();
+    await settle(1000);
+    page.openPage();
+    await settle(58_000);
+    expect(asked()).toBe(before);
+    // Up to a second later than named, so that not every page asks at once.
+    await settle(2500);
+    expect(asked()).toBeGreaterThan(before);
+  });
+
   it('asks nothing while it is hidden, and once when somebody looks again', async () => {
     const page = await open();
     page.live.messages!.send('Hello');

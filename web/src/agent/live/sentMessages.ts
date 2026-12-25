@@ -2,7 +2,14 @@ import { serverDelay, type V2CommandStatus } from '@cma/client';
 import type { ConversationState } from '../conversation';
 import type { ConversationMessage } from '../model';
 import { DueRead } from './dueRead';
-import { commandOf, perhapsShown, type InputEvent, type QueueRow } from './input';
+import {
+  commandOf,
+  perhapsShown,
+  type Delivery,
+  type InputEvent,
+  type InputMessage,
+  type QueueRow,
+} from './input';
 import { askForEnd, type StatusServer } from './inputDelivery';
 import type { InputStore } from './InputStore';
 
@@ -14,6 +21,10 @@ const FIRST_PAUSE_MS = 5000;
 const LONGEST_PAUSE_MS = 60_000;
 
 type SeenConversation = Pick<ConversationState, 'messages' | 'cursor' | 'activeRunId'>;
+
+/** For one that this tab sent, its own status is the authority. */
+const isReviewed = (reviewed: ReadonlySet<string>, message: InputMessage) =>
+  message.request === undefined && reviewed.has(commandOf(message) ?? '');
 
 /** Whoever pressed waits for the answers. */
 interface Press {
@@ -39,8 +50,16 @@ export class SentMessages {
   private readonly unanswered = new Set<string>();
   private readonly questions = new DueRead((signal) => this.askAll(signal));
   private readonly presses: Press[] = [];
+  /** The commands that need a look by the owner, as far as their list was read. */
+  private reviewed: ReadonlySet<string> = new Set();
+  /** Those that needed none by their status, since the list of them was asked for. */
+  private readonly cleared = new Set<string>();
   /** The accepted messages that were not in the list when it was read last. */
   private unlisted = new Set<string>();
+  /** The page reads the list of what waits, and has not done it yet. */
+  private awaitsList: boolean;
+  /** The list could not be read, so only their status says what became of those that wait. */
+  private withoutList = false;
 
   constructor(
     private readonly store: InputStore,
@@ -48,9 +67,11 @@ export class SentMessages {
     private readonly server: StatusServer | undefined,
     /** Asks whether this message arrived. It fails if the tab cannot save the question. */
     private readonly lookUp: (id: string) => Promise<void>,
-    /** Whether the page reads the list of what waits, and has not done it yet. */
-    private awaitsList = false,
-  ) {}
+    /** Absent if the page reads no list of what waits. */
+    private readonly list?: { readonly hold: (until: number) => void },
+  ) {
+    this.awaitsList = list !== undefined;
+  }
 
   /** The last event of the conversation that this tab has seen. */
   get cursor() {
@@ -99,16 +120,64 @@ export class SentMessages {
    */
   showList(rows?: readonly QueueRow[]) {
     if (rows) this.store.report({ type: 'queue', rows });
+    const { awaitsList } = this;
     this.awaitsList = false;
+    this.withoutList = rows === undefined;
     const before = this.unlisted;
     this.unlisted = new Set(
       this.store
         .state()
         .messages.flatMap(({ delivery }) =>
-          delivery.phase === 'accepted' && !delivery.waiting ? [delivery.commandId] : [],
+          delivery.phase === 'accepted' && !delivery.waiting && !this.goesWithList(delivery)
+            ? [delivery.commandId]
+            : [],
         ),
     );
     if ([...this.unlisted].some((commandId) => !before.has(commandId))) this.follow();
+    // The first questions have waited for this list.
+    else if (awaitsList) this.listStarts();
+  }
+
+  /** The request for the list of those that need a look has just left. */
+  reviewsLeave() {
+    this.cleared.clear();
+  }
+
+  /**
+   * That list was read. It answers for the messages from elsewhere, until one is no longer in it.
+   * A status that came after its request is newer. Gives whether one of them stands on the page,
+   * because then only the next list says that the look is over.
+   */
+  showReviews(commandIds: readonly string[]): boolean {
+    const before = this.reviewed;
+    this.reviewed = new Set(commandIds.filter((commandId) => !this.cleared.has(commandId)));
+    for (const commandId of this.reviewed)
+      this.store.report({ type: 'observed', commandId, notice: 'review' });
+    const { messages } = this.store.state();
+    if (messages.some((row) => isReviewed(before, row) && !isReviewed(this.reviewed, row)))
+      this.follow();
+    return messages.some((row) => isReviewed(this.reviewed, row));
+  }
+
+  /**
+   * The list of what waits is asked for now. While it cannot be read, the questions about its
+   * messages go out with it and share the account checks.
+   */
+  listStarts() {
+    const { messages } = this.store.state();
+    if (messages.some(({ delivery }) => this.goesWithList(delivery))) this.follow();
+  }
+
+  /** It may still wait, and the list that would say so cannot be read. */
+  private goesWithList(delivery: Delivery) {
+    if (!this.withoutList || delivery.phase !== 'accepted' || delivery.started) return false;
+    return delivery.waiting !== undefined || !delivery.left;
+  }
+
+  /** The server wants no question before this time, whatever it was asked for. */
+  hold(until: number) {
+    this.questions.holdUntil(until);
+    this.store.report({ type: 'status-held', until });
   }
 
   /** Asks again for every message without an answer, because the last question may have failed. */
@@ -150,12 +219,17 @@ export class SentMessages {
     const presses = this.presses.splice(0);
     const server = presses.at(-1)?.server ?? this.server;
     let next = this.unanswered.size > 0 ? Date.now() : Infinity;
-    for (const { delivery } of this.store.state().messages) {
+    for (const message of this.store.state().messages) {
       if (!server || signal.aborted || (this.awaitsList && presses.length === 0)) break;
-      if (delivery.phase !== 'accepted' || delivery.waiting) continue;
+      const { delivery } = message;
+      if (delivery.phase !== 'accepted') continue;
+      if (isReviewed(this.reviewed, message) && presses.length === 0) continue;
+      const withList = this.goesWithList(delivery);
+      if (delivery.waiting && !withList) continue;
       // The server has just named a time, and the other questions wait for it too.
-      const again = this.mustWait() ? 0 : await this.askAbout(server, delivery.commandId);
-      next = Math.min(next, again);
+      const pressed = presses.length > 0 && delivery.notice !== undefined;
+      const again = this.mustWait() ? 0 : await this.askAbout(server, delivery.commandId, pressed);
+      if (!withList) next = Math.min(next, again);
     }
     for (const { answered } of presses) answered();
     return Number.isFinite(next) ? next - Date.now() : undefined;
@@ -168,7 +242,11 @@ export class SentMessages {
   }
 
   /** Gives the time at which to ask again. A change of the conversation asks before that. */
-  private async askAbout(server: StatusServer, commandId: string): Promise<number> {
+  private async askAbout(
+    server: StatusServer,
+    commandId: string,
+    pressed: boolean,
+  ): Promise<number> {
     const { store } = this;
     const withCommand = () => store.state().messages.find((row) => commandOf(row) === commandId);
     const { request } = withCommand() ?? {};
@@ -178,6 +256,8 @@ export class SentMessages {
       readable: () => this.timed(() => server.readable()),
       status: async () => {
         known = await this.timed(() => server.status(commandId));
+        if (known.review_required) this.cleared.delete(commandId);
+        else this.cleared.add(commandId);
         // The turn belongs to the message that started it, not to one that came into it.
         if (request?.kind !== 'steer') this.learnTurn(known);
         return known;
@@ -188,7 +268,7 @@ export class SentMessages {
       if (event.type === 'ended' && event.outcome === 'ran' && this.isBehind(known)) return;
       store.report(event);
     };
-    await askForEnd({ report, accountChanged: store.accountChanged }, timed, commandId);
+    await askForEnd({ report, accountChanged: store.accountChanged }, timed, commandId, pressed);
     const ended = withCommand()?.delivery.phase !== 'accepted';
     const turn = known?.turn_sequence ?? undefined;
     if (ended || (turn !== undefined && String(turn) === this.running)) {
@@ -223,8 +303,8 @@ export class SentMessages {
       const delay = serverDelay(error);
       if (delay !== undefined) {
         const until = Date.now() + delay;
-        this.questions.holdUntil(until);
-        this.store.report({ type: 'status-held', until });
+        this.hold(until);
+        this.list?.hold(until);
       }
       throw error;
     }

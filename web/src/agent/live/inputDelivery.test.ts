@@ -647,6 +647,35 @@ describe('what became of an accepted message', () => {
     );
   });
 
+  it.each([
+    ['the sign-in expired', problem(401, 'x'), true],
+    ['access was taken away', problem(403, 'x'), true],
+    ['the Agent is not there for this person either', unknown(), false],
+  ])('says to a person who has asked that %s', async (_, error, readable) => {
+    const page = openPage();
+    await sendMessage(
+      page.owner,
+      scripted(page, { submit: ['cmd-1'] }).server,
+      pressed('key-1', 'Hello'),
+    );
+    page.owner.report({ type: 'observed', commandId: 'cmd-1', notice: 'review' });
+    const questions = {
+      check: async () => {},
+      status: async () => {
+        throw error;
+      },
+      readable: async () => readable,
+    };
+    const before = page.owner.state();
+    await askForEnd(page.owner, questions, 'cmd-1');
+    expect(page.owner.state()).toBe(before);
+    await askForEnd(page.owner, questions, 'cmd-1', true);
+    expect(page.view()).toMatchObject({
+      status: 'Needs review',
+      text: expect.stringContaining('Its status could not be read just now.'),
+    });
+  });
+
   it('is nobody’s business after another account signed in', async () => {
     const page = openPage();
     await sendMessage(

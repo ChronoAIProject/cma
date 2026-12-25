@@ -129,6 +129,16 @@
   gap: var(--space-1) var(--space-2);
 }
 
+/* The message itself can still be removed, at the end of its line. */
+.refusedEditBody.refusedEditBody {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+.refusedEditBody .messageActions {
+  grid-row: 1;
+  grid-column: 3;
+}
+
 .pendingEditOriginal.pendingEditOriginal {
   min-width: 0;
   padding: 0;

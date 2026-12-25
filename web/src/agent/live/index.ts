@@ -4,16 +4,21 @@ export { LiveAgentContext, useLiveAgent, useSelectedAgent } from './useLiveAgent
 export { stopTarget, unansweredStop } from './savedStop';
 export {
   answerTo,
+  commandOf,
   composer,
+  isOpen,
   isSent,
   mayStart,
   messageView,
   noInput,
   onScreen,
+  STATUS_UNREAD,
+  changeActions,
   type Input,
   type InputMessage,
   type MessageRequest,
   type QueueChange,
+  type QueueView,
   type WaitingMessage,
 } from './input';
 export type { InputServer } from './inputDelivery';
@@ -23,6 +28,7 @@ export { MessageTooLongError, tooLongText } from './messageLength';
 export {
   AgentMessages,
   NOTHING_REPEATED,
+  REPEAT_UNSAVED,
   type MessageChange,
   type MessageServers,
 } from './messages';

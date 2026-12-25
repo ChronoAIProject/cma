@@ -101,6 +101,10 @@ export interface Accepted extends AdmittedInput {
   /** Never together with `notice`: the server lists only what it has not handed to the Agent. */
   readonly waiting?: Waiting;
   readonly notice?: Notice;
+  /** The last question about its status had no answer. What is known of it stays. */
+  readonly unread?: true;
+  /** A list was read that does not have it, so it waits no longer. */
+  readonly left?: true;
   /** The conversation shows it, so that it no longer stands among the messages here. */
   readonly started?: true;
 }
@@ -169,6 +173,8 @@ export interface QueueChange {
   readonly phase: 'sending' | 'unconfirmed' | 'unknown' | 'refused';
   readonly reason?: string;
   readonly retryAt?: number;
+  /** The refusal of this edit was not about the message, so the same text can go out anew. */
+  readonly anew?: true;
 }
 
 /** A message of a person in the recorded conversation. */
@@ -233,7 +239,15 @@ export type MessageResult =
 export type ChangeResult =
   | { readonly state: 'applied'; readonly revision?: number }
   | { readonly state: 'unconfirmed'; readonly reason?: string; readonly retryAt?: number }
-  | { readonly state: 'unknown' | 'refused'; readonly reason?: string };
+  | {
+      readonly state: 'refused';
+      readonly reason?: string;
+      readonly retryAt?: number;
+      readonly anew?: true;
+    }
+  | { readonly state: 'unknown' }
+  /** It never left the page, and its text still stands where it was written. */
+  | { readonly state: 'withdrawn' };
 
 type MessageEvent =
   /** Find out what became of it, for a person or because the page opened. */
@@ -308,6 +322,8 @@ const neverHandedOver: ReadonlySet<EndedInput> = new Set(['expired', 'unsent', '
 const mayGoOutAnew = (delivery: Delivery) =>
   leftToThePerson(delivery) &&
   (delivery.phase !== 'ended' || neverHandedOver.has(delivery.outcome));
+/** An edit or a removal without an answer that says how it ended. */
+export const isOpen = ({ phase }: QueueChange) => phase === 'sending' || phase === 'unconfirmed';
 /** One request at a time. An automatic check only reads, so it holds nobody up. */
 const underWay = ({ delivery }: InputMessage) =>
   delivery.phase === 'sending' || (delivery.phase === 'checking' && !delivery.automatic);
@@ -477,7 +493,10 @@ function stillOpen(input: Input, change: QueueChange): QueueChange[] {
   if (text === undefined || text === (shown ?? message)?.text) return [];
   // Only the conversation proves which text the message had.
   const next = shown ? 'refused' : phase === 'unconfirmed' ? 'unknown' : phase;
-  return next === phase ? [change] : [{ ...change, phase: next, retryAt: undefined }];
+  if (next === phase && !change.anew) return [change];
+  // Why it was refused before says nothing any more, because now it comes too late.
+  const reason = change.anew ? undefined : change.reason;
+  return [{ ...change, phase: next, reason, retryAt: undefined, anew: undefined }];
 }
 
 function afterMessage(input: Input, event: MessageEvent, now: number): Input {
@@ -621,19 +640,19 @@ function afterList(input: Input, rows: readonly QueueRow[]): Input {
   const known = input.messages.map((message): InputMessage => {
     const { delivery } = message;
     if (delivery.phase !== 'accepted' || delivery.started) return message;
+    // It is where its notice says, also if the list was read before the server handed it over.
+    if (handedOver(delivery)) return message;
     const row = listed.get(delivery.commandId);
     if (!row)
-      return delivery.waiting
-        ? { ...message, delivery: { ...delivery, waiting: undefined } }
+      return delivery.waiting || !delivery.left
+        ? { ...message, delivery: { ...delivery, waiting: undefined, left: true } }
         : message;
     // A list that was read before an edit was confirmed must not bring the old text back.
     if (delivery.waiting && delivery.waiting.revision > row.waiting.revision) return message;
-    // Nor one that was read before the server handed the message to the Agent.
-    if (handedOver(delivery)) return message;
     const { text, waiting } = row;
-    return text === message.text && same(delivery.waiting, waiting)
-      ? message
-      : { ...message, text, delivery: { ...delivery, notice: undefined, waiting } };
+    if (text === message.text && same(delivery.waiting, waiting)) return message;
+    const { commandId, controlId } = delivery;
+    return { ...message, text, delivery: { phase: 'accepted', commandId, controlId, waiting } };
   });
   const isNew = (commandId: string) =>
     !withCommand(input, commandId) && !isSettled(input, commandId);
@@ -659,12 +678,24 @@ function afterStatus(
     return { ...input, messages: [...input.messages, { id: commandId, text: '', delivery }] };
   }
   const { delivery } = message;
-  if (delivery.phase !== 'accepted' || delivery.notice === notice) return input;
-  // A question without an answer takes back nothing that is known.
-  if (notice === 'unknown' && (delivery.waiting || delivery.notice || delivery.started))
-    return input;
-  const waiting = notice ? undefined : delivery.waiting;
-  return replaced(input, message, { ...message, delivery: { ...delivery, notice, waiting } });
+  if (delivery.phase !== 'accepted') return input;
+  const { notice: known, waiting, started, unread } = delivery;
+  const after = (next: Partial<Accepted>) =>
+    replaced(input, message, { ...message, delivery: { ...delivery, ...next } });
+  // A question without an answer takes back nothing that is known. It says so at a notice only.
+  if (notice === 'unknown' && (known || waiting || started))
+    return known && known !== 'unknown' && !unread ? after({ unread: true }) : input;
+  if (known === notice && !unread) return input;
+  // The Agent has it, so it waits no longer, whatever a list has said before.
+  const gone = handedOver({ ...delivery, notice })
+    ? { waiting: undefined, left: true as const }
+    : {};
+  return after({ notice, unread: undefined, ...gone });
+}
+
+function waitsStill(input: Input, { commandId }: QueueChange) {
+  const delivery = withCommand(input, commandId)?.delivery;
+  return delivery?.phase === 'accepted' && delivery.waiting !== undefined;
 }
 
 /** Whether this tab asked for its removal and was not refused. */
@@ -696,13 +727,13 @@ function afterEnd(input: Input, event: Extract<InputEvent, { type: 'ended' }>): 
 function afterChange(input: Input, event: ChangeEvent, now: number): Input {
   if (event.type === 'changed') {
     const { key, commandId, text } = event;
-    const delivery = withCommand(input, commandId)?.delivery;
-    const waiting = delivery?.phase === 'accepted' ? delivery.waiting : undefined;
-    if (!waiting || waiting.locked) return input;
+    const waiting = takesChange(input, commandId, now);
+    if (!waiting) return input;
     const earlier = input.changes.filter((row) => row.commandId === commandId);
-    if (earlier.some(({ phase }) => phase === 'sending' || phase === 'unconfirmed')) return input;
-    // The text of an edit that was not applied stays until the person puts it away.
-    const kept = earlier.filter((row) => row.text !== undefined);
+    // The text of an edit that was not applied stays until the person puts it away or repeats it.
+    const kept = earlier.filter(
+      (row) => row.text !== undefined && !(row.anew && row.text === text),
+    );
     if (text !== undefined && kept.length > 0) return input;
     const { responseId } = waiting;
     const { revision = waiting.revision } = event;
@@ -718,7 +749,7 @@ function afterChange(input: Input, event: ChangeEvent, now: number): Input {
   });
   switch (event.type) {
     case 'change-repeated':
-      return change.phase === 'unconfirmed' && now >= (change.retryAt ?? now)
+      return change.phase === 'unconfirmed' && !isAhead(change.retryAt, now)
         ? replace({ ...change, phase: 'sending', reason: undefined, retryAt: undefined })
         : input;
     case 'change-discarded':
@@ -726,11 +757,38 @@ function afterChange(input: Input, event: ChangeEvent, now: number): Input {
     case 'change-answered': {
       if (change.phase !== 'sending') return input;
       const { result } = event;
+      // If the message has gone on meanwhile, nobody can edit it any more, and the text stays here.
+      if (result.state === 'withdrawn')
+        return waitsStill(input, change) ? replace() : replace({ ...change, phase: 'refused' });
       if (result.state === 'applied') return applied(replace(), change, result.revision);
-      const retryAt = result.state === 'unconfirmed' ? result.retryAt : undefined;
-      return replace({ ...change, phase: result.state, reason: result.reason, retryAt });
+      const { state, ...why } = result;
+      return replace({ ...change, reason: undefined, retryAt: undefined, ...why, phase: state });
     }
   }
+}
+
+/** The row of a message that a new edit or removal can go out for now. */
+function takesChange(input: Input, commandId: string, now: number): Waiting | undefined {
+  const delivery = withCommand(input, commandId)?.delivery;
+  const waiting = delivery?.phase === 'accepted' ? delivery.waiting : undefined;
+  if (!waiting || waiting.locked) return undefined;
+  const earlier = input.changes.filter((row) => row.commandId === commandId);
+  return earlier.some((row) => isOpen(row) || isAhead(row.retryAt, now)) ? undefined : waiting;
+}
+
+/**
+ * What a person can do about an edit or a removal that nobody has applied. One without an answer
+ * can go out again whatever became of its message, because it is the identical request, and only its
+ * answer ends it. A refused edit goes out as a new one, so its message has to take it.
+ */
+export function changeActions(input: Input, change: QueueChange, now: number) {
+  const { phase, anew, commandId, retryAt } = change;
+  return {
+    repeat: anew
+      ? takesChange(input, commandId, now) !== undefined
+      : phase === 'unconfirmed' && !isAhead(retryAt, now),
+    discard: phase === 'refused' || phase === 'unknown',
+  };
 }
 
 function applied(
@@ -823,27 +881,67 @@ export function composer({ blocked, messages, retryAt }: Input, now?: number): C
 
 export type WaitingMessage = InputMessage & { readonly waiting: Waiting };
 
+/** No list has named it yet, so nobody can change it. It comes after all that are listed. */
+const unlisted: Waiting = { responseId: '', revision: 0, place: Infinity, locked: true };
+
+/** What the page of the owner knows about the list of what waits. */
+export interface QueueView {
+  /** The server has one, and the page shows it. */
+  readonly list?: boolean;
+  /** The first message that waits runs without anything else that has to happen first. */
+  readonly startsNext?: boolean;
+}
+
 /**
  * Every message at most once: those that wait, in the order in which they will run, and the
  * others about which there is something to say. With `startsNext` the first one is among the
  * others, as a message that was sent: see `nextMessage.ts`.
  */
-export function onScreen(input: Input, startsNext = false) {
-  const waiting: WaitingMessage[] = [];
-  const others: InputMessage[] = [];
-  const next = startsNext ? nextToRun(input) : undefined;
+export function onScreen(input: Input, { list = false, startsNext = false }: QueueView = {}) {
   const same = perhapsOwn(input);
-  for (const row of input.messages) {
-    if (row === same) continue;
-    const message = { ...(row === next ? withoutPlace(row) : row), text: textOf(input, row) };
-    const { delivery } = message;
-    if (delivery.phase !== 'accepted' || delivery.notice) others.push(message);
-    else if (delivery.waiting) waiting.push({ ...message, waiting: delivery.waiting });
-    // One from elsewhere is in no list for a moment, until the server says why.
-    else if (!delivery.started && isOwn(message)) others.push(message);
-  }
-  waiting.sort((left, right) => left.waiting.place - right.waiting.place);
-  return { waiting, others };
+  const rows = input.messages
+    .filter((row) => row !== same)
+    .map((row) => ({ row, waiting: waitingOf(input, row, list) }));
+  const inOrder = rows
+    .flatMap(({ row, waiting }): WaitingMessage[] => {
+      // Without the list its status is often out of reach too. That is no news about the message.
+      const known = waiting === unlisted ? withoutNotice(row) : row;
+      return waiting ? [{ ...known, waiting }] : [];
+    })
+    .sort((left, right) => Math.sign(left.waiting.place - right.waiting.place) || 0);
+  const next = startsNext ? nextToRun(input, inOrder[0]) : undefined;
+  const withText = <Row extends InputMessage>(row: Row) => ({ ...row, text: textOf(input, row) });
+  return {
+    waiting: inOrder.filter(({ id }) => id !== next).map(withText),
+    others: rows.flatMap(({ row, waiting }): InputMessage[] => {
+      const { delivery, id } = row;
+      if (id === next) return [withText(withoutPlace(row))];
+      if (waiting) return [];
+      if (delivery.phase !== 'accepted' || delivery.notice) return [withText(row)];
+      // One from elsewhere is in no list for a moment, until the server says why.
+      return !delivery.started && isOwn(row) ? [withText(row)] : [];
+    }),
+  };
+}
+
+/**
+ * Its row in the list. A message waits from its acceptance on, until a list no longer names it or
+ * the conversation shows it. With an open edit or removal it stays there until its start or its
+ * end is known, because that is where the person looks for the answer.
+ */
+function waitingOf(input: Input, message: InputMessage, list: boolean): Waiting | undefined {
+  const { delivery } = message;
+  if (delivery.phase !== 'accepted' || delivery.started) return undefined;
+  const { commandId, waiting, left } = delivery;
+  if (waiting) return waiting;
+  const open = input.changes.find((row) => row.commandId === commandId && isOpen(row));
+  // One that has left the list is the next one, if it has not begun.
+  if (open)
+    return { responseId: open.responseId, revision: open.revision, place: -1, locked: true };
+  if (!list || left || !isOwn(message) || perhapsRepeated(input, message)) return undefined;
+  // The other two never wait: they come into the reply that runs, or take its place.
+  const { kind } = message.request;
+  return kind === 'message' || kind === 'answer' ? unlisted : undefined;
 }
 
 /**
@@ -894,22 +992,29 @@ export const answerTo = ({ messages }: Input, to: AnswerContext) =>
     )
     .at(-1);
 
-/** An open edit or removal is shown at its row in the list, so that message stays there. */
-function nextToRun({ messages, changes }: Input): OwnMessage | undefined {
-  const [first] = messages
-    .filter((message) => placeOf(message) !== undefined)
-    .sort((left, right) => placeOf(left)! - placeOf(right)!);
-  if (!first || !isOwn(first)) return undefined;
-  return changes.some(({ commandId }) => commandId === commandOf(first)) ? undefined : first;
+/**
+ * An open edit or removal is shown at its row in the list, so that message stays there. So does one
+ * whose list and status are both out of reach, because nobody knows whether it runs next.
+ */
+function nextToRun(
+  { changes, messages }: Input,
+  first: WaitingMessage | undefined,
+): string | undefined {
+  const { delivery } = messages.find(({ id }) => id === first?.id) ?? {};
+  if (!first || !isOwn(first) || delivery?.phase !== 'accepted' || delivery.notice)
+    return undefined;
+  return changes.some(({ commandId }) => commandId === delivery.commandId) ? undefined : first.id;
 }
 
 const placeOf = ({ delivery }: InputMessage) =>
   delivery.phase === 'accepted' ? delivery.waiting?.place : undefined;
 
-function withoutPlace(message: OwnMessage): OwnMessage {
+const withoutPlace = (message: InputMessage) => withDelivery(message, { waiting: undefined });
+const withoutNotice = (message: InputMessage) => withDelivery(message, { notice: undefined });
+function withDelivery(message: InputMessage, next: Partial<Accepted>): InputMessage {
   const { delivery } = message;
   return delivery.phase === 'accepted'
-    ? { ...message, delivery: { ...delivery, waiting: undefined } }
+    ? { ...message, delivery: { ...delivery, ...next } }
     : message;
 }
 
@@ -947,8 +1052,16 @@ const outcomeText: Readonly<Record<EndedInput | Notice, string>> = {
     'We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
 };
 
+const NOT_REMOVED = 'This message was not removed.';
+export const STATUS_UNREAD = 'Its status could not be read just now.';
 /** The message can still run, so this must not look like taking it back. */
 const dismissal = '“Dismiss” hides it here and does not take it back.';
+
+const removalRefused = ({ changes }: Input, refused: string) =>
+  changes.some(
+    ({ commandId, text, phase }) =>
+      commandId === refused && text === undefined && phase === 'refused',
+  );
 
 /** Everything a screen says and offers about one message. */
 export function messageView(input: Input, message: InputMessage, now?: number): MessageView {
@@ -1004,7 +1117,14 @@ function outcome(
       const held = isAhead(retryAt, now);
       return {
         status: outcomeText[delivery.notice],
-        text: held ? `${retrySentence(retryAt)} ${dismissal}` : dismissal,
+        text: [
+          removalRefused(input, delivery.commandId) && NOT_REMOVED,
+          delivery.unread && STATUS_UNREAD,
+          held && retrySentence(retryAt),
+          dismissal,
+        ]
+          .filter(Boolean)
+          .join(' '),
         actions: [{ type: 'status', label: 'Refresh status', enabled: !held }, discard],
       };
     }

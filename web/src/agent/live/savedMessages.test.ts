@@ -501,6 +501,19 @@ it('takes over edits and removals of waiting messages', () => {
   expect(open().read()).toEqual(empty);
 });
 
+it('shows an unanswered edit from before the update at its message, before any list is read', () => {
+  const edit = { ...queued, key: 'edit', action: 'edit', text: 'New' } as const;
+  earlierVersion().queuedInputs.retain(edit);
+  const input = restoredInput(open().read());
+  const { waiting, others } = onScreen(input);
+  const { responseId, revision } = queued;
+  expect(waiting).toMatchObject([
+    { id: 'command-2', text: 'Old', waiting: { responseId, revision, locked: true } },
+  ]);
+  expect(others).toEqual([]);
+  expect(input.changes).toMatchObject([{ commandId: 'command-2', text: 'New' }]);
+});
+
 it('also finds what an earlier version sent after a rollback', () => {
   earlierVersion();
   open().write({ ...saved, messages: [] });

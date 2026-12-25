@@ -7,6 +7,7 @@ import {
   sandboxStart,
   startsNext,
   type Input,
+  type QueueView,
   type SandboxStart,
   type WaitingMessage,
 } from './live';
@@ -19,18 +20,23 @@ import type { SentMessage } from './timeline';
 export function useShownMessages({
   agentId,
   input,
+  list,
   sandbox,
   reply,
 }: {
   readonly agentId: string;
   /** From `useCurrentInput`. */
   readonly input: Input;
+  /** The server has a list of what waits. */
+  readonly list: boolean;
   /** The latest known one. */
   readonly sandbox: SandboxRuntimeObservation | undefined;
   readonly reply: 'none' | 'running' | 'stopping';
 }): {
   readonly sent: readonly SentMessage[];
   readonly waiting: readonly WaitingMessage[];
+  /** For the cards, so that no message stands in both places or in neither. */
+  readonly queue: QueueView;
   readonly sandbox: SandboxStart;
   /** Reports whether somebody changes the text of a message that waits. */
   readonly onEditing: (editing: boolean) => void;
@@ -44,8 +50,9 @@ export function useShownMessages({
   const start = sandbox ? sandboxStart(sandbox, before) : (before ?? 'running');
   if (known?.agentId !== agentId || start !== before) setKnown({ agentId, start });
   const next = startsNext({ reply, sandbox: start, editing });
+  const queue = useMemo(() => ({ list, startsNext: next }), [list, next]);
   const { sent, waiting } = useMemo(() => {
-    const { others, waiting } = onScreen(input, next);
+    const { others, waiting } = onScreen(input, queue);
     const sent = others.filter(isSent).flatMap((message): SentMessage[] => {
       const { status, showsText } = messageView(input, message);
       const { delivery, id, text } = message;
@@ -54,6 +61,6 @@ export function useShownMessages({
       return [{ id, text, status, sending: delivery.phase === 'sending', commandId }];
     });
     return { sent, waiting };
-  }, [input, next]);
-  return { sent, waiting, sandbox: start, onEditing: setEditing };
+  }, [input, queue]);
+  return { sent, waiting, queue, sandbox: start, onEditing: setEditing };
 }

@@ -46,7 +46,7 @@ function waiting() {
     edit: (key: string, text: string) =>
       changeMessage(store, server, { key, commandId: 'cmd_1', text }),
     remove: (key: string) => changeMessage(store, server, { key, commandId: 'cmd_1' }),
-    repeat: (key: string) => repeatChange(store, server, key),
+    repeat: (key: string, nextKey = 'next') => repeatChange(store, server, key, nextKey),
     changes: () => store.state().changes,
     texts: () => onScreen(store.state()).waiting.map(({ text }) => text),
     sent: () =>
@@ -129,6 +129,15 @@ it('does not know what became of it while the server cannot tell', async () => {
   });
   await other.repeat('edit-1');
   expect(other.changes()).toMatchObject([{ phase: 'unknown' }]);
+  // The usual sentence for this answer speaks about sending a message again.
+  const removal = waiting();
+  removal.service.state.changes.push({
+    admitted: false,
+    heard: refusal(409, 'agent_command_key_conflict'),
+  });
+  await removal.remove('remove-1');
+  expect(removal.changes()).toMatchObject([{ phase: 'unknown' }]);
+  expect(removal.changes()[0]!.reason).toBeUndefined();
 });
 
 it('waits for the time that the server named', async () => {
@@ -147,14 +156,18 @@ it('waits for the time that the server named', async () => {
   expect(page.texts()).toEqual(['Better']);
 });
 
-it('is certainly not applied if its first request never left the page', async () => {
+it('stays in the editor, with the reason, if its first request never left the page', async () => {
   const page = waiting();
   page.check.mockRejectedValueOnce(new Error('The account could not be read.'));
-  await page.edit('edit-1', 'Better');
+  await expect(page.edit('edit-1', 'Better')).rejects.toThrow('The account could not be read.');
+  expect(page.changes()).toEqual([]);
+  expect(page.sent()).toEqual([]);
+
+  page.check.mockRejectedValueOnce(new Error('The account could not be read.'));
+  await page.remove('remove-1');
   expect(page.changes()).toMatchObject([
-    { phase: 'refused', reason: 'The account could not be read.' },
+    { key: 'remove-1', phase: 'refused', reason: 'The account could not be read.' },
   ]);
-  page.store.report({ type: 'change-discarded', key: 'edit-1' });
 
   page.service.state.changes.push({ admitted: true, heard: 'connection lost' });
   await page.edit('edit-2', 'Better');
@@ -162,6 +175,67 @@ it('is certainly not applied if its first request never left the page', async ()
   await page.repeat('edit-2');
   // The first request may have arrived.
   expect(page.changes()).toMatchObject([{ key: 'edit-2', phase: 'unconfirmed' }]);
+});
+
+it('does not go back to an editor whose message has gone on meanwhile', async () => {
+  const page = waiting();
+  page.check.mockImplementationOnce(async () => {
+    page.store.report({ type: 'queue', rows: [] });
+    throw new Error('The account could not be read.');
+  });
+  await page.edit('edit-1', 'Better');
+  expect(page.changes()).toMatchObject([{ key: 'edit-1', text: 'Better', phase: 'refused' }]);
+});
+
+it.each([
+  [429, 'rate_limited', 40, 'Too many requests'],
+  [403, 'response_forbidden', undefined, undefined],
+  [404, 'response_not_found', undefined, undefined],
+])(
+  'can go out anew after %i, which is not about the message',
+  async (status, code, wait, reason) => {
+    const page = waiting();
+    page.service.state.changes.push({ admitted: false, heard: refusal(status, code, wait) });
+    await page.edit('edit-1', 'Better');
+    const [change] = page.changes();
+    const retryAt = wait && STARTED_AT + wait * 1000;
+    expect(change).toMatchObject({ key: 'edit-1', phase: 'refused', anew: true });
+    expect(change!.retryAt).toBe(retryAt);
+    if (reason) expect(change!.reason).toContain(reason);
+    if (retryAt) {
+      await page.repeat('edit-1', 'edit-2');
+      expect(page.sent()).toHaveLength(1);
+      vi.setSystemTime(retryAt);
+    }
+    await page.repeat('edit-1', 'edit-2');
+    expect(page.changes()).toEqual([]);
+    expect(page.texts()).toEqual(['Better']);
+    const [first, second] = page.sent();
+    expect(second![1]).not.toBe(first![1]);
+  },
+);
+
+it.each([
+  [422, 'invalid_queued_input_request'],
+  [413, 'request_too_large'],
+])('cannot go out anew with a text that the server does not take (%i)', async (status, code) => {
+  const page = waiting();
+  page.service.state.changes.push({ admitted: false, heard: refusal(status, code) });
+  await page.edit('edit-1', 'Better');
+  const [change] = page.changes();
+  expect(change!.reason).toBeTruthy();
+  expect(change!.anew).toBeUndefined();
+  await page.repeat('edit-1', 'edit-2');
+  expect(page.sent()).toHaveLength(1);
+});
+
+it.each([400, 422])('says nothing about the text after another refusal (%i)', async (status) => {
+  const page = waiting();
+  page.service.state.changes.push({ admitted: false, heard: refusal(status, 'x') });
+  await page.edit('edit-1', 'Better');
+  const [change] = page.changes();
+  expect(change).toMatchObject({ phase: 'refused', anew: true });
+  expect(change!.reason ?? '').not.toContain('text');
 });
 
 it('sends and keeps nothing for another account', async () => {

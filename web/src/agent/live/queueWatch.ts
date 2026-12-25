@@ -20,14 +20,25 @@ const LATER_RETRY_MS = 2000;
 const REVIEW_ATTEMPTS = 3;
 /** A message of this tab can need a look at any time while the Agent works on it. */
 const REVIEW_WAIT_MS = 30_000;
+/** Only the next reading says that the look at a message from elsewhere is over. */
+const REVIEWED_WAIT_MS = 60_000;
 
 export interface QueueOwner {
   /** Absent in the older protocol. Then nothing is read. */
   readonly queue: () => Queue | undefined;
   /** The list was read, or it could not be (`rows` is absent). */
   readonly showList: (rows?: readonly QueueRow[]) => void;
-  /** The commands whose message needs a look by the owner. */
-  readonly showReviews: (commandIds: readonly string[]) => void;
+  /** The list is asked for now. Other questions can go with it and share the account checks. */
+  readonly listStarts: () => void;
+  /** The server has named a time. Nothing else is asked before it either. */
+  readonly held: (until: number) => void;
+  /** The request for the reviews has just left, so their answer knows nothing newer. */
+  readonly reviewsLeave: () => void;
+  /**
+   * The commands whose message needs a look by the owner. Gives whether they have to be read again,
+   * because nothing else says that the look is over.
+   */
+  readonly showReviews: (commandIds: readonly string[]) => boolean;
   /** The Agent works on a message of this tab. */
   readonly worksForUs: () => boolean;
   /** `unreadable` has changed. */
@@ -53,6 +64,10 @@ export class QueueWatch {
   private failures = 0;
   private reviewFailures = 0;
   private reviewAt = 0;
+  /** The page shows a message that only the list of the reviews can tell about. */
+  private reviewed = false;
+  /** The last time that the server has named for the list or for a status. */
+  private named = 0;
   private running?: string;
   private revision?: string;
   private reply?: string;
@@ -71,9 +86,15 @@ export class QueueWatch {
     return this.failed;
   }
 
+  /** Neither the list nor a status is asked for before this time, also after the page was left. */
+  get heldUntil() {
+    return this.named;
+  }
+
   /**
    * `epoch` is the page's number for the account and its rights. Without it nothing is read. Every
-   * return reads the list at once, and another number reads the reviews too.
+   * return reads the list at once. The reviews are read too if the number is another one, or if
+   * the page shows one of them.
    */
   permit(epoch?: number) {
     if (epoch !== undefined && epoch !== this.epoch) {
@@ -82,7 +103,10 @@ export class QueueWatch {
       this.askForReviews();
     }
     const permitted = epoch !== undefined;
-    if (permitted && !this.permitted) this.list.request();
+    if (permitted && !this.permitted) {
+      this.list.request();
+      if (this.reviewed) this.askForReviews();
+    }
     this.permitted = permitted;
     this.list.permit(permitted);
     this.reviews.permit(permitted);
@@ -97,6 +121,7 @@ export class QueueWatch {
     this.epoch = this.news = this.hintAt = this.listed = undefined;
     this.retryWait = FIRST_RETRY_MS;
     this.failures = 0;
+    this.reviewed = false;
     this.show(false);
   }
 
@@ -137,6 +162,13 @@ export class QueueWatch {
     this.askForReviews();
   };
 
+  /** The server has named a time in the answer to another question. */
+  readonly hold = (until: number) => {
+    this.named = Math.max(this.named, until);
+    this.list.holdUntil(until);
+    this.reviews.holdUntil(until);
+  };
+
   /** Something happened that can have changed the list. */
   private hint() {
     if (this.checking.has('list')) return;
@@ -163,6 +195,7 @@ export class QueueWatch {
     const leaves = () => {
       if (signal.aborted || !this.checking.delete(kind)) return;
       if (kind === 'list') this.asked = this.running;
+      else this.owner.reviewsLeave();
     };
     this.checking.add(kind);
     try {
@@ -178,6 +211,7 @@ export class QueueWatch {
     // Both start in the same moment, so they share the checks of the account.
     if (this.running !== undefined && Date.now() >= this.reviewAt && this.owner.worksForUs())
       this.askForReviews();
+    this.owner.listStarts();
     this.news = this.hintAt = undefined;
     let rows: readonly QueueRow[];
     try {
@@ -212,6 +246,10 @@ export class QueueWatch {
     this.failures += 1;
     const wait = rateLimitDelay(error, this.retryWait, this.failures);
     this.list.holdUntil(Date.now() + wait);
+    if (serverDelay(error) !== undefined) {
+      this.named = Math.max(this.named, Date.now() + wait);
+      this.owner.held(this.named);
+    }
     this.show(true);
     this.owner.showList();
     return this.next(wait);
@@ -236,9 +274,16 @@ export class QueueWatch {
       const named = serverDelay(error);
       if (named !== undefined) this.reviews.holdUntil(Date.now() + named);
       this.reviewFailures += 1;
-      if (!transientReadFailure(error) || this.reviewFailures >= REVIEW_ATTEMPTS) return;
+      if (!transientReadFailure(error) || this.reviewFailures >= REVIEW_ATTEMPTS)
+        return this.nextReviews();
       return retryDelay(error, this.reviewFailures, 'read');
     }
-    if (!signal.aborted) this.owner.showReviews(commandIds);
+    if (signal.aborted) return;
+    this.reviewed = this.owner.showReviews(commandIds);
+    return this.nextReviews();
+  }
+
+  private nextReviews() {
+    return this.reviewed ? REVIEWED_WAIT_MS : undefined;
   }
 }

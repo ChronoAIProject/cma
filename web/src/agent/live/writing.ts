@@ -66,7 +66,10 @@ export class Writing {
     this.queue = new QueueWatch({
       queue: () => this.connected?.connection.queue,
       showList: (rows) => this.messages?.showList(rows),
-      showReviews: (commandIds) => this.messages?.showReviews(commandIds),
+      listStarts: () => this.messages?.listStarts(),
+      held: (until) => this.messages?.hold(until),
+      reviewsLeave: () => this.messages?.reviewsLeave(),
+      showReviews: (commandIds) => this.messages?.showReviews(commandIds) ?? false,
       worksForUs: () => hasStarted(this.input),
       changed: owner.changed,
       identityChanged: owner.identityChanged,
@@ -194,8 +197,12 @@ export class Writing {
         // It costs nothing and starts nothing, so whoever may no longer send can still do it.
         server: { change: (row) => this.watched(() => change(row)), check },
         refresh: this.queue.refresh,
+        lookAgain: this.queue.lookAgain,
+        hold: this.queue.hold,
       },
     );
+    // The page before this one can have learned it.
+    if (this.queue.heldUntil > Date.now()) messages.hold(this.queue.heldUntil);
     const stopListening = store.subscribe(this.owner.changed);
     this.opened = {
       messages,

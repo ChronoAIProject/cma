@@ -20,9 +20,9 @@ import type { MessageAction } from './InputMessages';
 import type { InputStore } from './InputStore';
 import { SentMessages } from './sentMessages';
 
+export const REPEAT_UNSAVED = 'Nothing was sent again, because this browser can’t save it.';
 /** Another copy of the message can be on its way, so this must not say that it was not sent. */
-export const NOTHING_REPEATED =
-  'Nothing was sent again, because this browser can’t save it. Your message may already have arrived.';
+export const NOTHING_REPEATED = `${REPEAT_UNSAVED} Your message may already have arrived.`;
 
 /** The requests of a page. */
 export interface MessageServers {
@@ -36,6 +36,10 @@ export interface MessageList {
   readonly server: ChangeServer;
   /** The server has just taken something, so the list is read again soon. */
   readonly refresh: () => void;
+  /** For a person. Reads the list, and which messages need a look by the owner. */
+  readonly lookAgain: () => void;
+  /** The server wants no question before this time. */
+  readonly hold: (until: number) => void;
 }
 
 export interface MessageChange {
@@ -64,7 +68,7 @@ export class AgentMessages {
       store,
       forItself.questions,
       (id) => checkMessage(store, byItself, id),
-      list !== undefined,
+      list,
     );
     this.sent.follow();
   }
@@ -134,7 +138,7 @@ export class AgentMessages {
   /** Ends with the answer. */
   async repeatChange(key: string) {
     if (!this.list) return;
-    await repeatChange(this.store, this.list.server, key);
+    await repeatChange(this.store, this.list.server, key, crypto.randomUUID());
     this.accepted();
   }
 
@@ -151,6 +155,7 @@ export class AgentMessages {
     else if (action === 'returned') {
       if (this.store.restore(textOf(input, message))) this.store.report({ type: 'returned', id });
     } else if (action === 'status') {
+      this.list?.lookAgain();
       if (this.forPress.questions) await this.sent.ask(this.forPress.questions);
     } else {
       await continueMessage(this.store, this.pressed, id);
@@ -171,10 +176,24 @@ export class AgentMessages {
     this.sent.showList(rows);
   }
 
-  /** The commands whose message needs a look by the owner. */
+  /** The list is asked for now. */
+  listStarts() {
+    this.sent.listStarts();
+  }
+
+  /** The request for the messages that need a look has just left. */
+  reviewsLeave() {
+    this.sent.reviewsLeave();
+  }
+
+  /** The server wants no question before this time. */
+  hold(until: number) {
+    this.sent.hold(until);
+  }
+
+  /** The commands whose message needs a look by the owner. Gives whether to read them again. */
   showReviews(commandIds: readonly string[]) {
-    for (const commandId of commandIds)
-      this.store.report({ type: 'observed', commandId, notice: 'review' });
+    return this.sent.showReviews(commandIds);
   }
 
   /** What waits now is in the list, and only the rest has to be asked for. */

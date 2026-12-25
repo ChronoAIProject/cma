@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { QueuedMessages, UnappliedQueuedEdits, type QueuedMessageItem } from './QueuedMessages';
@@ -12,11 +12,14 @@ const text = `Revised instruction\n保留原文${attachmentMarker}${JSON.stringi
     size_bytes: 8,
   },
 ])}`;
-const pending: QueuedMessageItem = {
+const waiting: QueuedMessageItem = {
   responseId: 'resp_one',
   commandId: 'cmd_one',
   revision: 7,
   input: 'Original queued message',
+};
+const pending: QueuedMessageItem = {
+  ...waiting,
   needsRecovery: true,
   pendingEdit: text,
 };
@@ -30,7 +33,7 @@ it.each([false, true])(
     else copy.mockResolvedValue();
     const edit = vi.fn(),
       remove = vi.fn(),
-      recover = vi.fn().mockRejectedValue(new Error('Still uncertain'));
+      recover = vi.fn().mockRejectedValue(new Error('Full'));
     const neighbor = {
       responseId: 'resp_two',
       commandId: 'cmd_two',
@@ -73,7 +76,7 @@ it.each([false, true])(
     expect(recover).not.toHaveBeenCalled();
     await user.click(row.getByRole('button', { name: 'Retry edit' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      "We couldn't confirm that this message was edited.",
+      'Nothing was sent again, because this browser can’t save it.',
     );
     expect(recover).toHaveBeenCalledExactlyOnceWith(pending);
     expect(field).toHaveValue(text);
@@ -83,6 +86,102 @@ it.each([false, true])(
     copy.mockRestore();
   },
 );
+
+it('names why an edit was refused, and holds the next attempt until the named time', async () => {
+  const user = userEvent.setup();
+  const recover = vi.fn().mockResolvedValue(undefined);
+  const dismiss = vi.fn();
+  const refused: QueuedMessageItem = {
+    ...pending,
+    needsRecovery: false,
+    refusedEdit: true,
+    editBlocked: true,
+    reason: 'Too many requests in a short time.',
+    retryAt: Date.now() + 60_000,
+  };
+  const draw = (item: QueuedMessageItem) => (
+    <QueuedMessages
+      items={[item]}
+      onEdit={vi.fn()}
+      onRemove={vi.fn()}
+      onRecover={recover}
+      onDismissEdit={dismiss}
+    />
+  );
+  const view = render(draw(refused));
+  expect(screen.getByRole('textbox', { name: 'Unapplied edit' })).toHaveValue(text);
+  const said = screen.getByRole('alert');
+  expect(said).toBeVisible();
+  expect(said).not.toHaveClass('sr-only');
+  expect(said).toHaveTextContent(
+    /^This edit was not applied\. Too many requests in a short time\. Try again after .+ UTC\.$/,
+  );
+  expect(screen.getByRole('button', { name: 'Copy edit' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: 'Retry edit' })).toBeDisabled();
+  view.rerender(draw({ ...refused, retryAt: undefined }));
+  await user.click(screen.getByRole('button', { name: 'Retry edit' }));
+  expect(recover).toHaveBeenCalledOnce();
+  await user.click(screen.getByRole('button', { name: 'Dismiss draft' }));
+  expect(dismiss).toHaveBeenCalledOnce();
+});
+
+it('says why a message was not removed, and holds "Remove" until the named time', () => {
+  const said = 'This message was not removed. It may still be sent. Too many requests.';
+  const draw = (retryAt?: number) => (
+    <QueuedMessages
+      items={[{ ...waiting, error: said, retryAt }]}
+      onEdit={vi.fn()}
+      onRemove={vi.fn()}
+    />
+  );
+  const view = render(draw(Date.now() + 60_000));
+  const remove = () => screen.getByRole('button', { name: 'Remove queued message 1' });
+  expect(screen.getByRole('alert')).toHaveTextContent(`${said} Try again after`);
+  expect(remove()).toBeDisabled();
+  view.rerender(draw());
+  expect(screen.getByRole('alert')).toHaveTextContent(said);
+  expect(remove()).toBeEnabled();
+});
+
+it('shows a saved edit at a message that needs a review, with a way to ask again', async () => {
+  const refresh = vi.fn().mockResolvedValue(undefined);
+  const notice = { status: 'Needs review', canRefresh: true };
+  render(
+    <QueuedMessages
+      items={[{ ...pending, notice, locked: true, canRepeat: true }]}
+      onEdit={vi.fn()}
+      onRemove={vi.fn()}
+      onRecover={vi.fn()}
+      onRefresh={refresh}
+    />,
+  );
+  expect(screen.getByText('Needs review')).toBeVisible();
+  expect(screen.queryByText('Queued ·')).toBeNull();
+  expect(screen.getByRole('button', { name: 'Retry edit' })).toBeEnabled();
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh status' }));
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
+it('hides the editor while its edit is on its way, and opens it again if it never left', async () => {
+  let fail!: (error: Error) => void;
+  const save = vi.fn(() => new Promise<void>((_, reject) => (fail = reject)));
+  const draw = (change: Partial<QueuedMessageItem> = {}) => (
+    <QueuedMessages items={[{ ...waiting, ...change }]} onEdit={save} onRemove={vi.fn()} />
+  );
+  const view = render(draw());
+  await userEvent.click(screen.getByRole('button', { name: 'Edit queued message content' }));
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Better' } });
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  view.rerender(draw({ busy: true, pendingEdit: 'Better' }));
+  expect(screen.getByRole('textbox', { name: 'Edit awaiting confirmation' })).toHaveValue('Better');
+  expect(screen.queryByRole('textbox', { name: 'Queued message' })).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  view.rerender(draw());
+  await act(async () => fail(new Error('The account could not be read.')));
+  expect(screen.getByRole('textbox', { name: 'Queued message' })).toHaveValue('Better');
+  expect(screen.getByRole('alert')).toHaveTextContent('The account could not be read.');
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+});
 
 it('keeps an unapplied edit copyable without locking the current queue row', async () => {
   const user = userEvent.setup();

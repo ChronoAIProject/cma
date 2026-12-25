@@ -148,6 +148,7 @@ export function ActiveAgentSurface(
   const shown = useShownMessages({
     agentId,
     input,
+    list: ready?.v2 !== undefined,
     sandbox: controller.progressObservation?.sandbox ?? ready?.detail.sandbox,
     reply:
       ready?.conversation.activeRunId === undefined
@@ -387,6 +388,7 @@ export function ActiveAgentSurface(
             controller={controller}
             input={readOnly && !input.blocked ? { ...input, blocked: 'read-only' } : input}
             waiting={shown.waiting}
+            queue={shown.queue}
             sandbox={shown.sandbox}
             box={box}
             find={(place) =>

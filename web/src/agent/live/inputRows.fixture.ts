@@ -239,10 +239,20 @@ const openEdit = [
   '[Second, edited]',
   'The edit is saved in this browser. It has not been confirmed. (quiet)',
 ];
+const refusedEdit = [
+  'Unapplied edit',
+  '[Second, edited]',
+  'The edit is saved in this browser. (quiet)',
+];
 const lateEdit = [
   'Unapplied edit',
   '[Second, edited]',
   'The queued message changed before this edit could be applied. Copy your draft to use it again.',
+];
+const unknownEdit = [
+  'Unconfirmed edit',
+  '[Second, edited]',
+  'We can’t tell whether this edit was applied. Compare it with the message.',
 ];
 const removalUnconfirmed =
   "We couldn't confirm that this message was removed. It may still be sent.";
@@ -2088,6 +2098,28 @@ export const inputRows = {
         sends: ['look up key-1'],
       },
     },
+    // The record still says that the message is on its way. Before the answer nothing offers it again.
+    'the browser cannot save that a message was accepted, and a look-up has no answer yet': {
+      arrange: async (stage) => {
+        await unsaved(stage);
+        stage.service.state.lookups.push(() => new Promise(() => {}));
+      },
+      sees: {
+        messages: ['Hello: Sent'],
+        actions: ['Dismiss error'],
+        status: ['This browser couldn’t save what became of your message. Keep this page open.'],
+      },
+      sent: ['send "Hello", key-1'],
+      received: ['Hello (queued)'],
+      another: 'Send message',
+      reloaded: {
+        messages: ['Hello: Checking whether your message arrived…'],
+        queue: ['Hello'],
+        actions: ['Dismiss error', 'Edit queued message content', 'Remove queued message 1'],
+        status: ['This browser couldn’t save what became of your message. Keep this page open.'],
+        sends: ['look up key-1'],
+      },
+    },
   },
   /** Messages that wait, their edits and removals, and those that need a look. */
   waiting: {
@@ -2207,8 +2239,8 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: ['Cancel (disabled)'],
-        notes: ['Queued message (quiet)', '[Second, edited]'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit (disabled)'],
+        notes: openEdit,
       },
       sent: [
         'send "First", key-1',
@@ -2334,11 +2366,15 @@ export const inputRows = {
         queue: ['Second'],
         actions: [
           'Edit queued message content (disabled)',
-          'Remove queued message 1',
           'Copy edit',
+          'Retry edit (disabled)',
           'Dismiss draft',
+          'Remove queued message 1 (disabled)',
         ],
-        notes: lateEdit,
+        status: [
+          'This edit was not applied. Too many requests in a short time. Try again after 16 Sept 2026, 00:00:42 UTC.',
+        ],
+        notes: refusedEdit,
       },
       sent: [
         'send "First", key-1',
@@ -2347,7 +2383,6 @@ export const inputRows = {
       ],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
     },
     'a waiting message is removed': {
       arrange: async (stage) => {
@@ -2399,7 +2434,7 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
+        actions: ['Edit queued message content', 'Dismiss', 'Remove queued message 1'],
         status: ['This message was not removed. It may still be sent.'],
       },
       sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
@@ -2591,7 +2626,7 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second, from another tab'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
+        actions: ['Edit queued message content', 'Dismiss', 'Remove queued message 1'],
         status: ['This message was not removed. It may still be sent.'],
       },
       sent: ['send "First", key-1', 'send "Second", key-2', 'remove message 2, key-3'],
@@ -2716,8 +2751,8 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: ['Cancel (disabled)'],
-        notes: ['Queued message (quiet)', '[Second, edited]'],
+        actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit (disabled)'],
+        notes: openEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second, edited (queued)'],
@@ -2765,14 +2800,9 @@ export const inputRows = {
       sees: {
         send: 'Stop response',
         messages: ['First', 'Second'],
-        actions: ['Dismiss', 'Copy edit', 'Dismiss draft'],
+        actions: ['Copy edit', 'Dismiss draft'],
         status: ['Draft retained'],
-        notes: [
-          'Second, edited',
-          'Unapplied edit',
-          '[Second, edited]',
-          'The queued message changed before this edit could be applied. Copy your draft to use it again.',
-        ],
+        notes: lateEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (completed)', 'Second (running)'],
@@ -2792,31 +2822,12 @@ export const inputRows = {
       sees: {
         send: 'Stop response',
         messages: ['First', 'Second: Expired before starting'],
-        actions: [
-          'Restore to draft',
-          'Copy message',
-          'Dismiss',
-          'Dismiss',
-          'Copy edit',
-          'Dismiss draft',
-        ],
-        status: ['Draft retained'],
-        notes: [
-          'Second, edited',
-          'Unapplied edit',
-          '[Second, edited]',
-          'The queued message changed before this edit could be applied. Copy your draft to use it again.',
-        ],
+        actions: ['Restore to draft', 'Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
+        notes: unknownEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (expired)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: ['First', 'Second: Expired before starting'],
-        actions: ['Restore to draft', 'Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
-        notes: lateEdit,
-      },
       presses: { 'Restore to draft': [] },
     },
     'an edit is on its way and the message needs a review': {
@@ -2826,26 +2837,29 @@ export const inputRows = {
       },
       sees: {
         send: 'Stop response',
-        messages: [
-          'First',
-          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+          'Refresh status',
         ],
-        actions: ['Refresh status', 'Copy message', 'Dismiss', 'Dismiss'],
-        status: ['Draft retained'],
-        notes: ['Second, edited'],
+        status: [editUnconfirmed],
+        notes: [
+          'Needs review',
+          'Edit awaiting confirmation',
+          '[Second, edited]',
+          'The edit is saved in this browser. It has not been confirmed. (quiet)',
+        ],
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (parked)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: [
-          'First',
-          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
-        ],
-        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      presses: {
+        'Retry edit': ['change message 2 to "Second, edited", key-3'],
+        'Refresh status': [],
       },
-      presses: { 'Refresh status': [] },
     },
     'an edit never arrived and the list cannot be read': {
       arrange: async (stage) => {
@@ -2911,7 +2925,7 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First', 'Second: Expired before starting'],
         actions: ['Restore to draft', 'Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
-        notes: lateEdit,
+        notes: unknownEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (expired)'],
@@ -2926,24 +2940,21 @@ export const inputRows = {
       },
       sees: {
         send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second'],
+        messages: ['First', 'Second: Expired before starting'],
         actions: [
+          'Restore to draft',
+          'Copy message',
+          'Dismiss',
           'Refresh queue',
-          'Edit queued message content (disabled)',
           'Copy edit',
-          'Retry edit',
+          'Dismiss draft',
         ],
-        status: [editUnconfirmed],
-        notes: openEdit,
+        notes: unknownEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (expired)'],
       another: 'Queue message',
-      presses: {
-        'Refresh queue': [],
-        'Retry edit': ['change message 2 to "Second, edited", key-3'],
-      },
+      presses: { 'Restore to draft': [], 'Refresh queue': [] },
     },
     'an edit never arrived and another tab removes the message': {
       arrange: async (stage) => {
@@ -2955,7 +2966,7 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First', 'Second: Removed before it started'],
         actions: ['Restore to draft', 'Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
-        notes: lateEdit,
+        notes: unknownEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (cancelled)'],
@@ -2969,16 +2980,29 @@ export const inputRows = {
       },
       sees: {
         send: 'Stop response',
-        messages: [
-          'First',
-          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+          'Refresh status',
         ],
-        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+        status: [editUnconfirmed],
+        notes: [
+          'Needs review',
+          'Edit awaiting confirmation',
+          '[Second, edited]',
+          'The edit is saved in this browser. It has not been confirmed. (quiet)',
+        ],
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (parked)'],
       another: 'Queue message',
-      presses: { 'Refresh status': [] },
+      presses: {
+        'Retry edit': ['change message 2 to "Second, edited", key-3'],
+        'Refresh status': [],
+      },
     },
     'an edit never arrived and the message needs a review while it runs': {
       arrange: async (stage) => {
@@ -3009,16 +3033,29 @@ export const inputRows = {
       },
       sees: {
         send: 'Stop response',
-        messages: [
-          'First',
-          'Second: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+          'Refresh status',
         ],
-        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+        status: [editUnconfirmed],
+        notes: [
+          'Message status could not be confirmed. Refresh status.',
+          'Edit awaiting confirmation',
+          '[Second, edited]',
+          'The edit is saved in this browser. It has not been confirmed. (quiet)',
+        ],
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (expired)'],
       another: 'Queue message',
-      presses: { 'Refresh status': [] },
+      presses: {
+        'Retry edit': ['change message 2 to "Second, edited", key-3'],
+        'Refresh status': [],
+      },
     },
     'an edit met a conflict, and so did its repetition': {
       arrange: async (stage) => {
@@ -3064,22 +3101,11 @@ export const inputRows = {
         await removed(() => noAnswerYet)(stage);
         await unlisted(stage);
       },
-      sees: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second'],
-        actions: [
-          'Refresh queue',
-          'Edit queued message content (disabled)',
-          'Remove queued message 1 (disabled)',
-          'Retry removal',
-        ],
-        status: [removalUnconfirmed],
-      },
+      sees: { send: 'Stop response', messages: ['First'], actions: ['Refresh queue'] },
       sent: [...twoSent, 'remove message 2, key-3'],
       received: ['First (running)', 'Second (cancelled)'],
       another: 'Queue message',
-      presses: { 'Refresh queue': [], 'Retry removal': ['remove message 2, key-3'] },
+      presses: { 'Refresh queue': [] },
     },
     'a removal is on its way and the message starts': {
       arrange: async (stage) => {
@@ -3115,7 +3141,7 @@ export const inputRows = {
         send: 'Stop response',
         messages: [
           'First',
-          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+          'Second: Needs review: This message was not removed. “Dismiss” hides it here and does not take it back.',
         ],
         actions: ['Refresh status', 'Copy message', 'Dismiss'],
       },
@@ -3142,22 +3168,11 @@ export const inputRows = {
         await stage.press('Remove queued message 1');
         await stage.wait(60_000);
       },
-      sees: {
-        send: 'Stop response',
-        messages: ['First'],
-        queue: ['Second'],
-        actions: [
-          'Refresh queue',
-          'Edit queued message content (disabled)',
-          'Remove queued message 1 (disabled)',
-          'Retry removal',
-        ],
-        status: [removalUnconfirmed],
-      },
+      sees: { send: 'Stop response', messages: ['First'], actions: ['Refresh queue'] },
       sent: [...twoSent, 'remove message 2, key-3'],
       received: ['First (running)', 'Second (cancelled)'],
       another: 'Queue message',
-      presses: { 'Refresh queue': [], 'Retry removal': ['remove message 2, key-3'] },
+      presses: { 'Refresh queue': [] },
     },
     'a removal never arrived and the list cannot be read': {
       arrange: async (stage) => {
@@ -3237,7 +3252,7 @@ export const inputRows = {
         send: 'Stop response',
         messages: [
           'First',
-          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+          'Second: Needs review: This message was not removed. “Dismiss” hides it here and does not take it back.',
         ],
         actions: ['Refresh status', 'Copy message', 'Dismiss'],
       },
@@ -3254,16 +3269,16 @@ export const inputRows = {
       },
       sees: {
         send: 'Stop response',
-        messages: [
-          'First',
-          'Second: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
-        ],
-        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Retry removal', 'Refresh status'],
+        status: [removalUnconfirmed],
+        notes: ['Message status could not be confirmed. Refresh status.'],
       },
       sent: [...twoSent, 'remove message 2, key-3'],
       received: ['First (running)', 'Second (expired)'],
       another: 'Queue message',
-      presses: { 'Refresh status': [] },
+      presses: { 'Retry removal': ['remove message 2, key-3'], 'Refresh status': [] },
     },
     'a removal met a conflict, and so did its repetition': {
       arrange: async (stage) => {
@@ -3300,16 +3315,44 @@ export const inputRows = {
         queue: ['Second'],
         actions: [
           'Edit queued message content (disabled)',
-          'Remove queued message 1',
           'Copy edit',
+          'Retry edit',
           'Dismiss draft',
+          'Remove queued message 1',
         ],
-        notes: lateEdit,
+        status: [
+          'This edit was not applied. Too many requests in a short time. Try again after 16 Sept 2026, 00:00:42 UTC.',
+        ],
+        notes: refusedEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+      presses: {
+        'Retry edit': ['change message 2 to "Second, edited", key-4'],
+        'Remove queued message 1': ['remove message 2, key-4'],
+      },
+    },
+    'an edit met too many requests and is repeated': {
+      arrange: async (stage) => {
+        await edited(tooMany)(stage);
+        await stage.wait(45_000);
+        await stage.press('Retry edit');
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second, edited'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+      },
+      sent: [
+        ...twoSent,
+        'change message 2 to "Second, edited", key-3',
+        'change message 2 to "Second, edited", key-4',
+      ],
+      received: ['First (running)', 'Second, edited (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-5'] },
     },
     'an edit met too many requests, and another tab changes the message': {
       arrange: async (stage) => {
@@ -3323,16 +3366,23 @@ export const inputRows = {
         queue: ['Second, from another tab'],
         actions: [
           'Edit queued message content (disabled)',
-          'Remove queued message 1',
           'Copy edit',
+          'Retry edit',
           'Dismiss draft',
+          'Remove queued message 1',
         ],
-        notes: lateEdit,
+        status: [
+          'This edit was not applied. Too many requests in a short time. Try again after 16 Sept 2026, 00:00:42 UTC. This message has changed since your edit. Compare the two before you try again.',
+        ],
+        notes: refusedEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second, from another tab (queued)'],
       another: 'Queue message',
-      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+      presses: {
+        'Retry edit': ['change message 2 to "Second, edited", key-4'],
+        'Remove queued message 1': ['remove message 2, key-4'],
+      },
     },
     'an edit met too many requests, and the message is removed': {
       arrange: async (stage) => {
@@ -3393,16 +3443,24 @@ export const inputRows = {
         actions: [
           'Refresh queue',
           'Edit queued message content (disabled)',
-          'Remove queued message 1',
           'Copy edit',
+          'Retry edit',
           'Dismiss draft',
+          'Remove queued message 1',
         ],
-        notes: lateEdit,
+        status: [
+          'This edit was not applied. Too many requests in a short time. Try again after 16 Sept 2026, 00:00:42 UTC.',
+        ],
+        notes: refusedEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      presses: { 'Refresh queue': [], 'Remove queued message 1': ['remove message 2, key-4'] },
+      presses: {
+        'Refresh queue': [],
+        'Retry edit': ['change message 2 to "Second, edited", key-4'],
+        'Remove queued message 1': ['remove message 2, key-4'],
+      },
     },
     'the sign-in expired when an edit was saved': {
       arrange: async (stage) => {
@@ -3414,16 +3472,23 @@ export const inputRows = {
         queue: ['Second'],
         actions: [
           'Edit queued message content (disabled)',
-          'Remove queued message 1',
           'Copy edit',
+          'Retry edit',
           'Dismiss draft',
+          'Remove queued message 1',
         ],
-        notes: lateEdit,
+        status: [
+          'This edit was not applied. Your sign-in has expired. Reload the page to sign in again.',
+        ],
+        notes: refusedEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+      presses: {
+        'Retry edit': ['change message 2 to "Second, edited", key-4'],
+        'Remove queued message 1': ['remove message 2, key-4'],
+      },
     },
     'the account may not edit': {
       arrange: async (stage) => {
@@ -3435,16 +3500,21 @@ export const inputRows = {
         queue: ['Second'],
         actions: [
           'Edit queued message content (disabled)',
-          'Remove queued message 1',
           'Copy edit',
+          'Retry edit',
           'Dismiss draft',
+          'Remove queued message 1',
         ],
-        notes: lateEdit,
+        status: ['This edit was not applied. You do not have access to this Agent.'],
+        notes: refusedEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+      presses: {
+        'Retry edit': ['change message 2 to "Second, edited", key-4'],
+        'Remove queued message 1': ['remove message 2, key-4'],
+      },
     },
     'the Agent cannot be reached when an edit is saved': {
       arrange: async (stage) => {
@@ -3456,16 +3526,23 @@ export const inputRows = {
         queue: ['Second'],
         actions: [
           'Edit queued message content (disabled)',
-          'Remove queued message 1',
           'Copy edit',
+          'Retry edit',
           'Dismiss draft',
+          'Remove queued message 1',
         ],
-        notes: lateEdit,
+        status: [
+          'This edit was not applied. You can’t reach this Agent right now. Check your access, then try again.',
+        ],
+        notes: refusedEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+      presses: {
+        'Retry edit': ['change message 2 to "Second, edited", key-4'],
+        'Remove queued message 1': ['remove message 2, key-4'],
+      },
     },
     'an edit is refused for its text': {
       arrange: async (stage) => {
@@ -3481,7 +3558,11 @@ export const inputRows = {
           'Copy edit',
           'Dismiss draft',
         ],
-        notes: lateEdit,
+        notes: [
+          'Unapplied edit',
+          '[Second, edited]',
+          'This edit was not applied. The Agent can’t take this text. It may be too long.',
+        ],
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (queued)'],
@@ -3502,7 +3583,7 @@ export const inputRows = {
           'Copy edit',
           'Dismiss draft',
         ],
-        notes: lateEdit,
+        notes: unknownEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (queued)'],
@@ -3518,14 +3599,9 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: [
-          'Refresh queue',
-          'Edit queued message content (disabled)',
-          'Remove queued message 1',
-          'Copy edit',
-          'Dismiss draft',
-        ],
-        notes: lateEdit,
+        actions: ['Refresh queue', 'Cancel', 'Save'],
+        status: ['CMA had a problem on its side. Try again in a moment.'],
+        notes: ['Queued message (quiet)', '[Second, edited]'],
       },
       sent: twoSent,
       received: ['First (running)', 'Second (queued)'],
@@ -3534,15 +3610,13 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: [
-          'Edit queued message content (disabled)',
-          'Remove queued message 1',
-          'Copy edit',
-          'Dismiss draft',
-        ],
-        notes: lateEdit,
+        actions: ['Edit queued message content', 'Remove queued message 1'],
       },
-      presses: { 'Refresh queue': [], 'Remove queued message 1': ['remove message 2, key-3'] },
+      presses: {
+        'Refresh queue': [],
+        Cancel: [],
+        Save: ['change message 2 to "Second, edited", key-3'],
+      },
     },
     'offline before an edit is saved': {
       arrange: async (stage) => {
@@ -3555,19 +3629,15 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: [
-          'Edit queued message content (disabled)',
-          'Remove queued message 1',
-          'Copy edit',
-          'Dismiss draft',
-        ],
-        notes: lateEdit,
+        actions: ['Cancel', 'Save'],
+        status: ['CMA could not be reached. Check your connection, then try again.'],
+        notes: ['Queued message (quiet)', '[Second, edited]'],
       },
       sent: twoSent,
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
       reloaded: { box: 'absent', editable: false, send: 'absent' },
-      presses: { 'Remove queued message 1': [] },
+      presses: { Cancel: [], Save: [] },
     },
     'offline before an edit is saved, then online': {
       arrange: async (stage) => {
@@ -3582,18 +3652,20 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: [
-          'Edit queued message content (disabled)',
-          'Remove queued message 1',
-          'Copy edit',
-          'Dismiss draft',
-        ],
-        notes: lateEdit,
+        actions: ['Cancel', 'Save'],
+        status: ['CMA could not be reached. Check your connection, then try again.'],
+        notes: ['Queued message (quiet)', '[Second, edited]'],
       },
       sent: twoSent,
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      presses: { 'Remove queued message 1': ['remove message 2, key-3'] },
+      reloaded: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
+      },
+      presses: { Cancel: [], Save: ['change message 2 to "Second, edited", key-3'] },
     },
     'an edit never arrived, and its repetition met too many requests': {
       arrange: async (stage) => {
@@ -3607,7 +3679,7 @@ export const inputRows = {
         queue: ['Second'],
         actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit (disabled)'],
         status: [
-          "We couldn't confirm that this message was edited. Try again after 16 Sept 2026, 00:00:42 UTC.",
+          "We couldn't confirm that this message was edited. Too many requests in a short time. Try again after 16 Sept 2026, 00:00:42 UTC.",
         ],
         notes: openEdit,
       },
@@ -3634,7 +3706,9 @@ export const inputRows = {
           'Copy edit',
           'Retry edit',
         ],
-        status: [editUnconfirmed],
+        status: [
+          "We couldn't confirm that this message was edited. CMA had a problem on its side. Try again in a moment.",
+        ],
         notes: openEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
@@ -3645,7 +3719,9 @@ export const inputRows = {
         messages: ['First'],
         queue: ['Second'],
         actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
-        status: [editUnconfirmed],
+        status: [
+          "We couldn't confirm that this message was edited. CMA had a problem on its side. Try again in a moment.",
+        ],
         notes: openEdit,
       },
       presses: {
@@ -3661,7 +3737,7 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
+        actions: ['Edit queued message content', 'Dismiss', 'Remove queued message 1 (disabled)'],
         status: [
           'This message was not removed. It may still be sent. Too many requests in a short time. Try again after 16 Sept 2026, 00:00:42 UTC.',
         ],
@@ -3669,7 +3745,6 @@ export const inputRows = {
       sent: [...twoSent, 'remove message 2, key-3'],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
-      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
     },
     'a removal met too many requests, and the time has passed': {
       arrange: async (stage) => {
@@ -3680,10 +3755,26 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
+        actions: ['Edit queued message content', 'Dismiss', 'Remove queued message 1'],
         status: [
           'This message was not removed. It may still be sent. Too many requests in a short time. Try again after 16 Sept 2026, 00:00:42 UTC.',
         ],
+      },
+      sent: [...twoSent, 'remove message 2, key-3'],
+      received: ['First (running)', 'Second (queued)'],
+      another: 'Queue message',
+      presses: { 'Remove queued message 1': ['remove message 2, key-4'] },
+    },
+    'a removal met too many requests and is put away': {
+      arrange: async (stage) => {
+        await removed(tooMany)(stage);
+        await stage.press('Dismiss');
+      },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content', 'Remove queued message 1'],
       },
       sent: [...twoSent, 'remove message 2, key-3'],
       received: ['First (running)', 'Second (queued)'],
@@ -3698,7 +3789,7 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
+        actions: ['Edit queued message content', 'Dismiss', 'Remove queued message 1'],
         status: [
           'This message was not removed. It may still be sent. You do not have access to this Agent.',
         ],
@@ -3716,10 +3807,8 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
-        status: [
-          'This message was not removed. It may still be sent. CMA may already have received this message. Check the conversation before you send it again.',
-        ],
+        actions: ['Edit queued message content', 'Dismiss', 'Remove queued message 1'],
+        status: [removalUnconfirmed],
       },
       sent: [...twoSent, 'remove message 2, key-3'],
       received: ['First (running)', 'Second (queued)'],
@@ -3735,7 +3824,12 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: ['Refresh queue', 'Edit queued message content', 'Remove queued message 1'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content',
+          'Dismiss',
+          'Remove queued message 1',
+        ],
         status: [
           'This message was not removed. It may still be sent. CMA had a problem on its side. Try again in a moment.',
         ],
@@ -3747,7 +3841,7 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
+        actions: ['Edit queued message content', 'Dismiss', 'Remove queued message 1'],
         status: [
           'This message was not removed. It may still be sent. CMA had a problem on its side. Try again in a moment.',
         ],
@@ -3765,7 +3859,7 @@ export const inputRows = {
         send: 'Stop response',
         messages: ['First'],
         queue: ['Second'],
-        actions: ['Edit queued message content', 'Remove queued message 1'],
+        actions: ['Edit queued message content', 'Dismiss', 'Remove queued message 1'],
         status: [
           'This message was not removed. It may still be sent. CMA could not be reached. Check your connection, then try again.',
         ],
@@ -3792,13 +3886,62 @@ export const inputRows = {
           'Retry removal (disabled)',
         ],
         status: [
-          "We couldn't confirm that this message was removed. It may still be sent. Try again after 16 Sept 2026, 00:00:42 UTC.",
+          "We couldn't confirm that this message was removed. It may still be sent. Too many requests in a short time. Try again after 16 Sept 2026, 00:00:42 UTC.",
         ],
       },
       sent: [...twoSent, 'remove message 2, key-3', 'remove message 2, key-3'],
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
     },
+    // "Retry edit" is what ends an edit whose message needs a look.
+    'an edit never arrived, its message needs a review, and the edit is repeated': {
+      arrange: async (stage) => {
+        await edited(() => neverArrived)(stage);
+        await parked(stage);
+        await stage.press('Retry edit');
+      },
+      sees: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
+        notes: lateEdit,
+      },
+      sent: [
+        ...twoSent,
+        'change message 2 to "Second, edited", key-3',
+        'change message 2 to "Second, edited", key-3',
+      ],
+      received: ['First (running)', 'Second (parked)'],
+      another: 'Queue message',
+      presses: { 'Refresh status': [] },
+    },
+    'an edit arrived but its answer was lost, its message needs a review, and the edit is repeated':
+      {
+        arrange: async (stage) => {
+          await edited(() => answerLost)(stage);
+          await parked(stage);
+          await stage.press('Retry edit');
+        },
+        sees: {
+          send: 'Stop response',
+          messages: [
+            'First',
+            'Second, edited: Needs review: “Dismiss” hides it here and does not take it back.',
+          ],
+          actions: ['Refresh status', 'Copy message', 'Dismiss'],
+        },
+        sent: [
+          ...twoSent,
+          'change message 2 to "Second, edited", key-3',
+          'change message 2 to "Second, edited", key-3',
+        ],
+        received: ['First (running)', 'Second, edited (parked)'],
+        another: 'Queue message',
+        presses: { 'Refresh status': [] },
+      },
     // An open edit whose message leaves the list.
     'an edit never arrived and the run of its message is lost': {
       arrange: async (stage) => {
@@ -3808,11 +3951,21 @@ export const inputRows = {
       },
       sees: {
         send: 'Stop response',
-        messages: [
-          'First',
-          'Second: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+          'Refresh status',
         ],
-        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+        status: [editUnconfirmed],
+        notes: [
+          'Message status could not be confirmed. Refresh status.',
+          'Edit awaiting confirmation',
+          '[Second, edited]',
+          'The edit is saved in this browser. It has not been confirmed. (quiet)',
+        ],
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (lost)'],
@@ -3824,7 +3977,10 @@ export const inputRows = {
         actions: ['Try again'],
         status: ['Agent unavailable'],
       },
-      presses: { 'Refresh status': [] },
+      presses: {
+        'Retry edit': ['change message 2 to "Second, edited", key-3'],
+        'Refresh status': [],
+      },
     },
     'an edit never arrived for a message of another tab, which expires': {
       open: otherTab,
@@ -3837,9 +3993,9 @@ export const inputRows = {
         messages: ['First', 'From another tab: Expired before starting'],
         actions: ['Restore to draft', 'Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
         notes: [
-          'Unapplied edit',
+          'Unconfirmed edit',
           '[From another tab, edited]',
-          'The queued message changed before this edit could be applied. Copy your draft to use it again.',
+          'We can’t tell whether this edit was applied. Compare it with the message.',
         ],
       },
       sent: ['change message 2 to "From another tab, edited", key-1'],
@@ -3859,9 +4015,9 @@ export const inputRows = {
         messages: ['First'],
         actions: ['Copy edit', 'Dismiss draft'],
         notes: [
-          'Unapplied edit',
+          'Unconfirmed edit',
           '[From another tab, edited]',
-          'The queued message changed before this edit could be applied. Copy your draft to use it again.',
+          'We can’t tell whether this edit was applied.',
         ],
       },
       sent: ['change message 2 to "From another tab, edited", key-1'],
@@ -3877,16 +4033,29 @@ export const inputRows = {
       },
       sees: {
         send: 'Stop response',
-        messages: [
-          'First',
-          'From another tab: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
+        messages: ['First'],
+        queue: ['From another tab'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+          'Refresh status',
         ],
-        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+        status: [editUnconfirmed],
+        notes: [
+          'Message status could not be confirmed. Refresh status.',
+          'Edit awaiting confirmation',
+          '[From another tab, edited]',
+          'The edit is saved in this browser. It has not been confirmed. (quiet)',
+        ],
       },
       sent: ['change message 2 to "From another tab, edited", key-1'],
       received: ['First (running)', 'From another tab (expired)'],
       another: 'Queue message',
-      presses: { 'Refresh status': [] },
+      presses: {
+        'Retry edit': ['change message 2 to "From another tab, edited", key-1'],
+        'Refresh status': [],
+      },
     },
     'an edit never arrived for a message of another tab, and the list cannot be read': {
       open: otherTab,
@@ -3927,16 +4096,29 @@ export const inputRows = {
       },
       sees: {
         send: 'Stop response',
-        messages: [
-          'First',
-          'From another tab: Needs review: “Dismiss” hides it here and does not take it back.',
+        messages: ['First'],
+        queue: ['From another tab'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+          'Refresh status',
         ],
-        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+        status: [editUnconfirmed],
+        notes: [
+          'Needs review',
+          'Edit awaiting confirmation',
+          '[From another tab, edited]',
+          'The edit is saved in this browser. It has not been confirmed. (quiet)',
+        ],
       },
       sent: ['change message 2 to "From another tab, edited", key-1'],
       received: ['First (running)', 'From another tab (parked)'],
       another: 'Queue message',
-      presses: { 'Refresh status': [] },
+      presses: {
+        'Retry edit': ['change message 2 to "From another tab, edited", key-1'],
+        'Refresh status': [],
+      },
     },
     'an edit never arrived for a message of another tab, which starts': {
       open: otherTab,
@@ -3973,9 +4155,9 @@ export const inputRows = {
         ],
         actions: ['Copy message', 'Dismiss', 'Copy edit', 'Dismiss draft'],
         notes: [
-          'Unapplied edit',
+          'Unconfirmed edit',
           '[From another tab, edited]',
-          'The queued message changed before this edit could be applied. Copy your draft to use it again.',
+          'We can’t tell whether this edit was applied. Compare it with the message.',
         ],
       },
       sent: ['change message 2 to "From another tab, edited", key-1'],
@@ -3993,28 +4175,21 @@ export const inputRows = {
         },
         sees: {
           send: 'Stop response',
-          messages: ['First'],
-          queue: ['From another tab'],
-          actions: [
-            'Refresh queue',
-            'Edit queued message content (disabled)',
-            'Copy edit',
-            'Retry edit',
+          messages: [
+            'First',
+            'From another tab: We can’t tell what the Agent did with this message. Check the conversation before you send it again.',
           ],
-          status: [editUnconfirmed],
+          actions: ['Copy message', 'Dismiss', 'Refresh queue', 'Copy edit', 'Dismiss draft'],
           notes: [
-            'Edit awaiting confirmation',
+            'Unconfirmed edit',
             '[From another tab, edited]',
-            'The edit is saved in this browser. It has not been confirmed. (quiet)',
+            'We can’t tell whether this edit was applied. Compare it with the message.',
           ],
         },
         sent: ['change message 2 to "From another tab, edited", key-1'],
         received: ['First (running)', 'From another tab (expired)'],
         another: 'Queue message',
-        presses: {
-          'Refresh queue': [],
-          'Retry edit': ['change message 2 to "From another tab, edited", key-1'],
-        },
+        presses: { 'Refresh queue': [] },
       },
     // A message that waits although no list has said so.
     'a message waits and the list could not be read since it was sent': {
@@ -4026,8 +4201,13 @@ export const inputRows = {
       },
       sees: {
         send: 'Stop response',
-        messages: ['First', 'Second: Sent'],
-        actions: ['Refresh queue'],
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content (disabled)',
+          'Remove queued message 1 (disabled)',
+        ],
       },
       sent: twoSent,
       received: ['First (running)', 'Second (queued)'],
@@ -4041,7 +4221,12 @@ export const inputRows = {
         await stage.send('Second');
         await stage.settle(5000);
       },
-      sees: { send: 'Stop response', messages: ['First', 'Second: Sent'] },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Remove queued message 1 (disabled)'],
+      },
       sent: twoSent,
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
@@ -4053,7 +4238,12 @@ export const inputRows = {
         await stage.send('Second');
         await stage.settle(5000);
       },
-      sees: { send: 'Stop response', messages: ['First', 'Second: Sent'] },
+      sees: {
+        send: 'Stop response',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: ['Edit queued message content (disabled)', 'Remove queued message 1 (disabled)'],
+      },
       sent: twoSent,
       received: ['First (running)', 'Second (queued)'],
       another: 'Queue message',
@@ -4069,8 +4259,15 @@ export const inputRows = {
       },
       sees: {
         send: 'Stop response',
-        messages: ['First', 'Second: Sent', 'Third: Sent'],
-        actions: ['Refresh queue'],
+        messages: ['First'],
+        queue: ['Second', 'Third'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content (disabled)',
+          'Remove queued message 1 (disabled)',
+          'Edit queued message content (disabled)',
+          'Remove queued message 2 (disabled)',
+        ],
       },
       sent: [...twoSent, 'send "Third", key-3'],
       received: ['First (running)', 'Second (queued)', 'Third (queued)'],
@@ -4117,16 +4314,18 @@ export const inputRows = {
         await stage.settle(5000);
       },
       sees: {
-        messages: [
-          'First',
-          'Second: Message status could not be confirmed. Refresh status.: “Dismiss” hides it here and does not take it back.',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Refresh queue',
+          'Edit queued message content (disabled)',
+          'Remove queued message 1 (disabled)',
         ],
-        actions: ['Refresh status', 'Copy message', 'Dismiss', 'Refresh queue'],
       },
       sent: twoSent,
       received: ['First (completed)', 'Second (queued)'],
       another: 'Send message',
-      presses: { 'Refresh status': [], 'Refresh queue': [] },
+      presses: { 'Refresh queue': [] },
     },
     'a message without a list expires': {
       arrange: async (stage) => {
@@ -4157,7 +4356,7 @@ export const inputRows = {
         messages: ['First'],
         queue: ['Second'],
         actions: ['Edit queued message content (disabled)', 'Copy edit', 'Retry edit'],
-        status: [editUnconfirmed],
+        status: ['Nothing was sent again, because this browser can’t save it.'],
         notes: openEdit,
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
@@ -4193,7 +4392,7 @@ export const inputRows = {
         send: 'Stop response',
         messages: [
           'First',
-          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+          'Second: Needs review: Its status could not be read just now. “Dismiss” hides it here and does not take it back.',
         ],
         actions: ['Refresh status', 'Copy message', 'Dismiss'],
       },
@@ -4214,13 +4413,21 @@ export const inputRows = {
         send: 'Stop response',
         messages: [
           'First',
-          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+          'Second: Needs review: Its status could not be read just now. “Dismiss” hides it here and does not take it back.',
         ],
         actions: ['Refresh status', 'Copy message', 'Dismiss'],
       },
       sent: twoSent,
       received: ['First (running)', 'Second (parked)'],
       another: 'Queue message',
+      reloaded: {
+        send: 'Stop response',
+        messages: [
+          'First',
+          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        ],
+        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+      },
       presses: { 'Refresh status': [] },
     },
     'a message needs a review, and the list cannot be read when somebody asks': {
@@ -4237,20 +4444,12 @@ export const inputRows = {
           'First',
           'Second: Needs review: “Dismiss” hides it here and does not take it back.',
         ],
-        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+        actions: ['Refresh status', 'Copy message', 'Dismiss', 'Refresh queue'],
       },
       sent: twoSent,
       received: ['First (running)', 'Second (parked)'],
       another: 'Queue message',
-      reloaded: {
-        send: 'Stop response',
-        messages: [
-          'First',
-          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
-        ],
-        actions: ['Refresh status', 'Copy message', 'Dismiss', 'Refresh queue'],
-      },
-      presses: { 'Refresh status': [] },
+      presses: { 'Refresh status': [], 'Refresh queue': [] },
     },
     // The status can say for good that somebody has to look, while the list of reviews says nothing.
     'a message needs a review that the list of reviews does not name': {
@@ -4280,16 +4479,29 @@ export const inputRows = {
       },
       sees: {
         send: 'Stop response',
-        messages: [
-          'First',
-          'Second: Needs review: “Dismiss” hides it here and does not take it back.',
+        messages: ['First'],
+        queue: ['Second'],
+        actions: [
+          'Edit queued message content (disabled)',
+          'Copy edit',
+          'Retry edit',
+          'Refresh status',
         ],
-        actions: ['Refresh status', 'Copy message', 'Dismiss'],
+        status: [editUnconfirmed],
+        notes: [
+          'Needs review',
+          'Edit awaiting confirmation',
+          '[Second, edited]',
+          'The edit is saved in this browser. It has not been confirmed. (quiet)',
+        ],
       },
       sent: [...twoSent, 'change message 2 to "Second, edited", key-3'],
       received: ['First (running)', 'Second (parked)'],
       another: 'Queue message',
-      presses: { 'Refresh status': [] },
+      presses: {
+        'Retry edit': ['change message 2 to "Second, edited", key-3'],
+        'Refresh status': [],
+      },
     },
     'an edit never arrived for a message of another tab, and the list of reviews does not name it':
       {
@@ -4301,16 +4513,29 @@ export const inputRows = {
         },
         sees: {
           send: 'Stop response',
-          messages: [
-            'First',
-            'From another tab: Needs review: “Dismiss” hides it here and does not take it back.',
+          messages: ['First'],
+          queue: ['From another tab'],
+          actions: [
+            'Edit queued message content (disabled)',
+            'Copy edit',
+            'Retry edit',
+            'Refresh status',
           ],
-          actions: ['Refresh status', 'Copy message', 'Dismiss'],
+          status: [editUnconfirmed],
+          notes: [
+            'Needs review',
+            'Edit awaiting confirmation',
+            '[From another tab, edited]',
+            'The edit is saved in this browser. It has not been confirmed. (quiet)',
+          ],
         },
         sent: ['change message 2 to "From another tab, edited", key-1'],
         received: ['First (running)', 'From another tab (parked)'],
         another: 'Queue message',
-        presses: { 'Refresh status': [] },
+        presses: {
+          'Retry edit': ['change message 2 to "From another tab, edited", key-1'],
+          'Refresh status': [],
+        },
       },
     'a message of another tab needs a review that the list of reviews does not name': {
       open: otherTab,
