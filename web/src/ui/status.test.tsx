@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { Alert } from './Alert';
 import { Badge, StatusBadge } from './Badge';
@@ -85,11 +85,10 @@ describe('sandboxTone', () => {
 
 describe('Badge', () => {
   it.each(STATUSES)('pairs the %s word with the dot its tone draws', (status) => {
-    const { container } = render(<StatusBadge status={status} />);
-    const badge = container.querySelector('.badge');
-    expect(badge).toHaveTextContent(statusLabel(status));
+    render(<StatusBadge status={status} />);
+    const badge = screen.getByText(statusLabel(status)).closest('[data-tone]');
     expect(badge).toHaveAttribute('data-tone', statusTone(status));
-    const dot = badge?.querySelector('.statedot');
+    const dot = badge?.querySelector('[data-state]');
     if (statusTone(status) === 'muted') expect(dot).toBeNull();
     else expect(dot).toHaveAttribute('aria-hidden', 'true');
   });
@@ -104,8 +103,16 @@ describe('Badge', () => {
       </>,
     );
     expect(
-      [...container.querySelectorAll('.statedot')].map((dot) => dot.getAttribute('data-state')),
-    ).toEqual(['ongoing', 'neutral', 'warning', 'error']);
+      [...container.querySelectorAll('[data-tone]')].map((badge) => [
+        badge.textContent,
+        badge.querySelector('[data-state]')?.getAttribute('data-state'),
+      ]),
+    ).toEqual([
+      ['a', 'ongoing'],
+      ['b', 'neutral'],
+      ['c', 'warning'],
+      ['d', 'error'],
+    ]);
   });
 
   it('announces politely only when asked to', () => {
@@ -134,39 +141,48 @@ describe('Alert', () => {
         Messages cannot be sent while the Sandbox is changing state.
       </Alert>,
     );
-    const alert = screen.getByText('Pausing').closest('.alert');
+    const alert = screen.getByRole('alert');
     expect(alert).toHaveAttribute('inert');
-    expect(alert?.querySelector('.alert__body')).toHaveTextContent(
-      'Messages cannot be sent while the Sandbox is changing state.',
-    );
-    expect(alert?.querySelector('.alert__actions button')).toHaveTextContent('Retry');
+    const message = 'Messages cannot be sent while the Sandbox is changing state.';
+    expect(within(alert).getByText('Pausing')).toBeInTheDocument();
+    expect(within(alert).getByText(message)).toBeInTheDocument();
+    expect(within(alert).getByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(alert.textContent).toBe(`Pausing${message}Retry`);
   });
 
   it('draws no empty body or action row', () => {
-    const { container } = render(<Alert tone="info" title="Only a title" />);
-    expect(container.querySelector('.alert__body')).toBeNull();
-    expect(container.querySelector('.alert__actions')).toBeNull();
+    render(<Alert tone="info" title="Only a title" />);
+    const alert = screen.getByRole('status');
+    expect(alert).toHaveTextContent(/^Only a title$/);
+    expect(alert.querySelectorAll('div:empty, p:empty, span:empty')).toHaveLength(0);
   });
 });
 
 describe('Skeleton', () => {
   it('is decorative and reserves the size it is given', () => {
     const { container } = render(<Skeleton width={120} height={20} radius={8} />);
-    const block = container.querySelector('.skeleton');
+    const block = container.firstElementChild;
     expect(block).toHaveAttribute('aria-hidden', 'true');
     expect(block).toHaveStyle({ width: '120px', height: '20px', borderRadius: '8px' });
   });
 
   it('gives a loading list one polite status named for what is loading', () => {
-    const { container } = render(<SkeletonRows rows={3} label="Loading Agents" />);
-    expect(screen.getByRole('status', { name: 'Loading Agents' })).toBeInTheDocument();
-    expect(container.querySelectorAll('.skeleton-rows__row')).toHaveLength(3);
+    render(<SkeletonRows rows={3} label="Loading Agents" />);
+    const rows = [...screen.getByRole('status', { name: 'Loading Agents' }).children];
+    // A short line over a shorter one, three times.
+    expect(rows.map((row) => row.childElementCount)).toEqual([2, 2, 2]);
   });
 
   it('outlines the console while identity is checked', () => {
-    const { container } = render(<ShellLoading label="Signing you in" />);
-    expect(screen.getByRole('status', { name: 'Signing you in' })).toBeInTheDocument();
-    expect(container.querySelector('.shell-loading__rail')).not.toBeNull();
-    expect(container.querySelector('.landing__character')).toBeNull();
+    render(<ShellLoading label="Signing you in" />);
+    const status = screen.getByRole('status', { name: 'Signing you in' });
+    // The sidebar and the page, both decorative, and no picture in either.
+    const outline = [...status.children];
+    expect(outline).toHaveLength(2);
+    for (const part of outline) {
+      expect(part).toHaveAttribute('aria-hidden', 'true');
+      expect(part).not.toBeEmptyDOMElement();
+    }
+    expect(status.querySelector('img, svg, canvas')).toBeNull();
   });
 });

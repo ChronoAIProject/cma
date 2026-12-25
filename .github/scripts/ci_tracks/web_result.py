@@ -1,4 +1,4 @@
-"""Verify the required Web unit, coverage, lint and typecheck executions."""
+"""Verify the required Web unit, coverage, lint, typecheck and component style executions."""
 
 import json
 import os
@@ -8,8 +8,12 @@ import sys
 from web_job_evidence import successful_attempts
 from web_unit_reports import REPORT_JOBS, WORK_STEPS, read_json, require_reports
 
-JOBS = ("web-units", "web-critical-coverage", "web-quality")
-REQUIRED_STEPS = {**WORK_STEPS, "Web lint and types": ("Lint", "Type check")}
+JOBS = ("web-units", "web-critical-coverage", "web-quality", "web-styles")
+REQUIRED_STEPS = {
+    **WORK_STEPS,
+    "Web lint and types": ("Lint", "Type check"),
+    "Web component styles": ("Measure shared component styles",),
+}
 
 
 def check(needs):
@@ -42,7 +46,7 @@ def main():
         return 1
     if excluded:
         print("Fixture-mode exclusion: responses-output-compat.test.ts (live response compatibility)")
-    print(f"PASS required Web lint, typecheck, units and critical coverage: {files} discovered files")
+    print(f"PASS required Web lint, typecheck, component styles, units and critical coverage: {files} discovered files")
     return 0
 
 

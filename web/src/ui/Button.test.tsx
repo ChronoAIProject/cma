@@ -20,10 +20,9 @@ it('preserves the shared button semantics and icon slot in the quiet variant', a
   );
   const button = screen.getByRole('button', { name: 'New agent' });
   expect(button).toHaveAttribute('type', 'button');
-  expect(button).toHaveClass('button--quiet', 'button--responsive');
   expect(button).toHaveAttribute('aria-busy', 'true');
   expect(button).toHaveAttribute('aria-disabled', 'true');
-  expect(button.querySelector('.button__icon')).toHaveAttribute('aria-hidden', 'true');
+  expect(button.querySelector('svg')?.parentElement).toHaveAttribute('aria-hidden', 'true');
   button.focus();
   await actor.keyboard('{Enter}');
   expect(button).toHaveFocus();

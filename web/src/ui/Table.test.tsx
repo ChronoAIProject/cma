@@ -8,7 +8,7 @@ import { Table, TableActions, TableCell, TableNote } from './Table';
 const columns = [{ header: 'Name' }, { header: 'Count', align: 'end' as const }];
 
 describe('the table', () => {
-  it('names its columns and hides only the actions header visually', () => {
+  it('names its columns, the actions column included', () => {
     render(
       <Table label="Channels" columns={columns} actions="Actions">
         <tr>
@@ -23,13 +23,12 @@ describe('the table', () => {
     const table = screen.getByRole('table', { name: 'Channels' });
     const headers = within(table).getAllByRole('columnheader');
     expect(headers.map((header) => header.textContent)).toEqual(['Name', 'Count', 'Actions']);
-    expect(within(headers[2]!).getByText('Actions')).toHaveClass('sr-only');
     expect(headers[1]).toHaveAttribute('data-align', 'end');
     const row = within(table).getAllByRole('row')[1]!;
     expect(within(row).getByRole('cell', { name: '3' })).toHaveAttribute('data-align', 'end');
-    expect(within(row).getByRole('button', { name: 'Open' }).parentElement).toHaveClass(
-      'table__actions',
-    );
+    const actions = within(row).getAllByRole('cell')[2];
+    expect(actions).toHaveAttribute('data-align', 'end');
+    expect(actions).toContainElement(within(row).getByRole('button', { name: 'Open' }));
   });
 
   it('is a named, focusable region so a phone can scroll it without a pointer', () => {
@@ -45,7 +44,7 @@ describe('the table', () => {
     );
     expect(screen.getByRole('status')).toHaveTextContent('Loading Sandboxes');
     expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'true');
-    const placeholders = container.querySelectorAll('tr.table__placeholder');
+    const placeholders = container.querySelectorAll('tbody tr[aria-hidden="true"]');
     expect(placeholders).toHaveLength(3);
     // One skeleton per column, the actions column included.
     expect(placeholders[0]?.querySelectorAll('td')).toHaveLength(3);
@@ -71,7 +70,7 @@ describe('the table', () => {
       </Table>,
     );
     expect(screen.getByText('Kept')).toBeInTheDocument();
-    expect(container.querySelector('.table__placeholder')).toBeNull();
+    expect(container.querySelector('tbody tr[aria-hidden="true"]')).toBeNull();
     expect(screen.getByRole('status')).toHaveTextContent('Refreshing activity');
   });
 
@@ -83,7 +82,6 @@ describe('the table', () => {
     );
     const cell = screen.getByRole('cell', { name: 'No channels yet' });
     expect(cell).toHaveAttribute('colspan', '3');
-    expect(cell.closest('tr')).toHaveClass('table__empty');
     expect(screen.getAllByRole('columnheader')).toHaveLength(3);
     expect(screen.queryByRole('status')).toBeNull();
   });
@@ -115,7 +113,6 @@ describe('the table', () => {
       'Waiting for the controller.',
       'two1',
     ]);
-    expect(rows[2]).toHaveClass('table__note');
     expect(within(rows[2]!).getByRole('cell')).toHaveAttribute('colspan', '3');
     expect(within(rows[1]!).getByRole('cell', { name: 'one' })).toHaveAttribute('data-mono');
   });
