@@ -21,7 +21,7 @@ pub use events::{
 };
 pub use listing::{
     GuildAvailability, GuildDirectory, GuildListing, GuildListingAnswer, GuildListingNames,
-    GuildListingRefusal, GuildRecognition, GuildWithdrawalAnswer, StoredTitles,
+    GuildListingRefusal, GuildRecognition, GuildWithdrawalAnswer, ScreenedNames, StoredTitles,
     MAX_LISTING_NAME_CHARS,
 };
 pub use registrar::{GuildRegistrar, GuildRegistrationRound};

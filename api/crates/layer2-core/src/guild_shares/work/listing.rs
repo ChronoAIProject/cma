@@ -1,6 +1,7 @@
 //! How a share stands in the Guild workspace it was made with: what the
 //! workspace is told of it, and what the workspace can answer. How the
 //! workspace is reached is known below this layer.
+use super::desk::GuildScreen;
 use crate::{
     guild_shares::{GuildShare, GuildShareError, GuildShareId},
     sandbox::{AgentTitleSource, AgentTitleStore, AgentTitleStoreError},
@@ -227,6 +228,29 @@ impl<S: AgentTitleStore + ?Sized> GuildListingNames for StoredTitles<S> {
     }
 }
 
+/// Names with what looks like a credential taken out before a workspace
+/// is told them. Every member of the workspace reads a listing's name.
+pub struct ScreenedNames<N: ?Sized, S: ?Sized> {
+    pub names: Arc<N>,
+    pub screen: Arc<S>,
+}
+
+#[async_trait]
+impl<N, S> GuildListingNames for ScreenedNames<N, S>
+where
+    N: GuildListingNames + ?Sized,
+    S: GuildScreen + ?Sized,
+{
+    async fn owner_given(&self, agent: &AgentId) -> Result<Option<String>, GuildShareError> {
+        let Some(name) = self.names.owner_given(agent).await? else {
+            return Ok(None);
+        };
+        // A name that could not be looked through is not told. The share
+        // is then listed as one whose owner gave it no name.
+        Ok(self.screen.screened(&name).await)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,6 +290,57 @@ mod tests {
         // What the owner wrote is not shown where records are printed.
         let shown = format!("{named:?}");
         assert!(shown.contains("gsh_0123456789abcdef") && !shown.contains("Release"));
+    }
+
+    struct Given(Result<Option<String>, GuildShareError>);
+
+    #[async_trait]
+    impl GuildListingNames for Given {
+        async fn owner_given(&self, _: &AgentId) -> Result<Option<String>, GuildShareError> {
+            self.0.clone()
+        }
+    }
+
+    /// Takes one word out, and cannot look through text that holds
+    /// another.
+    struct Screen;
+
+    #[async_trait]
+    impl GuildScreen for Screen {
+        async fn screened(&self, text: &str) -> Option<String> {
+            (!text.contains("unreadable")).then(|| text.replace("hidden", "[REDACTED]"))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_name_is_looked_through_before_a_workspace_is_told_it() {
+        let agent = AgentId("agt_1".into());
+        let told = |given: Result<Option<&str>, GuildShareError>| {
+            let names = ScreenedNames {
+                names: Arc::new(Given(given.map(|name| name.map(str::to_owned)))),
+                screen: Arc::new(Screen),
+            };
+            let agent = agent.clone();
+            async move { names.owner_given(&agent).await }
+        };
+        let plain = told(Ok(Some("Release notes"))).await;
+        assert_eq!(plain, Ok(Some("Release notes".into())));
+        let cleaned = told(Ok(Some("key hidden here"))).await;
+        assert_eq!(cleaned, Ok(Some("key [REDACTED] here".into())));
+
+        // A name that could not be looked through is not told: the share
+        // is listed as one whose owner gave it no name.
+        let withheld = told(Ok(Some("an unreadable name"))).await;
+        assert_eq!(withheld, Ok(None));
+        let shared = share("gsh_0123456789abcdef");
+        let listing = GuildListing::of(&shared, withheld.unwrap().as_deref());
+        assert_eq!(listing.name, "CMA Agent abcdef");
+
+        // No name is no name, and names that cannot be read are still
+        // that, not a share without one.
+        assert_eq!(told(Ok(None)).await, Ok(None));
+        let failed = told(Err(GuildShareError::Unavailable)).await;
+        assert_eq!(failed, Err(GuildShareError::Unavailable));
     }
 
     #[test]
