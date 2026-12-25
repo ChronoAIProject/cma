@@ -10,6 +10,7 @@ mod failpoints;
 mod guild_event_schema;
 mod guild_launch_marks_schema;
 mod guild_launch_schema;
+mod guild_registration_schema;
 mod guild_share_schema;
 mod key_order;
 mod ledger_history;

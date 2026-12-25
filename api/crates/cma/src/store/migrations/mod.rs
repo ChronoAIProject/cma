@@ -22,6 +22,7 @@ mod command_review_index;
 pub(in crate::store) mod guild_events;
 pub(in crate::store) mod guild_launch;
 pub(in crate::store) mod guild_launch_marks;
+pub(in crate::store) mod guild_registrations;
 pub(in crate::store) mod guild_shares;
 pub(in crate::store) mod home_backup_catalog;
 pub(in crate::store) mod index_inventory;
@@ -443,6 +444,7 @@ async fn apply_indexes(
             | Step::GuildLaunchMarks
             | Step::AccountNotices
             | Step::GuildEvents
+            | Step::GuildRegistrations
             | Step::UsageProjections
     ) {
         step.inspect(database).await?;

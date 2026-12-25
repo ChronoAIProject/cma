@@ -459,3 +459,6 @@ async fn a_grant_its_owner_was_disabled_after_giving_is_ended_by_the_pass_and_at
     assert_eq!(heard.all(), Vec::<&str>::new());
     world.discard().await;
 }
+
+#[path = "guild_launch_registration_tests.rs"]
+mod registration;

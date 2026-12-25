@@ -206,6 +206,13 @@ pub(crate) const ERASURE: &[Entry] = &[
     // Ids and states Guild gave, of no person. Each event expires on its
     // own deadline.
     entry!(crate::store::guild_events::COLLECTION, Retained("guild-event-delivery") => true),
+    // Names no owner or Agent: ids and states. A record goes when its
+    // share has been taken back from the workspace, or on the deadline it
+    // is given when that is first tried.
+    entry!(
+        crate::store::guild_registrations::COLLECTION,
+        Retained("guild-registration-delivery") => true
+    ),
     // Retain capture authority and storage/key references for object erasure.
     entry!("home_backup_schedules", ObjectAccounting => false),
     entry!("home_backups", ObjectAccounting => false),
