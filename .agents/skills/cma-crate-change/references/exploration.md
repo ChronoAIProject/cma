@@ -33,7 +33,9 @@ Use `formal/checks.json` beside the owning crate or `checks.json` in a shared
 suite directory under `api/tests/integration/`. Version 1 uses the keys
 `schema`, `checks` and `requirements`. A check has an `id`, `phase`, `owners`,
 `package`, Cargo integration test `target`, and lists of `tests` and `controls`.
-Optional `features` are Cargo features of that test package. For a required
+Optional `features` are Cargo features of that test package. Use integer
+`schema` version 1, unique JSON keys, and distinct entries in every name
+list. Use only these fields and the optional storage fields below. For a required
 rule, list its `owner`, `phase`, `rule` and the `checks` that cover it. The
 phase verifies that the rule owner appears in each referenced check's owners.
 A test ID includes its package and integration target.

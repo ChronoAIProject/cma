@@ -13,7 +13,9 @@ with test-provided synchronization where a scheduling harness requires it.
   queued write. Record the seed, iteration limit and failing schedule. Reproduce
   it on the original build. If the repaired code changes scheduling points,
   record any incompatible replay and rerun the scenario and bounded campaign.
-  Compare with a real execution.
+  Compare with a real execution. Make a panic-based control match the specific
+  invariant message with `#[should_panic(expected = "...")]`. An unrelated
+  scheduler panic or an exhausted schedule does not satisfy the control.
 - Turmoil can simulate host-level transport, lost replies and reconnects.
   Register the hosts, timing bounds and restart assumptions. Include the real
   transport and receiver in a separate boundary test.
