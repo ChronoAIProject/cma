@@ -81,32 +81,43 @@ class ListOrRun:
     package: str
     target: str
 
-    def capture(self, *args, **options):
+    def capture(self, *args, env, label):
+        # Keep stdout's record separators intact and decode it only on success.
+        result = self.checkout.cargo("nextest", *args, env=env, capture=True, timeout=900,
+                                     stderr=subprocess.PIPE, check=False, text=False)
+        if result.stderr:
+            print(result.stderr.decode("utf-8", errors="replace"), file=sys.stderr, end="")
+        require(result.returncode == 0, "BOUNDARY-FAILED",
+                f"nextest exited {result.returncode} for {label}")
         try:
-            return self.checkout.cargo("nextest", *args, capture=True, timeout=900, **options)
+            return result.stdout.decode("utf-8")
         except UnicodeDecodeError as error:
-            raise Refusal("BOUNDARY-RECEIPT", f"Invalid nextest text for {self.package}::{self.target}") from error
+            raise Refusal("BOUNDARY-RECEIPT", f"Invalid nextest UTF-8 for {label}") from error
 
     def list(self, manifest, revision):
         env = self.checkout.environment()
         env["CARGO_TARGET_DIR"] = str(Path(env["CARGO_TARGET_DIR"]) / "nextest-base" / revision)
-        process = self.capture("list", "--locked", "-p", self.package, "--test", self.target,
-                               "--manifest-path", manifest, "--message-format", "json", env=env)
-        label = f"{self.package}::{self.target} at {revision}"
-        data = receipt_json(process.stdout, label)
+        binary_id = f"{self.package}::{self.target}"
+        label = f"{binary_id} at {revision}"
+        output = self.capture("list", "--locked", "-p", self.package, "--test", self.target,
+                              "--manifest-path", manifest, "--ignore-default-filter",
+                              "--message-format", "json", env=env, label=label)
+        data = receipt_json(output, label)
         rows = data.get("rust-suites") if isinstance(data, dict) else None
         require(isinstance(rows, dict) and len(rows) == 1, "BOUNDARY-RECEIPT",
                 f"Expected one listed target {label}")
-        suite = next(iter(rows.values()))
-        require(isinstance(suite, dict) and suite.get("package-name") == self.package
+        suite = rows.get(binary_id)
+        require(isinstance(suite, dict) and suite.get("binary-id") == binary_id
+                and suite.get("package-name") == self.package
                 and suite.get("binary-name") == self.target and suite.get("kind") == "test"
                 and suite.get("status") == "listed", "BOUNDARY-RECEIPT", f"Expected listed target {label}")
         cases = suite.get("testcases")
         require(isinstance(cases, dict) and type(data.get("test-count")) is int
                 and data["test-count"] == len(cases)
                 and all(name.strip() and isinstance(item, dict) and type(item.get("ignored")) is bool
+                        and item.get("kind") in ("test", "bench")
                         for name, item in cases.items()), "BOUNDARY-RECEIPT", f"Invalid test list for {label}")
-        return {name for name, item in cases.items() if not item["ignored"]}
+        return {name for name, item in cases.items() if item["kind"] == "test" and not item["ignored"]}
 
     def run(self, expected, *, exact=False, features=()):
         env = self.checkout.environment()
@@ -118,12 +129,8 @@ class ListOrRun:
             cmd += ["--features", ",".join(features)]
         if exact:
             cmd += ["-E", " or ".join(f"test(={name})" for name in sorted(expected))]
-        result = self.capture(*cmd, env=env, stderr=subprocess.PIPE, check=False)
-        if result.stderr:
-            print(result.stderr, file=sys.stderr, end="")
-        require(result.returncode == 0, "BOUNDARY-FAILED",
-                f"nextest exited {result.returncode} for {self.package}::{self.target}")
-        passed = executed(result.stdout, self.package, self.target)
+        output = self.capture(*cmd, env=env, label=f"{self.package}::{self.target}")
+        passed = executed(output, self.package, self.target)
         require(passed and expected <= passed and (not exact or passed == expected), "BOUNDARY-MISSING",
                 f"{self.package}::{self.target} missed required tests {sorted(expected - passed)}; passed {sorted(passed)}")
         return passed

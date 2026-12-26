@@ -1,11 +1,16 @@
 """Test the execution records for registered Cargo integration suites."""
 
+from contextlib import redirect_stderr
+from io import StringIO
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
 
+from context import Checkout
 from nextest_evidence import ListOrRun, executed
 from registered_checks import catalog, run_cases, selected
 from refusals import Refusal
@@ -35,7 +40,7 @@ class SuiteEvidence(unittest.TestCase):
             rows.append({"type": "suite", "event": "ok", "passed": len(names),
                          "failed": 0, "ignored": 0, "measured": 0, "filtered_out": 0, "exec_time": 1, "nextest": binary})
             output = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
-            return SimpleNamespace(returncode=0, stdout=output, stderr="")
+            return SimpleNamespace(returncode=0, stdout=output.encode("utf-8"), stderr=b"")
 
         return run_cases(SimpleNamespace(cargo=run, environment=dict), suite)
 
@@ -218,31 +223,64 @@ class ReceiptSegments(unittest.TestCase):
 
 
 class NextestReceipt(unittest.TestCase):
-    def runner(self, output):
-        def cargo(*args, **kwargs):
-            if isinstance(output, Exception):
-                raise output
-            return SimpleNamespace(stdout=output, stderr="", returncode=0)
+    list_receipt = json.dumps({
+        "test-count": 3,
+        "rust-suites": {
+            "counter::revisions": {
+                "binary-id": "counter::revisions", "package-name": "counter", "binary-name": "revisions",
+                "kind": "test", "status": "listed",
+                "testcases": {
+                    "one": {"ignored": False, "kind": "test", "future-field": "café",
+                            "filter-match": {"status": "mismatch", "reason": "expression"}},
+                    "two": {"ignored": True, "kind": "test"},
+                    "speed": {"ignored": False, "kind": "bench"},
+                },
+            },
+        },
+    }, ensure_ascii=False)
 
+    def runner(self, output):
+        cargo = Mock(return_value=SimpleNamespace(stdout=output.encode("utf-8"), stderr=b"", returncode=0))
         return ListOrRun(SimpleNamespace(cargo=cargo, environment=lambda: {"CARGO_TARGET_DIR": "target"}),
                          "counter", "revisions")
 
+    def child_runner(self, stdout, stderr=b"", exit_code=0):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        script = ("import sys\n"
+                  f"sys.stdout.buffer.write({stdout!r})\n"
+                  f"sys.stderr.buffer.write({stderr!r})\n"
+                  f"sys.exit({exit_code})\n")
+
+        class ChildCheckout(Checkout):
+            def cargo(self, *args, **kwargs):
+                return self.command([sys.executable, "-I", "-B", "-c", script, *args],
+                                    cwd=directory.name, **kwargs)
+
+        return ListOrRun(ChildCheckout(Path(__file__).resolve().parents[1]), "counter", "revisions")
+
+    def test_list_ignores_the_default_filter(self):
+        runner = self.runner(self.list_receipt)
+        runner.list("Cargo.toml", "base")
+        self.assertIn("--ignore-default-filter", runner.checkout.cargo.call_args.args)
+
     def test_list_requires_unambiguous_case_inventory(self):
-        suite = {"package-name": "counter", "binary-name": "revisions", "kind": "test",
-                 "status": "listed", "testcases": {"one": {"ignored": False}, "two": {"ignored": True}}}
-        doc = {"rust-suites": {"counter::revisions": suite}, "test-count": 2}
-        good = json.dumps(doc)
+        good = self.list_receipt
         self.assertEqual(self.runner(good).list("Cargo.toml", "base"), {"one"})
         for output in (
             "", "[]", "{}", '{"rust-suites":{"other":1}}',
+            good.replace('"counter::revisions":', '"other::revisions":'),
+            good.replace('"binary-id": "counter::revisions"', '"binary-id": "counter::other"'),
+            good.replace('"binary-id": "counter::revisions", ', ''),
             good.replace('"ignored": false', '"ignored": true, "ignored": false'),
             good.replace('"one":', '"one": {}, "one":'),
             good.replace('"two":', '"":'),
             good.replace('"ignored": false', '"ignored": 0'),
-            good.replace('"test-count": 2', '"test-count": 3'),
-            good.replace('"test-count": 2', '"test-count": NaN'),
-            good.replace('"test-count": 2', '"test-count": 1e400'),
-            good.replace('"test-count": 2', '"test-count": ' + "1" * 4400),
+            good.replace('"kind": "bench"', '"kind": null'),
+            good.replace('"test-count": 3', '"test-count": 4'),
+            good.replace('"test-count": 3', '"test-count": NaN'),
+            good.replace('"test-count": 3', '"test-count": 1e400'),
+            good.replace('"test-count": 3', '"test-count": ' + "1" * 4400),
         ):
             with self.subTest(receipt=output[:100]):
                 with self.assertRaises(Refusal) as problem:
@@ -252,10 +290,40 @@ class NextestReceipt(unittest.TestCase):
     def test_partial_utf8_is_a_bad_receipt(self):
         for method, args in (("list", ("Cargo.toml", "base")), ("run", ({"one"},))):
             with self.subTest(method=method):
-                runner = self.runner(UnicodeDecodeError("utf-8", b"\xc2", 0, 1, "truncated"))
+                runner = self.child_runner(b"\xc2")
                 with self.assertRaises(Refusal) as problem:
                     getattr(runner, method)(*args)
                 self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
+
+    def test_nonzero_exit_wins_over_invalid_stdout_and_preserves_stderr(self):
+        for method, args, code in (("list", ("Cargo.toml", "base"), 101), ("run", ({"one"},), 100)):
+            with self.subTest(method=method):
+                diagnostics = StringIO()
+                runner = self.child_runner(b"\xc2", b"error: caf\xc3\xa9 \xff\n", code)
+                with redirect_stderr(diagnostics), self.assertRaises(Refusal) as problem:
+                    getattr(runner, method)(*args)
+                self.assertEqual(problem.exception.code, "BOUNDARY-FAILED")
+                self.assertIn(f"nextest exited {code}", str(problem.exception))
+                self.assertEqual(diagnostics.getvalue(), "error: café \ufffd\n")
+
+    def test_raw_utf8_receipts_and_lossy_diagnostics(self):
+        rows = [ReceiptSegments.start, ReceiptSegments.visible,
+                dict(ReceiptSegments.passed, stdout="café"), ReceiptSegments.ignored, ReceiptSegments.done]
+        run_receipt = "\n".join(json.dumps(row, ensure_ascii=False) for row in rows).encode("utf-8")
+        for method, args, output, expected in (
+            ("list", ("Cargo.toml", "base"), self.list_receipt.encode("utf-8"), {"one"}),
+            ("run", ({"valid"},), run_receipt, {"valid"}),
+            ("run", ({"valid"},), run_receipt.replace(b"\n", b"\r\n"), {"valid"}),
+        ):
+            diagnostics = StringIO()
+            with self.subTest(method=method), redirect_stderr(diagnostics):
+                runner = self.child_runner(output, b"diagnostic \xff\n")
+                self.assertEqual(getattr(runner, method)(*args), expected)
+                self.assertEqual(diagnostics.getvalue(), "diagnostic \ufffd\n")
+        runner = self.child_runner(run_receipt.replace(b"\n", b"\r"))
+        with self.assertRaises(Refusal) as problem:
+            runner.run({"valid"})
+        self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
 
 
 class SuiteOwnership(unittest.TestCase):

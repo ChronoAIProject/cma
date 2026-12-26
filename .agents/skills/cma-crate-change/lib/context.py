@@ -58,9 +58,9 @@ class Checkout:
             os.environ.clear()
             os.environ.update(old_env)
 
-    def command(self, argv, *, cwd=None, env=None, capture=False, timeout=120, check=True, stderr=None):
+    def command(self, argv, *, cwd=None, env=None, capture=False, timeout=120, check=True, stderr=None, text=True):
         return subprocess.run(argv, cwd=cwd or self.api, env=env or self.environment(),
-                              check=check, text=True, timeout=timeout,
+                              check=check, text=text, timeout=timeout,
                               stdout=subprocess.PIPE if capture else sys.stderr, stderr=stderr)
 
     def cargo(self, *args, **kwargs):
