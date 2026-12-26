@@ -222,10 +222,16 @@ class ReceiptSegments(unittest.TestCase):
 
     def test_non_json_constants_and_invalid_counts_are_receipt_errors(self):
         raw = "\n".join(map(json.dumps, [self.start, self.visible, self.passed, self.ignored, self.done]))
-        for field in ('"ignored": 1, "x": NaN', '"ignored": 1, "x": -Infinity', '"ignored": ' + "1" * 4400):
+        for field in ('"ignored": 1, "x": NaN', '"ignored": 1, "x": -Infinity',
+                      '"ignored": ' + "1" * 4400, '"ignored": 1, "x": "\\ud800"'):
             with self.assertRaises(Refusal) as problem:
                 executed(raw.replace('"ignored": 1', field), "counter", "revisions")
             self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
+        for bad_exec in (str(10**400), "1e308", "1e400", "-1e400"):
+            with self.subTest(exec_time=bad_exec[:20]):
+                with self.assertRaises(Refusal) as problem:
+                    executed(raw.replace('"exec_time": 0.05', f'"exec_time": {bad_exec}'), "counter", "revisions")
+                self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
 
     def test_receipt_fields_are_unambiguous(self):
         rows = [self.start, self.visible, self.passed, self.ignored, self.done]
@@ -301,8 +307,14 @@ class NextestReceipt(unittest.TestCase):
             good.replace('"kind": "bench"', '"kind": null'),
             good.replace('"test-count": 3', '"test-count": 4'),
             good.replace('"test-count": 3', '"test-count": NaN'),
+            good.replace('"test-count": 3', '"test-count": Infinity'),
+            good.replace('"test-count": 3', '"test-count": -Infinity'),
             good.replace('"test-count": 3', '"test-count": 1e400'),
+            good.replace('"test-count": 3', '"test-count": -1e400'),
             good.replace('"test-count": 3', '"test-count": ' + "1" * 4400),
+            good.replace('"café"', r'"\ud800"'),
+            good.replace('"ignored": false', r'"\u0069gnored": true, "ignored": false'),
+            "\ufeff" + good,
         ):
             with self.subTest(receipt=output[:100]):
                 with self.assertRaises(Refusal) as problem:
@@ -346,6 +358,24 @@ class NextestReceipt(unittest.TestCase):
         with self.assertRaises(Refusal) as problem:
             runner.run({"valid"})
         self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
+
+    def test_registered_suite_propagates_nextest_exit_and_utf8_refusals(self):
+        suite = {"id": "ordering", "package": "counter", "target": "revisions",
+                 "tests": ["valid"], "controls": ["other"]}
+        surrogate = json.dumps(ReceiptSegments.start).replace("counter", r"\ud800").encode("utf-8") + b"\n"
+        for stdout, code, expected in (
+            (b"\xc2", 100, "[BOUNDARY-FAILED]"),
+            (b"\xc2", 0, "[BOUNDARY-RECEIPT]"),
+            (surrogate, 0, "[BOUNDARY-RECEIPT]"),
+        ):
+            diagnostics = StringIO()
+            with self.subTest(code=code, expected=expected), redirect_stderr(diagnostics):
+                runner = self.child_runner(stdout, b"diag \xff\n", code)
+                with self.assertRaises(Refusal) as problem:
+                    run_cases(runner.checkout, suite)
+                self.assertEqual(problem.exception.code, "SUITE-FAILED")
+                self.assertIn(expected, str(problem.exception))
+                self.assertEqual(diagnostics.getvalue(), "diag \ufffd\n")
 
     def benchmark_runner(self, passed_name):
         binary = ReceiptSegments.start["nextest"]
@@ -437,6 +467,22 @@ class SuiteOwnership(unittest.TestCase):
                 with self.assertRaises(Refusal) as refused:
                     self.read()
                 self.assertEqual(refused.exception.code, "SUITE-OWNER")
+
+    def test_broken_registration_symlink_is_refused(self):
+        outside = self.checkout.root.parent / "missing-outside.json"
+        inside = self.checkout.root / "missing-inside.json"
+        integ = self.checkout.api / "tests/integration/probe/checks.json"
+        integ.parent.mkdir(parents=True)
+        self.local.unlink()
+        for path, target in ((self.local, inside), (self.local, outside), (integ, inside), (integ, outside)):
+            with self.subTest(path=path.name, target=target.name):
+                path.symlink_to(target)
+                try:
+                    with self.assertRaises(Refusal) as refused:
+                        self.read()
+                    self.assertEqual(refused.exception.code, "SUITE-OWNER")
+                finally:
+                    path.unlink()
 
     def test_local_file_cannot_supply_another_packages_registration(self):
         for checks, rules in (([dict(self.probe, package="worker", owners=["worker"])], []),

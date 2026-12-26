@@ -248,7 +248,7 @@ def read_output(path, label):
         info = path.lstat()
         require(stat.S_ISREG(info.st_mode) and info.st_size <= MAX_OUTPUT_BYTES,
                 "MUT-OUTPUT", f"{label}: expected a bounded regular file")
-        return path.read_text(encoding="utf-8")
+        return path.read_bytes().decode("utf-8")
     except (OSError, UnicodeError) as error:
         raise Refusal("MUT-OUTPUT", f"{label}: missing or unreadable output") from error
 
@@ -605,14 +605,14 @@ def check_run(output, expected, report, returncode):
         raise Refusal("MUT-MISSED", f"{actual['missed']} surviving mutants: " + ", ".join(names))
 
 
-def command_output(command, api, env, directory, label, deadline):
+def command_output(command, api, env, directory, label, deadline, *, read=True):
     with (directory / f"{label}.stdout").open("w+b") as stdout, (
         directory / f"{label}.stderr"
     ).open("wb") as stderr:
         remaining = deadline - time.monotonic()
         require(remaining > 0, "MUT-TIMEOUT", f"{label}: campaign deadline expired")
         status = guarded(command, api, env, stdout, stderr, label, remaining)
-    return status, read_output(directory / f"{label}.stdout", label)
+    return status, read_output(directory / f"{label}.stdout", label) if read and status == 0 else ""
 
 
 def campaign(crate, diff, functions, wanted, report, seconds):
@@ -644,9 +644,9 @@ def campaign(crate, diff, functions, wanted, report, seconds):
         invocation = (["nice", "-n", str(nice)] if nice else []) + [cargo]
         deadline = time.monotonic() + seconds
 
-        def run(args, label, limit=LIST_SECONDS):
+        def run(args, label, limit=LIST_SECONDS, *, read=True):
             end = min(time.monotonic() + limit, deadline)
-            return command_output(invocation + args, api, env, directory, label, end)
+            return command_output(invocation + args, api, env, directory, label, end, read=read)
 
         status, version = run(["mutants", "--version"], "mutants-version")
         require(status == 0 and version.strip() == f"cargo-mutants {VERSION}",
@@ -689,7 +689,7 @@ def campaign(crate, diff, functions, wanted, report, seconds):
                      "--ignore-default-filter", "--show-progress=none", "--status-level=all",
                      "--message-format=libtest-json-plus", "--message-format-version=0.1"]
         execution += [f"--cargo-test-arg={arg}" for arg in test_args]
-        status, _ = run(execution, "execution", seconds)
+        status, _ = run(execution, "execution", seconds, read=False)
         require(package_inputs(crate, api) == original_inputs, "MUT-SETUP",
                 "workspace or package inputs changed during the campaign")
         check_run(directory / "mutants.out", mutants, report, status)

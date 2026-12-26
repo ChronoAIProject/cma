@@ -25,7 +25,7 @@ def catalog(checkout, packages):
     sources.extend((path, None) for path in sorted((checkout.api / "tests/integration").glob("*/checks.json")))
     cases, requirements = {}, []
     for path, local in sources:
-        if path != shared and not path.exists():
+        if path != shared and not (path.exists() or path.is_symlink()):
             continue
         resolved = path.resolve()
         root = checkout.root.resolve()

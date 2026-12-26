@@ -2,6 +2,7 @@
 import io
 import json
 import os
+import shlex
 import signal
 from pathlib import Path
 import subprocess
@@ -222,6 +223,95 @@ class OutputTests(RefusalTests):
     def test_oversized_integer_duration_fails_as_invalid_output(self):
         self.outcome["phase_results"][0]["duration"] = 10**400
         self.assert_refusal("MUT-OUTPUT", self.check_run)
+
+    def test_log_keeps_lf_framing_and_refuses_bare_cr_or_bad_utf8(self):
+        failed = test_events("failed")
+        (self.root / "log/mutant").write_bytes(failed.replace("\n", "\r\n").encode("utf-8"))
+        self.check_run()
+        self.assertEqual(self.report["caught"], 1)
+        lines = failed.split("\n")
+        injected = "\n".join([lines[0], lines[1], "noise\r" + lines[2], lines[3]]).encode("utf-8")
+        for raw in (
+            failed.replace("\n", "\r").encode("utf-8"),
+            injected,
+            failed.encode("utf-8") + b"\n\xff\n",
+            failed.replace("transition", r"transition\ud800").encode("utf-8"),
+        ):
+            with self.subTest(raw=raw[:40]):
+                (self.root / "log/mutant").write_bytes(raw)
+                self.assert_refusal("MUT-OUTPUT", self.check_run)
+
+    def test_command_output_checks_status_before_decoding_stdout(self):
+        def direct_guard(command, cwd, env, stdout, stderr, label, seconds):
+            return subprocess.run(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                                  stdout=stdout, stderr=stderr, timeout=10).returncode
+
+        out = self.root / "cmd"
+        out.mkdir()
+        script = "import sys; sys.stdout.buffer.write(b'\\xff\\xc2'); sys.exit(int(sys.argv[1]))"
+        with patch.object(mutations, "guarded", side_effect=direct_guard):
+            with self.subTest(case="direct-fail"):
+                status, text = mutations.command_output(
+                    [sys.executable, "-B", "-c", script, "70"], out, os.environ, out, "fail", 9e18)
+                self.assertEqual((status, text), (70, ""))
+            with self.subTest(case="direct-ok-bad-utf8"):
+                self.assert_refusal("MUT-OUTPUT", mutations.command_output,
+                                    [sys.executable, "-B", "-c", script, "0"], out, os.environ, out, "ok", 9e18)
+            with self.subTest(case="direct-discard"):
+                status, text = mutations.command_output(
+                    [sys.executable, "-B", "-c", script, "0"], out, os.environ, out, "discard", 9e18, read=False)
+                self.assertEqual((status, text), (0, ""))
+
+        api = self.root / "api"
+        crate = api / "crates" / PACKAGE
+        (crate / "src").mkdir(parents=True)
+        (api / "Cargo.toml").write_text("[workspace]\n", encoding="utf-8")
+        (api / "Cargo.lock").write_text("version = 4\n", encoding="utf-8")
+        (crate / "Cargo.toml").write_text(f'[package]\nname = "{PACKAGE}"\n', encoding="utf-8")
+        (crate / "src/lib.rs").write_text(SOURCE, encoding="utf-8")
+        body = self.root / "fake-cargo.py"
+        body.write_text(
+            "import json, os, sys\nfrom pathlib import Path\n"
+            "mode, args = os.environ['MUT_STUB_MODE'], sys.argv[1:]\n"
+            "if args == ['mutants', '--version']:\n"
+            "    if mode == 'mutants-ver': sys.stdout.buffer.write(b'\\xff'); sys.exit(1)\n"
+            f"    print('cargo-mutants {mutations.VERSION}'); sys.exit(0)\n"
+            "if args == ['nextest', '--version']:\n"
+            "    if mode == 'nextest-ver': sys.stdout.buffer.write(b'\\xff'); sys.exit(1)\n"
+            f"    print('cargo-nextest {mutations.NEXTEST_VERSION} (stub)'); sys.exit(0)\n"
+            "if '--list' in args:\n"
+            "    if mode == 'list-fail': sys.stdout.buffer.write(b'\\xff'); sys.exit(1)\n"
+            f"    sys.stdout.write({json.dumps(json.dumps([MUTANT]))}); sys.exit(0)\n"
+            "out = Path(args[args.index('--output') + 1]) / 'mutants.out'\n"
+            "(out / 'log').mkdir(parents=True, exist_ok=True)\n"
+            "sys.stdout.buffer.write(b'diag \\xff\\n')\n"
+            "if mode == 'exec-fail': sys.exit(70)\n"
+            f"(out / 'mutants.json').write_text({json.dumps(json.dumps([MUTANT]))}, encoding='utf-8')\n"
+            f"(out / 'log/baseline').write_text({json.dumps(test_events())}, encoding='utf-8')\n"
+            f"(out / 'log/mutant').write_text({json.dumps(test_events('failed'))}, encoding='utf-8')\n"
+            f"(out / 'outcomes.json').write_text({json.dumps(json.dumps(self.data))}, encoding='utf-8')\n",
+            encoding="utf-8",
+        )
+        stub = self.root / "fake-cargo"
+        stub.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} -B {shlex.quote(str(body))} "$@"\n',
+                        encoding="utf-8")
+        stub.chmod(0o755)
+        functions = {"fits": function()}
+        with patch.object(mutations, "guarded", side_effect=direct_guard):
+            for mode, code in (
+                ("mutants-ver", "MUT-PIN"),
+                ("nextest-ver", "MUT-PIN"),
+                ("list-fail", "MUT-RUNNER"),
+                ("exec-fail", "MUT-RUNNER"),
+                ("exec-ok", None),
+            ):
+                with self.subTest(mode=mode), patch.dict(os.environ, {"CARGO": str(stub), "MUT_STUB_MODE": mode}):
+                    report = mutations.evidence(crate, "acceptance")
+                    if code is None:
+                        mutations.campaign(crate, None, functions, functions, report, 30)
+                        self.assertEqual(report["caught"], 1)
+                    else:
+                        self.assert_refusal(code, mutations.campaign, crate, None, functions, functions, report, 30)
 
     def test_report_cannot_claim_a_catch_after_an_aborted_or_skipped_run(self):
         for log, code in [
