@@ -105,6 +105,7 @@ def baseline(work, deps, logic, rules, opened):
     with root.open("a") as f:
         f.write('\nextern crate self as cma_types;\nmod client;\n')
     shutil.copyfile(HERE / "client.rs", work / "src/client.rs")
+    shutil.copyfile(HERE / "pressure_client.rs", work / "src/pressure_client.rs")
     linked = run(work, params)
     print("whole crate with client", linked["verification-results"])
     whole, separate = success_names(linked), success_names(clients)
@@ -201,6 +202,8 @@ def negative(work, deps, rules, opened):
                 failure = (message, rule["predicate"] + "(")
             else:
                 failure = ("assertion failed", "src/client.rs:")
+                if rule["client"].startswith("pressure_client::"):
+                    failure = ("assertion failed", "src/pressure_client.rs:")
             result = run(work, library(deps), failure)
             failed = failing_names(result)
             targets = {r["function"] if kind == "body" else "client::" + r["client"]

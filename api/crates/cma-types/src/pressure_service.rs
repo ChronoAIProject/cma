@@ -1,5 +1,6 @@
 //! Resource-neutral composition of CPU and memory pressure folds.
 
+use crate::pressure::machine::{self, Input};
 use crate::{
     CpuPressure, CpuPressurePolicy, CpuPressureSample, CpuPressureTransition, MemoryPressure,
     MemoryPressurePolicy, PressureSample, PressureTransition,
@@ -27,16 +28,28 @@ impl PressureMonitor {
         cpu_policy: &CpuPressurePolicy,
         memory_policy: &MemoryPressurePolicy,
     ) -> PressureEdges {
+        let ((c, processor), (m, bytes)) = machine::pair(
+            self.cpu.reading(cpu, cpu_policy),
+            self.memory.reading(memory, memory_policy),
+        );
+        self.cpu.phase.install(c, cpu.at);
+        self.memory.phase.install(m, memory.at);
         PressureEdges {
-            cpu: self.cpu.evaluate(cpu, cpu_policy),
-            memory: self.memory.evaluate(memory, memory_policy),
+            cpu: machine::cpu(processor),
+            memory: machine::memory(bytes),
         }
     }
 
     pub fn abandon(&mut self, at: std::time::Instant) -> PressureEdges {
+        let ((c, processor), (m, bytes)) = machine::pair(
+            Input::Stop(self.cpu.phase.elapsed(at)),
+            Input::Stop(self.memory.phase.elapsed(at)),
+        );
+        self.cpu.phase.install(c, at);
+        self.memory.phase.install(m, at);
         PressureEdges {
-            cpu: self.cpu.abandon(at),
-            memory: self.memory.abandon(at),
+            cpu: machine::cpu(processor),
+            memory: machine::memory(bytes),
         }
     }
 }

@@ -113,3 +113,8 @@ impl vstd::std_specs::convert::TryFromSpecImpl<PressurePolicyWire> for MemoryPre
     }
 }
 }
+
+// Export the real functions to proof clients only.
+pub mod pressure_proofs {
+    pub use super::machine::*;
+}

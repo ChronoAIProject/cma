@@ -1,0 +1,7 @@
+--- a/src/pressure/machine_spec.rs
++++ b/src/pressure/machine_spec.rs
+@@ -36,3 +36,3 @@
+         Phase::Open { opened_at, peak, limit, peak_permille, .. } =>
+-            closed(peak, limit, peak_permille, opened_at, r),
++            closed(limit, peak, peak_permille, opened_at, r),
+     }

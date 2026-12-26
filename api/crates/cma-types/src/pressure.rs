@@ -2,10 +2,10 @@
 #[cfg(verus_keep_ghost)]
 include!("pressure_spec.rs");
 use serde::{Deserialize, Serialize};
-use std::time::{Duration, Instant};
-#[path = "pressure_abandon.rs"]
-mod abandon;
-use abandon::abandon_episode;
+use std::time::Instant;
+pub(crate) mod machine;
+use machine::{EpisodeTransition, Input, Phase, Reading, Stamp};
+
 /// When a runtime's memory counts as being under pressure, and when it stops.
 ///
 /// The constructor refuses combinations that would turn a sustained signal
@@ -213,7 +213,7 @@ pub struct CpuPressureSample {
 /// it produces belong in durable history.
 #[derive(Debug, Default)]
 pub struct MemoryPressure {
-    phase: Phase,
+    pub(crate) phase: Phase<Instant>,
 }
 /// A runtime's current processor-pressure fold.
 ///
@@ -221,33 +221,16 @@ pub struct MemoryPressure {
 /// edges belong in durable history.
 #[derive(Debug, Default)]
 pub struct CpuPressure {
-    phase: Phase,
+    pub(crate) phase: Phase<Instant>,
 }
-#[derive(Debug)]
-enum Phase {
-    /// No episode. `above` counts consecutive readings at or above entry.
-    Quiet { above: u16 },
-    /// An episode is open.
-    Open {
-        opened_at: Instant,
-        limit: u64,
-        peak_permille: u16,
-        peak: u64,
-        /// Consecutive readings strictly below exit.
-        below: u16,
-        /// Consecutive entry-level readings while a close is pending.
-        returning: u16,
-        /// Set when the exit dwell completes.
-        settling_since: Option<Instant>,
-    },
-}
-impl Default for Phase {
+impl Default for Phase<Instant> {
     fn default() -> Self {
         Self::Quiet { above: 0 }
     }
 }
 /// The only two durable edges the fold produces.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum PressureTransition {
     Opened {
         used_bytes: u64,
@@ -277,110 +260,120 @@ pub enum CpuPressureTransition {
         duration_seconds: u32,
     },
 }
-#[derive(Debug, Clone, Copy)]
-struct EpisodeSample {
-    occupancy_permille: Option<u16>,
-    used: u64,
-    limit: Option<u64>,
-    at: Instant,
+
+impl<T> Phase<T> {
+    fn map_times<U>(self, opened: impl FnOnce(T) -> U, since: impl FnOnce(T) -> U) -> Phase<U> {
+        match self {
+            Self::Quiet { above } => Phase::Quiet { above },
+            Self::Open {
+                opened_at,
+                limit,
+                peak_permille,
+                peak,
+                below,
+                returning,
+                settling_since,
+            } => Phase::Open {
+                opened_at: opened(opened_at),
+                limit,
+                peak_permille,
+                peak,
+                below,
+                returning,
+                settling_since: settling_since.map(since),
+            },
+        }
+    }
 }
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-enum EpisodeTransition {
-    Opened {
-        used: u64,
-        limit: u64,
-        occupancy_permille: u16,
-    },
-    Closed {
-        peak: u64,
-        limit: u64,
-        peak_permille: u16,
-        duration_seconds: u32,
-    },
+
+impl Phase<Instant> {
+    // Subtract before rounding. A backwards reading contributes zero elapsed time.
+    pub(crate) fn elapsed(self, at: Instant) -> Phase<u64> {
+        let seconds = |t| at.duration_since(t).as_secs();
+        self.map_times(seconds, seconds)
+    }
+
+    pub(crate) fn install(&mut self, next: Phase<Stamp>, at: Instant) {
+        let (opened, since) = match *self {
+            Self::Quiet { .. } => (at, at),
+            Self::Open {
+                opened_at,
+                settling_since,
+                ..
+            } => (opened_at, settling_since.unwrap_or(at)),
+        };
+        let stamp = |action, previous| match action {
+            Stamp::Keep => previous,
+            Stamp::Now => at,
+        };
+        *self = next.map_times(|t| stamp(t, opened), |t| stamp(t, since));
+    }
 }
+
 impl MemoryPressure {
+    pub(crate) fn reading(&self, sample: &PressureSample, policy: &MemoryPressurePolicy) -> Input {
+        Input::Read(
+            self.phase.elapsed(sample.at),
+            Reading {
+                occupancy_permille: sample.occupancy_permille,
+                used: sample.used_bytes,
+                limit: sample.limit_bytes,
+            },
+            *policy,
+        )
+    }
+
     /// Fold one reading, returning only an episode edge.
     pub fn evaluate(
         &mut self,
         sample: &PressureSample,
         policy: &MemoryPressurePolicy,
     ) -> Option<PressureTransition> {
-        evaluate_episode(
-            &mut self.phase,
-            &EpisodeSample {
-                occupancy_permille: sample.occupancy_permille,
-                used: sample.used_bytes,
-                limit: sample.limit_bytes,
-                at: sample.at,
-            },
-            policy,
-        )
-        .map(|transition| match transition {
-            EpisodeTransition::Opened {
-                used,
-                limit,
-                occupancy_permille,
-            } => PressureTransition::Opened {
-                used_bytes: used,
-                limit_bytes: limit,
-                occupancy_permille,
-            },
-            EpisodeTransition::Closed {
-                peak,
-                limit,
-                peak_permille,
-                duration_seconds,
-            } => PressureTransition::Closed {
-                peak_bytes: peak,
-                limit_bytes: limit,
-                peak_permille,
-                duration_seconds,
-            },
-        })
+        let (next, edge) = machine::step(self.reading(sample, policy));
+        self.phase.install(next, sample.at);
+        machine::memory(edge)
     }
+
     /// Close an open episode immediately when its live entry stops serving.
     pub fn abandon(&mut self, at: Instant) -> Option<PressureTransition> {
-        abandon_episode(&mut self.phase, at).map(|transition| match transition {
-            EpisodeTransition::Opened { .. } => unreachable!("abandon only closes an episode"),
-            EpisodeTransition::Closed {
-                peak,
-                limit,
-                peak_permille,
-                duration_seconds,
-            } => PressureTransition::Closed {
-                peak_bytes: peak,
-                limit_bytes: limit,
-                peak_permille,
-                duration_seconds,
-            },
-        })
+        let (next, edge) = machine::stop(self.phase.elapsed(at));
+        self.phase.install(next, at);
+        machine::memory(edge)
     }
 }
+
 impl CpuPressure {
+    pub(crate) fn reading(&self, sample: &CpuPressureSample, policy: &CpuPressurePolicy) -> Input {
+        Input::Read(
+            self.phase.elapsed(sample.at),
+            Reading {
+                occupancy_permille: sample.occupancy_permille,
+                used: u64::from(sample.used_millis),
+                limit: sample.limit_millis.map(u64::from),
+            },
+            *policy,
+        )
+    }
+
     /// Fold one reading, returning only an episode edge.
     pub fn evaluate(
         &mut self,
         sample: &CpuPressureSample,
         policy: &CpuPressurePolicy,
     ) -> Option<CpuPressureTransition> {
-        evaluate_episode(
-            &mut self.phase,
-            &EpisodeSample {
-                occupancy_permille: sample.occupancy_permille,
-                used: u64::from(sample.used_millis),
-                limit: sample.limit_millis.map(u64::from),
-                at: sample.at,
-            },
-            policy,
-        )
-        .map(cpu_transition)
+        let (next, edge) = machine::step(self.reading(sample, policy));
+        self.phase.install(next, sample.at);
+        machine::cpu(edge)
     }
+
     /// Close an open episode immediately when its live entry stops serving.
     pub fn abandon(&mut self, at: Instant) -> Option<CpuPressureTransition> {
-        abandon_episode(&mut self.phase, at).map(cpu_transition)
+        let (next, edge) = machine::stop(self.phase.elapsed(at));
+        self.phase.install(next, at);
+        machine::cpu(edge)
     }
 }
+
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures cpu_edge(edge_fields(transition), r)))]
 fn cpu_transition(transition: EpisodeTransition) -> CpuPressureTransition {
     match transition {
@@ -404,97 +397,5 @@ fn cpu_transition(transition: EpisodeTransition) -> CpuPressureTransition {
             peak_permille,
             duration_seconds,
         },
-    }
-}
-#[allow(clippy::question_mark)] // Keep the absence rule explicit at the fold boundary.
-fn evaluate_episode(
-    phase: &mut Phase,
-    sample: &EpisodeSample,
-    policy: &MemoryPressurePolicy,
-) -> Option<EpisodeTransition> {
-    let Some(occupancy) = sample.occupancy_permille else {
-        return None;
-    };
-    let sample_limit = sample.limit?;
-
-    match phase {
-        Phase::Quiet { above } => {
-            if occupancy >= policy.enter_permille {
-                *above = above.saturating_add(1);
-            } else {
-                *above = 0;
-            }
-            if *above < policy.enter_samples {
-                return None;
-            }
-
-            *phase = Phase::Open {
-                opened_at: sample.at,
-                limit: sample_limit,
-                peak_permille: occupancy,
-                peak: sample.used,
-                below: 0,
-                returning: 0,
-                settling_since: None,
-            };
-            Some(EpisodeTransition::Opened {
-                used: sample.used,
-                limit: sample_limit,
-                occupancy_permille: occupancy,
-            })
-        }
-        Phase::Open {
-            opened_at,
-            limit,
-            peak_permille,
-            peak,
-            below,
-            returning,
-            settling_since,
-        } => {
-            *peak_permille = (*peak_permille).max(occupancy);
-            *peak = (*peak).max(sample.used);
-
-            if occupancy >= policy.enter_permille {
-                if settling_since.is_some() {
-                    *returning = returning.saturating_add(1);
-                    if *returning >= policy.enter_samples {
-                        *settling_since = None;
-                        *returning = 0;
-                        *below = 0;
-                        return None;
-                    }
-                } else {
-                    *returning = 0;
-                }
-            } else {
-                *returning = 0;
-            }
-
-            if occupancy < policy.exit_permille {
-                *below = below.saturating_add(1);
-                if *below >= policy.exit_samples && settling_since.is_none() {
-                    *settling_since = Some(sample.at);
-                }
-            } else {
-                *below = 0;
-            }
-
-            let since = (*settling_since)?;
-            if sample.at.duration_since(since)
-                < Duration::from_secs(u64::from(policy.settle_seconds))
-            {
-                return None;
-            }
-
-            let transition = EpisodeTransition::Closed {
-                peak: *peak,
-                limit: *limit,
-                peak_permille: *peak_permille,
-                duration_seconds: sample.at.duration_since(*opened_at).as_secs() as u32,
-            };
-            *phase = Phase::Quiet { above: 0 };
-            Some(transition)
-        }
     }
 }

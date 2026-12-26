@@ -1,0 +1,10 @@
+--- a/src/pressure/machine.rs
++++ b/src/pressure/machine.rs
+@@ -212,3 +212,6 @@
+ pub fn cpu(edge: Option<EpisodeTransition>) -> Option<CpuPressureTransition> {
+-    edge.map(cpu_transition)
++    match edge {
++        Some(EpisodeTransition::Opened { .. }) => None,
++        _ => edge.map(cpu_transition),
++    }
+ }

@@ -1,0 +1,7 @@
+--- a/src/pressure/machine.rs
++++ b/src/pressure/machine.rs
+@@ -192,3 +192,3 @@
+         }) => Some(PressureTransition::Opened {
+-            used_bytes: used,
++            used_bytes: limit,
+             limit_bytes: limit,

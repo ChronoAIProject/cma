@@ -1,0 +1,7 @@
+--- a/src/pressure/machine_spec.rs
++++ b/src/pressure/machine_spec.rs
+@@ -86,3 +86,3 @@
+                         let amount = if peak >= x.used { peak } else { x.used };
+-                        let height = if peak_permille >= o { peak_permille } else { o };
++                        let height = if peak_permille <= o { peak_permille } else { o };
+                         if pending && !cancel && settling_since->Some_0 >= dwell {

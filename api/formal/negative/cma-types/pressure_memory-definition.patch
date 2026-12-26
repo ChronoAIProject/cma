@@ -1,0 +1,7 @@
+--- a/src/pressure/machine_spec.rs
++++ b/src/pressure/machine_spec.rs
+@@ -113,3 +113,3 @@
+         Some(EpisodeTransition::Opened { used, limit, occupancy_permille }) =>
+-            Some(PressureTransition::Opened { used_bytes: used, limit_bytes: limit, occupancy_permille }),
++            Some(PressureTransition::Opened { used_bytes: limit, limit_bytes: limit, occupancy_permille }),
+         Some(EpisodeTransition::Closed { peak, limit, peak_permille, duration_seconds }) =>
