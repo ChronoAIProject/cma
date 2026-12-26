@@ -105,8 +105,12 @@ An unchanged type can still change behavior. Review changes to shared
 exports, responsibilities and dependency edges. See [placement](placement.md).
 
 **Inventory and review.** Use rustc and rustdoc identities for private,
-nested, expanded and trait items. Match each item to its marker and inspect
-build configurations. A configuration cannot inventory excluded code.
+nested, expanded and trait items. The proof inventory uses the native
+default-feature library and binary targets from locked Cargo resolution.
+Cargo's all-target and all-feature compile checks and nextest provide
+separate build and test evidence. Review trait declarations and derived
+public behavior at the boundary. Record the configurations that cover
+conditional bodies and inspect any code outside the proof inventory.
 Review changes to rules, labels, client assertions, tests and acceptance
 records against the base. A person checks intent and each charter line
 marked for judgment.
