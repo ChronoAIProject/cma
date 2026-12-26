@@ -5,8 +5,13 @@ mod events;
 mod intake;
 mod screen;
 mod signature;
+mod task;
 
 pub(crate) use directory::GuildAgentDirectory;
+#[cfg(test)]
+pub(crate) use directory::ListingGuild;
 pub(crate) use intake::GuildEventIntake;
 pub(crate) use screen::GuildAnswerScreen;
+#[cfg(test)]
+pub(crate) use screen::TestScanner;
 pub(crate) use signature::{keys as signing_keys_in, Key as SigningKey};

@@ -141,10 +141,10 @@ fn what_the_identity_source_names_its_tools_and_fields_stays() {
 }
 
 /// An executable in the scanner's place.
-struct Scanner(PathBuf);
+pub(crate) struct Scanner(PathBuf);
 
 impl Scanner {
-    fn new(body: &str) -> Self {
+    pub(crate) fn new(body: &str) -> Self {
         let directory =
             std::env::temp_dir().join(format!("cma-guild-screen-test-{}", uuid::Uuid::new_v4()));
         fs::create_dir(&directory).unwrap();
@@ -155,7 +155,7 @@ impl Scanner {
         Self(path)
     }
 
-    fn screen(&self) -> GuildAnswerScreen {
+    pub(crate) fn screen(&self) -> GuildAnswerScreen {
         GuildAnswerScreen(GitleaksScanner::new(self.0.clone()))
     }
 }

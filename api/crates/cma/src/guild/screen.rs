@@ -114,3 +114,5 @@ impl GuildScreen for GuildAnswerScreen {
 #[cfg(test)]
 #[path = "screen_tests.rs"]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::Scanner as TestScanner;

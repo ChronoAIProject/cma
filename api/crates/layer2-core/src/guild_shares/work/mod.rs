@@ -9,7 +9,9 @@ mod registration;
 mod runner;
 mod runs;
 mod task;
+mod task_parts;
 mod turns;
+mod turns_rows;
 
 pub use desk::{
     GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildScreen, GuildTakeAnswer,
@@ -43,5 +45,8 @@ pub use runs::{
     GuildRunPhase, GuildRunStore, GuildTokens, HOLD_SECONDS, KEEP_SECONDS, RUN_CLAIM_SECONDS,
     RUN_KEPT_SECONDS,
 };
-pub use task::{answer_kept, GuildTask, MAX_ANSWER_CHARS};
+pub use task::{
+    answer_kept, GuildAttempt, GuildRelatedWork, GuildReplied, GuildResource, GuildTask,
+    GuildTaskReply, MAX_ANSWER_CHARS,
+};
 pub use turns::{GuildTurnAnswer, GuildTurnLeft, GuildTurns, StoredTurns};

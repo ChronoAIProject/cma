@@ -52,6 +52,7 @@ fn task() -> GuildTask {
         acceptance: vec!["All three checks are named.".into()],
         input: None,
         comments: vec!["Please be brief.".into()],
+        ..GuildTask::default()
     }
 }
 
@@ -1102,6 +1103,13 @@ async fn a_turn_that_ended_is_told_as_it_ended() {
         ),
         (
             Box::new(failed_for(None)),
+            (GuildTurnAnswer::Broken, Some((7, 9))),
+            failed(ending::TURN_FAILED, true),
+        ),
+        // An allowance that could not be asked about for a moment is not
+        // told by its name: it would read as the owner's being used up.
+        (
+            Box::new(failed_for(Some(CommandFailureCode::BudgetUnavailable))),
             (GuildTurnAnswer::Broken, Some((7, 9))),
             failed(ending::TURN_FAILED, true),
         ),
