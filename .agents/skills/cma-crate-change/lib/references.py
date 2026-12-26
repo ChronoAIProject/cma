@@ -652,7 +652,7 @@ def _expand_pkg_features(pkg, initial):
     return features, opt_deps, forwards
 
 
-def production_bins(pkg, active_features=None, optional_deps=()):
+def production_bins(pkg, active_features=None, optional_deps=(), *, dependency_features=None):
     """Select src/ binaries whose required features are active in this build."""
     pkg_dir = Path(pkg["manifest_path"]).parent
     if active_features is None:
@@ -660,9 +660,11 @@ def production_bins(pkg, active_features=None, optional_deps=()):
         enabled, _, _ = _expand_pkg_features(pkg, default)
     else:
         enabled = set(active_features.get(pkg["name"], ()))
+        if dependency_features is None:
+            dependency_features = active_features
         for dep in _normal_dependencies(pkg, optional_deps):
             alias = dep.get("rename") or dep["name"]
-            features = set(dep.get("features", ())) | set(active_features.get(dep["name"], ()))
+            features = set(dep.get("features", ())) | set(dependency_features.get(dep["name"], ()))
             enabled.update(f"{alias}/{feature}" for feature in features)
     bins = []
     for target in pkg.get("targets", []):
@@ -729,10 +731,9 @@ def production_graph(packages, side):
     roots = [p for p in packages.values() if facts(p)["side"] == side and facts(p)["role"] == "executable"]
     if not roots:
         raise Refusal("BOUNDARY-REFERENCES", f"F2 no production executable package for {side}")
-    # A proc-macro and its dependency closure run on the compiler host. A
-    # package with a selected binary may also have an independent target unit.
+    # An edge to a proc-macro library enables host features. A selected bin
+    # in the same package has independent application features.
     host_macros = {name for name, pkg in packages.items() if _has_proc_macro(pkg)}
-    host_macros.difference_update(pkg["name"] for pkg in roots)
     active_features = defaultdict(set)
     enabled_opt_deps = defaultdict(set)
     dep_forwards = defaultdict(lambda: defaultdict(set))
@@ -757,11 +758,14 @@ def production_graph(packages, side):
     for pkg in roots:
         seed(pkg["name"], ["default"] if "default" in (pkg.get("features") or {}) else [])
 
+    # A selected binary can also build its own package's macro library.
+    macro_features = defaultdict(set, {name: set(active_features[name]) for name in reachable & host_macros})
+
     # Fixpoint propagation over active normal workspace dependencies.
     changed = True
     while changed:
         changed = False
-        for pkg_name in reachable - host_macros:
+        for pkg_name in list(reachable):
             for dep in _normal_dependencies(packages[pkg_name], enabled_opt_deps[pkg_name]):
                 target_name = dep["name"]
                 if not dep.get("path") or target_name not in packages:
@@ -770,11 +774,19 @@ def production_graph(packages, side):
                 dep_feats = set(dep.get("features") or []) | dep_forwards[pkg_name].get(alias, set())
                 if dep.get("uses_default_features", True) and "default" in (packages[target_name].get("features") or {}):
                     dep_feats.add("default")
-                if seed(target_name, dep_feats):
+                if target_name in host_macros:
+                    enabled, _, _ = _expand_pkg_features(packages[target_name], dep_feats)
+                    macro_features[target_name].update(enabled)
+                elif seed(target_name, dep_feats):
                     changed = True
 
-    production = {name: production_bins(packages[name], active_features, enabled_opt_deps[name])
-                  for name in reachable}
+    # A consumer's alias/feature requirement on a macro uses the host unit.
+    dependency_features = active_features | macro_features
+    production = {
+        name: production_bins(packages[name], active_features, enabled_opt_deps[name],
+                              dependency_features=dependency_features)
+        for name in reachable
+    }
     bins = []
     for pkg in sorted(roots, key=lambda p: p["name"]):
         targets = production[pkg["name"]]
@@ -783,7 +795,7 @@ def production_graph(packages, side):
         bins.extend((pkg["name"], target) for target in targets)
 
     callers, required_built, allowed_targets, dep_renames = {}, set(), {}, {}
-    for pkg_name in sorted(reachable - host_macros):
+    for pkg_name in sorted(reachable):
         pkg = packages[pkg_name]
         if facts(pkg)["side"] != side:
             continue
@@ -1429,24 +1441,16 @@ def check(packages, docs, tmp, workspace=None):
         catalogs[owner] = cat
 
     graphs = {side: production_graph(packages, side) for side in sorted(SERVICES)}
-    # An explicit native target separates build units and aligns the probe
-    # with the platform used to resolve conditional dependencies.
-    target, artifact_root = None, None
-    if any(_has_proc_macro(pkg)
-           or any((dep.get("target") and (dep.get("kind") or "normal") == "normal")
-                  or dep.get("kind") == "build" for dep in pkg.get("dependencies", []))
-           for pkg in packages.values()):
-        if HOST not in NATIVE_TARGETS:
-            raise Refusal("BOUNDARY-REFERENCES", "F2 cannot identify the native Cargo target")
-        target = NATIVE_TARGETS[HOST][0]
-        if os.environ.get("CARGO_BUILD_TARGET", target) != target:
-            raise Refusal("BOUNDARY-REFERENCES", f"F2 requires the native Cargo target {target}")
-        # Keep Cargo output paths under a known root even when the invoking
-        # checkout has build-dir or target-dir overrides.
-        artifact_root = Path(os.environ.get("CARGO_TARGET_DIR") or tmp / "target").resolve()
-    env = dict(os.environ, RUSTC_WORKSPACE_WRAPPER=str(wrapper(tmp, catalogs, target)))
-    if artifact_root:
-        env.update(CARGO_TARGET_DIR=str(artifact_root), CARGO_BUILD_BUILD_DIR=str(artifact_root))
+    # Non-workspace dependencies can introduce host units too. Always use
+    # the native target so Cargo separates their artifacts and diagnostics.
+    if HOST not in NATIVE_TARGETS:
+        raise Refusal("BOUNDARY-REFERENCES", "F2 cannot identify the native Cargo target")
+    target = NATIVE_TARGETS[HOST][0]
+    if os.environ.get("CARGO_BUILD_TARGET", target) != target:
+        raise Refusal("BOUNDARY-REFERENCES", f"F2 requires the native Cargo target {target}")
+    artifact_root = Path(os.environ.get("CARGO_TARGET_DIR") or tmp / "target").resolve()
+    env = dict(os.environ, RUSTC_WORKSPACE_WRAPPER=str(wrapper(tmp, catalogs, target)),
+               CARGO_TARGET_DIR=str(artifact_root), CARGO_BUILD_BUILD_DIR=str(artifact_root))
     state = {"uses": defaultdict(set), "nonprod_uses": defaultdict(set), "sites": defaultdict(set),
              "unknown": set(), "ambiguous": set(), "prod_features": defaultdict(set),
              "trait_impls": defaultdict(set)}
@@ -1458,7 +1462,7 @@ def check(packages, docs, tmp, workspace=None):
         prod_targets.update(graph["allowed_targets"])
         cmd = [
             os.environ.get("CARGO", "cargo"), "+" + NIGHTLY, "check", "--locked", "--release",
-            *(["--target", target] if target else []), "--message-format=json",
+            "--target", target, "--message-format=json",
             *(arg for pkg_name, bin_name in graph["bins"] for arg in ("-p", pkg_name, "--bin", bin_name)),
         ]
         with (tmp / f"references-{side}.jsonl").open("w+") as stream:

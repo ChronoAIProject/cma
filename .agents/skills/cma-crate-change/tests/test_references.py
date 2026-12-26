@@ -664,13 +664,24 @@ class ProductionTargetAndFeatureTests(unittest.TestCase):
 
             def fake_run(cmd, env, stdout, timeout):
                 invocations.append(cmd)
-                side_pkg = pkgs["am-bin"]["id"] if "am-bin" in cmd else pkgs["eg-bin"]["id"]
-                lib_pkg = pkgs["am-lib"]["id"] if "am-bin" in cmd else pkgs["eg-core"]["id"]
+                native = references.NATIVE_TARGETS[references.HOST][0]
+                self.assertIn("--target", cmd)
+                self.assertEqual(cmd[cmd.index("--target") + 1], native)
+                product = Path(env["CARGO_TARGET_DIR"]) / native / "release"
+                am = "am-bin" in cmd
+                bin_name = "am-bin" if am else "eg-bin"
+                side_pkg = pkgs[bin_name]["id"]
+                lib_pkg = pkgs["am-lib" if am else "eg-core"]["id"]
+                diagnostic = json.loads(
+                    dep_msg_row(lib_pkg, "use of deprecated function `shared::ok`: cma-boundary-use shared")
+                )
+                diagnostic["message"]["cma_boundary_target"] = native
                 stdout.write("\n".join([
-                    artifact_row(pkgs["shared"]["id"], "shared", ("lib",), ("default",)),
-                    artifact_row(lib_pkg, "lib", ("lib",)),
-                    artifact_row(side_pkg, "am-bin" if "am-bin" in cmd else "eg-bin", ("bin",)),
-                    dep_msg_row(lib_pkg, "use of deprecated function `shared::ok`: cma-boundary-use shared"),
+                    artifact_row(pkgs["shared"]["id"], "shared", ("lib",), ("default",),
+                                 filenames=(product / "libshared.rmeta",)),
+                    artifact_row(lib_pkg, "lib", ("lib",), filenames=(product / "liblib.rmeta",)),
+                    artifact_row(side_pkg, bin_name, ("bin",), filenames=(product / bin_name,)),
+                    json.dumps(diagnostic),
                     finished_row(),
                 ]) + "\n")
 
@@ -839,6 +850,39 @@ class ProductionTargetAndFeatureTests(unittest.TestCase):
             root["dependencies"][1]["optional"] = False
             graph = references.production_graph(packages, "agent-manager")
             self.assertEqual(graph["required_built"], {root["id"], kit["id"]})
+
+    def test_proc_macro_features_do_not_select_its_own_application_binary(self):
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            packages = self._sample_packages(root)
+            app = packages["am-bin"]
+            macro = packages["am-lib"]
+            helper = packages["am-opt"]
+            macro["metadata"]["cma"]["role"] = "executable"
+            macro["targets"][0]["kind"] = ["proc-macro"]
+            macro["targets"].extend([
+                {"name": "macro-cli", "kind": ["bin"], "src_path": str(root / "crates/am-lib/src/main.rs")},
+                {"name": "macro-extra", "kind": ["bin"], "src_path": str(root / "crates/am-lib/src/extra.rs"),
+                 "required-features": ["test-support"]},
+            ])
+            macro["features"].update({"test-support": ["dep:am-opt", "nested"], "nested": []})
+            macro["dependencies"].append(dict(app["dependencies"][1]))
+            app["dependencies"][0]["rename"] = "decorate"
+            app["features"]["default"] = ["decorate/test-support"]
+            app["targets"][1]["required-features"] = ["decorate/nested"]
+
+            graph = references.production_graph(packages, "agent-manager")
+            self.assertEqual(graph["bins"], [
+                ("am-bin", "am-bin"), ("am-bin", "am-probe"), ("am-lib", "macro-cli"),
+            ])
+            self.assertEqual(graph["expected_features"][macro["id"]], set())
+            self.assertNotIn(helper["id"], graph["required_built"])
+
+            macro["features"]["default"] = ["test-support"]
+            graph = references.production_graph(packages, "agent-manager")
+            self.assertIn(("am-lib", "macro-extra"), graph["bins"])
+            self.assertEqual(graph["expected_features"][macro["id"]], {"default", "test-support", "nested"})
+            self.assertIn(helper["id"], graph["required_built"])
 
     def test_compiler_tag_preserves_messages_and_identifies_host_and_target(self):
         line = b'{"$message_type":"diagnostic","message":"a warning"}\n'
