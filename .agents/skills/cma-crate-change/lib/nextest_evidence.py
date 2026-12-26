@@ -75,6 +75,16 @@ def executed(output, package, target):
     return passed
 
 
+FILTER_ESCAPES = str.maketrans({
+    "\\": r"\\", "/": r"\/", ")": r"\)", ",": r"\,",
+    "\n": r"\n", "\r": r"\r", "\t": r"\t", " ": r"\u{20}",
+})
+
+
+def case_filter(names):
+    return " or ".join(f"test(={name.translate(FILTER_ESCAPES)})" for name in sorted(names))
+
+
 @dataclass(frozen=True)
 class ListOrRun:
     checkout: object
@@ -97,10 +107,14 @@ class ListOrRun:
     def list(self, manifest, revision):
         env = self.checkout.environment()
         env["CARGO_TARGET_DIR"] = str(Path(env["CARGO_TARGET_DIR"]) / "nextest-base" / revision)
+        label = f"{self.package}::{self.target} at {revision}"
+        cases = self._inventory(["--manifest-path", manifest], env=env, label=label)
+        return {name for name, item in cases.items() if item["kind"] == "test" and not item["ignored"]}
+
+    def _inventory(self, options, *, env, label):
         binary_id = f"{self.package}::{self.target}"
-        label = f"{binary_id} at {revision}"
         output = self.capture("list", "--locked", "-p", self.package, "--test", self.target,
-                              "--manifest-path", manifest, "--ignore-default-filter",
+                              *options, "--ignore-default-filter",
                               "--message-format", "json", env=env, label=label)
         data = receipt_json(output, label)
         rows = data.get("rust-suites") if isinstance(data, dict) else None
@@ -117,20 +131,32 @@ class ListOrRun:
                 and all(name.strip() and isinstance(item, dict) and type(item.get("ignored")) is bool
                         and item.get("kind") in ("test", "bench")
                         for name, item in cases.items()), "BOUNDARY-RECEIPT", f"Invalid test list for {label}")
-        return {name for name, item in cases.items() if item["kind"] == "test" and not item["ignored"]}
+        return cases
 
     def run(self, expected, *, exact=False, features=()):
         env = self.checkout.environment()
         env["NEXTEST_EXPERIMENTAL_LIBTEST_JSON"] = "1"
+        label = f"{self.package}::{self.target}"
+        options = ["--features", ",".join(features)] if features else []
+        # The run stream identifies integration binaries but does not report case kinds.
+        cases = self._inventory(options, env=env, label=label)
+        benchmarks = {name for name, item in cases.items() if item["kind"] == "bench"}
+        required_benchmarks = expected & benchmarks
+        require(not required_benchmarks, "BOUNDARY-MISSING",
+                f"{label} names benchmarks as required tests {sorted(required_benchmarks)}")
         cmd = ["run", "--locked", "-p", self.package, "--test", self.target,
                "--no-tests=fail", "--no-fail-fast", "--retries", "0", "--ignore-default-filter",
-               "--message-format", "libtest-json-plus", "--message-format-version", "0.1", "--color", "never"]
-        if features:
-            cmd += ["--features", ",".join(features)]
+               "--message-format", "libtest-json-plus", "--message-format-version", "0.1", "--color", "never",
+               *options]
         if exact:
-            cmd += ["-E", " or ".join(f"test(={name})" for name in sorted(expected))]
-        output = self.capture(*cmd, env=env, label=f"{self.package}::{self.target}")
+            cmd += ["-E", case_filter(expected)]
+        elif benchmarks:
+            cmd += ["-E", f"not ({case_filter(benchmarks)})"]
+        output = self.capture(*cmd, env=env, label=label)
         passed = executed(output, self.package, self.target)
+        runnable = {name for name, item in cases.items() if item["kind"] == "test" and not item["ignored"]}
+        require(passed <= runnable, "BOUNDARY-RECEIPT",
+                f"{label} credited cases outside the test inventory {sorted(passed - runnable)}")
         require(passed and expected <= passed and (not exact or passed == expected), "BOUNDARY-MISSING",
                 f"{self.package}::{self.target} missed required tests {sorted(expected - passed)}; passed {sorted(passed)}")
         return passed

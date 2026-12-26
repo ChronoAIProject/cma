@@ -16,6 +16,19 @@ from registered_checks import catalog, run_cases, selected
 from refusals import Refusal
 
 
+def inventory_receipt(binary, cases):
+    package = binary["crate"]
+    target = binary["test_binary"]
+    identity = f"{package}::{target}"
+    return json.dumps({
+        "test-count": len(cases),
+        "rust-suites": {
+            identity: {"binary-id": identity, "package-name": package, "binary-name": target,
+                       "kind": "test", "status": "listed", "testcases": cases},
+        },
+    }).encode("utf-8")
+
+
 class SuiteEvidence(unittest.TestCase):
     def check_receipt(self, features=None, omit_control=False, output_text=""):
         suite = {"id": "ordering", "package": "counter", "target": "revisions",
@@ -24,14 +37,18 @@ class SuiteEvidence(unittest.TestCase):
             suite["features"] = features
 
         def run(*args, **kwargs):
-            self.assertEqual(args[:7], ("nextest", "run", "--locked", "-p", "counter", "--test", "revisions"))
-            self.assertEqual(args[args.index("--retries") + 1], "0")
+            self.assertEqual(args[2:7], ("--locked", "-p", "counter", "--test", "revisions"))
             self.assertIn("--ignore-default-filter", args)
-            self.assertIn("--no-tests=fail", args)
             requested = args[args.index("--features") + 1].split(",") if "--features" in args else []
             self.assertEqual(requested, features or [])
-            names = ["writers"] if omit_control else ["writers", "lost_update"]
             binary = {"crate": "counter", "test_binary": "revisions", "kind": "test"}
+            if args[1] == "list":
+                cases = {name: {"kind": "test", "ignored": False} for name in ("writers", "lost_update")}
+                return SimpleNamespace(returncode=0, stdout=inventory_receipt(binary, cases), stderr=b"")
+            self.assertEqual(args[:2], ("nextest", "run"))
+            self.assertEqual(args[args.index("--retries") + 1], "0")
+            self.assertIn("--no-tests=fail", args)
+            names = ["writers"] if omit_control else ["writers", "lost_update"]
             rows = [{"type": "suite", "event": "started", "test_count": len(names), "nextest": binary}]
             for name in names:
                 for event in ("started", "ok"):
@@ -247,10 +264,15 @@ class NextestReceipt(unittest.TestCase):
     def child_runner(self, stdout, stderr=b"", exit_code=0):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
+        cases = {"valid": {"kind": "test", "ignored": False}, "ignored": {"kind": "test", "ignored": True}}
+        inventory = inventory_receipt(ReceiptSegments.start["nextest"], cases)
         script = ("import sys\n"
-                  f"sys.stdout.buffer.write({stdout!r})\n"
-                  f"sys.stderr.buffer.write({stderr!r})\n"
-                  f"sys.exit({exit_code})\n")
+                  "if sys.argv[2] == 'list' and '--manifest-path' not in sys.argv:\n"
+                  f"    sys.stdout.buffer.write({inventory!r})\n"
+                  "else:\n"
+                  f"    sys.stdout.buffer.write({stdout!r})\n"
+                  f"    sys.stderr.buffer.write({stderr!r})\n"
+                  f"    sys.exit({exit_code})\n")
 
         class ChildCheckout(Checkout):
             def cargo(self, *args, **kwargs):
@@ -324,6 +346,50 @@ class NextestReceipt(unittest.TestCase):
         with self.assertRaises(Refusal) as problem:
             runner.run({"valid"})
         self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
+
+    def benchmark_runner(self, passed_name):
+        binary = ReceiptSegments.start["nextest"]
+        cases = {"valid": {"kind": "test", "ignored": False},
+                 "ignored": {"kind": "test", "ignored": True},
+                 "speed": {"kind": "bench", "ignored": False}}
+        name = "counter::revisions$" + passed_name
+        rows = [dict(ReceiptSegments.start, test_count=1),
+                dict(ReceiptSegments.visible, name=name),
+                dict(ReceiptSegments.passed, name=name),
+                dict(ReceiptSegments.done, ignored=0)]
+        run = "\n".join(map(json.dumps, rows)).encode("utf-8")
+
+        def cargo(tool, action, *args, **kwargs):
+            output = inventory_receipt(binary, cases) if action == "list" else run
+            return SimpleNamespace(returncode=0, stdout=output, stderr=b"")
+
+        checkout = SimpleNamespace(cargo=Mock(side_effect=cargo), environment=dict)
+        return ListOrRun(checkout, "counter", "revisions")
+
+    def test_required_benchmark_is_refused_before_running(self):
+        runner = self.benchmark_runner("speed")
+        with self.assertRaises(Refusal) as problem:
+            runner.run({"speed"}, exact=True, features=("extra",))
+        self.assertEqual(problem.exception.code, "BOUNDARY-MISSING")
+        self.assertEqual(str(problem.exception),
+                         "counter::revisions names benchmarks as required tests ['speed']")
+        [listing] = runner.checkout.cargo.call_args_list
+        self.assertEqual(listing.args[:2], ("nextest", "list"))
+        self.assertEqual(listing.args[listing.args.index("--features") + 1], "extra")
+
+    def test_whole_run_excludes_benchmarks_and_checks_passing_names_against_inventory(self):
+        runner = self.benchmark_runner("valid")
+        self.assertEqual(runner.run(set()), {"valid"})
+        run_args = runner.checkout.cargo.call_args.args
+        self.assertIn("-E", run_args)
+        self.assertEqual(run_args[run_args.index("-E") + 1], "not (test(=speed))")
+        for name in ("speed", "ignored", "unlisted"):
+            with self.subTest(name=name):
+                with self.assertRaises(Refusal) as problem:
+                    self.benchmark_runner(name).run(set())
+                self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
+                self.assertEqual(str(problem.exception),
+                                 f"counter::revisions credited cases outside the test inventory {[name]}")
 
 
 class SuiteOwnership(unittest.TestCase):
