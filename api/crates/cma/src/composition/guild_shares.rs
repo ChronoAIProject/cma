@@ -2,6 +2,7 @@ use crate::{config::Config, store::MongoStores};
 use axum::Router;
 use layer2_core::{
     account_deletion::AccountStanding,
+    account_presence::AccountPresence,
     guild_shares::{
         launch::{
             GuildLaunchCommandAuthorizer, GuildLaunchEnding, GuildLaunchGrantService,
@@ -28,11 +29,14 @@ fn shares(
 }
 
 /// What judges, starts and stops work under launch grants. Built once: the
-/// command path and the ending rounds read the same records through it.
+/// command path, the ending rounds and the rounds that hold grants to their
+/// owners' accounts read the same records through it. `presence` is asked
+/// whether an owner can still sign in before a run of theirs is taken.
 pub(super) fn launches(
     config: &Config,
     stores: &MongoStores,
     standing: Arc<dyn AccountStanding>,
+    presence: Arc<dyn AccountPresence>,
     commands: Arc<AgentCommandService>,
 ) -> Arc<GuildLaunchService> {
     Arc::new(GuildLaunchService::new(
@@ -41,9 +45,10 @@ pub(super) fn launches(
         Arc::new(stores.sandbox_model.guild_launch_uses()),
         Arc::new(stores.sandbox_model.guild_launch_marks()),
         standing,
+        presence,
         commands,
         stores.sandbox_model.clone(),
-        config.guild_launch,
+        config.guild.launch,
     ))
 }
 
@@ -89,7 +94,7 @@ pub(super) fn ending(
             launches,
             Arc::new(stores.sandbox_model.guild_launch_ending()),
             stores.sandbox_model.clone(),
-            config.guild_launch_approval_wait,
+            config.guild.launch_approval_wait,
         ))
     })
 }
@@ -97,10 +102,14 @@ pub(super) fn ending(
 /// The routes are always mounted. With the shares switch off the service
 /// admits no new share, and with the launch switch off it gives no launch
 /// grant; reading, cancelling and revoking stay available either way.
+///
+/// `presence` is asked about an owner before a grant of theirs is written,
+/// the same source a run is held to when it is taken.
 pub(super) fn router(
     config: &Config,
     stores: &MongoStores,
     standing: Arc<dyn AccountStanding>,
+    presence: Arc<dyn AccountPresence>,
 ) -> Router {
     let shares = shares(config, stores, standing.clone());
     let grants = Arc::new(GuildLaunchGrantService::new(
@@ -108,7 +117,8 @@ pub(super) fn router(
         Arc::new(stores.sandbox_model.guild_launch_grants()),
         Arc::new(stores.sandbox_model.guild_launch_uses()),
         standing,
-        config.guild_launch,
+        presence,
+        config.guild.launch,
     ));
     layer1_public::rest::guild_shares_router(shares, grants)
 }

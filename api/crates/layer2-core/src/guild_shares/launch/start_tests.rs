@@ -42,6 +42,7 @@ fn grant(share: &GuildShare, used_today: u64, used_total: u64) -> GuildLaunchGra
         used_today,
         admission_fence: 0,
         key_sha256: crate::document_artifacts::digest(b"key"),
+        owner_last_disabled_ms: None,
     }
 }
 

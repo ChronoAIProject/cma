@@ -1,5 +1,5 @@
 //! NyxID OAuth client credentials, confined to one process and one HTTPS origin.
-use super::{ProducerScope, ProducerTokenError};
+use super::{ProducerScope, ProducerTokenError, TokenAsk};
 use super::{ProducerToken, ProducerTokenProvider};
 use async_trait::async_trait;
 use serde::Deserialize;
@@ -16,7 +16,7 @@ pub(crate) struct ClientCredentialsProvider {
     client_id: Zeroizing<String>,
     client_secret: Zeroizing<String>,
     cache: Mutex<Cache>,
-    scope: ProducerScope,
+    ask: TokenAsk,
 }
 #[derive(Default)]
 struct Cache {
@@ -62,6 +62,15 @@ impl ClientCredentialsProvider {
         client_secret: String,
         scope: ProducerScope,
     ) -> Result<Arc<Self>, String> {
+        Self::asking(base_url, client_id, client_secret, scope.into())
+    }
+    /// The same exchange for a client that asks for something else.
+    pub(crate) fn asking(
+        base_url: &reqwest::Url,
+        client_id: String,
+        client_secret: String,
+        ask: TokenAsk,
+    ) -> Result<Arc<Self>, String> {
         let endpoint = base_url
             .join("/oauth/token")
             .map_err(|_| "invalid producer token origin")?;
@@ -70,7 +79,7 @@ impl ClientCredentialsProvider {
             .connect_timeout(Duration::from_secs(2))
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
-            .user_agent("CMA-Sandbox-Funding/1")
+            .user_agent(ask.user_agent)
             .build()
             .map_err(|_| "cannot construct producer token client")?;
         Ok(Arc::new(Self {
@@ -79,7 +88,7 @@ impl ClientCredentialsProvider {
             client_id: Zeroizing::new(client_id),
             client_secret: Zeroizing::new(client_secret),
             cache: Mutex::new(Cache::default()),
-            scope,
+            ask,
         }))
     }
     async fn get(
@@ -115,7 +124,8 @@ impl ClientCredentialsProvider {
                         category = "oauth_client_credentials",
                         outcome = "success",
                         expires_at = token.expires_at,
-                        "Sandbox producer token refresh"
+                        "{}",
+                        self.ask.logged_as
                     );
                     let value = token.value.clone();
                     cache.token = Some(token);
@@ -132,7 +142,8 @@ impl ClientCredentialsProvider {
                         category = error.category,
                         outcome = "failure",
                         expires_at = previous_expiry,
-                        "Sandbox producer token refresh"
+                        "{}",
+                        self.ask.logged_as
                     );
                     let error = error.token_error();
                     cache.failure = Some((Instant::now() + Duration::from_secs(1), error.clone()));
@@ -148,15 +159,21 @@ impl ClientCredentialsProvider {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
+        let mut form = vec![
+            ("grant_type", "client_credentials"),
+            ("client_id", self.client_id.as_str()),
+            ("client_secret", self.client_secret.as_str()),
+        ];
+        let asked = [("scope", &self.ask.scope), ("audience", &self.ask.audience)];
+        for (name, value) in asked {
+            if let Some(value) = value {
+                form.push((name, value.as_str()));
+            }
+        }
         let mut response = self
             .http
             .post(self.endpoint.clone())
-            .form(&[
-                ("grant_type", "client_credentials"),
-                ("client_id", self.client_id.as_str()),
-                ("client_secret", self.client_secret.as_str()),
-                ("scope", self.scope.as_str()),
-            ])
+            .form(&form)
             .send()
             .await
             .map_err(|_| Failure::temporary("transport"))?;

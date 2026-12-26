@@ -5,6 +5,7 @@ use super::{
 };
 use crate::{
     account_deletion::AccountStanding,
+    account_presence::AccountPresence,
     guild_shares::{GuildShare, GuildShareError, GuildShareId, GuildShareService, GuildShareState},
     Caller,
 };
@@ -45,15 +46,18 @@ pub struct GuildLaunchGrantService {
     store: Arc<dyn GuildLaunchGrantStore>,
     uses: Arc<dyn GuildLaunchUseStore>,
     standing: Arc<dyn AccountStanding>,
+    presence: Arc<dyn AccountPresence>,
     policy: GuildLaunchPolicy,
 }
 
 impl GuildLaunchGrantService {
+    /// `presence` is asked about the owner before a grant is given.
     pub fn new(
         shares: Arc<GuildShareService>,
         store: Arc<dyn GuildLaunchGrantStore>,
         uses: Arc<dyn GuildLaunchUseStore>,
         standing: Arc<dyn AccountStanding>,
+        presence: Arc<dyn AccountPresence>,
         policy: GuildLaunchPolicy,
     ) -> Self {
         Self {
@@ -61,6 +65,7 @@ impl GuildLaunchGrantService {
             store,
             uses,
             standing,
+            presence,
             policy,
         }
     }
@@ -120,6 +125,7 @@ impl GuildLaunchGrantService {
                 return Err(GuildLaunchError::GrantActive);
             }
         }
+        let grant = self.witnessed(grant).await?;
         match self.store.insert(&grant).await? {
             GuildLaunchGrantInsert::Inserted => Ok((self.view(grant, &now), true)),
             GuildLaunchGrantInsert::ActiveExists => Err(GuildLaunchError::GrantActive),
@@ -208,6 +214,30 @@ impl GuildLaunchGrantService {
 
     async fn now(&self) -> Result<Instant, GuildLaunchError> {
         Instant::parse(self.store.now().await?).ok_or(GuildShareError::Unavailable.into())
+    }
+
+    /// Asks the source of identities about the owner, last of all and
+    /// before the grant is written, and keeps with the grant when it says
+    /// their account was last disabled. A later answer that names another
+    /// time shows the account was disabled in between, also when that
+    /// happened between this question and the write.
+    ///
+    /// No grant is given for an owner the source does not answer for, or
+    /// says cannot sign in.
+    async fn witnessed(
+        &self,
+        grant: GuildLaunchGrant,
+    ) -> Result<GuildLaunchGrant, GuildLaunchError> {
+        let owner = std::slice::from_ref(&grant.owner);
+        let answers = self.presence.present(owner).await;
+        match answers.as_deref() {
+            Ok([seen]) if seen.present => Ok(GuildLaunchGrant {
+                owner_last_disabled_ms: seen.last_disabled_ms,
+                ..grant
+            }),
+            Ok([_]) => Err(GuildShareError::Forbidden.into()),
+            _ => Err(GuildShareError::Unavailable.into()),
+        }
     }
 
     async fn owned(

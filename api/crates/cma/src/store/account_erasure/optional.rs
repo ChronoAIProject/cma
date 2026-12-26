@@ -23,6 +23,7 @@ pub(super) struct Receipt {
     pub guild_launch_grants_absent: bool,
     pub guild_launch_uses_absent: bool,
     pub guild_launch_marks_absent: bool,
+    pub account_notices_absent: bool,
     pub pool_claim_leases_absent: bool,
     pub execution_namespaces: BTreeSet<String>,
 }
@@ -42,6 +43,8 @@ impl Receipt {
             || (self.guild_launch_grants_absent && collection == crate::store::guild_launch::GRANTS)
             || (self.guild_launch_uses_absent && collection == crate::store::guild_launch::USES)
             || (self.guild_launch_marks_absent && collection == crate::store::guild_launch::MARKS)
+            || (self.account_notices_absent
+                && collection == crate::store::account_notices::COLLECTION)
             || (self.pool_claim_leases_absent
                 && collection == cma_service_migrations::warm_pool_v2::POOL_CLAIM_LEASES)
     }
@@ -99,6 +102,9 @@ pub(super) async fn inspect(
         guild_launch_uses_absent: absent(db, crate::store::guild_launch::USES, Some(false)).await?,
         // Its own schema step creates this one, later than the two above.
         guild_launch_marks_absent: absent(db, crate::store::guild_launch::MARKS, Some(false))
+            .await?,
+        // A notice not yet acted on still names its person with the switch off.
+        account_notices_absent: absent(db, crate::store::account_notices::COLLECTION, Some(false))
             .await?,
         pool_claim_leases_absent: absent(
             db,

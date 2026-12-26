@@ -334,3 +334,34 @@ async fn concurrent_requests_through_the_service_settle_on_one_share() {
     assert_eq!(rows.count_documents(doc! {}).await.unwrap(), 2);
     database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn a_record_this_version_cannot_read_is_told_from_a_store_out_of_reach() {
+    let database = migrated().await;
+    let store = MongoGuildShareStore::handles(&database);
+    let plain = share(OWNER, WORKSPACE, &["agt_a"]);
+    let later = share(OWNER, WORKSPACE, &["agt_b"]);
+    let torn = share(OWNER, WORKSPACE, &["agt_c"]);
+    for share in [&plain, &later, &torn] {
+        store.insert(share).await.unwrap();
+    }
+    // One written by a version that knows more, one as no version writes.
+    let rows = database.collection::<Document>(COLLECTION);
+    let known_later = doc! {"$set":{"shown_as":"a later version"}};
+    let unbounded = doc! {"$set":{"mapping_version":-1_i64}};
+    for (share, change) in [(&later, known_later), (&torn, unbounded)] {
+        let written = rows.update_one(doc! {"_id":share.share_id.as_str()}, change);
+        assert_eq!(written.await.unwrap().matched_count, 1);
+        // Read, it fails as a store out of reach does. Asked, the store
+        // says which of the two it is.
+        let read = store.get(&share.share_id).await;
+        assert_eq!(read, Err(GuildShareError::Unavailable));
+        assert_eq!(store.unreadable(&share.share_id).await, Ok(true));
+    }
+    assert_eq!(store.unreadable(&plain.share_id).await, Ok(false));
+    // A share with no record is not one that cannot be read.
+    let absent = GuildShareId::generate();
+    assert_eq!(store.unreadable(&absent).await, Ok(false));
+    database.drop().await.unwrap();
+}

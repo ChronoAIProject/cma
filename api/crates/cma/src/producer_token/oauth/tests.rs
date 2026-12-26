@@ -321,3 +321,46 @@ async fn replicas_have_independent_caches_and_connection_refusal_is_bounded() {
         Err(ProducerTokenError::Retryable(_))
     ));
 }
+
+#[tokio::test]
+async fn a_client_sends_only_what_it_was_told_to_ask_for() {
+    let ask = |scope: Option<&str>, audience: Option<&str>| TokenAsk {
+        scope: scope.map(str::to_owned),
+        audience: audience.map(str::to_owned),
+        user_agent: "CMA-Test/1",
+        logged_as: "test token refresh",
+    };
+    for (scope, audience) in [
+        (None, None),
+        (Some("agents:manage runs:work"), None),
+        (None, Some("https://guild.example")),
+        (Some("one"), Some("two +&")),
+    ] {
+        let server = Server::new(vec![issued("given", 3600)]).await;
+        let (id, secret) = ("test client".to_owned(), "test secret".to_owned());
+        let provider =
+            ClientCredentialsProvider::asking(&server.url, id, secret, ask(scope, audience));
+        assert_eq!(provider.unwrap().token().await.unwrap().bearer(), "given");
+        let calls = server.calls.lock().unwrap();
+        assert_eq!(calls[0].0, "/oauth/token");
+        assert_eq!(calls[0].1["user-agent"], "CMA-Test/1");
+        let form: std::collections::BTreeMap<_, _> =
+            url::form_urlencoded::parse(calls[0].2.as_bytes())
+                .into_owned()
+                .collect();
+        let mut expected = std::collections::BTreeMap::from([
+            ("grant_type".to_owned(), "client_credentials".to_owned()),
+            ("client_id".to_owned(), "test client".to_owned()),
+            ("client_secret".to_owned(), "test secret".to_owned()),
+        ]);
+        expected.extend(scope.map(|scope| ("scope".to_owned(), scope.to_owned())));
+        expected.extend(audience.map(|audience| ("audience".to_owned(), audience.to_owned())));
+        assert_eq!(form, expected);
+    }
+    // The clients from before ask as they did.
+    let server = Server::new(vec![issued("given", 3600)]).await;
+    server.provider().token().await.unwrap();
+    let calls = server.calls.lock().unwrap();
+    assert_eq!(calls[0].1["user-agent"], "CMA-Sandbox-Funding/1");
+    assert!(!calls[0].2.contains("audience"));
+}

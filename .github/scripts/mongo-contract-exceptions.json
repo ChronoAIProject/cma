@@ -75,6 +75,10 @@
     "kind": "fixture",
     "reason": "Requires checksum-verified gitleaks 8.30.1 at CMA_TEST_GITLEAKS."
   },
+  "profile_policy::secret_scanner::tests::redaction::pinned_engine_takes_what_it_finds_out_of_long_and_many_lined_text": {
+    "kind": "fixture",
+    "reason": "Requires checksum-verified gitleaks 8.30.1 at CMA_TEST_GITLEAKS."
+  },
   "sandbox::agent_worker_tests::sdk_conformance_tests::official_responses_sdk_server": {
     "kind": "helper",
     "reason": "Runs a loopback-only fixture for the official Responses SDK scripts."

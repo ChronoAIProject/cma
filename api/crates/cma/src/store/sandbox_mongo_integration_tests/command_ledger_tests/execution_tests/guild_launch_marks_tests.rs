@@ -739,3 +739,6 @@ async fn an_approval_of_the_owners_own_turn_never_touches_a_mark() {
     assert!(world.marks().await.is_empty());
     world.discard().await;
 }
+
+#[path = "guild_launch_owner_tests.rs"]
+mod owners;

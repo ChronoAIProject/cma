@@ -13,7 +13,7 @@ use layer2_core::{
     AgentId, SubjectId,
 };
 use mongodb::{
-    bson::{doc, Document},
+    bson::{deserialize_from_document, doc, DateTime, Document},
     ClientSession, Collection, Database,
 };
 use serde::{Deserialize, Serialize};
@@ -35,8 +35,8 @@ pub(crate) use uses::MongoGuildLaunchUseStore;
 
 pub(crate) const GRANTS: &str = "guild_launch_grants";
 pub(crate) const USES: &str = "guild_launch_uses";
-/// One notice for each ended grant. Written by the ending rounds, removed
-/// by its own deadline; nothing delivers it yet.
+/// One notice for each ended grant. Written by the ending rounds, and
+/// removed by the rounds that take shares back or by its own deadline.
 pub(crate) const ARCHIVE_TODOS: &str = "guild_archive_todos";
 pub(crate) const COLLECTIONS: [&str; 3] = [GRANTS, USES, ARCHIVE_TODOS];
 /// What is recorded against a use while it holds its share. Created by its
@@ -66,6 +66,10 @@ struct Record {
     used_today: i64,
     admission_fence: i64,
     key_sha256: String,
+    /// Left out when there is none. A process from before this field cannot
+    /// read a grant that has it, so only those grants are written with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner_last_disabled_at: Option<DateTime>,
 }
 
 fn stored(value: u64) -> Result<i64, GuildShareError> {
@@ -97,6 +101,7 @@ impl Record {
             used_today: stored(grant.used_today)?,
             admission_fence: stored(grant.admission_fence)?,
             key_sha256: grant.key_sha256.clone(),
+            owner_last_disabled_at: grant.owner_last_disabled_ms.map(DateTime::from_millis),
         })
     }
 
@@ -121,6 +126,7 @@ impl Record {
             used_today: read(self.used_today)?,
             admission_fence: read(self.admission_fence)?,
             key_sha256: self.key_sha256,
+            owner_last_disabled_ms: self.owner_last_disabled_at.map(DateTime::timestamp_millis),
         };
         grant.validate().map_err(|_| GuildShareError::Unavailable)?;
         Ok(grant)
@@ -133,7 +139,7 @@ fn unavailable(_: mongodb::error::Error) -> GuildShareError {
 
 /// The server's clock in the model's time format. Expiry and the UTC day are
 /// decided here, never on a replica's own clock.
-fn server_now() -> Document {
+pub(in crate::store) fn server_now() -> Document {
     doc! {"$dateToString":{"format":"%Y-%m-%dT%H:%M:%SZ","date":"$$NOW","timezone":"UTC"}}
 }
 
@@ -283,6 +289,63 @@ impl GuildLaunchGrantStore for MongoGuildLaunchGrantStore {
             .await
             .map_err(unavailable)?;
         self.get(id).await
+    }
+
+    async fn end_for_owner(
+        &self,
+        owner: &SubjectId,
+        until: &str,
+    ) -> Result<usize, GuildShareError> {
+        // Stamps are compared as text, so only one in the stored format
+        // may bound them.
+        if layer2_core::seconds_from_rfc3339(until).is_none() {
+            return Err(GuildShareError::Unavailable);
+        }
+        let active = GuildLaunchGrantState::Active.as_str();
+        let ended = self
+            .records
+            .update_many(
+                doc! {"owner":owner.as_str(),"state":active,"granted_at":{"$lte":until}},
+                ending(GuildLaunchEndReason::Revoked),
+            )
+            .await
+            .map_err(unavailable)?;
+        usize::try_from(ended.modified_count).map_err(|_| GuildShareError::Unavailable)
+    }
+
+    async fn end_if_given_by(
+        &self,
+        id: &GuildLaunchGrantId,
+        until: &str,
+    ) -> Result<bool, GuildShareError> {
+        if layer2_core::seconds_from_rfc3339(until).is_none() {
+            return Err(GuildShareError::Unavailable);
+        }
+        let active = GuildLaunchGrantState::Active.as_str();
+        let ended = self
+            .records
+            .update_one(
+                doc! {"_id":id.as_str(),"state":active,"granted_at":{"$lte":until}},
+                ending(GuildLaunchEndReason::Revoked),
+            )
+            .await
+            .map_err(unavailable)?;
+        Ok(ended.modified_count == 1)
+    }
+
+    async fn unreadable(&self, share: &GuildShareId) -> Result<bool, GuildShareError> {
+        // Read as stored: a typed read of such a grant fails like a store
+        // that is out of reach.
+        let stored = self.records.clone_with_type::<Document>();
+        let grants = stored.find(doc! {"share_id":share.as_str()}).await;
+        let mut grants = grants.map_err(unavailable)?;
+        while let Some(row) = grants.try_next().await.map_err(unavailable)? {
+            let read = deserialize_from_document::<Record>(row);
+            if !read.is_ok_and(|record| record.decode().is_ok()) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 

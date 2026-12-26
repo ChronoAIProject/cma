@@ -34,6 +34,7 @@ mod document_artifacts;
 mod document_storage;
 mod expensive_reads;
 mod gateway;
+mod guild;
 mod health;
 #[allow(dead_code)] // Retention preparation has no qualified production deletion provider.
 mod home_backup_expiry;

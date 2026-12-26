@@ -32,6 +32,14 @@ impl Drop for Executable {
     }
 }
 
+/// The scanner a test was given in the image's place.
+fn pinned() -> GitleaksScanner {
+    let executable = PathBuf::from(
+        std::env::var_os("CMA_TEST_GITLEAKS").expect("CMA_TEST_GITLEAKS is required"),
+    );
+    GitleaksScanner::new(executable)
+}
+
 fn variable(name: &str, value: &str) -> EnvironmentVariable {
     EnvironmentVariable {
         name: name.into(),
@@ -163,10 +171,7 @@ async fn byte_concurrency_timeout_and_output_limits_fail_closed() {
 #[tokio::test]
 #[ignore = "requires checksum-verified gitleaks 8.30.1 at CMA_TEST_GITLEAKS"]
 async fn pinned_engine_detects_complete_rules_beyond_prefix_markers() {
-    let executable = PathBuf::from(
-        std::env::var_os("CMA_TEST_GITLEAKS").expect("CMA_TEST_GITLEAKS is required"),
-    );
-    let scanner = GitleaksScanner::new(executable);
+    let scanner = pinned();
     scanner
         .scan(&[
             variable("PROJECT_MODE", "development"),
@@ -202,3 +207,6 @@ async fn pinned_engine_detects_complete_rules_beyond_prefix_markers() {
         })
     );
 }
+
+#[path = "secret_scanner_redaction_tests.rs"]
+mod redaction;

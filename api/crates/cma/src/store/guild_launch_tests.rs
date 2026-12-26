@@ -1,5 +1,5 @@
 use super::*;
-use mongodb::bson::{deserialize_from_document, serialize_to_document};
+use mongodb::bson::{deserialize_from_document, serialize_to_document, Bson};
 
 /// An active, unused grant of `share` made with the request key `key`.
 pub(super) fn grant(
@@ -25,6 +25,7 @@ pub(super) fn grant(
         used_today: 0,
         admission_fence: 0,
         key_sha256: layer2_core::document_artifacts::digest(key.as_bytes()),
+        owner_last_disabled_ms: None,
     }
 }
 
@@ -97,6 +98,75 @@ fn a_stored_grant_is_read_back_only_when_it_is_whole() {
     let mut invalid = active;
     invalid.mapping_version = 0;
     assert!(Record::new(&invalid).is_err());
+}
+
+#[test]
+fn when_its_owner_was_last_disabled_is_stored_only_with_a_grant_that_has_it() {
+    const DISABLED_MS: i64 = 1_798_128_000_123;
+    let share = GuildShareId::generate();
+    let plain = grant(
+        &share,
+        "key-1",
+        "2026-12-01T00:00:00Z",
+        "2026-12-08T00:00:00Z",
+    );
+    let read = |row: Document| deserialize_from_document::<Record>(row).unwrap().decode();
+
+    // With none, the grant is written exactly as before there was such a
+    // field: a process that does not know the field reads it as ever.
+    let stored = serialize_to_document(&Record::new(&plain).unwrap()).unwrap();
+    let mut fields: Vec<_> = stored.keys().map(String::as_str).collect();
+    fields.sort_unstable();
+    let before = [
+        "_id",
+        "access",
+        "admission_fence",
+        "agent_id",
+        "document_schema_version",
+        "expires_at",
+        "granted_at",
+        "guild_workspace_id",
+        "key_sha256",
+        "mapping_version",
+        "owner",
+        "share_id",
+        "state",
+        "usage_day",
+        "used_today",
+        "used_total",
+    ];
+    assert_eq!(fields, before);
+    // And such a row, from before the field, is read as having none.
+    assert_eq!(read(stored.clone()), Ok(plain.clone()));
+
+    // With one, it is a date, kept to the millisecond.
+    let kept = GuildLaunchGrant {
+        owner_last_disabled_ms: Some(DISABLED_MS),
+        ..plain.clone()
+    };
+    let dated = serialize_to_document(&Record::new(&kept).unwrap()).unwrap();
+    let at = dated.get_datetime("owner_last_disabled_at").unwrap();
+    assert_eq!(at.timestamp_millis(), DISABLED_MS);
+    assert_eq!(dated.len(), stored.len() + 1);
+    assert_eq!(read(dated.clone()), Ok(kept.clone()));
+    // An ended grant keeps it.
+    let ended = kept.ended(GuildLaunchEndReason::Revoked, "2026-12-02T00:00:00Z".into());
+    let row = serialize_to_document(&Record::new(&ended).unwrap()).unwrap();
+    assert_eq!(read(row), Ok(ended));
+
+    // Anything but a date in its place is not read as a time, or as none.
+    for wrong in [
+        Bson::String("2026-12-24T16:00:00Z".into()),
+        Bson::Int64(DISABLED_MS),
+        Bson::Boolean(true),
+    ] {
+        let mut row = dated.clone();
+        row.insert("owner_last_disabled_at", wrong.clone());
+        assert!(
+            deserialize_from_document::<Record>(row).is_err(),
+            "{wrong:?}"
+        );
+    }
 }
 
 #[test]

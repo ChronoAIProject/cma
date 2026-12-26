@@ -45,6 +45,7 @@ fn grant(id: &str, granted_at: &str, ended: Option<GuildLaunchEndReason>) -> Gui
         used_today: 1,
         admission_fence: 3,
         key_sha256: layer2_core::document_artifacts::digest(id.as_bytes()),
+        owner_last_disabled_ms: None,
     }
 }
 

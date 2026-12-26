@@ -7,7 +7,7 @@ use layer2_core::{
     AgentId, SubjectId,
 };
 use mongodb::{
-    bson::{doc, Document},
+    bson::{deserialize_from_document, doc, Document},
     ClientSession, Collection, Database,
 };
 use serde::{Deserialize, Serialize};
@@ -77,6 +77,11 @@ impl Record {
         share.validate().map_err(|_| GuildShareError::Unavailable)?;
         Ok(share)
     }
+}
+
+/// Whether this version reads the record as it is stored.
+fn readable(row: Document) -> bool {
+    deserialize_from_document::<Record>(row).is_ok_and(|record| record.decode().is_ok())
 }
 
 fn version(value: u64) -> Result<i64, GuildShareError> {
@@ -249,6 +254,14 @@ impl GuildShareStore for MongoGuildShareStore {
             }
         }
         Err(GuildShareError::Unavailable)
+    }
+
+    async fn unreadable(&self, id: &GuildShareId) -> Result<bool, GuildShareError> {
+        // Read as stored: a typed read of such a record fails like a
+        // store that is out of reach.
+        let stored = self.records.clone_with_type::<Document>();
+        let row = stored.find_one(doc! {"_id": id.as_str()}).await;
+        Ok(row.map_err(read_error)?.is_some_and(|row| !readable(row)))
     }
 }
 

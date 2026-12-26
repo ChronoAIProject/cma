@@ -5,6 +5,7 @@ use cma_service_migrations::{atomic_lifecycle, Release};
 use mongodb::{bson::doc, options::ClientOptions, Client};
 use serde_json::{json, Value};
 
+pub(in crate::store) mod account_notices;
 pub(in crate::store) mod activity_audit_index;
 mod activity_indexes;
 mod activity_page_index;
@@ -18,8 +19,11 @@ mod binding_indexes;
 mod collection_indexes;
 pub(in crate::store) mod command_cohort_index;
 mod command_review_index;
+pub(in crate::store) mod guild_events;
 pub(in crate::store) mod guild_launch;
 pub(in crate::store) mod guild_launch_marks;
+pub(in crate::store) mod guild_registrations;
+pub(in crate::store) mod guild_runs;
 pub(in crate::store) mod guild_shares;
 pub(in crate::store) mod home_backup_catalog;
 pub(in crate::store) mod index_inventory;
@@ -439,6 +443,10 @@ async fn apply_indexes(
             | Step::GuildShares
             | Step::GuildLaunch
             | Step::GuildLaunchMarks
+            | Step::AccountNotices
+            | Step::GuildEvents
+            | Step::GuildRegistrations
+            | Step::GuildRuns
             | Step::UsageProjections
     ) {
         step.inspect(database).await?;

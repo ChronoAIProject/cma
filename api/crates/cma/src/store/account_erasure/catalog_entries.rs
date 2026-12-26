@@ -199,8 +199,26 @@ pub(crate) const ERASURE: &[Entry] = &[
     entry!(crate::store::guild_launch::GRANTS, Owner(&["owner"]) => true),
     entry!(crate::store::guild_launch::USES, Owner(&["owner"]) => true),
     entry!(crate::store::guild_launch::MARKS, Owner(&["owner"]) => true),
+    // Names its person until it is acted on, minutes after it arrives.
+    entry!(crate::store::account_notices::COLLECTION, Owner(&["subject"]) => true),
     // Names no owner or Agent. Each notice expires on its own deadline.
     entry!(crate::store::guild_launch::ARCHIVE_TODOS, Retained("guild-archive-delivery") => true),
+    // Ids and states Guild gave, of no person. Each event expires on its
+    // own deadline.
+    entry!(crate::store::guild_events::COLLECTION, Retained("guild-event-delivery") => true),
+    // Names no owner or Agent: ids and states. A record goes when its
+    // share has been taken back from the workspace, or on its deadline.
+    // Erasing a share gives the share's record that deadline in the same
+    // transaction, so none outlives its owner's account for longer.
+    entry!(
+        crate::store::guild_registrations::COLLECTION,
+        Retained("guild-registration-delivery") => true
+    ),
+    // Names no owner or Agent: the workspace's ids for work a share holds
+    // from it, states and times. Every record goes on its deadline, a
+    // week at most after the workspace last confirmed the work, and
+    // sooner once the workspace has heard how the work came out.
+    entry!(crate::store::guild_runs::COLLECTION, Retained("guild-run-delivery") => true),
     // Retain capture authority and storage/key references for object erasure.
     entry!("home_backup_schedules", ObjectAccounting => false),
     entry!("home_backups", ObjectAccounting => false),

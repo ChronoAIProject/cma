@@ -6,6 +6,7 @@
 //! hierarchy.
 
 pub mod account_deletion;
+pub mod account_presence;
 pub mod activity;
 mod activity_coverage;
 pub mod activity_detail;
@@ -57,6 +58,7 @@ pub mod sandbox_usage_cursor;
 pub mod sandbox_usage_evidence;
 pub mod sandbox_usage_service;
 pub mod sequence;
+pub mod signed_delivery;
 pub mod trigger_domain;
 pub mod warm_pool;
 

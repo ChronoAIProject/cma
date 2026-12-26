@@ -2,12 +2,16 @@ use super::*;
 use cma_service_auth::mongodb_authority::MongoAuthorityMode;
 use mongodb::bson::{DateTime, Document};
 
+mod account_notice_schema;
 mod activity_page;
 mod binding_collections;
 mod collection;
 mod failpoints;
+mod guild_event_schema;
 mod guild_launch_marks_schema;
 mod guild_launch_schema;
+mod guild_registration_schema;
+mod guild_run_schema;
 mod guild_share_schema;
 mod key_order;
 mod ledger_history;

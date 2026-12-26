@@ -467,18 +467,28 @@ fn guild_launches_are_off_unless_configured_and_need_guild_shares() {
     let key = "CHRONO_GUILD_LAUNCH_ENABLED";
     let shares = "CHRONO_GUILD_SHARES_ENABLED";
     for off in [vec![], vec![(key, "false")], vec![(shares, "true")]] {
-        let policy = configured(&off).unwrap().guild_launch;
+        let policy = configured(&off).unwrap().guild.launch;
         assert!(!policy.enabled);
         assert_eq!((policy.daily_limit, policy.total_limit), (None, None));
     }
     // On, and still without limits: neither has a default.
     let wait = "CHRONO_GUILD_LAUNCH_APPROVAL_WAIT_SECONDS";
-    let on = configured(&[(key, "true"), (shares, "true"), (wait, "1800")]).unwrap();
-    let policy = on.guild_launch;
+    let events = "CHRONO_IDENTITY_EVENTS_ENABLED";
+    let secret = "CHRONO_IDENTITY_EVENTS_SIGNING_SECRET";
+    let on = configured(&[
+        (key, "true"),
+        (shares, "true"),
+        (wait, "1800"),
+        (events, "true"),
+        (secret, "configured-for-this-test"),
+    ])
+    .unwrap();
+    assert!(on.guild.identity_events);
+    let policy = on.guild.launch;
     assert!(policy.enabled);
     assert_eq!((policy.daily_limit, policy.total_limit), (None, None));
     let half_an_hour = std::time::Duration::from_secs(1800);
-    assert_eq!(on.guild_launch_approval_wait, Some(half_an_hour));
+    assert_eq!(on.guild.launch_approval_wait, Some(half_an_hour));
     // The approval wait has no default either, and launches are not on
     // without it. With launches off it is still read.
     let error = configured(&[(key, "true"), (shares, "true")]).unwrap_err();
@@ -486,8 +496,8 @@ fn guild_launches_are_off_unless_configured_and_need_guild_shares() {
     let error = configured(&[(shares, "true"), (wait, "59")]).unwrap_err();
     assert!(error.contains(wait), "{error}");
     let off = configured(&[(shares, "true"), (wait, "1800")]).unwrap();
-    assert_eq!(off.guild_launch_approval_wait, Some(half_an_hour));
-    assert_eq!(configured(&[]).unwrap().guild_launch_approval_wait, None);
+    assert_eq!(off.guild.launch_approval_wait, Some(half_an_hour));
+    assert_eq!(configured(&[]).unwrap().guild.launch_approval_wait, None);
     let bundled = format!("{key}=true");
     for alone in [
         vec![(key, "true")],
@@ -508,7 +518,8 @@ fn guild_launches_are_off_unless_configured_and_need_guild_shares() {
         ("CHRONO_GUILD_LAUNCH_TOTAL_LIMIT", "20"),
     ])
     .unwrap()
-    .guild_launch;
+    .guild
+    .launch;
     assert_eq!(
         (
             policy.daily_limit.unwrap().get(),
@@ -516,6 +527,56 @@ fn guild_launches_are_off_unless_configured_and_need_guild_shares() {
         ),
         (5, 20)
     );
+}
+
+#[test]
+fn identity_events_are_off_unless_configured_and_launches_need_them() {
+    let key = "CHRONO_IDENTITY_EVENTS_ENABLED";
+    let secret = "CHRONO_IDENTITY_EVENTS_SIGNING_SECRET";
+    let shares = "CHRONO_GUILD_SHARES_ENABLED";
+    let launches = "CHRONO_GUILD_LAUNCH_ENABLED";
+    let wait = "CHRONO_GUILD_LAUNCH_APPROVAL_WAIT_SECONDS";
+    let value = "configured-for-this-test";
+    for off in [
+        vec![],
+        vec![(key, "false")],
+        vec![(shares, "true")],
+        // A secret alone switches nothing on.
+        vec![(shares, "true"), (secret, value)],
+    ] {
+        assert!(!configured(&off).unwrap().guild.identity_events);
+    }
+    // On without launches: a grant given earlier is still ended.
+    let on = configured(&[(key, "true"), (shares, "true"), (secret, value)]).unwrap();
+    assert!(on.guild.identity_events && !on.guild.launch.enabled);
+    let bundled = format!("{key}=true");
+    let switches = "CHRONO_FEATURE_SWITCHES";
+    let on = configured(&[
+        (switches, bundled.as_str()),
+        (shares, "true"),
+        (secret, value),
+    ]);
+    assert!(on.unwrap().guild.identity_events);
+
+    let error = configured(&[(key, "true"), (secret, value)]).unwrap_err();
+    assert!(error.contains(key) && error.contains(shares), "{error}");
+    for missing in [vec![], vec![(secret, "")], vec![(secret, "  ")]] {
+        let mut set = vec![(key, "true"), (shares, "true")];
+        set.extend(missing);
+        let error = configured(&set).unwrap_err();
+        assert!(error.contains(key) && error.contains(secret), "{error}");
+    }
+    // What the secret is never appears in a refusal or in what is kept.
+    let error = configured(&[(key, "yes"), (shares, "true"), (secret, value)]).unwrap_err();
+    assert!(error.contains(key) && !error.contains(value), "{error}");
+
+    // Launches are not on without the events, whatever else is set.
+    for without in [vec![], vec![(key, "false")], vec![(secret, value)]] {
+        let mut set = vec![(launches, "true"), (shares, "true"), (wait, "1800")];
+        set.extend(without);
+        let error = configured(&set).unwrap_err();
+        assert!(error.contains(launches) && error.contains(key), "{error}");
+    }
 }
 
 #[test]

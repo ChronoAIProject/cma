@@ -8,6 +8,7 @@ use axum::{
 };
 use layer2_core::{
     account_deletion::{AccountDeletionError, AccountStanding},
+    account_presence::KnownAccounts,
     guild_shares::{
         launch::{
             GuildLaunchGrantStore, GuildLaunchPolicy, GuildLaunchUseStore,
@@ -168,6 +169,7 @@ fn launch_router(
         grants,
         uses,
         Arc::new(Standing { erasing }),
+        Arc::new(KnownAccounts::default()),
         policy,
     ));
     guild_shares_router(shares, grants)
@@ -351,7 +353,10 @@ async fn the_identity_providers_word_for_the_person_reaches_guild_shares() {
     }
     let (status, page, _) = call(&router, Some(OWNER), "GET", "/api/v1/guild-shares", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(page["items"][0]["share_id"], SHARE);
+    // The share made by the operations above has an id of its own, which
+    // sorts before or after the seeded one.
+    let listed = page["items"].as_array().unwrap();
+    assert!(listed.iter().any(|share| share["share_id"] == SHARE));
     // It speaks for that person alone: nobody else's share becomes visible.
     let path = format!("/api/v1/guild-shares/{SHARE}");
     let (status, _, _) = call(&router, Some(STRANGER), "GET", &path, None).await;

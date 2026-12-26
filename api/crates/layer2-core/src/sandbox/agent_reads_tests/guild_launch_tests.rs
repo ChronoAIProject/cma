@@ -4,6 +4,7 @@
 //! tests cover the rules around those two transactions.
 use super::*;
 use crate::account_deletion::{AccountDeletionError, AccountStanding, AvailableAccounts};
+use crate::account_presence::KnownAccounts;
 use crate::guild_shares::{
     launch::{
         refusal, GuildLaunchAccess, GuildLaunchCommandAuthorizer, GuildLaunchEndReason,
@@ -61,6 +62,8 @@ struct Launches {
     grants: Arc<InMemoryGuildLaunchGrantStore>,
     uses: Arc<InMemoryGuildLaunchUseStore>,
     marks: Arc<InMemoryGuildLaunchMarkStore>,
+    /// Who can still sign in. Everyone, until a test says otherwise.
+    accounts: Arc<KnownAccounts>,
     share: GuildShare,
     grant: GuildLaunchGrant,
 }
@@ -102,6 +105,7 @@ impl Launches {
             used_today: 0,
             admission_fence: 0,
             key_sha256: crate::document_artifacts::digest(b"grant-key"),
+            owner_last_disabled_ms: None,
         };
         Self {
             commands: AgentCommandService::new(store.clone(), Arc::new(access.clone()), authority),
@@ -112,6 +116,7 @@ impl Launches {
             marks: Arc::new(InMemoryGuildLaunchMarkStore::over(grants.clone())),
             grants,
             uses: Arc::default(),
+            accounts: Arc::default(),
             share,
             grant,
         }
@@ -148,6 +153,7 @@ impl Launches {
             self.uses.clone(),
             self.marks.clone(),
             standing,
+            self.accounts.clone(),
             self.commands.clone(),
             self.store.clone(),
             policy,
@@ -916,3 +922,7 @@ async fn a_use_settles_by_what_became_of_its_command() {
 
 #[path = "guild_launch_ending_tests.rs"]
 mod ending;
+#[path = "guild_launch_owner_tests.rs"]
+mod owners;
+#[path = "guild_work_turn_tests.rs"]
+mod turns;

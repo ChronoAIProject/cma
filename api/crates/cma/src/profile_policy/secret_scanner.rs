@@ -15,9 +15,28 @@ const MAX_INPUT_BYTES: usize = 1024 * 1024;
 const MAX_REPORT_BYTES: usize = 64 * 1024;
 const SCAN_TIMEOUT: Duration = Duration::from_secs(3);
 const DEFAULT_RULES: &str = "[extend]\nuseDefault = true\n";
+/// Scans what is on stdin and reports where it found something, with
+/// what it found left out of the report.
+const SCAN_NAMING_NOTHING: [&str; 15] = [
+    "stdin",
+    "--no-banner",
+    "--no-color",
+    "--log-level",
+    "fatal",
+    "--redact=100",
+    "--report-format",
+    "json",
+    "--report-path",
+    "-",
+    "--exit-code",
+    "42",
+    "--ignore-gitleaks-allow",
+    "--gitleaks-ignore-path",
+    "/dev/null",
+];
 
 #[derive(Debug)]
-pub(super) struct GitleaksScanner {
+pub(crate) struct GitleaksScanner {
     executable: PathBuf,
     verified: OnceCell<()>,
     slots: Semaphore,
@@ -25,11 +44,11 @@ pub(super) struct GitleaksScanner {
 }
 
 impl GitleaksScanner {
-    pub(super) fn production() -> Self {
+    pub(crate) fn production() -> Self {
         Self::new(PathBuf::from("/usr/local/bin/gitleaks"))
     }
 
-    fn new(executable: PathBuf) -> Self {
+    pub(crate) fn new(executable: PathBuf) -> Self {
         Self {
             executable,
             verified: OnceCell::new(),
@@ -96,7 +115,8 @@ impl GitleaksScanner {
         }
     }
 
-    async fn inspect(&self, input: &ScanInput) -> Result<(), PublicValueScanError> {
+    /// The executable is the pinned version. Asked once while it holds.
+    async fn verify(&self) -> Result<(), PublicValueScanError> {
         self.verified
             .get_or_try_init(|| async {
                 let (status, output) = self.run(&["version"], &[], 128).await?;
@@ -107,25 +127,14 @@ impl GitleaksScanner {
                 Ok(())
             })
             .await?;
+        Ok(())
+    }
+
+    async fn inspect(&self, input: &ScanInput) -> Result<(), PublicValueScanError> {
+        self.verify().await?;
         let (status, report) = self
             .run(
-                &[
-                    "stdin",
-                    "--no-banner",
-                    "--no-color",
-                    "--log-level",
-                    "fatal",
-                    "--redact=100",
-                    "--report-format",
-                    "json",
-                    "--report-path",
-                    "-",
-                    "--exit-code",
-                    "42",
-                    "--ignore-gitleaks-allow",
-                    "--gitleaks-ignore-path",
-                    "/dev/null",
-                ],
+                &SCAN_NAMING_NOTHING,
                 input.bytes.as_bytes(),
                 MAX_REPORT_BYTES,
             )
@@ -227,6 +236,10 @@ impl ScanInput {
         })
     }
 }
+
+#[path = "secret_scanner_redaction.rs"]
+mod redaction;
+pub(crate) use redaction::REDACTED;
 
 #[cfg(test)]
 #[path = "secret_scanner_tests.rs"]

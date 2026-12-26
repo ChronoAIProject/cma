@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "identity-event-accepted",
+      "operation": "POST /api/v1/identity-events",
+      "scenario": "account_notice_accepted",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/identity-events",
+        "headers": {
+          "content-type": "application/json",
+          "x-nyxid-delivery-id": "0b9d6f3e-5a1c-4f7e-9d2b-6c8a1e4f7a90",
+          "x-nyxid-timestamp": "1798099200",
+          "x-nyxid-signature": "sha256=f92ea9b7d40f39a7e8332d7a4a70887f38faa7ee9e814a06aaca7f02805d3c2c"
+        },
+        "body": {
+          "event_id": "0b9d6f3e-5a1c-4f7e-9d2b-6c8a1e4f7a90",
+          "occurred_at": "2026-12-24T08:00:00.250Z",
+          "event_type": "user.disabled",
+          "data": {
+            "user_id": "7c1e0c52-3c1d-4a7e-8f0a-2b9d5e6f1a23"
+          }
+        }
+      },
+      "response": {
+        "status": 204,
+        "headers": {},
+        "body": null,
+        "bodyKind": "empty"
+      }
+    },
+    {
+      "id": "identity-event-unsigned",
+      "operation": "POST /api/v1/identity-events",
+      "scenario": "account_notice_unsigned",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/identity-events",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "event_id": "0b9d6f3e-5a1c-4f7e-9d2b-6c8a1e4f7a90",
+          "occurred_at": "2026-12-24T08:00:00.250Z",
+          "event_type": "user.disabled",
+          "data": {
+            "user_id": "7c1e0c52-3c1d-4a7e-8f0a-2b9d5e6f1a23"
+          }
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {},
+        "body": null,
+        "bodyKind": "empty"
+      }
+    }
+  ]
+}

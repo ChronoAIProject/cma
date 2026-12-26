@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     account_deletion::AccountStanding,
+    account_presence::AccountPresence,
     guild_shares::{
         GuildShare, GuildShareError, GuildShareId, GuildShareResolution, GuildShareService,
         GuildShareState,
@@ -93,6 +94,11 @@ pub mod refusal {
     pub const GRANT_EXPIRED: &str = "guild_launch_grant_expired";
     pub const TOTAL_LIMIT_REACHED: &str = "guild_launch_total_limit_reached";
     pub const ACCOUNT_DELETION: &str = "account_deletion_in_progress";
+    /// The work a workspace gave was not put to the Agent, for a reason
+    /// that passes by itself.
+    pub const NOT_TAKEN: &str = "guild_launch_not_taken";
+    /// The work a workspace gave cannot be put to an Agent as written.
+    pub const TASK_REJECTED: &str = "guild_launch_task_rejected";
 }
 
 pub struct GuildLaunchService {
@@ -101,6 +107,8 @@ pub struct GuildLaunchService {
     pub(super) uses: Arc<dyn GuildLaunchUseStore>,
     pub(super) marks: Arc<dyn GuildLaunchMarkStore>,
     standing: Arc<dyn AccountStanding>,
+    /// Asked before a run is taken, and about every owner now and then.
+    pub(super) presence: Arc<dyn AccountPresence>,
     pub(super) commands: Arc<AgentCommandService>,
     pub(super) ledger: Arc<dyn AgentCommandStore>,
     pub(super) policy: GuildLaunchPolicy,
@@ -114,6 +122,7 @@ impl GuildLaunchService {
         uses: Arc<dyn GuildLaunchUseStore>,
         marks: Arc<dyn GuildLaunchMarkStore>,
         standing: Arc<dyn AccountStanding>,
+        presence: Arc<dyn AccountPresence>,
         commands: Arc<AgentCommandService>,
         ledger: Arc<dyn AgentCommandStore>,
         policy: GuildLaunchPolicy,
@@ -124,6 +133,7 @@ impl GuildLaunchService {
             uses,
             marks,
             standing,
+            presence,
             commands,
             ledger,
             policy,
@@ -168,6 +178,10 @@ impl GuildLaunchService {
     ///
     /// The returned record is the answer `use_key` has from now on. A
     /// `refused` one is final. An error recorded nothing.
+    ///
+    /// A run that would otherwise be taken waits for the source of
+    /// identities to say that the owner can still sign in. Without that
+    /// answer it is not taken, and nothing is recorded or ended.
     pub async fn admit(
         &self,
         share_id: &GuildShareId,
@@ -244,6 +258,11 @@ impl GuildLaunchService {
         }
         if let Some(wait) = wait {
             return Err(wait);
+        }
+        if !self.owner_stands(&grant, &now).await? {
+            // The grant is ended now. Judged again, the run is refused as
+            // for any grant its owner took back.
+            return Ok(None);
         }
         let admission = GuildLaunchAdmission {
             grant,

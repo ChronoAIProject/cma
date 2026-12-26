@@ -1,5 +1,5 @@
 use super::{GuildLaunchEndReason, GuildLaunchGrant, GuildLaunchGrantId, GuildShareError};
-use crate::guild_shares::GuildShareId;
+use crate::{guild_shares::GuildShareId, SubjectId};
 
 /// What became of an attempt to record a new grant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,6 +53,26 @@ pub trait GuildLaunchGrantStore: Send + Sync {
         id: &GuildLaunchGrantId,
         reason: GuildLaunchEndReason,
     ) -> Result<Option<GuildLaunchGrant>, GuildShareError>;
+    /// Ends, as `owner`'s own revocation would, every grant of theirs that
+    /// is still active and was given at or before `until`. Returns how
+    /// many it ended. A grant given later is left as it is.
+    async fn end_for_owner(&self, owner: &SubjectId, until: &str)
+        -> Result<usize, GuildShareError>;
+    /// Ends this one grant as its owner's own revocation would, if it is
+    /// still active and was given at or before `until`. Returns whether it
+    /// ended it.
+    async fn end_if_given_by(
+        &self,
+        id: &GuildLaunchGrantId,
+        until: &str,
+    ) -> Result<bool, GuildShareError>;
+    /// Whether a grant of `share` is stored that this version cannot
+    /// read. Reading the share's grants then fails every time, which a
+    /// store that is out of reach does only for a while.
+    async fn unreadable(&self, share: &GuildShareId) -> Result<bool, GuildShareError> {
+        let _ = share;
+        Ok(false)
+    }
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -193,6 +213,40 @@ mod memory {
                 *row = row.ended(reason, now);
             }
             Ok(Some(row.clone()))
+        }
+
+        async fn end_for_owner(
+            &self,
+            owner: &SubjectId,
+            until: &str,
+        ) -> Result<usize, GuildShareError> {
+            let now = self.clock()?;
+            let mut rows = self.rows.lock().map_err(|_| GuildShareError::Unavailable)?;
+            let mut ended = 0;
+            for row in rows.iter_mut().filter(|row| {
+                &row.owner == owner && row.state == Active && row.granted_at.as_str() <= until
+            }) {
+                *row = row.ended(GuildLaunchEndReason::Revoked, now.clone());
+                ended += 1;
+            }
+            Ok(ended)
+        }
+
+        async fn end_if_given_by(
+            &self,
+            id: &GuildLaunchGrantId,
+            until: &str,
+        ) -> Result<bool, GuildShareError> {
+            let now = self.clock()?;
+            let mut rows = self.rows.lock().map_err(|_| GuildShareError::Unavailable)?;
+            let row = rows.iter_mut().find(|row| {
+                &row.grant_id == id && row.state == Active && row.granted_at.as_str() <= until
+            });
+            let Some(row) = row else {
+                return Ok(false);
+            };
+            *row = row.ended(GuildLaunchEndReason::Revoked, now);
+            Ok(true)
         }
     }
 }

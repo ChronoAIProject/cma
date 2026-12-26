@@ -14,6 +14,26 @@ use super::Scenario;
 pub(super) async fn scenario(name: &str) -> Option<Scenario> {
     let (router, subject, capabilities) = match name {
         "diagnostic_report" => (super::super::browser_telemetry_router(|_| {}), None, vec![]),
+        "account_notice_accepted" | "account_notice_unsigned" => {
+            use super::super::signed_deliveries::{account_notices_router, tests::Fixed};
+            use layer2_core::signed_delivery::DeliveryOutcome::{Accepted, Unauthentic};
+            let outcome = if name == "account_notice_accepted" {
+                Accepted
+            } else {
+                Unauthentic
+            };
+            (account_notices_router(Fixed::giving(outcome)), None, vec![])
+        }
+        "guild_events_accepted" | "guild_events_unauthentic" => {
+            use super::super::signed_deliveries::{guild_events_router, tests::Fixed};
+            use layer2_core::signed_delivery::DeliveryOutcome::{Accepted, Unauthentic};
+            let outcome = if name == "guild_events_accepted" {
+                Accepted
+            } else {
+                Unauthentic
+            };
+            (guild_events_router(Fixed::giving(outcome)), None, vec![])
+        }
         "discovery" => (super::super::router(), None, vec![]),
         "profiles_owner" | "profiles_forbidden" | "profiles_anonymous" | "marketplace_disabled" => {
             (

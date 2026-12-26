@@ -60,3 +60,25 @@ impl ProducerScope {
         }
     }
 }
+
+/// What a service asks the token endpoint for, and what its requests and
+/// its log lines are named.
+pub(crate) struct TokenAsk {
+    /// Sent only when set. Left out, the endpoint gives what the client
+    /// is allowed.
+    pub(crate) scope: Option<String>,
+    /// Sent only when set.
+    pub(crate) audience: Option<String>,
+    pub(crate) user_agent: &'static str,
+    pub(crate) logged_as: &'static str,
+}
+impl From<ProducerScope> for TokenAsk {
+    fn from(scope: ProducerScope) -> Self {
+        Self {
+            scope: Some(scope.as_str().to_owned()),
+            audience: None,
+            user_agent: "CMA-Sandbox-Funding/1",
+            logged_as: "Sandbox producer token refresh",
+        }
+    }
+}

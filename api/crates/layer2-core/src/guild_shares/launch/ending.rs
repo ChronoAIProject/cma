@@ -339,7 +339,7 @@ pub use memory::InMemoryGuildLaunchEndingStore;
 mod memory {
     use super::*;
     use crate::guild_shares::launch::{
-        GuildLaunchEndPhase, GuildLaunchGrantState, GuildLaunchGrantStore,
+        GuildArchiveTodoStore, GuildLaunchEndPhase, GuildLaunchGrantState, GuildLaunchGrantStore,
         InMemoryGuildLaunchGrantStore, InMemoryGuildLaunchUseStore,
     };
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -469,6 +469,27 @@ mod memory {
                     end.phase = GuildLaunchEndPhase::Done;
                 }
             });
+            Ok(())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl GuildArchiveTodoStore for InMemoryGuildLaunchEndingStore {
+        async fn owed(
+            &self,
+            after: Option<&str>,
+            limit: usize,
+        ) -> Result<GuildLaunchScan<GuildArchiveTodo>, GuildShareError> {
+            let todos = self.todos.lock().map_err(unknown)?.clone();
+            let keyed = todos
+                .into_iter()
+                .map(|todo| (todo.grant_id.as_str().to_owned(), todo));
+            Ok(self.page(keyed.collect(), after, limit))
+        }
+
+        async fn discharge(&self, id: &GuildLaunchGrantId) -> Result<(), GuildShareError> {
+            let mut todos = self.todos.lock().map_err(unknown)?;
+            todos.retain(|owed| &owed.grant_id != id);
             Ok(())
         }
     }

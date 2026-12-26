@@ -4,6 +4,7 @@ mod admission_checks;
 
 pub(crate) mod account_deletions;
 pub(crate) mod account_erasure;
+pub(crate) mod account_notices;
 pub mod activity;
 pub(crate) mod admission_ceilings;
 pub(crate) mod admission_control;
@@ -141,7 +142,10 @@ mod gateway_interactions;
 mod gateway_records;
 #[cfg(test)]
 mod gateway_records_mongo_integration_tests;
+pub(crate) mod guild_events;
 pub(crate) mod guild_launch;
+pub(crate) mod guild_registrations;
+pub(crate) mod guild_runs;
 pub(crate) mod guild_shares;
 mod hierarchy;
 #[allow(dead_code)] // Foundation primitives have no production capture worker.
@@ -285,6 +289,48 @@ pub(crate) async fn prepare_guild_launch_for_test(database: &mongodb::Database) 
                 .await
                 .unwrap()
         );
+    }
+}
+/// Creates what the explicit Guild event schema step creates.
+#[cfg(test)]
+pub(crate) async fn prepare_guild_events_for_test(database: &mongodb::Database) {
+    for (_, index) in migrations::guild_events::inspect(database).await.unwrap() {
+        assert!(migrations::guild_events::create(database, index)
+            .await
+            .unwrap());
+    }
+}
+/// Creates what the explicit Guild registration schema step creates.
+#[cfg(test)]
+pub(crate) async fn prepare_guild_registrations_for_test(database: &mongodb::Database) {
+    for (_, index) in migrations::guild_registrations::inspect(database)
+        .await
+        .unwrap()
+    {
+        assert!(migrations::guild_registrations::create(database, index)
+            .await
+            .unwrap());
+    }
+}
+/// Creates what the explicit Guild run schema step creates.
+#[cfg(test)]
+pub(crate) async fn prepare_guild_runs_for_test(database: &mongodb::Database) {
+    for (_, index) in migrations::guild_runs::inspect(database).await.unwrap() {
+        assert!(migrations::guild_runs::create(database, index)
+            .await
+            .unwrap());
+    }
+}
+/// Creates what the explicit account notice schema step creates.
+#[cfg(test)]
+pub(crate) async fn prepare_account_notices_for_test(database: &mongodb::Database) {
+    for (_, index) in migrations::account_notices::inspect(database)
+        .await
+        .unwrap()
+    {
+        assert!(migrations::account_notices::create(database, index)
+            .await
+            .unwrap());
     }
 }
 /// Creates what the explicit Guild launch mark schema step creates.

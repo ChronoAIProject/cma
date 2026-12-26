@@ -263,10 +263,12 @@ impl ControlPlaneComposition {
             adapter.clone(),
         )?;
         let cancel_wake = media::cancel_wake(config, ownership.is_some());
+        let account_presence = account_notices::presence(&auth);
         let guild_launches = guild_shares::launches(
             config,
             &stores,
             standing.clone(),
+            account_presence.clone(),
             layer2_core::sandbox::agent_io::AgentCommandService::new(
                 stores.sandbox_model.clone(),
                 resource_access.clone(),
@@ -276,6 +278,8 @@ impl ControlPlaneComposition {
             .with_model_funding(adapters.model_funding.clone()),
         );
         let guild_launch_ending = guild_shares::ending(config, &stores, guild_launches.clone());
+        let account_notices = account_notices::compose(config, &stores, guild_launches.clone());
+        let guild_work = super::guild_work::compose(config, &stores, &auth, &guild_launches)?;
         let command_scheduler = media::commands(
             crate::commands::ProductionCommandDependencies {
                 source_guard: media::guard(&media),
@@ -344,7 +348,8 @@ impl ControlPlaneComposition {
         )?;
         let event_workers = bots::event_worker_profiles(config, &stores, &settings);
         let metadata = routes::agent_metadata(&stores, resource_access.clone(), config);
-        let guild_shares = guild_shares::router(config, &stores, standing.clone());
+        let guild_shares =
+            guild_shares::router(config, &stores, standing.clone(), account_presence);
         let accounts = routes::accounts(
             config,
             &stores,
@@ -444,7 +449,12 @@ impl ControlPlaneComposition {
             recorder,
             (limits, config, &stores.settings),
             (
-                routes::health(&stores, &workers, config).await?,
+                // Beside the health routes: outside sign-in, inside the
+                // limit on requests from one network.
+                routes::health(&stores, &workers, config)
+                    .await?
+                    .merge(account_notices.router)
+                    .merge(super::guild_events::router(config, &stores)),
                 tool_routes,
             ),
             relay.as_ref(),
@@ -460,6 +470,8 @@ impl ControlPlaneComposition {
             document_reclaimer,
             account_erasure,
             guild_launch_ending,
+            account_notices: account_notices.worker,
+            guild_work,
             worker_observations: runtime::worker_observations(config, &stores),
             router: agent_manager::internal_router(&relay, &agent_manager, router),
             agent_manager,

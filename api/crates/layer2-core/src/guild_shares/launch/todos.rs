@@ -1,9 +1,10 @@
 //! What CMA owes Guild once a launch grant has ended: one notice that the
 //! share's registration there is to be archived. A notice names no owner and
 //! no Agent, so it may outlive the owner's records, and it is deleted on its
-//! own deadline whether or not anything ever delivered it. Nothing delivers
-//! it yet.
-use super::{GuildLaunchGrant, GuildLaunchGrantId};
+//! own deadline whether or not anything ever delivered it. The rounds that
+//! keep a workspace told of its shares read the notices and remove each
+//! once what it asked for is done or no longer wanted.
+use super::{GuildLaunchGrant, GuildLaunchGrantId, GuildLaunchScan, GuildShareError};
 use crate::guild_shares::GuildShareId;
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -36,4 +37,18 @@ impl GuildArchiveTodo {
             ),
         })
     }
+}
+
+/// What acts on the notices reads and removes them through. Failures are
+/// `GuildShareError::Unavailable`: nothing may be assumed.
+#[async_trait::async_trait]
+pub trait GuildArchiveTodoStore: Send + Sync {
+    /// Notices in a fixed order.
+    async fn owed(
+        &self,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<GuildLaunchScan<GuildArchiveTodo>, GuildShareError>;
+    /// Removes the grant's notice, if it is still there.
+    async fn discharge(&self, id: &GuildLaunchGrantId) -> Result<(), GuildShareError>;
 }

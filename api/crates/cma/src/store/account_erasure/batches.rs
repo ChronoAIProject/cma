@@ -10,6 +10,7 @@ use crate::store::durability::majority_collection;
 use futures_util::TryStreamExt;
 use mongodb::bson::{doc, Bson, Document};
 
+use super::erase_guild_shares::erase_guild_shares;
 use super::erase_source_log::erase_source_log;
 
 pub(super) fn authored(name: &str, rule: Erasure) -> bool {
@@ -117,6 +118,8 @@ pub(super) async fn remove(
         erase_source_log(db, rows, ids, filter).await?
     } else if entry.collection == "sandboxes" {
         super::sandbox_claims::erase_sandbox_page(db, filter).await?
+    } else if entry.collection == crate::store::guild_shares::COLLECTION {
+        erase_guild_shares(db, ids, filter).await?
     } else {
         majority_collection::<Document>(db, entry.collection)
             .delete_many(filter)
