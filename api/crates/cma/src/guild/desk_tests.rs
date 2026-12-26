@@ -588,7 +588,7 @@ async fn whether_a_workspace_is_stopped_is_read_from_guild_alone() {
             (&heard[0].method, heard[0].address.as_str()),
             (&Asked::GET, address.as_str())
         );
-        assert!(!heard[0].headers.contains_key("acting-as"));
+        assert_eq!(heard[0].headers["acting-as"], RUNTIME);
     }
 }
 
