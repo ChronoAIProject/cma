@@ -9,7 +9,7 @@ import tomllib
 
 import charter
 import references
-from refusals import require
+from refusals import Refusal, diagnostic, require
 import rust_surface as rust
 from scope import snapshot
 import vocabulary
@@ -114,15 +114,18 @@ def names(checkout, current):
                 if not configured or any(not isinstance(rules[key], list) or not rules[key] for key in configured):
                     errors.append(f"{name}: declare at least one populated resolved-path disallow list")
             lint.extend(["-p", name])
+    require(not errors, "BOUNDARY-NAMES", "\n".join(errors))
+    return lint
+
+
+def lint_names(checkout, lint):
     if lint:
         env = checkout.environment()
         env.pop("CLIPPY_CONF_DIR", None)
         result = checkout.cargo("clippy", "--locked", "--all-features", "--lib", "--no-deps", *lint, "--",
                                 "-Fclippy::disallowed-types", "-Fclippy::disallowed-methods",
                                 "-Fclippy::disallowed-macros", env=env, check=False, timeout=900)
-        if result.returncode:
-            errors.append("Clippy failed. Inspect its resolved-path or build diagnostic.")
-    require(not errors, "BOUNDARY-NAMES", "\n".join(errors))
+        require(result.returncode == 0, "BOUNDARY-NAMES", "Clippy failed. Inspect its resolved-path or build diagnostic.")
 
 
 def public_differences(checkout, current, previous, new_docs, old_docs, tree):
@@ -154,8 +157,19 @@ def check(checkout, current, selection):
     charters = {name: charter.facts(package) for name, package in current.items()}
     drafts = sorted(name for name, value in charters.items() if value["draft"])
     require(not drafts, "CHAR-DECLARATION", "Complete the four-section charters for " + ", ".join(drafts))
-    edges = architecture(checkout, current, charters)
-    names(checkout, current)
+    failures = []
+    try:
+        edges = architecture(checkout, current, charters)
+    except Refusal as error:
+        failures.append(error)
+    try:
+        lint = names(checkout, current)
+    except Refusal as error:
+        failures.append(error)
+    if failures:
+        primary, *additional = failures
+        raise Refusal(primary.code, str(primary), additional_refusals=list(map(diagnostic, additional)))
+    lint_names(checkout, lint)
     rust.tool_versions()
     with TemporaryDirectory(prefix="cma-boundaries-") as temp:
         directory = Path(temp)

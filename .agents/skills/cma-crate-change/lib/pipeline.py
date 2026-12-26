@@ -149,6 +149,7 @@ def run(checkout, args, result, packages, selection):
                     if item not in result["review"]:
                         result["review"].append(item)
             result["refusals"].append(diagnostic(error))
+            result["refusals"].extend(getattr(error, "fields", {}).get("additional_refusals", []))
             phase["status"] = "failed"
             if mutation := getattr(error, "fields", {}).get("mutation_report"):
                 phase["evidence"] = {"mutation": mutation}

@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from audit import result_names
+import boundary_pipeline
 from generate import OBLIGATIONS, generate, source_marker
 from inventory import Function, Inventory
 from nextest_evidence import executed
@@ -21,6 +22,20 @@ from scope import Selection, select
 
 
 class ContractTests(unittest.TestCase):
+    def test_direction_failure_keeps_shared_name_findings(self):
+        sample = {"metadata": {"cma": {"draft": False}}}
+        direction = Refusal("BOUNDARY-DIRECTION", "Invalid layer edge")
+        vocabulary = Refusal("BOUNDARY-NAMES", "Forbidden name")
+        with (patch.object(boundary_pipeline, "architecture", side_effect=direction),
+              patch.object(boundary_pipeline, "names", side_effect=vocabulary),
+              patch.object(boundary_pipeline, "lint_names") as lint):
+            with self.assertRaises(Refusal) as raised:
+                boundary_pipeline.check(None, {"sample": sample}, None)
+        lint.assert_not_called()
+        self.assertEqual(raised.exception.code, "BOUNDARY-DIRECTION")
+        extra, = raised.exception.fields["additional_refusals"]
+        self.assertEqual((extra["code"], extra["detail"]), ("BOUNDARY-NAMES", "Forbidden name"))
+
     def test_verus_results_distinguish_same_named_trait_methods(self):
         narrow = "<Sample as From<u32>>::from"
         wide = "<Sample as From<u64>>::from"
