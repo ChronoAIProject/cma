@@ -89,15 +89,27 @@ pub fn calendar_limits() {
 }
 
 verus! {
-// Prove uniqueness separately from the code under test. A valid date
-// lies in exactly one half-open year and one half-open month.
+// Count the leap day separately so the solver need not combine the
+// three divisions with the cases for month lengths.
+proof fn year_length(y: int)
+    ensures cal::before_year(y+1) - cal::before_year(y) == cal::preceding(y,13)
+{
+    assert(y / 4 - (y-1) / 4 == (if y % 4 == 0 { 1int } else { 0 })) by(nonlinear_arith);
+    assert(y / 100 - (y-1) / 100 == (if y % 100 == 0 { 1int } else { 0 })) by(nonlinear_arith);
+    assert(y / 400 - (y-1) / 400 == (if y % 400 == 0 { 1int } else { 0 })) by(nonlinear_arith);
+    assert(y % 400 == 0 ==> y % 100 == 0) by(nonlinear_arith);
+    assert(y % 100 == 0 ==> y % 4 == 0) by(nonlinear_arith);
+}
+
+// A valid date lies in exactly one half-open year and one half-open month.
 proof fn calendar_partition(y: int, m: int, d: int)
     requires 1 <= m <= 12, 1 <= d <= cal::month_length(y,m)
     ensures
         cal::before_year(y) <= cal::day_index(y,m,d) + 719162 < cal::before_year(y+1),
         cal::preceding(y,m) <= cal::preceding(y,m) + d - 1 < cal::preceding(y,m+1)
 {
-    assert(cal::before_year(y+1) == cal::before_year(y) + cal::preceding(y,13));
+    year_length(y);
+    assert(cal::preceding(y,m+1) <= cal::preceding(y,13));
     assert(cal::preceding(y,m) + cal::month_length(y,m) == cal::preceding(y,m+1));
 }
 
