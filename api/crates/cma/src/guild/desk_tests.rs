@@ -37,6 +37,7 @@ fn run(hold: Option<GuildRunHold>) -> GuildRun {
         held_from: 1_800_000_000,
         keep_due: None,
         attempts: 0,
+        halted: false,
         claim: 1,
     }
 }

@@ -72,6 +72,7 @@ impl GuildShareAgents for Agents {
                 owner: SubjectId::new(OWNER),
                 presence: AgentPresence::Present,
                 turn_open: false,
+                turn_running: false,
                 awaiting_approval: None,
             }))
     }

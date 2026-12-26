@@ -1,5 +1,12 @@
 //! Keeping work held while it waits or runs, and stopping it when the
-//! workspace no longer counts it as held or could not be told in time.
+//! workspace no longer counts it as held, could not be told in time, or
+//! was stopped by those who run its service, or when the Agent's own
+//! work keeps it from starting.
+//!
+//! A stopped workspace ends work the moment it is told that the work is
+//! still held, before what the work used is known. So it is not told
+//! that. The turn is stopped first, and the work is then given back with
+//! what it used, or handed in if the turn had finished by itself.
 use super::{count, last_moment, GuildRunner, Next, PAUSE, QUEUED, WORKING};
 use crate::guild_shares::{
     launch::{GuildLaunchOutcome, GuildLaunchStopReason, GuildLaunchUseState},
@@ -11,7 +18,41 @@ use crate::guild_shares::{
 };
 use std::time::Duration;
 
+/// How long work may wait behind another turn of its Agent. The Agent
+/// was free when the work was asked for, so its owner has taken it up
+/// since, and the workspace gives the work to someone else sooner than
+/// it would hear from this side again.
+const HELD_UP_SECONDS: u64 = 60;
+
 impl GuildRunner {
+    /// The share holds no work any more. What its workspace is told of
+    /// it is worked out anew, since its starts for the day may be used
+    /// up. If it held work the workspace gave, the workspace's open work
+    /// is looked for, since the share can take some again. Neither is
+    /// owed: both come round by themselves.
+    pub(super) async fn freed(&self, run: &GuildRun) {
+        let _ = self.roster.hasten(&run.share_id).await;
+        if run.hold.is_some() {
+            let _ = self.roster.look(&run.guild_workspace_id).await;
+        }
+    }
+
+    /// Stops work whose workspace was stopped, and waits for it to stop.
+    pub(super) async fn halt(
+        &self,
+        run: &GuildRun,
+        hold: &GuildRunHold,
+        outcome: &GuildLaunchOutcome,
+    ) -> Result<Next, GuildShareError> {
+        let asked = outcome.stop.as_ref();
+        if asked.is_none_or(|stop| !stop.reason.interrupts()) {
+            self.stop(run, hold, GuildLaunchStopReason::Withdrawn)
+                .await?;
+            count("held", "halted");
+        }
+        Ok(Next::Rest(PAUSE))
+    }
+
     /// The workspace no longer counts the work as held. The record stays
     /// until nothing of the work can run any more.
     pub(super) async fn gone(&self, run: &GuildRun) -> Result<Next, GuildShareError> {
@@ -29,7 +70,7 @@ impl GuildRunner {
         progress: &'static str,
         next: Next,
     ) -> Result<Next, GuildShareError> {
-        if run.keep_due.is_some_and(|due| due <= run.now) {
+        if !run.halted && run.keep_due.is_some_and(|due| due <= run.now) {
             match self.desk.keep(run, progress).await {
                 GuildKeepAnswer::Kept => {
                     self.changed(run, GuildRunChange::Kept).await?;
@@ -51,6 +92,16 @@ impl GuildRunner {
         hold: &GuildRunHold,
         outcome: &GuildLaunchOutcome,
     ) -> Result<Next, GuildShareError> {
+        if outcome.held_up && outcome.stop.is_none() {
+            let admitted = crate::seconds_from_rfc3339(&outcome.record.admitted_at);
+            if admitted.is_some_and(|at| run.now >= at + HELD_UP_SECONDS) {
+                // The command is refused where it waits. Had it begun its
+                // turn in the meantime, the turn is left to run.
+                self.stop(run, hold, GuildLaunchStopReason::Unstarted)
+                    .await?;
+                count("held", "held_up");
+            }
+        }
         if run.keep_due.is_none_or(|due| due > run.now) {
             return Ok(Next::Rest(PAUSE));
         }

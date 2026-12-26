@@ -474,3 +474,141 @@ async fn a_record_that_does_not_hold_together_is_not_read() {
     assert!(store.get(&share).await.unwrap().is_some());
     database.drop().await.unwrap();
 }
+
+/// Work `share` holds for `workspace`, not due for ten minutes.
+async fn holding(store: &MongoGuildRunStore, share: &str, workspace: &str) -> GuildRun {
+    let opening = GuildRunOpening {
+        guild_workspace_id: workspace.into(),
+        ..work(share)
+    };
+    assert_eq!(store.open(&opening).await, Ok(true));
+    let claimed = store.claim().await.unwrap().unwrap();
+    assert_eq!(claimed.share_id, opening.share_id);
+    let taken = GuildRunChange::Taken(GuildRunHold {
+        run_id: format!("run_{share}"),
+        fence: 7,
+    });
+    assert_eq!(store.change(&claimed, &taken).await, Ok(true));
+    let later = Duration::from_secs(600);
+    assert_eq!(store.rest(&claimed, later, false).await, Ok(true));
+    store.get(&opening.share_id).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn what_a_workspace_says_of_held_work_makes_that_work_due_and_no_other() {
+    let (database, store) = migrated().await;
+    let held = holding(&store, "gsh_a", WORKSPACE).await;
+    holding(&store, "gsh_b", WORKSPACE).await;
+    let elsewhere = holding(&store, "gsh_d", "gws_beta").await;
+    // Work whose ending the workspace is still to hear, and work it has
+    // not given yet.
+    let ended = holding(&store, "gsh_c", WORKSPACE).await;
+    rewrite(&database, "gsh_c", doc! {"due_at":ago(0)}).await;
+    let claimed = store.claim().await.unwrap().unwrap();
+    let ending = GuildRunChange::Finishing(GuildRunEnding {
+        key: "end-1".into(),
+        end: GuildRunEnd::WaitingForWork,
+        tokens: None,
+    });
+    assert_eq!(store.change(&claimed, &ending).await, Ok(true));
+    assert_eq!(
+        store.rest(&claimed, Duration::from_secs(600), false).await,
+        Ok(true)
+    );
+    assert_eq!(store.open(&work("gsh_e")).await, Ok(true));
+    rewrite(&database, "gsh_e", doc! {"due_at":ago(-600_000)}).await;
+    let before = |id: &'static str| {
+        let database = database.clone();
+        async move { row(&database, id).await.unwrap() }
+    };
+    let untouched = [
+        before("gsh_b").await,
+        before("gsh_c").await,
+        before("gsh_d").await,
+        before("gsh_e").await,
+    ];
+    assert_eq!(store.claim().await, Ok(None));
+
+    // The workspace says that the work moved. It is asked about at once:
+    // the record is due, and so is telling the workspace that it is held.
+    store.hasten("run_gsh_a").await.unwrap();
+    let stored = row(&database, "gsh_a").await.unwrap();
+    assert!(from_now(&stored, "due_at") <= 0 && from_now(&stored, "keep_due") <= 0);
+    assert!(!stored.contains_key("halted"));
+    // Work that is ending is not held any more, whatever is said of it,
+    // and a name no record holds changes nothing.
+    assert_eq!(
+        ended.hold.as_ref().map(|hold| hold.run_id.as_str()),
+        Some("run_gsh_c")
+    );
+    store.hasten("run_gsh_c").await.unwrap();
+    store.hasten("run_unknown").await.unwrap();
+    let after = [
+        before("gsh_b").await,
+        before("gsh_c").await,
+        before("gsh_d").await,
+        before("gsh_e").await,
+    ];
+    assert_eq!(after, untouched);
+    let claimed = store.claim().await.unwrap().unwrap();
+    assert_eq!(claimed.share_id, held.share_id);
+    assert!(claimed.keep_due.is_some_and(|at| at <= claimed.now) && !claimed.halted);
+    assert_eq!(
+        store.change(&claimed, &GuildRunChange::Kept).await,
+        Ok(true)
+    );
+    assert_eq!(
+        store.rest(&claimed, Duration::from_secs(600), false).await,
+        Ok(true)
+    );
+
+    // The workspace was stopped. The work held for it is due and marked,
+    // and nothing else is: not what is ending, not what was never given,
+    // not another workspace's.
+    store.halt(WORKSPACE).await.unwrap();
+    for id in ["gsh_a", "gsh_b"] {
+        let stored = row(&database, id).await.unwrap();
+        assert_eq!(stored.get_bool("halted").ok(), Some(true));
+        assert!(from_now(&stored, "due_at") <= 0);
+    }
+    let after = [
+        before("gsh_c").await,
+        before("gsh_d").await,
+        before("gsh_e").await,
+    ];
+    assert_eq!(after, untouched[1..]);
+    assert!(
+        !store
+            .get(&elsewhere.share_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .halted
+    );
+
+    // The mark stays through everything the record goes through, and a
+    // record of new work starts without it.
+    let mut claimed = store.claim().await.unwrap().unwrap();
+    assert!(claimed.halted);
+    let given_back = GuildRunChange::Finishing(GuildRunEnding {
+        key: "end-2".into(),
+        end: GuildRunEnd::GivenBack {
+            why: "workspace_stopped".into(),
+            counts: false,
+        },
+        tokens: None,
+    });
+    for change in [GuildRunChange::Kept, GuildRunChange::Unkept, given_back] {
+        assert_eq!(store.change(&claimed, &change).await, Ok(true));
+        claimed = claimed.with(&change);
+        assert!(claimed.halted);
+        let share = claimed.share_id.clone();
+        assert_eq!(store.get(&share).await, Ok(Some(claimed.clone())));
+    }
+    assert_eq!(store.close(&claimed).await, Ok(true));
+    let share = claimed.share_id.as_str().to_owned();
+    let again = holding(&store, &share, WORKSPACE).await;
+    assert!(!again.halted);
+    database.drop().await.unwrap();
+}

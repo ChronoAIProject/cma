@@ -121,6 +121,7 @@ impl Process {
             self.launches.clone(),
             Arc::new(turns),
             Arc::new(Plain),
+            Arc::new(self.store.guild_registrations()),
         )
     }
 }

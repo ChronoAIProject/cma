@@ -48,5 +48,6 @@ pub(super) fn compose(
         launches,
         Arc::new(turns),
         screen,
+        Arc::new(model.guild_registrations()),
     ))
 }

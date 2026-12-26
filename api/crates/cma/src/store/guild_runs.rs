@@ -81,6 +81,9 @@ struct Record {
     #[serde(default)]
     keep_due: Option<DateTime>,
     attempts: i64,
+    /// Set when the workspace was stopped while the work was held.
+    #[serde(default)]
+    halted: Option<bool>,
     claim: i64,
     #[serde(rename = "due_at")]
     _due_at: DateTime,
@@ -213,6 +216,7 @@ impl Record {
             held_from: seconds(self.held_from)?,
             keep_due: self.keep_due.and_then(seconds),
             attempts: u32::try_from(self.attempts).ok()?,
+            halted: self.halted == Some(true),
             claim: u64::try_from(self.claim).ok()?,
         })
     }
@@ -384,6 +388,32 @@ impl GuildRunStore for MongoGuildRunStore {
     async fn close(&self, claimed: &GuildRun) -> Result<bool, GuildShareError> {
         let removed = self.rows.delete_one(held(claimed)?).await;
         Ok(removed.map_err(unavailable)?.deleted_count == 1)
+    }
+
+    async fn hasten(&self, run_id: &str) -> Result<(), GuildShareError> {
+        // Work that is held always has a time at which the workspace is
+        // told so next.
+        let holding = doc! {"run_id":run_id,"phase":GuildRunPhase::Held.as_str(),
+        "keep_due":{"$exists":true}};
+        let now = vec![doc! {"$set":{"due_at":{"$min":["$due_at","$$NOW"]},
+        "keep_due":{"$min":["$keep_due","$$NOW"]}}}];
+        self.rows
+            .update_one(holding, now)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+
+    async fn halt(&self, guild_workspace_id: &str) -> Result<(), GuildShareError> {
+        let held = doc! {"guild_workspace_id":guild_workspace_id,
+        "phase":GuildRunPhase::Held.as_str()};
+        let halted = vec![doc! {"$set":{"halted":true,
+        "due_at":{"$min":["$due_at","$$NOW"]}}}];
+        self.rows
+            .update_many(held, halted)
+            .await
+            .map_err(unavailable)?;
+        Ok(())
     }
 }
 

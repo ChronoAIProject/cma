@@ -17,7 +17,7 @@ const WAIT: Duration = Duration::from_secs(1800);
 
 impl Launches {
     /// The Agent's record as it stands in `status`, with `turn` running.
-    async fn agent_is(&self, status: AgentStatus, turn: Option<u64>) {
+    pub(super) async fn agent_is(&self, status: AgentStatus, turn: Option<u64>) {
         let mut agent = self.store.get_agent(&self.agent.id).await.unwrap().unwrap();
         let revision = agent.revision;
         agent.status = status;
