@@ -393,9 +393,13 @@ def literal_array_calls(node):
             continue
         array = without_parentheses(receiver)
         if in_macro:
-            # A preceding path, group, or bang can make the group a call or index.
-            if index and (children[index - 1]["kind"] in {"IDENT", "SELF_KW", "TOKEN_TREE", "BANG"}
+            # A preceding path or group can make the receiver a call or index.
+            if index and (children[index - 1]["kind"] in {"IDENT", "SELF_KW", "TOKEN_TREE"}
                           or index in generic_followers):
+                continue
+            # A macro path ends in an identifier before !; unary ! can
+            # precede a literal receiver, so the bang alone is insufficient.
+            if index >= 2 and [t["kind"] for t in children[index - 2:index]] == ["IDENT", "BANG"]:
                 continue
             if array["kind"] != "TOKEN_TREE" or array["children"][0]["kind"] != "L_BRACK":
                 continue

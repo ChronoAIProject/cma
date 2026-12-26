@@ -312,3 +312,13 @@ class VocabularyTests(unittest.TestCase):
         self.assertEqual(self.findings('#[doc(/*! unclosed\nconst LABEL: &str = "gateway";'), [
             "F3 common/lib.rs:1: invalid Rust comment (unterminated block comment)",
         ])
+
+    def test_literal_array_under_not_inside_macro_tokens(self):
+        for receiver in ('["gate", "way"]', '(["gate", "way"])'):
+            with self.subTest(receiver=receiver):
+                self.assertEqual(self.findings(
+                    f'fn read() {{ assert!(!{receiver}.concat().is_empty()); }}'), [
+                    "F3 common/lib.rs:1: unresolved string construction (literal array method call)",
+                ])
+        self.assertEqual(self.findings(
+            'fn read() { assert!(support::make!["gate", "way"].concat().is_empty()); }'), [])
