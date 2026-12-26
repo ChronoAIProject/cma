@@ -2,7 +2,7 @@
 import csv
 import re
 
-MARKS = {"proved", "stated, proof open", "cannot be stated in this tool"}
+MARKS = {"proved", "proved by core", "stated, proof open", "cannot be stated in this tool"}
 FN = re.compile(r'^(\s*)(?:pub(?:\(\w+\))? )?(?:(?:async|const|unsafe|extern(?: "[^"]*")?) )*fn (\w+)\b')
 IMPL = re.compile(r"^\s*impl(?:<[^>]+>)? (?:.* for )?(\w+)")
 IDS = re.compile(r'(string_id|generated_id)!\(\s*(\w+),')
@@ -116,7 +116,12 @@ def audit(src, logic, rules, result):
     for name, (path, lines, attribute) in expected.items():
         row = by_name[name]
         require(row["status"] in MARKS and row["reason"] and row["decision"], "missing decision " + name)
-        if row["status"] == "proved":
+        if row["status"] == "proved by core":
+            core = row["predicate"]
+            require(name not in rules and "verus_spec(" not in attribute
+                    and core in rules and core in verified and row["client"] == rules[core]["client"],
+                    "missing verified decision for wrapper " + name)
+        elif row["status"] == "proved":
             require(name in rules and "verus_spec(" in attribute and "ensures" in attribute
                     and rules[name]["predicate"] + "(" in attribute, "missing statement " + name)
             require(name in verified, "missing successful Verus check " + name)

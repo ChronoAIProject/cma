@@ -37,17 +37,20 @@ pub struct DirectoryQuery {
 impl DirectoryQuery {
     /// Keep search allocation and store work bounded before reaching an adapter.
     pub fn validate(&self) -> Result<(), CoreError> {
-        PageRequest::new(self.page.limit, self.page.cursor.clone())?;
-        if self
-            .text
-            .as_ref()
-            .is_some_and(|text| text.trim().is_empty() || text.len() > 128)
-        {
-            return Err(CoreError::InvalidRequest(
+        use crate::paging::validation::{directory, DirectoryError};
+        directory(
+            self.page.limit,
+            self.page.cursor.as_deref().map(str::as_bytes),
+            self.text
+                .as_ref()
+                .map(|text| (text.len(), text.trim().len())),
+        )
+        .map_err(|error| match error {
+            DirectoryError::Page(error) => crate::paging::page_error(error),
+            DirectoryError::Text => CoreError::InvalidRequest(
                 "directory text must contain between 1 and 128 bytes".into(),
-            ));
-        }
-        Ok(())
+            ),
+        })
     }
 }
 

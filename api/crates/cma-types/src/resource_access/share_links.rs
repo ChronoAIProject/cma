@@ -2,10 +2,10 @@
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("share_links_spec.rs");
+use super::recipients::{self, Audience, IdFacts};
 use super::ResourceShare;
 use crate::SubjectId;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -21,21 +21,20 @@ pub enum AgentShareAudience {
 }
 impl AgentShareAudience {
     pub fn validate(&self) -> bool {
-        let valid = |id: &SubjectId| {
-            !id.as_str().trim().is_empty()
-                && id.as_str().len() <= 128
-                && id.as_str().trim() == id.as_str()
-                && !id.as_str().bytes().any(|b| b.is_ascii_control())
-        };
+        let (kind, ids) = self.facts();
+        recipients::audience(kind, &ids)
+    }
+
+    fn facts(&self) -> (Audience, Vec<IdFacts<'_>>) {
         match self {
-            Self::Public => true,
-            Self::Organization { organization_id } => valid(organization_id),
-            Self::Users { subjects } => {
-                !subjects.is_empty()
-                    && subjects.len() <= 100
-                    && subjects.iter().all(valid)
-                    && subjects.iter().collect::<BTreeSet<_>>().len() == subjects.len()
+            Self::Public => (Audience::Public, Vec::new()),
+            Self::Organization { organization_id } => {
+                (Audience::Organization, vec![id_facts(organization_id)])
             }
+            Self::Users { subjects } => (
+                Audience::Users,
+                subjects.iter().take(101).map(id_facts).collect(),
+            ),
         }
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures audience_org(self, r)))]
@@ -66,32 +65,51 @@ pub struct AgentShareLink {
 }
 impl AgentShareLink {
     pub fn validate(&self) -> bool {
-        self.audience.validate()
-            && digest_valid(&self.token_sha256)
-            && self.accepted_subjects.len() <= 1000
-            && self.accepted_subjects.iter().all(|s| {
-                !s.as_str().is_empty() && s.as_str().len() <= 128 && self.audience.allows_subject(s)
-            })
-            && self.accepted_subjects.iter().collect::<BTreeSet<_>>().len()
-                == self.accepted_subjects.len()
+        let (kind, ids) = self.audience.facts();
+        // One extra entry is enough to represent any oversized input.
+        let accepted: Vec<_> = self
+            .accepted_subjects
+            .iter()
+            .take(1001)
+            .map(id_facts)
+            .collect();
+        recipients::link(kind, &ids, self.token_sha256.as_bytes(), &accepted)
     }
 }
-pub fn digest_valid(digest: &str) -> bool {
-    digest.len() == 64
-        && digest
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+
+fn id_facts(id: &SubjectId) -> IdFacts<'_> {
+    IdFacts {
+        bytes: id.as_str().as_bytes(),
+        trimmed: id.as_str().trim().len(),
+    }
 }
+
+pub fn digest_valid(digest: &str) -> bool {
+    recipients::lower_hex64(digest.as_bytes())
+}
+
 impl ResourceShare {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == incoming_recipient(self, subject, organizations)))]
     pub fn incoming_for(&self, subject: &SubjectId, organizations: &[SubjectId]) -> bool {
-        if let Some(link) = &self.link {
-            link.accepted_subjects.contains(subject)
-                && link
-                    .audience
-                    .organization()
-                    .is_none_or(|org| organizations.contains(org))
-        } else {
-            organizations.contains(&self.target_org_id)
+        match &self.link {
+            Some(link) => {
+                let member = link.audience.organization().map(
+                    #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures r == listed(organizations@, *org)))]
+                    |org| organizations.contains(org),
+                );
+                recipients::incoming(
+                    true,
+                    link.accepted_subjects.contains(subject),
+                    member,
+                    false,
+                )
+            }
+            None => recipients::incoming(
+                false,
+                false,
+                None,
+                organizations.contains(&self.target_org_id),
+            ),
         }
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures share_org(self, r)))]

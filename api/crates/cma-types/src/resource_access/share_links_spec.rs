@@ -24,3 +24,20 @@ pub open spec fn share_org(share: &ResourceShare, answer: Option<&SubjectId>) ->
     }
 }
 }
+
+verus! {
+pub open spec fn listed(ids: Seq<SubjectId>, who: SubjectId) -> bool {
+    exists |i: int| 0 <= i < ids.len() && (#[trigger] ids[i]).0@ == who.0@
+}
+
+// Recipient matching is independent of structural validity and revocation.
+pub open spec fn incoming_recipient(share: &ResourceShare, who: &SubjectId, orgs: &[SubjectId]) -> bool {
+    match share.link {
+        None => listed(orgs@, share.target_org_id),
+        Some(link) => listed(link.accepted_subjects@, *who) && match link.audience {
+            AgentShareAudience::Organization { organization_id } => listed(orgs@, organization_id),
+            _ => true,
+        },
+    }
+}
+}

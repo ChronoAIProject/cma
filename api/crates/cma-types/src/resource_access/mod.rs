@@ -20,3 +20,9 @@ pub use share::{ResourceSelector, ResourceShare, ShareMode, SharingIsolation};
 pub use share_command::MAX_ACTIVE_RESOURCE_SHARES;
 pub use share_links::{digest_valid, AgentShareAudience, AgentShareLink};
 pub use store::ResourceTarget;
+
+#[cfg(verus_keep_ghost)]
+include!("access_spec.rs");
+
+mod interaction;
+mod recipients;

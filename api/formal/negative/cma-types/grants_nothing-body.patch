@@ -1,7 +1,7 @@
 --- a/src/authz.rs
 +++ b/src/authz.rs
-@@ -64,3 +64,3 @@
+@@ -67,3 +67,3 @@
      pub fn none() -> Self {
--        Self::default()
+-        Self(BTreeSet::new())
 +        { let mut s = BTreeSet::new(); s.insert(Capability::ReadEventLog); Self(s) }
      }

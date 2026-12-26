@@ -1,6 +1,0 @@
---- a/src/authz.rs
-+++ b/src/authz.rs
-@@ -73,2 +73,3 @@
-     /// Whether this authority contains a capability.
-+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures authorized(granted_set(self), capability, r)))]
-     pub fn allows(&self, capability: Capability) -> bool {

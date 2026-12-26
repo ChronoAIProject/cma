@@ -1,7 +1,7 @@
---- a/src/authz.rs
-+++ b/src/authz.rs
-@@ -74,3 +74,3 @@
-     pub fn allows(&self, capability: Capability) -> bool {
--        self.0.contains(&capability)
-+        !self.0.contains(&capability)
-     }
+--- a/src/authz/permissions.rs
++++ b/src/authz/permissions.rs
+@@ -64,3 +64,3 @@
+ pub fn allows(caps: &[Capability], requested: Capability) -> bool {
+-    caps.contains(&requested)
++    !caps.contains(&requested)
+ }

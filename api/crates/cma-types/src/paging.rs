@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DEFAULT_PAGE_SIZE: u32 = 50;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_PAGE_SIZE: u32 = 200;
 
 /// One bounded store request.
@@ -22,18 +23,19 @@ pub struct PageRequest {
 
 impl PageRequest {
     pub fn new(limit: u32, cursor: Option<String>) -> Result<Self, crate::CoreError> {
-        if !(1..=MAX_PAGE_SIZE).contains(&limit) {
-            return Err(crate::CoreError::InvalidRequest(format!(
-                "page limit must be between 1 and {MAX_PAGE_SIZE}"
-            )));
-        }
-        if cursor.as_ref().is_some_and(|value| value.is_empty()) {
-            return Err(crate::CoreError::InvalidRequest(
-                "page cursor must not be empty".into(),
-            ));
-        }
+        let (limit, _) =
+            validation::page(limit, cursor.as_deref().map(str::as_bytes)).map_err(page_error)?;
         Ok(Self { limit, cursor })
     }
+}
+
+pub(crate) mod validation;
+
+pub(crate) fn page_error(error: validation::PageError) -> crate::CoreError {
+    crate::CoreError::InvalidRequest(match error {
+        validation::PageError::Limit => format!("page limit must be between 1 and {MAX_PAGE_SIZE}"),
+        validation::PageError::Cursor => "page cursor must not be empty".into(),
+    })
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

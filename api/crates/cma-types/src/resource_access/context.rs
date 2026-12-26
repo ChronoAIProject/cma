@@ -1,3 +1,7 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("context_spec.rs");
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -19,14 +23,20 @@ pub struct CredentialContext {
 
 impl CredentialContext {
     pub fn validate(&self) -> Result<(), MembershipError> {
-        if self.issuer.trim().is_empty()
-            || self.subject.as_str().trim().is_empty()
-            || self.credential_id.trim().is_empty()
-        {
-            return Err(MembershipError::InvalidEvidence);
-        }
-        Ok(())
+        evidence(
+            self.issuer.trim().len(),
+            self.subject.as_str().trim().len(),
+            self.credential_id.trim().len(),
+        )
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures evidence_result(issuer, subject, credential, r)))]
+pub fn evidence(issuer: usize, subject: usize, credential: usize) -> Result<(), MembershipError> {
+    if issuer == 0 || subject == 0 || credential == 0 {
+        return Err(MembershipError::InvalidEvidence);
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,14 +47,25 @@ pub enum OrganizationRole {
     Viewer,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum MembershipError {
-    #[error("organization membership is not available to this principal")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("organization membership is not available to this principal")
+    )]
     NotMember,
-    #[error("organization authorization evidence is invalid")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("organization authorization evidence is invalid")
+    )]
     InvalidEvidence,
-    #[error(
-        "organization authorization is unavailable; retry after the identity provider recovers"
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error(
+            "organization authorization is unavailable; retry after the identity provider recovers"
+        )
     )]
     Unavailable,
 }

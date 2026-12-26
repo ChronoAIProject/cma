@@ -106,6 +106,7 @@ def baseline(work, deps, logic, rules, opened):
         f.write('\nextern crate self as cma_types;\nmod client;\n')
     shutil.copyfile(HERE / "client.rs", work / "src/client.rs")
     shutil.copyfile(HERE / "pressure_client.rs", work / "src/pressure_client.rs")
+    shutil.copyfile(HERE / "access_client.rs", work / "src/access_client.rs")
     linked = run(work, params)
     print("whole crate with client", linked["verification-results"])
     whole, separate = success_names(linked), success_names(clients)
@@ -175,6 +176,9 @@ def open_proofs(work, deps, opened):
 
 def negative(work, deps, rules, opened):
     rules = {**rules, **opened}
+    # These contracts are challenged together in a fresh scratch build.
+    from access_checks import check_access_clients
+    check_access_clients(work, CRATE, HERE, rules, library(deps), run, failing_names)
     # The closure inside Iterator::all has a separate per-byte postcondition.
     key = "operation::valid_idempotency_key"
     rules["byte"] = dict(rules[key], predicate="visible_byte", client="check_byte", control="byte")

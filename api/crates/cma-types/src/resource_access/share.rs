@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AgentId, SandboxId, SubjectId};
 
+use super::interaction::{safe, valid_share, Grant, SafetyError, ScopeFacts, ShareFacts};
 use super::{ResourceActor, ResourceOwner, ResourceScope};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -72,60 +73,65 @@ impl ResourceShare {
         scope: &ResourceScope,
         current_shares: &[Self],
     ) -> Result<(), super::AccessError> {
-        if !self.validate() || self.owner != scope.owner || !self.selector.covers(scope) {
-            return Err(super::AccessError::NotFound);
-        }
-        if self.link.is_some()
-            || self.mode == ShareMode::View
-            || matches!(self.selector, ResourceSelector::Sandbox { .. })
-            || scope.sharing_isolation == SharingIsolation::IndependentlyIsolated
-            || current_shares.iter().any(|share| {
-                share.validate()
-                    && share.owner == self.owner
-                    && share.target_org_id == self.target_org_id
-                    && share.mode == ShareMode::OrgRoles
-                    && share.revoked_at.is_none()
-                    && matches!(&share.selector, ResourceSelector::Sandbox { sandbox_id }
-                        if sandbox_id == &scope.sandbox_id)
-            })
-        {
-            Ok(())
-        } else {
-            Err(super::AccessError::UnsafeInteractiveShare)
+        let facts = ScopeFacts {
+            owner: person_id(&scope.owner),
+            sandbox: scope.sandbox_id.as_str(),
+            covers: self.selector.covers(scope),
+            isolation: scope.sharing_isolation,
+        };
+        let current: Vec<_> = current_shares.iter().map(Self::grant).collect();
+        safe(self.grant(), facts, &current).map_err(|error| match error {
+            SafetyError::NotFound => super::AccessError::NotFound,
+            SafetyError::UnsafeInteractiveShare => super::AccessError::UnsafeInteractiveShare,
+        })
+    }
+
+    fn grant(&self) -> Grant<'_> {
+        Grant {
+            valid: self.validate(),
+            owner: person_id(&self.owner),
+            sandbox: match &self.selector {
+                ResourceSelector::Agent { .. } => None,
+                ResourceSelector::Sandbox { sandbox_id } => Some(sandbox_id.as_str()),
+            },
+            target: self.target_org_id.as_str(),
+            mode: self.mode,
+            link: self.link.is_some(),
+            revoked: self.revoked_at.is_some(),
         }
     }
 
     pub fn validate(&self) -> bool {
-        let ResourceOwner::Person { subject } = &self.owner else {
-            return false;
+        let person = person_id(&self.owner);
+        let (agent, selected) = match &self.selector {
+            ResourceSelector::Agent { agent_id } => (true, agent_id.as_str()),
+            ResourceSelector::Sandbox { sandbox_id } => (false, sandbox_id.as_str()),
         };
-        !self.id.trim().is_empty()
-            && !subject.as_str().trim().is_empty()
-            && self.issuer_actor.ordinary_subject() == Some(subject)
-            && match &self.link {
-                Some(link) => {
-                    self.target_org_id.as_str().is_empty()
-                        && matches!(self.selector, ResourceSelector::Agent { .. })
-                        && matches!(self.mode, ShareMode::View | ShareMode::ViewWrite)
-                        && link.validate()
-                }
-                None => {
-                    !self.target_org_id.as_str().trim().is_empty()
-                        && self.mode != ShareMode::ViewWrite
-                }
-            }
-            && self.revision > 0
-            && self.revision <= i64::MAX as u64
-            && crate::seconds_from_rfc3339(&self.created_at).is_some()
-            && self.revoked_at.as_ref().is_none_or(|time| {
-                crate::seconds_from_rfc3339(time).is_some_and(|revoked| {
-                    Some(revoked) >= crate::seconds_from_rfc3339(&self.created_at)
-                })
-            })
-            && match &self.selector {
-                ResourceSelector::Agent { agent_id } => !agent_id.as_str().trim().is_empty(),
-                ResourceSelector::Sandbox { sandbox_id } => !sandbox_id.as_str().trim().is_empty(),
-            }
+        let target = self.target_org_id.as_str();
+        valid_share(ShareFacts {
+            id_trimmed: self.id.trim().len(),
+            person,
+            owner_trimmed: person.map_or(0, |s| s.trim().len()),
+            issuer: self.issuer_actor.ordinary_subject().map(SubjectId::as_str),
+            agent,
+            selector_trimmed: selected.trim().len(),
+            target_bytes: target.len(),
+            target_trimmed: target.trim().len(),
+            mode: self.mode,
+            link_valid: self.link.as_ref().map(super::AgentShareLink::validate),
+            revision: self.revision,
+            created: crate::seconds_from_rfc3339(&self.created_at),
+            revoked: self.revoked_at.as_deref().map(crate::seconds_from_rfc3339),
+        })
+    }
+}
+
+// A valid grant can only have a person owner. An organization scope
+// therefore cannot match the owner of a valid candidate.
+fn person_id(owner: &ResourceOwner) -> Option<&str> {
+    match owner {
+        ResourceOwner::Person { subject } => Some(subject.as_str()),
+        ResourceOwner::Organization { .. } => None,
     }
 }
 

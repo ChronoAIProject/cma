@@ -16,3 +16,6 @@ pub open spec fn authorized(grants: Set<Capability>, requested: Capability, answ
 
 pub closed spec fn granted_set(a: &Authorization) -> Set<Capability> { a.0@ }
 }
+
+// Only proof clients outside this module need direct access to these rules.
+pub use permissions::*;

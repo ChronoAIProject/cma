@@ -4,6 +4,7 @@
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("authz_spec.rs");
+mod permissions;
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
@@ -61,25 +62,41 @@ pub struct Authorization(BTreeSet<Capability>);
 
 impl Authorization {
     /// An authorization that grants nothing.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures grants_nothing(granted_set(&r))))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn none() -> Self {
-        Self::default()
+        Self(BTreeSet::new())
     }
 
     /// Build an authorization from verified capabilities.
     pub fn new(capabilities: impl IntoIterator<Item = Capability>) -> Self {
-        Self(capabilities.into_iter().collect())
+        let mask = capabilities.into_iter().fold(0, permissions::grants);
+        Self(
+            permissions::ALL
+                .into_iter()
+                .filter(|item| permissions::granted(mask, *item))
+                .collect(),
+        )
     }
 
     /// Whether this authority contains a capability.
     pub fn allows(&self, capability: Capability) -> bool {
-        self.0.contains(&capability)
+        permissions::allows(&self.values()[..self.0.len()], capability)
     }
 
     /// Refuse unless a capability is present.
     pub fn require(&self, capability: Capability) -> Result<(), CoreError> {
-        self.allows(capability)
-            .then_some(())
-            .ok_or(CoreError::Forbidden)
+        permissions::require(&self.values()[..self.0.len()], capability)
+    }
+
+    // Copy the occupied prefix in set order. The set has at most one of
+    // each variant, so a check never needs a heap allocation.
+    fn values(&self) -> [Capability; permissions::ALL.len()] {
+        let mut values = permissions::ALL;
+        for (slot, value) in values.iter_mut().zip(self.iter()) {
+            *slot = value;
+        }
+        values
     }
 
     /// Iterate over the verified capabilities in stable order.

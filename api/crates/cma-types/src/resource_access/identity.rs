@@ -4,6 +4,8 @@ use crate::{LaunchId, SubjectId};
 use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("identity_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,22 +51,51 @@ impl ResourceActor {
     /// Structural attribution only. Authentication must verify any delegation
     /// before constructing a trusted CallerContext or authorizing execution.
     pub fn ordinary_subject(&self) -> Option<&SubjectId> {
-        let subject = match self {
-            Self::Human { subject } => subject,
+        let (kind, subject, delegation) = match self {
+            Self::Human { subject } => (ActorKind::Human, Some(subject), None),
             Self::Api {
                 subject,
                 delegation_id,
-            } if delegation_id.as_ref().is_none_or(|id| {
-                !id.is_empty()
-                    && id.len() <= 256
-                    && id.trim() == id
-                    && !id.chars().any(char::is_control)
-            }) =>
-            {
-                subject
-            }
-            _ => return None,
+            } => (ActorKind::Api, Some(subject), delegation_id.as_deref()),
+            Self::Trigger { subject, .. } => (ActorKind::Trigger, Some(subject), None),
+            Self::Channel { .. } => (ActorKind::Channel, None, None),
         };
-        (!subject.as_str().trim().is_empty()).then_some(subject)
+        let trimmed = subject.map_or(0, |s| s.as_str().trim().len());
+        let facts = delegation.map(|id| Delegation {
+            bytes: id.len(),
+            trimmed: id.trim().len(),
+            controls: id.chars().any(char::is_control),
+        });
+        ordinary(kind, trimmed, facts).then_some(subject).flatten()
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ActorKind {
+    Human,
+    Api,
+    Trigger,
+    Channel,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct Delegation {
+    pub bytes: usize,
+    pub trimmed: usize,
+    pub controls: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures ordinary_result(kind, subject, delegation, r)))]
+pub fn ordinary(kind: ActorKind, subject: usize, delegation: Option<Delegation>) -> bool {
+    subject != 0
+        && match kind {
+            ActorKind::Human => true,
+            ActorKind::Api => match delegation {
+                None => true,
+                Some(id) => {
+                    id.bytes != 0 && id.bytes <= 256 && id.trimmed == id.bytes && !id.controls
+                }
+            },
+            ActorKind::Trigger | ActorKind::Channel => false,
+        }
 }
