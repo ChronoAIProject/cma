@@ -33,9 +33,16 @@ class Review:
         for name in sorted(old - ran):
             self.add(crate, name, "boundary test removed", name, "", f"crates/{crate}/tests/{target}.rs")
 
-    def compare(self, crate, previous, inv, original, rows, old_rows):
+    def compare(self, crate, previous, inv, original, rows, old_rows, *, legacy_formal=None):
         """Collect review items independently of the negative-control selection."""
         prefix = Path("crates", crate.name)
+        old_clients = legacy_formal or (previous / "formal/client" if previous else None)
+
+        def old_patch(relative):
+            if legacy_formal:
+                return read(legacy_formal / relative.parent / previous.name / relative.name)
+            return read(previous / "formal" / relative)
+
         before = {r["function"]: r for r in old_rows}
         after = {r["function"]: r for r in rows}
         controls = set()
@@ -77,7 +84,7 @@ class Review:
                             "negative/" + prior["control"] + "-definition.patch",
                             "open/" + prior["control"] + ".patch"):
                     rel = Path("formal", sub)
-                    left, right = read(previous / rel), read(crate / rel)
+                    left, right = old_patch(Path(sub)), read(crate / rel)
                     if left != right:
                         self.add(crate.name, name, "control", left, right, prefix / rel)
                         changed = True
@@ -105,9 +112,8 @@ class Review:
         for row in [*old_rows, *rows]:
             if row["control"]:
                 by_control.setdefault(row["control"], set()).add(row["function"])
-        old_clients = previous / "formal/client" if previous else None
         new_clients = crate / "formal/client"
-        old_assertions = assertions(old_clients) if old_clients and old_clients.is_dir() else {}
+        old_assertions = assertions(old_clients) if old_clients and not legacy_formal else {}
         new_assertions = assertions(new_clients)
         for key in sorted(old_assertions.keys() | new_assertions.keys()):
             claim = new_assertions.get(key) or old_assertions[key]
@@ -117,7 +123,7 @@ class Review:
             if previous:
                 for patch_kind in ("body", "definition"):
                     rel = Path("formal/negative", f"{key}-{patch_kind}.patch")
-                    left, right = read(previous / rel), read(crate / rel)
+                    left, right = old_patch(Path("negative", rel.name)), read(crate / rel)
                     if left != right:
                         self.add(crate.name, claim.owner, "control", left, right, prefix / rel)
                         if controls is not None:
@@ -125,11 +131,11 @@ class Review:
             if controls is not None and any(row["function"] == claim.owner and row["control"] in controls
                                             for row in rows):
                 controls.add(key)
-        client_files = {file.relative_to(crate) for file in new_clients.rglob("*.rs")}
-        if old_clients:
-            client_files.update(file.relative_to(previous) for file in old_clients.rglob("*.rs"))
+        client_files = {file.relative_to(new_clients) for file in new_clients.rglob("*.rs")}
+        if old_clients and not legacy_formal:
+            client_files.update(file.relative_to(old_clients) for file in old_clients.rglob("*.rs"))
         for rel in sorted(client_files):
-            old, new = read(previous / rel) if previous else "", read(crate / rel)
+            old, new = read(old_clients / rel) if old_clients else "", read(new_clients / rel)
             if old == new:
                 continue
             # Match individual registered assertions by line. For an edit to
@@ -148,5 +154,5 @@ class Review:
                     controls.update(keys)
                 for name in sorted(names or {""}):
                     self.add(crate.name, name, "client", "\n".join(left[i:j]), "\n".join(right[k:m]),
-                             prefix / rel, k+1)
+                             prefix / "formal/client" / rel, k+1)
         return controls

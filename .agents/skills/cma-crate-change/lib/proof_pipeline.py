@@ -177,7 +177,9 @@ class Session:
                 rows_for_comparison = [dict(row, status="proved") if row["status"] == CLAIM else row for row in rows]
                 controls = None
                 if self.selection.base:
-                    controls = self.report.compare(crate, previous, inventory, original, rows_for_comparison, old_rows)
+                    legacy = self.previous_tree / "api/formal" if name in self.prior_tables else None
+                    controls = self.report.compare(crate, previous, inventory, original, rows_for_comparison, old_rows,
+                                                   legacy_formal=legacy)
                 if self.selection.full or self.mode in {"push", "acceptance", "diagnostic"}:
                     controls = None
                 claims = assertions(crate / "formal/client") if (crate / "formal/client").exists() else {}

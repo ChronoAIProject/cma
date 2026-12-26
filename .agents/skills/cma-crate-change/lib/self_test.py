@@ -184,7 +184,9 @@ fn carries_value() {
     assert_eq!(user::count(), 7);
 }
 ''')
-    write(root, "api/crates/counter/tests/revisions.rs", '''use std::sync::atomic::{AtomicU8, Ordering};
+    write(root, "api/crates/counter/tests/revisions.rs", '''#![cfg(feature = "model-locks")]
+
+use std::sync::atomic::{AtomicU8, Ordering};
 
 #[test]
 fn two_writers() {
@@ -257,7 +259,8 @@ def run(source):
         env = fixture.environment()
         env.update(base="HEAD", package="counter", caller="user", function="next_value",
                    control="next_value", new_package="extra-counter", NEXTEST_TEST_THREADS="1",
-                   RUST_TEST_THREADS="1", CARGO_TARGET_DIR=str(fixture.api / "target/build"))
+                   RUST_TEST_THREADS="1", RUSTC_WRAPPER="", RUSTC_WORKSPACE_WRAPPER="",
+                   CARGO_TARGET_DIR=str(fixture.api / "target/build"))
         env["review_file"] = str(fixture.api / "target" / "independent-review.json")
         command = fixture.skill / "cma-crate-change"
         execute(fixture, f'"{command}" check --base "$base" --phase proofs --write --json', 0, env, '"status": "passed"')
@@ -307,13 +310,24 @@ def receipt_fixture(fixture, command, env):
     registration = fixture.api / "crates/counter/formal/checks.json"
     registration.write_text(json.dumps(data), encoding="utf-8")
     lock = f'"{command}" check --base "$base" --phase locks --json'
-    execute(fixture, lock, 0, env, '"detect_out_of_order_store"')
+    result = execute(fixture, lock, 0, env)
+    phase, = (item for item in json.loads(result.stdout)["phases"] if item["id"] == "locks")
+    receipt, = phase["evidence"]["suites"]
+    require(receipt == {"id": data["checks"][0]["id"], "package": "counter", "target": "revisions",
+                        "features": ["model-locks"], "tests": ["two_writers"],
+                        "controls": ["detect_out_of_order_store"]},
+            "SELF-TEST", f"Wrong passing lock receipt: {receipt}")
+    data["checks"][0]["features"] = []
+    registration.write_text(json.dumps(data), encoding="utf-8")
+    execute(fixture, lock, 1, env, "SUITE-FAILED")
+    data["checks"][0]["features"] = ["model-locks"]
     data["checks"][0]["controls"] = ["absent_control"]
     registration.write_text(json.dumps(data), encoding="utf-8")
     execute(fixture, lock, 1, env, "SUITE-FAILED")
     data["checks"][0]["controls"] = ["detect_out_of_order_store"]
     registration.write_text(json.dumps(data), encoding="utf-8")
-    with fixture.activated(), patch.dict(os.environ, {"CARGO_TARGET_DIR": env["CARGO_TARGET_DIR"]}):
+    cargo_env = {key: env[key] for key in ("CARGO_TARGET_DIR", "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER")}
+    with fixture.activated(), patch.dict(os.environ, cargo_env):
         def run(target, names, features=()):
             return nextest_evidence.ListOrRun(fixture, "counter", target).run(set(names), exact=True, features=features)
         require(run("boundary", ["carries_value"]) == {"carries_value"}, "SELF-TEST", "Missing boundary receipt")

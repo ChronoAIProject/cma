@@ -8,16 +8,55 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from audit import result_names
 from generate import OBLIGATIONS, generate, source_marker
 from inventory import Function, Inventory
 from nextest_evidence import executed
 from ratchet import MarkedItem, compare
 import registered_checks
+import pipeline
+from proof_pipeline import Session
 from refusals import Refusal
 from scope import Selection, select
 
 
 class ContractTests(unittest.TestCase):
+    def test_verus_results_distinguish_same_named_trait_methods(self):
+        narrow = "<Sample as From<u32>>::from"
+        wide = "<Sample as From<u64>>::from"
+        inventory = Inventory({name: Function("lib.rs", 2, 4, 2, "") for name in (narrow, wide)})
+        methods = [{"def-path": name.replace("From", "std::convert::From"), "mode:": "exec", "success": passed}
+                   for name, passed in ((narrow, True), (wide, False))]
+        result = {"times-ms": {"smt": {"smt-run-module-times": [{"function-breakdown": methods}]}}}
+        self.assertEqual(result_names(result, inventory), {narrow})
+        self.assertEqual(result_names(result, inventory, success=False), {wide})
+
+    def test_diagnostic_review_does_not_count_unexecuted_proofs(self):
+        session = Session.__new__(Session)
+        session.errors = []
+        session.report = SimpleNamespace(entries=[{"code": "RULE-CHANGED"}])
+        with patch.object(session, "prepare") as prepare, patch.object(session, "acceptance_counts") as count:
+            receipt = session.run("review", diagnostic_only=True)
+            prepare.assert_called_once_with()
+            count.assert_not_called()
+            self.assertEqual(receipt["review"], [{"code": "RULE-CHANGED", "label": "proof-rule-change"}])
+            session.run("review")
+            count.assert_called_once_with()
+
+    def test_not_applicable_diagnostic_refuses_with_phase_status(self):
+        selection = Selection("base", "head", [], [], [], [], False, "fixture")
+        result = {"mode": "comparison", "phases": pipeline.phase_list("comparison", selection, [], {}),
+                  "review": [], "refusals": []}
+        args = SimpleNamespace(phase="product", write=False)
+        with patch.object(pipeline.product, "run") as product:
+            self.assertEqual(pipeline.run(None, args, result, {}, selection), 1)
+            product.assert_not_called()
+        self.assertEqual(result["qualification"], "phase")
+        self.assertEqual([item["code"] for item in result["refusals"]], ["CLI-OPTIONS"])
+        statuses = {phase["id"]: phase["status"] for phase in result["phases"]}
+        self.assertEqual(statuses.pop("product"), "not-applicable")
+        self.assertEqual(set(statuses.values()), {"outside-request"})
+
     def test_obligation_cannot_supply_a_removed_marker(self):
         with TemporaryDirectory() as folder:
             crate = Path(folder)
@@ -84,6 +123,14 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(pending, ["protocol: Same committed output"])
             with self.assertRaisesRegex(Refusal, "Missing agreement cases"):
                 registered_checks.run(None, {}, selected, "agreement", {})
+
+    def test_diagnostic_exploration_reports_all_missing_inputs(self):
+        required = [{"owner": "protocol", "phase": phase, "rule": rule, "checks": []}
+                    for phase, rule in (("agreement", "Store write"), ("exploration", "Result order"))]
+        selected = Selection("base", "head", [], ["protocol"], [], [], False, "fixture")
+        with patch.object(registered_checks, "catalog", return_value=({}, required)):
+            with self.assertRaisesRegex(Refusal, "Store write\nMissing exploration cases for protocol: Result order"):
+                registered_checks.run(None, {}, selected, "exploration", {})
 
     def test_only_passing_named_target_counts(self):
         records = [

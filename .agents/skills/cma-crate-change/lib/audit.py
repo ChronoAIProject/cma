@@ -64,13 +64,27 @@ def canonical(path):
     return path.replace("::<T>::", "::")
 
 
-def success_names(result):
+def impl_name(path):
+    path = re.sub(r" as (?:std|core)::(?:convert|default)::(?=(?:From|TryFrom|Default)[<>])",
+                  " as ", path)
+    return re.sub(r"\s+", "", path)
+
+
+def result_names(result, inventory=None, success=True):
+    expected = {impl_name(fn.proof_name or name): fn.proof_name or name
+                for name, fn in inventory.functions.items()
+                if (fn.proof_name or name).startswith("<")} if inventory else {}
+    modules = result["times-ms"]["smt"]["smt-run-module-times"]
+    return {expected.get(impl_name(f["def-path"]), canonical(f["def-path"]))
+            for m in modules for f in m.get("function-breakdown", [])
+            if f["success"] == success and (not success or f["mode:"] == "exec")}
+
+
+def success_names(result, inventory=None):
     summary = result["verification-results"]
     require(summary["is-verifying-entire-crate"] and summary["success"] and
             summary["errors"] == 0, "PROOF-FAILED", "whole-crate verification failed")
-    modules = result["times-ms"]["smt"]["smt-run-module-times"]
-    return {canonical(f["def-path"]) for m in modules for f in m.get("function-breakdown", [])
-            if f["success"] and f["mode:"] == "exec"}
+    return result_names(result, inventory)
 
 
 def drift(expected, rows):
@@ -110,7 +124,7 @@ def audit(inventory, rows, result=None):
     by_name = {row["function"]: row for row in rows}
     changes = list(drift(expected, rows))
     require(not changes, "INV-UNLISTED", "function inventory mismatch\n" + "\n".join(changes))
-    verified = success_names(result) if result is not None else None
+    verified = success_names(result, inventory) if result is not None else None
     if verified is not None:
         for name in verified - {fn.proof_name or name for name, fn in expected.items()}:
             derived = re.fullmatch(r"<(.+?) as (?:std|core)::\w+::(\w+)>::(\w+)", name)

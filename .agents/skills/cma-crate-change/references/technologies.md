@@ -45,9 +45,9 @@ and any failing path with the review. Keep run logs outside source control.
 
 Use native Linux x86-64 or macOS arm64 with a POSIX shell, Git, rustup, a C
 toolchain, curl, tar and unzip. The launcher uses Python 3.11.4 or later or
-bootstraps CPython 3.14.11 with a SHA-256 check as part of setup. Setup needs network
-access and space for checkout-local Cargo and rustup homes. See
-[the tool pins](../data/tool-pins.json) for artifacts and SHA-256 digests.
+bootstraps CPython 3.14.11 using the digests in the [entry executable](../cma-crate-change).
+Setup needs network access and space for checkout-local Cargo and rustup homes.
+See [the tool pins](../data/tool-pins.json) for the remaining artifacts and SHA-256 digests.
 Repeat setup after changing the pins. Verify both cold and repeat installs.
 
 | Tool | How setup supplies it | Use |
@@ -301,7 +301,7 @@ fairness, and the finite configuration. TLC runs with seed 1 and fingerprint ind
 Read `workers`, `heap_mib` and `timeout_seconds` for each model in
 [models.json](../data/models.json). All three are required. The accepted
 ranges are 1–4 workers, 256–6144 MiB and 1–900 seconds per case. For
-example, `op-lease` uses four workers, 6144 MiB and 900 seconds. For example, two competing owners can test
+example, `op-lease` uses four workers, 6144 MiB and 900 seconds. Two competing owners can test
 an invariant that at most one owner is active. Check the ordinary case,
 then require the intended violation after relaxing the exclusivity guard
 in the control. Check the recorded property and trace. A timeout, parse

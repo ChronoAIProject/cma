@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 from tool_pins import RUST, RUSTDOC_JSON, VERSION as TOOL_VERSION
 
-from audit import CLAIM, OPEN, audit, canonical, require, success_names
+from audit import CLAIM, OPEN, audit, require, result_names, success_names
 from generate import confirmed
 from inventory import Inventory, compile_inventory, conditions
 from controls import assertions, prepare, witness
@@ -95,7 +95,7 @@ def inspect(crate, targets, with_verus=True):
             require(not previous or previous == spec, "INV-COMPILER", "ambiguous specification " + name)
             combined.specs[name] = spec
         combined.derived.update(inventory.derived)
-        combined.derived_targets[target.name] = inventory.derived
+        combined.derived_targets[target.prefix] = inventory.derived
     return combined
 
 
@@ -116,8 +116,8 @@ def baseline(crate, work, target, rows, rules, opened, inventory, claims):
     exported = ["--export", "product.vir", "--compile"] if target.kind == "lib" else []
     result = run(work, [*params, *exported], extra_env=target.env)
     print("whole crate", target.name, result["verification-results"])
-    for name in sorted(success_names(result).intersection(fn.proof_name for fn in inventory.functions.values()
-                                                          if fn.statement)):
+    for name in sorted(success_names(result, inventory).intersection(fn.proof_name for fn in inventory.functions.values()
+                                                                     if fn.statement)):
         print("verified exec", name)
     audit(inventory, rows, result)
     confirmed(rows, result, inventory)
@@ -136,16 +136,11 @@ def baseline(crate, work, target, rows, rules, opened, inventory, claims):
     link_client(crate, work, target)
     linked = run(work, params, extra_env=target.env)
     print("whole crate with client", linked["verification-results"])
-    whole = success_names(linked)
+    whole = success_names(linked, inventory)
     require({"client::" + name for name in selectors} <= whole, "PROOF-CLIENT",
             "unverified linked client")
     for name in rules:
         require(inventory.functions[name].proof_name in whole, "PROOF-MISSING", "missing linked function " + name)
-
-
-def failing_names(result):
-    return {canonical(f["def-path"]) for m in result["times-ms"]["smt"]["smt-run-module-times"]
-            for f in m.get("function-breakdown", []) if not f["success"]}
 
 
 def negative(crate, deps, prepared, inventory, selected=None):
@@ -154,9 +149,10 @@ def negative(crate, deps, prepared, inventory, selected=None):
         if selected is not None and key not in selected:
             continue
         claim = claims[key]
-        target, = {inventory.functions[r["function"]].target.name for r in group}
-        target = next(t for t in deps if t.name == target and
-                      t.kind == inventory.functions[group[0]["function"]].target.kind)
+        target = inventory.functions[group[0]["function"]].target
+        require(target in deps and all(inventory.functions[row["function"]].target is target for row in group),
+                "PROOF-CONTROLS", f"Control {key} must belong to one Cargo target")
+        local = Inventory({name: fn for name, fn in inventory.functions.items() if fn.target is target})
         opened = (key, "open") in patches
         kinds = ("definition",) if claim.scope == "definition" else (
             ("open", "body", "definition") if opened else ("body", "definition"))
@@ -185,7 +181,7 @@ def negative(crate, deps, prepared, inventory, selected=None):
                                else "postcondition not satisfied")
                     targets = {inventory.functions[r["function"]].proof_name for r in group}
                 result = run(work, [*target.compiler_args, target.root], (message, sites), extra_env=target.env)
-                failed = failing_names(result)
+                failed = result_names(result, local, success=False)
                 require(targets <= failed and (kind != "open" or targets == failed),
                         "PROOF-NEG-NOT-REJECTED", f"{key}-{kind}: expected {targets} among {failed}")
                 if kind == "open":
@@ -207,4 +203,4 @@ def verify(crate, rows, deps, inventory, claims):
         local_claims = {key: claim for key, claim in claims.items() if key in keys or claim.owner in functions}
         with tempfile.TemporaryDirectory() as tmp:
             baseline(crate, Path(tmp), target, target_rows, rules, opened,
-                     Inventory(functions, inventory.derived_targets[target.name], inventory.specs), local_claims)
+                     Inventory(functions, inventory.derived_targets[target.prefix], inventory.specs), local_claims)

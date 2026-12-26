@@ -135,7 +135,7 @@ def generate(crate, inventory, partial=False, inherited=frozenset(), allow_unmar
 
 
 def confirmed(rows, result, inventory=None):
-    passed = success_names(result)
+    passed = success_names(result, inventory)
     for row in rows:
         if row["status"] == CLAIM:
             fn = inventory.functions[row["function"]] if inventory else None
