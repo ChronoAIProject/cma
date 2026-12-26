@@ -6,6 +6,7 @@ from io import StringIO
 from pathlib import Path
 import re
 import shlex
+import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -19,7 +20,7 @@ from model_inputs import load_cases, read_registry
 from pipeline import PHASES, plan
 from proof_engine import FLAGS
 from registered_checks import catalog
-from self_test import EXAMPLES, example_commands
+from self_test import EXAMPLES, create_fixture, example_commands
 from tlc import Result as ModelReceipt
 from tool_pins import DATA, RUST, RUSTDOC_JSON, VERSION
 
@@ -113,8 +114,10 @@ class TechnologyGuide(unittest.TestCase):
 
     def test_fixture_examples_have_ids(self):
         examples = example_commands(Checkout(ROOT))
-        self.assertIn("setup", examples)
-        self.assertIn("explain", examples)
+        self.assertEqual(set(examples), {
+            "setup", "charter", "plan", "scaffold-function", "scaffold-crate",
+            "check", "check-write", "push", "acceptance", "explain", "dependency-policy",
+        })
 
     def test_standalone_dependency_policy_command(self):
         development = section(self.guide, "Development checks")
@@ -130,6 +133,34 @@ class TechnologyGuide(unittest.TestCase):
             f"RUSTUP_TOOLCHAIN={RUST['workspace']}",
             "$tools/bin/cargo-deny", "--locked", "--all-features", "check", "bans",
         ])
+
+        with TemporaryDirectory(prefix="cma guide ") as directory:
+            root = Path(directory).resolve()
+            source = Checkout(root / "source" / ROOT.relative_to(ROOT.parents[2]))
+            source.skill.mkdir(parents=True)
+            source.api.mkdir()
+            policy = b'[bans]\nwildcards = "deny"\n'
+            (source.api / "deny.toml").write_bytes(policy)
+            with (patch("self_test.architecture_fixture"), patch("self_test.subprocess.run")):
+                fixture = create_fixture(source, root / "fixture")
+            self.assertEqual((fixture.api / "deny.toml").read_bytes(), policy)
+
+            deny = source.tools / "bin/cargo-deny"
+            deny.parent.mkdir(parents=True)
+            deny.write_text(
+                '#!/bin/sh\nprintf "%s\\n" "$PWD" "$PATH" "$CARGO_HOME" "$RUSTUP_HOME" "$RUSTUP_TOOLCHAIN" "$@"\n',
+                encoding="utf-8",
+            )
+            deny.chmod(0o755)
+            path = "/bin:/usr/bin"
+            result = subprocess.run(["/bin/sh", "-ec", script], cwd=fixture.root,
+                                    env={"PATH": path}, capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), [
+                str(fixture.api), f"{fixture.tools / 'bin'}:{path}",
+                str(fixture.tools / "cargo"), str(fixture.tools / "rustup"), RUST["workspace"],
+                "--locked", "--all-features", "check", "bans",
+            ])
 
     def test_local_links_resolve(self):
         for path, document in self.documents.items():
