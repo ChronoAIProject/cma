@@ -38,6 +38,15 @@ fn service_wait(delay: Duration) -> RetryAfter {
 }
 ```
 
+Inspect service names in identifiers, feature declarations, cfg attributes
+and string values, including code that is disabled on your host. Shared
+libraries must leave service-specific route choices, defaults and collection
+names with the caller. The check reads Rust string, byte-string and C-string
+tokens and simple string-only calls to `concat!`. Inspect generated values
+and computed expressions separately. Keep public wire values unchanged
+when moving their ownership. Exercise both producers and consumers in a
+contract test. An intentional shared value still needs a placement review.
+
 Assign every public path, including variants and re-exports, to a single
 `Does` line. Prefer private helpers and checked constructors. Give each
 `Do not use it when` rule an alternative. Put shared storage contracts beside

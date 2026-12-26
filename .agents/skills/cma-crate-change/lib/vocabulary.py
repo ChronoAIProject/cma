@@ -19,6 +19,53 @@ def words(name, forbidden):
                   w.replace("_", "") in joined))
 
 
+STRINGS = {"STRING", "BYTE_STRING", "C_STRING"}
+ESCAPE = re.compile(r"\\(?:x([0-9a-fA-F]{2})|u\{([0-9a-fA-F_]+)\}|(\r?\n\s*)|(.))")
+
+
+def literal_value(token):
+    """Read a Rust string token without executing the expression containing it."""
+    prefix, _, text = token.partition('"')
+    body = text.rpartition('"')[0]
+    if "r" in prefix:
+        return body
+
+    def replace(match):
+        byte, scalar, newline, char = match.groups()
+        if byte or scalar:
+            return chr(int((byte or scalar).replace("_", ""), 16))
+        if newline:
+            return ""
+        return {"n": "\n", "t": "\t", "r": "\r", "0": "\0"}.get(char, char)
+
+    return ESCAPE.sub(replace, body)
+
+
+def literals(node, forbidden):
+    if node["kind"] in STRINGS:
+        matched = words(literal_value(node["text"]), forbidden)
+        if matched:
+            yield matched, node["start"][1] + 1
+        return
+    if node["kind"] in {"ATTR", "MACRO_CALL"}:
+        seq = [t for t in tokens(node) if t["kind"] not in {"WHITESPACE", "COMMENT"}]
+        names = [t["text"] for t in seq if t["kind"] == "IDENT"]
+        if node["kind"] == "ATTR" and names[:1] == ["doc"]:
+            return
+        if node["kind"] == "MACRO_CALL" and names[-1:] == ["concat"]:
+            body = next((c for c in node.get("children", []) if c["kind"] == "TOKEN_TREE"), None)
+            if body:
+                args = [t for t in tokens(body) if t["kind"] not in {"WHITESPACE", "COMMENT", "COMMA"}][1:-1]
+                if args and all(t["kind"] == "STRING" for t in args):
+                    value = "".join(literal_value(t["text"]) for t in args)
+                    matched = words(value, forbidden)
+                    if matched:
+                        yield matched, node["start"][1] + 1
+                    return
+    for child in node.get("children", []):
+        yield from literals(child, forbidden)
+
+
 def identifiers(node, cfg=False):
     if node["kind"] in {"ATTR", "MACRO_CALL"}:
         # Include cfg!, cfg_attr and inactive attributes even on another target.
@@ -101,6 +148,8 @@ def source(name, package):
         for ident, line in identifiers(tree):
             if words(ident, forbidden):
                 yield f"F3 {name}/{path.relative_to(directory)}:{line}: forbidden identifier or cfg {ident}"
+        for matched, line in literals(tree, forbidden):
+            yield f"F3 {name}/{path.relative_to(directory)}:{line}: forbidden service literal ({', '.join(matched)})"
 
 
 def default_features(packages):
