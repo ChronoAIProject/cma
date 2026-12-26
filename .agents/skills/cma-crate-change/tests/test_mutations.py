@@ -210,12 +210,18 @@ class OutputTests(RefusalTests):
         self.assert_refusal("MUT-OUTPUT", self.check_run)
 
     def test_invalid_json_and_candidate_span_fail(self):
-        for payload in ('', 'garbage', '{"x": 1, "x": 2}', '[NaN]', '[1e400]', '[-1e400]'):
-            with self.subTest(payload=payload):
+        for payload in ('', 'garbage', '{"x": 1', '{"x": 1, "x": 2}', r'{"x": 1, "\u0078": 2}',
+                        '[NaN]', '[Infinity]', '[-Infinity]', '[1e400]', '[-1e400]',
+                        r'"\ud800"', "5" * 5000):
+            with self.subTest(payload=payload[:40]):
                 self.assert_refusal("MUT-OUTPUT", mutations.load_json, payload, "list")
         bad = dict(MUTANT, span={"start": {"line": 2, "column": 5}, "end": {"line": 1, "column": 5}})
         for value in ([bad], [MUTANT, MUTANT], [{}], {"items": []}):
             self.assert_refusal("MUT-OUTPUT", mutations.candidate_map, value, PACKAGE)
+
+    def test_oversized_integer_duration_fails_as_invalid_output(self):
+        self.outcome["phase_results"][0]["duration"] = 10**400
+        self.assert_refusal("MUT-OUTPUT", self.check_run)
 
     def test_report_cannot_claim_a_catch_after_an_aborted_or_skipped_run(self):
         for log, code in [

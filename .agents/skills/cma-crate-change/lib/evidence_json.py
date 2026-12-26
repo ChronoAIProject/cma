@@ -6,6 +6,20 @@ import math
 from refusals import Refusal
 
 
+def check_utf8_strings(value):
+    stack = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if not item.isascii():
+                item.encode("utf-8")
+        elif isinstance(item, list):
+            stack.extend(item)
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+
+
 def evidence_json(text, code, detail):
     def unique_fields(pairs):
         fields = dict(pairs)
@@ -20,7 +34,9 @@ def evidence_json(text, code, detail):
         return value
 
     try:
-        return json.loads(text, object_pairs_hook=unique_fields, parse_float=finite, parse_constant=finite)
+        value = json.loads(text, object_pairs_hook=unique_fields, parse_float=finite, parse_constant=finite)
+        check_utf8_strings(value)
+        return value
     except (ValueError, RecursionError) as error:
         raise Refusal(code, detail) from error
 

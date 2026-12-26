@@ -1,7 +1,6 @@
 """Execute the pinned cargo-mutants check for changed lines or crate acceptance."""
 from collections import Counter, defaultdict
 import difflib
-import math
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -413,7 +412,7 @@ def validate_phases(outcome, label):
     for phase in phases:
         duration = phase.get("duration")
         argv = phase.get("argv")
-        require(type(duration) in (int, float) and math.isfinite(duration) and duration >= 0
+        require(type(duration) in (int, float) and 0 <= duration < 2**64
                 and isinstance(argv, list) and len(argv) > 3 and all(isinstance(arg, str) for arg in argv)
                 and argv[1:3] == ["nextest", "run"] and "--locked" in argv
                 and ("--no-run" in argv) == (phase["phase"] == "Build"),

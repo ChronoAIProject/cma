@@ -85,7 +85,12 @@ class ReviewInputs(unittest.TestCase):
             review.replace('"caught"', '"missed", "outcome": "caught"'),
             review.replace('"test":', r'"t\u0065st": "other", "test":'),
             '{"extra": NaN, ' + review[1:],
+            '{"extra": Infinity, ' + review[1:],
+            '{"extra": -Infinity, ' + review[1:],
             '{"extra": 1e400, ' + review[1:],
+            '{"extra": -1e400, ' + review[1:],
+            '{"extra": ' + "5" * 5000 + ", " + review[1:],
+            review.replace('"independent"', r'"\ud800"'),
             review[:-1],
             "[" * 2000 + "]" * 2000,
         ):
@@ -97,12 +102,25 @@ class ReviewInputs(unittest.TestCase):
 
     def test_review_requires_utf8(self):
         self.execute()
-        self.path.write_bytes(b'{"reviewer": "\xff"}')
-        with self.assertRaises(Refusal) as raised:
-            self.session.acceptance_review(self.path)
-        self.assertEqual(raised.exception.code, "ACCEPT-REVIEW")
-        self.review["reviewer"] = "Réviseur"
-        self.path.write_text(json.dumps(self.review, ensure_ascii=False), encoding="utf-8")
+        for raw in (b'{"reviewer": "\xff"}', b"\xef\xbb\xbf" + json.dumps(self.review).encode("utf-8")):
+            self.path.write_bytes(raw)
+            with self.assertRaises(Refusal) as raised:
+                self.session.acceptance_review(self.path)
+            self.assertEqual(raised.exception.code, "ACCEPT-REVIEW")
+        for missing in (None, self.path.with_name("absent.json"), self.path.parent):
+            with self.assertRaises(Refusal) as raised:
+                self.session.acceptance_review(missing)
+            self.assertEqual(raised.exception.code, "ACCEPT-REVIEW")
+        for reviewer in ("", "   ", None):
+            self.review["reviewer"] = reviewer
+            self.refused()
+        del self.review["reviewer"]
+        self.refused()
+        for reviewer in ("Réviseur", "审查员", "😀 Reviewer"):
+            self.review["reviewer"] = reviewer
+            self.path.write_text(json.dumps(self.review, ensure_ascii=False), encoding="utf-8")
+            self.assertEqual(self.session.acceptance_review(self.path)["hand_edits"], 1)
+        self.path.write_text(json.dumps(self.review, ensure_ascii=True), encoding="utf-8")
         self.assertEqual(self.session.acceptance_review(self.path)["hand_edits"], 1)
 
     def test_absent_execution(self):

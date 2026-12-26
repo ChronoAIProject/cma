@@ -290,9 +290,16 @@ class SuiteOwnership(unittest.TestCase):
     def test_symlinked_root_and_local_registration(self):
         self.checkout = SimpleNamespace(root=self.alias, skill=self.alias / "skill", api=self.alias / "api")
         self.assertEqual(self.read(), ({"write": self.probe}, [self.rule]))
-        for text in ("{}", "{", "[" * 2000 + "]" * 2000, "5" * 5000):
-            with self.subTest(text=text):
-                self.local.write_text(text)
+        surrogate = json.dumps(
+            {"schema": 1, "checks": [], "requirements": [dict(self.rule, rule="X", checks=[])]}
+        ).replace('"X"', r'"\ud800"')
+        for text in (
+            "{}", "{", "[" * 2000 + "]" * 2000, "5" * 5000, surrogate,
+            r'{"schema": 1, "checks": [], "requ\u0069rements": [], "requirements": []}',
+            '{"schema": 1e400, "checks": [], "requirements": []}',
+        ):
+            with self.subTest(text=text[:80]):
+                self.local.write_text(text, encoding="utf-8")
                 with self.assertRaises(Refusal) as refused:
                     self.read()
                 self.assertEqual(refused.exception.code, "SUITE-OWNER")
