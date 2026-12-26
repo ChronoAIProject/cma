@@ -8,12 +8,14 @@
 pub mod account_deletion;
 pub mod account_presence;
 pub mod activity;
-mod activity_coverage;
-pub mod activity_detail;
+mod activity_coverage {
+    pub use cma_types::{ActivityPage, ActivityRetention};
+}
+pub use cma_types::activity_detail;
 pub mod activity_service;
 pub mod admission;
 pub mod agent_ownership;
-pub mod authz;
+pub use cma_types::authz;
 pub mod billing_authority;
 pub mod binding_diagnostics;
 pub mod bot_setups;
@@ -26,24 +28,24 @@ pub mod deployment_capacity;
 pub mod diagnostic_context;
 pub mod directory;
 pub mod document_artifacts;
-pub mod error;
+pub use cma_types::error;
 pub mod event;
 mod event_kinds;
 pub mod gateway_interactions;
 pub mod gateway_records;
 pub mod guild_shares;
-pub mod ids;
+pub use cma_types::ids;
 pub mod inventory;
 pub mod legal_consent;
 pub mod limits;
 pub mod log;
 pub mod operation;
-pub mod operation_keys;
-pub mod paging;
+pub use cma_types::operation_keys;
+pub use cma_types::paging;
 pub mod platform;
 pub mod platform_service;
-pub mod pressure;
-pub mod pressure_service;
+pub use cma_types::pressure;
+pub use cma_types::pressure_service;
 pub mod profiles;
 #[cfg(feature = "qualification-hooks")]
 pub mod qualification;

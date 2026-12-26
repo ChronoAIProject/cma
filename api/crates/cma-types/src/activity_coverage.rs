@@ -13,7 +13,7 @@ pub struct ActivityPage<T> {
 }
 
 impl<T> ActivityPage<T> {
-    pub(crate) fn new(page: Page<T>, retention: Option<ActivityRetention>) -> Self {
+    pub fn new(page: Page<T>, retention: Option<ActivityRetention>) -> Self {
         Self {
             items: page.items,
             next_cursor: page.next_cursor,
@@ -37,11 +37,7 @@ pub struct ActivityRetention {
 }
 
 impl ActivityRetention {
-    pub(crate) fn for_query(
-        policy: Duration,
-        now: OffsetDateTime,
-        query: &ActivityQuery,
-    ) -> Option<Self> {
+    pub fn for_query(policy: Duration, now: OffsetDateTime, query: &ActivityQuery) -> Option<Self> {
         const DAY: u64 = 86_400;
         let seconds = policy.as_secs();
         let days = u32::try_from(seconds / DAY).ok()?;

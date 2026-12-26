@@ -114,6 +114,7 @@ api/crates/
   cmaeg-core/        pure CMA Event Gateway protocol library
   cmaeg/             CMA Event Gateway service binary
   cma-service-auth/  technical NyxID transport with per-service sessions
+  cma-types/         shared data definitions; depends on no workspace crate
 ```
 
 ### Layer 1: public interfaces
@@ -270,6 +271,10 @@ control.
 CI allows `layer1-public` to depend on `layer2-core` and `layer2-core` to depend on
 `layer3-adapter`. Reject skipped layers and reverse dependencies. The control plane
 depends on no `layer4-runtime` code. The independent runtime shares only wire-protocol types.
+
+`cma-types` holds identifiers, records and pure helpers used by more than one layer. It
+depends on no workspace crate, owns no service, store or clock, and `layer2-core` may
+depend on it. A definition moves there only with its old path re-exported unchanged.
 
 ### Service extraction in progress
 

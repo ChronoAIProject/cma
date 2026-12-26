@@ -124,7 +124,7 @@ impl ActivityDetail {
         self.0.get(&key).map(String::as_str)
     }
 
-    pub(crate) fn request_summary(&self) -> Self {
+    pub fn request_summary(&self) -> Self {
         let mut summary = Self::new();
         for key in [
             DetailKey::ActivityChannel,

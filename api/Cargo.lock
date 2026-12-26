@@ -661,6 +661,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-types"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "time",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "cmaeg"
 version = "0.1.0"
 dependencies = [
@@ -2484,6 +2498,7 @@ dependencies = [
  "async-trait",
  "base64 0.22.1",
  "cma-runtime-policy",
+ "cma-types",
  "crc32fast",
  "csv",
  "futures-util",

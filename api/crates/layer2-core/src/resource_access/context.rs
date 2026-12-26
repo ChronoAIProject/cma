@@ -1,55 +1,12 @@
-use std::time::{Duration, SystemTime};
-
-use serde::{Deserialize, Serialize};
+use std::time::SystemTime;
 
 use crate::{Caller, SubjectId};
 
 use super::ResourceActor;
 
-/// A read or stream must obtain new evidence at or before this deadline.
-pub const MAX_MEMBERSHIP_AGE: Duration = Duration::from_secs(60);
-
-/// A nonsecret identity for one authenticated credential context. It must change
-/// on credential replacement and include the configured issuer. No raw token
-/// or credential custody is serialized into an Agent, share or command.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CredentialContext {
-    pub issuer: String,
-    pub subject: SubjectId,
-    pub credential_id: String,
-}
-
-impl CredentialContext {
-    pub fn validate(&self) -> Result<(), MembershipError> {
-        if self.issuer.trim().is_empty()
-            || self.subject.as_str().trim().is_empty()
-            || self.credential_id.trim().is_empty()
-        {
-            return Err(MembershipError::InvalidEvidence);
-        }
-        Ok(())
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum OrganizationRole {
-    Admin,
-    Member,
-    Viewer,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum MembershipError {
-    #[error("organization membership is not available to this principal")]
-    NotMember,
-    #[error("organization authorization evidence is invalid")]
-    InvalidEvidence,
-    #[error(
-        "organization authorization is unavailable; retry after the identity provider recovers"
-    )]
-    Unavailable,
-}
+pub use cma_types::resource_access::{
+    CredentialContext, CredentialSource, MembershipError, OrganizationRole, MAX_MEMBERSHIP_AGE,
+};
 
 /// A live provider observation bound to the exact requesting authority. The
 /// start time bounds the observation even if the provider response is delayed.
@@ -116,37 +73,6 @@ impl OrganizationMembership {
                 .expires_at
                 .duration_since(self.observed_at)
                 .is_ok_and(|age| age <= MAX_MEMBERSHIP_AGE)
-    }
-}
-
-/// Trusted custody selection; never deserialized from a public request or audit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CredentialSource {
-    /// Authority established by an existing retained sign-in or internal adapter.
-    Retained,
-    /// Exact actor grant independently verified by the authentication adapter.
-    /// Attribution alone cannot turn a retained login into delegated authority.
-    Delegated { grant_digest: [u8; 32] },
-    /// Authority confined to one retained external binding.
-    Binding,
-    /// Exact independently presented credential; cannot borrow sign-in custody.
-    Independent { expires_at: Option<SystemTime> },
-    /// A request admitted by the configured identity proxy. Its immutable
-    /// permission ceiling and owner credential incarnation are retained by the
-    /// authentication adapter, independently of browser-session authority.
-    IdentityProxy { grant_digest: [u8; 32] },
-    /// Authority for one exact read, with no renewable or durable credential custody.
-    RequestBoundRead { expires_at: SystemTime },
-}
-
-impl CredentialSource {
-    /// Called by trusted authentication after validating the named actor grant.
-    pub fn delegated(grant_id: &str) -> Self {
-        use sha2::{Digest, Sha256};
-        Self::Delegated {
-            grant_digest: Sha256::digest(format!("cma-delegated-custody\0{grant_id}").as_bytes())
-                .into(),
-        }
     }
 }
 

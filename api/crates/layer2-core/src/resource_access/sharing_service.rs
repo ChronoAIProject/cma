@@ -13,19 +13,6 @@ pub struct ShareCommand {
     pub idempotency_key: String,
 }
 
-impl ResourceSelector {
-    pub fn target(&self) -> ResourceTarget {
-        match self {
-            Self::Agent { agent_id } => ResourceTarget::Agent {
-                agent_id: agent_id.clone(),
-            },
-            Self::Sandbox { sandbox_id } => ResourceTarget::Sandbox {
-                sandbox_id: sandbox_id.clone(),
-            },
-        }
-    }
-}
-
 impl ResourceAccessService {
     /// Active direct grants only, sorted by server ID and bounded by the store's
     /// 128-grant capacity. Inherited grants are not silently presented as direct.
