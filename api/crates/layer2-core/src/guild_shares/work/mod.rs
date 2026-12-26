@@ -2,6 +2,7 @@
 //! workspace is told of those shares, and the work a share holds from it.
 mod desk;
 mod events;
+mod intake;
 mod launches;
 mod listing;
 mod registrar;
@@ -26,6 +27,7 @@ pub use events::{
     GuildWorkEventStore, GuildWorkEventsUnavailable, EVENT_ACTED_SECONDS, EVENT_CLAIM_SECONDS,
     MAX_OFFER_CANDIDATES, MAX_WORK_EVENT_TEXT,
 };
+pub use intake::{GuildIntakeRound, GuildWorkIntake, GuildWorkTaker};
 pub use launches::GuildWorkLaunches;
 pub use listing::{
     GuildAvailability, GuildDirectory, GuildListing, GuildListingAnswer, GuildListingNames,

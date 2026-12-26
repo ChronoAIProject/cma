@@ -3,7 +3,7 @@
 //! a workspace, and the rounds that use both.
 use super::{
     guild_registrations::{self, GuildRegistrationWorker},
-    guild_runs::{self, GuildRunWorker},
+    guild_runs::{self, GuildIntakeWorker, GuildRunWorker},
 };
 use crate::{
     config::{guild_service, Config},
@@ -15,12 +15,13 @@ use cma_am_auth::auth::AuthState;
 use layer2_core::guild_shares::launch::GuildLaunchService;
 use std::sync::Arc;
 
-/// Both there with the Guild runtime switched on, and neither with it
-/// off: nothing then calls Guild, and nothing reads what it was told.
+/// All there with the Guild runtime switched on, and none with it off:
+/// nothing then calls Guild, and nothing reads what it was told.
 #[derive(Default)]
 pub(crate) struct GuildWorkers {
     pub registrations: Option<GuildRegistrationWorker>,
     pub runs: Option<GuildRunWorker>,
+    pub intake: Option<GuildIntakeWorker>,
 }
 
 /// The token comes from the identity source this service signs people in
@@ -64,9 +65,10 @@ pub(super) fn compose(
     let policy = config.guild.launch;
     let registrations =
         guild_registrations::compose(stores, directory.clone(), screen.clone(), policy);
-    let runs = guild_runs::compose(stores, directory, screen, launches.clone());
+    let (runs, intake) = guild_runs::compose(stores, directory, screen, launches.clone());
     Ok(GuildWorkers {
         registrations: Some(registrations),
         runs: Some(runs),
+        intake: Some(intake),
     })
 }
