@@ -16,3 +16,105 @@ uuid.workspace = true
 
 [dev-dependencies]
 tracing-subscriber.workspace = true
+
+[package.metadata.cma]
+side = "shared"
+layer = "helper"
+role = "kit"
+draft = false
+forbidden = [
+    "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
+    "discord", "telegram", "whatsapp", "github", "lark", "codex", "opensandbox",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan, fence and record explicit schema changes."
+items = [
+    "Manifest", "Manifest::checksum", "Manifest::definition", "Manifest::id",
+    "Manifest::prerequisites", "Manifest::schema_fingerprint", "Release", "Release::image",
+    "Release::source", "Release::validate", "Result", "Runner",
+    "Runner::OUTBOX_OWNER_INDEX_MIGRATION_ID", "Runner::WARM_POOL_V2_MIGRATION_ID",
+    "Runner::activate", "Runner::apply", "Runner::apply_outbox_owner_index",
+    "Runner::apply_warm_pool_v2", "Runner::completed", "Runner::legacy",
+    "Runner::legacy_startup", "Runner::manifest", "Runner::new", "Runner::pending_effect",
+    "Runner::plan", "Runner::plan_outbox_owner_index", "Runner::plan_warm_pool_v2",
+    "Runner::prepare_after_completion", "Runner::reconcile", "Runner::status", "applying",
+    "check_fence", "command", "completed_attempt_matches", "completion_link", "effect",
+    "migration_role", "mongodb_authority", "mongodb_authority::SharedSchemaPolicy",
+    "mongodb_authority::SharedSchemaPolicy::Isolated",
+    "mongodb_authority::SharedSchemaPolicy::SharedSchema",
+    "mongodb_authority::is_readonly_get_parameter_privilege",
+    "mongodb_authority::verify_shared_schema", "operator_role",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Inspect and update collections under a migration fence."
+items = [
+    "absent", "collection", "collection_with_guarded_replacement",
+    "collection_with_predecessors", "describe", "describing", "exact_indexes", "indexes",
+    "inspect", "inspecting", "marker", "marker_history", "marker_int32", "marker_with_fields",
+    "update",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Maintain the existing lifecycle and warm pool migrations until their owner takes them."
+items = [
+    "atomic_lifecycle", "atomic_lifecycle::LEDGER", "atomic_lifecycle::MIGRATION_ID",
+    "atomic_lifecycle::OUTBOX_DEBTS", "atomic_lifecycle::REVIVE_DRAIN_BOOTSTRAP_ID",
+    "atomic_lifecycle::ReviveDrainError",
+    "atomic_lifecycle::ReviveDrainError::MissingPredecessorEvidence",
+    "atomic_lifecycle::ReviveDrainError::MissingPredecessorEvidence::row_ids",
+    "atomic_lifecycle::ReviveDrainError::MissingRowIdentifier",
+    "atomic_lifecycle::ReviveDrainError::Read", "atomic_lifecycle::ReviveDrainError::Read::0",
+    "atomic_lifecycle::SERVICE", "atomic_lifecycle::agent_log_sequence_index",
+    "atomic_lifecycle::apply", "atomic_lifecycle::debt_key", "atomic_lifecycle::manifest",
+    "atomic_lifecycle::outbox_debt_indexes", "atomic_lifecycle::plan",
+    "atomic_lifecycle::require_revive_predecessor_evidence",
+    "atomic_lifecycle::revive_drain_index", "atomic_lifecycle::role",
+    "atomic_lifecycle::runner", "atomic_lifecycle::runner_with",
+    "atomic_lifecycle::sandbox_shard_id", "warm_pool_v2", "warm_pool_v2::LANE_RELEASES",
+    "warm_pool_v2::LEGACY_WARM_SANDBOXES", "warm_pool_v2::MIGRATION_ID",
+    "warm_pool_v2::POOL_CLAIM_CLEANUP", "warm_pool_v2::POOL_CLAIM_LEASES",
+    "warm_pool_v2::SHARD_BUCKET_COUNT", "warm_pool_v2::WARM_POOL_TARGETS_V2",
+    "warm_pool_v2::apply", "warm_pool_v2::lane_releases_indexes", "warm_pool_v2::manifest",
+    "warm_pool_v2::plan", "warm_pool_v2::pool_claim_leases_indexes",
+    "warm_pool_v2::pool_shard_id", "warm_pool_v2::warm_pool_targets_v2_indexes",
+]
+
+[[package.metadata.cma.does_not]]
+check = "direction"
+text = "Depend on a service implementation."
+
+[[package.metadata.cma.does_not]]
+check = "references"
+text = "Add public items used by just one service."
+
+[[package.metadata.cma.does_not]]
+check = "vocabulary"
+text = "Name a service, provider or channel in code or features."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Activate a migration at service startup or add another service-specific migration."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only the listed crates may depend directly on this crate."
+crates = ["cma", "cma-service-auth", "cmaeg", "cmaeg-storage"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "A caller supplies the schema, manifest and collection authority for a migration."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "For any unlisted caller, go through the appropriate owner."
+instead = ["cma", "cmaeg-storage"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "The change selects service collections or transforms a product record."
+instead = ["cma", "cmaeg-storage"]

@@ -10,3 +10,96 @@ linkify = "0.10"
 pulldown-cmark = { version = "0.13", default-features = false }
 serde_json = { workspace = true }
 url = { workspace = true }
+
+[package.metadata.cma]
+side = "event-gateway"
+layer = "leaf"
+role = "domain"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render channel payloads and serialize relay replies."
+items = [
+    "custom", "custom::Effect", "custom::Effect::Completed", "custom::Effect::Completed::0",
+    "custom::Effect::Delta", "custom::Effect::Delta::0", "custom::Effect::Failed",
+    "custom::Effect::Failed::problem", "custom::Effect::Message",
+    "custom::Effect::Message::message", "custom::Effect::Message::text", "custom::EffectKind",
+    "custom::EffectKind::Completed", "custom::EffectKind::Delta",
+    "custom::EffectKind::Failed", "custom::EffectKind::Message",
+    "custom::EffectKind::terminal", "custom::EffectKind::webhook_name",
+    "custom::EventIdentity", "custom::EventIdentity::conversation_id",
+    "custom::EventIdentity::event_id", "custom::Frame", "custom::Frame::data",
+    "custom::Frame::name", "custom::Frame::terminal", "custom::data", "custom::frame",
+    "custom::media_completion", "custom::media_responses_path", "custom::response_frame",
+    "relay_wire", "relay_wire::serialize_reply", "relay_wire::valid_id", "render",
+    "render::lark", "render::lark::TextKind", "render::lark::TextKind::Post",
+    "render::lark::TextKind::Text", "render::lark::TextKind::as_str", "render::lark::content",
+    "render::lark::matches_content", "render::model", "render::model::Block",
+    "render::model::Block::Attachment", "render::model::Block::Attachment::caption",
+    "render::model::Block::Attachment::reference", "render::model::Block::Buttons",
+    "render::model::Block::Buttons::options", "render::model::Block::Card",
+    "render::model::Block::Card::body", "render::model::Block::Card::fields",
+    "render::model::Block::Card::image", "render::model::Block::Card::title",
+    "render::model::Block::Choice", "render::model::Block::Choice::multi",
+    "render::model::Block::Choice::options", "render::model::Block::Choice::prompt",
+    "render::model::Block::Form", "render::model::Block::Form::fields",
+    "render::model::Block::Link", "render::model::Block::Link::label",
+    "render::model::Block::Link::url", "render::model::Block::Text",
+    "render::model::Block::Text::text", "render::model::BlockRendering",
+    "render::model::BlockRendering::index", "render::model::BlockRendering::outcome",
+    "render::model::BlockRenderingOutcome", "render::model::BlockRenderingOutcome::Degraded",
+    "render::model::BlockRenderingOutcome::Degraded::how",
+    "render::model::BlockRenderingOutcome::Exact", "render::model::Capabilities",
+    "render::model::Capabilities::buttons", "render::model::Capabilities::max_text_chars",
+    "render::model::ChoiceOption", "render::model::ChoiceOption::label",
+    "render::model::Field", "render::model::Field::label", "render::model::Field::value",
+    "render::model::FormField", "render::model::FormField::label",
+    "render::model::FormField::required", "render::model::Message",
+    "render::model::Message::blocks", "render::model::Message::has_native_attachments",
+    "render::model::Message::has_whatsapp_template", "render::model::Message::text",
+    "render::model::Platform", "render::model::Platform::Discord",
+    "render::model::Platform::Feishu", "render::model::Platform::Lark",
+    "render::model::Platform::Other", "render::model::RenderedPart",
+    "render::model::RenderedPart::text", "render::model::Renderer",
+    "render::model::Renderer::render", "render::model::RenderingOutcome",
+    "render::model::RenderingOutcome::Degraded", "render::model::RenderingOutcome::Rendered",
+    "render::model::RenderingReport", "render::model::RenderingReport::blocks",
+    "render::model::RenderingReport::outcome", "render::model::literal_platform",
+    "render::relay", "render::relay::DiscordText", "render::relay::DiscordText::whole",
+    "render::relay::LarkText", "render::relay::LiteralText",
+    "render::relay::LiteralText::whole", "render::relay::RelayText",
+    "render::relay::RelayText::whole", "render::relay::RelayText::whole_for_platform",
+    "render::relay::RelayText::whole_with_commonmark", "render::text",
+    "render::text::TextStyle", "render::text::TextStyle::Discord",
+    "render::text::TextStyle::Escaped", "render::text::TextStyle::LarkPost",
+    "render::text::TextStyle::Literal", "render::text::chunks", "render::text::discord",
+    "render::text::escaped", "render::text::literal",
+]
+
+[[package.metadata.cma.does_not]]
+check = "clippy"
+text = "Read the system clock or environment, open files or sockets, or start processes through the listed standard library paths."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Send a message or acquire delivery authority."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only the listed crates may depend directly on this crate."
+crates = ["cmaeg"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Event Gateway needs a pure payload transformation."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "For any unlisted caller, go through the appropriate owner."
+instead = ["cmaeg-execution"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "The caller must execute a delivery attempt."
+instead = ["cmaeg-execution"]

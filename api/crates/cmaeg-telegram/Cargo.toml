@@ -11,3 +11,156 @@ default = []
 [dependencies]
 serde_json = { workspace = true }
 url = { workspace = true }
+
+[package.metadata.cma]
+side = "event-gateway"
+layer = "leaf"
+role = "adapter"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Interpret Telegram bot identity, route and mention values, inbound message facts, and webhook response classifications."
+items = [
+    "BotIdentity",
+    "BotIdentity::can_manage_bots",
+    "BotIdentity::first_name",
+    "BotIdentity::id",
+    "BotIdentity::username",
+    "Error",
+    "Error::RateLimited",
+    "Error::RateLimited::0",
+    "Error::Rejected",
+    "Error::Unconfirmed",
+    "ResponseKind",
+    "ResponseKind::Call",
+    "ResponseKind::MediaEdit",
+    "TelegramMentions",
+    "TelegramMentions::bot",
+    "TelegramMentions::invalid",
+    "TelegramMentions::other",
+    "WebhookError",
+    "WebhookError::NotSent",
+    "WebhookError::RateLimited",
+    "WebhookError::RateLimited::0",
+    "WebhookError::Refused",
+    "WebhookError::Unknown",
+    "WebhookError::settled",
+    "classify_response",
+    "classify_webhook_response",
+    "mentions",
+    "message",
+    "message::message_identity",
+    "message::text_body",
+    "message::typing_body",
+    "parse_bot_identity",
+    "positive_id",
+    "route",
+    "route_chat",
+    "valid_token",
+    "validate_webhook",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build Telegram album, media, and topic values and check response and file identity."
+items = [
+    "MediaKind",
+    "MediaKind::Animation",
+    "MediaKind::Audio",
+    "MediaKind::Document",
+    "MediaKind::Photo",
+    "MediaKind::Sticker",
+    "MediaKind::Video",
+    "MediaKind::Voice",
+    "MediaKind::editable_field",
+    "MediaKind::field",
+    "MediaKind::send_method",
+    "album",
+    "album::album_supported",
+    "album::confirm_album",
+    "album::input_media",
+    "files",
+    "files::FileError",
+    "files::FileError::NotFound",
+    "files::FileError::RateLimited",
+    "files::FileError::Rejected",
+    "files::FileError::TooLarge",
+    "files::FileError::Unavailable",
+    "files::TelegramFile",
+    "files::TelegramFile::file_path",
+    "files::TelegramFile::file_size",
+    "files::parse_file_response",
+    "files::valid_file_path",
+    "media",
+    "media::FileFact",
+    "media::FileFact::filename",
+    "media::FileFact::height",
+    "media::FileFact::id",
+    "media::FileFact::locator",
+    "media::FileFact::metadata",
+    "media::FileFact::mime",
+    "media::FileFact::size",
+    "media::FileFact::width",
+    "media::MediaObservation",
+    "media::MediaObservation::caption",
+    "media::MediaObservation::eligible",
+    "media::MediaObservation::files",
+    "media::MediaObservation::presentation",
+    "media::observe_media",
+    "presentation",
+    "presentation::CaptionEntity",
+    "presentation::CaptionEntity::length",
+    "presentation::CaptionEntity::offset",
+    "presentation::CaptionEntity::type",
+    "presentation::Presentation",
+    "presentation::Presentation::caption_above",
+    "presentation::Presentation::entities",
+    "presentation::Presentation::spoiler",
+    "presentation::apply",
+    "presentation::asset_metadata",
+    "presentation::observe",
+    "topics",
+    "topics::CreatedTopic",
+    "topics::CreatedTopic::id",
+    "topics::CreatedTopic::name",
+    "topics::Mutation",
+    "topics::Mutation::Close",
+    "topics::Mutation::Rename",
+    "topics::Mutation::Rename::name",
+    "topics::Mutation::Reopen",
+    "topics::Scope",
+    "topics::Scope::General",
+    "topics::Scope::Numbered",
+    "topics::Scope::Numbered::0",
+    "topics::Scope::id",
+    "topics::mutation_request",
+    "topics::parse_created_topic",
+    "topics::valid_chat",
+    "topics::valid_topic",
+    "topics::validate_forum",
+    "topics::validate_topic_member",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep Bot API calls, token custody, channel and chat authorization, file retrieval, and durable send effects with the gateway host."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Direct callers are limited to the packages listed here."
+crates = ["cmaeg"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Build or interpret Telegram-specific request, reply, or media values in the gateway."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use cmaeg-core for platform-neutral ingress and delivery values."
+instead = ["cmaeg-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Put Telegram transport, credentials, and authorized delivery in cmaeg."
+instead = ["cmaeg"]
