@@ -153,6 +153,47 @@ async fn work_is_asked_for_as_the_listed_agent_and_read_as_guild_gives_it() {
 }
 
 #[tokio::test]
+async fn work_that_comes_with_values_guild_adds_later_is_taken_all_the_same() {
+    let later = json!({"type": "squad", "id": "sqd_1"});
+    let mut said = briefing("active");
+    said["run"]["holder"] = later.clone();
+    said["run"]["cause"] = json!("a_cause_from_later");
+    said["work_item"]["status"] = json!("triaged");
+    said["work_item"]["priority"] = json!("whenever");
+    said["work_item"]["assignee"] = later.clone();
+    said["work_item"]["resources"][0]["kind"] = json!("a_kind_from_later");
+    said["comments"][0]["author"] = json!({"kind": "automation", "id": "aut_1"});
+    said["related"][0]["status"] = json!("triaged");
+    said["earlier_runs"][0]["state"] = json!("superseded");
+    let vote = json!({"id": "ask_2", "state": "settled", "answered_at": "2027-01-15T08:03:30Z",
+        "body": {"kind": "vote", "run_id": RUN},
+        "answer": {"kind": "vote", "by": later, "text": "Not read."}});
+    said["asks"].as_array_mut().unwrap().push(vote);
+    let guild = Guild::answering(vec![reply(201, Some(JSON), said)]).await;
+    let GuildTakeAnswer::Taken { hold, task } = guild.client.take(&run(None)).await else {
+        panic!("the work was given");
+    };
+    assert_eq!(hold, held());
+    // What Guild names is passed on as it names it. An answer of a kind
+    // this version does not know says nothing, and costs the others
+    // nothing.
+    let text = task.text();
+    assert!(text.contains("\n- a_kind_from_later: Build log, at https://ci.example/builds/7\n"));
+    assert!(text.contains("- OPS-7 (triaged): Build it\nBuilt at 02:00."));
+    assert!(text.contains("- An earlier attempt (superseded).\nIt passes.\n\n"));
+    assert!(text.contains("to be changed.\nQuote the failures.\n\nMessages left"));
+    assert_eq!(task.comments, ["First.", "Second."]);
+    assert_eq!(task.replies.len(), 1);
+    assert!(!text.contains("Not read"));
+
+    // Work given in a state this version does not know is not work to
+    // start: it is taken for work that is over, and left to Guild.
+    let guild = Guild::answering(vec![given("a_state_from_later")]).await;
+    let refused = GuildTakeAnswer::Refused(GuildTakeRefusal::Over);
+    assert_eq!(guild.client.take(&run(None)).await, refused);
+}
+
+#[tokio::test]
 async fn each_refusal_to_give_work_is_told_apart() {
     for (said, expected) in [
         (

@@ -192,6 +192,79 @@ fn a_state_guild_adds_later_is_kept_as_it_is_named() {
 }
 
 #[test]
+fn a_value_guild_adds_later_fails_neither_its_event_nor_its_batch() {
+    // Who did something, what a party is, how work stood and what moved
+    // it, how an Agent or a connection stands: each a value this version
+    // has never seen, in the events it acts on.
+    let later = json!({"type": "squad", "id": "sqd_01kd2yq6v8w3x5z7a9b1c2d3e7"});
+    let mut offer = event("evt_1", "work_item.offered", offered());
+    offer["actortype"] = json!("automation");
+    offer["data"]["actor"] = json!({"kind": "automation", "id": "aut_1"});
+    offer["data"]["candidates"] = json!([later, {"type": "agent", "id": AGENT}]);
+    offer["data"]["work_item"]["status"] = json!("triaged");
+    offer["data"]["work_item"]["priority"] = json!("whenever");
+    offer["data"]["work_item"]["assignee"] = later.clone();
+    let mut ended = event(
+        "evt_2",
+        "work_item.moved",
+        moved(json!(RUNTIME), "superseded"),
+    );
+    ended["actortype"] = json!("automation");
+    ended["data"]["from"] = json!("triaged");
+    ended["data"]["cause"] = json!("a_cause_from_later");
+    ended["data"]["failure_code"] = json!("a_code_from_later");
+    ended["data"]["run"]["holder"] = later.clone();
+    let agent = json!({"id": AGENT, "revision": 5, "fields": ["state", "a_field_from_later"],
+        "runtime_id": RUNTIME, "state": "suspended", "owner": later,
+        "supports": ["a_feature_from_later"]});
+    let connection = json!({"runtime_id": RUNTIME, "revision": 3,
+        "scopes": ["a_scope_from_later"], "connected": true, "delivery_state": "throttled"});
+    let stopped = json!({"id": WORKSPACE, "revision": 9, "fields": ["stopped"],
+        "state": "frozen", "stopped": true, "stopped_by": {"kind": "automation"}});
+    let read = batch(&[
+        offer,
+        ended,
+        event("evt_3", "agent.updated", agent),
+        event("evt_4", "connection.updated", connection),
+        event("evt_5", "workspace.updated", stopped),
+        // A kind of event from later, among them.
+        event("evt_6", "squad.updated", json!({"kind": "automation"})),
+    ]);
+    let expected = vec![
+        kept(
+            "evt_1",
+            GuildWorkChange::WorkOffered {
+                work_item_id: WORK.into(),
+                candidates: vec![AGENT.into()],
+            },
+        ),
+        kept(
+            "evt_2",
+            GuildWorkChange::RunEnded {
+                work_item_id: WORK.into(),
+                run_id: RUN.into(),
+                state: "superseded".into(),
+            },
+        ),
+        // How the Agent stands is asked of Guild, not read from this.
+        kept(
+            "evt_3",
+            GuildWorkChange::AgentChanged {
+                agent_id: AGENT.into(),
+            },
+        ),
+        kept("evt_4", GuildWorkChange::ConnectionChanged),
+        kept(
+            "evt_5",
+            GuildWorkChange::WorkspaceStopChanged { stopped: true },
+        ),
+    ];
+    assert_eq!((read.ignored, read.unreadable), (1, 0));
+    assert_eq!(read.events, expected);
+    assert!(read.events.iter().all(GuildWorkEvent::storable));
+}
+
+#[test]
 fn only_this_runtimes_agents_among_the_candidates_are_kept() {
     let mut data = offered();
     data["candidates"] = json!([
