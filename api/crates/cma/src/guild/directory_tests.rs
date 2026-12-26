@@ -144,6 +144,28 @@ impl ProducerTokenProvider for Tokens {
     }
 }
 
+/// A server that answers every call with the next of `replies`, and
+/// keeps what it was sent.
+async fn serve(
+    replies: Vec<Reply>,
+) -> (
+    Arc<Script>,
+    std::net::SocketAddr,
+    tokio::task::JoinHandle<()>,
+) {
+    let script = Arc::new(Script {
+        replies: Mutex::new(replies.into()),
+        heard: Mutex::default(),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = Router::new()
+        .fallback(any(answer))
+        .with_state(script.clone());
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (script, address, task)
+}
+
 /// A server in Guild's place under a path of its own, and this service's
 /// client for it.
 struct Guild {
@@ -165,16 +187,7 @@ impl Guild {
     }
 
     async fn within(replies: Vec<Reply>, within: Duration) -> Self {
-        let script = Arc::new(Script {
-            replies: Mutex::new(replies.into()),
-            heard: Mutex::default(),
-        });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let app = Router::new()
-            .fallback(any(answer))
-            .with_state(script.clone());
-        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let (script, address, task) = serve(replies).await;
         let base = format!("http://{address}/guild/").parse().unwrap();
         let tokens = Arc::new(Tokens::default());
         let client =
@@ -753,6 +766,84 @@ async fn what_is_written_down_names_the_refusal_and_nothing_either_side_sent() {
 
 #[path = "desk_tests.rs"]
 mod desk;
+
+/// A server in the place of Guild and of the identity source this
+/// service asks for its token, for a test elsewhere in this crate that
+/// follows one piece of work to its Agent. This service asks for its
+/// token as it does when deployed, and is given `granted`. The server
+/// then knows this service, lists the share it is asked to as taking
+/// work, has no other work open when it is asked, and gives the work it
+/// is asked for.
+pub(crate) struct WorkingGuild {
+    script: Arc<Script>,
+    client: Arc<GuildAgentDirectory>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for WorkingGuild {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl WorkingGuild {
+    pub(crate) async fn giving(
+        account: (&str, &str),
+        granted: &str,
+        agent_ref: &str,
+        work: Value,
+    ) -> Self {
+        use crate::producer_token::{oauth::ClientCredentialsProvider, TokenAsk};
+        let given = json!({"access_token": granted, "token_type": "Bearer", "expires_in": 3600});
+        let listed = json!({"id": agent_ref, "state": "active"});
+        let replies = vec![
+            reply(200, Some(JSON), given),
+            reply(200, Some(JSON), json!({"items": []})),
+            reply(200, Some(JSON), listed),
+            reply(200, Some(JSON), json!({"items": []})),
+            reply(201, Some(JSON), work),
+        ];
+        let (script, address, task) = serve(replies).await;
+        let origin = format!("http://{address}/").parse().unwrap();
+        let ask = TokenAsk {
+            scope: None,
+            audience: None,
+            user_agent: "CMA-Guild/1",
+            logged_as: "Guild service token refresh",
+        };
+        let (id, proof) = account;
+        let tokens = ClientCredentialsProvider::asking(&origin, id.into(), proof.into(), ask);
+        let base = format!("http://{address}/guild/").parse().unwrap();
+        let within = Duration::from_secs(5);
+        let client =
+            GuildAgentDirectory::build(base, RUNTIME.into(), tokens.unwrap(), within, false);
+        Self {
+            script,
+            client: Arc::new(client.unwrap()),
+            task,
+        }
+    }
+
+    pub(crate) fn client(&self) -> Arc<GuildAgentDirectory> {
+        self.client.clone()
+    }
+
+    /// The id Guild knows this service by.
+    pub(crate) fn runtime_id(&self) -> String {
+        RUNTIME.into()
+    }
+
+    /// Each call it was sent, in order: where to, with which headers,
+    /// and what.
+    pub(crate) fn heard(&self) -> Vec<String> {
+        let heard = self.script.heard.lock().unwrap();
+        let calls = heard.iter().map(|call| {
+            let (address, headers, body) = (&call.address, &call.headers, &call.body);
+            format!("{address} {headers:?} {body}")
+        });
+        calls.collect()
+    }
+}
 
 #[tokio::test]
 async fn how_a_listed_agent_stands_is_read_as_this_service_and_only_from_what_guild_says() {
