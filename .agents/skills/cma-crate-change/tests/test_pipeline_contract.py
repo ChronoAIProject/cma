@@ -119,6 +119,32 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(details.crates, ["left", "right"])
             self.assertEqual(details.affected, ["left", "right"])
 
+    def test_acceptance_images_follow_the_crate_and_keep_the_base_paths(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            data = root / "skill/data"
+            data.mkdir(parents=True)
+            (data / "product-inputs.json").write_text(json.dumps({
+                "shared_paths": [], "test_programs": [],
+                "image_packages": {"left-image": ["left"], "right-image": ["right"]},
+            }), encoding="utf-8")
+            deployment = root / ".github/scripts/deployables.json"
+            deployment.parent.mkdir(parents=True)
+            deployment.write_text("{}", encoding="utf-8")
+            checkout = SimpleNamespace(root=root, skill=data.parent, revision=lambda _: "head")
+            packages = {name: {"manifest_path": str(root / f"api/crates/{name}/Cargo.toml"),
+                               "targets": [], "dependencies": []} for name in ("left", "right")}
+            paths = {"api/crates/right/src/lib.rs"}
+            for wide in (False, True):
+                with self.subTest(wide=wide), patch("scope.changed", return_value=(paths, wide)), \
+                        patch("scope.literal_reads", return_value=set()):
+                    details = select(checkout, packages, "base", ["left"], "acceptance")
+                    self.assertEqual(details.crates, ["left"])
+                    self.assertEqual(details.affected, ["left"])
+                    self.assertEqual(details.images, ["left-image"])
+                    self.assertEqual(details.paths, sorted(paths))
+                    self.assertEqual(details.base, "base")
+
     def test_agreement_precedes_exploration_across_owners(self):
         agreement = {"id": "store-check", "phase": "agreement", "owners": ["store"]}
         exploration = {"id": "search", "phase": "exploration", "owners": ["protocol"], "agreement": ["store-check"]}

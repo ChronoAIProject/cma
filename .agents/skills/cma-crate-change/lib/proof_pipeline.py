@@ -328,7 +328,10 @@ class Session:
 
         coverage = {}
         for model in read_models(self.checkout.root).values():
-            record, _ = load_coverage(self.checkout.root, model)
+            try:
+                record, _ = load_coverage(self.checkout.root, model)
+            except FileNotFoundError as error:
+                raise Refusal("MODEL-INPUT", f"{model.id}: missing {model.coverage}") from error
             coverage[model.id] = set(record["crates"])
         for name, row in self.current_registry.items():
             if name in accepted:

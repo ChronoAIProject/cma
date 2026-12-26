@@ -171,13 +171,18 @@ def select(checkout, packages, base, names, mode):
         require(set(names) <= set(packages), "CLI-OPTIONS", f"Unknown packages: {sorted(set(names) - set(packages))}")
         if mode == "acceptance":
             direct = set(names)
+            reason = "acceptance of the named crate"
         else:
             direct.update(names)
     affected = closure(direct, graph.reverse)
     require(affected or not any(path.endswith(".rs") for path in paths),
             "INPUT-FORMAT", "Rust source changed but selected no product packages")
-    shipped = {owner for path in paths if "/src/" in path and (owner := graph.owner(path))} | shipped_lock
+    if mode == "acceptance":
+        shipped = direct
+    else:
+        shipped = {owner for path in paths if "/src/" in path and (owner := graph.owner(path))} | shipped_lock
+    all_images = full and mode != "acceptance"
     images = [name for name, roots in known_images.items()
-              if full or shipped & closure(roots, graph.production)]
+              if all_images or shipped & closure(roots, graph.production)]
 
     return Selection(base, head, sorted(paths), sorted(direct), sorted(affected), sorted(set(images)), full, reason)

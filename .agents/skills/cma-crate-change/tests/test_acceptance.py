@@ -67,6 +67,15 @@ class ReviewInputs(unittest.TestCase):
             self.session.current_registry["sample"]["models"] = "example"
             self.session.acceptance_counts()
 
+    def test_accepted_crate_reports_missing_model_coverage(self):
+        self.session.current_registry = {"sample": {"proved": "0", "models": "example"}}
+        self.session.checkout.root = self.path.parent
+        model = SimpleNamespace(id="example", coverage=Path("models/example/coverage.json"))
+        with patch("model_inputs.read_registry", return_value={model.id: model}):
+            with self.assertRaisesRegex(Refusal, "example: missing models/example/coverage.json") as raised:
+                self.session.acceptance_counts()
+        self.assertEqual(raised.exception.code, "MODEL-INPUT")
+
     def test_absent_execution(self):
         self.refused()
 
