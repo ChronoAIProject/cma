@@ -24,6 +24,7 @@ and tools under `api/target/cma-crate-change/tools/` and verifies the checksums
 of the release downloads recorded in [tool-pins.json](data/tool-pins.json).
 Setup gets Rust through rustup and builds tools with no release binary from
 locked crates.io sources. It installs Temurin Java and TLC for the model phase.
+Set `CMA_PYTHON` only to select a specific Python 3.11.4 or later executable.
 
 ```sh
 # example: setup
@@ -197,8 +198,9 @@ applies. See [models and source mapping](references/models.md).
 Use the actual target commit, including changes in the working tree and any
 new source files. `--crate` adds a package to the affected set. Boundary
 direction covers the workspace on every check.
-`--write` refreshes generated coverage after successful verification. Review the
-coverage diff with the code, tests and proof inputs.
+`--write` refreshes generated coverage after successful verification. To refresh
+coverage in a diagnostic run, use `--phase proofs`. Review the coverage diff with
+the code, tests and proof inputs.
 
 ```sh
 # example: check-write

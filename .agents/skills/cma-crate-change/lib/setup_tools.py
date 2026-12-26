@@ -97,15 +97,25 @@ def binaries(root, bin_dir, cache):
 
 
 def verify_installed(checkout):
-    root = checkout.tools
+    root = checkout.tools.resolve()
     ready = root / "setup-complete"
-    require(ready.is_file() and ready.read_text().strip() == pin_id(), "TOOL-PIN",
+    require(ready.is_file() and ready.read_text(encoding="utf-8").strip() == pin_id(), "TOOL-PIN",
             "The referenced installation must match the current tool pins")
-    for command in ("cargo", "rustc", "rustdoc", "cargo-nextest", "cargo-mutants", "java"):
-        require((root / "bin" / command).is_file(), "TOOL-PIN", f"Missing setup tool {command}")
-    java = root / "bin/java"
-    require(java.resolve().is_relative_to(root.resolve() / "jre"), "TOOL-PIN",
+    for name in ("bin/rustup", "bin/cargo", "bin/rustc", "bin/rustdoc", "bin/rustfmt", "bin/cargo-fmt",
+                 "bin/cargo-clippy", "bin/clippy-driver", "bin/rust-analyzer", "bin/cargo-nextest",
+                 "bin/cargo-mutants", "bin/cargo-public-api", "bin/cargo-semver-checks", "bin/cargo-deny",
+                 "bin/java", "verus/verus", "verus/z3"):
+        command = root / name
+        require(command.is_file() and os.access(command, os.X_OK), "TOOL-PIN",
+                f"Missing or non-executable setup tool {name}")
+    require((root / "bin/java").resolve().is_relative_to(root / "jre"), "TOOL-PIN",
             "The Java launcher must resolve inside the referenced installation")
+    release, digest = DATA["artifacts"]["common"]["tlc"]
+    jar = root / "downloads" / release.rsplit("/", 1)[1]
+    require(jar.is_file(), "TOOL-PIN", f"Missing setup artifact {jar.name}")
+    with jar.open("rb") as source:
+        require(hashlib.file_digest(source, "sha256").hexdigest() == digest, "TOOL-PIN",
+                f"SHA-256 mismatch for cached {jar.name}")
     return True
 
 

@@ -315,7 +315,7 @@ class WatchdogTests(RefusalTests):
             " print(err.code, err); sys.exit(7)\n"
         )
         env = dict(os.environ, PYTHONPATH=str(Path(mutations.__file__).parent))
-        child = subprocess.Popen([sys.executable, "-c", guard], stdout=subprocess.PIPE,
+        child = subprocess.Popen([sys.executable, "-B", "-c", guard], stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, env=env, text=True)
         try:
             deadline = time.monotonic() + 3

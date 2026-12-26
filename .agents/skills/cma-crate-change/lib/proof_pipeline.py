@@ -216,7 +216,7 @@ class Session:
             raise Refusal(first["code"], "\n".join(f"[{item['code']}] {item['detail']}"
                                                   for item in map(diagnostic, self.errors)), review=self.reviews)
         if phase == "inventory":
-            if not self.writing and self.mode != "diagnostic":
+            if (diagnostic_only or not self.writing) and self.mode != "diagnostic":
                 for item in self.prepared.values():
                     compare(item.directory, item.rows, static=True)
             return {"crates": self.measures, "review": self.reviews}

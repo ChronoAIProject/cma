@@ -3,13 +3,25 @@ set -eu
 skill=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 root=$(CDPATH= cd -- "$skill/../../.." && pwd -P)
 tools="$root/api/target/cma-crate-change/tools"
-if [ -z "${CMA_PYTHON:-}" ] && [ -x "$tools/python/bin/python3" ] &&
+
+usable_python() {
+    [ -n "$1" ] && command -v "$1" >/dev/null 2>&1 &&
+        "$1" -c 'import sys; sys.exit(sys.version_info < (3, 11, 4))' >/dev/null 2>&1
+}
+
+if [ "${CMA_PYTHON+x}" ]; then
+    if usable_python "$CMA_PYTHON"; then
+        exec "$CMA_PYTHON" -B "$skill/lib/entry.py" "$@"
+    fi
+    printf '%s\n' '[TOOL-PIN] CMA_PYTHON must name a working Python 3.11.4 or later executable.' >&2
+    exit 1
+fi
+if [ -x "$tools/python/bin/python3" ] &&
     "$tools/python/bin/python3" -c 'import sys; sys.exit(sys.version_info[:3] != (3, 14, 11))'; then
     exec "$tools/python/bin/python3" -B "$skill/lib/entry.py" "$@"
 fi
-for python in "${CMA_PYTHON:-python3}" python3.14 python3.13 python3.12 python3.11; do
-    if command -v "$python" >/dev/null 2>&1 &&
-        "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11, 4))'; then
+for python in python3 python3.14 python3.13 python3.12 python3.11; do
+    if usable_python "$python"; then
         exec "$python" -B "$skill/lib/entry.py" "$@"
     fi
 done

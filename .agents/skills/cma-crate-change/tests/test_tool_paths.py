@@ -1,8 +1,12 @@
 """Check source selection and paths across the caller and tool directories."""
 
 from contextlib import chdir, redirect_stdout
+import hashlib
 from io import StringIO
+import os
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -12,10 +16,70 @@ import cli
 import model_drift
 from context import Checkout
 from model_inputs import SKILL
+from refusals import Refusal
 from scope import Graph
+from setup_tools import verify_installed
+from tool_pins import DATA, pin_id
 
 
 class ToolPathTests(unittest.TestCase):
+    def test_shared_setup_checks_executables_and_tlc_digest(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            installation = root / "installed"
+            checkout = SimpleNamespace(tools=root / "tools")
+            checkout.tools.symlink_to(installation, target_is_directory=True)
+            tools = ("bin/rustup", "bin/cargo", "bin/rustc", "bin/rustdoc", "bin/rustfmt", "bin/cargo-fmt",
+                     "bin/cargo-clippy", "bin/clippy-driver", "bin/rust-analyzer", "bin/cargo-nextest",
+                     "bin/cargo-mutants", "bin/cargo-public-api", "bin/cargo-semver-checks", "bin/cargo-deny",
+                     "jre/bin/java", "verus/verus", "verus/z3")
+            for name in tools:
+                command = installation / name
+                command.parent.mkdir(parents=True, exist_ok=True)
+                command.write_text("#!/bin/sh\nexit 99\n", encoding="utf-8")
+                command.chmod(0o755)
+            (installation / "bin/java").symlink_to("../jre/bin/java")
+            (installation / "setup-complete").write_text(pin_id() + "\n", encoding="utf-8")
+            jar = installation / "downloads/tla2tools.jar"
+            jar.parent.mkdir()
+            jar.write_bytes(b"fixture jar")
+            digest = hashlib.sha256(jar.read_bytes()).hexdigest()
+            with patch.dict(DATA["artifacts"]["common"], tlc=["fixture/tla2tools.jar", digest]):
+                self.assertTrue(verify_installed(checkout))
+                for name in ("bin/cargo-public-api", "bin/cargo-semver-checks", "bin/cargo-deny",
+                             "verus/verus", "verus/z3", "downloads/tla2tools.jar"):
+                    with self.subTest(name=name):
+                        path = installation / name
+                        alternate = path.rename(path.with_suffix(".hidden"))
+                        try:
+                            with self.assertRaisesRegex(Refusal, path.name) as raised:
+                                verify_installed(checkout)
+                            self.assertEqual(raised.exception.code, "TOOL-PIN")
+                        finally:
+                            alternate.rename(path)
+                jar.write_bytes(b"modified fixture jar")
+                with self.assertRaisesRegex(Refusal, "SHA-256 mismatch"):
+                    verify_installed(checkout)
+
+    def test_python_override_requires_a_working_supported_interpreter(self):
+        launcher = Path(__file__).resolve().parents[1] / "cma-crate-change"
+        with TemporaryDirectory() as directory:
+            old = Path(directory) / "old python"
+            old.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+            old.chmod(0o755)
+            for override in ("", str(old), str(old.with_name("missing python")), sys.executable):
+                with self.subTest(override=override):
+                    result = subprocess.run(
+                        [launcher, "explain", "INV-UNMARKED"], cwd=directory,
+                        env=dict(os.environ, CMA_PYTHON=override), capture_output=True, text=True, timeout=10,
+                    )
+                    if override == sys.executable:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("[INV-UNMARKED]", result.stdout)
+                    else:
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn("[TOOL-PIN] CMA_PYTHON", result.stderr)
+
     def test_relative_logic_file_is_relative_to_the_caller(self):
         with TemporaryDirectory() as directory, chdir(directory):
             root = Path.cwd()

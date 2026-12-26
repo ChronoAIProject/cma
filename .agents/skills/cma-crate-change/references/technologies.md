@@ -26,7 +26,7 @@ clean checkout for a reproducible comparison.
 | Start a crate | `"$tool" scaffold crate --crate "$new_package"` | Supply the four charter sections, manifest, workspace membership and permitted edges. |
 | Start a rule | `"$tool" scaffold function --crate "$package" --function "$function" --control "$control"` | Use the full item identity. Fill the contract, clients, patches and tests before running the check. |
 | Compare | `"$tool" check --base "$base" --json` | In comparisons `--crate "$package"` adds a package. It preserves the affected set. |
-| Refresh coverage | `"$tool" check --base "$base" --write` | Inspect the generated diff and rerun without `--write`. |
+| Refresh coverage | `"$tool" check --base "$base" --write` | Only the proofs phase accepts `--write` in a diagnostic run. Inspect the generated diff and rerun without `--write`. |
 | Diagnose | `"$tool" check --base "$base" --phase "$phase" --json` | This requests a single diagnostic phase. Exploration also runs registered store prerequisites. A diagnostic cannot establish a full comparison. |
 | Check a branch | `"$tool" check --push --base "$base" --json` | Use the prior tip. Run the full tree, including registered models. Mutation runs in comparisons and acceptance. |
 | Assess a package | `"$tool" check --accept --crate "$package" --review-input "$review_file" --json` | Require complete coverage, every applicable suite, full mutation and separate independent review. |
@@ -46,6 +46,7 @@ and any failing path with the review. Keep run logs outside source control.
 Use native Linux x86-64 or macOS arm64 with a POSIX shell, Git, rustup, a C
 toolchain, curl, tar and unzip. The launcher uses Python 3.11.4 or later or
 bootstraps CPython 3.14.11 using the digests in the [entry executable](../cma-crate-change).
+An explicit `CMA_PYTHON` must name a working Python 3.11.4 or later.
 Setup needs network access and space for checkout-local Cargo and rustup homes.
 See [the tool pins](../data/tool-pins.json) for the remaining artifacts and SHA-256 digests.
 Repeat setup after changing the pins. Verify both cold and repeat installs.

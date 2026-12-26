@@ -46,6 +46,8 @@ def plan(checkout, args):
     require(not args.accept or len(args.crate) == 1, "CLI-OPTIONS", "Acceptance requires exactly one crate")
     require(not args.review_input or args.accept, "CLI-OPTIONS", "Only acceptance uses --review-input")
     require(not (args.accept and args.phase), "CLI-OPTIONS", "Acceptance requires every selected check")
+    require(not getattr(args, "write", False) or args.phase in (None, "proofs"), "CLI-OPTIONS",
+            "--write requires the proofs phase. Use --phase proofs or run the full check.")
     require(args.base or mode == "acceptance", "CLI-OPTIONS", "Supply --base with the comparison or prior push tip")
     if args.accept and getattr(args, "command", None) == "check":
         require(args.review_input and args.review_input.is_file(), "ACCEPT-REVIEW",

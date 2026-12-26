@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from audit import result_names
 import boundary_pipeline
+from cli import parser
 from generate import OBLIGATIONS, generate, source_marker
 from inventory import Function, Inventory
 from nextest_evidence import executed
@@ -22,6 +23,12 @@ from scope import Selection, select
 
 
 class ContractTests(unittest.TestCase):
+    def test_diagnostic_write_requires_the_proofs_phase(self):
+        args = parser().parse_args(["check", "--base", "HEAD", "--phase", "inventory", "--write"])
+        with self.assertRaisesRegex(Refusal, "--write requires the proofs phase") as raised:
+            pipeline.plan(None, args)
+        self.assertEqual(raised.exception.code, "CLI-OPTIONS")
+
     def test_direction_failure_keeps_shared_name_findings(self):
         sample = {"metadata": {"cma": {"draft": False}}}
         direction = Refusal("BOUNDARY-DIRECTION", "Invalid layer edge")
