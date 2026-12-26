@@ -264,3 +264,51 @@ class VocabularyTests(unittest.TestCase):
             self.assertEqual(list(source("common", package)), [
                 "F3 common/src/linked:1: unresolved symlinked source directory",
             ])
+
+    def test_dereferenced_format_literals_require_resolution(self):
+        for call in ('format!("{}{}", *&"ga", *&"teway")',
+                     'format_args!("{}{}", *&"ga", *&"teway")'):
+            with self.subTest(call=call):
+                errors = self.findings(f"fn read() {{ let _ = {call}; }}")
+                self.assertEqual(len(errors), 1)
+                self.assertIn(f"unresolved {call.split('!')[0]}! value", errors[0])
+        self.assertEqual(self.findings(
+            'fn read(value: &&str) { let _ = format!("{}", *value); }'), [])
+
+    def test_array_receivers_with_parentheses_or_function_pointer_types(self):
+        for call in (
+            '(["ga", "teway"]).join("")',
+            '((["ga", "teway"])).join::<&str>("")',
+            'opaque!(((["ga", "teway"])).join::<&str>(""))',
+            'opaque!(match true { _ => (["ga", "teway"]).concat() })',
+            'opaque!([vec![(|| "ga") as fn() -> &\'static str], '
+            'vec![(|| "teway") as fn() -> &\'static str]].concat::<fn() -> &\'static str>())',
+        ):
+            with self.subTest(call=call):
+                self.assertEqual(self.findings(f"fn read() {{ let _ = {call}; }}"), [
+                    "F3 common/lib.rs:1: unresolved string construction (literal array method call)",
+                ])
+        for call in (
+            'opaque!((values[0]).join(""))',
+            'opaque!(make(["ga", "teway"]).join(""))',
+            'opaque!(make::<&str>(["ga", "teway"]).join(""))',
+            'opaque!(make!(["ga", "teway"]).join(""))',
+            'opaque!(make!["ga", "teway"].join(""))',
+            'opaque!((["ga", "teway"],).join(""))',
+        ):
+            with self.subTest(call=call):
+                self.assertEqual(self.findings(f"fn read() {{ let _ = {call}; }}"), [])
+
+    def test_unterminated_block_doc_comments_report_f3_findings(self):
+        for opening in ("/**", "/*!"):
+            with self.subTest(opening=opening):
+                self.assertEqual(self.findings(
+                    f'{opening} outer /* nested */ const LABEL: &str = "gateway";'), [
+                    "F3 common/lib.rs:1: invalid Rust comment (unterminated block comment)",
+                ])
+                self.assertEqual(self.findings(f"{opening} outer /* nested */ done */\n"
+                                              "fn read() {}"), [])
+
+        self.assertEqual(self.findings('#[doc(/*! unclosed\nconst LABEL: &str = "gateway";'), [
+            "F3 common/lib.rs:1: invalid Rust comment (unterminated block comment)",
+        ])

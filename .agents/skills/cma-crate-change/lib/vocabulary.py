@@ -21,6 +21,7 @@ def words(name, forbidden):
 
 STRINGS = {"STRING", "BYTE_STRING", "C_STRING"}
 TRIVIA = {"WHITESPACE", "COMMENT"}
+COMMENTS = {"COMMENT", "OUTER_DOC_COMMENT", "INNER_DOC_COMMENT"}
 DELIMITERS = {"L_PAREN": "R_PAREN", "L_BRACK": "R_BRACK", "L_CURLY": "R_CURLY"}
 PATH_SEGMENTS = {"IDENT", "CRATE_KW", "SELF_KW", "SUPER_KW"}
 EXPANSION_REQUIRED = {"concat_bytes", "env", "option_env", "stringify"}
@@ -205,6 +206,8 @@ def format_fragment(arg):
     while arg:
         if arg[0]["kind"] == "AMP":
             arg = arg[2:] if arg[1:2] and arg[1]["kind"] == "MUT_KW" else arg[1:]
+        elif arg[0]["kind"] == "STAR":
+            arg = arg[1:]
         elif len(arg) == 1 and arg[0]["kind"] == "TOKEN_TREE":
             group = significant(arg[0])
             if (len(group) < 2 or (group[0]["kind"], group[-1]["kind"]) not in {
@@ -344,34 +347,59 @@ def match_literal(value, forbidden):
         return f"forbidden service literal ({', '.join(matched)})"
 
 
+def without_parentheses(node):
+    while node["kind"] in {"PAREN_EXPR", "TOKEN_TREE"}:
+        children = significant(node)
+        if (len(children) != 3 or children[0]["kind"] != "L_PAREN"
+                or children[2]["kind"] != "R_PAREN"):
+            break
+        node = children[1]
+    return node
+
+
+def after_turbofish(children, start):
+    """Find the next token after a turbofish in an opaque token tree."""
+    if [t["kind"] for t in children[start:start + 3]] != ["COLON", "COLON", "L_ANGLE"]:
+        return start
+    depth = 1
+    for pos in range(start + 3, len(children)):
+        token = children[pos]
+        if token["kind"] == "L_ANGLE":
+            depth += 1
+        elif token["kind"] == "R_ANGLE":
+            previous = children[pos - 1]
+            if previous["kind"] == "MINUS" and previous["end"][0] == token["start"][0]:
+                continue  # The greater-than in a function-pointer return arrow.
+            depth -= 1
+            if depth == 0:
+                return pos + 1
+    return len(children)
+
+
 def literal_array_calls(node):
-    """Recognize a direct array receiver in parsed expressions and opaque macro arguments."""
+    """Recognize literal array receivers in parsed expressions and macro arguments."""
     if node["kind"] not in {"METHOD_CALL_EXPR", "TOKEN_TREE"}:
         return
     children = significant(node)
-    for index, array in enumerate(children[:-2]):
+    in_macro = node["kind"] == "TOKEN_TREE"
+    generic_followers = set()
+    for index, receiver in enumerate(children[:-2]):
+        if in_macro and receiver["kind"] == "COLON":
+            end = after_turbofish(children, index)
+            if end > index:
+                generic_followers.add(end)
         dot, method = children[index + 1], children[index + 2]
         if dot["kind"] != "DOT" or method["kind"] not in {"NAME_REF", "IDENT"}:
             continue
-        if node["kind"] == "TOKEN_TREE":
-            # An identifier or group before the bracket can make it an index.
-            if index and children[index - 1]["kind"] in {"IDENT", "SELF_KW", "TOKEN_TREE"}:
+        array = without_parentheses(receiver)
+        if in_macro:
+            # A preceding path, group, or bang can make the group a call or index.
+            if index and (children[index - 1]["kind"] in {"IDENT", "SELF_KW", "TOKEN_TREE", "BANG"}
+                          or index in generic_followers):
                 continue
             if array["kind"] != "TOKEN_TREE" or array["children"][0]["kind"] != "L_BRACK":
                 continue
-            pos = index + 3
-            if pos + 2 < len(children) and [c["kind"] for c in children[pos:pos + 3]] == ["COLON", "COLON", "L_ANGLE"]:
-                depth = 0
-                pos += 2
-                while pos < len(children):
-                    if children[pos]["kind"] == "L_ANGLE":
-                        depth += 1
-                    elif children[pos]["kind"] == "R_ANGLE":
-                        depth -= 1
-                        if depth == 0:
-                            pos += 1
-                            break
-                    pos += 1
+            pos = after_turbofish(children, index + 3)
             if (pos >= len(children) or children[pos]["kind"] != "TOKEN_TREE"
                     or children[pos]["children"][0]["kind"] != "L_PAREN"):
                 continue
@@ -379,13 +407,13 @@ def literal_array_calls(node):
             continue
         if (any(t["text"].removeprefix("r#") in {"join", "concat"} for t in tokens(method))
                 and any(t["kind"] in STRINGS for t in tokens(array))):
-            yield array["start"][1] + 1
+            yield receiver["start"][1] + 1
 
 
 def literals(node, forbidden, path, root, in_macro=False):
     kind = node["kind"]
     line = node["start"][1] + 1
-    if kind == "COMMENT":
+    if kind in COMMENTS:
         if not block_comment_closed(node["text"]):
             yield "invalid Rust comment (unterminated block comment)", line
         return
@@ -407,6 +435,11 @@ def literals(node, forbidden, path, root, in_macro=False):
     if kind == "ATTR":
         first_name = next((t["text"] for t in tokens(node) if t["kind"] == "IDENT"), None)
         if first_name == "doc":
+            # Documentation values are exempt. A malformed comment can still
+            # swallow the Rust source after the attribute.
+            for token in tokens(node):
+                if token["kind"] in COMMENTS:
+                    yield from literals(token, forbidden, path, root, in_macro)
             return
 
     if value_macro_binding(node):
