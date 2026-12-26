@@ -93,6 +93,19 @@ def catalog(checkout, packages):
     return cases, requirements
 
 
+def store_checks(cases, required, initial):
+    """Collect the full set of agreement cases, including other store owners."""
+    checks = set(initial)
+    todo = list(checks)
+    while todo:
+        for owner in cases[todo.pop()]["owners"]:
+            for key in required.get(owner, ()):
+                if key not in checks:
+                    checks.add(key)
+                    todo.append(key)
+    return checks
+
+
 def selected(checkout, packages, selection, phase):
     cases, requirements = catalog(checkout, packages)
     owners = set(selection.crates) | set(selection.affected)
@@ -101,36 +114,36 @@ def selected(checkout, packages, selection, phase):
     ids = {key for key in direct if cases[key]["phase"] == phase}
     prerequisites = set()
     if phase in {"agreement", "exploration"}:
-        # The test dependency can cross packages without a Cargo edge. A
-        # changed store selects its consumers, then all their prerequisites.
-        searches = {key for key, row in cases.items() if row["phase"] == "exploration"
-                    and (key in direct or direct.intersection(row.get("agreement", [])))}
-        prerequisites = {item for key in searches for item in cases[key].get("agreement", [])}
-        if phase == "exploration":
-            ids = searches
-        # Include other required checks of the store contract even in a
-        # standalone exploration. Do not pull in searches for unchanged stores.
-        stores = set()
-        while True:
-            new = {owner for key in prerequisites for owner in cases[key]["owners"]} - stores
-            if not new:
-                break
-            stores.update(new)
-            for rule in requirements:
-                if rule["phase"] == "agreement" and rule["owner"] in new:
-                    prerequisites.update(rule["checks"])
+        required = {}
+        for rule in requirements:
+            if rule["phase"] == "agreement":
+                required.setdefault(rule["owner"], set()).update(rule["checks"])
+        # Each search depends on its entire store contract. Compare that
+        # contract to the original change, never to another search's inputs.
+        for key, row in cases.items():
+            if row["phase"] != "exploration":
+                continue
+            checks = store_checks(cases, required, row.get("agreement", []))
+            if key in direct or direct.intersection(checks):
+                prerequisites.update(checks)
+                if phase == "exploration":
+                    ids.add(key)
         if phase == "agreement":
-            owners.update(stores)
-            ids.update(prerequisites)
+            ids = store_checks(cases, required, ids | prerequisites)
             prerequisites.clear()
+            owners.update(owner for key in ids for owner in cases[key]["owners"])
+    # An open rule has no suite ID to filter by. Check every reached owner
+    # for these gaps. A named rule on an unchanged package can also list
+    # independent checks that were outside the change.
+    reached = owners | {owner for key in ids for owner in cases[key]["owners"]}
     pending = []
     for rule in requirements:
-        if rule["phase"] != phase or rule["owner"] not in owners:
+        owner = rule["owner"]
+        if rule["phase"] != phase or owner not in reached:
             continue
-        ids_for_rule = set(rule.get("checks", []))
-        owned = {key for key in ids if rule["owner"] in cases[key]["owners"]}
-        if not ids_for_rule or not ids_for_rule <= owned:
-            pending.append(f"{rule['owner']}: {rule['rule']}")
+        owned = {key for key in ids if owner in cases[key]["owners"]}
+        if not rule["checks"] or (owner in owners and not set(rule["checks"]) <= owned):
+            pending.append(f"{owner}: {rule['rule']}")
     return [cases[key] for key in sorted(prerequisites) + sorted(ids)], pending
 
 

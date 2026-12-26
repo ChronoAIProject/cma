@@ -46,8 +46,11 @@ an `agreement` check. The tool runs those checks before the search, including
 when diagnosing exploration on its own. A change to the package that hosts
 an agreement check or owns its rule also selects the searches that rely on
 it, even across packages with no Cargo dependency. Register the other
-required agreement checks for each store owner. An open store requirement
-blocks the search before any test runs.
+required agreement checks for each store owner. This includes requirements
+of any additional owners reached through a shared agreement check. Changing
+any of these checks selects the dependent search. An open store requirement
+prevents the search from running. An open exploration requirement on a
+selected search's owner also blocks exploration, even on a store-only edit.
 
 The check has to find and execute every named positive case and control. A
 control is a test that passes because it detected the intended bad result in

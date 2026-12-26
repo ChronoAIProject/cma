@@ -375,3 +375,45 @@ class SuiteOwnership(unittest.TestCase):
             expected = ["read", "write"] + (["search"] if phase == "exploration" else [])
             self.assertEqual([row["id"] for row in suites], expected)
             self.assertEqual(pending, [])
+
+    def test_indirect_agreement_host_reselects_the_search(self):
+        for name in ("other", "host", "audit"):
+            self.packages[name] = dict(self.packages["worker"], manifest_path=self.checkout.api / name / "Cargo.toml")
+        joint = dict(self.probe, id="read", package="host", owners=["ledger", "other"])
+        audit = dict(self.probe, id="audit", package="audit", owners=["other"])
+        self.write(self.registry, [self.search(), joint, audit], [
+            dict(self.rule, checks=["write", "read"]),
+            dict(self.rule, owner="other", checks=["read", "audit"]),
+        ])
+        for host in ("host", "audit"):
+            selection = SimpleNamespace(crates=[host], affected=[])
+            for phase in ("agreement", "exploration"):
+                with self.subTest(host=host, phase=phase):
+                    suites, pending = selected(self.checkout, self.packages, selection, phase)
+                    expected = ["audit", "read", "write"] + (["search"] if phase == "exploration" else [])
+                    self.assertEqual([row["id"] for row in suites], expected)
+                    self.assertEqual(pending, [])
+
+    def test_store_change_reports_the_search_owners_open_rule(self):
+        from registered_checks import run
+        from unittest.mock import patch
+
+        rule = dict(self.rule, phase="exploration", owner="worker", checks=[], rule="Check restarts")
+        self.write(self.registry, [self.search()], [rule])
+        selection = SimpleNamespace(crates=["ledger"], affected=[])
+        with patch("registered_checks.run_cases") as execute:
+            with self.assertRaisesRegex(Refusal, "worker: Check restarts") as refused:
+                run(self.checkout, self.packages, selection, "exploration", {})
+            execute.assert_not_called()
+        self.assertEqual(refused.exception.code, "SUITE-MISSING")
+
+    def test_unchanged_store_prerequisite_does_not_select_an_unrelated_search(self):
+        self.packages["other"] = dict(self.packages["worker"], manifest_path=self.checkout.api / "other/Cargo.toml")
+        audit = dict(self.probe, id="audit", package="other", owners=["other"])
+        first = self.search(agreement=["write", "audit"])
+        second = self.search(id="unrelated", agreement=["audit"])
+        self.write(self.registry, [first, second, audit], [dict(self.rule, owner="other", checks=["audit"])])
+        selection = SimpleNamespace(crates=["ledger"], affected=[])
+        suites, pending = selected(self.checkout, self.packages, selection, "exploration")
+        self.assertEqual([row["id"] for row in suites], ["audit", "write", "search"])
+        self.assertEqual(pending, [])
