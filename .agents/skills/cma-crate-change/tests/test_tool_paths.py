@@ -23,6 +23,29 @@ from tool_pins import DATA, pin_id
 
 
 class ToolPathTests(unittest.TestCase):
+    def test_self_test_uses_verified_tools_and_restores_the_callers_environment(self):
+        with TemporaryDirectory() as directory:
+            checkout = Checkout(Path(directory).resolve() / ".agents/skills/cma-crate-change")
+            checkout.api.mkdir()
+            original = Path.cwd()
+            checked = []
+
+            def probe(source):
+                self.assertEqual(checked, [source])
+                self.assertEqual(Path.cwd(), source.api)
+                self.assertEqual(os.environ["RUSTUP_HOME"], str(source.tools / "rustup"))
+                self.assertEqual(os.environ["PATH"].split(os.pathsep)[0], str(source.tools / "bin"))
+                self.assertNotIn("RUSTUP_TOOLCHAIN", os.environ)
+
+            with (patch.dict(os.environ, RUSTUP_HOME="outside", RUSTUP_TOOLCHAIN="outside"),
+                  patch.object(cli.setup_tools, "verify_installed", side_effect=checked.append),
+                  patch.object(cli.pipeline, "module", return_value=SimpleNamespace(run=probe))):
+                self.assertEqual(cli.main(checkout.skill, ["self-test"]), 0)
+                self.assertEqual(checked, [checkout])
+                self.assertEqual(Path.cwd(), original)
+                self.assertEqual(os.environ["RUSTUP_HOME"], "outside")
+                self.assertEqual(os.environ["RUSTUP_TOOLCHAIN"], "outside")
+
     def test_shared_setup_checks_executables_and_tlc_digest(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

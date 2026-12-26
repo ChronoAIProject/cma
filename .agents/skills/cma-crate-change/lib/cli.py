@@ -161,7 +161,9 @@ def main(skill, argv=None):
                     row = catalog[args.code]
                     print(f"[{args.code}] {row['meaning']}\n{row['fix']}")
             case "self-test":
-                pipeline.module("self_test", "skill self-test").run(checkout)
+                setup_tools.verify_installed(checkout)
+                with checkout.activated(installed=True):
+                    pipeline.module("self_test", "skill self-test").run(checkout)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         if "--json" in argv:
             print(json.dumps({"schema": 1, "status": "failed", "review": [], "refusals": [diagnostic(error)]},
