@@ -86,9 +86,10 @@ in coverage or a client assertion. For an unproved data projection, place the
 exact case name in the obligation's `link` field. Use a distinct description
 for each change to a function. A single edit can fail several cases and still
 counts once. The checker validates these links and the passing baseline.
-The independent reviewer must actually apply each edit, observe the specified
-failure and pass the restored run. Keep the patches, review file and execution
-logs outside source control.
+The reported hand-edit total counts validated review rows. The independent
+reviewer must compare the rows with the saved patches, apply each distinct
+edit, observe the named assertion failure and pass the restored run. Keep the
+patches, review file and execution logs outside source control.
 
 The reviewed acceptance entry in `data/accepted.tsv` records the Cargo package
 name, its locked nextest boundary command, the proved-decision count and the

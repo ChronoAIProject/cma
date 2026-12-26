@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
+from nextest_evidence import executed
 from registered_checks import catalog, run_cases
 from refusals import Refusal
 
@@ -24,14 +25,15 @@ class SuiteEvidence(unittest.TestCase):
             self.assertIn("--no-tests=fail", args)
             requested = args[args.index("--features") + 1].split(",") if "--features" in args else []
             self.assertEqual(requested, features or [])
-            rows = []
             names = ["writers"] if omit_control else ["writers", "lost_update"]
+            binary = {"crate": "counter", "test_binary": "revisions", "kind": "test"}
+            rows = [{"type": "suite", "event": "started", "test_count": len(names), "nextest": binary}]
             for name in names:
                 for event in ("started", "ok"):
                     rows.append({"type": "test", "event": event, "name": "counter::revisions$" + name,
                                  "stdout": output_text})
             rows.append({"type": "suite", "event": "ok", "passed": len(names),
-                         "nextest": {"crate": "counter", "test_binary": "revisions", "kind": "test"}})
+                         "failed": 0, "ignored": 0, "nextest": binary})
             output = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
             return SimpleNamespace(returncode=0, stdout=output, stderr="")
 
@@ -114,3 +116,43 @@ class SuiteRegistration(unittest.TestCase):
                 with self.assertRaises(Refusal) as refused:
                     self.read(**changes)
                 self.assertEqual(refused.exception.code, "SUITE-OWNER")
+
+
+class ReceiptSegments(unittest.TestCase):
+    start = {"type": "suite", "event": "started", "test_count": 2,
+             "nextest": {"crate": "counter", "test_binary": "revisions", "kind": "test"}}
+    done = {"type": "suite", "event": "ok", "passed": 1, "failed": 0, "ignored": 1,
+            "nextest": start["nextest"]}
+    visible = {"type": "test", "event": "started", "name": "counter::revisions$valid"}
+    ignored = dict(visible, name="counter::revisions$ignored")
+    passed = dict(visible, event="ok")
+
+    def read(self, rows):
+        return executed("\n".join(map(json.dumps, rows)), "counter", "revisions")
+
+    def test_segments_may_repeat_binary_counts_for_ignored_cases(self):
+        first = [self.start, self.ignored, dict(self.done, passed=0)]
+        last = [self.start, self.visible, self.passed, self.done]
+        self.assertEqual(self.read(first + last), {"valid"})
+        self.assertEqual(self.read(last + first), {"valid"})
+
+    def test_inconsistent_records_are_refused(self):
+        begin, end, start, ok, skip = self.start, self.done, self.visible, self.passed, self.ignored
+        zero = dict(end, passed=0)
+        rows = [begin, start, ok, skip, end]
+        for records in (
+            rows + [zero], rows + [begin], [begin] + rows, rows[1:], rows[:-1],
+            [begin, start, start, ok, skip, end], [begin, start, ok, ok, skip, end],
+            [begin, ok, start, skip, end], [begin, skip, end, begin, start, ok, zero],
+            [begin, start, zero, begin, ok, skip, end], [begin, start, ok, end],
+            rows + [begin, skip, zero], rows + [begin, zero], rows + [start],
+            [begin, start, dict(ok, event="failed"), skip, end],
+            [begin, dict(start, name="other::revisions$valid"), ok, skip, end],
+            [dict(begin, test_count=3)] + rows[1:],
+            *[rows[:-1] + [dict(end, **edit)] for edit in (
+                {"event": "failed"}, {"passed": True}, {"failed": 1}, {"ignored": 0}, {"passed": 2})],
+        ):
+            with self.subTest(records=records):
+                with self.assertRaises(Refusal) as refused:
+                    self.read(records)
+                self.assertEqual(refused.exception.code, "BOUNDARY-RECEIPT")

@@ -148,15 +148,13 @@ class ContractTests(unittest.TestCase):
                 registered_checks.run(None, {}, selected, "exploration", {})
 
     def test_only_passing_named_target_counts(self):
+        target = {"crate": "counter", "test_binary": "revisions", "kind": "test"}
         records = [
-            {"type": "suite", "event": "ok", "passed": 1,
-             "nextest": {"crate": "counter", "test_binary": "revisions", "kind": "test"}},
+            {"type": "suite", "event": "started", "test_count": 2, "nextest": target},
             {"type": "test", "event": "started", "name": "counter::revisions$valid"},
             {"type": "test", "event": "ok", "name": "counter::revisions$valid"},
             {"type": "test", "event": "started", "name": "counter::revisions$ignored"},
-            {"type": "test", "event": "started", "name": "counter::revisions$failed"},
-            {"type": "test", "event": "failed", "name": "counter::revisions$failed"},
-            {"type": "test", "event": "ok", "name": "other::revisions$missing"},
+            {"type": "suite", "event": "ok", "passed": 1, "failed": 0, "ignored": 1, "nextest": target},
         ]
         output = "\n".join(map(json.dumps, records))
         self.assertEqual(executed(output, "counter", "revisions"), {"valid"})

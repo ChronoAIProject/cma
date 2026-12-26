@@ -7,32 +7,58 @@ from pathlib import Path
 import subprocess
 import sys
 
-from refusals import require
+from refusals import Refusal, require
 
 
 def executed(output, package, target):
     prefix = f"{package}::{target}$"
     suite = {"crate": package, "test_binary": target, "kind": "test"}
     starts, passed = set(), set()
-    recorded_passes = 0
-    completed = False
-    # Unicode separators are valid inside strings in LF-delimited JSON.
+    total = ignored = segment = None
+
+    def check(ok):
+        require(ok, "BOUNDARY-RECEIPT", f"Inconsistent nextest events for {package}::{target}")
+
+    def count(row, key):
+        value = row.get(key)
+        check(type(value) is int and value >= 0)
+        return value
+
+    # libtest-json-plus can split a binary into multiple segments. Ignored
+    # cases have only a start. Counts for total and ignored cover the binary,
+    # while each completion reports passes for that segment alone.
     for line in StringIO(output):
-        row = json.loads(line)
-        event = row["event"]
-        if row["type"] == "suite" and row.get("nextest") == suite and event in {"ok", "failed"}:
-            recorded_passes += row["passed"]
-            completed = True
-        if row["type"] != "test" or not row["name"].startswith(prefix):
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError as error:
+            raise Refusal("BOUNDARY-RECEIPT", f"Invalid nextest JSON for {package}::{target}") from error
+        check(isinstance(row, dict))
+        event = row.get("event")
+        if row.get("type") == "suite":
+            check(row.get("nextest") == suite)
+            if event == "started":
+                check(segment is None)
+                size = count(row, "test_count")
+                check(total is None or size == total)
+                total, segment = size, set()
+            else:
+                check(event == "ok" and segment and count(row, "failed") == 0)
+                skipped = count(row, "ignored")
+                check(ignored is None or skipped == ignored)
+                check(count(row, "passed") == len(segment & passed))
+                ignored, segment = skipped, None
             continue
-        name = row["name"][len(prefix):]
+        name = row.get("name")
+        check(segment is not None and row.get("type") == "test" and isinstance(name, str) and name.startswith(prefix))
+        name = name[len(prefix):]
         if event == "started":
+            check(name and name not in starts)
             starts.add(name)
-        elif event == "ok":
-            require(name in starts and name not in passed, "BOUNDARY-RECEIPT", f"Unexpected nextest pass event for {name}")
+            segment.add(name)
+        else:
+            check(event == "ok" and name in segment and name not in passed)
             passed.add(name)
-    require(completed and recorded_passes == len(passed), "BOUNDARY-RECEIPT",
-            f"Missing or inconsistent execution evidence for {package} integration target {target}")
+    check(segment is None and total == len(starts) and ignored == len(starts - passed))
     return passed
 
 
