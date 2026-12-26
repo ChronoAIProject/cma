@@ -242,6 +242,100 @@ class FacadeTests(unittest.TestCase):
             "F1 facade re-export facade::Selected exposes wire::Selected (via adapter)",
         ])
 
+    def test_module_path_through_private_glob_keeps_route_and_explicit_priority(self):
+        facade = document("facade", [1, 2, 3, 4], [
+            {**item(1, "bridge", "module", items=[5]), "visibility": "crate"},
+            {**use(2, "bridge", "self::bridge", 1, glob=True), "visibility": "crate"},
+            use(3, "Named", "deep::Selected", 8),
+            item(4, "Alias", "type_alias",
+                 type={"resolved_path": {"path": "self::deep::Selected", "id": 8, "args": None}}),
+            use(5, "transport", "lower_alias::transport", 7, glob=True),
+        ], {"1": summary(0, "module", "facade", "bridge"),
+            "7": summary(1, "module", "adapter_lib", "transport"),
+            "8": summary(2, "struct", "wire", "Selected"),
+            "9": summary(2, "module", "wire", "direct")}, [(1, "adapter_lib"), (2, "wire")], private=True)
+        adapter = document("adapter_lib", [1], [
+            item(1, "transport", "module", items=[2]),
+            use(2, "deep", "wire::direct", 8),
+        ], {"1": summary(0, "module", "adapter_lib", "transport"),
+            "8": summary(1, "module", "wire", "direct")}, [(1, "wire")], private=True)
+        wire = document("wire", [1, 2], [
+            item(1, "direct", "module", items=[3]),
+            item(2, "Selected", "struct", kind="unit"),
+            use(3, "Selected", "super::Selected", 2),
+        ], {"1": summary(0, "module", "wire", "direct"),
+            "2": summary(0, "struct", "wire", "Selected")}, private=True)
+        inputs = {"adapter_lib": adapter, "wire": wire}
+        self.assertEqual(self.check(facade, inputs), [
+            "F1 facade re-export facade::Named exposes wire::Selected (via adapter)",
+            "F1 facade type-alias facade::Alias exposes wire::Selected (via adapter)",
+        ])
+        facade["index"]["6"] = {**use(6, "deep", "wire::direct", 9), "visibility": "crate"}
+        facade["index"]["0"]["inner"]["module"]["items"].append(6)
+        self.assertEqual(self.check(facade, inputs), [])
+
+    def test_glob_module_shadows_extern_prelude_in_type_path_only(self):
+        facade = document("facade", [1, 2, 3, 4, 5], [
+            {**item(1, "local", "module", items=[6]), "visibility": "crate"},
+            {**use(2, "local", "self::local", 1, glob=True), "visibility": "crate"},
+            use(3, "Local", "self::lower_alias::Selected", 8),
+            use(4, "External", "::lower_alias::transport::Selected", 8),
+            item(5, "Alias", "type_alias",
+                 type={"resolved_path": {"path": "lower_alias::Selected", "id": 8, "args": None}}),
+            use(6, "lower_alias", "wire::direct", 9),
+        ], {"1": summary(0, "module", "facade", "local"),
+            "8": summary(2, "struct", "wire", "Selected"),
+            "9": summary(2, "module", "wire", "direct")}, [(1, "adapter_lib"), (2, "wire")], private=True)
+        wire = document("wire", [1], [
+            item(1, "direct", "module", items=[2]),
+            item(2, "Selected", "struct", kind="unit"),
+        ], {"1": summary(0, "module", "wire", "direct"),
+            "2": summary(0, "struct", "wire", "Selected")}, private=True)
+        self.assertEqual(self.check(facade, {"wire": wire}), [
+            "F1 facade re-export facade::External exposes wire::Selected (via adapter)",
+        ])
+
+    def test_external_tuple_constructor_shadow_depends_on_field_visibility(self):
+        facade = document("facade", [1, 2], [
+            use(1, "exports", "lower_alias::exports", 9, glob=True),
+            use(2, "Pair", "wire::Pair", 8),
+        ], {"8": summary(2, "struct", "wire", "Pair"),
+            "9": summary(1, "module", "adapter_lib", "exports")}, [(1, "adapter_lib"), (2, "wire")], private=True)
+        adapter = document("adapter_lib", [1, 2], [
+            item(1, "LowerPair", "struct", kind={"tuple": [3]}),
+            item(2, "exports", "module", items=[4]),
+            item(3, "0", "struct_field"),
+            use(4, "Pair", "super::LowerPair", 1),
+        ], {"1": summary(0, "struct", "adapter_lib", "LowerPair"),
+            "2": summary(0, "module", "adapter_lib", "exports")}, private=True)
+        wire = document("wire", [1], [
+            item(1, "Pair", "struct", kind={"tuple": [2]}),
+            item(2, "0", "struct_field"),
+        ], {"1": summary(0, "struct", "wire", "Pair")}, private=True)
+        inputs = {"adapter_lib": adapter, "wire": wire}
+        self.assertEqual(self.check(facade, inputs), [])
+        wire["index"]["2"]["visibility"] = "crate"
+        self.assertEqual(self.check(facade, inputs), [
+            "F1 facade re-export facade::Pair exposes adapter_lib::LowerPair (owner adapter)",
+        ])
+
+    def test_enum_glob_shadows_record_and_keeps_tuple_constructor(self):
+        facade = document("facade", [1, 2, 3], [
+            use(1, "Cases", "lower_alias::Cases", 9, glob=True),
+            item(2, "Record", "type_alias", type={"primitive": "u8"}),
+            item(3, "Tuple", "type_alias", type={"primitive": "u8"}),
+        ], {"9": summary(1, "enum", "adapter_lib", "Cases")}, [(1, "adapter_lib")], private=True)
+        adapter = document("adapter_lib", [1], [
+            item(1, "Cases", "enum", variants=[2, 3]),
+            {**item(2, "Record", "variant", kind={"struct": {"fields": []}}), "visibility": "default"},
+            {**item(3, "Tuple", "variant", kind={"tuple": []}), "visibility": "default"},
+        ], {"1": summary(0, "enum", "adapter_lib", "Cases"),
+            "2": summary(0, "variant", "adapter_lib", "Cases", "Record"),
+            "3": summary(0, "variant", "adapter_lib", "Cases", "Tuple")}, private=True)
+        self.assertEqual(self.check(facade, {"adapter_lib": adapter}), [
+            "F1 facade re-export facade::Tuple exposes adapter_lib::Cases::Tuple (owner adapter)",
+        ])
+
     def test_ordinary_nonworkspace_exports_do_not_fail_the_facade_check(self):
         facade = document("facade", [1, 2, 3], [
             use(1, "Formatting", "std::fmt", 7),
