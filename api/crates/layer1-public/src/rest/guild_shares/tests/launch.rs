@@ -284,6 +284,39 @@ async fn a_grant_that_cannot_be_given_is_refused_by_name() {
 }
 
 #[tokio::test]
+async fn every_reason_a_grant_ended_for_is_read_under_its_own_word() {
+    let reasons = [
+        (GuildLaunchEndReason::Revoked, "revoked"),
+        (GuildLaunchEndReason::Expired, "expired"),
+        (GuildLaunchEndReason::ShareChanged, "share_changed"),
+        (GuildLaunchEndReason::Exhausted, "exhausted"),
+        // The workspace took the shared Agent off its list.
+        (
+            GuildLaunchEndReason::RemovedFromWorkspace,
+            "removed_from_workspace",
+        ),
+    ];
+    // One grant for each, the first given longest ago.
+    let ended = reasons.iter().enumerate().map(|(nth, (reason, _))| {
+        let id = format!("ggr_{}", nth.to_string().repeat(32));
+        let given = format!("2026-12-0{}T08:00:00Z", nth + 1);
+        grant(&id, &given, Some(*reason))
+    });
+    let router = fixture(ended.collect(), launch_policy(), false).await;
+    let (status, page, _) = call(&router, Some(OWNER), "GET", &grants_of(SHARE), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let read: Vec<&str> = page["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["end"]["reason"].as_str().unwrap())
+        .collect();
+    // Newest first.
+    let expected: Vec<&str> = reasons.iter().rev().map(|(_, word)| *word).collect();
+    assert_eq!(read, expected);
+}
+
+#[tokio::test]
 async fn revoking_ends_a_grant_once_and_needs_no_switch() {
     let router = fixture(history(), GuildLaunchPolicy::default(), false).await;
     let revoke = |share: &'static str, grant: &'static str| {
