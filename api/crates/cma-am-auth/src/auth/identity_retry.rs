@@ -17,6 +17,10 @@ use super::{
 };
 
 pub const DEADLINE: Duration = Duration::from_millis(2500);
+pub(super) struct VerificationWindow {
+    pub(super) start: Instant,
+    pub(super) budget: Duration,
+}
 pub use super::inventory_admission::SubmissionDeadline;
 const MIN_THROTTLE_BUDGET: Duration = Duration::from_millis(125);
 const ATTEMPTS: u32 = 3;
@@ -116,7 +120,10 @@ pub(super) async fn verify_detailed(
         token,
         expiry,
         expected_subject,
-        budget,
+        VerificationWindow {
+            start: Instant::now(),
+            budget,
+        },
         true,
     )
     .await
@@ -128,11 +135,11 @@ pub(super) async fn verify_detailed_with_profile(
     token: &str,
     expiry: Option<SystemTime>,
     expected_subject: Option<&str>,
-    budget: Duration,
+    window: VerificationWindow,
     need_profile: bool,
 ) -> Result<Arc<VerifiedSubject>, VerificationFailure> {
     use super::verification_diagnostics::{record, Endpoint, Reason, Stage};
-    let start = Instant::now();
+    let VerificationWindow { start, budget } = window;
     let stop = start + budget.min(DEADLINE);
     let _slot = verification_slot(auth, stop).await?;
     let live_key = auth.identity_store.key(token);
