@@ -107,6 +107,8 @@ def baseline(work, deps, logic, rules, opened):
     shutil.copyfile(HERE / "client.rs", work / "src/client.rs")
     shutil.copyfile(HERE / "pressure_client.rs", work / "src/pressure_client.rs")
     shutil.copyfile(HERE / "access_client.rs", work / "src/access_client.rs")
+    for client in HERE.glob("client_*.rs"):
+        shutil.copyfile(client, work / "src" / client.name)
     linked = run(work, params)
     print("whole crate with client", linked["verification-results"])
     whole, separate = success_names(linked), success_names(clients)
@@ -175,7 +177,10 @@ def open_proofs(work, deps, opened):
 
 
 def negative(work, deps, rules, opened):
-    rules = {**rules, **opened}
+    cores = {k: r for k, r in rules.items() if r["category"] == "core"}
+    if cores:
+        check_core_clients(work, deps, cores)
+    rules = {k: r for k, r in {**rules, **opened}.items() if k not in cores}
     # These contracts are challenged together in a fresh scratch build.
     from access_checks import check_access_clients
     check_access_clients(work, CRATE, HERE, rules, library(deps), run, failing_names)
@@ -214,6 +219,38 @@ def negative(work, deps, rules, opened):
                        for r in rules.values() if r["control"] == ident}
             require(targets <= failed, f"{patch.name}: expected {targets} among {failed}")
             print("rejected", patch.name, ", ".join(sorted(failed)))
+
+
+def check_core_clients(work, deps, cores):
+    # Negate postconditions in temporary sources. If a callee's negated
+    # promise masks a caller, run that caller alone with its real callees.
+    def changed(rows, clients=False):
+        src = work / "src"
+        shutil.copytree(CRATE / "src", src, dirs_exist_ok=True)
+        for name, row in rows.items():
+            path = src / row["file"]
+            lines = path.read_text().splitlines(keepends=True)
+            at = int(row["lines"].split("-")[0]) - 2
+            line = lines[at]
+            require("ensures " + row["predicate"] + "(" in line, "unknown core contract " + name)
+            lines[at] = line.replace("ensures ", "ensures true || " if clients else "ensures !")
+            path.write_text("".join(lines))
+        if clients:
+            with (src / "lib.rs").open("a") as f:
+                f.write('\nextern crate self as cma_types;\nmod client;\n')
+            failure = ("assertion failed", "src/client_")
+        else:
+            failure = ("postcondition not satisfied", "ensures !")
+        return failing_names(run(work, library(deps), failure))
+
+    missing = set(cores) - changed(cores)
+    for name in sorted(missing):
+        require(name in changed({name: cores[name]}), "undetected negation " + name)
+    print("rejected negated contracts", *sorted(cores))
+    expected = {"client::" + r["client"] for r in cores.values()}
+    failed = changed(cores, clients=True)
+    require(expected <= failed, f"clients proved without result guarantees: {expected - failed}")
+    print("rejected missing guarantees", *sorted(expected))
 
 
 def main():

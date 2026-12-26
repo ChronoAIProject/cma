@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::ids::WorkspaceId;
 
 /// The number of durable shard buckets, independent of the worker count.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const SHARD_BUCKET_COUNT: u16 = 1024;
 
 /// Assign a sandbox to a durable bucket using IEEE CRC-32 of its UTF-8 bytes.
@@ -24,8 +25,10 @@ pub fn pool_shard_id(pool_id: &str) -> u16 {
     crc32_shard_id(pool_id)
 }
 
+mod selection;
+
 fn crc32_shard_id(id: &str) -> u16 {
-    (crc32fast::hash(id.as_bytes()) % u32::from(SHARD_BUCKET_COUNT)) as u16
+    selection::bucket(crc32fast::hash(id.as_bytes()))
 }
 
 /// The persisted identity from which operation retries derive their keys.
@@ -51,10 +54,13 @@ impl DeterministicKeyTree {
     /// either component uses a distinct prefix and length framing to preserve
     /// field boundaries. The client key may contain colons in both forms.
     pub fn ingress_scope_key(owner_id: &str, route: &str, client_key: &str) -> String {
-        if owner_id.contains(':') || route.contains(':') {
-            framed_sha256_hex(b"cma:v2:ing-framed:", &[owner_id, route, client_key])
-        } else {
-            sha256_hex(format!("cma:v2:ing:{owner_id}:{route}:{client_key}").as_bytes())
+        match selection::ingress(owner_id.as_bytes(), route.as_bytes()) {
+            selection::Encoding::Framed => {
+                framed_sha256_hex(b"cma:v2:ing-framed:", &[owner_id, route, client_key])
+            }
+            selection::Encoding::Legacy => {
+                sha256_hex(format!("cma:v2:ing:{owner_id}:{route}:{client_key}").as_bytes())
+            }
         }
     }
 
@@ -75,11 +81,16 @@ impl DeterministicKeyTree {
 
     /// Identify a newly admitted profile Workspace within the receiver's ID limit.
     pub fn bootstrap_workspace_id(&self, profile_index: u16) -> WorkspaceId {
-        let key = match profile_index {
-            0 => self.supervisor_operation_key("default-workspace"),
-            index => self.supervisor_operation_key(&format!("profile-workspace-{index}")),
+        let key = match selection::workspace(profile_index) {
+            selection::Action::Default => self.supervisor_operation_key("default-workspace"),
+            selection::Action::Profile(index) => {
+                self.supervisor_operation_key(&format!("profile-workspace-{index}"))
+            }
         };
-        WorkspaceId(format!("wks_{}", &key.as_str()[..60]))
+        WorkspaceId(format!(
+            "wks_{}",
+            hex_prefix(key.as_str(), selection::Name::Workspace)
+        ))
     }
 
     /// Identify funding for an admitted runtime generation. The adapter keeps
@@ -145,7 +156,7 @@ impl DeterministicKeyTree {
             b"cma:v2:pool-claim:",
             &[deployment, sandbox_id, &generation],
         );
-        digest[..48].to_owned()
+        hex_prefix(&digest, selection::Name::PoolClaim).to_owned()
     }
 
     /// Deduplicate each kind of compensation for a resource generation.
@@ -212,7 +223,7 @@ impl DeterministicKeyTree {
 pub struct DerivedOpKey(String);
 
 impl DerivedOpKey {
-    fn from_parts(parts: &[&str]) -> Self {
+    fn from_parts<const N: usize>(parts: &[&str; N]) -> Self {
         Self(framed_sha256_hex(b"cma:v2:op:", parts))
     }
 
@@ -291,12 +302,20 @@ fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn framed_sha256_hex(prefix: &[u8], parts: &[&str]) -> String {
+fn hex_prefix(digest: &str, name: selection::Name) -> &str {
+    let hex = digest.as_bytes().try_into().expect("64 SHA-256 hex digits");
+    std::str::from_utf8(selection::prefix(hex, name)).expect("ASCII hex")
+}
+
+fn framed_sha256_hex<const N: usize>(prefix: &[u8], parts: &[&str; N]) -> String {
     let mut digest = Sha256::new();
     digest.update(prefix);
-    for part in parts {
-        digest.update((part.len() as u64).to_be_bytes());
-        digest.update(part.as_bytes());
+    let fields = parts.map(str::as_bytes);
+    let mut i = 0;
+    while let Some((length, bytes)) = selection::frame(&fields, i) {
+        digest.update(length);
+        digest.update(bytes);
+        i += 1;
     }
     format!("{:x}", digest.finalize())
 }
