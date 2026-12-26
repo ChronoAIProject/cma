@@ -210,7 +210,7 @@ class OutputTests(RefusalTests):
         self.assert_refusal("MUT-OUTPUT", self.check_run)
 
     def test_invalid_json_and_candidate_span_fail(self):
-        for payload in ('', 'garbage', '{"x": 1, "x": 2}', '[NaN]'):
+        for payload in ('', 'garbage', '{"x": 1, "x": 2}', '[NaN]', '[1e400]', '[-1e400]'):
             with self.subTest(payload=payload):
                 self.assert_refusal("MUT-OUTPUT", mutations.load_json, payload, "list")
         bad = dict(MUTANT, span={"start": {"line": 2, "column": 5}, "end": {"line": 1, "column": 5}})

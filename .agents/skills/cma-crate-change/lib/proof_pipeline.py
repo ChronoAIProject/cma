@@ -10,6 +10,7 @@ from audit import CLAIM, OPEN, audit, check_body, counts, table
 from boundary_pipeline import previous_packages
 from catalog import COVERAGE, ORIGINAL, boundary_target, compare_logic, read_registry
 from controls import assertions, prepare
+from evidence_json import evidence_file
 from generate import compare, generate, replace, source_marker
 from inventory import Inventory
 import proof_engine as engine
@@ -284,7 +285,7 @@ class Session:
     def acceptance_review(self, source):
         name, = self.selection.crates
         require(source and source.is_file(), "ACCEPT-REVIEW", f"{name}: pass --review-input with the reviewed hand edits")
-        report = json.loads(source.read_text(encoding="utf-8"))
+        report = evidence_file(source, "ACCEPT-REVIEW", f"{name}: expected an unambiguous UTF-8 JSON review")
         require(isinstance(report, dict) and type(report.get("schema")) is int and
                 report["schema"] == 1 and report.get("crate") == name and
                 report.get("revision") == self.selection.head and isinstance(report.get("reviewer"), str) and

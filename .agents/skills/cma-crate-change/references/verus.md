@@ -74,7 +74,8 @@ Open claims also need `formal/open/limit.patch` and an executable example in
 `formal/client/open.rs` that distinguishes the original and changed bodies.
 
 For whole-crate acceptance, supply `--review-input` pointing to the independent
-review file for the clean source commit. Use JSON keys `schema` (1), `crate`,
+review file for the clean source commit. Save it as UTF-8 JSON with unique
+keys in every object and finite numbers. Use the keys `schema` (1), `crate`,
 `revision`, `reviewer` and `hand_edits`. Each hand edit names its `description`,
 the exact nextest case `test` and the `outcome` `caught`. For example,
 `"test": "checks::limit_tie"` names that case in the boundary integration

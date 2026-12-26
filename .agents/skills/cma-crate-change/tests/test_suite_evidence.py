@@ -290,7 +290,7 @@ class SuiteOwnership(unittest.TestCase):
     def test_symlinked_root_and_local_registration(self):
         self.checkout = SimpleNamespace(root=self.alias, skill=self.alias / "skill", api=self.alias / "api")
         self.assertEqual(self.read(), ({"write": self.probe}, [self.rule]))
-        for text in ("{}", "{"):
+        for text in ("{}", "{", "[" * 2000 + "]" * 2000, "5" * 5000):
             with self.subTest(text=text):
                 self.local.write_text(text)
                 with self.assertRaises(Refusal) as refused:

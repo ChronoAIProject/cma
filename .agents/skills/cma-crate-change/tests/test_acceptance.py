@@ -76,6 +76,35 @@ class ReviewInputs(unittest.TestCase):
                 self.session.acceptance_counts()
         self.assertEqual(raised.exception.code, "MODEL-INPUT")
 
+    def test_ambiguous_or_malformed_review_cannot_supply_evidence(self):
+        self.execute()
+        review = json.dumps(self.review)
+        for text in (
+            '{"revision": "other", ' + review[1:],
+            '{"hand_edits": [], ' + review[1:],
+            review.replace('"caught"', '"missed", "outcome": "caught"'),
+            review.replace('"test":', r'"t\u0065st": "other", "test":'),
+            '{"extra": NaN, ' + review[1:],
+            '{"extra": 1e400, ' + review[1:],
+            review[:-1],
+            "[" * 2000 + "]" * 2000,
+        ):
+            with self.subTest(text=text[:80]):
+                self.path.write_text(text, encoding="utf-8")
+                with self.assertRaises(Refusal) as raised:
+                    self.session.acceptance_review(self.path)
+                self.assertEqual(raised.exception.code, "ACCEPT-REVIEW")
+
+    def test_review_requires_utf8(self):
+        self.execute()
+        self.path.write_bytes(b'{"reviewer": "\xff"}')
+        with self.assertRaises(Refusal) as raised:
+            self.session.acceptance_review(self.path)
+        self.assertEqual(raised.exception.code, "ACCEPT-REVIEW")
+        self.review["reviewer"] = "Réviseur"
+        self.path.write_text(json.dumps(self.review, ensure_ascii=False), encoding="utf-8")
+        self.assertEqual(self.session.acceptance_review(self.path)["hand_edits"], 1)
+
     def test_absent_execution(self):
         self.refused()
 

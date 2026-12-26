@@ -2,32 +2,16 @@
 
 from dataclasses import dataclass
 from io import StringIO
-import json
-import math
 from pathlib import Path
 import subprocess
 import sys
 
+from evidence_json import evidence_json
 from refusals import Refusal, require
 
 
 def receipt_json(text, label):
-    def unique_fields(pairs):
-        fields = dict(pairs)
-        if len(fields) != len(pairs):
-            raise ValueError("duplicate field")
-        return fields
-
-    def finite(token):
-        value = float(token)
-        if not math.isfinite(value):
-            raise ValueError("non-finite value")
-        return value
-
-    try:
-        return json.loads(text, object_pairs_hook=unique_fields, parse_float=finite, parse_constant=finite)
-    except (ValueError, RecursionError) as error:
-        raise Refusal("BOUNDARY-RECEIPT", f"Invalid nextest JSON for {label}") from error
+    return evidence_json(text, "BOUNDARY-RECEIPT", f"Invalid nextest JSON for {label}")
 
 
 def executed(output, package, target):

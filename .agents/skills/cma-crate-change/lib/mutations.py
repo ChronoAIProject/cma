@@ -1,7 +1,6 @@
 """Execute the pinned cargo-mutants check for changed lines or crate acceptance."""
 from collections import Counter, defaultdict
 import difflib
-import json
 import math
 import os
 from pathlib import Path, PurePosixPath
@@ -14,6 +13,7 @@ import tempfile
 import threading
 import time
 
+from evidence_json import evidence_json
 from refusals import Refusal
 from tool_pins import RUST, VERSION as TOOL_VERSION
 
@@ -241,19 +241,7 @@ def safe_path(text):
 
 
 def load_json(text, label):
-    def unique(pairs):
-        result = dict(pairs)
-        if len(result) != len(pairs):
-            raise ValueError("duplicate JSON key")
-        return result
-
-    def invalid_number(value):
-        raise ValueError(value)
-
-    try:
-        return json.loads(text, object_pairs_hook=unique, parse_constant=invalid_number)
-    except (ValueError, RecursionError) as error:
-        raise Refusal("MUT-OUTPUT", f"{label}: invalid JSON") from error
+    return evidence_json(text, "MUT-OUTPUT", f"{label}: invalid JSON")
 
 
 def read_output(path, label):

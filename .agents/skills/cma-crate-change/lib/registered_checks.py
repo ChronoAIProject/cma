@@ -1,9 +1,9 @@
 """Resolve Rust agreement, exploration and synchronization checks from data."""
 
-import json
 from pathlib import Path
 import re
 
+from evidence_json import evidence_file
 from nextest_evidence import ListOrRun
 from refusals import Refusal, require
 
@@ -15,12 +15,6 @@ NAME = re.compile(r"[a-zA-Z_][a-zA-Z_0-9-]*")
 def distinct_names(value):
     return (isinstance(value, list) and all(isinstance(name, str) and name.strip() for name in value)
             and len(value) == len(set(value)))
-
-
-def registration(items):
-    document = dict(items)
-    require(len(document) == len(items), "SUITE-OWNER", "Duplicate field in check registration")
-    return document
 
 
 def catalog(checkout, packages):
@@ -37,10 +31,7 @@ def catalog(checkout, packages):
         root = checkout.root.resolve()
         require(resolved.is_relative_to(root), "SUITE-OWNER", "Registration outside the checkout")
         label = resolved.relative_to(root)
-        try:
-            doc = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=registration)
-        except (json.JSONDecodeError, UnicodeError) as error:
-            raise Refusal("SUITE-OWNER", f"Invalid check registration in {label}") from error
+        doc = evidence_file(path, "SUITE-OWNER", f"Invalid check registration in {label}")
         require(isinstance(doc, dict) and set(doc) == {"schema", "checks", "requirements"} and
                 type(doc["schema"]) is int and doc["schema"] == 1 and
                 isinstance(doc["checks"], list) and isinstance(doc["requirements"], list),
