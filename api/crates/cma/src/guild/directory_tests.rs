@@ -845,6 +845,30 @@ impl WorkingGuild {
     }
 }
 
+/// This service's client for a Guild that runs on this machine and takes
+/// `bearer` as the service's sign-in. Only a test reaches a Guild over
+/// plain HTTP, or signs in with something fixed.
+pub(crate) fn local_guild(
+    origin: &str,
+    runtime_id: &str,
+    bearer: &str,
+) -> Arc<GuildAgentDirectory> {
+    struct Fixed(String);
+
+    #[async_trait::async_trait]
+    impl ProducerTokenProvider for Fixed {
+        async fn token(&self) -> Result<ProducerToken, ProducerTokenError> {
+            Ok(ProducerToken::new(self.0.clone()))
+        }
+    }
+
+    let base = format!("{origin}/").parse().unwrap();
+    let fixed = Arc::new(Fixed(bearer.to_owned()));
+    let within = Duration::from_secs(3);
+    let client = GuildAgentDirectory::build(base, runtime_id.to_owned(), fixed, within, false);
+    Arc::new(client.unwrap())
+}
+
 #[tokio::test]
 async fn how_a_listed_agent_stands_is_read_as_this_service_and_only_from_what_guild_says() {
     let agent = |state: &str| {

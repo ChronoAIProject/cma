@@ -449,4 +449,4 @@ mod desk;
 #[path = "directory_tests.rs"]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::{ListingGuild, WorkingGuild};
+pub(crate) use tests::{local_guild, ListingGuild, WorkingGuild};

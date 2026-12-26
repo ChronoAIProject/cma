@@ -224,3 +224,6 @@ async fn nothing_held_for_guild_reaches_the_agent_or_its_sandbox() {
     assert_eq!(run.get_i64("fence").ok(), i64::try_from(FENCE).ok());
     world.discard().await;
 }
+
+#[path = "guild_launch_mock_tests.rs"]
+mod mock;

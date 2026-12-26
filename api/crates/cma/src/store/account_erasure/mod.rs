@@ -348,6 +348,10 @@ mod sandbox_claim_tests;
 mod scan_tests;
 #[cfg(test)]
 mod tests;
+// What the erasure does with a share, for a test that cannot have the
+// whole erasure: it waits for the owner's sandbox to be retired.
+#[cfg(test)]
+pub(in crate::store) use erase_guild_shares::erase_guild_shares as test_erase_guild_shares;
 #[cfg(test)]
 pub(in crate::store) use tests::{
     acknowledge_test_batch, try_drain_execution as test_try_drain_execution,
