@@ -509,6 +509,82 @@ async fn what_guild_makes_of_an_ending_is_told_apart() {
 }
 
 #[tokio::test]
+async fn every_guild_request_names_the_actor_for_its_operation() {
+    let workspace = format!("/guild/v1/workspaces/{WORKSPACE}");
+    let expected = [
+        (Asked::PUT, agent_address(), None),
+        (Asked::DELETE, agent_address(), None),
+        (
+            Asked::GET,
+            format!("/guild/v1/runtimes/{RUNTIME}/connections?limit=1"),
+            None,
+        ),
+        (Asked::GET, workspace.clone(), Some(RUNTIME)),
+        (
+            Asked::GET,
+            format!("{workspace}/work-items?claimable=true&limit=200"),
+            Some(RUNTIME),
+        ),
+        (
+            Asked::POST,
+            format!("{workspace}/work-items/{ITEM}/claim"),
+            Some(GUILD_AGENT),
+        ),
+        (Asked::POST, run_address("heartbeat"), Some(GUILD_AGENT)),
+        (Asked::POST, run_address("submit"), Some(GUILD_AGENT)),
+        (Asked::POST, run_address("release"), Some(GUILD_AGENT)),
+        (Asked::POST, run_address("fail"), Some(GUILD_AGENT)),
+        (Asked::POST, run_address("pause"), Some(GUILD_AGENT)),
+        (Asked::POST, run_address("pause"), Some(GUILD_AGENT)),
+    ];
+    // Only the outgoing requests matter here. A refusal gives each call a single reply.
+    let guild = Guild::answering(vec![refused(404, "not_found", json!({})); expected.len()]).await;
+    let client = &guild.client;
+    guild.list().await;
+    guild.withdraw().await;
+    client.recognition().await;
+    client.stopped(WORKSPACE).await;
+    client.open_work(WORKSPACE, None).await;
+    client.take(&run(None)).await;
+    let held = run(Some(held()));
+    client.keep(&held, "working").await;
+    for ending in [
+        GuildEnding::Done {
+            answer: "Done".into(),
+        },
+        GuildEnding::GivenBack {
+            why: "Not started",
+            counts: false,
+        },
+        GuildEnding::Failed {
+            code: "runtime_lost".into(),
+            what: "Turn failed",
+            again: true,
+        },
+        GuildEnding::Waiting {
+            why: "Needs approval",
+        },
+        GuildEnding::WaitingForWork,
+    ] {
+        client.end(&held, "cma-end-1", &ending, None).await;
+    }
+
+    let heard = guild.script.heard.lock().unwrap();
+    assert_eq!(heard.len(), expected.len());
+    for (call, (method, address, actor)) in heard.iter().zip(expected) {
+        assert_eq!(call.method, method, "{address}");
+        assert_eq!(call.address, address);
+        let acting_as: Vec<_> = call
+            .headers
+            .get_all("acting-as")
+            .iter()
+            .map(|id| id.to_str().unwrap())
+            .collect();
+        assert_eq!(acting_as, actor.as_slice(), "{address}");
+    }
+}
+
+#[tokio::test]
 async fn whether_a_workspace_is_stopped_is_read_from_guild_alone() {
     let stopped = json!({"at": "2027-01-15T08:00:00Z", "reason": "review"});
     for (said, expected) in [
@@ -539,14 +615,21 @@ async fn whether_a_workspace_is_stopped_is_read_from_guild_alone() {
         (reply(200, Some("text/html"), "<html></html>"), None),
     ] {
         let guild = Guild::answering(vec![said]).await;
-        assert_eq!(guild.client.stopped(WORKSPACE).await, expected);
+        let result = guild.client.stopped(WORKSPACE).await;
         let heard = guild.script.heard.lock().unwrap();
         let address = format!("/guild/v1/workspaces/{WORKSPACE}");
         assert_eq!(
             (&heard[0].method, heard[0].address.as_str()),
             (&Asked::GET, address.as_str())
         );
-        assert!(!heard[0].headers.contains_key("acting-as"));
+        assert_eq!(
+            heard[0]
+                .headers
+                .get("acting-as")
+                .and_then(|id| id.to_str().ok()),
+            Some(RUNTIME)
+        );
+        assert_eq!(result, expected);
     }
 }
 

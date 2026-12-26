@@ -972,6 +972,7 @@
         "body": {
           "callback_url": "https://cma.example/agents/agt_shared_read",
           "id": "agt_shared_read",
+          "owner_id": "owner-a",
           "status": "ready",
           "profile": {
             "id": "agp_route",
@@ -1052,6 +1053,7 @@
         "body": {
           "callback_url": "https://cma.example/agents/agt_shared_read",
           "id": "agt_shared_read",
+          "owner_id": "owner-a",
           "status": "ready",
           "profile": {
             "id": "agp_route",

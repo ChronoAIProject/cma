@@ -206,6 +206,7 @@ impl GuildWorkDesk for GuildAgentDirectory {
 
     async fn stopped(&self, guild_workspace_id: &str) -> Option<bool> {
         let request = self.request(Method::GET, &["v1", "workspaces", guild_workspace_id])?;
+        let request = request.header(ACTING, &self.runtime_id);
         let Said::Done(StatusCode::OK, body) = self.ask("workspace", request).await else {
             return None;
         };
