@@ -35,7 +35,7 @@ def functions(src):
         if rel.endswith(("_tests.rs", "_spec.rs")):
             continue
         source = product_source(path)
-        prefix = rel[:-3].replace("/", "::").replace("pressure_abandon", "pressure::abandon")
+        prefix = rel[:-3].replace("/", "::")
         lines = source.splitlines()
         owner = ""
         for i, line in enumerate(lines):
