@@ -52,7 +52,19 @@ def tracked(root, ref, paths):
     return names(git(root, "ls-tree", "-rz", "--name-only", ref, "--", *paths))
 
 
-def read_coverage(text):
+def valid_anchor(anchor, mode):
+    if not isinstance(anchor, dict) or not isinstance(anchor.get("text"), str) or not anchor["text"].strip():
+        return False
+    if mode == "line-count":
+        occurrences = anchor.get("occurrences")
+        return type(occurrences) is int and occurrences > 0
+    if mode in {"function-line", "function-span"}:
+        function = anchor.get("function")
+        return isinstance(function, str) and bool(function.strip())
+    return True
+
+
+def read_coverage(text, mode=None):
     record = json.loads(text, object_pairs_hook=unique_object)
     if record["root"] != str(CRATES) or not SHA.fullmatch(record["sync_commit"]):
         raise ValueError("Coverage needs api/crates and a full source revision")
@@ -72,8 +84,8 @@ def read_coverage(text):
                 isinstance(function, str) and function for function in functions):
             raise ValueError(f"Name the covered functions or items in {path}")
     for row in record["covers"]:
-        if not isinstance(row["anchors"], list) or not all(
-                isinstance(anchor["text"], str) and anchor["text"].strip() for anchor in row["anchors"]):
+        anchors = row.get("anchors")
+        if not isinstance(anchors, list) or not anchors or not all(valid_anchor(anchor, mode) for anchor in anchors):
             raise ValueError(f"Invalid anchors in {row['file']}")
     return record, {str(CRATES / file): items for file, items in files.items()}
 
@@ -102,6 +114,22 @@ def function_span_contains(source, function, wanted):
         if wanted in normalize(region):
             return True
     return False
+
+
+def anchor_assertions(record):
+    return {
+        str(CRATES / entry["file"]): Counter(
+            json.dumps([anchor["text"], anchor.get("function"), anchor.get("occurrences")])
+            for anchor in entry["anchors"]
+        )
+        for entry in record["covers"]
+    }
+
+
+def removed_anchors(prior, record):
+    old = anchor_assertions(prior)
+    new = anchor_assertions(record)
+    return {path for path, anchors in old.items() if anchors - new.get(path, Counter())}
 
 
 def missing_anchors(source, anchors, mode):
@@ -159,7 +187,7 @@ def compare(root, model, record, files, revision):
 
 
 def load_coverage(root, model):
-    record, files = read_coverage((root / model.coverage).read_text(encoding="utf-8"))
+    record, files = read_coverage((root / model.coverage).read_text(encoding="utf-8"), model.anchor_match)
     if model.owner not in record["crates"]:
         raise ValueError(f"{model.id} owner must be one of its covered crates")
     return record, files
@@ -202,17 +230,18 @@ def plan_models(root, *, base=None, head="HEAD", changed_paths=None, changed_cra
     inputs = Path(inputs_root).resolve() if inputs_root is not None else root
     base_ref = commit(root, base) if base is not None else None
     head_ref = commit(root, head)
-    start, paths = changes_since(root, base_ref, head_ref, include_worktree)
-    if changed_paths is not None:
-        paths = {str(path) for path in changed_paths}
+    start, observed = changes_since(root, base_ref, head_ref, include_worktree)
+    paths = observed if changed_paths is None else {str(path) for path in changed_paths}
+    # The caller can narrow selection, while observed edits still affect the gate.
+    checked_paths = observed | paths
     registry = read_registry(inputs)
     selected, refusals, reports = [], [], []
     previous = previous_models(root, base_ref)
     base_coverage = tracked(root, base_ref, (MODEL_DIR,)) if base_ref else set()
     for name in sorted(previous - registry.keys()):
         refusals.append({"code": "MODEL_REGISTRATION_REMOVED", "model": name})
-    all_models = (force_all or bool(paths.intersection(TOOL_INPUTS))
-                  or any(path.startswith(TOOL_DIRS) for path in paths))
+    all_models = (force_all or bool(checked_paths.intersection(TOOL_INPUTS))
+                  or any(path.startswith(TOOL_DIRS) for path in checked_paths))
     for name, model in registry.items():
         record, files = load_coverage(inputs, model)
         prior, prior_files = None, {}
@@ -222,20 +251,25 @@ def plan_models(root, *, base=None, head="HEAD", changed_paths=None, changed_cra
         crates = set(record["crates"]) | set(prior["crates"] if prior else ())
         prefixes = tuple(f"{CRATES}/{crate}/" for crate in sorted(crates))
         folder = str(model.cases.parent)
-        if (all_models or completes_import or crates.intersection(changed_crates) or
-                any(path.startswith((*prefixes, folder + "/")) for path in paths)):
+        check_model = (all_models or completes_import or bool(crates.intersection(changed_crates))
+                       or any(path.startswith(prefixes) for path in paths)
+                       or any(path.startswith(folder + "/") for path in checked_paths))
+        if check_model:
             load_cases(inputs, model)
             selected.append(name)
-        touched = paths.intersection(files.keys() | prior_files.keys())
+        touched = checked_paths.intersection(files.keys() | prior_files.keys())
         affected = touched | (prior_files.keys() - files.keys())
+        if prior is not None:
+            affected |= removed_anchors(prior, record)
         moved = prior is not None and prior["sync_commit"] != record["sync_commit"]
         receipt = compare(root, model, record, files, None if include_worktree else head_ref)
         reports.append(receipt)
         if receipt["status"] == "missing":
             refusals.append({"code": "MODEL_SOURCE_ANCHOR_MISSING", "model": name})
-        elif receipt["status"] == "drift" and (moved or touched):
-            refusals.append({"code": "MODEL_SOURCE_DRIFT", "model": name})
-        if prior is not None and affected and (not moved or str(model.coverage) not in paths):
+        elif receipt["status"] == "drift" and (check_model or moved or touched):
+            refusals.append({"code": "MODEL_SOURCE_DRIFT", "model": name,
+                             "files": [row["file"] for row in receipt["changed"]]})
+        if prior is not None and affected and (not moved or str(model.coverage) not in checked_paths):
             refusals.append({"code": "MODEL_SOURCE_REFRESH_REQUIRED", "model": name, "files": sorted(affected)})
         if moved and affected and start is not None and ancestor(root, receipt["sync_commit"], start):
             refusals.append({"code": "MODEL_SOURCE_PIN_PREDATES_CHANGE", "model": name})
