@@ -159,9 +159,10 @@ class ContractTests(unittest.TestCase):
         records = [
             {"type": "suite", "event": "started", "test_count": 2, "nextest": target},
             {"type": "test", "event": "started", "name": "counter::revisions$valid"},
-            {"type": "test", "event": "ok", "name": "counter::revisions$valid"},
+            {"type": "test", "event": "ok", "name": "counter::revisions$valid", "exec_time": 0.01},
             {"type": "test", "event": "started", "name": "counter::revisions$ignored"},
-            {"type": "suite", "event": "ok", "passed": 1, "failed": 0, "ignored": 1, "nextest": target},
+            {"type": "suite", "event": "ok", "passed": 1, "failed": 0, "ignored": 1,
+             "measured": 0, "filtered_out": 0, "exec_time": 0.01, "nextest": target},
         ]
         output = "\n".join(map(json.dumps, records))
         self.assertEqual(executed(output, "counter", "revisions"), {"valid"})

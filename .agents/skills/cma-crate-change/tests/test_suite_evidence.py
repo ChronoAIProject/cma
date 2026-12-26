@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 
-from nextest_evidence import executed
+from nextest_evidence import ListOrRun, executed
 from registered_checks import catalog, run_cases, selected
 from refusals import Refusal
 
@@ -31,9 +31,9 @@ class SuiteEvidence(unittest.TestCase):
             for name in names:
                 for event in ("started", "ok"):
                     rows.append({"type": "test", "event": event, "name": "counter::revisions$" + name,
-                                 "stdout": output_text})
+                                 "exec_time": 0.1, "stdout": output_text})
             rows.append({"type": "suite", "event": "ok", "passed": len(names),
-                         "failed": 0, "ignored": 0, "nextest": binary})
+                         "failed": 0, "ignored": 0, "measured": 0, "filtered_out": 0, "exec_time": 1, "nextest": binary})
             output = "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows)
             return SimpleNamespace(returncode=0, stdout=output, stderr="")
 
@@ -122,10 +122,10 @@ class ReceiptSegments(unittest.TestCase):
     start = {"type": "suite", "event": "started", "test_count": 2,
              "nextest": {"crate": "counter", "test_binary": "revisions", "kind": "test"}}
     done = {"type": "suite", "event": "ok", "passed": 1, "failed": 0, "ignored": 1,
-            "nextest": start["nextest"]}
+            "measured": 0, "filtered_out": 0, "exec_time": 1, "nextest": start["nextest"]}
     visible = {"type": "test", "event": "started", "name": "counter::revisions$valid"}
     ignored = dict(visible, name="counter::revisions$ignored")
-    passed = dict(visible, event="ok")
+    passed = dict(visible, event="ok", exec_time=0.05)
 
     def read(self, rows):
         return executed("\n".join(map(json.dumps, rows)), "counter", "revisions")
@@ -162,11 +162,48 @@ class ReceiptSegments(unittest.TestCase):
         wrong = dict(self.ignored, event="ok")
         rows = [self.start, self.ignored, self.visible, ignored, self.passed, self.done]
         self.assertEqual(self.read(rows), {"valid"})
-        for events in ([ignored, ignored], [ignored, wrong], [wrong, ignored], [dict(ignored, name="unknown")]):
+        for events in ([ignored, ignored], [ignored, wrong], [wrong, ignored],
+                       [dict(ignored, name="counter::revisions$unknown")]):
             with self.subTest(events=events):
                 with self.assertRaises(Refusal) as refused:
                     self.read(rows[:3] + events + rows[4:])
                 self.assertEqual(refused.exception.code, "BOUNDARY-RECEIPT")
+
+    def test_only_complete_numeric_receipts_count(self):
+        rows = [self.start, self.visible, self.passed, self.ignored, self.done]
+        for index, field, invalid in (
+            (2, "exec_time", (-1, True, None, "0.1", float("inf"))),
+            (4, "exec_time", (-1, False, None, "1", float("nan"))),
+            (4, "measured", (1, False, 0.0, -1, None)),
+            (4, "filtered_out", (-1, "2", 3.1, True, None, 2**64)),
+        ):
+            for value in (*invalid, "missing"):
+                edit = rows[index].copy()
+                if value == "missing":
+                    del edit[field]
+                else:
+                    edit[field] = value
+                with self.subTest(index=index, field=field, value=value):
+                    with self.assertRaises(Refusal) as problem:
+                        self.read(rows[:index] + [edit] + rows[index+1:])
+                    self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
+
+    def test_large_segment_specific_filter_counts_and_ignored_events(self):
+        first = [self.start, self.ignored, dict(self.done, passed=0, filtered_out=2**64 - 1)]
+        last = [self.start, self.visible, self.passed, self.done]
+        self.assertEqual(self.read(first + last), {"valid"})
+        skipped = dict(self.ignored, event="ignored")
+        for events in (first[:2] + [skipped, first[2]] + last, first + last[:2] + [skipped] + last[2:]):
+            with self.assertRaises(Refusal) as problem:
+                self.read(events)
+            self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
+
+    def test_non_json_constants_and_invalid_counts_are_receipt_errors(self):
+        raw = "\n".join(map(json.dumps, [self.start, self.visible, self.passed, self.ignored, self.done]))
+        for field in ('"ignored": 1, "x": NaN', '"ignored": 1, "x": -Infinity', '"ignored": ' + "1" * 4400):
+            with self.assertRaises(Refusal) as problem:
+                executed(raw.replace('"ignored": 1', field), "counter", "revisions")
+            self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
 
     def test_receipt_fields_are_unambiguous(self):
         rows = [self.start, self.visible, self.passed, self.ignored, self.done]
@@ -178,6 +215,47 @@ class ReceiptSegments(unittest.TestCase):
                 with self.assertRaises(Refusal) as refused:
                     executed(invalid, "counter", "revisions")
                 self.assertEqual(refused.exception.code, "BOUNDARY-RECEIPT")
+
+
+class NextestReceipt(unittest.TestCase):
+    def runner(self, output):
+        def cargo(*args, **kwargs):
+            if isinstance(output, Exception):
+                raise output
+            return SimpleNamespace(stdout=output, stderr="", returncode=0)
+
+        return ListOrRun(SimpleNamespace(cargo=cargo, environment=lambda: {"CARGO_TARGET_DIR": "target"}),
+                         "counter", "revisions")
+
+    def test_list_requires_unambiguous_case_inventory(self):
+        suite = {"package-name": "counter", "binary-name": "revisions", "kind": "test",
+                 "status": "listed", "testcases": {"one": {"ignored": False}, "two": {"ignored": True}}}
+        doc = {"rust-suites": {"counter::revisions": suite}, "test-count": 2}
+        good = json.dumps(doc)
+        self.assertEqual(self.runner(good).list("Cargo.toml", "base"), {"one"})
+        for output in (
+            "", "[]", "{}", '{"rust-suites":{"other":1}}',
+            good.replace('"ignored": false', '"ignored": true, "ignored": false'),
+            good.replace('"one":', '"one": {}, "one":'),
+            good.replace('"two":', '"":'),
+            good.replace('"ignored": false', '"ignored": 0'),
+            good.replace('"test-count": 2', '"test-count": 3'),
+            good.replace('"test-count": 2', '"test-count": NaN'),
+            good.replace('"test-count": 2', '"test-count": 1e400'),
+            good.replace('"test-count": 2', '"test-count": ' + "1" * 4400),
+        ):
+            with self.subTest(receipt=output[:100]):
+                with self.assertRaises(Refusal) as problem:
+                    self.runner(output).list("Cargo.toml", "base")
+                self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
+
+    def test_partial_utf8_is_a_bad_receipt(self):
+        for method, args in (("list", ("Cargo.toml", "base")), ("run", ({"one"},))):
+            with self.subTest(method=method):
+                runner = self.runner(UnicodeDecodeError("utf-8", b"\xc2", 0, 1, "truncated"))
+                with self.assertRaises(Refusal) as problem:
+                    getattr(runner, method)(*args)
+                self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
 
 
 class SuiteOwnership(unittest.TestCase):
