@@ -47,6 +47,9 @@ def plan(checkout, args):
     require(not args.review_input or args.accept, "CLI-OPTIONS", "Only acceptance uses --review-input")
     require(not (args.accept and args.phase), "CLI-OPTIONS", "Acceptance requires every selected check")
     require(args.base or mode == "acceptance", "CLI-OPTIONS", "Supply --base with the comparison or prior push tip")
+    if args.accept and getattr(args, "command", None) == "check":
+        require(args.review_input and args.review_input.is_file(), "ACCEPT-REVIEW",
+                f"{args.crate[0]}: pass --review-input with the reviewed hand edits")
     base = checkout.revision(args.base) if args.base else None
     packages = checkout.metadata()
     selection = select(checkout, packages, base, args.crate, mode)
@@ -63,17 +66,17 @@ def populate_plan(checkout, result, packages, selection):
     if selection.crates:
         try:
             proof = module("proof_pipeline", "compiler inventory")
-            details = proof.plan(checkout, packages, selection)
+            details = proof.plan(checkout, packages, selection, result["mode"])
             result["functions"].extend(details["functions"])
             result["review"].extend(details["review"])
             result["refusals"].extend(details.get("refusals", []))
         except Refusal as error:
             result["refusals"].append(diagnostic(error))
-    if find_spec("boundary_pipeline"):
-        boundary = import_module("boundary_pipeline")
+    try:
+        boundary = module("boundary_pipeline", "boundary planning")
         result["review"].extend(boundary.plan(checkout, packages, selection))
-    else:
-        result["refusals"].append(diagnostic(Refusal("PHASE-UNAVAILABLE", "The boundary planner is missing")))
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        result["refusals"].append(diagnostic(error))
     for phase, (_, pending) in result["suites"].items():
         if pending:
             result["refusals"].append(diagnostic(Refusal("SUITE-MISSING", f"Missing {phase} cases for " + ", ".join(pending))))
@@ -93,29 +96,37 @@ def run(checkout, args, result, packages, selection):
     completed = []
     receipts = {}
     single = args.phase
-    if not single or single == "boundaries":
-        if find_spec("boundary_pipeline"):
+    if (not single or single == "boundaries") and find_spec("boundary_pipeline"):
+        try:
             result["review"].extend(module("boundary_pipeline", "boundary planning").plan(checkout, packages, selection))
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+            result["refusals"].append(diagnostic(error))
     result["qualification"] = "phase" if single else result["mode"]
     if single:
         result["scope"] = "phase"
     for phase in result["phases"]:
-        name = phase["id"]
-        if single and name != single:
+        if single and phase["id"] != single:
             phase.update(status="outside-request", reason=f"diagnostic run of {single}")
-            continue
-        if not phase["required"]:
-            require(not single, "CLI-OPTIONS", f"{name} does not apply: {phase['reason']}")
+        elif not phase["required"]:
+            if single:
+                result["refusals"].append(diagnostic(Refusal(
+                    "CLI-OPTIONS", f"{single} does not apply: {phase['reason']}")))
             phase["status"] = "not-applicable"
+    for phase in result["phases"]:
+        if "status" in phase:
             continue
+        name = phase["id"]
         try:
             if name == "boundaries":
+                if result["refusals"]:
+                    phase.update(status="failed")
+                    break
                 details = boundaries(checkout, packages, selection)
             elif name in PROOF_PHASES:
                 if proof is None:
                     proof_module = module("proof_pipeline", name)
                     proof = proof_module.Session(checkout, packages, selection, result["mode"], args.write)
-                details = proof.run(name)
+                details = proof.run(name, diagnostic_only=bool(single))
                 if name == "review" and result["mode"] == "acceptance":
                     details["acceptance"] = proof.acceptance_review(args.review_input)
             elif name in {"agreement", "exploration", "locks"}:
@@ -147,10 +158,14 @@ def run(checkout, args, result, packages, selection):
     for phase in result["phases"]:
         if "status" not in phase:
             phase.update(status="not-run", reason="a previous required phase failed")
-    if proof and not result["refusals"] and "proofs" in completed and args.write:
-        proof.write()
     if proof:
-        proof.close()
+        try:
+            if not result["refusals"] and "proofs" in completed and args.write:
+                proof.write()
+        except (OSError, ValueError) as error:
+            result["refusals"].append(diagnostic(error))
+        finally:
+            proof.close()
     if result["refusals"]:
         return 1
     if result["review"]:

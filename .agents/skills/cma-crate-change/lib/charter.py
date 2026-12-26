@@ -16,14 +16,6 @@ SECTIONS = {
     "use_when": {"callers", "person"},
     "do_not_use_when": {"other_callers", "person"},
 }
-# A newly created package must start with a complete charter.
-DRAFTS = set("""
-cma cma-am-auth cma-am-mongo-primitives cma-codex-acp cma-journey-probe
-cma-qualification cma-runtime-wire cma-types cmaeg cmaeg-console cmaeg-core
-cmaeg-discord cmaeg-execution cmaeg-github cmaeg-http cmaeg-lark cmaeg-media
-cmaeg-storage cmaeg-telegram cmaeg-tools cmaeg-whatsapp layer1-public layer2-core
-layer3-adapter layer4-runtime
-""".split())
 REQUIRED_WORDS = set("agent_manager cmaam am event_gateway gateway cmaeg eg discord "
                      "telegram whatsapp github lark codex opensandbox".split())
 
@@ -57,13 +49,9 @@ def validate(name, c, packages):
 
     for field, choices in (("side", SIDES), ("layer", LAYERS), ("role", ROLES)):
         require(text(c.get(field)) and c[field] in choices, f"missing or invalid {field}")
-    draft = c.get("draft")
-    require(isinstance(draft, bool), "declare draft as a boolean")
     shared = c.get("side") == "shared"
-    require(not draft or (name in DRAFTS and not shared), "a full charter is required")
-    keys = {"side", "layer", "role", "draft", "does"}
-    if not draft:
-        keys.update(SECTIONS)
+    require(c.get("draft") is False, "a full charter requires draft = false")
+    keys = {"side", "layer", "role", "draft", *SECTIONS}
     if shared:
         require(library(packages[name]), "a shared crate must expose a library")
         keys.add("forbidden")
@@ -71,8 +59,6 @@ def validate(name, c, packages):
                 "include the service, provider and channel vocabulary")
     require(set(c) == keys, f"missing or unknown fields {sorted(set(c) ^ keys)}")
     for section in SECTIONS:
-        if section not in keys:
-            continue
         lines = c.get(section)
         if not isinstance(lines, list) or not lines:
             require(False, f"write {section}")
@@ -101,9 +87,7 @@ def validate(name, c, packages):
                 require(valid and set(line[key]) <= set(packages) - {name},
                         where + f" needs existing {key} crates")
             require(set(line) == fields, where + " has missing or unknown fields")
-        if draft:
-            require(len(lines) == 1 and seen == {"person"}, "mark the draft Does line person")
-        elif section == "does":
+        if section == "does":
             if library(packages[name]):
                 require(seen == {"exports"}, "assign each Does line public items")
             else:
@@ -136,8 +120,6 @@ def describe(c, sections=SECTIONS):
 
 def render(name, c):
     title = f"{name} — {c['side']} / {c['layer']} / {c['role']}"
-    if c["draft"]:
-        title += " (draft)"
     content = ["<section><h2>" + html.escape(title) + "</h2>"]
     for section in SECTIONS:
         if section not in c:

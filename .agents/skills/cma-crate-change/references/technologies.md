@@ -13,7 +13,9 @@ From the repository root set `tool=.agents/skills/cma-crate-change/cma-crate-cha
 Set `base` to the full commit ID of the target before your edit and `package`
 to the Cargo package name. Replace the other example variables with the
 caller, compiler identity, control name, diagnostic code or phase from your
-change. Use a clean checkout for a reproducible comparison.
+change. Use `new_package` for a new crate name and `review_file` for an external
+[independent review file](verus.md#register-a-rule-and-its-controls). Use a
+clean checkout for a reproducible comparison.
 
 | Task | Command | Inspect |
 |---|---|---|
@@ -25,7 +27,7 @@ change. Use a clean checkout for a reproducible comparison.
 | Start a rule | `"$tool" scaffold function --crate "$package" --function "$function" --control "$control"` | Use the full item identity. Fill the contract, clients, patches and tests before running the check. |
 | Compare | `"$tool" check --base "$base" --json` | In comparisons `--crate "$package"` adds a package. It preserves the affected set. |
 | Refresh coverage | `"$tool" check --base "$base" --write` | Inspect the generated diff and rerun without `--write`. |
-| Diagnose | `"$tool" check --base "$base" --phase "$phase" --json` | This runs one phase and any prerequisites. Always follow with the full comparison. |
+| Diagnose | `"$tool" check --base "$base" --phase "$phase" --json` | This requests a single diagnostic phase. Exploration also runs registered store prerequisites. A diagnostic cannot establish a full comparison. |
 | Check a branch | `"$tool" check --push --base "$base" --json` | Use the prior tip. Run the full tree, including registered models. Mutation runs in comparisons and acceptance. |
 | Assess a package | `"$tool" check --accept --crate "$package" --review-input "$review_file" --json` | Require complete coverage, every applicable suite, full mutation and separate independent review. |
 | Understand a refusal | `"$tool" explain "$code"` | Apply the stated fix and repeat the same command. |
@@ -41,14 +43,16 @@ and any failing path with the review. Keep run logs outside source control.
 
 ## Installed tools
 
-Use native Linux x86-64 or macOS arm64 with Python 3.11.4 or later, a POSIX
-shell, Git, rustup, a C toolchain, curl, tar and unzip. Setup needs network
+Use native Linux x86-64 or macOS arm64 with a POSIX shell, Git, rustup, a C
+toolchain, curl, tar and unzip. The launcher uses Python 3.11.4 or later or
+bootstraps CPython 3.14.11 with a SHA-256 check as part of setup. Setup needs network
 access and space for checkout-local Cargo and rustup homes. See
 [the tool pins](../data/tool-pins.json) for artifacts and SHA-256 digests.
 Repeat setup after changing the pins. Verify both cold and repeat installs.
 
 | Tool | How setup supplies it | Use |
 |---|---|---|
+| Python 3.11.4 or later | Existing runtime or digest-checked CPython 3.14.11 from python-build-standalone | Launcher, planning, check orchestration and self-test |
 | Rust 1.96.1 | rustup with rustfmt and Clippy | Locked workspace builds and tests |
 | Rust 1.100.1 | rustup | Verus dependencies, compiler inventory, proof witnesses and tool builds |
 | Rust nightly-2026-11-12 | rustup with rust-src and rust-analyzer | Public rustdoc JSON format 61, reference probes and Rust syntax |
@@ -75,6 +79,14 @@ changes. A new, removed, untracked, mode-changed, shared or unowned input can
 expand selection to the workspace. Treat empty comparisons and uncertain
 ownership conservatively. Image names in the plan describe build selection.
 The local Rust check does not publish images.
+
+**Dependency policy.** After setup, from `api/` use the pinned cargo-deny
+executable for a separate dependency ban check. Run
+`target/cma-crate-change/tools/bin/cargo-deny --locked --all-features check bans`
+with the workspace policy in `deny.toml`. Record the tool version, command,
+policy and result. A successful ban check covers direct conditions such as
+permitted wrappers. Use the architecture check to inspect transitive paths.
+Advisories, licenses and source restrictions have their own checks.
 
 **Boundaries.** In `boundaries` compare normal, build, development and
 target-specific edges with the charters and the cma-ci policy in
@@ -139,7 +151,11 @@ records after reopening. For two writers based on one revision require
 one winner and its exact stored value. Try a stale write, a deadline tie
 and a restart. A control that accepts both writers must be detected.
 Record server version, topology, clock source and restart procedure.
-A clean reopen on one node leaves failover and lost acknowledgments open.
+Select a topology that supports the production operations. For transactions
+use a replica set or compatible sharded deployment. A standalone server
+cannot establish transactional agreement. A clean reopen on one node
+leaves failover and lost acknowledgments open. Exercise the actual storage
+implementation used by the search and its production counterpart.
 Keep the store assumptions explicit in the proof.
 
 **Stateright 0.31.0** is an optional comparison library. Feed both searches
@@ -161,7 +177,10 @@ listed test earns no credit. Run doctests separately.
 
 In `mutation`, cargo-mutants uses a diff relative to the Cargo workspace.
 At acceptance run its full operator set. Inspect body replacements,
-binary and unary operators, removed match arms and forced guards. Separate
+binary and unary operators, removed match arms, forced guards and struct
+fields omitted in favor of a default. `MUT-STATIC` refuses mutation skips.
+`MUT-QUARANTINED` leaves multiplication-assignment replacements unresolved
+until separately evaluated with resource limits. Separate
 compiler refusals from failures detected by tests. Investigate a zero
 selection for a changed body, survivor, timeout or memory stop. An
 independent reviewer also changes literals, removes writes, alters
@@ -232,6 +251,12 @@ the example names with actual compiler and test identifiers in the package's
 }
 ```
 
+Keep the test names and control names disjoint in every suite. A positive
+test and its control each need a separate passing execution record. A single
+case with two branches cannot serve as both. To check the scheduler itself,
+also use two scheduled threads with separate loads and stores and require
+the harness to reach the faulty order within the recorded bounds.
+
 Run `"$tool" plan --base "$base" --crate "$package" --json` from the repository
 root. The named suite, target and cases must be selected. Then run
 `"$tool" check --base "$base" --crate "$package" --json`. Confirm both tests
@@ -240,9 +265,13 @@ check, give the control a nonexistent test name in an isolated checkout.
 The check must refuse the missing execution. Restore the name and rerun.
 
 For a queue, use Shuttle to control the writer and cancellation tasks. Record
-the scheduler seed, iteration limit and any failing schedule. Replay that
-schedule after the fix. Verify the delivered value or cancellation result and
-the number of writes. For reconnects, use Turmoil to drop a reply after a
+the scheduler seed, iteration limit and any failing schedule. Reproduce the
+failure on the original build. Replay it after the fix if the scheduling points
+still match. A change to synchronization can make a recorded task unrunnable.
+In that case keep the original trace, report the incompatible replay, add a
+regression for the same outcome and repeat the bounded campaign on the fixed
+build. A scheduler error leaves the replay incomplete. Verify the delivered
+value or cancellation result and the number of writes. For reconnects, use Turmoil to drop a reply after a
 commit. Resend the same request after reconnecting. Verify that both the
 receiver's recorded result and a read through the real transport show one
 effect. The simulation needs controlled time and network endpoints.
@@ -261,16 +290,18 @@ the precise observation. For example, a retry with the same request ID
 must leave one recorded effect after a lost reply. A control that applies
 both messages produces two. With Shuttle, make a cancellation and a
 send compete for one pending item. Exactly one can succeed, and a
-cancelled item must have zero writes. Retain the failing schedule and
-replay it after the repair. See [locks and awaits](locks.md).
+cancelled item must have zero writes. Record the observed schedule and
+the replay outcome. See [locks and awaits](locks.md).
 
 ## Existing protocol models
 
 Use the `models` phase for registered TLA+ inputs. Inspect the source map,
 actions, initial state, assumptions about outside writers, clocks and
-fairness, and the finite configuration. TLC uses one worker, seed 1,
-fingerprint index 1 and a 2 GiB heap. A case defaults to 180 seconds with
-a maximum of 900 seconds. For example, two competing owners can test
+fairness, and the finite configuration. TLC runs with seed 1 and fingerprint index 1.
+Read `workers`, `heap_mib` and `timeout_seconds` for each model in
+[models.json](../data/models.json). All three are required. The accepted
+ranges are 1–4 workers, 256–6144 MiB and 1–900 seconds per case. For
+example, `op-lease` uses four workers, 6144 MiB and 900 seconds. For example, two competing owners can test
 an invariant that at most one owner is active. Check the ordinary case,
 then require the intended violation after relaxing the exclusivity guard
 in the control. Check the recorded property and trace. A timeout, parse

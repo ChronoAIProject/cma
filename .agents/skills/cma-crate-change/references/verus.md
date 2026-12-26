@@ -80,8 +80,14 @@ the exact nextest case `test` and the `outcome` `caught`. For example,
 `"test": "checks::limit_tie"` names that case in the boundary integration
 target for the selected crate. A case from another target, a skipped case or
 a case that did not pass in this run cannot support acceptance. Include the
-compiler `function` identity for each
-function unrepresented in the mutation run. Keep this review file and the run
+compiler `function` identity for each function unrepresented in the mutation
+run. When naming a function, use a boundary case registered for that function
+in coverage or a client assertion. For an unproved data projection, place the
+exact case name in the obligation's `link` field. Use a distinct description
+for each change to a function. A single edit can fail several cases and still
+counts once. The checker validates these links and the passing baseline.
+The independent reviewer must actually apply each edit, observe the specified
+failure and pass the restored run. Keep the patches, review file and execution
 logs outside source control.
 
 The verifier runs whole bodies and links clients through library targets.

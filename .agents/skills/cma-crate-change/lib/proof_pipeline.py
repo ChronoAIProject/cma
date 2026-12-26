@@ -5,16 +5,15 @@ from dataclasses import dataclass
 from importlib.util import find_spec
 import json
 from pathlib import Path
-import re
 
 from audit import CLAIM, OPEN, audit, check_body, counts, table
 from boundary_pipeline import previous_packages
-from catalog import ACCEPTED, COVERAGE, ORIGINAL, compare_logic
+from catalog import COVERAGE, ORIGINAL, boundary_target, compare_logic, read_registry
 from controls import assertions, prepare
 from generate import compare, generate, replace, source_marker
 from inventory import Inventory
 import proof_engine as engine
-from ratchet import MarkedItem, UNMARKED, compare as ratchet
+from ratchet import MarkedItem, PENDING, UNMARKED, compare as ratchet
 from refusals import Refusal, diagnostic, require
 from review import Review
 from scope import select, snapshot
@@ -47,7 +46,7 @@ def inspect(path, base_revision=None):
     return engine.inspect(path, targets, with_verus), targets
 
 
-def marked(crate, inventory, rows, root):
+def marked(crate, inventory, rows, root, *, prior_obligations=False):
     by_name = {row["function"]: row for row in rows}
     result = {}
     for name, fn in inventory.functions.items():
@@ -55,22 +54,9 @@ def marked(crate, inventory, rows, root):
         row = by_name.get(name, {})
         file = (crate / (fn.path or "src/" + fn.file)).relative_to(root).as_posix()
         fingerprint = json.dumps([fn.text, fn.expansion, fn.docs, fn.statement, fn.file], ensure_ascii=True)
-        result[name] = MarkedItem(status, row.get("reason", fn.docs), fingerprint, file, fn.start)
+        known_open = prior_obligations and row.get("status") in PENDING
+        result[name] = MarkedItem(status, row.get("reason", fn.docs), fingerprint, file, fn.start, known_open)
     return result
-
-
-def read_registry(path):
-    require(path.is_file(), "ACCEPT-ENTRY", f"Missing acceptance registry {path.name}")
-    rows = table(path, ACCEPTED)
-    by_name = {row["crate"]: row for row in rows}
-    require(len(rows) == len(by_name), "ACCEPT-ENTRY", "Duplicate accepted crate")
-    for name, row in by_name.items():
-        cmd = row["boundary-test"].split()
-        require(len(cmd) == 8 and cmd[:6] == ["cargo", "nextest", "run", "-p", name, "--test"]
-                and re.fullmatch(r"[A-Za-z0-9_-]+", cmd[6]) and cmd[7] == "--locked", "BOUNDARY-TARGET",
-                f"{name}: expected a locked nextest command naming one boundary test target")
-        require(re.fullmatch(r"0|[1-9][0-9]*", row["proved"]), "ACCEPT-COUNT", f"{name}: invalid proof count")
-    return by_name
 
 
 def prior_coverage(tree, packages):
@@ -179,7 +165,8 @@ class Session:
                 rows = generate(crate, inventory, allow_unmarked=True)
                 audit(inventory, rows)
                 after = marked(crate, inventory, rows, self.checkout.root)
-                before = marked(previous, original, old_rows, self.previous_tree) if previous else {}
+                before = marked(previous, original, old_rows, self.previous_tree,
+                                prior_obligations=name in self.prior_tables) if previous else {}
                 if self.mode == "diagnostic" or self.mode == "acceptance" and not self.selection.base:
                     before = after
                 accepted = name in self.current_registry or name in self.old_registry or self.mode == "acceptance"
@@ -188,7 +175,9 @@ class Session:
                 self.report.entries.extend(measure["review"])
                 self.errors.extend(Refusal(code, message) for code, message in measure["errors"])
                 rows_for_comparison = [dict(row, status="proved") if row["status"] == CLAIM else row for row in rows]
-                controls = self.report.compare(crate, previous, inventory, original, rows_for_comparison, old_rows)
+                controls = None
+                if self.selection.base:
+                    controls = self.report.compare(crate, previous, inventory, original, rows_for_comparison, old_rows)
                 if self.selection.full or self.mode in {"push", "acceptance", "diagnostic"}:
                     controls = None
                 claims = assertions(crate / "formal/client") if (crate / "formal/client").exists() else {}
@@ -218,7 +207,7 @@ class Session:
     def reviews(self):
         return [dict(item, label="proof-rule-change") for item in self.report.entries]
 
-    def run(self, phase):
+    def run(self, phase, *, diagnostic_only=False):
         self.prepare()
         if self.errors:
             first = diagnostic(self.errors[0])
@@ -235,7 +224,8 @@ class Session:
             return self.boundary_tests()
         if phase == "mutation":
             return self.mutation()
-        self.acceptance_counts()
+        if not diagnostic_only:
+            self.acceptance_counts()
         return {"review": self.reviews}
 
     def proofs(self, quick=False):
@@ -259,7 +249,7 @@ class Session:
             expected = {row["boundary"] for row in item.rows if row["boundary"]}
             expected.update(assertion.test for assertion in item.claims.values())
             registry = self.current_registry.get(name) or self.old_registry.get(name)
-            target = registry["boundary-test"].split()[6] if registry else "boundary"
+            target = boundary_target(registry)
             targets = {target["name"] for target in self.packages[name]["targets"] if "test" in target["kind"]}
             if self.mode == "acceptance" or registry:
                 require(target in targets, "BOUNDARY-MISSING", f"{name}: missing boundary test target {target}")
@@ -296,12 +286,18 @@ class Session:
         require(isinstance(report, dict) and type(report.get("schema")) is int and
                 report["schema"] == 1 and report.get("crate") == name and
                 report.get("revision") == self.selection.head and isinstance(report.get("reviewer"), str) and
-                report["reviewer"].strip() and not self.checkout.git("status", "--porcelain", "--", "api").stdout,
+                report["reviewer"].strip() and not self.checkout.git("status", "--porcelain", "--untracked-files=normal").stdout,
                 "ACCEPT-REVIEW", "Bind the independent review to the clean tested source revision")
         edits = report.get("hand_edits")
         require(isinstance(edits, list) and edits, "ACCEPT-REVIEW", f"{name}: list the hand edits")
         passed = set(self.boundary_results.get(name, {}).get("tests", []))
-        functions = self.prepared[name].inventory.functions
+        item = self.prepared[name]
+        functions = item.inventory.functions
+        linked = {r["function"]: {r["boundary"]} for r in item.rows if r["boundary"]}
+        for claim in item.claims.values():
+            if claim.owner:
+                linked.setdefault(claim.owner, set()).add(claim.test)
+        seen = set()
         for index, row in enumerate(edits, 1):
             require(isinstance(row, dict) and row.get("outcome") == "caught"
                     and isinstance(row.get("description"), str) and row["description"].strip()
@@ -310,6 +306,11 @@ class Session:
             if "function" in row:
                 require(isinstance(row["function"], str) and row["function"] in functions,
                         "ACCEPT-REVIEW", f"{name}: edit {index} must identify an inventoried function")
+                require(row["test"] in linked.get(row["function"], ()), "ACCEPT-REVIEW",
+                        f"{name}: edit {index} needs a registered boundary case for {row['function']}")
+            identity = (row.get("function"), " ".join(row["description"].split()))
+            require(identity not in seen, "ACCEPT-REVIEW", f"{name}: edit {index} duplicates a hand edit")
+            seen.add(identity)
         require(name in self.mutation_results, "ACCEPT-REVIEW", f"{name}: missing mutation results")
         missing = set(self.mutation_results[name]["unmatched_functions"])
         require(missing <= {row.get("function") for row in edits}, "ACCEPT-REVIEW",
@@ -344,8 +345,8 @@ def actions(change, row, status):
     return tasks
 
 
-def plan(checkout, packages, selection):
-    session = Session(checkout, packages, selection, "comparison")
+def plan(checkout, packages, selection, mode):
+    session = Session(checkout, packages, selection, mode)
     try:
         session.prepare()
         return {"functions": session.tasks, "review": session.reviews,
@@ -375,6 +376,9 @@ def compatibility_check(checkout, args):
             if not args.quick:
                 session.boundary_tests()
                 session.acceptance_counts()
+                if not args.write:
+                    from product import run as check_product
+                    check_product(checkout, selection)
             if args.write:
                 session.write()
         if args.logic:

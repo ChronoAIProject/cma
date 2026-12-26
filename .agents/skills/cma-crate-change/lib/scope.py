@@ -3,6 +3,7 @@
 from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -60,12 +61,13 @@ class Graph:
         self.directories = {}
         self.reverse = defaultdict(set)
         self.production = defaultdict(set)
-        self.has_build_script = False
+        self.build_scripts = set()
         for name, package in packages.items():
             directory = Path(package["manifest_path"]).parent.resolve().relative_to(checkout.root).as_posix()
             require(directory not in self.directories, "INPUT-FORMAT", f"Duplicate package directory {directory}")
             self.directories[directory] = name
-            self.has_build_script |= any("custom-build" in target["kind"] for target in package["targets"])
+            self.build_scripts.update(Path(target["src_path"]).resolve().relative_to(checkout.root).as_posix()
+                                      for target in package["targets"] if "custom-build" in target["kind"])
         known_paths = {(checkout.root / path).resolve(): name for path, name in self.directories.items()}
         for caller, package in packages.items():
             for dependency in package["dependencies"]:
@@ -140,9 +142,19 @@ def select(checkout, packages, base, names, mode):
             if not source or not graph.owner(path) or any(underneath(path, item) for item in reads):
                 full, reason = True, "shared or unowned input"
                 break
-        if not full and graph.has_build_script and checkout.git("status", "--porcelain", "--", "api").stdout:
-            # An uncommitted edit may add a generated input or change a dynamic read.
-            full, reason = True, "uncommitted API change with build programs"
+        if not full and graph.build_scripts:
+            declared = inputs.get("build_programs", {})
+            if graph.build_scripts != set(declared):
+                full, reason = True, "unreviewed build program"
+            for program, record in declared.items():
+                for file, digest in record["code"].items():
+                    path = checkout.root / file
+                    if not path.is_file() or path.resolve() != path or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                        full, reason = True, "changed build program or generated consumer"
+                if any(file in paths or not (checkout.root / file).is_file() for file in record["reads"]):
+                    full, reason = True, "shared build input"
+            if not full and checkout.git("status", "--porcelain", "--", "api").stdout:
+                full, reason = True, "uncommitted API change with build programs"
     changed_lock, shipped_lock = set(), set()
     if LOCK in paths and not full:
         try:
@@ -166,6 +178,5 @@ def select(checkout, packages, base, names, mode):
     shipped = {owner for path in paths if "/src/" in path and (owner := graph.owner(path))} | shipped_lock
     images = [name for name, roots in known_images.items()
               if full or shipped & closure(roots, graph.production)]
-    if not full and any(path.startswith("web/") for path in paths) and "web" in known_images:
-        images.append("web")
+
     return Selection(base, head, sorted(paths), sorted(direct), sorted(affected), sorted(set(images)), full, reason)

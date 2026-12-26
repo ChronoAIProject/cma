@@ -1,6 +1,7 @@
 """Credit only the exact nextest package, test binary and passing test ID."""
 
 from dataclasses import dataclass
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -15,7 +16,8 @@ def executed(output, package, target):
     starts, passed = set(), set()
     recorded_passes = 0
     completed = False
-    for line in output.splitlines():
+    # Unicode separators are valid inside strings in LF-delimited JSON.
+    for line in StringIO(output):
         row = json.loads(line)
         event = row["event"]
         if row["type"] == "suite" and row.get("nextest") == suite and event in {"ok", "failed"}:
@@ -57,7 +59,8 @@ class ListOrRun:
         env = self.checkout.environment()
         env["NEXTEST_EXPERIMENTAL_LIBTEST_JSON"] = "1"
         cmd = ["nextest", "run", "--locked", "-p", self.package, "--test", self.target,
-               "--no-tests=fail", "--no-fail-fast", "--message-format", "libtest-json-plus", "--color", "never"]
+               "--no-tests=fail", "--no-fail-fast", "--retries", "0", "--ignore-default-filter",
+               "--message-format", "libtest-json-plus", "--message-format-version", "0.1", "--color", "never"]
         if features:
             cmd += ["--features", ",".join(features)]
         if exact:

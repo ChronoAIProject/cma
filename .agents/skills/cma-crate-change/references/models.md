@@ -45,8 +45,10 @@ commit containing the reviewed change. The tool reports missing anchors and
 unreviewed differences against that commit. Match the enclosing function and
 configuration as well as the text of the anchor.
 
-The version 1 case file sets the specification in `defaults.directives` and
-supplies constants, invariants and temporal properties. A passing case has no
+The version 1 file supplies top-level `constants` and a list of `cases`.
+Set `specification` or both `init` and `next` on each case. The optional
+`check_deadlock` there is the string `"TRUE"` or `"FALSE"`. Supply case
+overrides in `constants`, and select `invariants` or temporal `properties`. A passing case has no
 expected violation. For a violation, set `expected` to the registered property
 and `control` to the matching passing case. For a witness, the selected property
 must encode the negated target state and fail when the target is reached. A

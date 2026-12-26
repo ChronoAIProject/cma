@@ -33,7 +33,7 @@ def run(work, params, expect=None, inspect=False, extra_env=None):
     if expect:
         cmd += ["--", "--error-format=json"]
     env = dict(os.environ, **(extra_env or {}))
-    env["RUSTUP_TOOLCHAIN"] = RUST["workspace"]
+    env["RUSTUP_TOOLCHAIN"] = RUST["proof"]
     env.setdefault("VERUS_Z3_PATH", str(verifier.with_name("z3")))
     proc = subprocess.run(cmd, cwd=work, text=True, capture_output=True, timeout=180, env=env)
     if expect:
@@ -83,7 +83,7 @@ def inspect(crate, targets, with_verus=True):
             with tempfile.TemporaryDirectory() as directory:
                 run(crate, [*target.compiler_args, target.root, "--no-verify", "--log", "vir", "--log-dir", directory],
                     inspect=True, extra_env=target.env)
-                conditions(crate / "src", inventory, (Path(directory) / "crate.vir").read_text())
+                conditions(crate / "src", inventory, (Path(directory) / "crate.vir").read_text(), target.name)
         for name, function in inventory.functions.items():
             function.proof_name = function.proof_name or name
             function.target = target
@@ -95,6 +95,7 @@ def inspect(crate, targets, with_verus=True):
             require(not previous or previous == spec, "INV-COMPILER", "ambiguous specification " + name)
             combined.specs[name] = spec
         combined.derived.update(inventory.derived)
+        combined.derived_targets[target.name] = inventory.derived
     return combined
 
 
@@ -206,4 +207,4 @@ def verify(crate, rows, deps, inventory, claims):
         local_claims = {key: claim for key, claim in claims.items() if key in keys or claim.owner in functions}
         with tempfile.TemporaryDirectory() as tmp:
             baseline(crate, Path(tmp), target, target_rows, rules, opened,
-                     Inventory(functions, inventory.derived, inventory.specs), local_claims)
+                     Inventory(functions, inventory.derived_targets[target.name], inventory.specs), local_claims)

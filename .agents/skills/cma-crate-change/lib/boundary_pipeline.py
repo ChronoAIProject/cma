@@ -65,9 +65,14 @@ def architecture(checkout, current, charters):
     manifest = checkout.root / ".github/cma-ci/Cargo.toml"
     require(config.is_file() and manifest.is_file(), "INPUT-MISSING", "Missing cma-ci architecture policy or executable")
     declared = charter.edges(current)
-    result = checkout.cargo("run", "--quiet", "--locked", "--manifest-path", manifest, "-p", "cma-ci", "--",
-                            "architecture", "check", "--workspace", ".", "--format", "json",
-                            capture=True, check=False, timeout=600)
+    build = checkout.cargo("build", "--quiet", "--locked", "--manifest-path", manifest, "-p", "cma-ci",
+                           "--bin", "cma-ci", "--message-format=json", capture=True, timeout=900)
+    binaries = [row["executable"] for line in build.stdout.splitlines() if line
+                and (row := json.loads(line))["reason"] == "compiler-artifact"
+                and row["target"]["name"] == "cma-ci" and row["executable"]]
+    require(len(binaries) == 1, "BOUNDARY-DIRECTION", "Cargo did not produce exactly one architecture checker")
+    result = checkout.command([binaries[0], "architecture", "check", "--workspace", ".", "--format", "json"],
+                              capture=True, check=False, timeout=600)
     require(result.stdout, "BOUNDARY-DIRECTION", "The architecture checker produced no result")
     data = json.loads(result.stdout)
     errors = charter.directions(charters, declared)
@@ -158,12 +163,13 @@ def check(checkout, current, selection):
         manifest = checkout.api / "Cargo.toml"
         current_paths = rust.documents(current, current, manifest, target)
         missing = []
+        workspace_docs = {path.stem: path for path in current_paths.values()}
         for name, path in sorted(current_paths.items()):
-            public = {"::".join(parts) for parts, _, _ in rust.exports(rust.rustdoc(path))}
+            public = {"::".join(parts) for parts, _, _ in rust.exports(rust.rustdoc(path), workspace_docs)}
             missing.extend(charter.assignments(name, charters[name], public))
         require(not missing, "CHAR-DECLARATION", "\n".join(missing))
         if any(c["side"] == "shared" for c in charters.values()):
-            errors = references.check(current, current_paths, directory)
+            errors = references.check(current, current_paths, directory, workspace_docs)
             require(not errors, "BOUNDARY-REFERENCES", "\n".join(errors))
         with snapshot(checkout, selection.base) if selection.base else nullcontext(None) as tree:
             changes = []

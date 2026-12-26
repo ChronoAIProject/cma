@@ -21,7 +21,9 @@ class ReviewInputs(unittest.TestCase):
         self.session.checkout = SimpleNamespace(git=lambda *args: SimpleNamespace(stdout=""))
         self.session.prepared = {"sample": SimpleNamespace(
             inventory=SimpleNamespace(functions={"choose": object(), "read": object()}),
-            rows=[], claims={}, directory=Path(work.name))}
+            rows=[{"function": "choose", "boundary": "choice::tie"},
+                  {"function": "read", "boundary": "choice::read"}],
+            claims={}, directory=Path(work.name))}
         self.session.packages = {"sample": {"targets": [{"kind": ["test"], "name": "boundary"}]}}
         self.session.mode = "acceptance"
         self.session.current_registry = {}
@@ -70,6 +72,34 @@ class ReviewInputs(unittest.TestCase):
         self.execute()
         self.row["function"] = "read"
         self.refused()
+
+    def test_unrelated_passing_case_is_not_a_witness(self):
+        self.execute()
+        self.session.boundary_results["sample"]["tests"].append("choice::read")
+        self.row["test"] = "choice::read"
+        self.refused()
+
+    def test_unlinked_function_requires_a_boundary_case(self):
+        self.execute()
+        self.session.prepared["sample"].rows[0]["boundary"] = ""
+        self.refused()
+
+    def test_an_extra_registered_assertion_can_link_the_case(self):
+        self.execute()
+        item = self.session.prepared["sample"]
+        item.rows[0]["boundary"] = "choice::other"
+        item.claims["tie"] = SimpleNamespace(owner="choose", test="choice::tie")
+        self.assertEqual(self.check()["hand_edits"], 1)
+
+    def test_duplicate_edit_is_not_counted_twice(self):
+        self.execute()
+        self.review["hand_edits"].append(dict(self.row, description="  Reverse  a tie  "))
+        self.refused()
+
+    def test_different_edits_can_fail_the_same_case(self):
+        self.execute()
+        self.review["hand_edits"].append(dict(self.row, description="Skip a tie"))
+        self.assertEqual(self.check()["hand_edits"], 2)
 
     def test_malformed_edit(self):
         self.execute()

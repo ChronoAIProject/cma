@@ -23,11 +23,12 @@ class MarkedItem:
     fingerprint: str
     file: str
     line: int
+    known_open: bool = False
 
 
 def counts(items):
     statuses = Counter(item.status for item in items.values())
-    return {"unmarked": statuses[UNMARKED], "open": sum(statuses[s] for s in PENDING)}
+    return {"unmarked": statuses[UNMARKED], "open": sum(item.status in PENDING or item.known_open for item in items.values())}
 
 
 def compare(crate, before, after, *, accepted):

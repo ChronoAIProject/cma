@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -107,6 +108,25 @@ class SelectionTests(RefusalTests):
         campaign.assert_not_called()
         self.assertEqual(error.fields["mutation_report"]["status"], "refused")
 
+    def test_non_body_rust_edit_requires_coverage(self):
+        self.base.joinpath("src/lib.rs").write_text(SOURCE)
+        self.crate.joinpath("src/constants.rs").write_text("const LIMIT: u8 = 9;\n")
+        with patch.object(mutations, "campaign") as campaign, redirect_stdout(io.StringIO()):
+            error = self.assert_refusal("MUT-ZERO-SELECTED", mutations.selected,
+                                        self.crate, self.base, self.candidate, self.candidate)
+        campaign.assert_not_called()
+        self.assertEqual(error.fields["mutation_report"]["changed_files"], ["src/constants.rs"])
+
+    def test_spec_only_edit_needs_no_mutation_campaign(self):
+        self.base.joinpath("src/lib.rs").write_text(SOURCE)
+        self.base.joinpath("src/rule_spec.rs").write_text("old")
+        self.crate.joinpath("src/rule_spec.rs").write_text("new")
+        self.candidate.specs = {"rule": SimpleNamespace(file="rule_spec.rs")}
+        with patch.object(mutations, "campaign") as campaign, redirect_stdout(io.StringIO()):
+            report = mutations.selected(self.crate, self.base, self.candidate, self.candidate)
+        campaign.assert_not_called()
+        self.assertEqual(report["status"], "no_changed_bodies")
+
     def test_new_skip_marker_fails_even_with_unchanged_function_text(self):
         (self.crate / "src/lib.rs").write_text("#[cfg_attr(test, mutants::skip)]\n" + self.old)
         self.candidate = inventory(fits=function(self.old, start=2, end=4))
@@ -131,6 +151,12 @@ class SelectionTests(RefusalTests):
         mutations.collect_scope(report, {name: item}, functions, functions)
         self.assertEqual(report["quarantined_mutants"], [name])
         self.assertEqual(report["mutants"][0]["status"], "quarantined")
+
+    def test_match_accepts_a_syn_span_starting_on_an_attribute(self):
+        report = mutations.evidence(self.crate, "changed")
+        functions = {"fits": function(start=2)}
+        mutations.collect_scope(report, {MUTANT["name"]: MUTANT}, functions, functions)
+        self.assertEqual(report["matched_functions"], ["fits"])
 
     def test_scope_ties_do_not_credit_any_function(self):
         report = mutations.evidence(self.crate, "changed")
@@ -274,6 +300,42 @@ class WatchdogTests(RefusalTests):
         script = self.child_script("time.sleep(9)", wait=False)
         self.assert_refusal("MUT-RUNNER", self.run_guard, script)
         self.assert_children_stopped()
+
+    def test_sigterm_to_supervisor_stops_its_descendants(self):
+        # Exercise the user's cancellation path without sending a signal to
+        # the unittest process itself.
+        import time
+        script = self.child_script("time.sleep(9)")
+        guard = (
+            "import os, subprocess, sys; from pathlib import Path; import mutations; "
+            "from refusals import Refusal;\n"
+            "try:\n"
+            f" mutations.guarded([sys.executable, '-c', {script!r}], Path.cwd(),"
+            " os.environ, subprocess.DEVNULL, subprocess.DEVNULL, 'cancel', 8)\n"
+            "except Refusal as err:\n"
+            " print(err.code, err); sys.exit(7)\n"
+        )
+        env = dict(os.environ, PYTHONPATH=str(Path(mutations.__file__).parent))
+        child = subprocess.Popen([sys.executable, "-c", guard], stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, env=env, text=True)
+        try:
+            deadline = time.monotonic() + 3
+            while not self.pid_file.exists() and child.poll() is None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            if not self.pid_file.exists():
+                if child.poll() is None:
+                    child.terminate()
+                _, stderr = child.communicate(timeout=4)
+                self.fail(f"Mutation supervisor did not start its test child: {stderr}")
+            child.send_signal(signal.SIGTERM)
+            stdout, stderr = child.communicate(timeout=4)
+            self.assertEqual(child.returncode, 7, stderr)
+            self.assertIn("MUT-RUNNER cancel: received SIGTERM", stdout)
+            self.assert_children_stopped()
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                child.communicate(timeout=4)
 
     def test_watchdog_allows_a_bounded_process(self):
         self.assertEqual(self.run_guard("print('ok')"), 0)

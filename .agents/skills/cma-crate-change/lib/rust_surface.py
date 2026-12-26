@@ -3,7 +3,9 @@ from collections import Counter
 from difflib import unified_diff
 import json
 import os
+from functools import lru_cache
 import subprocess
+from pathlib import Path
 from tool_pins import RUST, RUSTDOC_JSON, VERSION as TOOL_VERSION
 
 from charter import library
@@ -40,6 +42,7 @@ def documents(packages, names, manifest, target):
     return paths
 
 
+@lru_cache(maxsize=4)
 def rustdoc(path):
     doc = json.loads(path.read_bytes())
     if doc["format_version"] != RUSTDOC_JSON or doc["includes_private"]:
@@ -47,30 +50,83 @@ def rustdoc(path):
     return doc
 
 
-def exports(doc):
-    """Walk public names, including glob and renamed re-exports and inherent methods."""
-    index = doc["index"]
+def exports(doc, workspace=None):
+    """Walk actual rustdoc exports, resolving workspace glob targets by compiler path."""
+    workspace = workspace or {}
 
-    def visit(i, prefix, stack, alias=None):
-        if i in stack:
+    def crate_name(data):
+        return data["index"][str(data["root"])]["name"]
+
+    aliases = {}
+
+    def glob_target(data, key, spelling):
+        local = data["index"].get(str(key))
+        if local is not None:
+            return data, local
+        identity = data["paths"].get(str(key), {}).get("path")
+        if not identity:
+            raise ValueError(f"rustdoc did not identify glob target {spelling}")
+        dependency = workspace.get(identity[0])
+        if dependency is None:
+            raise ValueError(f"no workspace rustdoc for glob {spelling} ({'::'.join(identity)})")
+        if isinstance(dependency, Path):
+            dependency = rustdoc(dependency)
+        if identity[0] not in aliases:
+            aliases[identity[0]] = {tuple(row["path"]): item for item, row in dependency["paths"].items()
+                                    if row["kind"] in {"module", "enum"}}
+        direct = aliases[identity[0]].get(tuple(identity))
+        if direct in dependency["index"]:
+            return dependency, dependency["index"][direct]
+        # A referring crate may report an alias path in an intermediate
+        # dependency. Follow that dependency's compiler export tree.
+        context = dependency
+        local = context["index"][str(context["root"])]
+        for segment in identity[1:]:
+            kind, body = next(iter(local["inner"].items()))
+            if kind != "module":
+                raise ValueError(f"nonmodule parent while resolving glob {spelling}")
+            children = [context["index"][str(item)] for item in body["items"]]
+            matches = []
+            for child in children:
+                alias = child["inner"].get("use")
+                if child["name"] == segment or alias and not alias["is_glob"] and alias["name"] == segment:
+                    matches.append(child)
+            if len(matches) != 1:
+                raise ValueError(f"ambiguous module {segment} in rustdoc glob {spelling}")
+            local, = matches
+            alias = local["inner"].get("use")
+            if alias:
+                context, local = glob_target(context, alias["id"], alias["source"])
+        return context, local
+
+    def visit(data, i, prefix, stack, alias=None):
+        identity = (crate_name(data), i)
+        if identity in stack:
             return
+        index = data["index"]
         item = index.get(str(i))
         if not item:
             if alias:
+                # The alias is this crate's public item. Its implementation
+                # and members remain recorded in the exporting crate.
                 yield prefix + (alias,), "external", None
                 return
             raise ValueError(f"missing rustdoc item {i}")
         kind, body = next(iter(item["inner"].items()))
-        stack = stack | {i}
+        stack = stack | {identity}
         if kind == "use":
             if body["is_glob"]:
-                module = index.get(str(body["id"]))
-                if module is None or "module" not in module["inner"]:
-                    raise ValueError(f"unresolved glob {body['source']}")
-                for child in module["inner"]["module"]["items"]:
-                    yield from visit(child, prefix, stack)
+                other, target = glob_target(data, body["id"], body["source"])
+                if "module" in target["inner"]:
+                    children = target["inner"]["module"]["items"]
+                elif "enum" in target["inner"]:
+                    children = target["inner"]["enum"]["variants"]
+                else:
+                    raise ValueError(f"unsupported rustdoc glob {body['source']}")
+                for child in children:
+                    yield from visit(other, child, prefix, stack)
             else:
-                yield from visit(body["id"], prefix, stack, body["name"])
+                yield from visit(data, body["id"], prefix, stack, body["name"])
             return
         path = prefix + (alias or item["name"],)
         if not path[-1]:
@@ -78,26 +134,26 @@ def exports(doc):
         yield path, kind, item
         if kind in {"module", "trait"}:
             for child in body["items"]:
-                yield from visit(child, path, stack)
+                yield from visit(data, child, path, stack)
         if kind == "enum":
             for child in body["variants"]:
-                yield from visit(child, path, stack)
+                yield from visit(data, child, path, stack)
         if kind in {"struct", "enum", "union", "variant"}:
             shape = body.get("kind")
             if isinstance(shape, dict):
                 fields = shape.get("plain", shape.get("struct", {})).get("fields", [])
                 for child in fields + [x for x in shape.get("tuple", []) if x is not None]:
-                    yield from visit(child, path, stack)
+                    yield from visit(data, child, path, stack)
             for child in body.get("fields", []):
-                yield from visit(child, path, stack)
+                yield from visit(data, child, path, stack)
             for impl in body.get("impls", []):
-                data = index[str(impl)]["inner"]["impl"]
-                if data["trait"] is None:
-                    for child in data["items"]:
-                        yield from visit(child, path, stack)
+                implementation = index[str(impl)]["inner"]["impl"]
+                if implementation["trait"] is None:
+                    for child in implementation["items"]:
+                        yield from visit(data, child, path, stack)
 
-    for i in index[str(doc["root"])]["inner"]["module"]["items"]:
-        yield from visit(i, (), set())
+    for i in doc["index"][str(doc["root"])]["inner"]["module"]["items"]:
+        yield from visit(doc, i, (), set())
 
 
 def surface(path):

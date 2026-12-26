@@ -82,12 +82,13 @@ def selected(checkout, packages, selection, phase):
 def run_cases(checkout, suite):
     target = suite["target"]
     wanted = set(suite["tests"] + suite["controls"])
+    features = list(suite.get("features", []))
     try:
-        ListOrRun(checkout, suite["package"], target).run(wanted, exact=True, features=suite.get("features", []))
+        ListOrRun(checkout, suite["package"], target).run(wanted, exact=True, features=features)
     except Refusal as error:
         raise Refusal("SUITE-FAILED", f"{suite['id']}: [{error.code}] {error}") from error
     return {"id": suite["id"], "package": suite["package"], "target": target,
-            "tests": sorted(suite["tests"]), "controls": sorted(suite["controls"])}
+            "features": features, "tests": sorted(suite["tests"]), "controls": sorted(suite["controls"])}
 
 
 def run(checkout, packages, selection, phase, receipts):

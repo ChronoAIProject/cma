@@ -1,11 +1,31 @@
 """Discover verification inputs by owner, and check the accepted crate list."""
 
+import re
+
 from audit import require, table
 
 ACCEPTED = ["crate", "boundary-test", "proved", "models"]
 ORIGINAL = "function file lines decision status reason predicate client control category".split()
 PRIOR = [key for key in ORIGINAL if key != "lines"] + ["crates", "kind"]
 COVERAGE = PRIOR[:-1] + ["boundary", "kind"]
+
+
+def read_registry(path):
+    require(path.is_file(), "ACCEPT-ENTRY", f"Missing acceptance registry {path.name}")
+    rows = table(path, ACCEPTED)
+    by_name = {row["crate"]: row for row in rows}
+    require(len(rows) == len(by_name), "ACCEPT-ENTRY", "Duplicate accepted crate")
+    for name, row in by_name.items():
+        cmd = row["boundary-test"].split()
+        require(len(cmd) == 8 and cmd[:6] == ["cargo", "nextest", "run", "-p", name, "--test"]
+                and re.fullmatch(r"[A-Za-z0-9_-]+", cmd[6]) and cmd[7] == "--locked", "BOUNDARY-TARGET",
+                f"{name}: expected a locked nextest command naming one boundary test target")
+        require(re.fullmatch(r"0|[1-9][0-9]*", row["proved"]), "ACCEPT-COUNT", f"{name}: invalid proof count")
+    return by_name
+
+
+def boundary_target(registry):
+    return registry["boundary-test"].split()[6] if registry else "boundary"
 
 
 def coverage(crate):

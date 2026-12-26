@@ -16,8 +16,10 @@ change before running the commands.
 
 ## Prepare the checkout
 
-Install Python 3.11.4 or later, Git, rustup, a C compiler, curl, tar and unzip.
-Setup supports Linux x86-64 and macOS arm64. It installs the pinned toolchains
+Install Git, rustup, a C compiler, curl, tar and unzip. Setup uses Python
+3.11.4 or later when available. Otherwise it downloads and verifies CPython
+3.14.11 using sha256sum or shasum. Setup supports Linux x86-64 and macOS arm64
+and installs the pinned toolchains
 and tools under `api/target/cma-crate-change/tools/` and verifies the checksums
 of the release downloads recorded in [tool-pins.json](data/tool-pins.json).
 Setup gets Rust through rustup and builds tools with no release binary from
@@ -90,8 +92,8 @@ contract for a data-only function.
 ```
 
 Check the listed files. Replace the stubs, wire the spec and independent
-client into the crate, and run the boundary test. The tool refuses existing
-paths so it can be used in a checkout with prior work.
+client into the crate, and complete the new case in the crate's boundary
+test target. The tool preserves existing proof files and boundary cases.
 
 For a new crate, scaffold its charter and source, fill all four sections, add
 the crate to the workspace and register the permitted edges in the architecture
@@ -192,7 +194,8 @@ revision. See [proofs and clients](references/verus.md) for the required fields.
 A check returns 0 when the requested checks pass, 1 for a refusal, and 3 when
 the checks pass and a review declaration is due. Use the named phase and stable
 refusal code to find the input and fix it. A missing or unexecuted selected
-check leaves qualification incomplete.
+check leaves qualification incomplete. Run `explain` without a code to generate
+the complete refusal table.
 
 ```sh
 # example: explain

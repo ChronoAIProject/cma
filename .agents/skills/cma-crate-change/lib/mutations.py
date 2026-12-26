@@ -13,17 +13,19 @@ import sys
 import tempfile
 import threading
 import time
-from tool_pins import RUST, RUSTDOC_JSON, VERSION as TOOL_VERSION
 
 from refusals import Refusal
+from tool_pins import RUST, VERSION as TOOL_VERSION
 
 
 VERSION = TOOL_VERSION["mutants"]
 NEXTEST_VERSION = TOOL_VERSION["nextest"]
 RSS_LIMIT_KIB = 2 * 1024 * 1024
 POLL_SECONDS = 0.1
+MAX_OUTPUT_BYTES = 64 * 1024 * 1024
 TEST_SECONDS = 10
 BUILD_SECONDS = 90
+LIST_SECONDS = 30
 CHANGED_SECONDS = 600
 ACCEPTANCE_SECONDS = 3600
 
@@ -256,7 +258,9 @@ def load_json(text, label):
 
 def read_output(path, label):
     try:
-        require(stat.S_ISREG(path.lstat().st_mode), "MUT-OUTPUT", f"{label}: expected a file")
+        info = path.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_size <= MAX_OUTPUT_BYTES,
+                "MUT-OUTPUT", f"{label}: expected a bounded regular file")
         return path.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as error:
         raise Refusal("MUT-OUTPUT", f"{label}: missing or unreadable output") from error
@@ -376,8 +380,11 @@ def collect_scope(report, mutants, functions, wanted):
             matched.add(owner)
         if owner is None:
             report["unmapped_mutants"].append(name)
-        report["mutants"].append({"name": name, "function": owner, "genre": mutant["genre"],
-                                  "status": "not_run"})
+        report["mutants"].append({
+            "name": name, "function": owner, "file": mutant["file"],
+            "line": mutant["span"]["start"]["line"], "genre": mutant["genre"],
+            "replacement": mutant["replacement"], "status": "not_run",
+        })
         # The replacement and the original operator are part of the pinned
         # mutant identity. Do not start these potentially unbounded loops.
         if mutant["genre"] == "BinaryOperator" and mutant["replacement"] == "*=":
@@ -438,7 +445,8 @@ def test_receipt(log, label, package):
     finished = set()
     started = set()
     completed = {}
-    for line in log.splitlines():
+    # Avoid splitting application text on Unicode line-separator characters.
+    for line in log.split("\n"):
         if not line.startswith("{"):
             continue
         event = load_json(line, f"{label}: test event")
@@ -460,14 +468,17 @@ def test_receipt(log, label, package):
                     "MUT-OUTPUT", f"{label}: invalid suite completion")
             keys = ("passed", "failed", "ignored", "measured", "filtered_out")
             numbers = {key: event.get(key) for key in keys}
-            require(all(type(value) is int and value >= 0 for value in numbers.values())
-                    and sum(numbers[key] for key in ("passed", "failed", "ignored", "measured")) == expected[suite]
-                    and (action == "failed") == (numbers["failed"] > 0),
-                    "MUT-OUTPUT", f"{label}: inconsistent suite totals")
+            require(all(type(value) is int and value >= 0 for value in numbers.values()),
+                    "MUT-OUTPUT", f"{label}: invalid suite totals")
+            require(numbers["ignored"] == numbers["filtered_out"] == 0, "MUT-RUNNER",
+                    f"{label}: one or more tests were skipped")
             require(numbers["measured"] == 0, "MUT-RUNNER",
                     f"{label}: a benchmark was reported as test evidence")
-            counts.update(numbers)
+            require(numbers["passed"] + numbers["failed"] == expected[suite]
+                    and (action == "failed") == (numbers["failed"] > 0),
+                    "MUT-OUTPUT", f"{label}: inconsistent suite totals")
             finished.add(suite)
+            counts.update(numbers)
         elif event_type == "test":
             name = event.get("name")
             require(isinstance(name, str) and name, "MUT-OUTPUT", f"{label}: invalid test name")
@@ -478,6 +489,7 @@ def test_receipt(log, label, package):
             require(name not in completed and action in ("ok", "failed", "ignored", "timeout"),
                     "MUT-OUTPUT", f"{label}: invalid test completion")
             require(action != "timeout", "MUT-TIMEOUT", f"{label}: {name} timed out")
+            require(action != "ignored", "MUT-RUNNER", f"{label}: {name} was skipped")
             if action == "failed":
                 output = event.get("stdout")
                 require(isinstance(output, str)
@@ -493,8 +505,6 @@ def test_receipt(log, label, package):
             == (counts["passed"], counts["failed"], counts["ignored"]),
             "MUT-OUTPUT", f"{label}: missing or inconsistent test receipts")
     require(counts["passed"] + counts["failed"] > 0, "MUT-RUNNER", f"{label}: zero executed tests")
-    require(counts["ignored"] == counts["filtered_out"] == 0, "MUT-RUNNER",
-            f"{label}: one or more tests were skipped")
     return {name for name, result in completed.items() if result != "ignored"}, counts["failed"]
 
 
@@ -605,7 +615,7 @@ def check_run(output, expected, report, returncode):
             "MUT-OUTPUT", "campaign exit or totals disagree with its outcomes")
     if actual["missed"]:
         names = [item["name"] for item in report["mutants"] if item["status"] == "missed"]
-        raise Refusal("MUT-MISSED", f"{actual['missed']} surviving mutants: " + "; ".join(names))
+        raise Refusal("MUT-MISSED", f"{actual['missed']} surviving mutants: " + ", ".join(names))
 
 
 def command_output(command, api, env, directory, label, deadline):
@@ -615,11 +625,7 @@ def command_output(command, api, env, directory, label, deadline):
         remaining = deadline - time.monotonic()
         require(remaining > 0, "MUT-TIMEOUT", f"{label}: campaign deadline expired")
         status = guarded(command, api, env, stdout, stderr, label, remaining)
-        stdout.seek(0)
-        try:
-            return status, stdout.read().decode("utf-8")
-        except UnicodeError as error:
-            raise Refusal("MUT-OUTPUT", f"{label}: output is not UTF-8") from error
+    return status, read_output(directory / f"{label}.stdout", label)
 
 
 def campaign(crate, diff, functions, wanted, report, seconds):
@@ -630,6 +636,8 @@ def campaign(crate, diff, functions, wanted, report, seconds):
     original_inputs = package_inputs(crate, api)
     with tempfile.TemporaryDirectory(prefix="formal-mutations-") as workspace:
         directory = Path(workspace).resolve()
+        require(not directory.is_relative_to(api), "MUT-SETUP",
+                "mutation scratch directory must sit outside the copied API workspace")
         scratch = directory / "scratch"
         scratch.mkdir()
         target = str(directory / "target")
@@ -649,7 +657,7 @@ def campaign(crate, diff, functions, wanted, report, seconds):
         invocation = (["nice", "-n", str(nice)] if nice else []) + [cargo]
         deadline = time.monotonic() + seconds
 
-        def run(args, label, limit=30):
+        def run(args, label, limit=LIST_SECONDS):
             end = min(time.monotonic() + limit, deadline)
             return command_output(invocation + args, api, env, directory, label, end)
 
@@ -671,16 +679,16 @@ def campaign(crate, diff, functions, wanted, report, seconds):
 
         # 27.1.0 emits no stdout with a successful, empty diff selection.
         if not raw.strip() and diff is not None:
-            require((directory / "list.stderr").read_text(encoding="utf-8").strip()
-                    in ("", "INFO Diff does not intersect with any mutants",
-                        "INFO Diff does not touch any Rust source files", "INFO Diff file is empty"),
+            message = read_output(directory / "list.stderr", "list diagnostics").strip()
+            require(message.removeprefix("INFO ").strip()
+                    in ("", "No mutants to filter", "Diff changes no Rust source files", "Diff file is empty"),
                     "MUT-OUTPUT", "missing candidate list with unexpected diagnostics")
             mutants = {}
         else:
             mutants = candidate_map(load_json(raw, "exact candidate list"), crate.name)
         collect_scope(report, mutants, functions, wanted)
         require(not report["quarantined_mutants"], "MUT-QUARANTINED",
-                "omitted hazardous mutants: " + "; ".join(report["quarantined_mutants"]))
+                "omitted hazardous mutants: " + ", ".join(report["quarantined_mutants"]))
         require(mutants, "MUT-ZERO-SELECTED", f"{crate.name}: zero mutations selected for {report['mode']}")
         if diff is not None:
             require(not report["unmatched_functions"], "MUT-UNMATCHED",

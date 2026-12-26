@@ -1,11 +1,58 @@
 #!/bin/sh
 set -eu
 skill=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-for python in "${CMA_PYTHON:-python3}" python3.14 python3.13 python3.12 python3.11; do
+root=$(CDPATH= cd -- "$skill/../../.." && pwd -P)
+tools="$root/api/target/cma-crate-change/tools"
+for python in "${CMA_PYTHON:-$tools/python/bin/python3}" python3 python3.14 python3.13 python3.12 python3.11; do
     if command -v "$python" >/dev/null 2>&1 &&
         "$python" -c 'import sys; sys.exit(sys.version_info < (3, 11, 4))'; then
         exec "$python" -B "$skill/lib/entry.py" "$@"
     fi
 done
-printf '%s\n' '[TOOL-PIN] Install Python 3.11.4 or newer and retry.' >&2
-exit 1
+if [ "${1:-}" != setup ]; then
+    printf '%s\n' '[TOOL-PIN] Run setup to install the pinned Python, or install Python 3.11.4 or later.' >&2
+    exit 1
+fi
+
+case "$(uname -s)-$(uname -m)" in
+    Darwin-arm64)
+        platform=aarch64-apple-darwin
+        digest=31560ea435133f1f81691492e56a84471e618ce242a835eb87e24c79c57c993c ;;
+    Linux-x86_64)
+        platform=x86_64-unknown-linux-gnu
+        digest=af8720bd1e0d71d84f3da6cbf0d8ac93fc1bc381e868f173c880a3f134bd0b19 ;;
+    *)
+        printf '%s\n' '[TOOL-PIN] Setup supports macOS arm64 and Linux x86-64.' >&2
+        exit 1 ;;
+esac
+asset="cpython-3.14.11%2B20261215-$platform-install_only_stripped.tar.gz"
+mkdir -p "$tools"
+scratch=$(mktemp -d "$tools/python-bootstrap.XXXXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 20 \
+    --max-time 600 -o "$scratch/python.tar.gz" \
+    "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/$asset"
+if command -v sha256sum >/dev/null 2>&1; then
+    actual=$(sha256sum < "$scratch/python.tar.gz")
+else
+    actual=$(shasum -a 256 < "$scratch/python.tar.gz")
+fi
+if [ "${actual%% *}" != "$digest" ]; then
+    printf '%s\n' '[TOOL-PIN] The Python release checksum differs from the pinned digest.' >&2
+    exit 1
+fi
+tar -xzf "$scratch/python.tar.gz" -C "$scratch"
+"$scratch/python/bin/python3" -c 'import sys; sys.exit(sys.version_info[:3] != (3, 14, 11))'
+"$scratch/python/bin/python3" -B "$skill/lib/entry.py" "$@"
+# Rename the prepared directory atomically. Concurrent setup may publish first.
+"$scratch/python/bin/python3" -c '
+from pathlib import Path
+import sys
+
+source, destination = map(Path, sys.argv[1:])
+try:
+    source.rename(destination)
+except OSError:
+    if not (destination / "bin/python3").is_file():
+        raise
+' "$scratch/python" "$tools/python"

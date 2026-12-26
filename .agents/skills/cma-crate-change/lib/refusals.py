@@ -19,13 +19,26 @@ def require(ok, code, detail):
         raise Refusal(code, detail)
 
 
-def fixes():
+def entries():
     with CATALOG.open(encoding="utf-8", newline="") as source:
         rows = list(csv.DictReader(source, delimiter="\t"))
-    result = {row["code"]: row["fix"] for row in rows}
-    if len(result) != len(rows) or any(not code or not fix for code, fix in result.items()):
+    result = {row["code"]: row for row in rows}
+    if len(result) != len(rows) or any(not all(row[key] for key in ("code", "meaning", "fix")) for row in rows):
         raise ValueError("Invalid refusal catalog")
     return result
+
+
+def fixes():
+    return {code: row["fix"] for code, row in entries().items()}
+
+
+def manual():
+    lines = ["| Code | Meaning | What to do |", "|---|---|---|"]
+    for row in entries().values():
+        meaning = row["meaning"].replace("|", "\\|")
+        fix = row["fix"].replace("|", "\\|")
+        lines.append(f"| `{row['code']}` | {meaning} | {fix} |")
+    return "\n".join(lines)
 
 
 def diagnostic(error):

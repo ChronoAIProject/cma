@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 import charter
+from catalog import boundary_target, read_registry
 from refusals import Refusal, require
 
 PACKAGE = re.compile(r"[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*")
@@ -23,14 +24,11 @@ def declaration(checkout, name, caller=None, clients=False):
             f"{name} has a missing or invalid charter")
     sections = ("use_when", "do_not_use_when") if clients else charter.SECTIONS
     if caller is not None:
-        require(not data.get("draft"), "CHAR-DECLARATION", f"{name} has no reviewed caller rules yet")
         require(caller in packages and caller != name, "CLI-OPTIONS", f"Unknown or self caller {caller!r}")
         allow = {crate for row in data.get("use_when", []) for crate in row.get("crates", [])}
         alternatives = sorted({crate for row in data.get("do_not_use_when", []) for crate in row.get("instead", [])})
         require(caller in allow, "CHAR-CALLER", f"{caller} cannot call {name}. Alternatives: {', '.join(alternatives)}")
     notes = [f"{name}  {data['side']} / {data['layer']} / {data['role']}"]
-    if data.get("draft"):
-        notes.append("Draft charter. Complete all four sections before using it to approve placement.")
     return "\n".join([*notes, *charter.describe(data, sections)])
 
 
@@ -114,6 +112,18 @@ def scaffold_function(checkout, name, identity, control):
     key = control or identity.rsplit("::", 1)[-1]
     require(IDENTIFIER.fullmatch(key), "SCAFFOLD-IDENTITY", "Supply a Rust identifier with --control")
     bit = f"{key}_spec"
+    test = f"{key}_contract"
+    registry = read_registry(checkout.skill / "data/accepted.tsv").get(name)
+    test_target = boundary_target(registry)
+    test_path = next((Path(item["src_path"]) for item in package_info["targets"]
+                      if "test" in item["kind"] and item["name"] == test_target), None)
+    if test_path is None:
+        require(registry is None, "BOUNDARY-MISSING", f"{name}: missing boundary test target {test_target}")
+        test_path = target / "tests/boundary.rs"
+    require(test_path.resolve().is_relative_to(target.resolve()) and not test_path.is_symlink(),
+            "SCAFFOLD-CONFLICT", f"{name}: boundary test target must be a file owned by this crate")
+    stub = (f"// Boundary test for `{identity}`.\n#[test]\nfn {test}() {{\n"
+            '    todo!("Call the public API and assert independent outcomes");\n}\n')
     files = {
         target / "src" / f"{bit}.rs": (f"//! Statement for `{identity}`.\n"
                                      "// Write the rule in terms of inputs before writing the predicate.\n"
@@ -122,8 +132,24 @@ def scaffold_function(checkout, name, identity, control):
             f"TODO: Change only the body of {identity} and require its registered postcondition to fail.\n"),
         target / "formal/negative" / f"{key}-definition.patch": (
             f"TODO: Change only {bit} and require the named client assertion to fail.\n"),
-        target / "tests" / f"{key}.rs": (f"//! Boundary test for `{identity}`.\n\n"
-                                        f"#[test]\nfn {key}_contract() {{\n"
-                                        '    todo!("Call the public API and assert independent outcomes");\n}\n'),
     }
-    return write_new(checkout.root, files)
+    if not test_path.exists():
+        return write_new(checkout.root, {**files, test_path: stub})
+    existing = test_path.read_bytes()
+    require(not re.search(rb"\bfn\s+" + test.encode() + rb"\s*\(", existing),
+            "SCAFFOLD-CONFLICT", f"{test_target} already contains {test}")
+    created = write_new(checkout.root, files)
+    try:
+        with test_path.open("r+b") as stream:
+            require(stream.read() == existing, "SCAFFOLD-CONFLICT", f"{test_path.name} changed during scaffolding")
+            try:
+                stream.write(b"\n" + stub.encode())
+                stream.flush()
+            except OSError:
+                stream.truncate(len(existing))
+                raise
+    except (OSError, Refusal):
+        for path in files:
+            path.unlink()
+        raise
+    return [*created, test_path.relative_to(checkout.root).as_posix()]

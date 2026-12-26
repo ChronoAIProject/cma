@@ -33,7 +33,7 @@ def create_fixture(source, root):
     write(root, ".gitignore", "/api/target/\n")
     write(root, "api/Cargo.toml", '''[workspace]
 resolver = "2"
-members = ["crates/counter", "crates/user"]
+members = ["crates/counter", "crates/user", "crates/manager", "crates/gateway"]
 
 [workspace.package]
 version = "0.1.0"
@@ -45,6 +45,14 @@ publish = false
 
 [[package]]
 name = "counter"
+version = "0.1.0"
+
+[[package]]
+name = "gateway"
+version = "0.1.0"
+
+[[package]]
+name = "manager"
 version = "0.1.0"
 
 [[package]]
@@ -67,7 +75,7 @@ model-locks = []
 
 [package.metadata.cma]
 side = "tooling"
-layer = "helper"
+layer = "{'binary' if name == 'user' else 'helper'}"
 role = "kit"
 draft = false
 
@@ -99,6 +107,52 @@ check = "person"
 text = "Place persistence at the declared owner."
 instead = ["{'user' if name == 'counter' else 'counter'}"]
 ''')
+    for name, side in (("manager", "agent-manager"), ("gateway", "event-gateway")):
+        write(root, f"api/crates/{name}/Cargo.toml", f'''[package]
+name = "{name}"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[package.metadata.cma]
+side = "{side}"
+layer = "binary"
+role = "executable"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Start the fixture's executable."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Avoid storage decisions."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "This entry has no direct library callers."
+crates = []
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Run the fixture executable."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the counter library for values."
+instead = ["counter"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Put reusable values in the counter library."
+instead = ["counter"]
+''')
+        write(root, f"api/crates/{name}/src/main.rs", "// formal: no decision — Start the example process.\nfn main() {}\n")
+    write(root, "api/crates/counter/formal/obligations.tsv",
+          "function\tkind\tstatus\tdecision\treason\tcategory\tlink\n"
+          "value\tno decision\tno decision\tCarry the input unchanged.\t"
+          "A direct projection.\tprojection\tcarries_value\n")
     write(root, "api/crates/counter/src/lib.rs", '''/// formal: no decision — Carry the input unchanged.
 pub fn value(input: u8) -> u8 {
     input
@@ -111,12 +165,6 @@ pub fn count() -> u8 {
 ''')
     write(root, "api/crates/counter/tests/boundary.rs", '''#[test]
 fn carries_value() {
-    assert_eq!(counter::value(7), 7);
-}
-
-#[test]
-#[ignore = "receipt fixture"]
-fn ignored_value() {
     assert_eq!(counter::value(7), 7);
 }
 ''')
@@ -161,6 +209,7 @@ fn detect_out_of_order_store() {
 ''')
     write(root, location / "data/models.json", '{"version":1,"models":{}}\n')
     write(root, location / "data/checks.json", '{"schema":1,"checks":[],"requirements":[]}\n')
+    architecture_fixture(source, root)
     git = ["git", "-C", root]
     subprocess.run([*git, "init", "-q"], check=True, timeout=30)
     paths = [path.relative_to(root).as_posix() for path in root.rglob("*")
@@ -209,26 +258,43 @@ def run(source):
         env.update(base="HEAD", package="counter", caller="user", function="next_value",
                    control="next_value", new_package="extra-counter", NEXTEST_TEST_THREADS="1",
                    RUST_TEST_THREADS="1", CARGO_TARGET_DIR=str(fixture.api / "target/build"))
-        env["review_file"] = str(fixture.root / "independent-review.json")
+        env["review_file"] = str(fixture.api / "target" / "independent-review.json")
         command = fixture.skill / "cma-crate-change"
-        # The public checkout omissions have their own tests. The fixture uses
-        # a deliberately absent architecture policy for the refusal examples.
+        execute(fixture, f'"{command}" check --base "$base" --phase proofs --write --json', 0, env, '"status": "passed"')
+        subprocess.run(["git", "-C", fixture.root, "add", "--", *(str(path.relative_to(fixture.root))
+                         for path in sorted(fixture.api.glob("crates/*/formal/coverage.tsv")))], check=True, timeout=30)
+        subprocess.run(["git", "-C", fixture.root, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                        "-c", "commit.gpgSign=false", "commit", "-qm", "Pin fixture coverage"], check=True, timeout=30)
         expected = {"setup": (0, None), "charter": (0, None), "plan": (0, None),
                     "scaffold-function": (0, None), "scaffold-crate": (0, None),
-                    "check": (1, "INPUT-MISSING"), "check-write": (1, "INPUT-MISSING"),
-                    "push": (1, "INPUT-MISSING"), "acceptance": (1, "INPUT-MISSING"),
+                    "check": (0, None), "check-write": (0, None),
+                    "push": (0, None), "acceptance": (0, None),
                     "explain": (0, "INV-UNMARKED")}
         require(set(examples) == set(expected), "SELF-TEST", "Update expected outcomes for the documented commands")
+        write(fixture.root, "api/target/independent-review.json", json.dumps({
+            "schema": 1, "crate": "counter", "revision": fixture.revision("HEAD"), "reviewer": "Fixture reviewer",
+            "hand_edits": [{"function": "value", "description": "Return a different value", "test": "carries_value", "outcome": "caught"}],
+        }))
         for label in (name for name in examples if not name.startswith("scaffold-")):
             status, code = expected[label]
             execute(fixture, examples[label], status, env, code)
             print(f"Example {label} exited {status}", flush=True)
+        execute(fixture, f'"{command}" check --accept --crate "$package" --json',
+                1, env, "ACCEPT-REVIEW")
         receipt_fixture(fixture, command, env)
         verify_comparison(source, fixture, command, env)
         for label in (name for name in examples if name.startswith("scaffold-")):
             status, code = expected[label]
             execute(fixture, examples[label], status, env, code)
             print(f"Example {label} exited {status}", flush=True)
+        boundary = fixture.api / "crates/counter/tests/boundary.rs"
+        stub = boundary.read_text(encoding="utf-8")
+        completed = stub.replace('todo!("Call the public API and assert independent outcomes");',
+                                 'assert_eq!(counter::value(7), 7);')
+        require(stub != completed, "SELF-TEST", "Scaffolding must add a boundary test case")
+        boundary.write_text(completed, encoding="utf-8")
+        execute(fixture, 'cd api && "${CARGO:-cargo}" nextest run --locked -p counter --test boundary '
+                '-E "test(=next_value_contract)" --no-tests=fail', 0, env, "next_value_contract")
 
 
 def receipt_fixture(fixture, command, env):
@@ -252,29 +318,37 @@ def receipt_fixture(fixture, command, env):
             return nextest_evidence.ListOrRun(fixture, "counter", target).run(set(names), exact=True, features=features)
         require(run("boundary", ["carries_value"]) == {"carries_value"}, "SELF-TEST", "Missing boundary receipt")
         require(run("other", ["carries_value"]) == {"carries_value"}, "SELF-TEST", "Missing duplicate-name control")
-        for target, cases, features, expected in (
-            ("boundary", ["carries_value", "ignored_value"], (), "BOUNDARY-MISSING"),
-            ("boundary", ["does_not_exist"], (), "BOUNDARY-FAILED"),
-            ("other", ["failing_example"], ["model-locks"], "BOUNDARY-FAILED"),
-        ):
-            try:
-                run(target, cases, features)
-            except Refusal as error:
-                require(error.code == expected, "SELF-TEST", f"Wrong nextest refusal: {error.code}")
-            else:
-                require(False, "SELF-TEST", f"Unexecuted or failed nextest case credited: {cases}")
+        boundary = fixture.api / "crates/counter/tests/boundary.rs"
+        original = boundary.read_text(encoding="utf-8")
+        boundary.write_text(original + '\n#[test]\n#[ignore = "receipt fixture"]\nfn ignored_value() {}\n',
+                            encoding="utf-8")
+        try:
+            for target, cases, features, expected in (
+                ("boundary", ["carries_value", "ignored_value"], (), "BOUNDARY-MISSING"),
+                ("boundary", ["does_not_exist"], (), "BOUNDARY-FAILED"),
+                ("other", ["failing_example"], ["model-locks"], "BOUNDARY-FAILED"),
+            ):
+                try:
+                    run(target, cases, features)
+                except Refusal as error:
+                    require(error.code == expected, "SELF-TEST", f"Wrong nextest refusal: {error.code}")
+                else:
+                    require(False, "SELF-TEST", f"Unexecuted or failed nextest case credited: {cases}")
+        finally:
+            boundary.write_text(original, encoding="utf-8")
 
 
-def verify_comparison(source, fixture, command, env):
+def architecture_fixture(source, root):
     ci = Path(".github/cma-ci")
-    shutil.copytree(source.root / ci, fixture.root / ci,
+    shutil.copytree(source.root / ci, root / ci,
                     ignore=shutil.ignore_patterns("target", "__pycache__"))
-    write(fixture.root, ci / "policy/architecture.toml", """schema_version = 1
+    write(root, ci / "policy/architecture.toml", """schema_version = 1
 runtime_wire = []
 isolated_services = []
 schema_prefixes = []
 [directions]
 helper = []
+binary = ["helper"]
 
 [[packages]]
 id = "counter"
@@ -289,10 +363,28 @@ id = "user"
 name = "user"
 manifest = "api/crates/user/Cargo.toml"
 service = "tool"
-layer = "helper"
+layer = "binary"
 allow = ["counter"]
 
+[[packages]]
+id = "manager"
+name = "manager"
+manifest = "api/crates/manager/Cargo.toml"
+service = "agent-manager"
+layer = "binary"
+allow = []
+
+[[packages]]
+id = "gateway"
+name = "gateway"
+manifest = "api/crates/gateway/Cargo.toml"
+service = "event-gateway"
+layer = "binary"
+allow = []
 """)
+
+
+def verify_comparison(source, fixture, command, env):
     execute(fixture, f'"{command}" check --base "$base" --phase proofs --write --json', 0, env, '"status": "passed"')
     check = f'"{command}" check --base "$base" --json'
     execute(fixture, check, 0, env, '"qualification": "comparison"')
@@ -303,4 +395,12 @@ allow = ["counter"]
     result = execute(fixture, check, 3, env, '"label": "boundary-change"')
     review = json.loads(result.stdout)
     require(any(item["kind"] == "charter" for item in review["review"]), "SELF-TEST", "The changed charter was not reported")
-    print("Complete comparison passed; a charter edit returned review status 3", flush=True)
+    policy = fixture.root / ".github/cma-ci/policy/architecture.toml"
+    original = policy.read_text()
+    policy.write_text(original.replace('service = "tool"\nlayer = "binary"', 'service = "tool"\nlayer = "helper"'))
+    user = fixture.api / "crates/user/Cargo.toml"
+    user.write_text(user.read_text().replace('layer = "binary"', 'layer = "helper"'))
+    result = execute(fixture, check, 1, env, "BOUNDARY-DIRECTION")
+    require("layer-direction" in result.stdout and json.loads(result.stdout)["review"],
+            "SELF-TEST", "A direction failure must retain the charter review")
+    print("Complete comparison passed; charter review exited 3; a same-layer edge exited 1", flush=True)

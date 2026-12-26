@@ -10,8 +10,10 @@ with test-provided synchronization where a scheduling harness requires it.
   Route the relevant operations through its types. Assert the possible results
   and final state, and challenge the ordering with a small control.
 - Shuttle can sample larger async interactions, such as cancellation racing a
-  queued write. Record the seed, iteration limit and failing schedule. Replay
-  it before comparing with a real execution.
+  queued write. Record the seed, iteration limit and failing schedule. Reproduce
+  it on the original build. If the repaired code changes scheduling points,
+  record any incompatible replay and rerun the scenario and bounded campaign.
+  Compare with a real execution.
 - Turmoil can simulate host-level transport, lost replies and reconnects.
   Register the hosts, timing bounds and restart assumptions. Include the real
   transport and receiver in a separate boundary test.

@@ -1,4 +1,5 @@
 """Join the pinned compilers' expanded items, docs and verification conditions."""
+from collections import Counter
 from dataclasses import dataclass, field
 import json
 import os
@@ -35,6 +36,7 @@ class Inventory:
     functions: dict = field(default_factory=dict)
     derived: set = field(default_factory=set)
     specs: dict = field(default_factory=dict)
+    derived_targets: dict = field(default_factory=dict)
 
 
 def rustdoc(data):
@@ -263,16 +265,29 @@ def compile_inventory(crate, target):
             return expanded(stream, crate / "src", data)
 
 
-def conditions(src, inventory, log):
+def spec_identity(path):
+    return "::".join(part.removeprefix("t%") for part in path.split("::")[1:])
+
+
+def conditions(src, inventory, log, crate_name=None):
     """Join typed Verus calls and spec bodies to their compiler source spans."""
     functions = {}
     for identity, fn in inventory.functions.items():
         functions.setdefault((fn.file, fn.start, identity.split("::")[-1]), []).append((identity, fn))
+    specs = {}
+    local_crate = crate_name
     for block in log.split('\n(@ "')[1:]:
         head = re.match(r'(.+?):(\d+):[^\n]+\(Function\s+:name \(Fun :path ([^ )]+)', block)
         if not head:
             continue
         file, first, path = head.groups()
+        crate_name = path.split("::", 1)[0]
+        if not (src.parent / file).is_file():
+            continue
+        if local_crate is None:
+            local_crate = crate_name
+        if crate_name != local_crate:
+            continue
         block = " ".join(block.split())
         source_path = file
         file = file.removeprefix("src/")
@@ -281,11 +296,12 @@ def conditions(src, inventory, log):
         if ":mode Spec " in block.split(":params", 1)[0]:
             body = re.search(r'\) :body \(@@ "[^:]+:(\d+):\d+: (\d+):', block)
             if body and "impl&%" not in path and name.isidentifier():
-                require(name not in inventory.specs, "INV-COMPILER", "ambiguous specification " + name)
+                identity = spec_identity(path)
+                require(identity not in specs, "INV-COMPILER", "ambiguous specification " + identity)
                 lines = (src.parent / source_path).read_text().splitlines()
                 end = int(body[2])
-                inventory.specs[name] = Function(file, first, end, int(body[1]),
-                                                 "\n".join(lines[first-1:end]), path=source_path)
+                specs[identity] = Function(file, first, end, int(body[1]),
+                                           "\n".join(lines[first-1:end]), path=source_path)
             continue
         targets = functions.get((file, first, name), [])
         if not targets:
@@ -301,7 +317,7 @@ def conditions(src, inventory, log):
                 "PROOF-CLAIM", "unsupported claim " + name)
         calls = re.findall(r"CallTargetKind Static\s*\)\s+\(Fun :path ([^ )]+)", clause)
         require(calls, "PROOF-CLAIM", "missing or conditional claim " + name)
-        predicate = calls[0].split("::")[-1]
+        predicate = spec_identity(calls[0])
         line = int(site[1])
         statement = (src.parent / source_path).read_text().splitlines()[line-1].strip()
         require(not re.search(r"requires.*\bfalse\b", statement),
@@ -318,10 +334,16 @@ def conditions(src, inventory, log):
                 nested = re.search(r':ensures? \(\(?.*?@@ "src/[^"]+:(\d+):\d+:', segment)
                 call = re.search(r'\(Fun :path (\S+) \)', segment[nested.start():]) if nested else None
                 if call:
-                    label = call[1].split("::")[-1]
+                    label = spec_identity(call[1])
                     target.nested[label] = (int(nested[1]), int(closure[1]), int(closure[2]))
             target.proof_name = identity
             target.line = line
             target.statement = statement
             target.predicate = predicate
+    names = Counter(name.split("::")[-1] for name in specs)
+    aliases = {path: path.split("::")[-1] if names[path.split("::")[-1]] == 1 else path for path in specs}
+    inventory.specs = {aliases[name]: fn for name, fn in specs.items()}
+    for fn in inventory.functions.values():
+        fn.predicate = aliases.get(fn.predicate, fn.predicate)
+        fn.nested = {aliases.get(name, name): span for name, span in fn.nested.items()}
     return inventory

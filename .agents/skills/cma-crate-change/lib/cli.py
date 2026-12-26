@@ -10,7 +10,7 @@ import sys
 from context import Checkout
 import contributor
 import pipeline
-from refusals import Refusal, describe, diagnostic, fixes, require
+from refusals import Refusal, describe, diagnostic, entries, manual, require
 import setup_tools
 
 
@@ -42,7 +42,7 @@ def parser():
     action.add_argument("kind", choices=["crate", "function"])
     action.add_argument("--crate", required=True)
     action.add_argument("--function", help="full compiler function identity")
-    action.add_argument("--control", help="identifier for the proof control and test filenames")
+    action.add_argument("--control", help="identifier for the proof control files and boundary test case")
     for name in ("charter", "who-may-use"):
         action = commands.add_parser(name, help="read a crate's charter" if name == "charter" else "check caller placement")
         action.add_argument("--crate", required=True)
@@ -50,7 +50,8 @@ def parser():
             action.add_argument("--caller")
         else:
             action.add_argument("--docs", action="store_true", help="render the charter with rustdoc")
-    commands.add_parser("explain", help="describe a refusal and how to resolve it").add_argument("code")
+    explain = commands.add_parser("explain", help="describe a refusal and how to resolve it")
+    explain.add_argument("code", nargs="?", help="omit the code to render the refusal table")
     commands.add_parser("self-test", help="run the skill fixture and command examples")
     return cli
 
@@ -61,6 +62,7 @@ def emit(result, as_json):
         return
     summary = result["selection"]
     print(f"{result['mode']} against {summary['base'] or 'the current revision'}")
+    print(f"Result: {result['status']}")
     print(f"Selection: {summary['reason']}")
     print("Crates:", ", ".join(summary["crates"]) or "none")
     print("Affected packages:", ", ".join(summary["affected"]) or "none")
@@ -130,6 +132,7 @@ def main(skill, argv=None):
                         code = pipeline.populate_plan(checkout, result, packages, selection)
                     else:
                         code = pipeline.run(checkout, args, result, packages, selection)
+                result["status"] = {0: "passed", 1: "failed", 3: "review-required"}[code]
                 emit(result, args.json)
                 return code
             case "charter" | "who-may-use":
@@ -148,14 +151,18 @@ def main(skill, argv=None):
                     paths = contributor.scaffold_crate(checkout, args.crate)
                 print("\n".join(paths))
             case "explain":
-                catalog = fixes()
-                require(args.code in catalog, "CLI-OPTIONS", f"Unknown refusal {args.code!r}")
-                print(f"[{args.code}] {catalog[args.code]}")
+                if args.code is None:
+                    print(manual())
+                else:
+                    catalog = entries()
+                    require(args.code in catalog, "CLI-OPTIONS", f"Unknown refusal {args.code!r}")
+                    row = catalog[args.code]
+                    print(f"[{args.code}] {row['meaning']}\n{row['fix']}")
             case "self-test":
                 pipeline.module("self_test", "skill self-test").run(checkout)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
         if "--json" in argv:
-            print(json.dumps({"schema": 1, "review": [], "refusals": [diagnostic(error)]},
+            print(json.dumps({"schema": 1, "status": "failed", "review": [], "refusals": [diagnostic(error)]},
                              ensure_ascii=True, sort_keys=True, indent=2))
         else:
             print(describe(error), file=sys.stderr)

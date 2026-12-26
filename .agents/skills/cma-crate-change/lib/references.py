@@ -31,10 +31,10 @@ esac
     return path
 
 
-def public_paths(doc):
+def public_paths(doc, workspace=None):
     # A renamed export can retain its definition's spelling in a diagnostic.
     paths = defaultdict(set)
-    for p, _, v in exports(doc):
+    for p, _, v in exports(doc, workspace):
         key = "::".join(p)
         paths[key].add(key)
         if v and v["name"] and v["name"] != p[-1]:
@@ -152,7 +152,7 @@ def observations(rows, callers, shared, macros=None, variants=None):
     return single_side(uses) + sorted(unknown)
 
 
-def check(packages, docs, tmp):
+def check(packages, docs, tmp, workspace=None):
     clients = {name: p for name, p in packages.items() if facts(p)["side"] in SERVICES}
     shared = {}
     macros = defaultdict(set)
@@ -161,8 +161,8 @@ def check(packages, docs, tmp):
         if facts(packages[name])["side"] != "shared":
             continue
         doc = rustdoc(path)
-        shared[path.stem] = public_paths(doc)
-        for parts, kind, item in exports(doc):
+        shared[path.stem] = public_paths(doc, workspace)
+        for parts, kind, item in exports(doc, workspace):
             if kind == "variant":
                 shape = item["inner"]["variant"]["kind"]
                 if isinstance(shape, dict) and "struct" in shape:
