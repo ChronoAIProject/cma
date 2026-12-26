@@ -38,15 +38,20 @@ clean checkout for a reproducible comparison.
 0 means the requested scope passed, 1 means a failure, and 3 means review
 remains after the checks pass. A failure takes precedence. Inspect the scope,
 each phase's status and evidence, including skipped or unexecuted work.
+Acceptance can take `--base "$base"` for historical rule and source comparisons.
+Its image list follows the accepted crate's production consumers.
 Preserve revisions, features, actual test names, bounds, seeds, assumptions
 and any failing path with the review. Keep run logs outside source control.
 
 ## Installed tools
 
 Use native Linux x86-64 or macOS arm64 with a POSIX shell, Git, rustup, a C
-toolchain, curl, tar and unzip. The launcher uses Python 3.11.4 or later or
-bootstraps CPython 3.14.11 using the digests in the [entry executable](../cma-crate-change).
-An explicit `CMA_PYTHON` must name a working Python 3.11.4 or later.
+toolchain, curl, tar and unzip. The launcher tries the installed checkout-local
+CPython 3.14.11 first, then searches for Python 3.11.4 or later on the host.
+Set `CMA_PYTHON` to select a working Python 3.11.4 or later executable
+explicitly. Only `setup` can download the pinned Python. That bootstrap uses
+mktemp for a temporary directory and either sha256sum or shasum to check the
+digest in the [entry executable](../cma-crate-change).
 Setup needs network access and space for checkout-local Cargo and rustup homes.
 See [the tool pins](../data/tool-pins.json) for the remaining artifacts and SHA-256 digests.
 Repeat setup after changing the pins. Verify both cold and repeat installs.
@@ -57,13 +62,15 @@ Repeat setup after changing the pins. Verify both cold and repeat installs.
 | Rust 1.96.1 | rustup with rustfmt and Clippy | Locked workspace builds and tests |
 | Rust 1.100.1 | rustup | Verus dependencies, compiler inventory, proof witnesses and tool builds |
 | Rust nightly-2026-11-12 | rustup with rust-src and rust-analyzer | Public rustdoc JSON format 61, reference probes and Rust syntax |
-| Verus 0.2026.12.20.7c69201 and Z3 4.16.0 | Digest-checked Verus release with its solver | Proofs on Rust code |
+| Verus 0.2026.12.20.7c69201 | Digest-checked Verus release | Compiler inventory and proofs on Rust code |
+| Z3 4.16.0 | Solver bundled in the Verus release | Solve Verus proof obligations |
 | cargo-nextest 0.9.151 | Digest-checked release | Test selection and execution evidence |
 | cargo-mutants 27.1.0 | Digest-checked Linux release or locked source build on macOS | Change one expression or body per run |
 | cargo-public-api 0.53.0 | Locked source build on both hosts | Compare exported items |
 | cargo-semver-checks 0.52.0 | Digest-checked release | Check compatibility of contracts |
 | cargo-deny 0.20.2 | Digest-checked release | Inspect dependency policy. Count only an explicit policy run. |
-| Temurin JRE 21.0.13.1+2 and TLA+ tools 1.7.4 | Digest-checked JRE and JAR | Execute TLC 2.19 on registered models |
+| Temurin JRE 21.0.13.1+2 | Digest-checked JRE | Run the TLA+ tools JAR |
+| TLA+ tools 1.7.4 | Digest-checked JAR | Execute TLC 2.19 on registered models |
 
 Source builds use Cargo's pinned package version and `--locked`. Setup does
 not start a database or install the scheduler libraries in every package.
@@ -73,12 +80,14 @@ A crate pulled in transitively need never execute a test.
 
 ## Development checks
 
-**Selection.** Git, Python and Cargo metadata identify changed inputs and
-reverse dependencies, including test users. Check the non-Cargo input map
-for programs and fixtures read by other packages. Inspect resolved lockfile
-changes. A new, removed, untracked, mode-changed, shared or unowned input can
-expand selection to the workspace. Treat empty comparisons and uncertain
-ownership conservatively. Image names in the plan describe build selection.
+**Selection.** Run `plan` before editing and after your changes. Git, Python
+and Cargo metadata identify changed inputs and reverse dependencies before
+any check phase, including packages that use the code in tests. Check the
+non-Cargo input map for programs and fixtures read by other packages. Inspect
+resolved lockfile changes. A new, removed, untracked, mode-changed, shared
+or unowned input can expand selection to the workspace. Treat empty
+comparisons and uncertain ownership conservatively. Image names in the plan
+describe build selection.
 The local Rust check does not publish images.
 
 **Dependency policy.** After setup, from `api/` use the pinned cargo-deny
@@ -92,9 +101,11 @@ Advisories, licenses and source restrictions have their own checks.
 **Boundaries.** In `boundaries` compare normal, build, development and
 target-specific edges with the charters and the cma-ci policy in
 `.github/cma-ci/policy/architecture.toml`. A draft or incomplete charter
-needs its real public assignments and allowed callers. Use rust-analyzer
-syntax for names, Clippy for disallowed paths, and compiler references
-for production consumers. Test-only uses do not establish a second consumer.
+needs its real public assignments and allowed callers. Use `cargo tree` for
+each service's default features, rust-analyzer syntax for names, Clippy for
+configured disallowed paths, and compiler references to identify likely
+consumers. Verify the Cargo target and feature configuration before counting
+a reference as production use.
 For example, a shared API used by one service's product and the other
 service's tests belongs with the first service. Review generated code,
 aliases and configurations the probe cannot resolve.
@@ -105,20 +116,23 @@ compatibility with cargo-semver-checks and investigate removals separately.
 An unchanged type can still change behavior. Review changes to shared
 exports, responsibilities and dependency edges. See [placement](placement.md).
 
-**Inventory and review.** Use rustc and rustdoc identities for private,
+**Inventory.** In `inventory`, use rustc and rustdoc identities for private,
 nested, expanded and trait items. The proof inventory uses the native
 default-feature library and binary targets from locked Cargo resolution.
+For crates using `verus_keep_ghost`, Verus also extracts its intermediate
+representation with `--no-verify --log vir`.
 Cargo's all-target and all-feature compile checks and nextest provide
 separate build and test evidence. Review trait declarations and derived
 public behavior at the boundary. Record the configurations that cover
 conditional bodies and inspect any code outside the proof inventory.
-Review changes to rules, labels, client assertions, tests and acceptance
-records against the base. A person checks intent and each charter line
-marked for judgment.
 
-**Product.** Run workspace formatting and the selected locked Cargo checks.
-Inspect the all-target, all-feature check and Clippy results separately
-from the normal build, cargo-nextest and rustdoc tests. Default-feature
+**Review.** In `review`, inspect changes to rules, labels, client assertions,
+tests and acceptance records against the base. A person checks intent and each
+charter line marked for judgment.
+
+**Product.** In `product`, run workspace formatting and the selected locked
+Cargo checks. Inspect the all-target, all-feature check and Clippy results
+separately from the normal build, cargo-nextest and rustdoc tests. Default-feature
 tests leave other feature combinations untested. Add the features needed
 by each registered test. An ordinary build also checks code omitted from
 test binaries.
@@ -143,14 +157,16 @@ Review the rule against independent literal examples. See [Verus](verus.md).
 ### 2. Explore orders of calls
 
 Register `exploration` for rules spanning calls, workers, retries or
-restarts. Drive the real step functions with breadth-first search. Compare
+restarts. The phase runs the registered test targets with cargo-nextest.
+Drive the real step functions with breadth-first search. Compare
 full states for equality, retain predecessors and replay the shortest
 failure. Record workers, action choices, data bounds, time advances,
 depth and progress assumptions. Report whether the queue emptied or the
 search reached a limit. A bounded run cannot prove eventual completion.
 
-For a storage-backed rule, first run `agreement` on the same cases against
-both the in-memory implementation and an isolated real MongoDB instance.
+For a storage-backed rule, first use `agreement` to run the same registered
+cases with cargo-nextest against the in-memory implementation and an
+isolated real MongoDB instance.
 Use synthetic records. Compare returned results, effects and persisted
 records after reopening. For two writers based on one revision require
 one winner and its exact stored value. Try a stale write, a deadline tie
@@ -163,11 +179,11 @@ leaves failover and lost acknowledgments open. Exercise the actual storage
 implementation used by the search and its production counterpart.
 Keep the store assumptions explicit in the proof.
 
-**Stateright 0.31.0** is an optional comparison library. Feed both searches
-the same action generator and transitions. For example, apply proposals
-1 and 2 once each, starting at 0, keeping the larger revision. A state
-consists of the revision and remaining proposals. There are four distinct
-states. Replacing the maximum with the last proposal makes the path
+The **Stateright 0.31.0** reference harness exercises an optional comparison
+with breadth-first search. Feed both searches the same action generator and
+transitions. For example, apply proposals 1 and 2 once each, starting at 0,
+keeping the larger revision. A state consists of the revision and remaining
+proposals. There are four distinct states. Replacing the maximum with the last proposal makes the path
 `2 → 1` end at 1. Both searches should identify the broken invariant.
 Stateright uses 64-bit visited-state fingerprints. Use full-state equality
 for acceptance. Cycles also limit what its `eventually` check establishes.
@@ -180,8 +196,9 @@ error order and durable effects. Match passing nextest records to the
 package, test binary and case. A filtered, ignored, failed or merely
 listed test earns no credit. Run doctests separately.
 
-In `mutation`, cargo-mutants uses a diff relative to the Cargo workspace.
-At acceptance run its full operator set. Inspect body replacements,
+In `mutation`, cargo-mutants uses a diff relative to the Cargo workspace and
+uses cargo-nextest 0.9.151 to run the selected tests. At acceptance run it
+over the whole crate with the declared operators. Inspect body replacements,
 binary and unary operators, removed match arms, forced guards and struct
 fields omitted in favor of a default. `MUT-STATIC` refuses mutation skips.
 `MUT-QUARANTINED` leaves multiplication-assignment replacements unresolved
@@ -194,16 +211,24 @@ with a passing baseline and a restored run. See
 [boundary test classes](boundary-test-classes.md).
 
 For scheduling rules, register the applicable harness under `locks`.
-These are tested library choices for specific scenarios. Each requires
-a target, tests and controls. Report an unmet requirement when the
-corresponding test is missing. Keep the same transition logic in the
-ordinary and instrumented builds.
+This phase runs the registered tests and controls with cargo-nextest.
+Keep the same transition logic in the ordinary and instrumented builds.
+The following versions were exercised in reference harnesses.
 
 | Library | Choose it for | Scope of the result |
 |---|---|---|
 | Loom 0.7.3 | A small lock, fence, notification or atomic protocol | Use Loom primitives and thread creation for the operations under study. Ordinary Tokio locks remain opaque. Weak compare-exchange is modeled as strong. State the schedule bounds. |
 | Shuttle 0.9.12 | Cancellation, queued work and async races | Supply the scheduler, futures, shared primitives and yield points. Fix the seed and iteration limit. Keep the failing schedule for replay. Samples can repeat and modeled atomics use sequential consistency. |
 | Turmoil 0.7.2 | Delayed messages, lost replies, restart or reconnect across hosts | Inject simulated listeners, sockets and time. Record the seed, latency, hosts and virtual duration. Disk effects, OS randomness and local lock schedules need separate checks. |
+
+The versions in these examples describe the reference tests. Check the
+versions resolved for your revision in `api/Cargo.lock`. For example,
+`left-right` can bring in Loom 0.7.2 as a transitive dependency even when
+the reference test uses Loom 0.7.3. Inspect the [shared suite registry](../data/checks.json),
+the crate's own registrations and the suites selected by `plan`.
+Count a suite only when the receipt shows that every registered
+case and control passed in the intended package, target and features. If a
+requirement still needs a suite, report it as open.
 
 ## Register a test that uses a scheduler
 

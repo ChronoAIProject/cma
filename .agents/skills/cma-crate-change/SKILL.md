@@ -16,10 +16,10 @@ change before running the commands.
 
 ## Prepare the checkout
 
-Install Git, rustup, a C compiler, curl, tar and unzip. Setup uses Python
-3.11.4 or later when available. Otherwise it downloads and verifies CPython
-3.14.11 using sha256sum or shasum. Setup supports Linux x86-64 and macOS arm64
-and installs the pinned toolchains
+Use a POSIX shell with Git, rustup, a C compiler, curl, tar and unzip. The
+launcher requires Python 3.11.4 or later. Setup can download CPython 3.14.11
+when needed. The download requires mktemp and either sha256sum or shasum.
+Setup supports Linux x86-64 and macOS arm64. It installs the pinned toolchains
 and tools under `api/target/cma-crate-change/tools/` and verifies the checksums
 of the release downloads recorded in [tool-pins.json](data/tool-pins.json).
 Setup gets Rust through rustup and builds tools with no release binary from
@@ -38,31 +38,34 @@ before you can count any affected check as passed.
 ## Which tools apply
 
 Set `tool=.agents/skills/cma-crate-change/cma-crate-change` at the repository root.
-Read the rows for the behavior you change. Run the same `check` command for
-every crate. To investigate one phase, set `phase` to its name below and use
-`"$tool" check --base "$base" --phase "$phase" --json`. Run the full check
-again after a fix. See [commands, versions and examples](references/technologies.md)
+The shell launcher starts the Python driver, which uses Git and Cargo metadata
+to select changed packages and their consumers before any phase runs. Run
+`plan` to see what applies. Read the rows for the behavior you change and run
+the full `check` before review. To investigate one phase, set `phase` to its
+name below and use `"$tool" check --base "$base" --phase "$phase" --json`.
+Run the full check again after a fix. See
+[commands, versions and examples](references/technologies.md)
 for setup, evidence and limits.
 
 | What you change | Check phase | Tools and evidence |
 |---|---|---|
-| Code, dependencies or build inputs | `product` | Git, the shell and Python driver, and Cargo metadata select affected packages and consumers. Use rustup, rustfmt, rustc, Clippy, cargo-nextest and rustdoc for locked builds, lints, tests and doctests. |
-| Responsibility, dependency or public API | `boundaries` | Inspect directions and consumers with cma-ci, rust-analyzer and compiler probes. Compare exports with rustdoc JSON, cargo-public-api and cargo-semver-checks. Run cargo-deny separately for dependency policy. |
-| Function or method | `inventory` | Check rustc and rustdoc identities against the markers, including private and macro-generated code. |
-| Decision or contract | `proofs` | Use Verus with Z3 on the production body and clients. Confirm each changed body or statement fails its intended assertion. |
+| Responsibility, dependency or public API | `boundaries` | Use cma-ci, rust-analyzer and compiler probes for direction and consumers, `cargo tree` for service default features, and Clippy for configured disallowed paths. Compare exports with rustdoc JSON, cargo-public-api and cargo-semver-checks. Run cargo-deny separately for dependency policy. |
+| Function or method | `inventory` | Check rustc and rustdoc identities against the markers, including private and macro-generated code. For crates using `verus_keep_ghost`, extract Verus's intermediate representation with `--no-verify --log vir`. |
+| Decision or contract | `proofs` | Use Verus with Z3 on the production body and clients. Confirm each negative body or definition control fails its registered assertion. |
 | Public behavior | `boundary-tests` | Use cargo-nextest to run external callers. Match the package, test binary and passing case IDs to the registered rules. |
-| Behavior observable by a caller | `mutation` | Use cargo-mutants on changed executable lines and on the whole crate at acceptance. An independent reviewer tests edits the operators miss. |
-| Persistent effects | `agreement` | Compare the in-memory store and isolated MongoDB on identical calls, results, readback and transaction boundaries before exploring orders. |
-| Retries or sequences of operations | `exploration` | Run bounded breadth-first search over real Rust functions with full-state equality. Use Stateright as an optional cross-check. Record bounds and the shortest failing sequence. |
-| Shared state or cancellation | `locks` | Use Loom for small lock and atomic protocols. Use Shuttle for sampled async schedules. Keep the failing schedule for replay. |
-| Communication between hosts | `locks` | Simulate delays, lost replies and reconnects with Turmoil. Pair each scenario with a real transport test. |
+| Behavior observable by a caller | `mutation` | Use cargo-mutants with cargo-nextest 0.9.151 on changed executable lines and on the whole crate at acceptance. An independent reviewer tests edits the operators miss. |
+| Persistent effects | `agreement` | Use cargo-nextest to run the registered cases against the in-memory store and isolated MongoDB. Compare results, readback and transaction boundaries before exploring orders. |
+| Retries or sequences of operations | `exploration` | Use cargo-nextest to run the registered bounded breadth-first search over real Rust functions with full-state equality. Use Stateright as an optional cross-check. Record bounds and the shortest failing sequence. |
+| Shared state, cancellation or communication between hosts | `locks` | Use cargo-nextest to run registered targets. Use Loom for small lock and atomic protocols, Shuttle for sampled async schedules and Turmoil for delays, lost replies and reconnects. Keep failing schedules for replay and pair network scenarios with real transport tests. |
 | Modeled protocol | `models` | Run the registered TLA+ cases with TLC and Java. Check their bounds, controls and mapping to Rust. |
 | Rule, exemption or acceptance claim | `review` | Inspect changed contracts and unresolved decisions. Match independent hand edits to the actual failures and restored passing tests. |
+| Code, dependencies or build inputs | `product` | Use rustup, rustfmt, rustc, Clippy, cargo-nextest and rustdoc for locked builds, lints, tests and doctests. |
 
-Loom, Shuttle, Turmoil and Stateright run only in test targets that use them.
-Register each applicable suite with its tests and controls. Check the actual
-target, features and case names in its receipt. An installed library or a
-successful build supplies no evidence that the suite ran.
+The [reference harnesses](references/technologies.md#verification-by-behavior)
+show uses of Loom, Shuttle, Turmoil and Stateright. For your change, register
+each applicable suite with its tests and controls. Check the package, target,
+features and passing case names in the JSON receipt from the full check. Count
+the suite when each registered test and control passed in that target.
 
 ## 0. Place the code
 
