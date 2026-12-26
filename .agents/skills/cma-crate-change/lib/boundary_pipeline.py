@@ -175,9 +175,21 @@ def check(checkout, current, selection):
         directory = Path(temp)
         target = Path(checkout.environment()["CARGO_TARGET_DIR"])
         manifest = checkout.api / "Cargo.toml"
-        current_paths = rust.documents(current, current, manifest, target)
-        missing = []
+        private_docs = directory / "facade"
+        current_paths = rust.documents(current, current, manifest, target, private_output=private_docs)
         workspace_docs = {path.stem: path for path in current_paths.values()}
+        config = checkout.root / ".github/cma-ci/policy/architecture.toml"
+        directions = tomllib.loads(config.read_text(encoding="utf-8"))["directions"]
+        layers = {name: value["layer"] for name, value in charters.items()}
+        facade_docs = {path.stem: private_docs / path.name for path in current_paths.values()}
+        facades = []
+        for name, path in sorted(current_paths.items()):
+            if not directions.get(layers[name]):
+                continue
+            doc = rust.rustdoc(facade_docs[path.stem], private=True)
+            facades.extend(rust.facade_reexports(name, doc, current, directions, layers, facade_docs))
+        require(not facades, "BOUNDARY-DIRECTION", "\n".join(facades))
+        missing = []
         for name, path in sorted(current_paths.items()):
             public = {"::".join(parts) for parts, _, _ in rust.exports(rust.rustdoc(path), workspace_docs)}
             missing.extend(charter.assignments(name, charters[name], public))

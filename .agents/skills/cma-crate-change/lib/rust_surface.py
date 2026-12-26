@@ -1,9 +1,10 @@
 """Job F uses rustdoc JSON 61 only. No source or manifest parser."""
-from collections import Counter
+from collections import Counter, deque
 from difflib import unified_diff
 import json
 import os
 from functools import lru_cache
+from shutil import copyfile
 import subprocess
 from pathlib import Path
 from tool_pins import RUST, RUSTDOC_JSON, VERSION as TOOL_VERSION
@@ -27,25 +28,31 @@ def tool_versions():
             raise ValueError(f"F4 expected cargo-{tool} {version}, got {actual}")
 
 
-def documents(packages, names, manifest, target):
+def documents(packages, names, manifest, target, *, private_output=None):
     libs = {n: lib for n in names if (lib := library(packages[n]))}
     if len(set(libs.values())) != len(libs):
         raise ValueError("ambiguous rustdoc library target names")
     paths = {n: target / "doc" / (lib + ".json") for n, lib in libs.items()}
     if libs:
         flags = "-Zunstable-options --output-format json --document-hidden-items"
-        subprocess.run([os.environ.get("CARGO", "cargo"), "+" + NIGHTLY, "doc", "--locked", "--no-deps",
-                        "--manifest-path", manifest, "--all-features", "--lib",
-                        *(arg for n in sorted(libs) for arg in ("-p", n))],
-                       env=dict(os.environ, RUSTDOCFLAGS=flags, CARGO_TARGET_DIR=str(target)),
-                       check=True, timeout=900)
+        command = [os.environ.get("CARGO", "cargo"), "+" + NIGHTLY, "doc", "--locked", "--no-deps",
+                   "--manifest-path", manifest, "--all-features", "--lib",
+                   *(arg for n in sorted(libs) for arg in ("-p", n))]
+        env = dict(os.environ, RUSTDOCFLAGS=flags, CARGO_TARGET_DIR=str(target))
+        if private_output is not None:
+            subprocess.run(command, env=dict(env, RUSTDOCFLAGS=flags + " --document-private-items"),
+                           check=True, timeout=900)
+            private_output.mkdir()
+            for path in paths.values():
+                copyfile(path, private_output / path.name)
+        subprocess.run(command, env=env, check=True, timeout=900)
     return paths
 
 
 @lru_cache(maxsize=4)
-def rustdoc(path):
+def rustdoc(path, *, private=False):
     doc = json.loads(path.read_bytes())
-    if doc["format_version"] != RUSTDOC_JSON or doc["includes_private"]:
+    if doc["format_version"] != RUSTDOC_JSON or doc["includes_private"] != private:
         raise ValueError(f"unsupported rustdoc data in {path}")
     return doc
 
@@ -181,3 +188,532 @@ def semver(name, before, after):
     run = subprocess.run([os.environ.get("CARGO", "cargo"), "semver-checks", "--baseline-rustdoc", before,
                           "--current-rustdoc", after, "--release-type", "minor"], timeout=120)
     return [] if not run.returncode else [f"F4 {name}: contract compatibility check failed"]
+
+
+def _rustdoc_type_paths(node):
+    """Rustdoc uses the same Path shape for a type, trait or projection."""
+    if isinstance(node, dict):
+        if isinstance(node.get("path"), str) and node.get("id") is not None:
+            yield node["id"], node["path"]
+        for value in node.values():
+            yield from _rustdoc_type_paths(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _rustdoc_type_paths(item)
+
+
+def facade_reexports(name, doc, packages, directions, layers, workspace=None):
+    """Check a ranked layer's public imports and type aliases against its lower layers."""
+    layer = layers.get(name)
+    if layer not in directions:
+        return []
+    lower_layers = set()
+    queue = deque(directions.get(layer, []))
+    while queue:
+        nxt = queue.popleft()
+        if nxt != layer and nxt not in lower_layers:
+            lower_layers.add(nxt)
+            queue.extend(directions.get(nxt, []))
+    lower_pkgs = {pkg for pkg, pkg_layer in layers.items()
+                  if pkg != name and pkg_layer in lower_layers}
+    if not lower_pkgs:
+        return []
+
+    workspace = workspace or {}
+    lib_to_pkg = {lib: pkg_name for pkg_name, pkg in packages.items() if (lib := library(pkg))}
+    by_path = {str(Path(pkg["manifest_path"]).parent): pkg_name for pkg_name, pkg in packages.items()}
+    aliases = {}
+    for pkg_name, pkg in packages.items():
+        bindings = {}
+        for dep in pkg["dependencies"]:
+            if dep.get("kind") not in (None, "normal"):
+                continue
+            target = by_path.get(dep.get("path"))
+            if target is not None and (alias := dep.get("rename") or library(packages[target])):
+                bindings.setdefault(alias.replace("-", "_"), set()).add(target)
+        aliases[pkg_name] = bindings
+
+    # A lower-layer route cannot establish permission to expose a shared item.
+    allowed_reachable = {name}
+    queue = deque([name])
+    while queue:
+        for choices in aliases[queue.popleft()].values():
+            for target in choices - lower_pkgs - allowed_reachable:
+                allowed_reachable.add(target)
+                queue.append(target)
+
+    def crate_library(data):
+        return data["index"][str(data["root"])]["name"]
+
+    def external_lib(data, summary):
+        return data["external_crates"].get(str(summary["crate_id"]), {}).get("name")
+
+    def owner(data, item_id):
+        key = str(item_id)
+        entry = data["paths"].get(key)
+        item = data["index"].get(key)
+        if entry:
+            lib = crate_library(data) if entry["crate_id"] == 0 else external_lib(data, entry)
+            return lib_to_pkg.get(lib), "::".join(entry["path"])
+        if item:
+            lib = crate_library(data) if item["crate_id"] == 0 else external_lib(data, item)
+            return lib_to_pkg.get(lib), ""
+        return None, ""
+
+    def definition_identity(data, item_id):
+        entry = data["paths"].get(str(item_id))
+        return (entry["kind"], tuple(entry["path"])) if entry else None
+
+    @lru_cache(maxsize=None)
+    def definitions(lib):
+        # rustdoc IDs are local to one document. Join using the compiler's
+        # crate name, path and kind rather than carrying the referring ID over.
+        other = workspace.get(lib)
+        if isinstance(other, Path):
+            other = rustdoc(other, private=doc["includes_private"])
+        if (other is None or crate_library(other) != lib
+                or other.get("target", {}).get("triple") != doc.get("target", {}).get("triple")
+                or other["includes_private"] != doc["includes_private"]):
+            return None, {}
+        paths = {}
+        for key, row in other["paths"].items():
+            if row["crate_id"] == 0 and key in other["index"]:
+                identity = (row["kind"], tuple(row["path"]))
+                paths[identity] = key if identity not in paths else None
+        return other, paths
+
+    def definition(data, item_id):
+        key = str(item_id)
+        item = data["index"].get(key)
+        if item and item["crate_id"] == 0:
+            return data, item
+        entry = data["paths"].get(key)
+        if entry and entry["crate_id"] != 0:
+            other, paths = definitions(external_lib(data, entry))
+            target = paths.get((entry["kind"], tuple(entry["path"])))
+            if target is not None:
+                return other, other["index"][target]
+        return data, None
+
+    findings = set()
+
+    def dependency(data, alias):
+        choices = aliases[lib_to_pkg[crate_library(data)]].get(alias, set())
+        return next(iter(choices)) if len(choices) == 1 else None
+
+    def record(kind, path, data, item_id, spelling, via, uncertain=False):
+        def_pkg, def_path = owner(data, item_id)
+        pkg = None
+        if def_pkg in lower_pkgs:
+            pkg = def_pkg
+        elif via:
+            pkg = via
+        elif def_pkg is not None and def_pkg not in allowed_reachable:
+            pkg = def_pkg
+        if pkg:
+            exported = f"{name}::{'::'.join(path)}"
+            reason = "via" if def_pkg is not None and pkg != def_pkg else "owner"
+            target = f"{def_path or spelling} ({reason} {pkg})"
+            if uncertain:
+                findings.add(f"F1 facade cannot resolve the glob collision at {exported} "
+                             f"for {target} using workspace rustdoc")
+            else:
+                findings.add(f"F1 facade {kind} {exported} exposes {target}")
+        return pkg is not None
+
+    def walk_alias(data, item, path, seen, uncertain=False, via=None):
+        identity = (crate_library(data), item["id"])
+        if identity in seen:
+            return
+        seen = seen | {identity}
+        module = parent(data, item)
+        for item_id, spelling in _rustdoc_type_paths(item["inner"]["type_alias"]):
+            route = via or lower_route(data, module, spelling, expected=definition_identity(data, item_id))
+            if record("type-alias", path, data, item_id, spelling, route, uncertain):
+                continue
+            key = str(item_id)
+            entry = data["paths"].get(key, {})
+            indexed = data["index"].get(key, {}).get("inner", {})
+            if entry.get("kind") == "type_alias" or "type_alias" in indexed:
+                other, target = definition(data, item_id)
+                if target and "type_alias" in target["inner"]:
+                    walk_alias(other, target, path, seen, uncertain)
+                elif entry.get("crate_id") != 0 and external_lib(data, entry) in lib_to_pkg:
+                    unresolved(path, "::".join(entry["path"]))
+
+    def root(data):
+        return data["index"][str(data["root"])]
+
+    def document(lib):
+        return doc if lib == crate_library(doc) else definitions(lib)[0]
+
+    def items(data, module):
+        body = module["inner"]
+        ids = body["module"]["items"] if "module" in body else body["enum"]["variants"]
+        return [data["index"][str(key)] for key in ids if str(key) in data["index"]]
+
+    @lru_cache(maxsize=None)
+    def parents(lib):
+        return {child: module for module in document(lib)["index"].values()
+                if module["crate_id"] == 0 and "module" in module["inner"]
+                for child in module["inner"]["module"]["items"]}
+
+    def parent(data, item):
+        return parents(crate_library(data)).get(item["id"])
+
+    @lru_cache(maxsize=None)
+    def bindings(lib, module_id):
+        data = document(lib)
+        explicit, globs = {}, []
+        for item in items(data, data["index"][str(module_id)]):
+            use = item["inner"].get("use")
+            if use and use["is_glob"]:
+                globs.append(item)
+            elif exported := (use["name"] if use else item["name"]):
+                explicit.setdefault(exported, []).append(item)
+        return explicit, globs
+
+    def module_binding(data, item):
+        if "module" in item["inner"]:
+            return data, item
+        if use := item["inner"].get("use"):
+            other, target = definition(data, use["id"])
+            if target and "module" in target["inner"]:
+                return other, target
+        if ext := item["inner"].get("extern_crate"):
+            pkg = dependency(data, ext["rename"] or ext["name"])
+            other = document(library(packages[pkg])) if pkg else None
+            if other:
+                return other, root(other)
+        return data, None
+
+    def named_module(data, module, part, skip):
+        if module is None:
+            return None
+        explicit, _ = bindings(crate_library(data), module["id"])
+        for item in explicit.get(part, []):
+            if (crate_library(data), item["id"]) == skip:
+                continue
+            inner = item["inner"]
+            if "module" in inner or "extern_crate" in inner:
+                return item
+            if use := inner.get("use"):
+                key = str(use["id"])
+                if (data["paths"].get(key, {}).get("kind") == "module"
+                        or "module" in data["index"].get(key, {}).get("inner", {})):
+                    return item
+        return None
+
+    def path_scope(data, module, spelling, skip=None, seen=frozenset(), *, trace=True):
+        """Locate the containing module of a simple path and track its lower-layer route."""
+        parts = [part.removeprefix("r#") for part in spelling.removeprefix("::").split("::")]
+        rooted = spelling.startswith("::")
+        implicit = not rooted and parts[0] not in {"crate", "self", "super"}
+        if rooted:
+            module = None
+        if parts[0] == "crate":
+            module = root(data)
+            parts = parts[1:]
+        elif parts[0] == "self":
+            parts = parts[1:]
+        while parts and parts[0] == "super":
+            module = parent(data, module) if module else None
+            parts = parts[1:]
+
+        via = None
+        for pos, part in enumerate(parts[:-1]):
+            local = named_module(data, module, part, skip)
+            if local:
+                if trace:
+                    via = via or binding_route(data, module, local, seen)
+                data, module = module_binding(data, local)
+            elif pos == 0 and (rooted or implicit):
+                pkg = dependency(data, part)
+                via = pkg if pkg in lower_pkgs else None
+                other = document(library(packages[pkg])) if pkg else None
+                data, module = (other, root(other)) if other else (data, None)
+            else:
+                module = None
+            if module is None:
+                break
+        return data, module, parts[-1] if parts else "", via
+
+    def binding_route(data, module, item, seen):
+        identity = crate_library(data), item["id"]
+        if identity in seen:
+            return None
+        if ext := item["inner"].get("extern_crate"):
+            pkg = dependency(data, ext["rename"] or ext["name"])
+            return pkg if pkg in lower_pkgs else None
+        if use := item["inner"].get("use"):
+            pkg, _ = owner(data, use["id"])
+            if pkg in lower_pkgs:
+                return pkg
+            return lower_route(data, module, use["source"], identity, seen | {identity},
+                               expected=definition_identity(data, use["id"]))
+        return None
+
+    def lower_route(data, module, spelling, skip=None, seen=frozenset(), *, expected=None):
+        other, scope, leaf, via = path_scope(data, module, spelling, skip, seen)
+        if via:
+            return via
+        if scope and (route := member_route(other, scope, leaf, skip, seen, expected)):
+            return route
+        # A re-export can import an extern crate root by itself.
+        if "::" not in spelling.removeprefix("::"):
+            if named_module(data, module, leaf, skip) is None or spelling.startswith("::"):
+                pkg = dependency(data, leaf)
+                if pkg in lower_pkgs:
+                    return pkg
+        return None
+
+    def member_route(data, module, exported, skip, seen, expected):
+        lib = crate_library(data)
+        explicit, globs = bindings(lib, module["id"])
+        matched = False
+        for item in explicit.get(exported, []):
+            if (lib, item["id"]) == skip:
+                continue
+            use = item["inner"].get("use")
+            actual = definition_identity(data, use["id"] if use else item["id"])
+            if expected and actual and actual != expected:
+                continue
+            matched = True
+            if route := binding_route(data, module, item, seen):
+                return route
+        if matched:
+            return None
+        # A known, uniquely providing glob can forward a named import. If
+        # the source only documents candidates, leave that join to review.
+        providers = []
+        for glob in globs:
+            identity = lib, glob["id"]
+            if identity in seen:
+                continue
+            use = glob["inner"]["use"]
+            other, target = definition(data, use["id"])
+            if target is None or not target["inner"].keys() & {"module", "enum"}:
+                return None
+            _, possible = module_namespaces(other, target, exported, frozenset(), public_only=True)
+            if possible:
+                providers.append((glob, other, target))
+        if len(providers) == 1:
+            (glob, other, target), = providers
+            return (binding_route(data, module, glob, seen)
+                    or member_route(other, target, exported, skip, seen | {(lib, glob["id"])}, expected))
+        return None
+
+    namespaces_unknown = (frozenset(), frozenset({"type", "value", "macro"}))
+
+    def definition_namespaces(item):
+        kind, body = next(iter(item["inner"].items()))
+        if kind == "struct":
+            shape = body["kind"]
+            if isinstance(shape, dict) and "plain" in shape:
+                return {"type"}, {"type"}
+            both = {"type", "value"}
+            attrs = item.get("attrs", [])
+            if (shape == "unit" and item["visibility"] == "public"
+                    and all(str(attr.get("other", "")).startswith("#[doc(") for attr in attrs)):
+                return both, both
+            return {"type"}, both
+        if kind in {"module", "extern_crate", "type_alias", "enum", "union", "trait", "trait_alias"}:
+            return {"type"}, {"type"}
+        if kind in {"function", "constant", "static"}:
+            return {"value"}, {"value"}
+        if kind == "macro":
+            return {"macro"}, {"macro"}
+        return namespaces_unknown
+
+    def module_namespaces(data, module, name, seen, *, public_only):
+        identity = (crate_library(data), module["id"], name)
+        if identity in seen:
+            return namespaces_unknown
+        seen = seen | {identity}
+        explicit, globs = bindings(crate_library(data), module["id"])
+        certain = set()
+        possible = set()
+        certain_blocked = set()
+        possible_blocked = set()
+        for binding in explicit.get(name, []):
+            has, may = namespaces(data, binding, seen)
+            certain_blocked.update(has)
+            possible_blocked.update(may)
+            if not public_only or binding["visibility"] == "public":
+                certain.update(has)
+                possible.update(may)
+
+        seen_globs = set()
+        certain_globs = set()
+        competing_globs = set()
+        for glob in globs:
+            use = glob["inner"]["use"]
+            other, target = definition(data, use["id"])
+            if target and target["inner"].keys() & {"module", "enum"}:
+                has, may = module_namespaces(other, target, name, seen, public_only=True)
+            else:
+                has, may = namespaces_unknown
+            may = may - certain_blocked
+            competing_globs.update(seen_globs & may)
+            seen_globs.update(may)
+            if not public_only or glob["visibility"] == "public":
+                certain_globs.update(has - possible_blocked)
+                possible.update(may)
+        return certain | (certain_globs - competing_globs), possible
+
+    def namespaces(data, binding, seen=frozenset()):
+        """Return the certain and possible namespaces for a rustdoc binding."""
+        use = binding["inner"].get("use")
+        if not use:
+            return definition_namespaces(binding)
+
+        other, item = definition(data, use["id"])
+        entry = data["paths"].get(str(use["id"]), {})
+        kind = entry.get("kind")
+        # Rustdoc emits separate rows when an import resolves to distinct
+        # definitions. Only constructors share the item ID with their type.
+        if kind in {"macro", "function", "constant", "static"}:
+            key = "macro" if kind == "macro" else "value"
+            return {key}, {key}
+        if kind in {"module", "type_alias", "enum", "union", "trait", "trait_alias"}:
+            return {"type"}, {"type"}
+        if not item:
+            return namespaces_unknown
+        has, may = definition_namespaces(item)
+        if "struct" not in item["inner"] or may == {"type"}:
+            return has, may
+
+        module = parent(data, binding)
+        spelling = use["source"]
+        rooted = spelling.startswith("::")
+        head, _, _ = spelling.removeprefix("::").partition("::")
+        if rooted or head not in {"self", "super", "crate"}:
+            context = packages[lib_to_pkg[crate_library(data)]]
+            if context.get("edition") not in {"2018", "2021", "2024"}:
+                return namespaces_unknown
+            if not rooted and (not data["includes_private"] or module is None):
+                return namespaces_unknown
+            if not rooted and named_module(data, module, head, None) is None:
+                _, maybe_local = module_namespaces(data, module, head, seen, public_only=False)
+                if "type" in maybe_local:
+                    return namespaces_unknown
+
+        source, scope, leaf, _ = path_scope(data, module, spelling, (crate_library(data), binding["id"]),
+                                            trace=False)
+        if scope is None or (not source["includes_private"] and not rooted):
+            return namespaces_unknown
+        explicit, _ = bindings(crate_library(source), scope["id"])
+        # A direct definition can establish that its constructor is usable.
+        # In a forwarding module, require proof that a namespace survives;
+        # another definition's namespace cannot prove this item's constructor.
+        if any(child["id"] == item["id"] and source is other for child in explicit.get(leaf, [])):
+            selected, possible = module_namespaces(source, scope, leaf, seen, public_only=True)
+            return has & selected, may & possible
+        if source["includes_private"]:
+            _, possible = module_namespaces(source, scope, leaf, seen, public_only=True)
+            # The Rustdoc item confirms the type for a plain struct. For a
+            # constructor-bearing struct the row can instead be value-only.
+            return set(), may & possible or may
+        return namespaces_unknown
+
+    def glob_shadow(data, child, exported, blockers):
+        # Explicit bindings take precedence only in the namespaces they
+        # occupy. Carry them through glob chains but reset for named modules.
+        certain_winners = set()
+        possible_winners = set()
+        for other, explicit in blockers:
+            for binding in explicit.get(exported, []):
+                certain, possible = namespaces(other, binding)
+                certain_winners.update(certain)
+                possible_winners.update(possible)
+        if not possible_winners:
+            return False, False
+        certain, possible = namespaces(data, child)
+        if possible <= certain_winners:
+            return True, False
+        uncertain = certain <= possible_winners and bool(possible & possible_winners)
+        return False, uncertain
+
+    def unresolved(path, target):
+        findings.add(f"F1 facade cannot inspect {name}::{'::'.join(path)} using workspace rustdoc for {target}")
+
+    def walk_use(data, item, module, path, seen, blockers, uncertain=False, via=None):
+        body = item["inner"]["use"]
+        spelling = body["source"]
+        route = via or lower_route(data, module, spelling, (crate_library(data), item["id"]),
+                                   expected=definition_identity(data, body["id"]))
+        key = str(body["id"])
+        entry = data["paths"].get(key, {})
+        if body["is_glob"]:
+            owner_pkg, _ = owner(data, body["id"])
+            route = route or (owner_pkg if owner_pkg in lower_pkgs else None)
+            other, target = definition(data, body["id"])
+            if target and "module" in target["inner"]:
+                walk_module(other, target, path[:-1], seen, blockers, uncertain, route)
+            elif target and "enum" in target["inner"]:
+                for variant_id in target["inner"]["enum"]["variants"]:
+                    variant = other["index"][str(variant_id)]
+                    exported = variant["name"]
+                    hidden, collision = glob_shadow(other, variant, exported, blockers)
+                    if not hidden and route:
+                        record("re-export", path[:-1] + (exported,), other, variant_id, spelling,
+                               route, uncertain or collision)
+            elif route or (entry and external_lib(data, entry) in lib_to_pkg):
+                unresolved(path, "::".join(entry.get("path", [])) or spelling)
+            return
+
+        if record("re-export", path, data, body["id"], spelling, route, uncertain):
+            return
+        if key not in data["index"] and entry.get("kind") not in {"module", "type_alias"}:
+            return
+        other, target = definition(data, body["id"])
+        if target and "module" in target["inner"]:
+            walk_module(other, target, path, seen, uncertain_parent=uncertain)
+        elif target and "type_alias" in target["inner"]:
+            walk_alias(other, target, path, seen, uncertain)
+        elif not target and entry and external_lib(data, entry) in lib_to_pkg:
+            unresolved(path, "::".join(entry["path"]))
+
+    def walk_module(data, item, prefix, seen, blockers=(), uncertain_parent=False, via=None):
+        identity = (crate_library(data), item["id"])
+        if identity in seen:
+            return
+        seen = seen | {identity}
+        explicit, globs = bindings(crate_library(data), item["id"])
+
+        for exported, candidates in explicit.items():
+            path = prefix + (exported,)
+            for child in candidates:
+                if child["visibility"] != "public":
+                    continue
+                hidden, uncertain = glob_shadow(data, child, exported, blockers)
+                if hidden:
+                    continue
+                uncertain = uncertain or uncertain_parent
+                kind, body = next(iter(child["inner"].items()))
+                if kind == "use":
+                    walk_use(data, child, item, path, seen, (), uncertain, via)
+                elif kind == "extern_crate":
+                    spelling = body["rename"] or body["name"]
+                    pkg = dependency(data, spelling)
+                    route = via or (pkg if pkg in lower_pkgs else None)
+                    if record("re-export", path, data, None, spelling, route, uncertain):
+                        continue
+                    other, target = module_binding(data, child)
+                    if target:
+                        walk_module(other, target, path, seen, uncertain_parent=uncertain)
+                    elif pkg:
+                        unresolved(path, spelling)
+                elif via:
+                    record("re-export", path, data, child["id"], exported, via, uncertain)
+                elif kind == "type_alias":
+                    walk_alias(data, child, path, seen, uncertain)
+                elif kind == "module":
+                    walk_module(data, child, path, seen, uncertain_parent=uncertain)
+        glob_blockers = blockers + ((data, explicit),)
+        for child in globs:
+            if child["visibility"] == "public":
+                walk_use(data, child, item, prefix + ("*",), seen, glob_blockers, uncertain_parent, via)
+
+    walk_module(doc, root(doc), (), set())
+    return sorted(findings)
