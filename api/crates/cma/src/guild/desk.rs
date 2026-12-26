@@ -132,12 +132,10 @@ impl GuildWorkDesk for GuildAgentDirectory {
         let Some(request) = self.held(run, hold, "heartbeat") else {
             return GuildKeepAnswer::Over;
         };
-        // Guild may answer without its database. It then says so, and
-        // counts the work as held all the same.
-        let request = request
-            .header("Prefer", "respond-async")
-            .json(&json!({"lease_seconds":HOLD_SECONDS,"progress":progress}));
+        let request = request.json(&json!({"lease_seconds":HOLD_SECONDS,"progress":progress}));
         match self.ask("heartbeat", request).await {
+            // An older Guild may say that it counts the work as held
+            // without having reached its database. That reads the same.
             Said::Done(StatusCode::OK | StatusCode::ACCEPTED, body) => {
                 let said = serde_json::from_slice::<Value>(&body).ok();
                 let state = said.as_ref().and_then(|said| said.get("state")?.as_str());
