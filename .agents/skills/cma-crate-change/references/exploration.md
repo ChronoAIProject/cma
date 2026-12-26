@@ -21,8 +21,8 @@ compare-and-set contract, use matching, stale and concurrent claims and test
 the clock at comparison. Declare the coverage of each shared check. Keep
 networked databases and production data out of the local exploration process.
 
-Register the real test fixture and its negative control. A registered failing
-control must prove the same rule as the successful run. Include full-state
+Register the real test fixture and its negative control. The control test must
+pass by detecting the intended violation of the same rule. Include full-state
 comparison when evaluating a faster search engine that uses fingerprints.
 Stateright is a comparison option. It can use the same actions and transition
 functions. Compare state counts and shortest paths with the full-state search.

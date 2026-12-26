@@ -1,15 +1,26 @@
-"""Check the links, commands, pins and phases in the contributor guide."""
+"""Check the contributor guide against the CLI, data schemas and tool pins."""
 
+from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import fields
+from io import StringIO
 from pathlib import Path
 import re
 import shlex
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 from urllib.parse import unquote, urlsplit
 
-from cli import parser
+import cli
+from context import Checkout
+from model_drift import read_coverage
+from model_inputs import load_cases, read_registry
 from pipeline import PHASES, plan
-from self_test import EXAMPLES
+from proof_engine import FLAGS
+from registered_checks import catalog
+from self_test import EXAMPLES, example_commands
+from tlc import Result as ModelReceipt
 from tool_pins import DATA, RUST, RUSTDOC_JSON, VERSION
 
 
@@ -18,12 +29,22 @@ LAUNCHER = ".agents/skills/cma-crate-change/cma-crate-change"
 FENCES = re.compile(r"^```[^\n]*\n.*?^```[ \t]*$", re.MULTILINE | re.DOTALL)
 INLINE_COMMAND = re.compile(
     rf'`(?:"\$tool"|{re.escape(LAUNCHER)}|cma-crate-change) ([^`\n]+)`'
-    r"|`([a-z][\w-]* --[a-z][^`\n]*)`"
+    r"|`([a-z][\w-]* --[a-z][^`\n]*|explain [^`\n]+)`"
 )
 
 
-def section(markdown, heading):
-    return markdown.split(f"\n## {heading}\n", 1)[1].split("\n## ", 1)[0]
+def section(markdown, heading, level=2):
+    marker = "#" * level
+    return markdown.split(f"\n{marker} {heading}\n", 1)[1].split(f"\n{marker} ", 1)[0]
+
+
+def json_example(markdown):
+    example, = re.findall(r"^```json\n(.*?)^```$", markdown, re.M | re.S)
+    return example
+
+
+def version_mentions(markdown, label):
+    return set(re.findall(rf"\b{re.escape(label)}\s+(\d[\w.+-]*)\b", markdown))
 
 
 def table_rows(markdown):
@@ -53,9 +74,11 @@ class TechnologyGuide(unittest.TestCase):
         cls.documents = {path: path.read_text(encoding="utf-8") for path in paths}
         cls.guide = cls.documents[ROOT / "references/technologies.md"]
         cls.skill = cls.documents[ROOT / "SKILL.md"]
+        cls.models = cls.documents[ROOT / "references/models.md"]
 
     def check_command(self, command):
-        args = parser().parse_args(shlex.split(command.replace("$phase", "locks")))
+        argv = shlex.split(command.replace("$phase", "locks").replace("$code", "INV-UNMARKED"))
+        args = cli.parser().parse_args(argv)
         if args.command in {"plan", "check"}:
             if args.review_input == Path("$review_file"):
                 # The docs use a placeholder. Supply an existing file for preflight.
@@ -63,6 +86,14 @@ class TechnologyGuide(unittest.TestCase):
             checkout = SimpleNamespace(revision=lambda ref: ref, metadata=stop_at_metadata)
             with self.assertRaises(SelectionStarted):
                 plan(checkout, args)
+        elif args.command in {"scaffold", "explain"}:
+            # Check dispatch and argument rules without loading a crate or writing stubs.
+            output = StringIO()
+            with (redirect_stdout(output), redirect_stderr(output),
+                  patch.object(cli.contributor, "scaffold_function", return_value=[]),
+                  patch.object(cli.contributor, "scaffold_crate", return_value=[])):
+                result = cli.main(ROOT, argv)
+            self.assertEqual(result, 0, output.getvalue())
 
     def test_documented_commands_parse(self):
         for path, document in self.documents.items():
@@ -71,11 +102,34 @@ class TechnologyGuide(unittest.TestCase):
                 with self.subTest(file=path.name, command=command):
                     self.check_command(command)
             for label, script in EXAMPLES.findall(document):
+                if label == "dependency-policy":
+                    self.assertEqual(path.name, "technologies.md")
+                    continue
                 for line in script.splitlines():
                     if line.strip() and not line.lstrip().startswith("#"):
                         with self.subTest(file=path.name, example=label, command=line):
                             self.assertTrue(line.startswith(LAUNCHER + " "))
                             self.check_command(line.removeprefix(LAUNCHER + " "))
+
+    def test_fixture_examples_have_ids(self):
+        examples = example_commands(Checkout(ROOT))
+        self.assertIn("setup", examples)
+        self.assertIn("explain", examples)
+
+    def test_standalone_dependency_policy_command(self):
+        development = section(self.guide, "Development checks")
+        script = example_commands(Checkout(ROOT))["dependency-policy"]
+        self.assertIn(("dependency-policy", script), EXAMPLES.findall(development))
+        self.assertEqual(script.splitlines()[0], "cd api")
+        self.assertEqual(shlex.split(script.replace("\\\n", " ")), [
+            "cd", "api",
+            "tools=$PWD/target/cma-crate-change/tools",
+            "PATH=$tools/bin:$PATH",
+            "CARGO_HOME=$tools/cargo",
+            "RUSTUP_HOME=$tools/rustup",
+            f"RUSTUP_TOOLCHAIN={RUST['workspace']}",
+            "$tools/bin/cargo-deny", "--locked", "--all-features", "check", "bans",
+        ])
 
     def test_local_links_resolve(self):
         for path, document in self.documents.items():
@@ -91,46 +145,87 @@ class TechnologyGuide(unittest.TestCase):
 
     def test_installed_versions_match_setup(self):
         tools = section(self.guide, "Installed tools")
-        installed = {tool: (setup, use) for tool, setup, use in table_rows(tools)}
+        rows = table_rows(tools)
+        installed = {tool: (setup, use) for tool, setup, use in rows}
         labels = {
             "verus": "Verus", "z3": "Z3", "nextest": "cargo-nextest", "mutants": "cargo-mutants",
             "public-api": "cargo-public-api", "semver-checks": "cargo-semver-checks", "deny": "cargo-deny",
             "java": "Temurin JRE", "tlc-release": "TLA+ tools",
         }
         self.assertEqual(set(labels) | {"tlc"}, set(VERSION))
-        for pin, label in labels.items():
-            with self.subTest(tool=label):
-                self.assertIn(f"{label} {VERSION[pin]}", installed)
+        self.assertEqual(set(installed), {
+            f"Python {self.python_versions()[0]} or later",
+            *(f"Rust {version}" for version in RUST.values()),
+            *(f"{label} {VERSION[pin]}" for pin, label in labels.items()),
+        })
+        self.assertEqual(len(rows), len(installed), "Duplicate installed-tool row")
         for role, version in RUST.items():
             with self.subTest(toolchain=role):
                 setup, _ = installed[f"Rust {version}"]
                 for component in DATA["rust"][role]["components"]:
                     self.assertIn(component, setup.lower())
-        tlc = re.escape(VERSION["tlc"])
-        self.assertRegex(installed[f"TLA+ tools {VERSION['tlc-release']}"][1], rf"\bTLC {tlc}(?![.\d])")
+        self.assertEqual(version_mentions(tools, "TLC"), {VERSION["tlc"]})
         self.assertRegex(installed[f"Rust {RUST['nightly']}"][1], rf"\brustdoc JSON format {RUSTDOC_JSON}\b")
+        deny_example = section(self.guide, "Development checks")
+        self.assertEqual(re.findall(r"\bRUSTUP_TOOLCHAIN=(\S+)", deny_example), [RUST["workspace"]])
+        hosts = {"Linux x86-64": {"x86-linux"}, "macOS arm64": {"arm64-macos"},
+                 "both hosts": {"x86-linux", "arm64-macos"}}
+        for pin in ("nextest", "mutants", "public-api", "semver-checks", "deny"):
+            with self.subTest(tool=pin):
+                setup, _ = installed[f"{labels[pin]} {VERSION[pin]}"]
+                methods = {"source": set(), "release": set()}
+                for method, host in re.findall(r"`(source|release)` on ([^,]+)", setup):
+                    methods[method].update(hosts[host])
+                self.assertEqual(methods, {
+                    "source": {host for host in DATA["rust_builds"] if pin in DATA["rust_builds"][host]},
+                    "release": {host for host in DATA["rust_builds"] if pin in DATA["artifacts"][host]},
+                })
 
-    def test_python_launcher_requirements_are_documented(self):
+    def python_versions(self):
         launcher = (ROOT / "cma-crate-change").read_text(encoding="utf-8")
         minimum = re.search(r"sys\.version_info < \((\d+, \d+, \d+)\)", launcher)
         bootstrap = re.search(r'asset="cpython-(\d+\.\d+\.\d+)%2B', launcher)
         self.assertIsNotNone(minimum, "Cannot find the launcher Python minimum")
         self.assertIsNotNone(bootstrap, "Cannot find the launcher bootstrap version")
-        minimum_version = minimum[1].replace(", ", ".")
+        return minimum[1].replace(", ", "."), bootstrap[1]
+
+    def test_python_launcher_requirements_are_documented(self):
+        minimum_version, bootstrap = self.python_versions()
         for name, document in (("SKILL.md", self.skill), ("technologies.md", self.guide)):
             with self.subTest(file=name):
                 self.assertEqual(set(re.findall(r"\bPython\s+(\d+\.\d+\.\d+)\b", document)), {minimum_version})
-                self.assertEqual(set(re.findall(r"\bCPython\s+(\d+\.\d+\.\d+)\b", document)), {bootstrap[1]})
+                self.assertEqual(set(re.findall(r"\bCPython\s+(\d+\.\d+\.\d+)\b", document)), {bootstrap})
                 for tool in ("POSIX shell", "mktemp", "sha256sum", "shasum"):
-                    self.assertIn(tool, document)
+                    self.assertIn(tool, document, tool)
+        for document, heading in ((self.skill, "Prepare the checkout"), (self.guide, "Installed tools")):
+            tools = set(re.findall(r"[\w-]+", section(document, heading).lower()))
+            self.assertLessEqual({"curl", "git", "tar", "unzip", "cc", "rustup"}, tools)
+
+    def test_versions_outside_the_installed_tools_table_match_pins(self):
+        mutation = section(self.guide, "3. Exercise real execution and scheduling", level=3)
+        for document, label, pin in (
+            (mutation, "cargo-nextest", "nextest"),
+            (self.models, "TLA+ tools", "tlc-release"),
+            (self.models, "TLC", "tlc"),
+        ):
+            with self.subTest(tool=label):
+                self.assertEqual(version_mentions(document, label), {VERSION[pin]})
+
+    def test_illustrative_scheduler_versions_are_consistent(self):
+        behavior = section(self.guide, "Verification by behavior")
+        scheduler_versions = [library.split() for library, _, _ in table_rows(behavior)]
+        self.assertTrue(scheduler_versions)
+        for library, version in scheduler_versions:
+            with self.subTest(library=library):
+                self.assertEqual(version_mentions(self.guide, library), {version})
 
     def test_every_phase_has_a_tool_and_evidence_entry(self):
         mapping = section(self.skill, "Which tools apply")
         self.assertIn("Cargo metadata", mapping.split("\n|", 1)[0])
         rows = table_rows(mapping)
-        self.assertCountEqual([phase for _, phase, _ in rows], [f"`{phase}`" for phase in PHASES])
+        self.assertEqual([phase for _, phase, _ in rows], [f"`{phase}`" for phase in PHASES])
         required_tools = {
-            "boundaries": ("cargo tree", "Clippy"),
+            "boundaries": ("cargo tree", "Clippy", "cargo-deny"),
             "inventory": ("Verus", "--no-verify --log vir"),
             "boundary-tests": ("cargo-nextest",),
             "mutation": ("cargo-mutants", f"cargo-nextest {VERSION['nextest']}"),
@@ -146,3 +241,62 @@ class TechnologyGuide(unittest.TestCase):
                     self.assertIn(tool, evidence)
                 if phase == "`product`":
                     self.assertNotIn("Cargo metadata", evidence)
+
+    def test_verus_flags_match_the_runner(self):
+        self.assertIn("`--no-verify --log vir`", self.guide)
+        self.assertIn("--no-cheating", FLAGS)
+        self.assertIn("`--no-cheating`", self.guide)
+        rlimit = FLAGS[FLAGS.index("--rlimit") + 1]
+        self.assertEqual(re.findall(r"`--rlimit (\d+)`", self.guide), [rlimit])
+
+    def test_model_profile_matches_registry(self):
+        registry = read_registry(ROOT.parents[2])
+        profile = table_rows(section(self.guide, "Existing protocol models"))
+        self.assertTrue(profile)
+        for model, workers, heap_mib, timeout in profile:
+            with self.subTest(model=model):
+                entry = registry[model.strip("`")]
+                self.assertEqual((int(workers), int(heap_mib), int(timeout)),
+                                 (entry.workers, entry.heap_mib, entry.timeout_seconds))
+
+    def test_scheduler_example_loads_as_a_local_registration(self):
+        example = json_example(section(self.guide, "Register a test that uses a scheduler"))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            checkout = Checkout(root / ROOT.relative_to(ROOT.parents[2]))
+            shared = checkout.skill / "data/checks.json"
+            shared.parent.mkdir(parents=True)
+            shared.write_text('{"schema": 1, "checks": [], "requirements": []}', encoding="utf-8")
+            crate = checkout.api / "crates/counter"
+            registration = crate / "formal/checks.json"
+            registration.parent.mkdir(parents=True)
+            registration.write_text(example, encoding="utf-8")
+            cases, requirements = catalog(checkout, {"counter": {
+                "manifest_path": str(crate / "Cargo.toml"),
+                "targets": [{"name": "revisions", "kind": ["test"]}],
+                "features": {"model-locks": []},
+            }})
+            self.assertTrue(cases and requirements)
+
+    def test_model_receipt_documents_acceptance_and_evidence(self):
+        cases = section(self.models, "Cases and controls", level=3)
+        self.assertIn("`evidence.cases`", cases)
+        receipt = cases.split("`evidence.cases`", 1)[1].split("\n\n", 1)[0]
+        receipt_fields = {field.name for field in fields(ModelReceipt)}
+        documented = set(re.findall(r"`([a-z_]+)`", receipt)) & receipt_fields
+        self.assertLessEqual({"case", "status", "rule", "control", "states", "ok"}, documented)
+        self.assertRegex(receipt, r"`ok`\s+is\s+`true`")
+
+    def test_model_examples_load_with_the_registered_schemas(self):
+        read_coverage(json_example(section(self.models, "Source coverage", level=3)),
+                      mode="function-line")
+        example = json_example(section(self.models, "Cases and controls", level=3))
+        registration = read_registry(ROOT.parents[2])["create-allocation"]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            entry = root / registration.entry
+            entry.parent.mkdir(parents=True)
+            entry.touch()  # The loader requires an entry file to validate the case data.
+            (root / registration.cases).write_text(example, encoding="utf-8")
+            cases = load_cases(root, registration)
+            self.assertTrue(any(case.expected and case.control for case in cases.values()))

@@ -30,6 +30,7 @@ def create_fixture(source, root):
     tools = root / "api/target/cma-crate-change/tools"
     tools.parent.mkdir(parents=True)
     tools.symlink_to(source.tools, target_is_directory=True)
+    shutil.copyfile(source.api / "deny.toml", root / "api/deny.toml")
     write(root, ".gitignore", "/api/target/\n")
     write(root, "api/Cargo.toml", '''[workspace]
 resolver = "2"
@@ -275,7 +276,7 @@ def run(source):
                     "scaffold-function": (0, None), "scaffold-crate": (0, None),
                     "check": (0, None), "check-write": (0, None),
                     "push": (0, None), "acceptance": (0, None),
-                    "explain": (0, "INV-UNMARKED")}
+                    "dependency-policy": (0, None), "explain": (0, "INV-UNMARKED")}
         require(set(examples) == set(expected), "SELF-TEST", "Update expected outcomes for the documented commands")
         write(fixture.root, "api/target/independent-review.json", json.dumps({
             "schema": 1, "crate": "counter", "revision": fixture.revision("HEAD"), "reviewer": "Fixture reviewer",

@@ -16,15 +16,17 @@ change before running the commands.
 
 ## Prepare the checkout
 
-Use a POSIX shell with Git, rustup, a C compiler, curl, tar and unzip. The
+Use a POSIX shell with Git, rustup, a C compiler (cc), curl, tar and unzip. The
 launcher requires Python 3.11.4 or later. Setup can download CPython 3.14.11
 when needed. The download requires mktemp and either sha256sum or shasum.
 Setup supports Linux x86-64 and macOS arm64. It installs the pinned toolchains
 and tools under `api/target/cma-crate-change/tools/` and verifies the checksums
 of the release downloads recorded in [tool-pins.json](data/tool-pins.json).
-Setup gets Rust through rustup and builds tools with no release binary from
-locked crates.io sources. It installs Temurin Java and TLC for the model phase.
-Set `CMA_PYTHON` only to select a specific Python 3.11.4 or later executable.
+Setup gets Rust through rustup and builds the tools designated for source
+installation from locked crates.io sources. It installs Temurin Java and the
+TLA+ tools JAR for the model phase.
+Set `CMA_PYTHON` to select a specific Python 3.11.4 or later executable.
+An unusable override refuses the launch. Unset it to enable host discovery.
 
 ```sh
 # example: setup
@@ -51,7 +53,7 @@ for setup, evidence and limits.
 |---|---|---|
 | Responsibility, dependency or public API | `boundaries` | Use cma-ci, rust-analyzer and compiler probes for direction and consumers, `cargo tree` for service default features, and Clippy for configured disallowed paths. Compare exports with rustdoc JSON, cargo-public-api and cargo-semver-checks. Run cargo-deny separately for dependency policy. |
 | Function or method | `inventory` | Check rustc and rustdoc identities against the markers, including private and macro-generated code. For crates using `verus_keep_ghost`, extract Verus's intermediate representation with `--no-verify --log vir`. |
-| Decision or contract | `proofs` | Use Verus with Z3 on the production body and clients. Confirm each negative body or definition control fails its registered assertion. |
+| Decision or contract | `proofs` | Use Verus with Z3 on the production body and clients. Require the intended postcondition failure for a body control and the named client assertion failure for a definition control. |
 | Public behavior | `boundary-tests` | Use cargo-nextest to run external callers. Match the package, test binary and passing case IDs to the registered rules. |
 | Behavior observable by a caller | `mutation` | Use cargo-mutants with cargo-nextest 0.9.151 on changed executable lines and on the whole crate at acceptance. An independent reviewer tests edits the operators miss. |
 | Persistent effects | `agreement` | Use cargo-nextest to run the registered cases against the in-memory store and isolated MongoDB. Compare results, readback and transaction boundaries before exploring orders. |
@@ -61,11 +63,12 @@ for setup, evidence and limits.
 | Rule, exemption or acceptance claim | `review` | Inspect changed contracts and unresolved decisions. Match independent hand edits to the actual failures and restored passing tests. |
 | Code, dependencies or build inputs | `product` | Use rustup, rustfmt, rustc, Clippy, cargo-nextest and rustdoc for locked builds, lints, tests and doctests. |
 
-The [reference harnesses](references/technologies.md#verification-by-behavior)
-show uses of Loom, Shuttle, Turmoil and Stateright. For your change, register
-each applicable suite with its tests and controls. Check the package, target,
-features and passing case names in the JSON receipt from the full check. Count
-the suite when each registered test and control passed in that target.
+See [verification by behavior](references/technologies.md#verification-by-behavior)
+for examples using Loom, Shuttle, Turmoil and Stateright. A library choice or
+an example run alone establishes neither a checked-in suite nor a product
+test run. Register each applicable Cargo test target with its tests and
+controls. Count the suite when the full check's JSON receipt shows every
+registered case passed in the selected package, target and features.
 
 ## 0. Place the code
 
@@ -155,9 +158,10 @@ Verus runs. Write an independent calling assertion in the crate and exercise
 the client from outside the crate. Include literal facts about the last
 accepted and first refused inputs.
 
-Register a body edit and a statement edit for each rule. Each patch must be
-small, compile and fail the assertion that names that rule. Restore the
-original and check it passes. A different failure, impossible precondition,
+Register a body edit and a definition edit for a production postcondition.
+For a definition-only claim, register the definition edit. Keep each patch
+small and require the rejection that names its obligation. The unmodified
+body and clients must pass. A different failure, impossible precondition,
 unchecked proof escape or fixture that never calls the function is a refusal.
 See [proofs and clients](references/verus.md).
 

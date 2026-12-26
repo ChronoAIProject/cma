@@ -16,9 +16,10 @@ operations and check them with independent boundary tests.
    result. Place another check with access to private code if the contract is
    private. Give the client exact literal boundary facts that hold without the
    call's guarantee.
-3. Give every rule a body control and a definition control. Change only that
-   obligation in each patch. A body edit must fail the named postcondition. A
-   definition edit must fail the named independent client assertion. Recheck
+3. Give each production postcondition a body control and a definition
+   control. A definition-only claim requires a definition control. Change only
+   that obligation in each patch. A body edit must fail the named postcondition.
+   A definition edit must fail the named independent client assertion. Recheck
    the original with both clients and the same toolchain.
 4. Register the exact integration case that observes the contract through the
    public boundary, with complete returned values or errors. Require that case

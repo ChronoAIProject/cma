@@ -46,11 +46,12 @@ and any failing path with the review. Keep run logs outside source control.
 ## Installed tools
 
 Use native Linux x86-64 or macOS arm64 with a POSIX shell, Git, rustup, a C
-toolchain, curl, tar and unzip. The launcher tries the installed checkout-local
-CPython 3.14.11 first, then searches for Python 3.11.4 or later on the host.
-Set `CMA_PYTHON` to select a working Python 3.11.4 or later executable
-explicitly. Only `setup` can download the pinned Python. That bootstrap uses
-mktemp for a temporary directory and either sha256sum or shasum to check the
+compiler (cc), curl, tar and unzip. If `CMA_PYTHON` is set, the launcher
+uses it first. An empty value or a failed Python 3.11.4 minimum check
+causes a `TOOL-PIN` refusal. With `CMA_PYTHON` unset, the launcher
+tries checkout-local CPython 3.14.11 first, then searches the host for
+Python 3.11.4 or later. Only `setup` can download the pinned Python. The
+bootstrap uses mktemp and either sha256sum or shasum to check the
 digest in the [entry executable](../cma-crate-change).
 Setup needs network access and space for checkout-local Cargo and rustup homes.
 See [the tool pins](../data/tool-pins.json) for the remaining artifacts and SHA-256 digests.
@@ -64,19 +65,19 @@ Repeat setup after changing the pins. Verify both cold and repeat installs.
 | Rust nightly-2026-11-12 | rustup with rust-src and rust-analyzer | Public rustdoc JSON format 61, reference probes and Rust syntax |
 | Verus 0.2026.12.20.7c69201 | Digest-checked Verus release | Compiler inventory and proofs on Rust code |
 | Z3 4.16.0 | Solver bundled in the Verus release | Solve Verus proof obligations |
-| cargo-nextest 0.9.151 | Digest-checked release | Test selection and execution evidence |
-| cargo-mutants 27.1.0 | Digest-checked Linux release or locked source build on macOS | Change one expression or body per run |
-| cargo-public-api 0.53.0 | Locked source build on both hosts | Compare exported items |
-| cargo-semver-checks 0.52.0 | Digest-checked release | Check compatibility of contracts |
-| cargo-deny 0.20.2 | Digest-checked release | Inspect dependency policy. Count only an explicit policy run. |
+| cargo-nextest 0.9.151 | `release` on both hosts | Test selection and execution evidence |
+| cargo-mutants 27.1.0 | `release` on Linux x86-64, `source` on macOS arm64 | Apply one mutation per run |
+| cargo-public-api 0.53.0 | `source` on both hosts | Compare exported items |
+| cargo-semver-checks 0.52.0 | `release` on both hosts | Check compatibility of contracts |
+| cargo-deny 0.20.2 | `release` on both hosts | Inspect dependency policy. Count only an explicit policy run. |
 | Temurin JRE 21.0.13.1+2 | Digest-checked JRE | Run the TLA+ tools JAR |
 | TLA+ tools 1.7.4 | Digest-checked JAR | Execute TLC 2.19 on registered models |
 
-Source builds use Cargo's pinned package version and `--locked`. Setup does
-not start a database or install the scheduler libraries in every package.
-Add a required test library through the owning package's test configuration,
-review the dependency and license, and include its resolved lockfile change.
-A crate pulled in transitively need never execute a test.
+A `release` binary is digest-checked. A `source` build uses Cargo's pinned
+package version and `--locked`. Supply the database for agreement tests
+separately. Add a required test library through the owning package's test
+configuration, review the dependency and license, and include its resolved
+lockfile change.
 
 ## Development checks
 
@@ -90,13 +91,24 @@ comparisons and uncertain ownership conservatively. Image names in the plan
 describe build selection.
 The local Rust check does not publish images.
 
-**Dependency policy.** After setup, from `api/` use the pinned cargo-deny
-executable for a separate dependency ban check. Run
-`target/cma-crate-change/tools/bin/cargo-deny --locked --all-features check bans`
-with the workspace policy in `deny.toml`. Record the tool version, command,
-policy and result. A successful ban check covers direct conditions such as
-permitted wrappers. Use the architecture check to inspect transitive paths.
-Advisories, licenses and source restrictions have their own checks.
+**Dependency policy.** After setup, run the pinned cargo-deny separately from
+the crate change checks. Start at the repository root. The command uses
+the Cargo cache and toolchains populated by setup.
+
+```sh
+# example: dependency-policy
+cd api
+tools="$PWD/target/cma-crate-change/tools"
+PATH="$tools/bin:$PATH" CARGO_HOME="$tools/cargo" RUSTUP_HOME="$tools/rustup" \
+    RUSTUP_TOOLCHAIN=1.96.1 \
+    "$tools/bin/cargo-deny" --locked --all-features check bans
+```
+
+The `[bans]` policy in `api/deny.toml` warns on multiple versions of a crate,
+denies wildcard versions and allows wildcard path dependencies. Record the
+tool version, command, policy and result. Use the architecture check for
+workspace dependency direction. Cargo-deny's advisories, licenses and
+sources checks are separate from `cargo-deny check bans`.
 
 **Boundaries.** In `boundaries` compare normal, build, development and
 target-specific edges with the charters and the cma-ci policy in
@@ -143,16 +155,23 @@ test binaries.
 
 Use `proofs` for every decision. Verus runs with `--no-cheating` and
 `--rlimit 40`. State the result for all allowed inputs, including ties,
-error precedence and unchanged state. Use a library target for verified
-decisions and open witnesses so an external crate can call them. Keep a
-binary's I/O at the edge. Use a client in the crate and a separate importer.
+error precedence and unchanged state. If the proof relies on a store,
+clock or caller contract, state it explicitly and test the wrapper that
+supplies it. Use a library target for verified decisions and open
+witnesses so an external crate can call them. Keep a binary's I/O at the
+edge. Use a client in the crate and a separate importer.
 
 For `valid_idempotency_key`, require exactly 1 through 255 visible ASCII
 bytes. Check `0x21` and `0x7e`, reject `0x20` and `0x7f`, and try lengths
-0, 1, 255 and 256. Change the upper bound to 254 in the body, then in the
-statement alone. Each edit must fail its own registered claim. A parse
-error, unrelated failure or resource limit leaves the claim untested.
-Review the rule against independent literal examples. See [Verus](verus.md).
+0, 1, 255 and 256. The registered body control changes the length bound
+from `<= 255` to `< 255`, violating the postcondition for a 255-byte key.
+The definition control changes `<= 126` to `< 126` in the spec's byte
+predicate. The client `check_visible` calls the function with `[33, 126]`
+and asserts acceptance. It also asserts the literal fact that byte 126
+is accepted on its own. Require the correct failure site for each edit.
+A parse error, unrelated failure or resource limit leaves the claim
+untested. Rerun with `"$tool" check --base "$base" --crate "$package" --phase proofs --json`.
+See [Verus](verus.md).
 
 ### 2. Explore orders of calls
 
@@ -166,7 +185,10 @@ search reached a limit. A bounded run cannot prove eventual completion.
 
 For a storage-backed rule, first use `agreement` to run the same registered
 cases with cargo-nextest against the in-memory implementation and an
-isolated real MongoDB instance.
+isolated real MongoDB instance. Check the Rust driver's version in
+`api/Cargo.lock` (MongoDB Rust driver 3.9.1 in this tree). For example,
+the shared registry lists an open agreement requirement for the operation
+ledger. Use `plan` to see its status on your revision.
 Use synthetic records. Compare returned results, effects and persisted
 records after reopening. For two writers based on one revision require
 one winner and its exact stored value. Try a stale write, a deadline tie
@@ -179,15 +201,19 @@ leaves failover and lost acknowledgments open. Exercise the actual storage
 implementation used by the search and its production counterpart.
 Keep the store assumptions explicit in the proof.
 
-The **Stateright 0.31.0** reference harness exercises an optional comparison
-with breadth-first search. Feed both searches the same action generator and
-transitions. For example, apply proposals 1 and 2 once each, starting at 0,
-keeping the larger revision. A state consists of the revision and remaining
-proposals. There are four distinct states. Replacing the maximum with the last proposal makes the path
-`2 → 1` end at 1. Both searches should identify the broken invariant.
-Stateright uses 64-bit visited-state fingerprints. Use full-state equality
-for acceptance. Cycles also limit what its `eventually` check establishes.
-See [exploration](exploration.md).
+For an optional comparison with full-state breadth-first search, consider
+**Stateright 0.31.0**. Implement `Model::actions` and `Model::next_state`
+using the same action generator and real step functions. For example,
+apply proposals 1 and 2 once each, starting at 0, keeping the larger
+revision. The revision and remaining proposals give four reachable states.
+Register an `always` property that the revision equals the largest proposal
+applied so far. Replacing the maximum with the last proposal makes the path
+`2 → 1` end at 1 and violate the property. Replay the actions through the
+real step functions. Use full-state equality for acceptance because
+Stateright uses 64-bit visited-state fingerprints. State the finite bounds
+and fairness assumptions, especially for `eventually` on cyclic graphs.
+Rerun with `"$tool" check --base "$base" --crate "$package" --phase exploration --json`.
+This also runs registered agreement prerequisites. See [exploration](exploration.md).
 
 ### 3. Exercise real execution and scheduling
 
@@ -196,14 +222,16 @@ error order and durable effects. Match passing nextest records to the
 package, test binary and case. A filtered, ignored, failed or merely
 listed test earns no credit. Run doctests separately.
 
-In `mutation`, cargo-mutants uses a diff relative to the Cargo workspace and
-uses cargo-nextest 0.9.151 to run the selected tests. At acceptance run it
-over the whole crate with the declared operators. Inspect body replacements,
-binary and unary operators, removed match arms, forced guards and struct
-fields omitted in favor of a default. `MUT-STATIC` refuses mutation skips.
-`MUT-QUARANTINED` leaves multiplication-assignment replacements unresolved
-until separately evaluated with resource limits. Separate
-compiler refusals from failures detected by tests. Investigate a zero
+In `mutation`, cargo-mutants reads paths relative to the Cargo workspace
+from the `--in-diff` file and uses cargo-nextest 0.9.151 to run the selected tests.
+At acceptance run it over the whole crate with the declared operators.
+Inspect function bodies replaced with fixed values, replaced binary
+operators, removed unary operators, removed match arms with a fallback,
+guards forced to true or false, and struct literal fields removed where
+a default supplies them.
+`MUT-STATIC` refuses mutation skips. `MUT-QUARANTINED` refuses the campaign
+when the selected replacements include a binary operator changed to `*=`.
+Separate compiler refusals from failures detected by tests. Investigate a zero
 selection for a changed body, survivor, timeout or memory stop. An
 independent reviewer also changes literals, removes writes, alters
 serialization and reorders checks where appropriate. Compare each edit
@@ -213,7 +241,7 @@ with a passing baseline and a restored run. See
 For scheduling rules, register the applicable harness under `locks`.
 This phase runs the registered tests and controls with cargo-nextest.
 Keep the same transition logic in the ordinary and instrumented builds.
-The following versions were exercised in reference harnesses.
+The table gives illustrative library versions for the examples below.
 
 | Library | Choose it for | Scope of the result |
 |---|---|---|
@@ -221,14 +249,18 @@ The following versions were exercised in reference harnesses.
 | Shuttle 0.9.12 | Cancellation, queued work and async races | Supply the scheduler, futures, shared primitives and yield points. Fix the seed and iteration limit. Keep the failing schedule for replay. Samples can repeat and modeled atomics use sequential consistency. |
 | Turmoil 0.7.2 | Delayed messages, lost replies, restart or reconnect across hosts | Inject simulated listeners, sockets and time. Record the seed, latency, hosts and virtual duration. Disk effects, OS randomness and local lock schedules need separate checks. |
 
-The versions in these examples describe the reference tests. Check the
+An illustrative dependency or a passing standalone example establishes
+neither a checked-in workspace suite nor a product execution. Check the
 versions resolved for your revision in `api/Cargo.lock`. For example,
-`left-right` can bring in Loom 0.7.2 as a transitive dependency even when
-the reference test uses Loom 0.7.3. Inspect the [shared suite registry](../data/checks.json),
-the crate's own registrations and the suites selected by `plan`.
-Count a suite only when the receipt shows that every registered
-case and control passed in the intended package, target and features. If a
-requirement still needs a suite, report it as open.
+`left-right` pulls in `loom` at version `0.7.2` transitively here. Adding
+another resolved version triggers the multiple-version warning configured
+in `api/deny.toml`.
+
+Inspect the [shared suite registry](../data/checks.json), the crate's
+`formal/checks.json` and applicable integration registrations. Use `plan`
+to see what the selection requires and which rules still need a suite.
+Count a suite when the full check receipt shows every registered case and
+control passed in the intended package, target and features.
 
 ## Register a test that uses a scheduler
 
@@ -242,9 +274,10 @@ returned decisions and the final revision together.
 | 1 | accepted | accepted | 2 |
 | 2 | rejected | accepted | 2 |
 
-Use Loom synchronization in the test build of this function. Spawn both writers,
-join them, and require the observed tuple to match one of these rows. Put the
-assertion inside the model and reset the record for each execution. A separate
+Use Loom synchronization in the test build of this function. Inside
+`loom::model`, create the record, spawn both writers with `loom::thread::spawn`,
+join them and require the observed tuple to match one of these rows. Record
+any thread, branch and preemption limits used for reproduction. A separate
 control can use a load followed by an unconditional store in a test fixture.
 Force both loads to see 0 and write 2 before 1. The control passes only when the
 oracle detects that the final revision is 1. A timeout or an unrelated panic
@@ -287,8 +320,8 @@ covers in `owners`. Changes to the host or any owner select the suite. A
 requirement may refer to a suite in another package when that suite names
 the owner and has the same phase. Use `api/tests/integration/*/checks.json`
 for cross-package registrations. Only `exploration` can declare `storage` or
-`agreement` prerequisites. An empty requirement list of suite IDs marks work
-still owed. An unknown ID is a registration error.
+`agreement` prerequisites. An empty `checks` list on a requirement leaves
+that requirement open. An unknown ID is a registration error.
 
 Keep the test names and control names disjoint in every suite. A positive
 test and its control each need a separate passing execution record. A single
@@ -303,17 +336,23 @@ ran in the intended binary with the requested feature. As a registration
 check, give the control a nonexistent test name in an isolated checkout.
 The check must refuse the missing execution. Restore the name and rerun.
 
-For a queue, use Shuttle to control the writer and cancellation tasks. Record
-the scheduler seed, iteration limit and any failing schedule. Reproduce the
+For a queue, use Shuttle tasks and synchronization with a seeded
+`RandomScheduler` to control the writer and cancellation. Record the scheduler
+seed, iteration limit and any failing schedule. Reproduce the
 failure on the original build. Replay it after the fix if the scheduling points
 still match. A change to synchronization can make a recorded task unrunnable.
 In that case keep the original trace, report the incompatible replay, add a
 regression for the same outcome and repeat the bounded campaign on the fixed
 build. A scheduler error leaves the replay incomplete. Verify the delivered
-value or cancellation result and the number of writes. For reconnects, use Turmoil to drop a reply after a
-commit. Resend the same request after reconnecting. Verify that both the
-receiver's recorded result and a read through the real transport show one
-effect. The simulation needs controlled time and network endpoints.
+value or cancellation result and the number of writes.
+
+For reconnects, put the client and service on separate Turmoil hosts
+using simulated TCP and time. Drop the reply after a commit, reconnect
+and resend the same request ID. Check the returned result and one
+recorded effect. Repeat the scenario through the real transport with
+the same oracle. Record the fault timing relative to the commit along
+with the simulation settings. Rerun registered scheduling cases with
+`"$tool" check --base "$base" --crate "$package" --phase locks --json`.
 
 For a stateful protocol, register a separate `exploration` case. If it uses a
 store, set `"storage": true` and supply the `"agreement"` list of prerequisite
@@ -336,15 +375,21 @@ the replay outcome. See [locks and awaits](locks.md).
 
 Use the `models` phase for registered TLA+ inputs. Inspect the source map,
 actions, initial state, assumptions about outside writers, clocks and
-fairness, and the finite configuration. TLC runs with seed 1 and fingerprint index 1.
+fairness, and the finite configuration. TLC runs with `-seed 1` and `-fp 1`.
 Read `workers`, `heap_mib` and `timeout_seconds` for each model in
 [models.json](../data/models.json). All three are required. The accepted
-ranges are 1–4 workers, 256–6144 MiB and 1–900 seconds per case. For
-example, `op-lease` uses four workers, 6144 MiB and 900 seconds. Two competing owners can test
-an invariant that at most one owner is active. Check the ordinary case,
-then require the intended violation after relaxing the exclusivity guard
-in the control. Check the recorded property and trace. A timeout, parse
-error or different failed invariant cannot stand in for that violation.
+ranges are 1–4 workers, 256–6144 MiB and 1–900 seconds per case. For example,
+the `op-lease` registration has this profile.
+
+| Model | `workers` | `heap_mib` | `timeout_seconds` |
+|---|---|---|---|
+| `op-lease` | 4 | 6144 | 900 |
+
+Two competing owners can test an invariant that at most one owner is active.
+Check the ordinary case, then require the intended violation in the variant
+with a relaxed exclusivity guard. Check the property verdict and
+distinct-state count in the receipt. See [how to retain a trace](models.md#cases-and-controls).
+A timeout, parse error or different failed invariant leaves the case incomplete.
 
 Existing models cover protocol obligations. A model result cannot
 qualify a new Rust implementation by itself. Before retiring a case,
