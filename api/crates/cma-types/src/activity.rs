@@ -9,8 +9,11 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{ActivityDetail, ServiceId, SkillId, SubjectId};
 
+pub(crate) mod filters;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DEFAULT_ACTIVITY_LIMIT: u32 = 50;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_ACTIVITY_LIMIT: u32 = 200;
 pub const ACTIVITY_OUTCOME_UNCONFIRMED: &str = "outcome_unconfirmed";
 
@@ -179,91 +182,66 @@ impl Default for ActivityQuery {
 
 impl ActivityQuery {
     pub fn validate(&self) -> Result<(), crate::CoreError> {
-        if self.requests_only
-            && self.actor.as_ref().is_none_or(|subject| {
-                let actor = subject.as_str();
-                actor.is_empty()
-                    || actor.len() > 256
-                    || actor.trim() != actor
-                    || actor.chars().any(char::is_control)
-            })
-        {
-            return Err(crate::CoreError::InvalidRequest(
-                "request history requires one exact actor".into(),
-            ));
-        }
-        if !(1..=MAX_ACTIVITY_LIMIT).contains(&self.limit) {
-            return Err(crate::CoreError::InvalidRequest(format!(
-                "activity limit must be between 1 and {MAX_ACTIVITY_LIMIT}"
-            )));
-        }
-        if let Some(cursor) = &self.cursor {
-            let valid = cursor.len() <= 256
-                && cursor
-                    .split_once(':')
-                    .is_some_and(|(at, id)| at.parse::<i64>().is_ok() && !id.is_empty());
-            if !valid {
-                return Err(crate::CoreError::InvalidRequest(
-                    "activity cursor is invalid".into(),
-                ));
+        use filters::QueryError;
+        let actor = self.actor.as_ref().map(|id| {
+            let text = id.as_str();
+            filters::Text {
+                bytes: text.len(),
+                trimmed: text.trim() == text,
+                control: text.chars().any(char::is_control),
             }
-        }
-        self.recorded_bounds_ms()?;
-        Ok(())
+        });
+        filters::query(
+            self.requests_only,
+            actor,
+            self.limit,
+            self.cursor.as_deref().map(str::as_bytes),
+            self.time_bounds().map(|_| ()),
+        )
+        .map_err(|error| match error {
+            QueryError::Actor => {
+                crate::CoreError::InvalidRequest("request history requires one exact actor".into())
+            }
+            QueryError::Limit => crate::CoreError::InvalidRequest(format!(
+                "activity limit must be between 1 and {MAX_ACTIVITY_LIMIT}"
+            )),
+            QueryError::Cursor => {
+                crate::CoreError::InvalidRequest("activity cursor is invalid".into())
+            }
+            QueryError::Time(error) => time_error(error),
+        })
     }
 
     /// The inclusive lower and exclusive upper bounds on millisecond timestamps.
     pub fn recorded_bounds_ms(&self) -> Result<(Option<i64>, Option<i64>), crate::CoreError> {
-        let from = self
-            .recorded_from
-            .as_deref()
-            .map(parse_recorded_bound)
-            .transpose()?;
-        let before = self
-            .recorded_before
-            .as_deref()
-            .map(parse_recorded_bound)
-            .transpose()?;
-        if from
-            .zip(before)
-            .is_some_and(|(from, before)| from >= before)
-        {
-            return Err(crate::CoreError::InvalidRequest(
-                "activity start must precede its end".into(),
-            ));
-        }
-        // For a stored millisecond t, both t >= from and t < before
-        // preserve their meaning when the respective bound is rounded up.
-        let to_millis = |(nanos, subnanosecond): (i128, &str)| {
-            i64::try_from(recorded_millis_at_or_after(
-                nanos + i128::from(!subnanosecond.is_empty()),
-            ))
-            .map_err(|_| crate::CoreError::InvalidRequest("activity time must be RFC 3339".into()))
-        };
-        Ok((
-            from.map(to_millis).transpose()?,
-            before.map(to_millis).transpose()?,
-        ))
+        self.time_bounds().map_err(time_error)
+    }
+
+    pub(crate) fn time_bounds(&self) -> filters::Bounds {
+        filters::bounds(
+            self.recorded_from
+                .as_deref()
+                .map_or(filters::Bound::Missing, parse_recorded_bound),
+            self.recorded_before
+                .as_deref()
+                .map_or(filters::Bound::Missing, parse_recorded_bound),
+        )
     }
 }
 
-fn parse_recorded_bound(value: &str) -> Result<(i128, &str), crate::CoreError> {
-    let instant = OffsetDateTime::parse(value, &Rfc3339)
-        .map_err(|_| crate::CoreError::InvalidRequest("activity time must be RFC 3339".into()))?;
-    // The parser accepts extra fractional digits but truncates to nanoseconds.
-    // Keep the significant tail so comparisons can distinguish those instants.
-    let fraction = value
-        .split_once('.')
-        .and_then(|(_, fraction)| fraction.split(['Z', 'z', '+', '-']).next())
-        .unwrap_or_default();
-    let subnanosecond = fraction.get(9..).unwrap_or_default().trim_end_matches('0');
-    Ok((instant.unix_timestamp_nanos(), subnanosecond))
+fn parse_recorded_bound(value: &str) -> filters::Bound<'_> {
+    let nanos = OffsetDateTime::parse(value, &Rfc3339)
+        .ok()
+        .map(OffsetDateTime::unix_timestamp_nanos);
+    filters::bound(nanos, value.as_bytes())
 }
 
-pub(crate) fn recorded_millis_at_or_after(nanos: i128) -> i128 {
-    const NANOS_PER_MILLISECOND: i128 = 1_000_000;
-    nanos.div_euclid(NANOS_PER_MILLISECOND)
-        + i128::from(nanos.rem_euclid(NANOS_PER_MILLISECOND) != 0)
+fn time_error(error: filters::TimeError) -> crate::CoreError {
+    let message = match error {
+        filters::TimeError::Format => "activity time must be RFC 3339",
+        filters::TimeError::Order => "activity start must precede its end",
+    };
+    crate::CoreError::InvalidRequest(message.into())
 }
 
 #[cfg(test)]

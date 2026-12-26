@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
-use crate::{activity::recorded_millis_at_or_after, ActivityQuery, Page};
+use crate::{activity::filters, ActivityQuery, Page};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ActivityPage<T> {
@@ -46,21 +46,20 @@ pub struct ActivityRetention {
 
 impl ActivityRetention {
     pub fn for_query(policy: Duration, now: OffsetDateTime, query: &ActivityQuery) -> Option<Self> {
-        const DAY: u64 = 86_400;
-        let seconds = policy.as_secs();
-        let days = u32::try_from(seconds / DAY).ok()?;
-        if days == 0 || !seconds.is_multiple_of(DAY) || policy.subsec_nanos() != 0 {
-            return None;
-        }
-        let cutoff = now.checked_sub(time::Duration::days(i64::from(days)))?;
-        // Compare at the same precision as the store's inclusive start and exclusive end.
-        let cutoff_ms = recorded_millis_at_or_after(cutoff.unix_timestamp_nanos());
-        let (from, before) = query.recorded_bounds_ms().ok()?;
+        let days = filters::days_policy(policy.as_secs(), policy.subsec_nanos());
+        let cutoff = days.and_then(|d| now.checked_sub(time::Duration::days(i64::from(d))));
+        let printable = cutoff.and_then(|time| time.format(&Rfc3339).ok().map(|text| (time, text)));
+        let (days, includes_older_history) = filters::retention(
+            days,
+            printable
+                .as_ref()
+                .map(|(time, _)| time.unix_timestamp_nanos()),
+            query.time_bounds(),
+        )?;
         Some(Self {
             days,
-            policy_retained_from: cutoff.format(&Rfc3339).ok()?,
-            includes_older_history: from.is_some_and(|from| i128::from(from) < cutoff_ms)
-                || before.is_some_and(|before| i128::from(before) <= cutoff_ms),
+            policy_retained_from: printable?.1,
+            includes_older_history,
         })
     }
 }

@@ -24,3 +24,7 @@ pub open spec fn unfiltered(q: ActivityQuery) -> bool {
     &&& q.recorded_from.is_none() && q.recorded_before.is_none()
 }
 }
+
+pub mod checked {
+    pub use super::filters::*;
+}
