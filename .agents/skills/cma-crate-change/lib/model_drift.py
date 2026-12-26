@@ -17,6 +17,11 @@ FN = re.compile(r"\bfn (\w+)")
 SIGNATURE = r"(?m)^([ \t]*)(?:pub(?:\([^\n)]*\))? )?(?:async )?fn "
 TOOL_INPUTS = {str(SKILL / "cma-crate-change"), str(REGISTRY), str(SKILL / "data/tool-pins.json")}
 TOOL_DIRS = ("api/formal/", str(SKILL / "lib") + "/")
+COVERAGE_REQUIRED = {"root", "sync_commit", "crates", "covers"}
+COVERAGE_OPTIONAL = {"writers"}
+COVER_REQUIRED = {"file", "functions", "anchors"}
+COVER_OPTIONAL = {"model"}
+ANCHOR_KEYS = {"text", "function", "occurrences", "guard", "model", "line", "also_models"}
 
 
 def git(root, *args, allow_missing=False):
@@ -52,39 +57,79 @@ def tracked(root, ref, paths):
     return names(git(root, "ls-tree", "-rz", "--name-only", ref, "--", *paths))
 
 
-def valid_anchor(anchor, mode):
-    if not isinstance(anchor, dict) or not isinstance(anchor.get("text"), str) or not anchor["text"].strip():
+def valid_source_path(path):
+    if not isinstance(path, str) or not FILE.fullmatch(path):
         return False
+    parts = path.split("/")
+    return len(parts) >= 2 and parts[-1] != ".rs" and not any(part in {"", ".", ".."} for part in parts)
+
+
+def valid_anchor(anchor, mode):
+    if not isinstance(anchor, dict) or not ({"text"} <= anchor.keys() <= ANCHOR_KEYS):
+        return False
+    if not isinstance(anchor["text"], str) or not anchor["text"].strip():
+        return False
+    if "occurrences" in anchor and (type(anchor["occurrences"]) is not int or anchor["occurrences"] <= 0):
+        return False
+    if "line" in anchor and (type(anchor["line"]) is not int or anchor["line"] <= 0):
+        return False
+    for key in ("function", "guard", "model"):
+        if key in anchor and (not isinstance(anchor[key], str) or not anchor[key].strip()):
+            return False
+    if "also_models" in anchor:
+        extra = anchor["also_models"]
+        if (not isinstance(extra, list) or not extra
+                or not all(isinstance(item, str) and item.strip() for item in extra)):
+            return False
     if mode == "line-count":
-        occurrences = anchor.get("occurrences")
-        return type(occurrences) is int and occurrences > 0
+        return "occurrences" in anchor
     if mode in {"function-line", "function-span"}:
-        function = anchor.get("function")
-        return isinstance(function, str) and bool(function.strip())
+        return "function" in anchor
     return True
 
 
 def read_coverage(text, mode=None):
     record = json.loads(text, object_pairs_hook=unique_object)
-    if record["root"] != str(CRATES) or not SHA.fullmatch(record["sync_commit"]):
+    if not isinstance(record, dict) or not (COVERAGE_REQUIRED <= record.keys() <= COVERAGE_REQUIRED | COVERAGE_OPTIONAL):
+        raise ValueError("Coverage record must be a JSON object with valid fields")
+    if record["root"] != str(CRATES) or not isinstance(record["sync_commit"], str) or not SHA.fullmatch(record["sync_commit"]):
         raise ValueError("Coverage needs api/crates and a full source revision")
-    covers = {row["file"]: row["functions"] for row in record["covers"]}
+    raw_covers = record["covers"]
+    if not isinstance(raw_covers, list) or not raw_covers:
+        raise ValueError("Coverage requires at least one covered source file")
     writers = record.get("writers", {})
-    if len(covers) != len(record["covers"]) or covers.keys() & writers.keys():
+    if not isinstance(writers, dict):
+        raise ValueError("Coverage writers must be a JSON object")
+    covers = {}
+    for row in raw_covers:
+        if not isinstance(row, dict) or not (COVER_REQUIRED <= row.keys() <= COVER_REQUIRED | COVER_OPTIONAL):
+            raise ValueError("Coverage entry has missing or unknown fields")
+        if "model" in row:
+            items = row["model"]
+            if not isinstance(items, list) or not items or not all(isinstance(item, str) and item.strip() for item in items):
+                raise ValueError("Coverage entry model labels must be non-empty strings")
+        path = row["file"]
+        if not valid_source_path(path):
+            raise ValueError(f"Invalid Rust source path {path!r}")
+        if path in covers:
+            raise ValueError("List every covered file once")
+        covers[path] = row["functions"]
+    for path in writers:
+        if not valid_source_path(path):
+            raise ValueError(f"Invalid Rust source path {path!r}")
+    if covers.keys() & writers.keys():
         raise ValueError("List every covered file once")
     files = {**covers, **writers}
     crates = sorted({path.split("/")[0] for path in files})
-    if not files or crates != record["crates"]:
+    if not isinstance(record["crates"], list) or crates != record["crates"]:
         raise ValueError(f"Coverage must list the covered crates {crates}")
     for path, functions in files.items():
-        p = Path(path)
-        if not FILE.fullmatch(path) or p.is_absolute() or ".." in p.parts or len(p.parts) < 2:
-            raise ValueError(f"Invalid Rust source path {path}")
-        if not functions or not isinstance(functions, list) or not all(
-                isinstance(function, str) and function for function in functions):
+        if (not isinstance(functions, list) or not functions
+                or not all(isinstance(function, str) and function.strip() for function in functions)
+                or len(functions) != len(set(functions))):
             raise ValueError(f"Name the covered functions or items in {path}")
-    for row in record["covers"]:
-        anchors = row.get("anchors")
+    for row in raw_covers:
+        anchors = row["anchors"]
         if not isinstance(anchors, list) or not anchors or not all(valid_anchor(anchor, mode) for anchor in anchors):
             raise ValueError(f"Invalid anchors in {row['file']}")
     return record, {str(CRATES / file): items for file, items in files.items()}
@@ -209,7 +254,10 @@ def previous_models(root, base):
     models = {Path(path).parent.name for path in paths if Path(path).name == "coverage.json"}
     if str(REGISTRY) in tracked(root, base, (REGISTRY,)):
         old_registry = git(root, "show", f"{base}:{REGISTRY}")
-        models.update(parse_data(old_registry)["models"])
+        old_data = parse_data(old_registry)
+        if set(old_data) != {"version", "models"} or not isinstance(old_data["models"], dict):
+            raise ValueError("Invalid base model registry")
+        models.update(old_data["models"])
     return models
 
 
@@ -224,7 +272,7 @@ def changes_since(root, base, head, include_worktree):
 
 
 def plan_models(root, *, base=None, head="HEAD", changed_paths=None, changed_crates=(),
-                include_worktree=True, force_all=False, inputs_root=None):
+                include_worktree=True, force_all=False, inputs_root=None, allow_missing=False):
     """Return selected model IDs, source comparisons and gate refusals."""
     root = Path(root).resolve()
     inputs = Path(inputs_root).resolve() if inputs_root is not None else root
@@ -243,6 +291,8 @@ def plan_models(root, *, base=None, head="HEAD", changed_paths=None, changed_cra
     all_models = (force_all or bool(checked_paths.intersection(TOOL_INPUTS))
                   or any(path.startswith(TOOL_DIRS) for path in checked_paths))
     for name, model in registry.items():
+        if allow_missing and not (inputs / model.coverage).is_file():
+            continue
         record, files = load_coverage(inputs, model)
         prior, prior_files = None, {}
         completes_import = name in previous and str(model.coverage) not in base_coverage
@@ -254,7 +304,10 @@ def plan_models(root, *, base=None, head="HEAD", changed_paths=None, changed_cra
         check_model = (all_models or completes_import or bool(crates.intersection(changed_crates))
                        or any(path.startswith(prefixes) for path in paths)
                        or any(path.startswith(folder + "/") for path in checked_paths))
-        if check_model:
+        cases_present = True if not allow_missing else (
+            (inputs / model.cases).is_file() and (inputs / model.entry).is_file()
+        )
+        if check_model and cases_present:
             load_cases(inputs, model)
             selected.append(name)
         touched = checked_paths.intersection(files.keys() | prior_files.keys())
@@ -273,6 +326,6 @@ def plan_models(root, *, base=None, head="HEAD", changed_paths=None, changed_cra
             refusals.append({"code": "MODEL_SOURCE_REFRESH_REQUIRED", "model": name, "files": sorted(affected)})
         if moved and affected and start is not None and ancestor(root, receipt["sync_commit"], start):
             refusals.append({"code": "MODEL_SOURCE_PIN_PREDATES_CHANGE", "model": name})
-        if (moved or prior is None) and not ancestor(root, receipt["sync_commit"], head_ref):
+        if not ancestor(root, receipt["sync_commit"], head_ref):
             refusals.append({"code": "MODEL_SOURCE_PIN_OUTSIDE_HISTORY", "model": name})
     return {"selected": selected, "source": reports, "refusals": refusals}

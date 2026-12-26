@@ -207,3 +207,91 @@ class ModelDriftTests(unittest.TestCase):
         self.assertEqual(report["selected"], [self.model])
         self.assertEqual(report["source"][0]["status"], "match")
         self.assertEqual(report["refusals"], [])
+
+    def test_preexisting_unmoved_pin_outside_history_is_refused(self):
+        self.snapshot_models()
+        for options in ({"force_all": True}, {"changed_crates": ["unrelated"]}):
+            with self.subTest(options=options):
+                with (patch.object(model_drift, "commit", side_effect=lambda root, ref: ref),
+                      patch.object(model_drift, "changes_since", return_value=(self.base, set())),
+                      patch.object(model_drift, "previous_models", return_value={self.model}),
+                      patch.object(model_drift, "git", side_effect=lambda r, c, ref: self.prior[Path(ref).parent.name]),
+                      patch.object(model_drift, "diff", return_value=set()),
+                      patch.object(model_drift, "tracked", return_value={str(self.coverage), str(self.source)}),
+                      patch.object(model_drift, "ancestor", return_value=False)):
+                    report = model_drift.plan_models(self.root, base=self.base, **options)
+                self.assertIn({"code": "MODEL_SOURCE_PIN_OUTSIDE_HISTORY", "model": self.model}, report["refusals"])
+
+    def test_read_coverage_rejects_malformed_shapes_paths_and_fields(self):
+        valid_base = {
+            "root": "api/crates",
+            "sync_commit": self.pin,
+            "crates": ["worker"],
+            "covers": [{
+                "file": "worker/src/lib.rs",
+                "functions": ["guard"],
+                "anchors": [{"text": "true", "function": "guard", "occurrences": 1,
+                             "line": 2, "guard": "G_Guard", "model": "GuardStep",
+                             "also_models": ["ExtraStep"]}],
+                "model": ["GuardStep"],
+            }],
+            "writers": {"worker/src/writer.rs": ["write_state"]},
+        }
+        record, files = model_drift.read_coverage(json.dumps(valid_base), "line-count")
+        self.assertEqual(record["crates"], ["worker"])
+        self.assertEqual(set(files), {"api/crates/worker/src/lib.rs", "api/crates/worker/src/writer.rs"})
+
+        raw_bad = [
+            "[]",
+            "null",
+            "123",
+            '{"root":"api/crates","root":"api/crates","sync_commit":"' + self.pin + '","crates":["worker"],"covers":[]}',
+        ]
+        for raw in raw_bad:
+            with self.subTest(raw=raw):
+                with self.assertRaises(ValueError):
+                    model_drift.read_coverage(raw)
+
+        bad_docs = [
+            {**valid_base, "extra": 1},
+            {**valid_base, "sync_commit": 123},
+            {**valid_base, "sync_commit": "A" * 40},
+            {**valid_base, "covers": []},
+            {**valid_base, "covers": None},
+            {**valid_base, "covers": [None]},
+            {**valid_base, "writers": None},
+            {**valid_base, "writers": []},
+            {**valid_base, "crates": "worker"},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "unknown": True}]},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "model": []}]},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "model": [" "]}]},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "file": 42}]},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "file": ["worker/src/lib.rs"]}]},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "file": "worker/./src/lib.rs"}]},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "file": "worker//src/lib.rs"}]},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "file": "worker/.rs"}]},
+            {**valid_base, "writers": {"worker/./src/lib.rs": ["other"]}},
+            {**valid_base, "writers": {"worker//src/writer.rs": ["other"]}},
+            {**valid_base, "writers": {"worker/src/writer.rs": ["   "]}},
+            {**valid_base, "writers": {"worker/src/writer.rs": ["dup", "dup"]}},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "functions": ["guard", "guard"]}]},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "anchors": [{"text": "true", "extra": 1}]}]},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "anchors": [{"text": "true", "occurrences": True}]}]},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "anchors": [{"text": "true", "occurrences": 0}]}]},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "anchors": [{"text": "true", "line": 0}]}]},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "anchors": [{"text": "true", "line": False}]}]},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "anchors": [{"text": "true", "guard": " "}]}]},
+            {**valid_base, "covers": [{**valid_base["covers"][0], "anchors": [{"text": "true", "also_models": []}]}]},
+        ]
+        for idx, doc in enumerate(bad_docs):
+            with self.subTest(idx=idx):
+                with self.assertRaises(ValueError):
+                    model_drift.read_coverage(json.dumps(doc))
+
+    def test_previous_models_rejects_malformed_base_registry(self):
+        for bad_reg in ('{"version": 1, "models": []}', '{"version": 1, "models": {}, "extra": 1}'):
+            with self.subTest(bad_reg=bad_reg):
+                with (patch.object(model_drift, "tracked", side_effect=[set(), {str(REGISTRY)}]),
+                      patch.object(model_drift, "git", return_value=bad_reg)):
+                    with self.assertRaises(ValueError):
+                        model_drift.previous_models(self.root, self.base)

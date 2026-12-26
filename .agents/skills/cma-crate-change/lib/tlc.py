@@ -18,7 +18,7 @@ SHA256 = DATA["artifacts"]["common"]["tlc"][1]
 
 INVARIANT = re.compile(r"Error: Invariant (\w+) is violated")
 TEMPORAL = re.compile(r"Temporal property (\w+) was violated")
-STATES = re.compile(r"([\d,]+) distinct states? found")
+STATES = re.compile(r"(?<![-\w,.])(\d{1,3}(?:,\d{3})+|\d+) distinct states? found\b")
 COMPLETE = "Model checking completed. No error has been found."
 
 
@@ -105,7 +105,7 @@ def run(java, jar, entry, model, case, folder):
     count = int(counts[-1].replace(",", "")) if counts else None
     if count is None and status == "violation" and "is violated by the initial state" in output:
         count = 1
-    ok = count is not None and (
+    ok = count is not None and count > 0 and (
         (status == "pass" and case.expected is None)
         or (status == "violation" and rule == case.expected)
     )
