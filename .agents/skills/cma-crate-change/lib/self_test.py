@@ -211,6 +211,9 @@ fn detect_out_of_order_store() {
 ''')
     write(root, location / "data/models.json", '{"version":1,"models":{}}\n')
     write(root, location / "data/checks.json", '{"schema":1,"checks":[],"requirements":[]}\n')
+    write(root, location / "data/accepted.tsv",
+          "crate\tboundary-test\tproved\tmodels\n"
+          "counter\tcargo nextest run -p counter --test boundary --locked\t0\t-\n")
     architecture_fixture(source, root)
     git = ["git", "-C", root]
     subprocess.run([*git, "init", "-q"], check=True, timeout=30)
@@ -284,6 +287,9 @@ def run(source):
             print(f"Example {label} exited {status}", flush=True)
         execute(fixture, f'"{command}" check --accept --crate "$package" --json',
                 1, env, "ACCEPT-REVIEW")
+        caller = f'"{command}" who-may-use --crate "$package" --caller'
+        execute(fixture, f'{caller} "$caller"', 0, env, "Use when")
+        execute(fixture, f'{caller} manager', 1, env, "CHAR-CALLER")
         receipt_fixture(fixture, command, env)
         verify_comparison(source, fixture, command, env)
         for label in (name for name in examples if name.startswith("scaffold-")):
