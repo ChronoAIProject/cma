@@ -1,0 +1,7 @@
+--- a/src/activity_detail.rs
++++ b/src/activity_detail.rs
+@@ -84,2 +84,4 @@
+     // formal: open — Start with an empty detail map. | empty_detail
++    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures empty_detail(entries(&r))))]
++    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+     pub fn new() -> Self {

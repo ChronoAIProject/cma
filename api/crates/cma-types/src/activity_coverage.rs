@@ -19,6 +19,7 @@ pub struct ActivityPage<T> {
 
 impl<T> ActivityPage<T> {
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures retained_page(page, retention, r)))]
+    // Projection — Activity page adds the retention policy without changing items or cursor.
     #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn new(page: Page<T>, retention: Option<ActivityRetention>) -> Self {
         Self {
@@ -28,6 +29,7 @@ impl<T> ActivityPage<T> {
         }
     }
 
+    // formal: no decision — Project every item in order and keep the cursor and retention.
     pub fn map<U>(self, project: impl FnMut(T) -> U) -> ActivityPage<U> {
         ActivityPage {
             items: self.items.into_iter().map(project).collect(),
@@ -45,6 +47,7 @@ pub struct ActivityRetention {
 }
 
 impl ActivityRetention {
+    // formal: blocked — For a positive whole number of days, derive the cutoff and flag queries that include older history.
     pub fn for_query(policy: Duration, now: OffsetDateTime, query: &ActivityQuery) -> Option<Self> {
         let days = filters::days_policy(policy.as_secs(), policy.subsec_nanos());
         let cutoff = days.and_then(|d| now.checked_sub(time::Duration::days(i64::from(d))));

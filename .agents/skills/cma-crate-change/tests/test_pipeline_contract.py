@@ -1,0 +1,165 @@
+"""Regression controls for marker, scope and required-suite qualification."""
+
+import csv
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from generate import OBLIGATIONS, generate, source_marker
+from inventory import Function, Inventory
+from nextest_evidence import executed
+from ratchet import MarkedItem, compare
+import registered_checks
+from refusals import Refusal
+from scope import Selection, select
+
+
+class ContractTests(unittest.TestCase):
+    def test_obligation_cannot_supply_a_removed_marker(self):
+        with TemporaryDirectory() as folder:
+            crate = Path(folder)
+            (crate / "formal").mkdir()
+            with (crate / "formal/obligations.tsv").open("w") as stream:
+                writer = csv.writer(stream, delimiter="\t")
+                writer.writerow(OBLIGATIONS)
+                writer.writerow(["value", "no decision", "no decision", "Carry input.", "No branch.", "projection", ""])
+            fn = Function("lib.rs", 2, 4, 2, "pub fn value(input: u8) -> u8 { input }")
+            inv = Inventory({"value": fn})
+            result, = generate(crate, inv, allow_unmarked=True)
+            self.assertEqual(result["status"], "unmarked")
+            before = {"value": MarkedItem("no decision", "No branch.", "same", "src/lib.rs", 2)}
+            after = {"value": MarkedItem(source_marker(fn), "", "same", "src/lib.rs", 2)}
+            errors = compare(crate.name, before, after, accepted=False)["errors"]
+            self.assertEqual({code for code, _ in errors}, {"INV-UNMARKED", "INV-COUNT"})
+            self.assertEqual(compare(crate.name, after, after, accepted=True)["errors"][0][0], "ACCEPT-OPEN")
+            fn.docs = "formal: blocked — Carry input. | boundary_case"
+            (crate / "src").mkdir()
+            (crate / "src/lib.rs").write_text(f"// {fn.docs}\n{fn.text}\n")
+            with self.assertRaises(Refusal) as refused:
+                generate(crate, inv, allow_unmarked=True)
+            self.assertEqual(refused.exception.code, "INV-MARKER")
+
+    def test_requested_crate_adds_to_the_affected_set(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            data = root / "skill/data"
+            data.mkdir(parents=True)
+            (data / "product-inputs.json").write_text('{"shared_paths":[],"test_programs":[],"image_packages":{}}')
+            checkout = SimpleNamespace(root=root, skill=data.parent, revision=lambda _: "head",
+                                       git=lambda *a, **kw: SimpleNamespace(stdout=""))
+            packages = {name: {"manifest_path": str(root / f"api/crates/{name}/Cargo.toml"),
+                               "targets": [], "dependencies": []} for name in ("left", "right")}
+            with patch("scope.changed", return_value=({"api/crates/left/src/lib.rs"}, False)), \
+                 patch("scope.literal_reads", return_value=set()):
+                details = select(checkout, packages, "base", ["right"], "comparison")
+            self.assertEqual(details.crates, ["left", "right"])
+            self.assertEqual(details.affected, ["left", "right"])
+
+    def test_agreement_precedes_exploration_across_owners(self):
+        agreement = {"id": "store-check", "phase": "agreement", "owners": ["store"]}
+        exploration = {"id": "search", "phase": "exploration", "owners": ["protocol"], "agreement": ["store-check"]}
+        selected = Selection("base", "head", [], ["protocol"], ["protocol"], [], False, "fixture")
+        registry = {row["id"]: row for row in (agreement, exploration)}
+        calls = []
+        with patch.object(registered_checks, "catalog", return_value=(registry, [])), \
+             patch.object(registered_checks, "run_cases", side_effect=lambda _, row: calls.append(row["id"]) or row):
+            ready, pending = registered_checks.selected(None, {}, selected, "agreement")
+            self.assertEqual(ready, [agreement])
+            self.assertEqual(pending, [])
+            receipts = {}
+            registered_checks.run(None, {}, selected, "exploration", receipts)
+            registered_checks.run(None, {}, selected, "agreement", receipts)
+        self.assertEqual(calls, ["store-check", "search"])
+
+    def test_requirement_cannot_use_another_crates_suite(self):
+        suite = {"id": "store-check", "phase": "agreement", "owners": ["store"]}
+        required = {"owner": "protocol", "phase": "agreement", "rule": "Same committed output", "checks": ["store-check"]}
+        selected = Selection("base", "head", [], ["protocol", "store"], [], [], True, "fixture")
+        with patch.object(registered_checks, "catalog", return_value=({"store-check": suite}, [required])):
+            suites, pending = registered_checks.selected(None, {}, selected, "agreement")
+            self.assertEqual(suites, [suite])
+            self.assertEqual(pending, ["protocol: Same committed output"])
+            with self.assertRaisesRegex(Refusal, "Missing agreement cases"):
+                registered_checks.run(None, {}, selected, "agreement", {})
+
+    def test_only_passing_named_target_counts(self):
+        records = [
+            {"type": "suite", "event": "ok", "passed": 1,
+             "nextest": {"crate": "counter", "test_binary": "revisions", "kind": "test"}},
+            {"type": "test", "event": "started", "name": "counter::revisions$valid"},
+            {"type": "test", "event": "ok", "name": "counter::revisions$valid"},
+            {"type": "test", "event": "started", "name": "counter::revisions$ignored"},
+            {"type": "test", "event": "started", "name": "counter::revisions$failed"},
+            {"type": "test", "event": "failed", "name": "counter::revisions$failed"},
+            {"type": "test", "event": "ok", "name": "other::revisions$missing"},
+        ]
+        output = "\n".join(map(json.dumps, records))
+        self.assertEqual(executed(output, "counter", "revisions"), {"valid"})
+        with self.assertRaises(Refusal):
+            executed(output, "counter", "other")
+
+    def test_adoption_looks_at_tree_shape_and_derives_owner(self):
+        from pathlib import Path
+        import subprocess
+
+        from context import Checkout
+        from proof_pipeline import Session
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            api = root / "api"
+            candidates = api / "crates"
+            for name in ("holder", "unrelated"):
+                (candidates / name / "src").mkdir(parents=True)
+                (candidates / name / "Cargo.toml").write_text("[package]\n")
+            (candidates / "holder/src/input.rs").write_text("pub fn input() {}\n")
+            (api / "formal").mkdir()
+            (api / "formal/coverage.tsv").write_text(
+                "function\tfile\tlines\tdecision\tstatus\treason\tpredicate\tclient\tcontrol\tcategory\n"
+                "input\tinput.rs\t1-1\tCarry input.\tno decision\tReason.\t\t\t\tvalue\n"
+            )
+            git = ["git", "-C", root]
+            subprocess.run([*git, "init", "-q"], check=True)
+            author = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgSign=false"]
+            paths = ["api/crates/holder/Cargo.toml", "api/crates/holder/src/input.rs",
+                     "api/crates/unrelated/Cargo.toml", "api/formal/coverage.tsv"]
+            subprocess.run([*git, "add", "--", *paths], check=True)
+            subprocess.run([*git, *author, "commit", "-qm", "Set base without skill"], check=True)
+            (root / "README.md").write_text("An unrelated change\n")
+            subprocess.run([*git, "add", "--", "README.md"], check=True)
+            subprocess.run([*git, *author, "commit", "-qm", "Update outside the proof package"], check=True)
+            (api / "formal/coverage.tsv").unlink()
+            skill = root / ".agents/skills/cma-crate-change"
+            data = skill / "data"
+            data.mkdir(parents=True)
+            registry = data / "accepted.tsv"
+            registry.write_text("crate\tboundary-test\tproved\tmodels\n")
+            checkout = Checkout(skill)
+            packages = {name: {"manifest_path": str(candidates / name / "Cargo.toml")}
+                        for name in ("holder", "unrelated")}
+            selection = Selection(checkout.revision("HEAD"), checkout.revision("HEAD"), [], [], [], [], False, "fixture")
+
+            def members(_, tree):
+                return {name: {"manifest_path": str(tree / "api/crates" / name / "Cargo.toml")}
+                        for name in packages}
+
+            with patch("proof_pipeline.previous_packages", side_effect=members):
+                session = Session(checkout, packages, selection, "comparison")
+                try:
+                    session.configure()
+                    self.assertEqual(list(session.prior_tables), ["holder"])
+                finally:
+                    session.close()
+                (skill / "SKILL.md").write_text("# Existing entry\n")
+                subprocess.run([*git, "add", "--", ".agents/skills/cma-crate-change/SKILL.md"], check=True)
+                subprocess.run([*git, *author, "commit", "-qm", "Create an incomplete existing skill"], check=True)
+                selection.base = checkout.revision("HEAD")
+                session = Session(checkout, packages, selection, "comparison")
+                try:
+                    with self.assertRaisesRegex(Refusal, "Missing acceptance registry"):
+                        session.configure()
+                finally:
+                    session.close()

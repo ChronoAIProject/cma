@@ -1,0 +1,9 @@
+--- a/src/resource_access/recipients.rs
++++ b/src/resource_access/recipients.rs
+@@ -109,5 +109,5 @@
+ pub fn incoming(link: bool, accepted: bool, org_member: Option<bool>, legacy_member: bool) -> bool {
+     if link {
+-        accepted && !matches!(org_member, Some(false))
++        !accepted && !matches!(org_member, Some(false))
+     } else {
+         legacy_member

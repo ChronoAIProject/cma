@@ -81,10 +81,12 @@ impl DetailKey {
 pub struct ActivityDetail(BTreeMap<DetailKey, String>);
 
 impl ActivityDetail {
+    // formal: open — Start with an empty detail map. | empty_detail
     pub fn new() -> Self {
         Self::default()
     }
 
+    // formal: blocked — Replace one value with the longest UTF-8 prefix of at most 512 bytes and preserve every other entry.
     pub fn record(&mut self, key: DetailKey, value: impl Into<String>) {
         let mut value = value.into();
         let (key, end) = write(key, value.as_bytes());
@@ -92,12 +94,14 @@ impl ActivityDetail {
         self.0.insert(key, value);
     }
 
+    // formal: blocked — Return only the stored value for the supplied reviewed key.
     pub fn get(&self, key: DetailKey) -> Option<&str> {
         let keys: Vec<_> = self.0.keys().copied().collect();
         let index = plan::find(&keys, key)?;
         self.0.values().nth(index).map(String::as_str)
     }
 
+    // formal: blocked — Keep only the eight request fields, preserving present values and omitting missing keys.
     pub fn request_summary(&self) -> Self {
         let keys: Vec<_> = self.0.keys().copied().collect();
         let mask = plan::summary(&keys);
@@ -110,6 +114,7 @@ impl ActivityDetail {
         )
     }
 
+    // formal: blocked — Decode known entries in input order and warn once per unknown key.
     pub fn from_stored(entries: impl IntoIterator<Item = (String, String)>) -> Self {
         let mut detail = Self::new();
         for (name, mut value) in entries {
@@ -128,6 +133,7 @@ impl ActivityDetail {
 }
 
 impl Serialize for ActivityDetail {
+    // formal: blocked — Emit each reviewed key and bounded value in map order and propagate serializer errors.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(self.0.len()))?;
@@ -143,6 +149,7 @@ impl Serialize for ActivityDetail {
 }
 
 impl<'de> Deserialize<'de> for ActivityDetail {
+    // formal: blocked — Decode a string map or return the deserializer error. Filter and bound accepted entries.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = BTreeMap::<String, String>::deserialize(deserializer)?;
         Ok(Self::from_stored(raw))

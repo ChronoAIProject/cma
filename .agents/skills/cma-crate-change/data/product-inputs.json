@@ -1,0 +1,21 @@
+{
+  "shared_paths": [
+    "api/crates/cma/src/bot_setups",
+    "api/crates/cmaeg/tests/support",
+    "api/crates/cmaeg/tests/fixtures",
+    "api/crates/cmaeg-core/tests/fixtures",
+    "api/crates/layer4-runtime/src/retirement_activation.rs"
+  ],
+  "test_programs": [
+    {"package": "cma-codex-acp", "callers": ["cma", "layer1-public", "layer4-runtime"]},
+    {"package": "cmaeg", "callers": ["cma"]},
+    {"package": "layer4-runtime", "callers": ["cma", "layer3-adapter"]}
+  ],
+  "image_packages": {
+    "api": ["cma"],
+    "cmaeg": ["cmaeg"],
+    "runtime": ["layer4-runtime", "cma-codex-acp"],
+    "runtime-omarchy": ["layer4-runtime", "cma-codex-acp"],
+    "web": []
+  }
+}

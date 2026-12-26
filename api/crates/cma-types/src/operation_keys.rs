@@ -16,17 +16,20 @@ use crate::ids::WorkspaceId;
 pub const SHARD_BUCKET_COUNT: u16 = 1024;
 
 /// Assign a sandbox to a durable bucket using IEEE CRC-32 of its UTF-8 bytes.
+// formal: blocked — Select the sandbox bucket by CRC-32 modulo 1024.
 pub fn sandbox_shard_id(sandbox_id: &str) -> u16 {
     crc32_shard_id(sandbox_id)
 }
 
 /// Assign a warm pool or release lane to a durable bucket using IEEE CRC-32 of its UTF-8 bytes.
+// formal: blocked — Select the pool or release lane bucket by CRC-32 modulo 1024.
 pub fn pool_shard_id(pool_id: &str) -> u16 {
     crc32_shard_id(pool_id)
 }
 
 mod selection;
 
+// formal: blocked — Reduce the IEEE CRC-32 of the UTF-8 bytes to one of 1024 buckets.
 fn crc32_shard_id(id: &str) -> u16 {
     selection::bucket(crc32fast::hash(id.as_bytes()))
 }
@@ -40,6 +43,7 @@ pub struct DeterministicKeyTree {
 }
 
 impl DeterministicKeyTree {
+    // formal: no decision — Keep resource ID, operation ID and fence for retries.
     pub fn new(resource_id: impl Into<String>, op_id: impl Into<String>, op_fence: u64) -> Self {
         Self {
             resource_id: resource_id.into(),
@@ -53,6 +57,7 @@ impl DeterministicKeyTree {
     /// Colon-free owners and routes retain the v2 ingress digest. A colon in
     /// either component uses a distinct prefix and length framing to preserve
     /// field boundaries. The client key may contain colons in both forms.
+    // formal: blocked — Use length framing if owner or route contains a colon. Otherwise preserve the legacy ingress digest.
     pub fn ingress_scope_key(owner_id: &str, route: &str, client_key: &str) -> String {
         match selection::ingress(owner_id.as_bytes(), route.as_bytes()) {
             selection::Encoding::Framed => {
@@ -65,21 +70,25 @@ impl DeterministicKeyTree {
     }
 
     /// Tie issuance and its compensation to the same operation generation.
+    // formal: no decision — Scope credential minting to this resource and operation generation.
     pub fn credential_issuance_key(&self) -> DerivedOpKey {
         self.effect_key("credential", "mint")
     }
 
     /// Name the allocation by sandbox so successive operations find it.
+    // formal: no decision — Prefix the sandbox ID with sbx- to name the allocation.
     pub fn runtime_allocation_name(sandbox_id: &str) -> String {
         format!("sbx-{sandbox_id}")
     }
 
     /// Scope a supervisor action to the operation generation that admitted it.
+    // formal: no decision — Scope one supervisor action to this operation generation.
     pub fn supervisor_operation_key(&self, action: &str) -> DerivedOpKey {
         self.effect_key("supervisor", action)
     }
 
     /// Identify a newly admitted profile Workspace within the receiver's ID limit.
+    // formal: blocked — Use the default name for profile zero and a numbered name otherwise. Prefix 60 digest characters with wks_.
     pub fn bootstrap_workspace_id(&self, profile_index: u16) -> WorkspaceId {
         let key = match selection::workspace(profile_index) {
             selection::Action::Default => self.supervisor_operation_key("default-workspace"),
@@ -95,6 +104,7 @@ impl DeterministicKeyTree {
 
     /// Identify funding for an admitted runtime generation. The adapter keeps
     /// any already persisted external operation identifier when replaying it.
+    // formal: no decision — Include the runtime generation when identifying a funding operation.
     pub fn funding_operation_key(&self, runtime_generation: u64) -> DerivedOpKey {
         DerivedOpKey::from_parts(&[
             &self.resource_id,
@@ -108,6 +118,7 @@ impl DeterministicKeyTree {
 
     /// Identify one reservation window within that funding operation. Persist
     /// the slot before dispatch and reuse the resulting identity on release.
+    // formal: no decision — Bind a persisted reservation slot to the funding operation.
     pub fn funding_reservation_key(
         &self,
         runtime_generation: u64,
@@ -124,6 +135,7 @@ impl DeterministicKeyTree {
 
     /// Identify a provider mutation by its immutable target and persisted
     /// dispatch sequence. Retrying the same dispatch reuses the sequence.
+    // formal: no decision — Include provider action, immutable target and dispatch sequence.
     pub fn provider_mutation_key(
         &self,
         action: &str,
@@ -142,6 +154,7 @@ impl DeterministicKeyTree {
     }
 
     /// Bind one provisioning pool-selection attempt to its unique claim lease key.
+    // formal: no decision — Bind a warm pool claim lease to this provisioning attempt.
     pub fn pool_claim_lease_key(&self) -> DerivedOpKey {
         self.effect_key("warm_pool", "claim_lease")
     }
@@ -150,6 +163,7 @@ impl DeterministicKeyTree {
     ///
     /// Length-framed SHA-256 preserves field boundaries across retries and replica
     /// takeovers without random identifiers. Lower layers attach any transport prefix.
+    // formal: blocked — Take 48 hex digits of the framed deployment, sandbox and generation digest.
     pub fn pool_claim_name(deployment: &str, sandbox_id: &str, generation: u64) -> String {
         let generation = generation.to_string();
         let digest = framed_sha256_hex(
@@ -160,6 +174,7 @@ impl DeterministicKeyTree {
     }
 
     /// Deduplicate each kind of compensation for a resource generation.
+    // formal: no decision — Bind the debt kind to the resource and operation fence.
     pub fn compensation_debt_key(&self, kind: CompensationDebtKind) -> String {
         sha256_hex(
             format!(
@@ -174,6 +189,7 @@ impl DeterministicKeyTree {
 
     /// Derive an external compensation key from the admitted operation and an
     /// immutable target identity. Claim renewal and takeover leave it unchanged.
+    // formal: no decision — Include debt kind, action and immutable target in the compensation identity.
     pub fn compensation_effect_key(
         &self,
         kind: CompensationDebtKind,
@@ -191,6 +207,7 @@ impl DeterministicKeyTree {
         ])
     }
 
+    // formal: no decision — Bind target and action to the original resource, operation and fence.
     fn effect_key(&self, target: &str, action: &str) -> DerivedOpKey {
         DerivedOpKey::from_parts(&[
             &self.resource_id,
@@ -223,10 +240,12 @@ impl DeterministicKeyTree {
 pub struct DerivedOpKey(String);
 
 impl DerivedOpKey {
+    // formal: no decision — Frame the supplied parts under the operation prefix and retain the full digest.
     fn from_parts<const N: usize>(parts: &[&str; N]) -> Self {
         Self(framed_sha256_hex(b"cma:v2:op:", parts))
     }
 
+    // Projection — Borrow the complete stored operation key.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures stored_key(key_value(self), r)))]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -234,6 +253,7 @@ impl DerivedOpKey {
 }
 
 impl fmt::Display for DerivedOpKey {
+    // formal: no decision — Display the complete key unchanged.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
@@ -294,19 +314,23 @@ impl OutboxStatus {
 ///
 /// The caller supplies the canonical bytes for its payload format so equivalent
 /// requests produce the same digest across retries.
+// formal: no decision — Hash the caller-supplied canonical payload bytes for replay comparison.
 pub fn ingress_payload_digest(canonical_payload: &[u8]) -> String {
     sha256_hex(canonical_payload)
 }
 
+// formal: no decision — Render the entire digest in lowercase hexadecimal.
 fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+// formal: blocked — Convert the digest to ASCII and borrow the selected prefix.
 fn hex_prefix(digest: &str, name: selection::Name) -> &str {
     let hex = digest.as_bytes().try_into().expect("64 SHA-256 hex digits");
     std::str::from_utf8(selection::prefix(hex, name)).expect("ASCII hex")
 }
 
+// formal: blocked — Hash the prefix followed by each big-endian 64-bit byte length and UTF-8 field.
 fn framed_sha256_hex<const N: usize>(prefix: &[u8], parts: &[&str; N]) -> String {
     let mut digest = Sha256::new();
     digest.update(prefix);

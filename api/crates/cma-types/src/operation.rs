@@ -50,6 +50,7 @@ pub struct OperationClaim {
 
 impl OperationClaim {
     /// Build a durable operation claim.
+    // formal: no decision — Bind subject, operation, key, fingerprint and lifetimes to a fresh UUID claim.
     pub fn new(
         subject: SubjectId,
         operation: impl Into<String>,
@@ -70,36 +71,43 @@ impl OperationClaim {
     }
 
     /// Unique generation owned only by the process that acquired this claim.
+    // formal: no decision — Borrow the unique claim generation.
     pub fn claim_id(&self) -> &str {
         &self.claim_id
     }
 
     /// The subject whose operation this is.
+    // formal: no decision — Borrow the original subject.
     pub fn subject(&self) -> &SubjectId {
         &self.subject
     }
 
     /// The interface-defined operation name.
+    // formal: no decision — Borrow the interface operation name.
     pub fn operation(&self) -> &str {
         &self.operation
     }
 
     /// The caller-supplied operation key.
+    // formal: no decision — Borrow the supplied operation key.
     pub fn key(&self) -> &str {
         &self.key
     }
 
     /// A digest of everything that distinguishes the request.
+    // formal: no decision — Borrow all 32 request fingerprint bytes.
     pub fn fingerprint(&self) -> &[u8; 32] {
         &self.fingerprint
     }
 
     /// The finite ownership window for the process executing this claim.
+    // formal: no decision — Return the exact lease deadline.
     pub fn lease_expires_at(&self) -> SystemTime {
         self.lease_expires_at
     }
 
     /// How long an exact completed outcome remains replayable.
+    // formal: no decision — Return the supplied replay duration.
     pub fn outcome_retention(&self) -> Duration {
         self.outcome_retention
     }

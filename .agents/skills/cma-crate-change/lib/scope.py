@@ -1,0 +1,171 @@
+"""Use Cargo's dependency graph and the repository's product input declarations."""
+
+from collections import defaultdict
+from contextlib import contextmanager
+from dataclasses import dataclass
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tarfile
+from tempfile import TemporaryDirectory, TemporaryFile
+
+import lock_scope
+from refusals import require
+
+LOCK = "api/Cargo.lock"
+
+
+def underneath(path, directory):
+    return path == directory or path.startswith(directory + "/")
+
+
+def closure(seed, edges):
+    found = set(seed)
+    pending = list(found)
+    while pending:
+        discovered = edges[pending.pop()] - found
+        pending.extend(discovered)
+        found.update(discovered)
+    return found
+
+
+@contextmanager
+def snapshot(checkout, revision):
+    with TemporaryDirectory(prefix="cma-base-") as directory, TemporaryFile() as archive:
+        subprocess.run(["git", "archive", revision], cwd=checkout.root, check=True,
+                       stdout=archive, timeout=120)
+        archive.seek(0)
+        with tarfile.open(fileobj=archive) as data:
+            data.extractall(directory, filter="data")
+        yield Path(directory)
+
+
+def changed(checkout, base):
+    raw = checkout.git("diff", "--raw", "--no-renames", "-z", base, "--").stdout
+    fields = raw.split("\0")
+    require(fields.pop() == "" and len(fields) % 2 == 0, "INPUT-FORMAT", "Invalid Git diff records")
+    paths = set(checkout.git("ls-files", "--others", "--exclude-standard", "-z").stdout.split("\0")) - {""}
+    wide = bool(paths)
+    for header, path in zip(fields[::2], fields[1::2]):
+        old, new, _, _, status = header.split()
+        wide = wide or status != "M" or old != ":" + new or new not in {"100644", "100755"}
+        paths.add(path)
+    return paths, wide
+
+
+class Graph:
+    def __init__(self, checkout, packages, inputs):
+        self.directories = {}
+        self.reverse = defaultdict(set)
+        self.production = defaultdict(set)
+        self.has_build_script = False
+        for name, package in packages.items():
+            directory = Path(package["manifest_path"]).parent.resolve().relative_to(checkout.root).as_posix()
+            require(directory not in self.directories, "INPUT-FORMAT", f"Duplicate package directory {directory}")
+            self.directories[directory] = name
+            self.has_build_script |= any("custom-build" in target["kind"] for target in package["targets"])
+        known_paths = {(checkout.root / path).resolve(): name for path, name in self.directories.items()}
+        for caller, package in packages.items():
+            for dependency in package["dependencies"]:
+                path = dependency.get("path")
+                if path is None:
+                    continue
+                owner = known_paths.get(Path(path).resolve())
+                require(owner and owner == dependency["name"], "INPUT-FORMAT", f"Unclassified path dependency in {caller}")
+                self.reverse[owner].add(caller)
+                if dependency.get("kind") != "dev":
+                    self.production[caller].add(owner)
+        for row in inputs["test_programs"]:
+            name = row["package"]
+            if name in packages:
+                self.reverse[name].update(caller for caller in row["callers"] if caller in packages)
+
+    def owner(self, path):
+        owners = [name for directory, name in self.directories.items() if underneath(path, directory)]
+        require(len(owners) <= 1, "INPUT-FORMAT", f"Ambiguous package ownership for {path}")
+        return next(iter(owners), None)
+
+
+def literal_reads(checkout, revision):
+    # Includes, path attributes, fixtures and directory reads across packages.
+    pattern = r"(\.\./|crates/)[[:alnum:]_-]+/(src|tests)(/[[:alnum:]_./-]*)?"
+    proc = checkout.git("grep", "-IzoE", pattern, revision, "--", "api/crates", check=False)
+    require(proc.returncode in (0, 1), "INPUT-FORMAT", f"Cannot inspect shared paths at {revision}")
+    result = set()
+    for match in proc.stdout.splitlines():
+        reader, item = match.split("\0")
+        package, relative = item.split("/", 1)[1].split("/", 1)
+        if not reader.startswith(f"{revision}:api/crates/{package}/"):
+            result.add(f"api/crates/{package}/" + relative.rstrip("/"))
+    return result
+
+
+def lock_changes(checkout, base, packages):
+    with snapshot(checkout, base) as old:
+        return lock_scope.compare(old, checkout.root, set(packages), env=checkout.environment())
+
+
+@dataclass
+class Selection:
+    base: str | None
+    head: str
+    paths: list[str]
+    crates: list[str]
+    affected: list[str]
+    images: list[str]
+    full: bool
+    reason: str
+
+
+def select(checkout, packages, base, names, mode):
+    head = checkout.revision("HEAD")
+    paths, wide = changed(checkout, base) if base else (set(), True)
+    inputs = json.loads((checkout.skill / "data/product-inputs.json").read_text(encoding="utf-8"))
+    graph = Graph(checkout, packages, inputs)
+    known_images = inputs["image_packages"] if (checkout.root / ".github/scripts/deployables.json").is_file() else {}
+    direct = {owner for path in paths if (owner := graph.owner(path))}
+    reason = "package sources"
+    full = mode == "push" or wide
+    if full:
+        reason = "push" if mode == "push" else "added, removed, unresolved or type-changed input"
+    elif not paths:
+        full = True
+        reason = "empty comparison"
+    else:
+        reads = set(inputs["shared_paths"]) | literal_reads(checkout, base) | literal_reads(checkout, head)
+        for path in sorted(paths - {LOCK}):
+            source = re.fullmatch(r"api/crates/[^/]+/(?:src|tests)/.+\.rs", path)
+            if not source or not graph.owner(path) or any(underneath(path, item) for item in reads):
+                full, reason = True, "shared or unowned input"
+                break
+        if not full and graph.has_build_script and checkout.git("status", "--porcelain", "--", "api").stdout:
+            # An uncommitted edit may add a generated input or change a dynamic read.
+            full, reason = True, "uncommitted API change with build programs"
+    changed_lock, shipped_lock = set(), set()
+    if LOCK in paths and not full:
+        try:
+            changed_lock, shipped_lock = lock_changes(checkout, base, packages)
+            reason = "resolved dependency change" if changed_lock else "unchanged resolution"
+        except (OSError, KeyError, TypeError, ValueError, subprocess.SubprocessError):
+            full, reason = True, "cannot compare locked dependencies"
+    if full:
+        direct = set(packages)
+    else:
+        direct.update(changed_lock)
+    if names:
+        require(set(names) <= set(packages), "CLI-OPTIONS", f"Unknown packages: {sorted(set(names) - set(packages))}")
+        if mode == "acceptance":
+            direct = set(names)
+        else:
+            direct.update(names)
+    affected = closure(direct, graph.reverse)
+    require(affected or not any(path.endswith(".rs") for path in paths),
+            "INPUT-FORMAT", "Rust source changed but selected no product packages")
+    shipped = {owner for path in paths if "/src/" in path and (owner := graph.owner(path))} | shipped_lock
+    images = [name for name, roots in known_images.items()
+              if full or shipped & closure(roots, graph.production)]
+    if not full and any(path.startswith("web/") for path in paths) and "web" in known_images:
+        images.append("web")
+    return Selection(base, head, sorted(paths), sorted(direct), sorted(affected), sorted(set(images)), full, reason)

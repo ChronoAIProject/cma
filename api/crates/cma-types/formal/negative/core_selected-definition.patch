@@ -1,0 +1,9 @@
+--- a/src/activity_detail/plan_spec.rs
++++ b/src/activity_detail/plan_spec.rs
+@@ -76,5 +76,5 @@
+
+ pub open spec fn mask_member(mask: u32, key: DetailKey, r: bool) -> bool {
+-    r == ((mask & (1u32 << key as u32)) != 0)
++    true
+ }
+ }

@@ -1,0 +1,9 @@
+--- a/src/activity/filters.rs
++++ b/src/activity/filters.rs
+@@ -149,5 +149,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures valid_cursor(bytes@, r)))]
+ pub fn cursor_ok(bytes: &[u8]) -> bool {
+-    if bytes.len() < 3 || bytes.len() > 256 {
++    if bytes.len() < 3 || bytes.len() > 255 {
+         return false;
+     }

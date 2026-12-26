@@ -1,0 +1,50 @@
+# Place code using the crate charter
+
+Read `Does` and `Does not` for the crate you plan to edit. Choose the line that
+owns the behavior. Read `Use it when` and `Do not use it when` for each crate
+you plan to call. Check both the list of permitted callers and the stated
+purpose. New crates need all four sections, a side, a layer and a role.
+
+A shared library offers common contracts or mechanisms. Code specific to a
+service stays with that service. For example, with `RetryAfter`, keep a
+service's choice about delivery in a local wrapper. A local extension trait
+can express the caller's budget. A caller can also pass a duration to the
+shared constructor while keeping its defaults in the caller.
+
+```rust
+use cma_service_auth::retry_after::RetryAfter;
+use std::time::Duration;
+
+struct DeliveryWait(RetryAfter);
+
+impl DeliveryWait {
+    fn within_budget(&self, seconds: u64) -> bool {
+        self.0.seconds() <= seconds
+    }
+}
+
+trait RetryBudget {
+    fn fits(&self, limit: u64) -> bool;
+}
+
+impl RetryBudget for RetryAfter {
+    fn fits(&self, limit: u64) -> bool {
+        self.seconds() <= limit
+    }
+}
+
+fn service_wait(delay: Duration) -> RetryAfter {
+    RetryAfter::after(delay)
+}
+```
+
+Assign every public path, including variants and re-exports, to a single
+`Does` line. Prefer private helpers and checked constructors. Give each
+`Do not use it when` rule an alternative. Put shared storage contracts beside
+their data owner, and keep access to each service's own collections.
+
+The check reports the forbidden edge or caller, production references that
+point to one service, forbidden vocabulary or resolved Rust paths, and the
+old and new public surface. Move one-sided behavior to the indicated owner.
+Review edge or charter changes with the target crate's caller rules. Restore
+any incompatible change to an additive contract.

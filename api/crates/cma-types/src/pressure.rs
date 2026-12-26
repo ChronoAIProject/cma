@@ -74,22 +74,27 @@ impl MemoryPressurePolicy {
             settle_seconds,
         })
     }
+    // Projection — Return the constructor setting enter_permille unchanged.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reads_enter_permille(self, r)))]
     pub fn enter_permille(self) -> u16 {
         self.enter_permille
     }
+    // Projection — Return the constructor setting exit_permille unchanged.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reads_exit_permille(self, r)))]
     pub fn exit_permille(self) -> u16 {
         self.exit_permille
     }
+    // Projection — Return the constructor setting enter_samples unchanged.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reads_enter_samples(self, r)))]
     pub fn enter_samples(self) -> u16 {
         self.enter_samples
     }
+    // Projection — Return the constructor setting exit_samples unchanged.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reads_exit_samples(self, r)))]
     pub fn exit_samples(self) -> u16 {
         self.exit_samples
     }
+    // Projection — Return the constructor setting settle_seconds unchanged.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reads_settle_seconds(self, r)))]
     pub fn settle_seconds(self) -> u32 {
         self.settle_seconds
@@ -123,6 +128,7 @@ struct PressurePolicyWire {
 }
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl From<MemoryPressurePolicy> for PressurePolicyWire {
+    // Projection — The wire form carries all five policy settings in order.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures encode_policy(value, wire_fields(r))))]
     fn from(value: MemoryPressurePolicy) -> Self {
         Self {
@@ -224,6 +230,7 @@ pub struct CpuPressure {
     pub(crate) phase: Phase<Instant>,
 }
 impl Default for Phase<Instant> {
+    // formal: no decision — Create the initial quiet phase with no preceding readings.
     fn default() -> Self {
         Self::Quiet { above: 0 }
     }
@@ -262,6 +269,7 @@ pub enum CpuPressureTransition {
 }
 
 impl<T> Phase<T> {
+    // formal: blocked — Convert the two clock fields while copying all other fields.
     fn map_times<U>(self, opened: impl FnOnce(T) -> U, since: impl FnOnce(T) -> U) -> Phase<U> {
         match self {
             Self::Quiet { above } => Phase::Quiet { above },
@@ -288,11 +296,13 @@ impl<T> Phase<T> {
 
 impl Phase<Instant> {
     // Subtract before rounding. A backwards reading contributes zero elapsed time.
+    // formal: no decision — Read age and settling time as elapsed whole seconds.
     pub(crate) fn elapsed(self, at: Instant) -> Phase<u64> {
         let seconds = |t| at.duration_since(t).as_secs();
         self.map_times(seconds, seconds)
     }
 
+    // formal: blocked — Install returned fields and resolve the stamp commands against the saved timestamps.
     pub(crate) fn install(&mut self, next: Phase<Stamp>, at: Instant) {
         let (opened, since) = match *self {
             Self::Quiet { .. } => (at, at),
@@ -311,6 +321,7 @@ impl Phase<Instant> {
 }
 
 impl MemoryPressure {
+    // formal: no decision — Copy byte counts and convert the sample clock.
     pub(crate) fn reading(&self, sample: &PressureSample, policy: &MemoryPressurePolicy) -> Input {
         Input::Read(
             self.phase.elapsed(sample.at),
@@ -324,6 +335,7 @@ impl MemoryPressure {
     }
 
     /// Fold one reading, returning only an episode edge.
+    // formal: blocked — Convert the live phase and clock and install the returned phase.
     pub fn evaluate(
         &mut self,
         sample: &PressureSample,
@@ -335,6 +347,7 @@ impl MemoryPressure {
     }
 
     /// Close an open episode immediately when its live entry stops serving.
+    // formal: blocked — Convert the live phase and clock and install the returned phase.
     pub fn abandon(&mut self, at: Instant) -> Option<PressureTransition> {
         let (next, edge) = machine::stop(self.phase.elapsed(at));
         self.phase.install(next, at);
@@ -343,6 +356,7 @@ impl MemoryPressure {
 }
 
 impl CpuPressure {
+    // formal: no decision — Widen the processor amounts and convert the sample clock.
     pub(crate) fn reading(&self, sample: &CpuPressureSample, policy: &CpuPressurePolicy) -> Input {
         Input::Read(
             self.phase.elapsed(sample.at),
@@ -356,6 +370,7 @@ impl CpuPressure {
     }
 
     /// Fold one reading, returning only an episode edge.
+    // formal: blocked — Convert the live phase and clock and install the returned phase.
     pub fn evaluate(
         &mut self,
         sample: &CpuPressureSample,
@@ -367,6 +382,7 @@ impl CpuPressure {
     }
 
     /// Close an open episode immediately when its live entry stops serving.
+    // formal: blocked — Convert the live phase and clock and install the returned phase.
     pub fn abandon(&mut self, at: Instant) -> Option<CpuPressureTransition> {
         let (next, edge) = machine::stop(self.phase.elapsed(at));
         self.phase.install(next, at);

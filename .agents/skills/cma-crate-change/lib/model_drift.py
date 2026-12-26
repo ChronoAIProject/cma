@@ -1,0 +1,244 @@
+"""Compare model source inputs and select checks for a Git change."""
+from __future__ import annotations
+
+from collections import Counter
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+
+from model_inputs import MODEL_DIR, REGISTRY, SKILL, load_cases, parse_data, read_registry, unique_object
+
+CRATES = Path("api/crates")
+FILE = re.compile(r"[\w./-]+\.rs")
+SHA = re.compile(r"[0-9a-f]{40}")
+FN = re.compile(r"\bfn (\w+)")
+SIGNATURE = r"(?m)^([ \t]*)(?:pub(?:\([^\n)]*\))? )?(?:async )?fn "
+TOOL_INPUTS = tuple(str(SKILL / name) for name in (
+    "cma-crate-change", "legacy_models.py", "model_drift.py", "model_inputs.py", "tlc.py", "data/models.json",
+))
+FORMAL_TOOLS = "api/formal/"
+
+
+def git(root, *args, allow_missing=False):
+    command = ["git", "--no-optional-locks", "--literal-pathspecs", "-C", root, *args]
+    run = subprocess.run(command, capture_output=True, text=True, errors="surrogateescape",
+                         env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}, timeout=45)
+    if run.returncode:
+        if allow_missing:
+            return None
+        raise ValueError(f"Git {args[0]} failed: {run.stderr.strip()}")
+    return run.stdout
+
+
+def commit(root, ref):
+    return git(root, "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").strip()
+
+
+def ancestor(root, old, new):
+    return git(root, "merge-base", old, new, allow_missing=True) == old + "\n"
+
+
+def names(output):
+    return set(output.split("\0")) - {""}
+
+
+def diff(root, old, new=None, paths=()):
+    range_args = [old, new] if new is not None else [old]
+    return names(git(root, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff",
+                     *range_args, "--", *paths))
+
+
+def tracked(root, ref, paths):
+    return names(git(root, "ls-tree", "-rz", "--name-only", ref, "--", *paths))
+
+
+def read_coverage(text):
+    record = json.loads(text, object_pairs_hook=unique_object)
+    if record["root"] != str(CRATES) or not SHA.fullmatch(record["sync_commit"]):
+        raise ValueError("Coverage needs api/crates and a full source revision")
+    covers = {row["file"]: row["functions"] for row in record["covers"]}
+    writers = record.get("writers", {})
+    if len(covers) != len(record["covers"]) or covers.keys() & writers.keys():
+        raise ValueError("List every covered file once")
+    files = {**covers, **writers}
+    crates = sorted({path.split("/")[0] for path in files})
+    if not files or crates != record["crates"]:
+        raise ValueError(f"Coverage must list the covered crates {crates}")
+    for path, functions in files.items():
+        p = Path(path)
+        if not FILE.fullmatch(path) or p.is_absolute() or ".." in p.parts or len(p.parts) < 2:
+            raise ValueError(f"Invalid Rust source path {path}")
+        if not functions or not isinstance(functions, list) or not all(
+                isinstance(function, str) and function for function in functions):
+            raise ValueError(f"Name the covered functions or items in {path}")
+    for row in record["covers"]:
+        if not isinstance(row["anchors"], list) or not all(
+                isinstance(anchor["text"], str) and anchor["text"].strip() for anchor in row["anchors"]):
+            raise ValueError(f"Invalid anchors in {row['file']}")
+    return record, {str(CRATES / file): items for file, items in files.items()}
+
+
+def normalize(text):
+    return " ".join(text.split())
+
+
+def function_lines(source):
+    function = "(module)"
+    for line in source.splitlines():
+        match = FN.search(line)
+        if match:
+            function = match[1]
+        yield function, normalize(line)
+
+
+def function_span_contains(source, function, wanted):
+    for match in re.finditer(SIGNATURE + re.escape(function) + r"\b", source):
+        rest = source[match.end():]
+        opening = re.search(r"[;{]", rest)
+        if opening is None or opening[0] == ";":
+            continue
+        close = re.search(r"(?m)^" + re.escape(match[1]) + r"}\s*$", rest)
+        region = source[match.start():match.end() + close.end()] if close else source[match.start():]
+        if wanted in normalize(region):
+            return True
+    return False
+
+
+def missing_anchors(source, anchors, mode):
+    if mode == "normalized-span":
+        body = normalize(source)
+        return [anchor for anchor in anchors if normalize(anchor["text"]) not in body]
+    if mode == "line-count":
+        counts = Counter(line.strip() for line in source.splitlines())
+        return [anchor for anchor in anchors if counts[anchor["text"]] < anchor["occurrences"]]
+    if mode == "function-line":
+        lines = set(function_lines(source))
+        return [anchor for anchor in anchors
+                if (anchor["function"], normalize(anchor["text"])) not in lines]
+    return [anchor for anchor in anchors
+            if not function_span_contains(source, anchor["function"], normalize(anchor["text"]))]
+
+
+def read_source(root, path, revision):
+    if revision is not None:
+        return git(root, "show", f"{revision}:{path}", allow_missing=True)
+    source = root / path
+    return source.read_text(encoding="utf-8") if source.is_file() else None
+
+
+def compare(root, model, record, files, revision):
+    sync = commit(root, record["sync_commit"])
+    changed = diff(root, sync, revision, files)
+    present = tracked(root, sync, files)
+    missing = [{"file": path, "reason": "missing-at-source-pin"} for path in sorted(files.keys() - present)]
+    for entry in record["covers"]:
+        path = str(CRATES / entry["file"])
+        source = read_source(root, path, revision)
+        if source is None:
+            missing.append({"file": path, "reason": "missing-source-file"})
+            continue
+        for anchor in missing_anchors(source, entry["anchors"], model.anchor_match):
+            missing.append({
+                "file": path,
+                "function": anchor.get("function") or entry["functions"],
+                "action": anchor.get("guard") or anchor.get("model") or anchor["text"],
+                "reason": "missing-anchor",
+            })
+    for file in record.get("writers", {}):
+        path = str(CRATES / file)
+        if read_source(root, path, revision) is None:
+            missing.append({"file": path, "reason": "missing-writer-file"})
+    status = "missing" if missing else "drift" if changed else "match"
+    return {
+        "model": model.id, "owner": model.owner, "sync_commit": sync,
+        "revision": revision or "working-tree", "status": status,
+        "files": len(files), "anchors": sum(len(entry["anchors"]) for entry in record["covers"]),
+        "changed": [{"file": path, "items": files[path]} for path in sorted(changed)],
+        "missing": missing,
+    }
+
+
+def load_coverage(root, model):
+    record, files = read_coverage((root / model.coverage).read_text(encoding="utf-8"))
+    if model.owner not in record["crates"]:
+        raise ValueError(f"{model.id} owner must be one of its covered crates")
+    return record, files
+
+
+def compare_models(root, *, revision=None, inputs_root=None):
+    """Compare every registered coverage record to a revision or the working tree."""
+    root = Path(root).resolve()
+    inputs = Path(inputs_root).resolve() if inputs_root is not None else root
+    ref = commit(root, revision) if revision is not None else None
+    return {name: compare(root, model, *load_coverage(inputs, model), ref)
+            for name, model in read_registry(inputs).items()}
+
+
+def previous_models(root, base):
+    if base is None:
+        return set()
+    paths = tracked(root, base, (MODEL_DIR,))
+    models = {Path(path).parent.name for path in paths if Path(path).name == "coverage.json"}
+    if str(REGISTRY) in tracked(root, base, (REGISTRY,)):
+        old_registry = git(root, "show", f"{base}:{REGISTRY}")
+        models.update(parse_data(old_registry)["models"])
+    return models
+
+
+def changes_since(root, base, head, include_worktree):
+    if base is None:
+        return None, set()
+    start = git(root, "merge-base", base, head).strip()
+    paths = diff(root, start, None if include_worktree else head)
+    if include_worktree:
+        paths |= names(git(root, "ls-files", "--others", "--exclude-standard", "-z"))
+    return start, paths
+
+
+def plan_models(root, *, base=None, head="HEAD", changed_paths=None, changed_crates=(),
+                include_worktree=True, force_all=False, inputs_root=None):
+    """Return selected model IDs, source comparisons and gate refusals."""
+    root = Path(root).resolve()
+    inputs = Path(inputs_root).resolve() if inputs_root is not None else root
+    base_ref = commit(root, base) if base is not None else None
+    head_ref = commit(root, head)
+    start, paths = changes_since(root, base_ref, head_ref, include_worktree)
+    if changed_paths is not None:
+        paths = {str(path) for path in changed_paths}
+    registry = read_registry(inputs)
+    selected, refusals, reports = [], [], []
+    previous = previous_models(root, base_ref)
+    for name in sorted(previous - registry.keys()):
+        refusals.append({"code": "MODEL_REGISTRATION_REMOVED", "model": name})
+    all_models = (force_all or bool(paths.intersection(TOOL_INPUTS))
+                  or any(path.startswith(FORMAL_TOOLS) for path in paths))
+    for name, model in registry.items():
+        record, files = load_coverage(inputs, model)
+        prior, prior_files = None, {}
+        if name in previous:
+            prior, prior_files = read_coverage(git(root, "show", f"{base_ref}:{model.coverage}"))
+        crates = set(record["crates"]) | set(prior["crates"] if prior else ())
+        prefixes = tuple(f"{CRATES}/{crate}/" for crate in sorted(crates))
+        folder = str(model.cases.parent)
+        if (all_models or crates.intersection(changed_crates) or
+                any(path.startswith((*prefixes, folder + "/")) for path in paths)):
+            load_cases(inputs, model)
+            selected.append(name)
+        touched = paths.intersection(files.keys() | prior_files.keys())
+        affected = touched | (prior_files.keys() - files.keys())
+        moved = prior is not None and prior["sync_commit"] != record["sync_commit"]
+        receipt = compare(root, model, record, files, None if include_worktree else head_ref)
+        reports.append(receipt)
+        if receipt["status"] == "missing":
+            refusals.append({"code": "MODEL_SOURCE_ANCHOR_MISSING", "model": name})
+        elif receipt["status"] == "drift" and (moved or touched):
+            refusals.append({"code": "MODEL_SOURCE_DRIFT", "model": name})
+        if prior is not None and affected and (not moved or str(model.coverage) not in paths):
+            refusals.append({"code": "MODEL_SOURCE_REFRESH_REQUIRED", "model": name, "files": sorted(affected)})
+        if moved and affected and start is not None and ancestor(root, receipt["sync_commit"], start):
+            refusals.append({"code": "MODEL_SOURCE_PIN_PREDATES_CHANGE", "model": name})
+        if (moved or prior is None) and not ancestor(root, receipt["sync_commit"], head_ref):
+            refusals.append({"code": "MODEL_SOURCE_PIN_OUTSIDE_HISTORY", "model": name})
+    return {"selected": selected, "source": reports, "refusals": refusals}

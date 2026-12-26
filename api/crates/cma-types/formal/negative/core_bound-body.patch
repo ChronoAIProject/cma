@@ -1,0 +1,9 @@
+--- a/src/activity/filters.rs
++++ b/src/activity/filters.rs
+@@ -28,5 +28,5 @@
+ pub fn bound(ns: Option<i128>, stamp: &[u8]) -> Bound<'_> {
+     let Some(nanos) = ns else {
+-        return Bound::Invalid;
++        return Bound::Missing;
+     };
+     let mut dot = 0;

@@ -1,0 +1,9 @@
+--- a/src/clock/calendar.rs
++++ b/src/clock/calendar.rs
+@@ -8,5 +8,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures utc_fields(after_epoch, r)))]
+ pub fn utc(after_epoch: Option<u64>) -> (i64, u32, u32, u32, u32, u32) {
+-    let now = after_epoch.unwrap_or(0);
++    let now = after_epoch.unwrap_or(1);
+     let (y, m, d) = civil_from_days((now / 86_400) as i64);
+     let s = (now % 86_400) as u32;

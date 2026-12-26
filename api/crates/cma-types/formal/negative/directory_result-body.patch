@@ -1,0 +1,9 @@
+--- a/src/paging/validation.rs
++++ b/src/paging/validation.rs
+@@ -37,5 +37,5 @@
+ ) -> Result<(), DirectoryError> {
+     if let Err(error) = page(limit, cursor) {
+-        return Err(DirectoryError::Page(error));
++        return Ok(());
+     }
+     if let Some((bytes, trimmed)) = text {

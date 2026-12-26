@@ -3,6 +3,11 @@
 Read `CLAUDE.md` before changing code. Preserve application behavior and run the
 relevant local checks before submitting a pull request.
 
+For any change under `api/`, follow the
+[CMA crate change skill](.agents/skills/cma-crate-change/SKILL.md). Start with
+placement and the plan against the target commit, then run the skill check
+before asking for review.
+
 ## Public repository boundary
 
 Never commit infrastructure or deployment manifests, Kubernetes or Helm YAML,

@@ -1,0 +1,13 @@
+--- a/src/activity/filters_spec.rs
++++ b/src/activity/filters_spec.rs
+@@ -33,9 +33,5 @@
+
+ pub open spec fn parsed_bound(ns: Option<i128>, s: Seq<u8>, b: Bound) -> bool {
+-    match b {
+-        Bound::Invalid => ns.is_none(),
+-        Bound::Missing => false,
+-        Bound::Parsed(n,t) => ns == Some(n) && tail_of(s,t@),
+-    }
++    true
+ }
+

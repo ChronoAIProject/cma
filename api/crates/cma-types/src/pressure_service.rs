@@ -21,6 +21,7 @@ pub struct PressureEdges {
 }
 
 impl PressureMonitor {
+    // formal: blocked — Convert each live phase and its elapsed times. Install both results.
     pub fn evaluate(
         &mut self,
         cpu: &CpuPressureSample,
@@ -40,6 +41,7 @@ impl PressureMonitor {
         }
     }
 
+    // formal: blocked — Convert each live phase and its elapsed times. Install both results.
     pub fn abandon(&mut self, at: std::time::Instant) -> PressureEdges {
         let ((c, processor), (m, bytes)) = machine::pair(
             Input::Stop(self.cpu.phase.elapsed(at)),

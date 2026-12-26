@@ -36,6 +36,7 @@ pub struct DirectoryQuery {
 
 impl DirectoryQuery {
     /// Keep search allocation and store work bounded before reaching an adapter.
+    // formal: core — Check the page before the optional nonblank search of at most 128 bytes. | paging::validation::directory
     pub fn validate(&self) -> Result<(), CoreError> {
         use crate::paging::validation::{directory, DirectoryError};
         directory(

@@ -16,6 +16,7 @@ include!("clock_spec.rs");
 /// an expiry — in the one format everything else in this model uses. A second
 /// format reaching a client would be this service disagreeing with itself
 /// about what a time looks like.
+// formal: blocked — Clamp pre-epoch instants to the epoch and render whole UTC seconds.
 pub fn rfc3339_at(time: std::time::SystemTime) -> String {
     let elapsed = time.duration_since(std::time::UNIX_EPOCH).ok();
     let (y, m, d, hh, mm, ss) = utc(elapsed.map(|span| span.as_secs()));
@@ -30,6 +31,7 @@ pub fn rfc3339_at(time: std::time::SystemTime) -> String {
 /// [`std::time::SystemTime`] to the epoch; callers using a parsed value as an
 /// interval bound must therefore reject zero rather than turn one bad clock
 /// read into a charge stretching back to 1970.
+// formal: blocked — Accept only a real, nonnegative UTC date in the exact 20-byte format and return checked epoch seconds.
 pub fn seconds_from_rfc3339(stamp: &str) -> Option<u64> {
     parse_utc(stamp.as_bytes())
 }

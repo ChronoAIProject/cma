@@ -1,0 +1,27 @@
+--- a/src/authz/permissions_spec.rs
++++ b/src/authz/permissions_spec.rs
+@@ -8,23 +8,5 @@
+ // step sets exactly the named bit and preserves every unrelated bit.
+ pub open spec fn bit_for(item: Capability) -> u32 {
+-    match item {
+-        CreateSandbox => 1,
+-        UseOwnSandboxes => 2,
+-        DeleteOwnSandbox => 4,
+-        ManageOwnProfiles => 8,
+-        ManageOwnBots => 16,
+-        PublishTriggers => 32,
+-        LaunchTriggers => 64,
+-        ReadAllSandboxes => 128,
+-        ControlAnySandbox => 256,
+-        ReadRuntimeInventory => 512,
+-        ReadEventLog => 1024,
+-        ReadActivityLog => 2048,
+-        ReadUserDirectory => 4096,
+-        ConfigurePlatform => 8192,
+-        ManageGatewayRecords => 16384,
+-        ManageProviderBindings => 32768,
+-        UseBindingConversations => 65536,
+-    }
++    0
+ }
+

@@ -1,0 +1,9 @@
+--- a/src/activity_detail/plan.rs
++++ b/src/activity_detail/plan.rs
+@@ -14,5 +14,5 @@
+ pub fn detail_key(name: &str) -> Option<DetailKey> {
+     if name == "runtime" {
+-        return Some(DetailKey::Runtime);
++        return None;
+     }
+     if name == "model" {

@@ -1,0 +1,288 @@
+#!/usr/bin/env python3
+"""Unit tests and live process-watchdog tests for mutations.py."""
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import mutations
+from refusals import Refusal
+
+
+PACKAGE = "sample"
+FILE = "crates/sample/src/lib.rs"
+MUTANT = {
+    "name": FILE + ":2:7: replace >= with < in fits",
+    "file": FILE, "package": PACKAGE, "genre": "BinaryOperator", "replacement": "<",
+    "function": {
+        "function_name": "fits", "return_type": "-> bool",
+        "span": {"start": {"line": 1, "column": 1}, "end": {"line": 3, "column": 2}},
+    },
+    "span": {"start": {"line": 2, "column": 7}, "end": {"line": 2, "column": 9}},
+}
+SOURCE = "pub fn fits(n: u8) -> bool {\n    n >= 10\n}\n"
+
+
+def function(text=SOURCE, start=1, end=3, filename="lib.rs"):
+    return SimpleNamespace(file=filename, start=start, end=end, body=start,
+                           text=text.rstrip("\n"), expansion="")
+
+
+def inventory(**functions):
+    return SimpleNamespace(functions=functions)
+
+
+def phase(name, status):
+    args = ["cargo", "nextest", "run", "--locked"]
+    if name == "Build":
+        args += ["--no-run"]
+    return dict(phase=name, duration=0.1, process_status=status, argv=args)
+
+
+def test_events(result="ok", name="transition"):
+    suite = {"type": "suite", "nextest": {"crate": PACKAGE, "test_binary": "boundary", "kind": "test"}}
+    test = {"type": "test", "name": f"{PACKAGE}::boundary${name}"}
+    failed = int(result == "failed")
+    events = [
+        dict(suite, event="started", test_count=1),
+        dict(test, event="started"),
+        dict(test, event=result, **({"stdout": "test result: FAILED. 0 passed; 1 failed;"} if failed else {})),
+        dict(suite, event=result, passed=1 - failed, failed=failed, ignored=0, measured=0, filtered_out=0),
+    ]
+    return "\n".join(json.dumps(event) for event in events)
+
+
+class RefusalTests(unittest.TestCase):
+    def assert_refusal(self, code, call, *args):
+        with self.assertRaises(Refusal) as error:
+            call(*args)
+        self.assertEqual(error.exception.code, code)
+        return error.exception
+
+
+class SelectionTests(RefusalTests):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.crate = self.root / "api/crates/sample"
+        self.base = self.root / "base"
+        for crate in (self.crate, self.base):
+            (crate / "src").mkdir(parents=True)
+        (self.crate / "src/lib.rs").write_text(SOURCE)
+        self.old = SOURCE.replace(">=", ">")
+        (self.base / "src/lib.rs").write_text(self.old)
+        self.candidate = inventory(fits=function())
+        self.original = inventory(fits=function(self.old))
+
+    def test_diff_uses_the_workspace_path_and_includes_additions_and_deletions(self):
+        (self.crate / "src/added.rs").write_text("fn added() {}")
+        (self.base / "src/gone.rs").write_text("fn gone() {}\n")
+        diff = "".join(mutations.relative_diff(self.crate, self.base))
+        self.assertIn("+++ b/crates/sample/src/lib.rs\n", diff)
+        self.assertIn("+    n >= 10\n", diff)
+        self.assertIn("--- /dev/null\n+++ b/crates/sample/src/added.rs\n", diff)
+        self.assertIn("+fn added() {}\n", diff)
+        self.assertIn("--- a/crates/sample/src/gone.rs\n+++ /dev/null\n", diff)
+        self.assertNotIn(str(self.root), diff)
+
+    def test_unchanged_library_does_not_launch_cargo(self):
+        (self.base / "src/lib.rs").write_text(SOURCE)
+        with patch.object(mutations, "campaign") as campaign, redirect_stdout(io.StringIO()):
+            report = mutations.selected(self.crate, self.base, self.candidate, self.candidate)
+        campaign.assert_not_called()
+        self.assertEqual(report["status"], "no_changed_bodies")
+
+    def test_stale_inventory_fails_before_cargo(self):
+        with patch.object(mutations, "campaign") as campaign, redirect_stdout(io.StringIO()):
+            error = self.assert_refusal("MUT-SETUP", mutations.selected,
+                                        self.crate, self.base, self.original, self.original)
+        campaign.assert_not_called()
+        self.assertEqual(error.fields["mutation_report"]["status"], "refused")
+
+    def test_new_skip_marker_fails_even_with_unchanged_function_text(self):
+        (self.crate / "src/lib.rs").write_text("#[cfg_attr(test, mutants::skip)]\n" + self.old)
+        self.candidate = inventory(fits=function(self.old, start=2, end=4))
+        with patch.object(mutations, "campaign") as campaign, redirect_stdout(io.StringIO()):
+            error = self.assert_refusal("MUT-STATIC", mutations.selected,
+                                        self.crate, self.base, self.candidate, self.original)
+        campaign.assert_not_called()
+        self.assertEqual(error.fields["mutation_report"]["static_findings"][0]["line"], 1)
+
+    def test_other_function_cannot_cover_an_unmatched_change(self):
+        functions = dict(self.candidate.functions, unrelated=function(filename="other.rs"))
+        report = mutations.evidence(self.crate, "changed")
+        mutations.collect_scope(report, {MUTANT["name"]: MUTANT}, functions, functions)
+        self.assertEqual(report["matched_functions"], ["fits"])
+        self.assertEqual(report["unmatched_functions"], ["unrelated"])
+
+    def test_dangerous_candidate_stays_in_the_report(self):
+        name = FILE + ":2:7: replace += with *= in fits"
+        item = dict(MUTANT, name=name, replacement="*=")
+        report = mutations.evidence(self.crate, "changed")
+        functions = self.candidate.functions
+        mutations.collect_scope(report, {name: item}, functions, functions)
+        self.assertEqual(report["quarantined_mutants"], [name])
+        self.assertEqual(report["mutants"][0]["status"], "quarantined")
+
+    def test_scope_ties_do_not_credit_any_function(self):
+        report = mutations.evidence(self.crate, "changed")
+        functions = {"one::fits": function(), "two::fits": function()}
+        mutations.collect_scope(report, {MUTANT["name"]: MUTANT}, functions, functions)
+        self.assertEqual(report["unmatched_functions"], ["one::fits", "two::fits"])
+        self.assertEqual(report["unmapped_mutants"], [MUTANT["name"]])
+
+
+class OutputTests(RefusalTests):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        (self.root / "log").mkdir()
+        self.report = mutations.evidence(Path(PACKAGE), "changed")
+        self.expected = {MUTANT["name"]: MUTANT}
+        functions = {"fits": function()}
+        mutations.collect_scope(self.report, self.expected, functions, functions)
+        self.baseline = dict(scenario="Baseline", summary="Success", log_path="log/baseline",
+                             phase_results=[phase("Build", "Success"), phase("Test", "Success")])
+        self.outcome = dict(scenario={"Mutant": MUTANT}, summary="CaughtMutant", log_path="log/mutant",
+                            phase_results=[phase("Build", "Success"), phase("Test", {"Failure": 100})])
+        (self.root / "log/baseline").write_text(test_events())
+        (self.root / "log/mutant").write_text(test_events("failed"))
+        (self.root / "mutants.json").write_text(json.dumps([MUTANT]))
+        self.data = dict(cargo_mutants_version=mutations.VERSION, start_time="start", end_time="end",
+                         total_mutants=1, caught=1, missed=0, unviable=0, timeout=0, success=0,
+                         outcomes=[self.baseline, self.outcome])
+
+    def check_run(self, status=0):
+        (self.root / "outcomes.json").write_text(json.dumps(self.data))
+        mutations.check_run(self.root, self.expected, self.report, status)
+
+    def test_complete_catch(self):
+        self.check_run()
+        self.assertEqual(self.report["caught"], 1)
+        self.assertEqual(self.report["baseline"]["tests"], 1)
+
+    def test_missed_candidate_never_passes(self):
+        self.outcome["summary"] = "MissedMutant"
+        self.outcome["phase_results"][-1]["process_status"] = "Success"
+        (self.root / "log/mutant").write_text(test_events())
+        self.data.update(caught=0, missed=1)
+        self.assert_refusal("MUT-MISSED", self.check_run, 2)
+        self.assertEqual(self.report["missed"], 1)
+
+    def test_duplicate_and_omitted_outcomes_fail(self):
+        self.data["outcomes"] = [self.baseline]
+        self.assert_refusal("MUT-OUTPUT", self.check_run)
+        self.data["outcomes"] = [self.baseline, self.outcome, self.outcome]
+        self.assert_refusal("MUT-OUTPUT", self.check_run)
+
+    def test_invalid_json_and_candidate_span_fail(self):
+        for payload in ('', 'garbage', '{"x": 1, "x": 2}', '[NaN]'):
+            with self.subTest(payload=payload):
+                self.assert_refusal("MUT-OUTPUT", mutations.load_json, payload, "list")
+        bad = dict(MUTANT, span={"start": {"line": 2, "column": 5}, "end": {"line": 1, "column": 5}})
+        for value in ([bad], [MUTANT, MUTANT], [{}], {"items": []}):
+            self.assert_refusal("MUT-OUTPUT", mutations.candidate_map, value, PACKAGE)
+
+    def test_report_cannot_claim_a_catch_after_an_aborted_or_skipped_run(self):
+        for log, code in [
+            ("SIGKILL [0s] (1/1) sample::boundary transition", "MUT-RESOURCE"),
+            ("TIMEOUT [10s] (1/1) sample::boundary transition", "MUT-TIMEOUT"),
+            ("ABORT [0s] (1/1) sample::boundary transition", "MUT-RUNNER"),
+            (test_events("failed").replace("test result: FAILED.", "aborted"), "MUT-RUNNER"),
+            (test_events("failed", name="different"), "MUT-RUNNER"),
+            ("", "MUT-OUTPUT"),
+        ]:
+            with self.subTest(code=code, log=log[:20]):
+                (self.root / "log/mutant").write_text(log)
+                self.assert_refusal(code, self.check_run)
+
+    def test_process_failure_never_counts_as_a_catch(self):
+        for status, code in [
+            ("Timeout", "MUT-TIMEOUT"), ({"Signalled": 9}, "MUT-RESOURCE"),
+            ({"Failure": 101}, "MUT-BUILD"), ({"Failure": 4}, "MUT-RUNNER"),
+            ({"Failure": 105}, "MUT-RUNNER"), ("Other", "MUT-RUNNER"),
+        ]:
+            with self.subTest(status=status):
+                self.outcome["phase_results"][-1]["process_status"] = status
+                self.assert_refusal(code, self.check_run)
+        self.outcome["phase_results"] = [phase("Build", {"Failure": 101})]
+        self.outcome["summary"] = "Unviable"
+        self.assert_refusal("MUT-BUILD", self.check_run)
+
+    def test_wrong_version_counters_or_exit_refuse(self):
+        self.data["cargo_mutants_version"] = "0.0.0"
+        self.assert_refusal("MUT-OUTPUT", self.check_run)
+        self.data["cargo_mutants_version"] = mutations.VERSION
+        self.data["caught"] = 2
+        self.assert_refusal("MUT-OUTPUT", self.check_run)
+        self.data["caught"] = 1
+        self.assert_refusal("MUT-OUTPUT", self.check_run, 2)
+        self.assert_refusal("MUT-RUNNER", self.check_run, 70)
+
+
+@unittest.skipUnless(sys.platform in ("darwin", "linux"), "needs Darwin or Linux process accounting")
+class WatchdogTests(RefusalTests):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.pid_file = self.root / "pids"
+
+    def run_guard(self, script, seconds=3, limit=2 * 1024 * 1024):
+        return mutations.guarded([sys.executable, "-c", script], self.root, os.environ,
+                                 subprocess.DEVNULL, subprocess.DEVNULL, "watchdog test", seconds, limit)
+
+    def assert_children_stopped(self):
+        child, group, session = map(int, self.pid_file.read_text().split())
+        self.assertEqual(child, group)
+        self.assertNotEqual(child, session)
+        row = mutations.process_table().get(child)
+        self.assertTrue(row is None or row[3].startswith("Z"), row)
+
+    def child_script(self, work, wait=True):
+        grandchild = (
+            "import os, signal, time; os.setpgid(0, 0); "
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN); "
+            f"open({str(self.pid_file)!r}, 'w').write(f'{{os.getpid()}} {{os.getpgrp()}} {{os.getsid(0)}}'); "
+            + work
+        )
+        parent = f"import pathlib, subprocess, sys, time; p = subprocess.Popen([sys.executable, '-c', {grandchild!r}]); "
+        if wait:
+            return parent + "p.wait()"
+        return parent + f"f = pathlib.Path({str(self.pid_file)!r});\nwhile not f.exists(): time.sleep(0.01)"
+
+    def test_test_process_in_other_group_is_capped_by_memory(self):
+        script = self.child_script("memory = bytearray(96 * 1024 * 1024); time.sleep(9)")
+        self.assert_refusal("MUT-RESOURCE", self.run_guard, script, 5, 48 * 1024)
+        self.assert_children_stopped()
+
+    def test_deadline_kills_a_descendant_that_ignores_sigterm(self):
+        script = self.child_script("time.sleep(9)")
+        self.assert_refusal("MUT-TIMEOUT", self.run_guard, script, 1)
+        self.assert_children_stopped()
+
+    def test_detached_process_group_cannot_leak_after_parent_exit(self):
+        script = self.child_script("time.sleep(9)", wait=False)
+        self.assert_refusal("MUT-RUNNER", self.run_guard, script)
+        self.assert_children_stopped()
+
+    def test_watchdog_allows_a_bounded_process(self):
+        self.assertEqual(self.run_guard("print('ok')"), 0)
+
+    def test_cannot_start_without_accounting(self):
+        with patch.object(mutations, "process_table", side_effect=OSError), patch.object(subprocess, "Popen") as spawn:
+            self.assert_refusal("MUT-WATCHDOG", self.run_guard, "print('unreachable')")
+        spawn.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

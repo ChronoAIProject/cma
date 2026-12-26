@@ -50,6 +50,7 @@ pub enum ResourceActor {
 impl ResourceActor {
     /// Structural attribution only. Authentication must verify any delegation
     /// before constructing a trusted CallerContext or authorizing execution.
+    // formal: core — Attribute only nonblank human or API subjects with an absent or valid delegation ID. | resource_access::identity::ordinary
     pub fn ordinary_subject(&self) -> Option<&SubjectId> {
         let (kind, subject, delegation) = match self {
             Self::Human { subject } => (ActorKind::Human, Some(subject), None),

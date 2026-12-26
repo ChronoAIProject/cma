@@ -51,6 +51,17 @@ class PublicTreeTests < Minitest::Test
     end
   end
 
+  def test_only_the_crate_change_skill_can_use_the_agents_root
+    %w[.agents/skills/cma-crate-change/SKILL.md .agents/skills/cma-crate-change/lib/check.py].each do |path|
+      assert_nil PublicTree.violation(path, ""), path
+    end
+    %w[.agents .agents/README.md .agents/skills/other/SKILL.md .agents/skills/cma-crate-change-copy/SKILL.md].each do |path|
+      assert_equal "only the CMA crate change skill is allowed under .agents", PublicTree.violation(path, ""), path
+    end
+    assert_equal "unlisted repository root path", PublicTree.violation("scratch/report.txt", "")
+    assert_equal "unlisted repository root path", PublicTree.violation("README.md/extra", "")
+  end
+
   def test_component_build_recipes_are_permitted
     PublicTree::DOCKERFILES.each { |path| assert_nil PublicTree.violation(path, "FROM scratch\n") }
     refute_nil PublicTree.violation("docker/api/Dockerfile", "FROM scratch\n")
