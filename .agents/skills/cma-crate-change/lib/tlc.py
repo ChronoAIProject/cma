@@ -16,10 +16,33 @@ import time
 VERSION = PINS["tlc-release"]
 SHA256 = DATA["artifacts"]["common"]["tlc"][1]
 
-INVARIANT = re.compile(r"Error: Invariant (\w+) is violated")
-TEMPORAL = re.compile(r"Temporal property (\w+) was violated")
-STATES = re.compile(r"(?<![-\w,.])(\d{1,3}(?:,\d{3})+|\d+) distinct states? found\b")
+NUM = r"(?:0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)"
 COMPLETE = "Model checking completed. No error has been found."
+COMPLETE_LINE = re.compile(r"(?m)^Model checking completed\. No error has been found\.\s*$")
+INVARIANT_BEHAVIOR = re.compile(r"(?m)^Error: Invariant (\w+) is violated\.\s*$")
+INVARIANT_INITIAL = re.compile(r"(?m)^Error: Invariant (\w+) is violated by the initial state(?::|\.)?\s*$")
+TEMPORAL_NAMED = re.compile(r"(?m)^(?:Error: )?Temporal property (\w+) was violated\.?\s*$")
+TEMPORAL_PLURAL = re.compile(r"(?m)^Error: Temporal properties were violated\.?\s*$")
+VERDICT_LINES = (COMPLETE_LINE, INVARIANT_BEHAVIOR, INVARIANT_INITIAL, TEMPORAL_NAMED, TEMPORAL_PLURAL)
+ERROR_LINE = re.compile(r"(?m)^[ \t]*Error:.*$")
+BEHAVIOR_HEADER = re.compile(r"^Error: The behavior up to this point is:\s*$")
+COUNTER_EXAMPLE = re.compile(r"^Error: The following behavior constitutes a counter-example:\s*$")
+BACK_TO_STATE = re.compile(r"^Error: Back to state \d+(?::.*|\.)?\s*$")
+STUTTERING = re.compile(r"^Error: Stuttering\.?\s*$")
+INIT_PREFIX = "Finished computing initial states:"
+INIT_SUMMARY = re.compile(rf"^Finished computing initial states:\s*({NUM}) distinct states? generated\b.*$")
+PROGRESS_LINE = re.compile(
+    rf"^Progress\(\d+\) at [^\r\n]+?:\s*({NUM}) states? generated(?: \({NUM} s/min\))?,"
+    rf"\s*({NUM}) distinct states? found(?: \({NUM} ds/min\))?,"
+    rf"\s*({NUM}) states? left on queue\.?\s*$"
+)
+SUMMARY_LINE = re.compile(
+    rf"^({NUM}) states? generated,\s*({NUM}) distinct states? found,\s*({NUM}) states? left on queue\.?\s*$"
+)
+STATS_LIKE = re.compile(
+    r"(?:^Progress\(|distinct states? found|states? generated|states? left on queue)",
+    re.IGNORECASE,
+)
 
 
 def tools():
@@ -52,22 +75,112 @@ def blocked(case):
                   None, case.control, False)
 
 
-def verdict(output, rc, properties):
+def _unexpected_error_lines(output, allowed_patterns):
+    for match in ERROR_LINE.finditer(output):
+        line = match.group(0).strip()
+        if not any(pattern.fullmatch(line) for pattern in allowed_patterns):
+            return True
+    return False
+
+
+def verdict(output, rc, properties, invariants):
     if rc is None:
         return "timeout", None
-    if rc == 0 and COMPLETE in output:
-        return "pass", None
+    # TLC emits verdicts at the start of a line and before its final totals.
+    final_seen = False
+    for raw_line in output.splitlines():
+        line = raw_line.lstrip(" \t")
+        if (line != raw_line or final_seen) and any(pattern.fullmatch(line) for pattern in VERDICT_LINES):
+            return "tlc-error", None
+        final_seen = final_seen or SUMMARY_LINE.fullmatch(line) is not None
+    if rc == 0:
+        if (len(COMPLETE_LINE.findall(output)) == 1 and not ERROR_LINE.search(output)
+                and not TEMPORAL_NAMED.search(output)):
+            return "pass", None
+        return "tlc-error", None
     if rc == 12:
-        matches = set(INVARIANT.findall(output))
+        if COMPLETE_LINE.search(output) or TEMPORAL_NAMED.search(output) or TEMPORAL_PLURAL.search(output):
+            return "tlc-error", None
+        initial = INVARIANT_INITIAL.findall(output)
+        matches = initial + INVARIANT_BEHAVIOR.findall(output)
         if len(matches) == 1:
-            return "violation", next(iter(matches))
+            rule = matches[0]
+            allowed = (INVARIANT_INITIAL,) if initial else (INVARIANT_BEHAVIOR, BEHAVIOR_HEADER)
+            if rule in invariants and not _unexpected_error_lines(output, allowed):
+                return "violation", rule
+        return "tlc-error", None
     if rc == 13:
-        matches = set(TEMPORAL.findall(output))
+        if (COMPLETE_LINE.search(output) or INVARIANT_BEHAVIOR.search(output)
+                or INVARIANT_INITIAL.search(output)):
+            return "tlc-error", None
+        matches = TEMPORAL_NAMED.findall(output)
+        unnamed = len(TEMPORAL_PLURAL.findall(output))
+        if unnamed > 1:
+            return "tlc-error", None
         if len(matches) == 1:
-            return "violation", next(iter(matches))
-        if not matches and len(properties) == 1 and "Temporal properties were violated" in output:
-            return "violation", properties[0]
+            rule = matches[0]
+            if rule not in properties:
+                return "tlc-error", None
+        elif not matches and unnamed == 1 and len(properties) == 1:
+            rule = properties[0]
+        else:
+            return "tlc-error", None
+        allowed = (
+            re.compile(rf"^Error: Temporal property {re.escape(rule)} was violated\.?$"),
+            TEMPORAL_PLURAL,
+            BEHAVIOR_HEADER,
+            COUNTER_EXAMPLE,
+            BACK_TO_STATE,
+            STUTTERING,
+        )
+        if not _unexpected_error_lines(output, allowed):
+            return "violation", rule
     return "tlc-error", None
+
+
+def parse_states(output, status, rule, rc):
+    """Parse TLC progress/summary state counters; reject malformed or incomplete stats."""
+    init_states = None
+    last_progress = None
+    final_summary = None
+    for raw_line in output.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if line.startswith(INIT_PREFIX):
+            match = INIT_SUMMARY.match(line)
+            if match is None or init_states is not None or last_progress is not None or final_summary is not None:
+                return None, False
+            init_states = int(match.group(1).replace(",", ""))
+            continue
+        if not STATS_LIKE.search(line):
+            continue
+        summary = SUMMARY_LINE.fullmatch(line)
+        match = summary or PROGRESS_LINE.fullmatch(line)
+        if match is None or final_summary is not None:
+            return None, False
+        generated, distinct, queued = (int(group.replace(",", "")) for group in match.groups())
+        if distinct > generated or (init_states is not None and (init_states == 0 or distinct < init_states)):
+            return None, False
+        if last_progress is not None:
+            previous_generated, previous_distinct = last_progress
+            if generated < previous_generated or distinct < previous_distinct:
+                return None, False
+        if summary:
+            if queued > distinct:
+                return None, False
+            final_summary = (distinct, queued)
+        else:
+            last_progress = (generated, distinct)
+
+    if final_summary is not None:
+        distinct, queued = final_summary
+        return distinct, status != "pass" or queued == 0
+    if (last_progress is None and rc == 12 and status == "violation" and rule
+            and (init_states is None or init_states > 0)
+            and any(m.group(1) == rule for m in INVARIANT_INITIAL.finditer(output))):
+        return 1, True
+    return None, False
 
 
 def run(java, jar, entry, model, case, folder):
@@ -100,12 +213,9 @@ def run(java, jar, entry, model, case, folder):
         shutil.rmtree(temp)
     seconds = round(time.monotonic() - start, 2)
     output = log.read_text(encoding="utf-8", errors="replace")
-    status, rule = verdict(output, rc, case.properties)
-    counts = STATES.findall(output)
-    count = int(counts[-1].replace(",", "")) if counts else None
-    if count is None and status == "violation" and "is violated by the initial state" in output:
-        count = 1
-    ok = count is not None and count > 0 and (
+    status, rule = verdict(output, rc, case.properties, case.invariants)
+    count, stats_ok = parse_states(output, status, rule, rc)
+    ok = stats_ok and count is not None and count > 0 and (
         (status == "pass" and case.expected is None)
         or (status == "violation" and rule == case.expected)
     )

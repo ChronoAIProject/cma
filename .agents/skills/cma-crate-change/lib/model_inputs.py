@@ -76,6 +76,11 @@ def prefixes(data, key):
     return tuple(values)
 
 
+def valid_constant_value(value):
+    return (isinstance(value, str) and bool(value) and value == value.strip()
+            and "\n" not in value and "\r" not in value)
+
+
 def broader_map(data):
     mapping = data.get("broader_constants", {})
     if not isinstance(mapping, dict):
@@ -84,8 +89,7 @@ def broader_map(data):
         if not isinstance(key, str) or not OPERATOR.fullmatch(key) or not isinstance(rules, dict) or not rules:
             raise ValueError(f"Invalid broader_constants mapping for {key!r}")
         for narrow, broad in rules.items():
-            if (not isinstance(narrow, str) or not narrow.strip() or "\n" in narrow or "\r" in narrow
-                    or not isinstance(broad, str) or not broad.strip() or "\n" in broad or "\r" in broad):
+            if not valid_constant_value(narrow) or not valid_constant_value(broad):
                 raise ValueError(f"Invalid broader_constants values for {key}")
     return mapping
 
@@ -157,8 +161,8 @@ class Case:
 
 def constants(values):
     if not isinstance(values, dict) or any(
-            not isinstance(key, str) or not OPERATOR.fullmatch(key) or not isinstance(value, str)
-            or not value.strip() or "\n" in value or "\r" in value for key, value in values.items()):
+            not isinstance(key, str) or not OPERATOR.fullmatch(key) or not valid_constant_value(value)
+            for key, value in values.items()):
         raise ValueError("Expected TLC constant names and single-line values")
     return values
 
@@ -192,6 +196,8 @@ def read_case(data, defaults):
         raise ValueError(f"{name} refers to unknown constants")
     invariants = operators(data, "invariants")
     properties = operators(data, "properties")
+    if set(invariants) & set(properties):
+        raise ValueError(f"{name} cannot list the same operator as invariant and property")
     expected = data["expected"]
     if not (invariants or properties) or (
             expected is not None and (not isinstance(expected, str) or expected not in invariants + properties)):
@@ -229,7 +235,8 @@ def validate_control(model, case, rows):
     if model.control_match == "exact":
         matched = not extra and (case.invariants, case.properties) == (control.invariants, control.properties)
     else:
-        matched = (case.expected in control.invariants + control.properties and
+        control_rules = control.invariants if case.expected in case.invariants else control.properties
+        matched = (case.expected in control_rules and
                    all(model.broader_constants.get(key, {}).get(differences[key][0]) == differences[key][1]
                        for key in extra))
     if not matched:

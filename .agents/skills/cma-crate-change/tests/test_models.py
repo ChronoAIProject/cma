@@ -206,6 +206,7 @@ class ModelInputsValidationTests(unittest.TestCase):
             lambda d: d.update(broader_constants={"Deaths": ["TRUE"]}),
             lambda d: d.update(broader_constants={"Deaths": {"FALSE": 1}}),
             lambda d: d.update(broader_constants={"Deaths": {"FALSE": "TRUE\n"}}),
+            lambda d: d.update(broader_constants={"Deaths": {"FALSE": " TRUE"}}),
             lambda d: d.update(broader_constants={"bad-name": {"FALSE": "TRUE"}}),
         )
         for idx, mutate in enumerate(mutations):
@@ -235,6 +236,8 @@ class ModelInputsValidationTests(unittest.TestCase):
             {"version": 1, "constants": {}, "cases": [{**valid_case, "check_deadlock": True}]},
             {"version": 1, "constants": {}, "cases": [{**valid_case, "invariants": ["InvSafe", "InvSafe"]}]},
             {"version": 1, "constants": {}, "cases": [{**valid_case, "properties": ["Prop", "Prop"]}]},
+            {"version": 1, "constants": {}, "cases": [{**valid_case, "properties": ["InvSafe"]}]},
+            {"version": 1, "constants": {"G": "TRUE "}, "cases": [valid_case]},
             {"version": 1, "constants": {"G": "TRUE"}, "cases": [{**valid_case, "variants": ["G", "G"]}]},
             {"version": 1, "constants": {}, "cases": [{**valid_case, "expected": 1}]},
             {"version": 1, "constants": {}, "cases": [{**valid_case, "deep": 1}]},
@@ -260,6 +263,29 @@ class ModelInputsValidationTests(unittest.TestCase):
         write_text(self.root, entry["cases"], "[]\n")
         with self.assertRaises(ValueError):
             model_inputs.load_cases(self.root, reg)
+
+    def test_covering_control_requires_same_rule_kind_and_mapped_constants(self):
+        cases = synthetic_cases(include_deep=False)
+        cases["constants"]["Breadth"] = "FALSE"
+        control = cases["cases"][0]
+        variant = cases["cases"][1]
+        control["constants"]["Breadth"] = "TRUE"
+        entry = synthetic_entry(
+            "demo", "worker", control_match="covering",
+            broader_constants={"Breadth": {"FALSE": "TRUE"}},
+        )
+        reg = self.write_model(entry, cases)
+        self.assertEqual(model_inputs.load_cases(self.root, reg)[variant["id"]].control, control["id"])
+        for changes in (
+            {"invariants": [], "properties": ["InvSafe", "PropLive"]},
+            {"constants": {"Breadth": "OTHER"}},
+            {"constants": {"Breadth": "TRUE", "MaxSteps": "4"}},
+        ):
+            with self.subTest(changes=changes):
+                doc = {**cases, "cases": [{**control, **changes}, variant]}
+                self.write_model(entry, doc)
+                with self.assertRaisesRegex(ValueError, "mismatched control"):
+                    model_inputs.load_cases(self.root, reg)
 
 
 class RealGitModelsSelectionTests(unittest.TestCase):
@@ -373,8 +399,7 @@ class RealGitModelsSelectionTests(unittest.TestCase):
         with self.assertRaises(Refusal) as err:
             models.run(self.checkout, checks, failures)
         self.assertEqual(err.exception.code, "MODEL_SOURCE_DRIFT")
-        self.assertIn("MODEL_SOURCE_DRIFT", str(err.exception))
-        self.assertIn("MODEL_SOURCE_REFRESH_REQUIRED", str(err.exception))
+        self.assertEqual(str(err.exception), "alpha-model: api/crates/worker/src/lib.rs")
         self.assertEqual([r["code"] for r in err.exception.fields["additional_refusals"]],
                          ["MODEL_SOURCE_REFRESH_REQUIRED"])
 
@@ -481,16 +506,25 @@ class TlcRunnerTests(unittest.TestCase):
 
     def test_zero_and_malformed_distinct_states_never_pass(self):
         case = model_inputs.Case("base/check", None, False, (), None, {}, {"specification": "Spec"}, ("Inv",), ())
+        progress = "Progress(3) at 2026-12-27 06:00:00: 100 states generated (100 s/min), 50 distinct states found (50 ds/min), 10 states left on queue."
         for idx, (lines, expected_states, expected_ok) in enumerate((
-            (["0 distinct states found", tlc.COMPLETE], 0, False),
+            (["0 distinct states found", tlc.COMPLETE], None, False),
             (["0 states generated, 0 distinct states found, 0 states left on queue.", tlc.COMPLETE], 0, False),
             (["-5 distinct states found", tlc.COMPLETE], None, False),
             ([", distinct states found", tlc.COMPLETE], None, False),
             (["0.5 distinct states found", tlc.COMPLETE], None, False),
             (["1,23 distinct states found", tlc.COMPLETE], None, False),
+            (["+5 distinct states found", tlc.COMPLETE], None, False),
+            (["05 distinct states found", tlc.COMPLETE], None, False),
+            (["0 states generated, 5 distinct states found, 0 states left on queue.", tlc.COMPLETE], None, False),
+            (["10 states generated, 5 distinct states found, 3 states left on queue.", tlc.COMPLETE], 5, False),
+            ([progress, tlc.COMPLETE], None, False),
+            ([progress, tlc.COMPLETE, "100 states generated, -5 distinct states found, 0 states left on queue."], None, False),
             ([tlc.COMPLETE], None, False),
-            (["1 distinct state found", tlc.COMPLETE], 1, True),
-            (["100 distinct states found", "9,864,491 distinct states found", tlc.COMPLETE], 9864491, True),
+            (["Finished computing initial states: 1 distinct state generated at 2026-12-27 06:00:00.",
+              tlc.COMPLETE, "1 states generated, 1 distinct state found, 0 states left on queue."], 1, True),
+            ([progress, tlc.COMPLETE,
+              "10,000,000 states generated, 9,864,491 distinct states found, 0 states left on queue."], 9864491, True),
         )):
             with self.subTest(idx=idx, lines=lines):
                 stub = self.make_stub(f"stub_{idx}", lines, 0)
@@ -500,21 +534,161 @@ class TlcRunnerTests(unittest.TestCase):
 
     def test_violation_counts_and_initial_state_violation(self):
         case = model_inputs.Case("break/v", "InvSafe", False, ("G",), "base/check",
-                                 {"G": "FALSE"}, {"specification": "Spec"}, ("InvSafe",), ())
+                                 {"G": "FALSE"}, {"specification": "Spec"}, ("InvSafe", "OtherInv"), ("PropLive",))
         # 0 distinct states on violation -> ok=False
-        s_zero = self.make_stub("viol_zero", ["0 distinct states found", "Error: Invariant InvSafe is violated."], 12)
+        s_zero = self.make_stub(
+            "viol_zero",
+            ["Error: Invariant InvSafe is violated.", "0 states generated, 0 distinct states found, 0 states left on queue."],
+            12,
+        )
         res_zero = tlc.run(s_zero, "/fake/tlc.jar", self.entry, self.model, case, self.root / "viol_zero")
         self.assertEqual((res_zero.status, res_zero.rule, res_zero.states, res_zero.ok), ("violation", "InvSafe", 0, False))
 
         # Initial-state violation without count line -> count=1, ok=True
-        s_init = self.make_stub("viol_init", ["Error: Invariant InvSafe is violated by the initial state."], 12)
+        s_init = self.make_stub(
+            "viol_init",
+            ["Finished computing initial states: 1 distinct state generated at 2026-12-27 06:00:00.",
+             "Error: Invariant InvSafe is violated by the initial state:"],
+            12,
+        )
         res_init = tlc.run(s_init, "/fake/tlc.jar", self.entry, self.model, case, self.root / "viol_init")
         self.assertEqual((res_init.status, res_init.rule, res_init.states, res_init.ok), ("violation", "InvSafe", 1, True))
 
-        # Unexpected invariant violated -> ok=False
-        s_wrong = self.make_stub("viol_wrong", ["4 distinct states found", "Error: Invariant OtherInv is violated."], 12)
+        # Initial-state violation with malformed stats line -> ok=False
+        s_init_bad = self.make_stub(
+            "viol_init_bad",
+            ["Error: Invariant InvSafe is violated by the initial state:", "-5 distinct states found"],
+            12,
+        )
+        res_init_bad = tlc.run(s_init_bad, "/fake/tlc.jar", self.entry, self.model, case, self.root / "viol_init_bad")
+        self.assertEqual((res_init_bad.states, res_init_bad.ok), (None, False))
+
+        # Unexpected registered invariant violated -> ok=False
+        s_wrong = self.make_stub(
+            "viol_wrong",
+            ["Error: Invariant OtherInv is violated.",
+             "Error: The behavior up to this point is:",
+             "10 states generated, 4 distinct states found, 2 states left on queue."],
+            12,
+        )
         res_wrong = tlc.run(s_wrong, "/fake/tlc.jar", self.entry, self.model, case, self.root / "viol_wrong")
         self.assertEqual((res_wrong.status, res_wrong.rule, res_wrong.states, res_wrong.ok), ("violation", "OtherInv", 4, False))
+
+        # Realistic temporal property violation with plural message and lasso trace -> ok=True
+        prop_case = model_inputs.Case("break/live", "PropLive", False, ("G",), "base/check",
+                                      {"G": "FALSE"}, {"specification": "Spec"}, ("InvSafe",), ("PropLive",))
+        s_prop = self.make_stub(
+            "viol_prop",
+            ["Error: Temporal properties were violated.",
+             "Error: The following behavior constitutes a counter-example:",
+             "Error: Back to state 1: <Next line 10>",
+             "Checking temporal properties for the complete state space with 12 total distinct states at (2026-12-27 06:00:00)",
+             "25 states generated, 12 distinct states found, 0 states left on queue."],
+            13,
+        )
+        res_prop = tlc.run(s_prop, "/fake/tlc.jar", self.entry, self.model, prop_case, self.root / "viol_prop")
+        self.assertEqual((res_prop.status, res_prop.rule, res_prop.states, res_prop.ok), ("violation", "PropLive", 12, True))
+
+    def test_contradictory_verdicts_cannot_satisfy_a_case(self):
+        invariant = "Error: Invariant InvSafe is violated."
+        initial = "Error: Invariant InvSafe is violated by the initial state:"
+        temporal = "Error: Temporal properties were violated."
+        summary = "6 states generated, 3 distinct states found, 0 states left on queue."
+        for idx, (expected, rc, lines) in enumerate((
+            (None, 0, [tlc.COMPLETE, invariant, summary]),
+            (None, 0, [tlc.COMPLETE, "  Error: Deadlock reached.", summary]),
+            (None, 0, [tlc.COMPLETE, tlc.COMPLETE, summary]),
+            (None, 0, [tlc.COMPLETE, "  " + tlc.COMPLETE, summary]),
+            (None, 0, ["  " + tlc.COMPLETE, summary]),
+            (None, 0, [tlc.COMPLETE, "  Temporal property PropLive was violated.", summary]),
+            ("InvSafe", 12, [invariant, tlc.COMPLETE, summary]),
+            ("InvSafe", 12, [invariant, "  " + tlc.COMPLETE, summary]),
+            ("InvSafe", 12, [invariant, "  " + invariant, summary]),
+            ("InvSafe", 12, [invariant, "Error: Invariant OtherInv is violated.", summary]),
+            ("InvSafe", 12, [initial, invariant]),
+            ("InvSafe", 12, [initial, "  " + initial]),
+            ("InvSafe", 12, [initial, "Error: The behavior up to this point is:"]),
+            ("InvSafe", 12, [invariant, "Error: Deadlock reached.", summary]),
+            ("InvSafe", 12, [invariant, temporal, summary]),
+            ("InvSafe", 13, ["Error: Temporal property InvSafe was violated.", summary]),
+            ("PropLive", 12, ["Error: Invariant PropLive is violated.", summary]),
+            ("PropLive", 13, [temporal, invariant, summary]),
+            ("PropLive", 13, [temporal, temporal, summary]),
+            ("PropLive", 13, [temporal, "  " + temporal, summary]),
+            ("PropLive", 13, ["Temporal property PropLive was violated.",
+                             "  Temporal property PropLive was violated.", summary]),
+            ("PropLive", 13, [temporal, "Error: Temporal property OtherProp was violated.", summary]),
+            ("PropLive", 13, [temporal, "Error: Deadlock reached.", summary]),
+            (None, -9, [tlc.COMPLETE, summary]),
+        )):
+            with self.subTest(rc=rc, lines=lines):
+                case = model_inputs.Case("test/check", expected, False, (), None, {},
+                                         {"specification": "Spec"}, ("InvSafe",), ("PropLive",))
+                stub = self.make_stub(f"bad_verdict_{idx}", lines, rc)
+                result = tlc.run(stub, "/fake/tlc.jar", self.entry, self.model, case, self.root / f"verdict_{idx}")
+                self.assertEqual((result.status, result.rule, result.ok), ("tlc-error", None, False))
+
+    def test_unnamed_temporal_violation_needs_exactly_one_property(self):
+        lines = ["Error: Temporal properties were violated.",
+                 "6 states generated, 3 distinct states found, 0 states left on queue."]
+        case = model_inputs.Case("test/live", "PropLive", False, (), None, {},
+                                 {"specification": "Spec"}, (), ("PropLive", "OtherProp"))
+        stub = self.make_stub("ambiguous_temporal", lines, 13)
+        result = tlc.run(stub, "/fake/tlc.jar", self.entry, self.model, case, self.root / "ambiguous")
+        self.assertEqual((result.status, result.rule, result.ok), ("tlc-error", None, False))
+
+    def test_final_totals_must_follow_the_verdict(self):
+        summary = "6 states generated, 3 distinct states found, 0 states left on queue."
+        for index, (rc, expected, verdict_line) in enumerate((
+            (0, None, tlc.COMPLETE),
+            (12, "InvSafe", "Error: Invariant InvSafe is violated."),
+            (12, "InvSafe", "Error: Invariant InvSafe is violated by the initial state:"),
+            (13, "PropLive", "Error: Temporal properties were violated."),
+        )):
+            with self.subTest(rc=rc, verdict=verdict_line):
+                case = model_inputs.Case("test/check", expected, False, (), None, {},
+                                         {"specification": "Spec"}, ("InvSafe",), ("PropLive",))
+                stub = self.make_stub(f"reordered_{index}", [summary, verdict_line], rc)
+                result = tlc.run(stub, "/fake/tlc.jar", self.entry, self.model, case, self.root / f"reordered_{index}")
+                self.assertFalse(result.ok)
+
+    def test_named_temporal_violation_identifies_one_of_multiple_properties(self):
+        case = model_inputs.Case("test/live", "PropLive", False, (), None, {},
+                                 {"specification": "Spec"}, (), ("OtherProp", "PropLive"))
+        lines = ["Temporal property PropLive was violated.",
+                 "6 states generated, 3 distinct states found, 0 states left on queue."]
+        stub = self.make_stub("named_temporal", lines, 13)
+        result = tlc.run(stub, "/fake/tlc.jar", self.entry, self.model, case, self.root / "named")
+        self.assertEqual((result.status, result.rule, result.states, result.ok),
+                         ("violation", "PropLive", 3, True))
+
+    def test_consistent_final_totals_and_first_state_exception(self):
+        invariant = "Error: Invariant InvSafe is violated."
+        initial = "Error: Invariant InvSafe is violated by the initial state:"
+        summary = "8 states generated, 4 distinct states found, 0 states left on queue."
+        later = "9 states generated, 5 distinct states found, 0 states left on queue."
+        progress = "Progress(3) at 2026-12-27 06:00:00: 9 states generated, 5 distinct states found, 2 states left on queue."
+        for idx, (lines, expected_count, ok) in enumerate((
+            ([invariant, summary], 4, True),
+            ([invariant], None, False),
+            ([invariant, progress], None, False),
+            ([invariant, summary, later], None, False),
+            ([invariant, progress, summary], None, False),
+            ([invariant, summary, progress, later], None, False),
+            ([invariant, "8 states generated, 4 distinct states found, 5 states left on queue."], None, False),
+            ([initial], 1, True),
+            ([initial, summary], 4, True),
+            ([initial, progress], None, False),
+            ([initial, "0 states generated, 0 distinct states found, 0 states left on queue."], 0, False),
+            ([initial, "Finished computing initial states: 0 distinct states generated at 2026-12-27 06:00:00."],
+             None, False),
+        )):
+            with self.subTest(lines=lines):
+                case = model_inputs.Case("test/initial", "InvSafe", False, (), None, {},
+                                         {"specification": "Spec"}, ("InvSafe",), ())
+                stub = self.make_stub(f"final_totals_{idx}", lines, 12)
+                result = tlc.run(stub, "/fake/tlc.jar", self.entry, self.model, case, self.root / f"totals_{idx}")
+                self.assertEqual((result.states, result.ok), (expected_count, ok))
 
     def test_timeout_is_never_ok(self):
         case = model_inputs.Case("base/slow", None, False, (), None, {}, {"specification": "Spec"}, ("Inv",), ())

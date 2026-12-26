@@ -1,13 +1,16 @@
 """Check model drift across import, local check, push and acceptance scopes."""
 
+from contextlib import contextmanager
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import model_drift
 from model_inputs import REGISTRY
+import models
 
 
 class ModelDriftTests(unittest.TestCase):
@@ -62,7 +65,8 @@ class ModelDriftTests(unittest.TestCase):
         self.prior = {key: (self.root / row["coverage"]).read_text()
                       for key, row in self.registration["models"].items()}
 
-    def plan(self, base=None, **options):
+    @contextmanager
+    def history(self, base):
         def prior_record(root, command, ref):
             self.assertEqual(command, "show")
             return self.prior[Path(ref).parent.name]
@@ -79,6 +83,10 @@ class ModelDriftTests(unittest.TestCase):
               patch.object(model_drift, "diff", return_value=self.source_diff),
               patch.object(model_drift, "tracked", side_effect=tracked),
               patch.object(model_drift, "ancestor", return_value=True)):
+            yield
+
+    def plan(self, base=None, **options):
+        with self.history(base):
             return model_drift.plan_models(self.root, base=base, **options)
 
     def codes(self, plan):
@@ -119,6 +127,34 @@ class ModelDriftTests(unittest.TestCase):
         report = self.plan(self.base, changed_paths=[], changed_crates=["unrelated"])
         self.assertEqual(report["selected"], [])
         self.assertEqual(self.codes(report), {"MODEL_SOURCE_DRIFT", "MODEL_SOURCE_REFRESH_REQUIRED"})
+
+    def test_acceptance_excludes_unrelated_execution_but_checks_source_drift(self):
+        self.snapshot_models()
+        self.drift_source()
+        tool = ".agents/skills/cma-crate-change/lib/tlc.py"
+        checkout = SimpleNamespace(root=self.root)
+        for paths, observed, codes in (
+            (["api/crates/worker/src/helper.rs"], set(), []),
+            ([tool], {tool}, ["MODEL_SOURCE_DRIFT"]),
+            ([str(self.source)], set(), ["MODEL_SOURCE_DRIFT", "MODEL_SOURCE_REFRESH_REQUIRED"]),
+        ):
+            with self.subTest(paths=paths, observed=observed):
+                self.observed = observed
+                selection = SimpleNamespace(base=self.base, head=self.base, paths=paths,
+                                            crates=["unrelated"], full=True)
+                with self.history(self.base):
+                    checks, source, refusals = models.selection(checkout, selection, "acceptance")
+                self.assertEqual(checks, [])
+                self.assertEqual(source[0]["status"], "drift")
+                self.assertEqual([refusal["code"] for refusal in refusals], codes)
+
+    def test_acceptance_validates_edited_model_outside_the_named_crate(self):
+        self.snapshot_models()
+        cases = self.folder / "cases.json"
+        self.write(cases, "[]")
+        self.observed = {str(cases)}
+        with self.assertRaisesRegex(ValueError, "schema version"):
+            self.plan(self.base, changed_crates=["unrelated"], select_crates_only=True)
 
     def test_changed_registration_and_shared_tool_select_with_narrowed_paths(self):
         self.snapshot_models()

@@ -37,15 +37,15 @@ def selection(checkout, scope, mode):
                   if not (checkout.root / rel).is_file()]
         if absent:
             missing[key] = absent
-    changed_paths = [] if mode == "acceptance" else scope.paths
     report = plan_models(
         checkout.root,
         base=scope.base,
         head=scope.head,
-        changed_paths=changed_paths,
+        changed_paths=scope.paths,
         changed_crates=scope.crates,
         force_all=mode == "push" or scope.full and mode != "acceptance",
         allow_missing=bool(missing),
+        select_crates_only=mode == "acceptance",
     )
     checks = []
     for key in sorted(report["selected"]):
@@ -85,13 +85,12 @@ def selection(checkout, scope, mode):
 
 def run(checkout, plan, refusals):
     if refusals:
-        if len(refusals) == 1:
-            raise Refusal(refusals[0]["code"], refusals[0]["detail"])
         primary = refusals[0]
         additional = [item if "fix" in item else diagnostic(Refusal(item["code"], item["detail"]))
                       for item in refusals[1:]]
-        summary = "\n".join(f"[{item['code']}] {item['detail']}" for item in refusals)
-        raise Refusal(primary["code"], summary, additional_refusals=additional)
+        if additional:
+            raise Refusal(primary["code"], primary["detail"], additional_refusals=additional)
+        raise Refusal(primary["code"], primary["detail"])
     with TemporaryDirectory(prefix="cma-tlc-") as folder:
         data = run_models(checkout.root, folder, [row["id"] for row in plan],
                           include_deep=any(row.get("include_deep") for row in plan))
@@ -100,7 +99,8 @@ def run(checkout, plan, refusals):
             require(cases, "MODEL-CASE", f"{model}: no model case executed")
             for case in cases:
                 if not case["ok"]:
-                    failed.append(f"{model}/{case['case']}: {case['status']} {case['rule']}")
+                    suffix = f" ({case['rule']})" if case["rule"] else ""
+                    failed.append(f"{model}/{case['case']}: {case['status']}{suffix}")
                 case.pop("log", None)
                 case.pop("seconds", None)
         if failed:

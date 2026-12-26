@@ -272,7 +272,8 @@ def changes_since(root, base, head, include_worktree):
 
 
 def plan_models(root, *, base=None, head="HEAD", changed_paths=None, changed_crates=(),
-                include_worktree=True, force_all=False, inputs_root=None, allow_missing=False):
+                include_worktree=True, force_all=False, inputs_root=None, allow_missing=False,
+                select_crates_only=False):
     """Return selected model IDs, source comparisons and gate refusals."""
     root = Path(root).resolve()
     inputs = Path(inputs_root).resolve() if inputs_root is not None else root
@@ -301,15 +302,17 @@ def plan_models(root, *, base=None, head="HEAD", changed_paths=None, changed_cra
         crates = set(record["crates"]) | set(prior["crates"] if prior else ())
         prefixes = tuple(f"{CRATES}/{crate}/" for crate in sorted(crates))
         folder = str(model.cases.parent)
-        check_model = (all_models or completes_import or bool(crates.intersection(changed_crates))
-                       or any(path.startswith(prefixes) for path in paths)
-                       or any(path.startswith(folder + "/") for path in checked_paths))
+        selected_crate = bool(crates.intersection(changed_crates))
+        check_inputs = (all_models or completes_import or selected_crate
+                        or any(path.startswith(folder + "/") for path in checked_paths)
+                        or (not select_crates_only and any(path.startswith(prefixes) for path in paths)))
         cases_present = True if not allow_missing else (
             (inputs / model.cases).is_file() and (inputs / model.entry).is_file()
         )
-        if check_model and cases_present:
+        if check_inputs and cases_present:
             load_cases(inputs, model)
-            selected.append(name)
+            if not select_crates_only or selected_crate:
+                selected.append(name)
         touched = checked_paths.intersection(files.keys() | prior_files.keys())
         affected = touched | (prior_files.keys() - files.keys())
         if prior is not None:
@@ -319,7 +322,7 @@ def plan_models(root, *, base=None, head="HEAD", changed_paths=None, changed_cra
         reports.append(receipt)
         if receipt["status"] == "missing":
             refusals.append({"code": "MODEL_SOURCE_ANCHOR_MISSING", "model": name})
-        elif receipt["status"] == "drift" and (check_model or moved or touched):
+        elif receipt["status"] == "drift" and (check_inputs or moved or touched):
             refusals.append({"code": "MODEL_SOURCE_DRIFT", "model": name,
                              "files": [row["file"] for row in receipt["changed"]]})
         if prior is not None and affected and (not moved or str(model.coverage) not in checked_paths):
