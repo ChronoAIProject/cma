@@ -336,3 +336,42 @@ class SuiteOwnership(unittest.TestCase):
                 suites, pending = selected(self.checkout, self.packages, selection, "agreement")
                 self.assertEqual(suites, [probe])
                 self.assertEqual(pending, [])
+
+    def search(self, **fields):
+        suite = dict(self.probe, id="search", phase="exploration", package="worker", owners=["worker"],
+                     storage=True, agreement=["write"])
+        suite.update(fields)
+        return suite
+
+    def test_agreement_change_reselects_the_dependent_search(self):
+        search = self.search()
+        self.write(self.registry, [search, self.search(id="local", storage=False, agreement=[])], [])
+        for host in ("worker", "ledger"):
+            selection = SimpleNamespace(crates=[host], affected=[])
+            suites, pending = selected(self.checkout, self.packages, selection, "exploration")
+            self.assertEqual([row["id"] for row in suites],
+                             ["write", "search"] if host == "ledger" else ["write", "local", "search"])
+            self.assertEqual(pending, [])
+
+    def test_open_store_rule_stops_a_cross_package_search_before_execution(self):
+        from registered_checks import run
+
+        self.write(self.registry, [self.search()], [])
+        self.write(self.local, [self.probe], [self.rule, dict(self.rule, checks=[], rule="Compare writes")])
+        selection = SimpleNamespace(crates=["worker"], affected=[])
+        for phase in ("agreement", "exploration"):
+            with self.subTest(phase=phase):
+                with self.assertRaisesRegex(Refusal, "ledger: Compare writes") as refused:
+                    run(self.checkout, self.packages, selection, phase, {})
+                self.assertEqual(refused.exception.code, "SUITE-MISSING")
+
+    def test_search_runs_all_required_store_checks_once(self):
+        self.write(self.registry, [self.search()], [])
+        extra = dict(self.probe, id="read", tests=["read_back"])
+        self.write(self.local, [self.probe, extra], [dict(self.rule, checks=["write", "read"])])
+        selection = SimpleNamespace(crates=[], affected=["worker"])
+        for phase in ("agreement", "exploration"):
+            suites, pending = selected(self.checkout, self.packages, selection, phase)
+            expected = ["read", "write"] + (["search"] if phase == "exploration" else [])
+            self.assertEqual([row["id"] for row in suites], expected)
+            self.assertEqual(pending, [])

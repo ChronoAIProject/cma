@@ -43,7 +43,11 @@ A test ID includes its package and integration target.
 Set `storage` to `true` for an exploration that depends on store behavior.
 Supply `agreement` as the prerequisite suite IDs. Each prerequisite must name
 an `agreement` check. The tool runs those checks before the search, including
-when diagnosing exploration on its own.
+when diagnosing exploration on its own. A change to the package that hosts
+an agreement check or owns its rule also selects the searches that rely on
+it, even across packages with no Cargo dependency. Register the other
+required agreement checks for each store owner. An open store requirement
+blocks the search before any test runs.
 
 The check has to find and execute every named positive case and control. A
 control is a test that passes because it detected the intended bad result in

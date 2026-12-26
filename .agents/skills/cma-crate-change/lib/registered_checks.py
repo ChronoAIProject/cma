@@ -96,14 +96,33 @@ def catalog(checkout, packages):
 def selected(checkout, packages, selection, phase):
     cases, requirements = catalog(checkout, packages)
     owners = set(selection.crates) | set(selection.affected)
-    ids = set()
-    for key, row in cases.items():
-        if row.get("package") not in owners and not owners.intersection(row["owners"]):
-            continue
-        if row["phase"] == phase:
-            ids.add(key)
-        if phase == "agreement" and row["phase"] == "exploration":
-            ids.update(row.get("agreement", []))
+    direct = {key for key, row in cases.items()
+              if row.get("package") in owners or owners.intersection(row["owners"])}
+    ids = {key for key in direct if cases[key]["phase"] == phase}
+    prerequisites = set()
+    if phase in {"agreement", "exploration"}:
+        # The test dependency can cross packages without a Cargo edge. A
+        # changed store selects its consumers, then all their prerequisites.
+        searches = {key for key, row in cases.items() if row["phase"] == "exploration"
+                    and (key in direct or direct.intersection(row.get("agreement", [])))}
+        prerequisites = {item for key in searches for item in cases[key].get("agreement", [])}
+        if phase == "exploration":
+            ids = searches
+        # Include other required checks of the store contract even in a
+        # standalone exploration. Do not pull in searches for unchanged stores.
+        stores = set()
+        while True:
+            new = {owner for key in prerequisites for owner in cases[key]["owners"]} - stores
+            if not new:
+                break
+            stores.update(new)
+            for rule in requirements:
+                if rule["phase"] == "agreement" and rule["owner"] in new:
+                    prerequisites.update(rule["checks"])
+        if phase == "agreement":
+            owners.update(stores)
+            ids.update(prerequisites)
+            prerequisites.clear()
     pending = []
     for rule in requirements:
         if rule["phase"] != phase or rule["owner"] not in owners:
@@ -112,8 +131,7 @@ def selected(checkout, packages, selection, phase):
         owned = {key for key in ids if rule["owner"] in cases[key]["owners"]}
         if not ids_for_rule or not ids_for_rule <= owned:
             pending.append(f"{rule['owner']}: {rule['rule']}")
-    agreement = {name for key in ids for name in cases[key].get("agreement", [])}
-    return [cases[key] for key in sorted(agreement)] + [cases[key] for key in sorted(ids)], pending
+    return [cases[key] for key in sorted(prerequisites) + sorted(ids)], pending
 
 
 def run_cases(checkout, suite):
