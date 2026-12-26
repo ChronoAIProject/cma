@@ -1,5 +1,6 @@
-//! Exercises the Guild event switch through configuration, the real binary,
-//! MongoDB and HTTP.
+//! Exercises the Guild runtime switch through configuration, the real
+//! binary, MongoDB and HTTP: what it needs before it serves, and the events
+//! it then takes.
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -10,11 +11,18 @@ use super::super::http;
 use super::service::{misconfigured, serving, unready, upstream};
 use super::{Fixture, StatusCode};
 use crate::store::guild_events::COLLECTION as EVENTS;
+use crate::store::guild_registrations::COLLECTION as REGISTRATIONS;
+use crate::store::guild_runs::COLLECTION as RUNS;
 
 const SHARES: &str = "CHRONO_GUILD_SHARES_ENABLED";
 const SWITCH: &str = "CHRONO_GUILD_RUNTIME_ENABLED";
 const RUNTIME_ID: &str = "CHRONO_GUILD_RUNTIME_ID";
 const SECRETS: &str = "CHRONO_GUILD_EVENT_SIGNING_SECRETS";
+const URL: &str = "CHRONO_GUILD_URL";
+const CLIENT_ID: &str = "CHRONO_GUILD_CLIENT_ID";
+const CLIENT_SECRET: &str = "CHRONO_GUILD_CLIENT_SECRET";
+/// An address nothing answers at.
+const GUILD: &str = "https://guild.invalid/";
 const ROUTE: &str = "/api/v1/guild/events";
 const RUNTIME: &str = "rtm_01kd2yq6v8w3x5z7a9b1c2d3e9";
 const WORKSPACE: &str = "wsp_01kd2yq6v8w3x5z7a9b1c2d3e4";
@@ -124,14 +132,31 @@ async fn exercise_guild_event_switch() {
         let reason = "CHRONO_GUILD_RUNTIME_ENABLED requires CHRONO_GUILD_EVENT_SIGNING_SECRETS";
         misconfigured(&fixture, &upstream, &set, reason).await;
     }
-    let on = [
+    // And where Guild is, over HTTPS, and the service account it is called
+    // as, all of it.
+    let taken = [
         (SHARES, "true"),
         (SWITCH, "true"),
         (RUNTIME_ID, RUNTIME),
         (SECRETS, both.as_str()),
     ];
-    // Then the schema step for what is kept of the events, before anything
-    // is served.
+    let client = (CLIENT_ID, "synthetic-guild-client");
+    for (more, missing) in [
+        (vec![], URL),
+        (vec![(URL, "http://guild.invalid/")], URL),
+        (vec![(URL, GUILD)], CLIENT_ID),
+        (vec![(URL, GUILD), client], CLIENT_SECRET),
+    ] {
+        let mut set = taken.to_vec();
+        set.extend(more);
+        let reason = format!("CHRONO_GUILD_RUNTIME_ENABLED requires {missing}");
+        misconfigured(&fixture, &upstream, &set, &reason).await;
+    }
+    let mut on = taken.to_vec();
+    on.extend([(URL, GUILD), client, (CLIENT_SECRET, "synthetic-value")]);
+    // Then the schema steps for what is kept of the events, for what the
+    // workspaces are told, and for the work held from them, before
+    // anything is served.
     unready(
         &fixture,
         &upstream,
@@ -141,6 +166,24 @@ async fn exercise_guild_event_switch() {
     )
     .await;
     fixture.prepare_guild_event_schema().await;
+    unready(
+        &fixture,
+        &upstream,
+        &on,
+        None,
+        "guild registration schema must be migrated",
+    )
+    .await;
+    fixture.prepare_guild_registration_schema().await;
+    unready(
+        &fixture,
+        &upstream,
+        &on,
+        None,
+        "guild run schema must be migrated",
+    )
+    .await;
+    fixture.prepare_guild_run_schema().await;
 
     let (mut child, origin, _) = serving(&fixture, &upstream, &on).await;
     let events = fixture.db.collection::<Document>(EVENTS);
@@ -194,6 +237,18 @@ async fn exercise_guild_event_switch() {
     let answer = deliver(&origin, "dlv_4", &oversized, Some(&signed_with)).await;
     assert_eq!(answer, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(events.count_documents(doc! {}).await.unwrap(), 2);
+
+    // The rounds that tell Guild of shares run beside all this. No share
+    // has a grant, so they have recorded nothing, and the service serves
+    // on with a Guild that does not answer.
+    let told = fixture.db.collection::<Document>(REGISTRATIONS);
+    assert_eq!(told.count_documents(doc! {}).await.unwrap(), 0);
+    // So do the rounds that carry work from Guild. An offer is stored as
+    // it arrives, and nothing takes it up yet: no work is asked for.
+    let held = fixture.db.collection::<Document>(RUNS);
+    assert_eq!(held.count_documents(doc! {}).await.unwrap(), 0);
+    let alive = http().get(format!("{origin}/readyz")).send().await;
+    assert_eq!(alive.unwrap().status(), StatusCode::OK);
 
     child.kill().await.unwrap();
     fixture.cleanup().await;

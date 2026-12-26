@@ -4,11 +4,11 @@
 use futures_util::TryStreamExt;
 use layer2_core::guild_shares::{
     launch::{
-        GuildArchiveTodo, GuildLaunchEndPhase, GuildLaunchEndReason, GuildLaunchEndingStore,
-        GuildLaunchGrant, GuildLaunchGrantId, GuildLaunchGrantState, GuildLaunchScan,
-        GuildLaunchUse, ARCHIVE_TODO_STATE,
+        GuildArchiveTodo, GuildArchiveTodoStore, GuildLaunchEndPhase, GuildLaunchEndReason,
+        GuildLaunchEndingStore, GuildLaunchGrant, GuildLaunchGrantId, GuildLaunchGrantState,
+        GuildLaunchScan, GuildLaunchUse, ARCHIVE_TODO_STATE,
     },
-    GuildShareError,
+    GuildShareError, GuildShareId,
 };
 use mongodb::{
     bson::{deserialize_from_document, doc, DateTime, Document},
@@ -45,6 +45,24 @@ fn open_use(row: Document) -> Option<GuildLaunchUse> {
         .ok()?
         .decode()
         .ok()
+}
+
+/// A notice as `owe` wrote it. One written any other way is not acted on.
+fn notice(row: Document) -> Option<GuildArchiveTodo> {
+    let text = |name: &str| row.get_str(name).ok().map(str::to_owned);
+    if row.get_i64("document_schema_version").ok()? != TODO_SCHEMA_VERSION
+        || row.get_str("state").ok()? != ARCHIVE_TODO_STATE
+    {
+        return None;
+    }
+    let expires = row.get_datetime("expire_at").ok()?.to_system_time();
+    Some(GuildArchiveTodo {
+        grant_id: GuildLaunchGrantId(text("_id")?),
+        share_id: GuildShareId(text("share_id")?),
+        guild_workspace_id: text("guild_workspace_id")?,
+        owed_at: text("owed_at")?,
+        expires_at: layer2_core::rfc3339_at(expires),
+    })
 }
 
 /// One page of the records `filter` selects, in the order of the text field
@@ -161,6 +179,25 @@ impl GuildLaunchEndingStore for MongoGuildLaunchEndingStore {
                 doc! {"_id":id.as_str(),"end.phase":GuildLaunchEndPhase::Stopping.as_str()},
                 doc! {"$set":{"end.phase":GuildLaunchEndPhase::Done.as_str()}},
             )
+            .await
+            .map_err(unavailable)?;
+        Ok(())
+    }
+}
+
+#[async_trait::async_trait]
+impl GuildArchiveTodoStore for MongoGuildLaunchEndingStore {
+    async fn owed(
+        &self,
+        after: Option<&str>,
+        limit: usize,
+    ) -> Result<GuildLaunchScan<GuildArchiveTodo>, GuildShareError> {
+        page(&self.todos, doc! {}, "_id", after, limit, notice).await
+    }
+
+    async fn discharge(&self, id: &GuildLaunchGrantId) -> Result<(), GuildShareError> {
+        self.todos
+            .delete_one(doc! {"_id":id.as_str()})
             .await
             .map_err(unavailable)?;
         Ok(())

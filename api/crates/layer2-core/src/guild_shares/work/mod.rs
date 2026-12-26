@@ -1,5 +1,22 @@
-//! The work a Guild workspace has for the Agents shared with it.
+//! The work a Guild workspace has for the Agents shared with it, what the
+//! workspace is told of those shares, and the work a share holds from it.
+mod desk;
 mod events;
+mod launches;
+mod listing;
+mod registrar;
+mod registration;
+mod runner;
+mod runs;
+mod task;
+mod task_parts;
+mod turns;
+mod turns_rows;
+
+pub use desk::{
+    GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildScreen, GuildTakeAnswer,
+    GuildTakeRefusal, GuildWorkDesk,
+};
 
 #[cfg(any(test, feature = "test-support"))]
 pub use events::InMemoryGuildWorkEventStore;
@@ -7,3 +24,29 @@ pub use events::{
     work_event_text, GuildWorkChange, GuildWorkEvent, GuildWorkEventStore,
     GuildWorkEventsUnavailable, MAX_OFFER_CANDIDATES, MAX_WORK_EVENT_TEXT,
 };
+pub use launches::GuildWorkLaunches;
+pub use listing::{
+    GuildAvailability, GuildDirectory, GuildListing, GuildListingAnswer, GuildListingNames,
+    GuildListingRefusal, GuildRecognition, GuildWithdrawalAnswer, ScreenedNames, StoredTitles,
+    MAX_LISTING_NAME_CHARS,
+};
+pub use registrar::{GuildRegistrar, GuildRegistrationRound};
+#[cfg(any(test, feature = "test-support"))]
+pub use registration::InMemoryGuildRegistrationStore;
+pub use registration::{
+    GuildRegistration, GuildRegistrationStep, GuildRegistrationStore, GuildTold, CLAIM_SECONDS,
+    REFRESH_SECONDS, WITHDRAWAL_KEPT_SECONDS,
+};
+pub use runner::{GuildOffered, GuildRunRound, GuildRunner};
+#[cfg(any(test, feature = "test-support"))]
+pub use runs::InMemoryGuildRunStore;
+pub use runs::{
+    GuildRun, GuildRunChange, GuildRunEnd, GuildRunEnding, GuildRunHold, GuildRunOpening,
+    GuildRunPhase, GuildRunStore, GuildTokens, HOLD_SECONDS, KEEP_SECONDS, RUN_CLAIM_SECONDS,
+    RUN_KEPT_SECONDS,
+};
+pub use task::{
+    answer_kept, GuildAttempt, GuildRelatedWork, GuildReplied, GuildResource, GuildTask,
+    GuildTaskReply, MAX_ANSWER_CHARS,
+};
+pub use turns::{GuildTurnAnswer, GuildTurnLeft, GuildTurns, StoredTurns};

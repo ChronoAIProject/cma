@@ -1,0 +1,234 @@
+//! How work that has settled is given up to its workspace, decided from
+//! the record of the Agent's work alone. Two replicas reading the same
+//! record decide the same.
+//!
+//! Everything a workspace is told here is one of a fixed set of words and
+//! sentences. No error of this service's own leaves with them.
+use super::super::{
+    runs::{GuildRun, GuildRunEnd},
+    turns::{GuildTurnAnswer, GuildTurnLeft},
+};
+use crate::{
+    guild_shares::launch::{
+        refusal, GuildLaunchFinish, GuildLaunchOutcome, GuildLaunchStopReason, GuildLaunchUseState,
+    },
+    sandbox::agent_io::CommandFailureCode,
+};
+
+/// How long the count of what a turn used is waited for once the turn
+/// has ended. It can be written a little after the end.
+const COUNT_WAIT_SECONDS: u64 = 10;
+
+/// The Agent did not get to start, and trying again costs the work
+/// nothing.
+pub(super) const NOT_STARTED: &str = "not_started";
+/// The Agent cannot work until a person changes something. One word for
+/// every such reason: which of them it is says something of its owner's
+/// account, and everyone in the workspace reads what is said.
+pub(super) const NEEDS_PERSON: &str = "needs_person";
+pub(super) const GRANT_ENDED: &str = "grant_ended";
+pub(super) const UNREACHABLE: &str = "unreachable";
+pub(super) const TASK_REJECTED: &str = "task_rejected";
+pub(super) const OUTPUT_INCOMPLETE: &str = "output_incomplete";
+pub(super) const INTERRUPTED: &str = "interrupted";
+pub(super) const TURN_FAILED: &str = "turn_failed";
+pub(super) const APPROVAL_OVERDUE: &str = "approval_overdue";
+
+/// What a workspace is told in place of an answer that may not leave.
+pub(super) const WITHHELD: &str = "The Agent finished this work. Its answer is kept in its \
+owner's conversation with the Agent and was not sent to this workspace.";
+
+/// The sentence that goes with a word, for the workspace's people.
+pub(super) fn said(word: &str) -> &'static str {
+    match word {
+        NOT_STARTED => "The Agent did not get to start this work.",
+        NEEDS_PERSON => "The Agent cannot work until a person changes something on its side.",
+        GRANT_ENDED => "The owner's permission for this Agent to take work has ended.",
+        UNREACHABLE => {
+            "The Agent's service did not reach the workspace in time and stopped the work."
+        }
+        TASK_REJECTED => "The task could not be given to the Agent as it is written.",
+        OUTPUT_INCOMPLETE => "The Agent finished, but its answer could not be passed on whole.",
+        INTERRUPTED => "The work was stopped on the Agent's side.",
+        APPROVAL_OVERDUE => {
+            "The Agent asked its owner to approve a step and got no answer in time. \
+             The work can go on once it is resumed."
+        }
+        _ => "The Agent's turn failed.",
+    }
+}
+
+/// Work that was never put to the Agent, given back at no cost to it.
+pub(super) fn not_started() -> GuildRunEnd {
+    GuildRunEnd::GivenBack {
+        why: NOT_STARTED.to_owned(),
+        counts: false,
+    }
+}
+
+/// The name a command's failure is recorded under.
+fn word(code: CommandFailureCode) -> Option<String> {
+    let word = serde_json::to_value(code).ok()?;
+    word.as_str().map(str::to_owned)
+}
+
+fn code(word: &str) -> Option<CommandFailureCode> {
+    serde_json::from_value(serde_json::Value::String(word.to_owned())).ok()
+}
+
+/// Whether a failure only a person can mend stands behind `code`: the
+/// owner's allowance is used up, or the Agent lacks a credential or a
+/// connection its owner has to set up.
+fn needs_person(code: CommandFailureCode) -> bool {
+    use CommandFailureCode as Code;
+    match code {
+        Code::CredentialSetupRequired
+        | Code::ConnectionsRequired
+        | Code::OwnerBudgetExhausted
+        | Code::TurnBudgetExhausted
+        | Code::PlatformBudgetExhausted => true,
+        Code::QueueTimeout
+        | Code::SandboxReviveTimeout
+        | Code::AuthorityRevoked
+        | Code::AuthorityUnavailable
+        | Code::AgentUnavailable
+        | Code::TargetTurnChanged
+        | Code::RuntimeUnavailable
+        | Code::RuntimeLost
+        | Code::ExecutionFailed
+        | Code::BudgetUnavailable
+        | Code::SessionCapacityUnavailable => false,
+    }
+}
+
+/// How work whose command never took its turn is given back: the word
+/// said with it, and whether the attempt is held against the work.
+///
+/// What passes by itself is not held against it: the share waits a while
+/// before it takes work again. What needs a person is, so that the
+/// workspace gives the work to a person once its attempts are used up,
+/// and does not offer it again for ever with nobody the wiser. A reason
+/// this version does not know is not taken to pass by itself.
+fn unstarted(refused: &str) -> (&'static str, bool) {
+    // Refusals that say something of the share, and nothing of the work.
+    const OF_THE_SHARE: [&str; 8] = [
+        refusal::NOT_TAKEN,
+        refusal::WORKSPACE_MISMATCH,
+        refusal::SHARE_NOT_ACTIVE,
+        refusal::NOT_GRANTED,
+        refusal::GRANT_MISMATCH,
+        refusal::GRANT_EXPIRED,
+        refusal::TOTAL_LIMIT_REACHED,
+        refusal::ACCOUNT_DELETION,
+    ];
+    if OF_THE_SHARE.contains(&refused) {
+        return (NOT_STARTED, false);
+    }
+    match code(refused) {
+        Some(code) if needs_person(code) => (NEEDS_PERSON, true),
+        Some(CommandFailureCode::ExecutionFailed) | None => (NOT_STARTED, true),
+        Some(_) => (NOT_STARTED, false),
+    }
+}
+
+/// Whether the count of what the turn used may still be written.
+pub(super) fn awaits_count(
+    run: &GuildRun,
+    outcome: &GuildLaunchOutcome,
+    left: Option<&GuildTurnLeft>,
+) -> bool {
+    if left.is_none_or(|left| left.tokens.is_some()) {
+        return false;
+    }
+    let settled = outcome.record.settled_at.as_deref();
+    let settled = settled.and_then(crate::seconds_from_rfc3339);
+    settled.is_some_and(|at| run.now < at + COUNT_WAIT_SECONDS)
+}
+
+/// How work whose record has settled is given up. `None` when the
+/// workspace took the work back before the turn stopped: it is told
+/// nothing. `left` is what the turn left, for work that took a turn.
+pub(super) fn decide(
+    outcome: &GuildLaunchOutcome,
+    left: Option<&GuildTurnLeft>,
+) -> Option<GuildRunEnd> {
+    let record = &outcome.record;
+    let stop = outcome.stop.as_ref().map(|stop| stop.reason);
+    let back = |why: &str, counts| {
+        let why = why.to_owned();
+        Some(GuildRunEnd::GivenBack { why, counts })
+    };
+    let failed = |code: &str, again| {
+        let code = code.to_owned();
+        Some(GuildRunEnd::Failed { code, again })
+    };
+    match record.state {
+        GuildLaunchUseState::Refused => {
+            let refused = record.refusal.as_deref().unwrap_or_default();
+            if refused == refusal::TASK_REJECTED {
+                failed(TASK_REJECTED, false)
+            } else if stop == Some(GuildLaunchStopReason::Unstarted) {
+                // It waited for its turn longer than work may, and was
+                // refused for that, whatever the command then recorded.
+                back(NOT_STARTED, false)
+            } else {
+                let (why, counts) = unstarted(refused);
+                back(why, counts)
+            }
+        }
+        GuildLaunchUseState::Ended => match outcome.finish {
+            Some(GuildLaunchFinish::Completed) => match left.map(|left| &left.answer) {
+                Some(GuildTurnAnswer::Whole(_) | GuildTurnAnswer::Unread) => {
+                    Some(GuildRunEnd::Done { withheld: false })
+                }
+                // The Agent did the work, and doing it again would repeat
+                // what it did.
+                Some(GuildTurnAnswer::Broken) | None => failed(OUTPUT_INCOMPLETE, false),
+            },
+            Some(GuildLaunchFinish::Failed(code)) => {
+                let person = code.is_some_and(needs_person);
+                let again = !(person || code == Some(CommandFailureCode::AuthorityRevoked));
+                // Which of the reasons it was stays with the owner. So
+                // does an allowance that could not be asked about for a
+                // moment: by its own name, the workspace's people would
+                // read it as the owner's being used up.
+                let code = match code {
+                    Some(_) if person => Some(NEEDS_PERSON.to_owned()),
+                    Some(CommandFailureCode::BudgetUnavailable) => None,
+                    code => code.and_then(word),
+                };
+                failed(code.as_deref().unwrap_or(TURN_FAILED), again)
+            }
+            Some(GuildLaunchFinish::Cancelled) | None => failed(INTERRUPTED, false),
+        },
+        GuildLaunchUseState::Stopped => match stop {
+            Some(GuildLaunchStopReason::Withdrawn) => None,
+            Some(GuildLaunchStopReason::ApprovalOverdue) => Some(GuildRunEnd::Waiting),
+            Some(GuildLaunchStopReason::Unreachable) => back(UNREACHABLE, false),
+            _ if outcome.grant_ended => back(GRANT_ENDED, false),
+            // Someone stopped the turn, the owner among them. Work its
+            // owner stopped does not start again by itself.
+            _ => failed(INTERRUPTED, false),
+        },
+        // Work that has not settled is given up in no way yet.
+        GuildLaunchUseState::Admitted | GuildLaunchUseState::Started => None,
+    }
+}
+
+/// What a workspace is told in place of an ending it refused for good,
+/// when there is something else to say. Only work the Agent finished has
+/// that: left untold, the workspace would give out again what is done
+/// already once it stops waiting. `unfinished` when it refused because
+/// work that came of this work is still open, which it then waits for.
+/// Refused that way too, or for any other reason, the work is told as
+/// failed and not to be tried again.
+pub(super) fn instead(refused: &GuildRunEnd, unfinished: bool) -> Option<GuildRunEnd> {
+    match refused {
+        GuildRunEnd::Done { .. } if unfinished => Some(GuildRunEnd::WaitingForWork),
+        GuildRunEnd::Done { .. } | GuildRunEnd::WaitingForWork => Some(GuildRunEnd::Failed {
+            code: OUTPUT_INCOMPLETE.to_owned(),
+            again: false,
+        }),
+        GuildRunEnd::GivenBack { .. } | GuildRunEnd::Failed { .. } | GuildRunEnd::Waiting => None,
+    }
+}

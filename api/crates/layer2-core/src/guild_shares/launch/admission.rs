@@ -94,6 +94,11 @@ pub mod refusal {
     pub const GRANT_EXPIRED: &str = "guild_launch_grant_expired";
     pub const TOTAL_LIMIT_REACHED: &str = "guild_launch_total_limit_reached";
     pub const ACCOUNT_DELETION: &str = "account_deletion_in_progress";
+    /// The work a workspace gave was not put to the Agent, for a reason
+    /// that passes by itself.
+    pub const NOT_TAKEN: &str = "guild_launch_not_taken";
+    /// The work a workspace gave cannot be put to an Agent as written.
+    pub const TASK_REJECTED: &str = "guild_launch_task_rejected";
 }
 
 pub struct GuildLaunchService {

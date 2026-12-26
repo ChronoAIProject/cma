@@ -247,8 +247,35 @@ async fn audited_owner_and_linked_fixtures_are_erased_without_touching_other_own
     "guild_workspace_id":"gws_a","work_item_id":"wrk_a","agent_ids":["agt_a"],
     "expire_at":mongodb::bson::DateTime::from_millis(1_800_000_000_000)};
     put(&db, events, event.clone()).await;
+    // Nor does what a workspace was told of a share, so it is not erased
+    // either: the share is still to be taken back there. The erasure of
+    // its share is what gives it a time to go by.
+    let registrations = crate::store::guild_registrations::COLLECTION;
+    for share in ["row_a", "row_b"] {
+        put(&db, registrations, told(share)).await;
+    }
+    // The work a share holds from its workspace names nobody: it stays
+    // until the workspace has heard how it came out, or its deadline.
+    let runs = crate::store::guild_runs::COLLECTION;
+    let run = doc! {"_id":"row_a","document_schema_version":1_i64,
+    "guild_workspace_id":"gws_a","agent_ref":"agt_a","work_item_id":"wki_a",
+    "ask_key":"cma-ask-a","phase":"claiming","attempts":0_i64,"claim":1_i64,
+    "asked_at":mongodb::bson::DateTime::from_millis(1_800_000_000_000),
+    "held_from":mongodb::bson::DateTime::from_millis(1_800_000_000_000),
+    "due_at":mongodb::bson::DateTime::from_millis(4_000_000_000_000),
+    "lease_until":mongodb::bson::DateTime::from_millis(1_700_000_000_000),
+    "expire_at":mongodb::bson::DateTime::from_millis(4_000_000_000_000)};
+    put(&db, runs, run.clone()).await;
     let deleted = drain(&db, "acct:a", &mut ErasureInventory::default()).await;
     assert_eq!(deleted, expected);
+    let kept = db.collection::<Document>(runs).find_one(doc! {}).await;
+    assert_eq!(kept.unwrap(), Some(run));
+    let kept = db.collection::<Document>(registrations);
+    let erased = kept.find_one(doc! {"_id":"row_a"}).await.unwrap().unwrap();
+    assert_eq!(erased.get_bool("share_erased").ok(), Some(true));
+    assert!(erased.get_datetime("expire_at").is_ok());
+    let untouched = kept.find_one(doc! {"_id":"row_b"}).await;
+    assert_eq!(untouched.unwrap(), Some(told("row_b")));
     let kept = db.collection::<Document>(notices).find_one(doc! {}).await;
     assert_eq!(kept.unwrap(), Some(notice));
     let kept = db.collection::<Document>(events).find_one(doc! {}).await;
@@ -275,6 +302,98 @@ async fn audited_owner_and_linked_fixtures_are_erased_without_touching_other_own
         .await
         .values()
         .all(|count| *count == 0));
+    db.drop().await.unwrap();
+}
+
+/// What a workspace was told of `share`: listed, confirmed, and due again
+/// long after these tests run.
+fn told(share: &str) -> Document {
+    doc! {"_id":share,"document_schema_version":1_i64,
+    "guild_workspace_id":"gws_a","agent_ref":"agt_a","told":"listed","availability":"paused",
+    "confirmed":true,"attempts":0_i64,"claim":1_i64,
+    "confirmed_at":mongodb::bson::DateTime::from_millis(4_000_000_000_000),
+    "due_at":mongodb::bson::DateTime::from_millis(4_000_086_400_000),
+    "lease_until":mongodb::bson::DateTime::from_millis(1_700_000_000_000)}
+}
+
+/// However the switches stand and whatever the workspaces' service
+/// answers, what a workspace was told of a share does not outlive the
+/// erasure of that share for longer than thirty days.
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn erasing_a_share_gives_what_its_workspace_was_told_a_time_to_go_by() {
+    use mongodb::bson::DateTime;
+    const KEPT_MILLIS: i64 = 30 * 86_400_000;
+    let db = database().await;
+    sandbox(&db, "acct:a", "sbx_a").await;
+    sandbox(&db, "acct:b", "sbx_b").await;
+    for (share, owner) in [
+        ("gsh_a1", "acct:a"),
+        ("gsh_a2", "acct:a"),
+        ("gsh_a3", "acct:a"),
+        ("gsh_b1", "acct:b"),
+    ] {
+        put(&db, "guild_shares", doc! {"_id":share,"owner":owner}).await;
+    }
+    let registrations = crate::store::guild_registrations::COLLECTION;
+    // The first share's record has no time to go by.
+    put(&db, registrations, told("gsh_a1")).await;
+    // The second is already being taken back and failing at it: its time
+    // is running, and it is waiting out a failure.
+    let running = DateTime::from_millis(DateTime::now().timestamp_millis() + 86_400_000);
+    let mut taking_back = told("gsh_a2");
+    taking_back.extend(doc! {"told":"withdrawn","confirmed":false,"attempts":3_i64,
+    "expire_at":running});
+    taking_back.remove("availability");
+    put(&db, registrations, taking_back.clone()).await;
+    // Of the third the workspace was never told: it has no record. The
+    // last is another owner's.
+    put(&db, registrations, told("gsh_b1")).await;
+
+    let before = DateTime::now().timestamp_millis();
+    let deleted = drain(&db, "acct:a", &mut ErasureInventory::default()).await;
+    let after = DateTime::now().timestamp_millis();
+    assert_eq!(deleted.get("guild_shares"), Some(&3));
+    assert_eq!(deleted.get(registrations), None);
+    assert_eq!(count(&db, "guild_shares").await, 1);
+    assert_eq!(count(&db, registrations).await, 3);
+
+    let kept = db.collection::<Document>(registrations);
+    let first = kept.find_one(doc! {"_id":"gsh_a1"}).await.unwrap().unwrap();
+    assert_eq!(first.get_bool("share_erased").ok(), Some(true));
+    // Thirty days from the erasure, on the server's clock.
+    let expires = first.get_datetime("expire_at").unwrap().timestamp_millis();
+    let slack = 60_000;
+    assert!(expires >= before + KEPT_MILLIS - slack && expires <= after + KEPT_MILLIS + slack);
+    // And due at once, so that the share is taken back as soon as a round
+    // runs and the workspaces' service answers.
+    let due = first.get_datetime("due_at").unwrap().timestamp_millis();
+    assert!(due <= after + slack);
+    // Nothing else of it changed.
+    let mut unchanged = first.clone();
+    for field in ["share_erased", "expire_at", "due_at"] {
+        unchanged.remove(field);
+    }
+    let mut was = told("gsh_a1");
+    was.remove("due_at");
+    assert_eq!(unchanged, was);
+
+    // A time that is already running is not moved, and a record waiting
+    // out a failure keeps its turn.
+    let second = kept.find_one(doc! {"_id":"gsh_a2"}).await.unwrap().unwrap();
+    let mut expected = taking_back;
+    expected.insert("share_erased", true);
+    assert_eq!(second, expected);
+
+    // Another owner's share is not touched.
+    let other = kept.find_one(doc! {"_id":"gsh_b1"}).await;
+    assert_eq!(other.unwrap(), Some(told("gsh_b1")));
+
+    // Erasing again finds nothing to erase and moves nothing.
+    let again = drain(&db, "acct:a", &mut ErasureInventory::default()).await;
+    assert!(again.values().all(|count| *count == 0));
+    let first_again = kept.find_one(doc! {"_id":"gsh_a1"}).await.unwrap();
+    assert_eq!(first_again, Some(first));
     db.drop().await.unwrap();
 }
 

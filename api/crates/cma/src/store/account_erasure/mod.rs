@@ -12,6 +12,7 @@ mod batches;
 pub(crate) mod catalog;
 mod context;
 mod drain_qualification;
+mod erase_guild_shares;
 pub(in crate::store) mod erase_source_log;
 pub(crate) mod executor;
 mod guards;

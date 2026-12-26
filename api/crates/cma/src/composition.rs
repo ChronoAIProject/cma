@@ -22,7 +22,12 @@ pub(crate) mod desktop;
 mod documents;
 pub(crate) mod event_routing;
 mod guild_events;
+mod guild_registrations;
+#[cfg(test)]
+pub(crate) use guild_registrations::rounds as guild_registration_rounds;
+mod guild_runs;
 mod guild_shares;
+mod guild_work;
 mod legal_consent;
 mod media;
 mod observation;

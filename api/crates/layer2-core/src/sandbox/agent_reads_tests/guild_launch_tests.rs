@@ -924,3 +924,5 @@ async fn a_use_settles_by_what_became_of_its_command() {
 mod ending;
 #[path = "guild_launch_owner_tests.rs"]
 mod owners;
+#[path = "guild_work_turn_tests.rs"]
+mod turns;

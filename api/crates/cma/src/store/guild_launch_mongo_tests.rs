@@ -598,3 +598,33 @@ async fn a_grant_is_written_with_what_the_source_said_of_its_owner_or_not_at_all
     assert_eq!(grants.active(&id).await.unwrap(), Some(view.grant));
     database.drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn a_grant_this_version_cannot_read_is_told_from_a_store_out_of_reach() {
+    let database = migrated().await;
+    let store = MongoGuildLaunchGrantStore::handles(&database);
+    let (share, other) = (GuildShareId::generate(), GuildShareId::generate());
+    let earlier = grant(&share, "key-1", &at(-400), &at(3600));
+    store.insert(&earlier).await.unwrap();
+    let ended = store.end(&earlier.grant_id, GuildLaunchEndReason::Revoked);
+    assert!(ended.await.unwrap().is_some());
+    store.insert(&usable(&share, "key-2")).await.unwrap();
+    store.insert(&usable(&other, "key-3")).await.unwrap();
+    assert_eq!(store.unreadable(&share).await, Ok(false));
+
+    // The share's earlier grant is one a later version wrote.
+    let rows = database.collection::<Document>(GRANTS);
+    let later = doc! {"$set":{"document_schema_version":2_i64}};
+    let written = rows.update_one(doc! {"_id":earlier.grant_id.as_str()}, later);
+    assert_eq!(written.await.unwrap().matched_count, 1);
+    // The grant in force still reads. The share's grants together fail
+    // as a store out of reach does, and asked, the store says which it is.
+    assert!(store.active(&share).await.unwrap().is_some());
+    let listed = store.list(&share, None, 16).await;
+    assert_eq!(listed, Err(GuildShareError::Unavailable));
+    assert_eq!(store.unreadable(&share).await, Ok(true));
+    // Another share's grants are not held to be unreadable for it.
+    assert_eq!(store.unreadable(&other).await, Ok(false));
+    database.drop().await.unwrap();
+}
