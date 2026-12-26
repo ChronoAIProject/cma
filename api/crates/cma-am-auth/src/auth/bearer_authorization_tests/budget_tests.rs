@@ -390,6 +390,12 @@ async fn short_leader_timeout_leaves_the_longer_waiter_free_to_verify() {
         _ = f.arrived(1) => {}
     }
     tokio::time::pause();
+    // Loopback I/O left a fractional tick. Advance from the original deadline
+    // so automatic whole-millisecond jumps cannot carry that offset past it.
+    let remaining = deadline - Instant::now();
+    tokio::time::advance(remaining - Duration::from_millis(1)).await;
+    assert!(futures_util::poll!(&mut short).is_pending());
+    tokio::time::advance(Duration::from_millis(1)).await;
     let failure = short.await.err().expect("short caller must time out");
     crate::dependency_test_support::assert_deadline(deadline);
     assert_eq!(failure.cause, VerificationCause::CallerDeadline);
