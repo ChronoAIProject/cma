@@ -1,12 +1,22 @@
 //! Durable idempotency claims shared by side-effecting public operations.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("operation_spec.rs");
 use std::time::{Duration, SystemTime};
 
 use crate::SubjectId;
 
 /// Shared public operation-key grammar: one to 255 visible ASCII bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == visible_key(bytes)))]
 pub fn valid_idempotency_key(bytes: &[u8]) -> bool {
-    !bytes.is_empty() && bytes.len() <= 255 && bytes.iter().all(|byte| (0x21..=0x7e).contains(byte))
+    !bytes.is_empty()
+        && bytes.len() <= 255
+        && bytes.iter().all(
+            #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures visible_byte(*byte, r)))]
+            |byte| (0x21..=0x7e).contains(byte),
+        )
 }
 
 /// Failure returned by a durable foundation store.

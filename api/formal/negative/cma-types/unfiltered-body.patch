@@ -1,0 +1,7 @@
+--- a/src/activity.rs
++++ b/src/activity.rs
+@@ -173,3 +173,3 @@
+             requests_only: false,
+-            limit: DEFAULT_ACTIVITY_LIMIT,
++            limit: 49,
+             cursor: None,

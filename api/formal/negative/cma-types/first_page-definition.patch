@@ -1,0 +1,7 @@
+--- a/src/paging_spec.rs
++++ b/src/paging_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn first_page(page: PageRequest) -> bool {
+-    page.limit == 50 && page.cursor.is_none()
++    page.limit == 51 && page.cursor.is_none()
+ }

@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize};
 use crate::{CoreError, PageRequest, SubjectId};
 
 /// Public identity fields safe to return from CMA.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct PublicIdentity {
     pub subject: SubjectId,
     pub display_name: Option<String>,
@@ -14,8 +15,9 @@ pub struct PublicIdentity {
 }
 
 /// Directory record with its CMA observation timestamp.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RegisteredUser {
     pub identity: PublicIdentity,
     pub first_seen_at: String,
@@ -23,10 +25,11 @@ pub struct RegisteredUser {
 }
 
 /// Bounded, opaque directory query.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct DirectoryQuery {
-    #[serde(flatten)]
+    #[cfg_attr(not(verus_keep_ghost), serde(flatten))]
     pub page: PageRequest,
     pub text: Option<String>,
 }

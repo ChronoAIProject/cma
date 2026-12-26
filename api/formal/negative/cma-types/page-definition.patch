@@ -1,0 +1,7 @@
+--- a/src/paging_spec.rs
++++ b/src/paging_spec.rs
+@@ -8,3 +8,3 @@
+ pub open spec fn same_page<T>(items: Vec<T>, cursor: Option<String>, page: Page<T>) -> bool {
+-    page.items@ == items@ && page.next_cursor == cursor
++    page.items@ == items@ && page.next_cursor != cursor
+ }

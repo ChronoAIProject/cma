@@ -1,5 +1,9 @@
 //! Allowlisted, bounded metadata for activity records.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("activity_detail_spec.rs");
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -7,6 +11,7 @@ use serde::{Deserialize, Serialize};
 const MAX_DETAIL_VALUE: usize = 512;
 
 /// A reviewed metadata field that is safe to persist in an activity record.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DetailKey {
     Runtime,
@@ -37,6 +42,7 @@ pub enum DetailKey {
 }
 
 impl DetailKey {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures detail_label(self, r)))]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Runtime => "runtime",
@@ -101,6 +107,7 @@ impl DetailKey {
 
 /// Metadata whose keys and value size are constrained before persistence.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ActivityDetail(BTreeMap<DetailKey, String>);
 
 impl ActivityDetail {

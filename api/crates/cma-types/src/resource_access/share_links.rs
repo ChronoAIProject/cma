@@ -1,10 +1,19 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("share_links_spec.rs");
 use super::ResourceShare;
 use crate::SubjectId;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum AgentShareAudience {
     Public,
     Organization { organization_id: SubjectId },
@@ -29,12 +38,14 @@ impl AgentShareAudience {
             }
         }
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures audience_org(self, r)))]
     pub fn organization(&self) -> Option<&SubjectId> {
         match self {
             Self::Organization { organization_id } => Some(organization_id),
             _ => None,
         }
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == subject_allowed(self, subject)))]
     pub fn allows_subject(&self, subject: &SubjectId) -> bool {
         match self {
             Self::Users { subjects } => subjects.contains(subject),
@@ -42,8 +53,10 @@ impl AgentShareAudience {
         }
     }
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct AgentShareLink {
     pub audience: AgentShareAudience,
     pub token_sha256: String,
@@ -81,6 +94,7 @@ impl ResourceShare {
             organizations.contains(&self.target_org_id)
         }
     }
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures share_org(self, r)))]
     pub fn organization_recipient(&self) -> Option<&SubjectId> {
         match &self.link {
             Some(link) => link.audience.organization(),

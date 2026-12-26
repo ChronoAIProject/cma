@@ -1,0 +1,7 @@
+--- a/src/activity.rs
++++ b/src/activity.rs
+@@ -82,3 +82,3 @@
+         match self {
+-            Self::Succeeded => "succeeded",
++            Self::Succeeded => "wrong",
+             Self::Refused => "refused",

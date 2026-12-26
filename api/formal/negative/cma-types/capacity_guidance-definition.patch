@@ -1,0 +1,7 @@
+--- a/src/admission/ceilings_spec.rs
++++ b/src/admission/ceilings_spec.rs
+@@ -10,3 +10,3 @@
+ pub open spec fn capacity_guidance(kind: CapacityKind, label: &str) -> bool {
+-    &&& (kind is Registrations) == (label@ == "New sign-ups are temporarily closed. Existing accounts are unaffected."@)
++    &&& (kind is Registrations) == (label@ == "wrong"@)
+     &&& (kind is RetainedHomes) == (label@ == "Sandbox capacity is temporarily unavailable. Retry later."@)

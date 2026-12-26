@@ -1,3 +1,5 @@
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 pub mod activity;
 mod activity_coverage;
 pub mod activity_detail;

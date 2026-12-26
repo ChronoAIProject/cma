@@ -1,0 +1,7 @@
+--- a/src/pressure.rs
++++ b/src/pressure.rs
+@@ -401,3 +401,3 @@
+         } => CpuPressureTransition::Closed {
+-            peak_millis: peak as u32,
++            peak_millis: limit as u32,
+             limit_millis: limit as u32,

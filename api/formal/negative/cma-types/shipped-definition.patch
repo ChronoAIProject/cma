@@ -1,0 +1,7 @@
+--- a/src/pressure_spec.rs
++++ b/src/pressure_spec.rs
+@@ -39,3 +39,3 @@
+ pub open spec fn shipped(p: MemoryPressurePolicy) -> bool {
+-    settings(p) == (800u16, 700u16, 5u16, 15u16, 120u32)
++    settings(p) == (800u16, 700u16, 5u16, 15u16, 121u32)
+ }

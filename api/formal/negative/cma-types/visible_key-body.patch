@@ -1,0 +1,7 @@
+--- a/src/operation.rs
++++ b/src/operation.rs
+@@ -14,3 +14,3 @@
+     !bytes.is_empty()
+-        && bytes.len() <= 255
++        && bytes.len() < 255
+         && bytes.iter().all(

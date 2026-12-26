@@ -1,0 +1,7 @@
+--- a/src/resource_access/share_links_spec.rs
++++ b/src/resource_access/share_links_spec.rs
+@@ -4,3 +4,3 @@
+     match a {
+-        AgentShareAudience::Organization { organization_id } => answer == Some(organization_id),
++        AgentShareAudience::Organization { organization_id } => answer != Some(organization_id),
+         _ => answer.is_none(),

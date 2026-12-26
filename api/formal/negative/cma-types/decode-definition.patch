@@ -1,0 +1,7 @@
+--- a/src/pressure_spec.rs
++++ b/src/pressure_spec.rs
+@@ -74,3 +74,3 @@
+     r: Result<MemoryPressurePolicy, InvalidPressurePolicy>) -> bool {
+-    policy_result(fields.0, fields.1, fields.2, fields.3, fields.4, r)
++    policy_result(fields.1, fields.0, fields.2, fields.3, fields.4, r)
+ }

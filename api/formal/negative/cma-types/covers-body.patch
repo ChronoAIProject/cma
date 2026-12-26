@@ -1,0 +1,7 @@
+--- a/src/resource_access/share.rs
++++ b/src/resource_access/share.rs
+@@ -26,3 +26,3 @@
+         match self {
+-            Self::Agent { agent_id } => scope.agent_id.as_ref() == Some(agent_id),
++            Self::Agent { agent_id } => scope.agent_id.as_ref() != Some(agent_id),
+             Self::Sandbox { sandbox_id } => &scope.sandbox_id == sandbox_id,

@@ -1,0 +1,7 @@
+--- a/src/pressure.rs
++++ b/src/pressure.rs
+@@ -45,3 +45,3 @@
+         let width = enter_permille.saturating_sub(exit_permille);
+-        if width < Self::MIN_BAND {
++        if width <= Self::MIN_BAND {
+             return Err(InvalidPressurePolicy::BandTooNarrow {

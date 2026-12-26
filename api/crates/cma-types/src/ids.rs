@@ -1,5 +1,9 @@
 //! Opaque identifiers shared by the retained core foundations.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("ids_spec.rs");
 use serde::{Deserialize, Serialize};
 
 /// Canonical attribution for a deleted person; it never establishes authority.
@@ -8,8 +12,10 @@ pub const DELETED_ACCOUNT_SUBJECT: &str = "deleted-account";
 macro_rules! string_id {
     ($name:ident, $description:literal) => {
         #[doc = $description]
-        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-        #[serde(transparent)]
+        #[cfg_attr(verus_keep_ghost, verus_verify)]
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+        #[cfg_attr(not(verus_keep_ghost), serde(transparent))]
         pub struct $name(pub String);
 
         impl $name {
@@ -19,6 +25,7 @@ macro_rules! string_id {
             }
 
             /// Borrow the underlying identifier.
+            #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures id_text(&self.0, r)))]
             pub fn as_str(&self) -> &str {
                 &self.0
             }
@@ -45,8 +52,10 @@ string_id!(
 macro_rules! generated_id {
     ($name:ident, $prefix:literal, $description:literal) => {
         #[doc = $description]
-        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-        #[serde(transparent)]
+        #[cfg_attr(verus_keep_ghost, verus_verify)]
+        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+        #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+        #[cfg_attr(not(verus_keep_ghost), serde(transparent))]
         pub struct $name(pub String);
 
         impl $name {
@@ -59,6 +68,7 @@ macro_rules! generated_id {
             }
 
             /// Borrow the underlying identifier.
+            #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures id_text(&self.0, r)))]
             pub fn as_str(&self) -> &str {
                 &self.0
             }

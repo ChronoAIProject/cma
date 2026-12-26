@@ -1,20 +1,21 @@
 //! Policy and state for sustained resource pressure.
-
+#[cfg(verus_keep_ghost)]
+include!("pressure_spec.rs");
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, Instant};
-
 #[path = "pressure_abandon.rs"]
 mod abandon;
-
 use abandon::abandon_episode;
-
 /// When a runtime's memory counts as being under pressure, and when it stops.
 ///
 /// The constructor refuses combinations that would turn a sustained signal
 /// into repeated crossings. Fields stay private because their invariants are
 /// relational rather than properties of any one number.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(into = "PressurePolicyWire", try_from = "PressurePolicyWire")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(into = "PressurePolicyWire"))]
+#[cfg_attr(not(verus_keep_ghost), serde(try_from = "PressurePolicyWire"))]
 pub struct MemoryPressurePolicy {
     enter_permille: u16,
     exit_permille: u16,
@@ -22,13 +23,13 @@ pub struct MemoryPressurePolicy {
     exit_samples: u16,
     settle_seconds: u32,
 }
-
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl MemoryPressurePolicy {
     /// The narrowest accepted hysteresis band, in permille.
     const MIN_BAND: u16 = 50;
     /// The shortest accepted floor beneath a close, in seconds.
     const MIN_SETTLE: u32 = 60;
-
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures policy_result(enter_permille, exit_permille, enter_samples, exit_samples, settle_seconds, r)))]
     pub fn new(
         enter_permille: u16,
         exit_permille: u16,
@@ -73,45 +74,46 @@ impl MemoryPressurePolicy {
             settle_seconds,
         })
     }
-
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reads_enter_permille(self, r)))]
     pub fn enter_permille(self) -> u16 {
         self.enter_permille
     }
-
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reads_exit_permille(self, r)))]
     pub fn exit_permille(self) -> u16 {
         self.exit_permille
     }
-
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reads_enter_samples(self, r)))]
     pub fn enter_samples(self) -> u16 {
         self.enter_samples
     }
-
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reads_exit_samples(self, r)))]
     pub fn exit_samples(self) -> u16 {
         self.exit_samples
     }
-
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures reads_settle_seconds(self, r)))]
     pub fn settle_seconds(self) -> u32 {
         self.settle_seconds
     }
 }
-
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Default for MemoryPressurePolicy {
     /// The shipped signal requires five entry samples, fifteen exit samples,
     /// and a 120-second floor. At a two-second cadence an episode therefore
     /// takes at least 160 seconds to open, settle, and close.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures shipped(r)))]
     fn default() -> Self {
         Self::new(800, 700, 5, 15, 120).expect("the shipped pressure policy is valid")
     }
 }
-
 /// When a runtime's processor use counts as sustained pressure.
 ///
 /// CPU and memory use the same validated hysteresis and dwell contract. The
 /// alias keeps the settings independently named without duplicating a policy
 /// whose invariants and wire form are identical.
 pub type CpuPressurePolicy = MemoryPressurePolicy;
-
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 struct PressurePolicyWire {
     enter_permille: u16,
     exit_permille: u16,
@@ -119,8 +121,9 @@ struct PressurePolicyWire {
     exit_samples: u16,
     settle_seconds: u32,
 }
-
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl From<MemoryPressurePolicy> for PressurePolicyWire {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures encode_policy(value, wire_fields(r))))]
     fn from(value: MemoryPressurePolicy) -> Self {
         Self {
             enter_permille: value.enter_permille,
@@ -131,10 +134,10 @@ impl From<MemoryPressurePolicy> for PressurePolicyWire {
         }
     }
 }
-
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl TryFrom<PressurePolicyWire> for MemoryPressurePolicy {
     type Error = InvalidPressurePolicy;
-
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures decode_policy(wire_fields(value), r)))]
     fn try_from(value: PressurePolicyWire) -> Result<Self, Self::Error> {
         Self::new(
             value.enter_permille,
@@ -145,29 +148,41 @@ impl TryFrom<PressurePolicyWire> for MemoryPressurePolicy {
         )
     }
 }
-
 /// A memory-pressure policy was refused, and which rule refused it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum InvalidPressurePolicy {
-    #[error("the entry threshold must be between 1 and 1000 permille, got {got}")]
-    ThresholdOutOfRange { got: u16 },
-    #[error(
-        "the hysteresis band must be at least {min} permille wide; {enter} over {exit} is {width}"
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("the entry threshold must be between 1 and 1000 permille, got {got}")
     )]
+    ThresholdOutOfRange { got: u16 },
+    #[cfg_attr(not(verus_keep_ghost), error(
+        "the hysteresis band must be at least {min} permille wide; {enter} over {exit} is {width}"
+    ))]
     BandTooNarrow {
         enter: u16,
         exit: u16,
         width: u16,
         min: u16,
     },
-    #[error("entering takes at least 2 consecutive samples, got {got}")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("entering takes at least 2 consecutive samples, got {got}")
+    )]
     EntryIsACrossing { got: u16 },
-    #[error("leaving must take at least as many samples as entering; {exit} against {enter}")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("leaving must take at least as many samples as entering; {exit} against {enter}")
+    )]
     LeavingIsEasierThanEntering { enter: u16, exit: u16 },
-    #[error("the settle floor must be at least {min}s, got {got}s")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("the settle floor must be at least {min}s, got {got}s")
+    )]
     SettleTooShort { got: u32, min: u32 },
 }
-
 /// One reading, reduced to what the pressure fold needs and an edge carries.
 #[derive(Debug, Clone)]
 pub struct PressureSample {
@@ -180,7 +195,6 @@ pub struct PressureSample {
     /// When the reading was taken, monotonically.
     pub at: Instant,
 }
-
 /// One processor reading, reduced to what the pressure fold needs.
 #[derive(Debug, Clone)]
 pub struct CpuPressureSample {
@@ -193,7 +207,6 @@ pub struct CpuPressureSample {
     /// When the reading was taken, monotonically.
     pub at: Instant,
 }
-
 /// A runtime's current memory-pressure fold.
 ///
 /// This state belongs to a live entry and is never stored. Only the two edges
@@ -202,7 +215,6 @@ pub struct CpuPressureSample {
 pub struct MemoryPressure {
     phase: Phase,
 }
-
 /// A runtime's current processor-pressure fold.
 ///
 /// Like memory pressure, this state is live-only. Only its opening and closing
@@ -211,7 +223,6 @@ pub struct MemoryPressure {
 pub struct CpuPressure {
     phase: Phase,
 }
-
 #[derive(Debug)]
 enum Phase {
     /// No episode. `above` counts consecutive readings at or above entry.
@@ -230,13 +241,11 @@ enum Phase {
         settling_since: Option<Instant>,
     },
 }
-
 impl Default for Phase {
     fn default() -> Self {
         Self::Quiet { above: 0 }
     }
 }
-
 /// The only two durable edges the fold produces.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PressureTransition {
@@ -252,9 +261,9 @@ pub enum PressureTransition {
         duration_seconds: u32,
     },
 }
-
 /// The only two durable processor-pressure edges the fold produces.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum CpuPressureTransition {
     Opened {
         used_millis: u32,
@@ -268,7 +277,6 @@ pub enum CpuPressureTransition {
         duration_seconds: u32,
     },
 }
-
 #[derive(Debug, Clone, Copy)]
 struct EpisodeSample {
     occupancy_permille: Option<u16>,
@@ -276,8 +284,8 @@ struct EpisodeSample {
     limit: Option<u64>,
     at: Instant,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 enum EpisodeTransition {
     Opened {
         used: u64,
@@ -291,7 +299,6 @@ enum EpisodeTransition {
         duration_seconds: u32,
     },
 }
-
 impl MemoryPressure {
     /// Fold one reading, returning only an episode edge.
     pub fn evaluate(
@@ -332,7 +339,6 @@ impl MemoryPressure {
             },
         })
     }
-
     /// Close an open episode immediately when its live entry stops serving.
     pub fn abandon(&mut self, at: Instant) -> Option<PressureTransition> {
         abandon_episode(&mut self.phase, at).map(|transition| match transition {
@@ -351,7 +357,6 @@ impl MemoryPressure {
         })
     }
 }
-
 impl CpuPressure {
     /// Fold one reading, returning only an episode edge.
     pub fn evaluate(
@@ -371,13 +376,12 @@ impl CpuPressure {
         )
         .map(cpu_transition)
     }
-
     /// Close an open episode immediately when its live entry stops serving.
     pub fn abandon(&mut self, at: Instant) -> Option<CpuPressureTransition> {
         abandon_episode(&mut self.phase, at).map(cpu_transition)
     }
 }
-
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures cpu_edge(edge_fields(transition), r)))]
 fn cpu_transition(transition: EpisodeTransition) -> CpuPressureTransition {
     match transition {
         EpisodeTransition::Opened {
@@ -402,7 +406,6 @@ fn cpu_transition(transition: EpisodeTransition) -> CpuPressureTransition {
         },
     }
 }
-
 #[allow(clippy::question_mark)] // Keep the absence rule explicit at the fold boundary.
 fn evaluate_episode(
     phase: &mut Phase,

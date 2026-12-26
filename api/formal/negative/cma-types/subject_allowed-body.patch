@@ -1,0 +1,7 @@
+--- a/src/resource_access/share_links.rs
++++ b/src/resource_access/share_links.rs
+@@ -50,3 +50,3 @@
+         match self {
+-            Self::Users { subjects } => subjects.contains(subject),
++            Self::Users { subjects } => !subjects.contains(subject),
+             _ => true,

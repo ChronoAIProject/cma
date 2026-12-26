@@ -1,0 +1,7 @@
+--- a/src/operation_keys.rs
++++ b/src/operation_keys.rs
+@@ -220,3 +220,3 @@
+     pub fn as_str(&self) -> &str {
+-        &self.0
++        ""
+     }

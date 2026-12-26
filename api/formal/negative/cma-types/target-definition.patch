@@ -1,0 +1,7 @@
+--- a/src/resource_access/sharing_service_spec.rs
++++ b/src/resource_access/sharing_service_spec.rs
+@@ -5,3 +5,3 @@
+         (ResourceSelector::Agent { agent_id }, ResourceTarget::Agent { agent_id: out }) =>
+-            agent_id.0@ == out.0@,
++            agent_id.0@ != out.0@,
+         (ResourceSelector::Sandbox { sandbox_id }, ResourceTarget::Sandbox { sandbox_id: out }) =>

@@ -1,0 +1,7 @@
+--- a/src/pressure_spec.rs
++++ b/src/pressure_spec.rs
+@@ -59,3 +59,3 @@
+ pub open spec fn reads_settle_seconds(p: MemoryPressurePolicy, r: u32) -> bool {
+-    r == settings(p).4
++    r != settings(p).4
+ }

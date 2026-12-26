@@ -1,0 +1,7 @@
+--- a/src/pressure_spec.rs
++++ b/src/pressure_spec.rs
+@@ -69,3 +69,3 @@
+ pub open spec fn encode_policy(p: MemoryPressurePolicy, fields: (u16, u16, u16, u16, u32)) -> bool {
+-    fields == settings(p)
++    fields != settings(p)
+ }

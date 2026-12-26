@@ -1,0 +1,7 @@
+--- a/src/resource_access/share_links_spec.rs
++++ b/src/resource_access/share_links_spec.rs
+@@ -22,3 +22,3 @@
+         Some(link) => audience_org(&link.audience, answer),
+-        None => answer == Some(&share.target_org_id),
++        None => answer != Some(&share.target_org_id),
+     }

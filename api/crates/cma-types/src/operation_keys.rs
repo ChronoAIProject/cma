@@ -1,5 +1,9 @@
 //! Stable keys and shard assignments for durable operations.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("operation_keys_spec.rs");
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -204,6 +208,7 @@ impl DeterministicKeyTree {
 /// let _: DerivedOpKey = Default::default();
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct DerivedOpKey(String);
 
 impl DerivedOpKey {
@@ -211,6 +216,7 @@ impl DerivedOpKey {
         Self(framed_sha256_hex(b"cma:v2:op:", parts))
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures stored_key(key_value(self), r)))]
     pub fn as_str(&self) -> &str {
         &self.0
     }
@@ -223,8 +229,10 @@ impl fmt::Display for DerivedOpKey {
 }
 
 /// A side effect that can be compensated independently.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum CompensationDebtKind {
     CredentialRevoke,
     ChannelUnbind,
@@ -234,6 +242,7 @@ pub enum CompensationDebtKind {
 
 impl CompensationDebtKind {
     /// Stable value used in debt keys, stored records and metric labels.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures debt_label(self, r)))]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::CredentialRevoke => "credential_revoke",
@@ -245,8 +254,10 @@ impl CompensationDebtKind {
 }
 
 /// The lifecycle of a durable compensation record.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum OutboxStatus {
     /// Protects a prospective effect until commit clears it or rollback activates it.
     GuardPending,
@@ -257,6 +268,7 @@ pub enum OutboxStatus {
 
 impl OutboxStatus {
     /// Stable value used in stored records and metric labels.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures outbox_label(self, r)))]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::GuardPending => "guard_pending",

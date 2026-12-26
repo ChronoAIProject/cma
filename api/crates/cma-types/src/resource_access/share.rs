@@ -1,17 +1,27 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("share_spec.rs");
 use serde::{Deserialize, Serialize};
 
 use crate::{AgentId, SandboxId, SubjectId};
 
 use super::{ResourceActor, ResourceOwner, ResourceScope};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum ResourceSelector {
     Agent { agent_id: AgentId },
     Sandbox { sandbox_id: SandboxId },
 }
 
 impl ResourceSelector {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == covers_scope(self, scope)))]
     pub fn covers(&self, scope: &ResourceScope) -> bool {
         match self {
             Self::Agent { agent_id } => scope.agent_id.as_ref() == Some(agent_id),
@@ -20,8 +30,10 @@ impl ResourceSelector {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum ShareMode {
     View,
     ViewWrite,
@@ -30,15 +42,20 @@ pub enum ShareMode {
 
 /// Stored separately from existing resource aggregates. A share is an access
 /// grant; it cannot transfer ownership, rewrite origin, or change profile pins.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ResourceShare {
     pub id: String,
     pub owner: ResourceOwner,
     pub selector: ResourceSelector,
     /// Legacy organization grant; empty for an Agent share link.
     pub target_org_id: SubjectId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub link: Option<super::AgentShareLink>,
     pub mode: ShareMode,
     pub issuer_actor: ResourceActor,
@@ -114,6 +131,7 @@ impl ResourceShare {
 
 /// Supplied from current server-side isolation evidence, never a share DTO or
 /// a count of Agents. Worktrees and separate homes are not isolation evidence.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SharingIsolation {
     Unproved,

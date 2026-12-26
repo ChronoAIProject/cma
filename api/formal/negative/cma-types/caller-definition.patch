@@ -1,0 +1,7 @@
+--- a/src/authz_spec.rs
++++ b/src/authz_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn bound(subject: SubjectId, auth: Authorization, caller: Caller) -> bool {
+-    caller.subject == subject && caller.authorization == auth
++    caller.subject != subject && caller.authorization == auth
+ }

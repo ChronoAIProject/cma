@@ -1,0 +1,7 @@
+--- a/src/resource_access/share_links.rs
++++ b/src/resource_access/share_links.rs
+@@ -43,3 +43,3 @@
+         match self {
+-            Self::Organization { organization_id } => Some(organization_id),
++            Self::Organization { organization_id } => None,
+             _ => None,

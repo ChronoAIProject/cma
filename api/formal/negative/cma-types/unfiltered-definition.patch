@@ -1,0 +1,7 @@
+--- a/src/activity_spec.rs
++++ b/src/activity_spec.rs
+@@ -20,3 +20,3 @@
+ pub open spec fn unfiltered(q: ActivityQuery) -> bool {
+-    &&& q.limit == 50 && q.cursor.is_none()
++    &&& q.limit == 49 && q.cursor.is_none()
+     &&& !q.requests_only && !q.exclude_successful_reads

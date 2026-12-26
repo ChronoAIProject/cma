@@ -1,0 +1,7 @@
+--- a/src/operation_keys.rs
++++ b/src/operation_keys.rs
+@@ -247,3 +247,3 @@
+         match self {
+-            Self::CredentialRevoke => "credential_revoke",
++            Self::CredentialRevoke => "wrong",
+             Self::ChannelUnbind => "channel_unbind",

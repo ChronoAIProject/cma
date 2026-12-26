@@ -1,0 +1,7 @@
+--- a/src/operation.rs
++++ b/src/operation.rs
+@@ -17,3 +17,3 @@
+             #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures visible_byte(*byte, r)))]
+-            |byte| (0x21..=0x7e).contains(byte),
++            |byte| (0x21..=0x7d).contains(byte),
+         )

@@ -1,0 +1,7 @@
+--- a/src/pressure.rs
++++ b/src/pressure.rs
+@@ -128,3 +128,3 @@
+         Self {
+-            enter_permille: value.enter_permille,
++            enter_permille: value.exit_permille,
+             exit_permille: value.exit_permille,

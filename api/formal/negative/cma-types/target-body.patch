@@ -1,0 +1,7 @@
+--- a/src/resource_access/sharing_service.rs
++++ b/src/resource_access/sharing_service.rs
+@@ -11,3 +11,3 @@
+             Self::Agent { agent_id } => ResourceTarget::Agent {
+-                agent_id: agent_id.clone(),
++                agent_id: crate::AgentId(String::new()),
+             },

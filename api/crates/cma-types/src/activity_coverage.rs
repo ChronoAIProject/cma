@@ -1,11 +1,16 @@
 //! Retention policy for an authorized Activity page.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("activity_coverage_spec.rs");
 use std::time::Duration;
 
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{activity::recorded_millis_at_or_after, ActivityQuery, Page};
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ActivityPage<T> {
     pub items: Vec<T>,
     pub next_cursor: Option<String>,
@@ -13,6 +18,8 @@ pub struct ActivityPage<T> {
 }
 
 impl<T> ActivityPage<T> {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures retained_page(page, retention, r)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn new(page: Page<T>, retention: Option<ActivityRetention>) -> Self {
         Self {
             items: page.items,
@@ -30,6 +37,7 @@ impl<T> ActivityPage<T> {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ActivityRetention {
     pub days: u32,
     pub policy_retained_from: String,

@@ -1,0 +1,7 @@
+--- a/src/paging.rs
++++ b/src/paging.rs
+@@ -43,3 +43,3 @@
+         Self {
+-            limit: DEFAULT_PAGE_SIZE,
++            limit: 51,
+             cursor: None,

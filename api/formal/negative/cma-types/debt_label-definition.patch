@@ -1,0 +1,7 @@
+--- a/src/operation_keys_spec.rs
++++ b/src/operation_keys_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn debt_label(kind: CompensationDebtKind, label: &str) -> bool {
+-    &&& (kind is CredentialRevoke) == (label@ == "credential_revoke"@)
++    &&& (kind is CredentialRevoke) == (label@ == "wrong"@)
+     &&& (kind is ChannelUnbind) == (label@ == "channel_unbind"@)

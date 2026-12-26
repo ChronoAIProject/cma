@@ -1,0 +1,7 @@
+--- a/src/resource_access/share_spec.rs
++++ b/src/resource_access/share_spec.rs
+@@ -5,3 +5,3 @@
+     match selector {
+-        ResourceSelector::Agent { agent_id } => scope.agent_id.is_some()
++        ResourceSelector::Agent { agent_id } => scope.agent_id.is_none()
+             && (scope.agent_id->Some_0).0@ == agent_id.0@,

@@ -1,0 +1,7 @@
+--- a/src/pressure_spec.rs
++++ b/src/pressure_spec.rs
+@@ -95,3 +95,3 @@
+         CpuPressureTransition::Closed { peak_millis, limit_millis, peak_permille, duration_seconds } =>
+-            !input.0 && peak_millis == amount && limit_millis == limit && peak_permille == input.3
++            !input.0 && peak_millis == limit && limit_millis == limit && peak_permille == input.3
+                 && duration_seconds == input.4,

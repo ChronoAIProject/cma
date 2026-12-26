@@ -1,0 +1,7 @@
+--- a/src/admission/ceilings.rs
++++ b/src/admission/ceilings.rs
+@@ -20,3 +20,3 @@
+         match self {
+-            Self::Registrations => "registration_closed",
++            Self::Registrations => "wrong",
+             Self::RetainedHomes => "sandbox_capacity_unavailable",

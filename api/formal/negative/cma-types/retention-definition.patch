@@ -1,0 +1,7 @@
+--- a/src/activity_coverage_spec.rs
++++ b/src/activity_coverage_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn retained_page<T>(page: crate::Page<T>, retention: Option<ActivityRetention>, r: ActivityPage<T>) -> bool {
+-    r.items@ == page.items@ && r.next_cursor == page.next_cursor && r.retention == retention
++    r.items@ == page.items@ && r.next_cursor != page.next_cursor && r.retention == retention
+ }

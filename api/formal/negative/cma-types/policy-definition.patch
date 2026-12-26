@@ -1,0 +1,7 @@
+--- a/src/pressure_spec.rs
++++ b/src/pressure_spec.rs
+@@ -16,3 +16,3 @@
+     let in_range = 1 <= high <= 1000;
+-    let wide = low + 50 <= high;
++    let wide = low + 50 < high;
+     let sustained = enter >= 2;

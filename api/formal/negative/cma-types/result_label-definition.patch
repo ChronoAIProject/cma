@@ -1,0 +1,7 @@
+--- a/src/activity_spec.rs
++++ b/src/activity_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn result_label(kind: ActivityResult, label: &str) -> bool {
+-    &&& (kind is Succeeded) == (label@ == "succeeded"@)
++    &&& (kind is Succeeded) == (label@ == "wrong"@)
+     &&& (kind is Refused) == (label@ == "refused"@)

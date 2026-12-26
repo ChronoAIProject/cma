@@ -1,5 +1,9 @@
 //! Identity-platform authorization projected into core capabilities.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("authz_spec.rs");
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
@@ -7,8 +11,10 @@ use serde::{Deserialize, Serialize};
 use crate::{CoreError, SubjectId};
 
 /// A distinct action the core can be asked to perform.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum Capability {
     /// Provision a new Sandbox directly.
     CreateSandbox,
@@ -47,8 +53,10 @@ pub enum Capability {
 }
 
 /// A closed set of capabilities established by the authentication boundary.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(transparent)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(transparent))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct Authorization(BTreeSet<Capability>);
 
 impl Authorization {
@@ -82,6 +90,7 @@ impl Authorization {
 
 /// An authenticated subject and the authority verified for this request.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct Caller {
     /// Stable identity asserted by the identity provider.
     pub subject: SubjectId,
@@ -91,6 +100,8 @@ pub struct Caller {
 
 impl Caller {
     /// Bind an identity to its verified authority.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures bound(subject, authorization, r)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn new(subject: SubjectId, authorization: Authorization) -> Self {
         Self {
             subject,

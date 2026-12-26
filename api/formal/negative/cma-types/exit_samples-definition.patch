@@ -1,0 +1,7 @@
+--- a/src/pressure_spec.rs
++++ b/src/pressure_spec.rs
+@@ -55,3 +55,3 @@
+ pub open spec fn reads_exit_samples(p: MemoryPressurePolicy, r: u16) -> bool {
+-    r == settings(p).3
++    r != settings(p).3
+ }

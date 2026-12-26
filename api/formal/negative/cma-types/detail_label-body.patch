@@ -1,0 +1,7 @@
+--- a/src/activity_detail.rs
++++ b/src/activity_detail.rs
+@@ -47,3 +47,3 @@
+         match self {
+-            Self::Runtime => "runtime",
++            Self::Runtime => "wrong",
+             Self::Model => "model",

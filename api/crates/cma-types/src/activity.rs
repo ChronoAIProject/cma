@@ -1,10 +1,15 @@
 //! Generic, secret-safe activity records.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("activity_spec.rs");
 use serde::{Deserialize, Serialize};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 use crate::{ActivityDetail, ServiceId, SkillId, SubjectId};
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DEFAULT_ACTIVITY_LIMIT: u32 = 50;
 pub const MAX_ACTIVITY_LIMIT: u32 = 200;
 pub const ACTIVITY_OUTCOME_UNCONFIRMED: &str = "outcome_unconfirmed";
@@ -21,8 +26,10 @@ impl ActivityId {
 }
 
 /// High-level action recorded without carrying a resource-specific command model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum ActivityAction {
     Authenticate,
     Create,
@@ -37,8 +44,12 @@ pub enum ActivityAction {
 }
 
 /// Safe identity of the thing an action reached.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", content = "id", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "kind", content = "id", rename_all = "snake_case")
+)]
 pub enum ActivityTarget {
     Subject(SubjectId),
     Service(ServiceId),
@@ -55,8 +66,10 @@ pub enum ActivityOutcome {
     Failed(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum ActivityResult {
     Succeeded,
     Refused,
@@ -64,6 +77,7 @@ pub enum ActivityResult {
 }
 
 impl ActivityResult {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures result_label(self, r)))]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Succeeded => "succeeded",
@@ -73,8 +87,10 @@ impl ActivityResult {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum ActivityChannel {
     Web,
     Api,
@@ -85,6 +101,7 @@ pub enum ActivityChannel {
 }
 
 impl ActivityChannel {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures channel_label(self, r)))]
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Web => "web",
@@ -98,24 +115,27 @@ impl ActivityChannel {
 }
 
 /// Displayed Activity fields; omission of detail is explicit in the list contract.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ActivitySummary {
     pub id: ActivityId,
     pub at: String,
-    #[serde(skip)]
+    #[cfg_attr(not(verus_keep_ghost), serde(skip))]
     pub recorded_at: Option<String>,
     pub actor: Option<SubjectId>,
     pub action: ActivityAction,
     pub target: Option<ActivityTarget>,
     pub outcome: ActivityOutcome,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub detail: ActivityDetail,
 }
 
 /// Bounded activity-list filter.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ActivityQuery {
     pub actor: Option<SubjectId>,
     pub action: Option<ActivityAction>,
@@ -123,16 +143,24 @@ pub struct ActivityQuery {
     pub channel: Option<ActivityChannel>,
     pub recorded_from: Option<String>,
     pub recorded_before: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub exclude_successful_reads: bool,
     /// Require one identified actor and request metadata before pagination.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "std::ops::Not::not")
+    )]
     pub requests_only: bool,
     pub limit: u32,
     pub cursor: Option<String>,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Default for ActivityQuery {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures unfiltered(r)))]
     fn default() -> Self {
         Self {
             actor: None,

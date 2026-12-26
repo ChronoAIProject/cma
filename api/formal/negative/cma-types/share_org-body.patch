@@ -1,0 +1,7 @@
+--- a/src/resource_access/share_links.rs
++++ b/src/resource_access/share_links.rs
+@@ -100,3 +100,3 @@
+             Some(link) => link.audience.organization(),
+-            None => Some(&self.target_org_id),
++            None => None,
+         }

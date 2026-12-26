@@ -2,6 +2,8 @@ use super::{ResourceOwner, SharingIsolation};
 use crate::{AgentId, SandboxId};
 use serde::{Deserialize, Serialize};
 use std::time::SystemTime;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -29,6 +31,7 @@ pub enum AccessPurpose {
     },
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceScope {
     pub sandbox_id: SandboxId,

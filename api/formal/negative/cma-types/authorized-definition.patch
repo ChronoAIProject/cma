@@ -1,0 +1,7 @@
+--- a/src/authz_spec.rs
++++ b/src/authz_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn authorized(grants: Set<Capability>, requested: Capability, answer: bool) -> bool {
+-    answer == grants.contains(requested)
++    answer != grants.contains(requested)
+ }
