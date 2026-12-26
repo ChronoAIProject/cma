@@ -24,19 +24,27 @@ def registration(items):
 
 
 def catalog(checkout, packages):
-    sources = [checkout.skill / "data/checks.json"]
-    sources.extend(Path(package["manifest_path"]).with_name("formal") / "checks.json"
-                   for package in packages.values())
-    sources.extend(sorted((checkout.api / "tests/integration").glob("*/checks.json")))
+    shared = checkout.skill / "data/checks.json"
+    sources = [(shared, None)]
+    sources.extend((Path(package["manifest_path"]).with_name("formal") / "checks.json", name)
+                   for name, package in packages.items())
+    sources.extend((path, None) for path in sorted((checkout.api / "tests/integration").glob("*/checks.json")))
     cases, requirements = {}, []
-    for path in sources:
-        if path != sources[0] and not path.exists():
+    for path, local in sources:
+        if path != shared and not path.exists():
             continue
-        doc = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=registration)
+        resolved = path.resolve()
+        root = checkout.root.resolve()
+        require(resolved.is_relative_to(root), "SUITE-OWNER", "Registration outside the checkout")
+        label = resolved.relative_to(root)
+        try:
+            doc = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=registration)
+        except (json.JSONDecodeError, UnicodeError) as error:
+            raise Refusal("SUITE-OWNER", f"Invalid check registration in {label}") from error
         require(isinstance(doc, dict) and set(doc) == {"schema", "checks", "requirements"} and
                 type(doc["schema"]) is int and doc["schema"] == 1 and
                 isinstance(doc["checks"], list) and isinstance(doc["requirements"], list),
-                "SUITE-OWNER", f"Invalid check registration in {path.relative_to(checkout.root)}")
+                "SUITE-OWNER", f"Invalid check registration in {label}")
         for row in doc["checks"]:
             fields = {"id", "package", "phase", "owners", "target", "tests", "controls"}
             require(isinstance(row, dict) and fields <= row.keys() <= fields | {"features", "storage", "agreement"}
@@ -45,6 +53,9 @@ def catalog(checkout, packages):
             key, name, phase = row["id"], row["package"], row["phase"]
             require(NAME.fullmatch(key) and key not in cases and phase in PHASES and name in packages,
                     "SUITE-OWNER", f"Invalid or duplicate check {key}")
+            require(local is None or name == local, "SUITE-OWNER", f"{key} must run in {local} for {label}")
+            require(phase == "exploration" or not ({"agreement", "storage"} & row.keys()),
+                    "SUITE-OWNER", f"Only exploration can specify store prerequisites for {key}")
             owners = row["owners"]
             require(distinct_names(owners) and owners and set(owners) <= set(packages),
                     "SUITE-OWNER", f"Invalid owners for {key}")
@@ -59,18 +70,26 @@ def catalog(checkout, packages):
             require(distinct_names(features) and set(features) <= set(packages[name]["features"]),
                     "SUITE-OWNER", f"Invalid Cargo features for {key}")
             cases[key] = row
-        requirements.extend(doc["requirements"])
+        for rule in doc["requirements"]:
+            require(isinstance(rule, dict) and set(rule) == {"phase", "owner", "rule", "checks"}
+                    and all(isinstance(rule[k], str) and rule[k].strip() for k in ("phase", "owner", "rule"))
+                    and rule["phase"] in PHASES and rule["owner"] in packages and distinct_names(rule["checks"])
+                    and (local is None or rule["owner"] == local),
+                    "SUITE-OWNER", f"Invalid check requirement in {label}")
+            requirements.append(rule)
     for key, row in cases.items():
         prerequisites = row.get("agreement", [])
         if row["phase"] == "exploration" and row.get("storage"):
             require(prerequisites, "SUITE-MISSING", f"{key} needs a store agreement check")
         require(distinct_names(prerequisites) and all(p in cases and cases[p]["phase"] == "agreement" for p in prerequisites),
                 "SUITE-MISSING", f"{key} names an unknown store agreement check")
+    # Resolve forward references only after reading every package. An empty
+    # list records an outstanding obligation, reported by selected().
     for rule in requirements:
-        require(isinstance(rule, dict) and set(rule) == {"phase", "owner", "rule", "checks"}
-                and all(isinstance(rule[k], str) and rule[k].strip() for k in ("phase", "owner", "rule"))
-                and rule["phase"] in PHASES and rule["owner"] in packages and distinct_names(rule["checks"]),
-                "SUITE-OWNER", "Invalid check requirement")
+        for key in rule["checks"]:
+            require(key in cases, "SUITE-MISSING", f"Unknown check {key} for {rule['owner']}")
+            require(rule["phase"] == cases[key]["phase"] and rule["owner"] in cases[key]["owners"],
+                    "SUITE-OWNER", f"{key} does not cover {rule['phase']} for {rule['owner']}")
     return cases, requirements
 
 
@@ -79,7 +98,7 @@ def selected(checkout, packages, selection, phase):
     owners = set(selection.crates) | set(selection.affected)
     ids = set()
     for key, row in cases.items():
-        if not owners.intersection(row["owners"]):
+        if row.get("package") not in owners and not owners.intersection(row["owners"]):
             continue
         if row["phase"] == phase:
             ids.add(key)

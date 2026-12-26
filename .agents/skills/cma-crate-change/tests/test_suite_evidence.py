@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import unittest
 
 from nextest_evidence import executed
-from registered_checks import catalog, run_cases
+from registered_checks import catalog, run_cases, selected
 from refusals import Refusal
 
 
@@ -178,3 +178,83 @@ class ReceiptSegments(unittest.TestCase):
                 with self.assertRaises(Refusal) as refused:
                     executed(invalid, "counter", "revisions")
                 self.assertEqual(refused.exception.code, "BOUNDARY-RECEIPT")
+
+
+class SuiteOwnership(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name).resolve()
+        alias = root / "alias"
+        alias.symlink_to(root, target_is_directory=True)
+        self.checkout = SimpleNamespace(root=root, skill=root / "skill", api=root / "api")
+        self.alias = alias
+        self.packages = {}
+        for name in ("ledger", "worker"):
+            manifest = root / "api/crates" / name / "Cargo.toml"
+            self.packages[name] = {"manifest_path": str(manifest), "features": [],
+                                   "targets": [{"name": "boundary", "kind": ["test"]}]}
+        self.probe = {"id": "write", "phase": "agreement", "package": "ledger", "owners": ["ledger"],
+                      "target": "boundary", "tests": ["commits"], "controls": ["detect_stale"]}
+        self.rule = {"owner": "ledger", "phase": "agreement", "rule": "Record once", "checks": ["write"]}
+        self.registry = self.checkout.skill / "data/checks.json"
+        self.local = root / "api/crates/ledger/formal/checks.json"
+        self.write(self.registry, [], [])
+        self.write(self.local, [self.probe], [self.rule])
+
+    def write(self, path, checks, rules):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"schema": 1, "checks": checks, "requirements": rules}))
+
+    def read(self):
+        return catalog(self.checkout, self.packages)
+
+    def test_symlinked_root_and_local_registration(self):
+        self.checkout = SimpleNamespace(root=self.alias, skill=self.alias / "skill", api=self.alias / "api")
+        self.assertEqual(self.read(), ({"write": self.probe}, [self.rule]))
+        for text in ("{}", "{"):
+            with self.subTest(text=text):
+                self.local.write_text(text)
+                with self.assertRaises(Refusal) as refused:
+                    self.read()
+                self.assertEqual(refused.exception.code, "SUITE-OWNER")
+
+    def test_local_file_cannot_supply_another_packages_registration(self):
+        for checks, rules in (([dict(self.probe, package="worker", owners=["worker"])], []),
+                              ([], [dict(self.rule, owner="worker", checks=[])])):
+            with self.subTest(checks=checks, rules=rules):
+                self.write(self.local, checks, rules)
+                with self.assertRaises(Refusal) as refused:
+                    self.read()
+                self.assertEqual(refused.exception.code, "SUITE-OWNER")
+
+    def test_validate_references_after_loading_all_packages(self):
+        self.write(self.local, [self.probe], [])
+        self.write(self.registry, [], [self.rule])
+        self.assertEqual(self.read(), ({"write": self.probe}, [self.rule]))
+        for change in ({"checks": ["absent"]}, {"phase": "locks"}, {"owner": "worker"}):
+            with self.subTest(change=change):
+                self.write(self.registry, [], [dict(self.rule, **change)])
+                with self.assertRaises(Refusal):
+                    self.read()
+        self.write(self.registry, [], [dict(self.rule, checks=[])])
+        self.assertEqual(self.read()[1][0]["checks"], [])
+
+    def test_only_exploration_can_name_store_prerequisites(self):
+        for phase in ("agreement", "locks"):
+            for change in ({"agreement": ["write"]}, {"storage": True}):
+                with self.subTest(phase=phase, change=change):
+                    extra = dict(self.probe, id="extra", phase=phase, **change)
+                    self.write(self.registry, [extra], [])
+                    with self.assertRaises(Refusal):
+                        self.read()
+
+    def test_changes_to_either_the_host_or_an_owner_select_the_suite(self):
+        probe = dict(self.probe, owners=["worker"])
+        self.write(self.local, [probe], [])
+        for changed in ("ledger", "worker"):
+            with self.subTest(changed=changed):
+                selection = SimpleNamespace(crates=[changed], affected=[changed])
+                suites, pending = selected(self.checkout, self.packages, selection, "agreement")
+                self.assertEqual(suites, [probe])
+                self.assertEqual(pending, [])

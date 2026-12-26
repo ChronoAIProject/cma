@@ -256,6 +256,15 @@ the example names with actual compiler and test identifiers in the package's
 }
 ```
 
+The crate containing `formal/checks.json` hosts its listed Cargo test targets
+and declares its own requirements. List all packages whose rules a suite
+covers in `owners`. Changes to the host or any owner select the suite. A
+requirement may refer to a suite in another package when that suite names
+the owner and has the same phase. Use `api/tests/integration/*/checks.json`
+for cross-package registrations. Only `exploration` can declare `storage` or
+`agreement` prerequisites. An empty requirement list of suite IDs marks work
+still owed. An unknown ID is a registration error.
+
 Keep the test names and control names disjoint in every suite. A positive
 test and its control each need a separate passing execution record. A single
 case with two branches cannot serve as both. To check the scheduler itself,
