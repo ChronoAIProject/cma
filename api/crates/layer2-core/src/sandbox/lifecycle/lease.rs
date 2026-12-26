@@ -178,3 +178,32 @@ fn next_fence(previous: u64) -> Option<u64> {
     let next = i64::try_from(previous).ok()?.checked_add(1)?;
     u64::try_from(next).ok()
 }
+
+#[cfg(test)]
+#[test]
+fn stored_lease_fields_are_exhaustive_across_takeover() {
+    // The store tests exercise the BSON codec. Keep this literal here so it
+    // also catches new skipped or defaulted fields beside private admitted_fence.
+    let original = ActiveOpLease::successor(
+        None,
+        "operation".into(),
+        MajorOpKind::ReviveSandbox,
+        "first".into(),
+        100,
+    )
+    .unwrap();
+    assert_eq!(original.admitted_fence, None);
+    assert_eq!(
+        original.take_over("second".into(), 6100).unwrap(),
+        ActiveOpLease {
+            op_id: "operation".into(),
+            op_kind: MajorOpKind::ReviveSandbox,
+            op_fence: 2,
+            admitted_fence: Some(1),
+            owner_member: "second".into(),
+            lease_until_ms: 11100,
+            deadline_at_ms: 480100,
+            phase: OpExecPhase::Executing,
+        }
+    );
+}
