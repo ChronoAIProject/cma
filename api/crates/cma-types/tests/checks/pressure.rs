@@ -11,20 +11,23 @@ fn form((a, b, c, d, e): (u16, u16, u16, u16, u32)) -> String {
 #[test]
 fn pressure_rules_in_order() {
     use InvalidPressurePolicy::*;
-    for (fields, err, message) in [
+    for (fields, err, debug, message) in [
         (
             (0, 100, 0, 0, 0),
             ThresholdOutOfRange { got: 0 },
+            "ThresholdOutOfRange { got: 0 }",
             "the entry threshold must be between 1 and 1000 permille, got 0",
         ),
         (
             (1001, 0, 0, 0, 0),
             ThresholdOutOfRange { got: 1001 },
+            "ThresholdOutOfRange { got: 1001 }",
             "the entry threshold must be between 1 and 1000 permille, got 1001",
         ),
         (
             (65535, 0, 2, 2, 60),
             ThresholdOutOfRange { got: 65535 },
+            "ThresholdOutOfRange { got: 65535 }",
             "the entry threshold must be between 1 and 1000 permille, got 65535",
         ),
         (
@@ -35,6 +38,7 @@ fn pressure_rules_in_order() {
                 width: 1,
                 min: 50,
             },
+            "BandTooNarrow { enter: 1, exit: 0, width: 1, min: 50 }",
             "the hysteresis band must be at least 50 permille wide; 1 over 0 is 1",
         ),
         (
@@ -45,6 +49,7 @@ fn pressure_rules_in_order() {
                 width: 49,
                 min: 50,
             },
+            "BandTooNarrow { enter: 99, exit: 50, width: 49, min: 50 }",
             "the hysteresis band must be at least 50 permille wide; 99 over 50 is 49",
         ),
         (
@@ -55,39 +60,49 @@ fn pressure_rules_in_order() {
                 width: 0,
                 min: 50,
             },
+            "BandTooNarrow { enter: 900, exit: 65535, width: 0, min: 50 }",
             "the hysteresis band must be at least 50 permille wide; 900 over 65535 is 0",
         ),
         (
             (50, 0, 0, 0, 0),
             EntryIsACrossing { got: 0 },
+            "EntryIsACrossing { got: 0 }",
             "entering takes at least 2 consecutive samples, got 0",
         ),
         (
             (50, 0, 1, 0, 0),
             EntryIsACrossing { got: 1 },
+            "EntryIsACrossing { got: 1 }",
             "entering takes at least 2 consecutive samples, got 1",
         ),
         (
             (100, 50, 2, 1, 0),
             LeavingIsEasierThanEntering { enter: 2, exit: 1 },
+            "LeavingIsEasierThanEntering { enter: 2, exit: 1 }",
             "leaving must take at least as many samples as entering; 1 against 2",
         ),
         (
             (1000, 950, 2, 2, 59),
             SettleTooShort { got: 59, min: 60 },
+            "SettleTooShort { got: 59, min: 60 }",
             "the settle floor must be at least 60s, got 59s",
         ),
         (
             (1000, 950, 2, 2, 0),
             SettleTooShort { got: 0, min: 60 },
+            "SettleTooShort { got: 0, min: 60 }",
             "the settle floor must be at least 60s, got 0s",
         ),
     ] {
         let (a, b, c, d, e) = fields;
         assert_eq!(MemoryPressurePolicy::new(a, b, c, d, e), Err(err));
-        error(err, message);
+        error(err, message, debug);
         let wrapped = CoreError::from(err);
         assert_eq!(wrapped, CoreError::InvalidPressurePolicy(err));
+        assert_eq!(
+            format!("{wrapped:?}"),
+            format!("InvalidPressurePolicy({debug})")
+        );
         assert_eq!(wrapped.code(), "invalid_pressure_policy");
         assert_eq!(
             wrapped.to_string(),

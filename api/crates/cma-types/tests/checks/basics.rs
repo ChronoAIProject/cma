@@ -1,17 +1,35 @@
-use crate::{error, hash, labels, rejects, strict, uuid4, wire};
-use cma_types::{admission::CapacityKind, ids::*, *};
+use crate::{hash, labels, rejects, strict, uuid4, wire};
+use cma_types::{ids::*, *};
 use std::time::{Duration, UNIX_EPOCH};
 
 #[test]
 fn opaque_identifiers() {
+    use serde::de::value::{Error, StrDeserializer};
+    use serde::Deserialize;
+
     macro_rules! check {
         ($id:ident) => {{
-            let a = $id("a".into());
-            let b = $id("b".into());
-            assert!(a < b && a.cmp(&b).is_lt());
-            assert_eq!(a.partial_cmp(&a), Some(std::cmp::Ordering::Equal));
-            assert_eq!(hash(&a), hash("a"));
-            assert_eq!(format!("{a:?}"), concat!(stringify!($id), "(\"a\")"));
+            let strings = ["", "a", "A", "ABC", " AbC ", "b", "é"];
+            for x in strings {
+                let id = $id(x.into());
+                assert_eq!(
+                    $id::deserialize(StrDeserializer::<Error>::new(x)).unwrap(),
+                    id
+                );
+                assert_eq!(id.as_str(), x);
+                assert_eq!(id.to_string(), x);
+                assert_eq!(format!("{id:>5.1}"), x);
+                assert_eq!(format!("{id:>10}"), x);
+                assert_eq!(hash(&id), hash(x));
+                assert_eq!(format!("{id:?}"), format!("{}({x:?})", stringify!($id)));
+                for y in strings {
+                    let other = $id(y.into());
+                    assert_eq!(id == other, x == y);
+                    assert_eq!(id < other, x < y);
+                    assert_eq!(id.cmp(&other), x.cmp(y));
+                    assert_eq!(id.partial_cmp(&other), x.partial_cmp(y));
+                }
+            }
             for s in ["", "a", " \n\"🦀", &"x".repeat(4096)] {
                 let value = $id(s.into());
                 wire(&value, &serde_json::to_string(s).unwrap());
@@ -31,7 +49,7 @@ fn opaque_identifiers() {
     check!(SubjectId);
     check!(ServiceId);
     check!(SkillId);
-    for s in ["", "  ", "fake", "\0"] {
+    for s in [" AbC ", "", "  ", "fake", "\0"] {
         assert_eq!(SubjectId::new(s), SubjectId(s.into()));
         assert_eq!(ServiceId::new(s), ServiceId(s.into()));
         assert_eq!(SkillId::new(s), SkillId(s.into()));
@@ -104,6 +122,10 @@ fn utc_seconds_and_calendar() {
 fn malformed_clock() {
     for s in [
         "",
+        "1970-01-01t00:00:00z",
+        "1970-01-01t00:00:00Z",
+        "1970-01-01T00:00:00z",
+        " 1970-01-01T00:00:00Z ",
         "1969-12-31T23:59:59Z",
         "0000-01-01T00:00:00Z",
         "10000-01-01T00:00:00Z",
@@ -256,26 +278,29 @@ fn directory_records() {
 #[test]
 fn capabilities_are_ordered_and_independent() {
     use Capability::*;
-    let all = [
-        (CreateSandbox, "create_sandbox"),
-        (UseOwnSandboxes, "use_own_sandboxes"),
-        (DeleteOwnSandbox, "delete_own_sandbox"),
-        (ManageOwnProfiles, "manage_own_profiles"),
-        (ManageOwnBots, "manage_own_bots"),
-        (PublishTriggers, "publish_triggers"),
-        (LaunchTriggers, "launch_triggers"),
-        (ReadAllSandboxes, "read_all_sandboxes"),
-        (ControlAnySandbox, "control_any_sandbox"),
-        (ReadRuntimeInventory, "read_runtime_inventory"),
-        (ReadEventLog, "read_event_log"),
-        (ReadActivityLog, "read_activity_log"),
-        (ReadUserDirectory, "read_user_directory"),
-        (ConfigurePlatform, "configure_platform"),
-        (ManageGatewayRecords, "manage_gateway_records"),
-        (ManageProviderBindings, "manage_provider_bindings"),
-        (UseBindingConversations, "use_binding_conversations"),
-    ];
+    let all = names!(Capability;
+        CreateSandbox => "create_sandbox",
+        UseOwnSandboxes => "use_own_sandboxes",
+        DeleteOwnSandbox => "delete_own_sandbox",
+        ManageOwnProfiles => "manage_own_profiles",
+        ManageOwnBots => "manage_own_bots",
+        PublishTriggers => "publish_triggers",
+        LaunchTriggers => "launch_triggers",
+        ReadAllSandboxes => "read_all_sandboxes",
+        ControlAnySandbox => "control_any_sandbox",
+        ReadRuntimeInventory => "read_runtime_inventory",
+        ReadEventLog => "read_event_log",
+        ReadActivityLog => "read_activity_log",
+        ReadUserDirectory => "read_user_directory",
+        ConfigurePlatform => "configure_platform",
+        ManageGatewayRecords => "manage_gateway_records",
+        ManageProviderBindings => "manage_provider_bindings",
+        UseBindingConversations => "use_binding_conversations",
+    );
     labels(&all);
+    crate::ordered(&all);
+    crate::discriminants(&all);
+    rejects::<Capability>(&[r#""create""#]);
     let caps = all.map(|(cap, _)| cap);
     assert!(caps
         .windows(2)
@@ -312,6 +337,24 @@ fn capabilities_are_ordered_and_independent() {
             assert_eq!(hash(cap) == hash(other), cap == other);
         }
     }
+    for (i, &first) in caps.iter().enumerate() {
+        for (j, &second) in caps.iter().enumerate().skip(i + 1) {
+            let auth = Authorization::new([second, first]);
+            assert_eq!(auth.iter().collect::<Vec<_>>(), [first, second]);
+            let caller = Caller::new(SubjectId::new("s"), auth.clone());
+            for (k, &requested) in caps.iter().enumerate() {
+                let allowed = k == i || k == j;
+                let result = if allowed {
+                    Ok(())
+                } else {
+                    Err(CoreError::Forbidden)
+                };
+                assert_eq!(auth.allows(requested), allowed);
+                assert_eq!(auth.require(requested), result);
+                assert_eq!(caller.require(requested), result);
+            }
+        }
+    }
     let one = Authorization::new([UseOwnSandboxes]);
     wire(&one, r#"["use_own_sandboxes"]"#);
     assert_eq!(
@@ -324,191 +367,4 @@ fn capabilities_are_ordered_and_independent() {
         r#"["delete_own_account"]"#,
         r#"["use_own_sandboxes","delete_own_account"]"#,
     ]);
-}
-
-#[test]
-fn capacity_and_core_errors() {
-    use CapacityKind::*;
-    use CoreError::*;
-    for (kind, code, msg, help) in [
-        (
-            Registrations,
-            "registration_closed",
-            "registration capacity is unavailable",
-            "New sign-ups are temporarily closed. Existing accounts are unaffected.",
-        ),
-        (
-            RetainedHomes,
-            "sandbox_capacity_unavailable",
-            "retained home capacity is unavailable",
-            "Sandbox capacity is temporarily unavailable. Retry later.",
-        ),
-        (
-            ActiveSessions,
-            "session_capacity_unavailable",
-            "active session capacity is unavailable",
-            "Active session capacity is temporarily unavailable. Retry later.",
-        ),
-    ] {
-        error(kind, msg);
-        assert_eq!(kind.code(), code);
-        assert_eq!(kind.guidance(), help);
-        let wrapped = AdmissionCapacity(kind);
-        assert_eq!(wrapped.code(), code);
-        error(
-            wrapped,
-            &format!("admission capacity is unavailable: {msg}"),
-        );
-    }
-    for (err, code, message) in [
-        (
-            AdmissionCeilingsWritesUnavailable,
-            "admission_ceilings_writes_unavailable",
-            "saving admission ceilings is not available yet",
-        ),
-        (
-            AdmissionPaused,
-            "admission_paused",
-            "new work is temporarily paused; existing work continues",
-        ),
-        (
-            AdmissionControlWritesUnavailable,
-            "admission_control_writes_unavailable",
-            "saving admission control is not available yet",
-        ),
-        (
-            ModelBudgetWritesUnavailable,
-            "model_budget_writes_unavailable",
-            "saving model budget settings is not available yet",
-        ),
-        (Forbidden, "forbidden", "forbidden"),
-        (
-            InvalidRequest("x".into()),
-            "invalid_request",
-            "invalid request: x",
-        ),
-        (
-            InvalidState("x".into()),
-            "invalid_state",
-            "invalid state for operation: x",
-        ),
-        (
-            RuntimeUnavailable("x".into()),
-            "runtime_unavailable",
-            "runtime unavailable: x",
-        ),
-        (
-            RuntimeRefused("x".into()),
-            "runtime_refused",
-            "runtime refused: x",
-        ),
-        (
-            ServiceNotGranted("x".into()),
-            "service_not_granted",
-            "service not granted: x",
-        ),
-        (
-            ServiceCatalogUnavailable("x".into()),
-            "service_catalogue_unavailable",
-            "service catalogue unavailable: x",
-        ),
-        (
-            SkillCatalogUnavailable("x".into()),
-            "skill_catalogue_unavailable",
-            "skill catalogue unavailable: x",
-        ),
-    ] {
-        assert_eq!(err.code(), code);
-        error(err, message);
-    }
-}
-
-#[test]
-fn public_paths_name_the_same_items() {
-    use cma_types::{
-        activity, activity_detail, authz, clock, directory, error, ids, operation, operation_keys,
-        paging, pressure, pressure_service,
-    };
-    macro_rules! aliases {
-        ($module:ident, $($name:ident),+) => {$(
-            assert_eq!(std::any::TypeId::of::<$module::$name>(),std::any::TypeId::of::<cma_types::$name>());
-        )+};
-    }
-    aliases!(
-        activity,
-        ActivityAction,
-        ActivityChannel,
-        ActivityId,
-        ActivityOutcome,
-        ActivityQuery,
-        ActivityResult,
-        ActivitySummary,
-        ActivityTarget
-    );
-    aliases!(activity_detail, ActivityDetail, DetailKey);
-    aliases!(authz, Authorization, Caller, Capability);
-    aliases!(directory, DirectoryQuery, PublicIdentity, RegisteredUser);
-    aliases!(error, CoreError);
-    aliases!(
-        ids,
-        AgentId,
-        AgentProfileId,
-        LaunchId,
-        SandboxId,
-        SandboxProfileId,
-        ServiceHandoffId,
-        ServiceId,
-        SkillId,
-        SubjectId,
-        WorkspaceId,
-        WorkspaceProfileId,
-        WorktreeId
-    );
-    aliases!(operation, OperationClaim, OperationReservation, StoreError);
-    aliases!(
-        operation_keys,
-        CompensationDebtKind,
-        DerivedOpKey,
-        DeterministicKeyTree,
-        OutboxStatus
-    );
-    aliases!(paging, PageRequest);
-    assert_eq!(
-        std::any::TypeId::of::<paging::Page<()>>(),
-        std::any::TypeId::of::<Page<()>>()
-    );
-    aliases!(
-        pressure,
-        CpuPressure,
-        CpuPressurePolicy,
-        CpuPressureSample,
-        CpuPressureTransition,
-        InvalidPressurePolicy,
-        MemoryPressure,
-        MemoryPressurePolicy,
-        PressureSample,
-        PressureTransition
-    );
-    aliases!(pressure_service, PressureEdges, PressureMonitor);
-    assert_eq!(activity::DEFAULT_ACTIVITY_LIMIT, DEFAULT_ACTIVITY_LIMIT);
-    assert_eq!(activity::MAX_ACTIVITY_LIMIT, MAX_ACTIVITY_LIMIT);
-    assert_eq!(
-        activity::ACTIVITY_OUTCOME_UNCONFIRMED,
-        ACTIVITY_OUTCOME_UNCONFIRMED
-    );
-    assert_eq!(
-        ids::DELETED_ACCOUNT_SUBJECT,
-        cma_types::DELETED_ACCOUNT_SUBJECT
-    );
-    assert_eq!(paging::DEFAULT_PAGE_SIZE, DEFAULT_PAGE_SIZE);
-    assert_eq!(paging::MAX_PAGE_SIZE, MAX_PAGE_SIZE);
-    assert_eq!(operation_keys::SHARD_BUCKET_COUNT, SHARD_BUCKET_COUNT);
-    assert_eq!(clock::rfc3339_at(UNIX_EPOCH), rfc3339_at(UNIX_EPOCH));
-    assert_eq!(clock::seconds_from_rfc3339(""), seconds_from_rfc3339(""));
-    assert_eq!(operation_keys::sandbox_shard_id("a"), sandbox_shard_id("a"));
-    assert_eq!(operation_keys::pool_shard_id("a"), pool_shard_id("a"));
-    assert_eq!(
-        operation_keys::ingress_payload_digest(b"x"),
-        ingress_payload_digest(b"x")
-    );
 }

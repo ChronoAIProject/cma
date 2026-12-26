@@ -64,11 +64,25 @@ fn visible_ascii_and_claims() {
 #[test]
 fn store_errors() {
     use StoreError::*;
-    error(Unavailable("offline".into()), "store unavailable: offline");
-    error(Malformed("x".into()), "stored data not usable: x");
+    error(
+        Unavailable("offline".into()),
+        "store unavailable: offline",
+        r#"Unavailable("offline")"#,
+    );
+    error(
+        ReferenceUnavailable("ref".into()),
+        "requested reference unavailable: ref",
+        r#"ReferenceUnavailable("ref")"#,
+    );
+    error(
+        Malformed("x".into()),
+        "stored data not usable: x",
+        r#"Malformed("x")"#,
+    );
     error(
         ReferenceUnavailable("".into()),
         "requested reference unavailable: ",
+        r#"ReferenceUnavailable("")"#,
     );
     error(
         RevisionConflict {
@@ -76,6 +90,7 @@ fn store_errors() {
             actual: u64::MAX,
         },
         "stored revision changed: expected 0, found 18446744073709551615",
+        "RevisionConflict { expected: 0, actual: 18446744073709551615 }",
     );
 }
 
@@ -136,14 +151,21 @@ fn ingress_and_shards() {
 
 #[test]
 fn durable_names_and_status() {
-    use OutboxStatus::*;
-    let statuses = [
-        (GuardPending, "guard_pending"),
-        (Pending, "pending"),
-        (Settled, "settled"),
-        (DeadLetter, "dead_letter"),
+    let statuses = names!(OutboxStatus;
+        GuardPending => "guard_pending",
+        Pending => "pending",
+        Settled => "settled",
+        DeadLetter => "dead_letter",
+    );
+    const STATUS_NAMES: [&str; 4] = [
+        OutboxStatus::GuardPending.as_str(),
+        OutboxStatus::Pending.as_str(),
+        OutboxStatus::Settled.as_str(),
+        OutboxStatus::DeadLetter.as_str(),
     ];
+    assert_eq!(STATUS_NAMES, statuses.map(|(_, label)| label));
     labels(&statuses);
+    crate::discriminants(&statuses);
     for (s, name) in statuses {
         assert_eq!(s.as_str(), name);
         for (other, _) in statuses {
@@ -171,6 +193,8 @@ fn durable_names_and_status() {
 fn check_key(key: DerivedOpKey, expected: &str) {
     assert_eq!(key.as_str(), expected);
     assert_eq!(key.to_string(), expected);
+    assert_eq!(format!("{key:.3}"), expected);
+    assert_eq!(format!("{key:>70}"), expected);
     assert_eq!(hash(&key), hash(expected));
     assert_eq!(key.clone(), key);
     assert_eq!(format!("{key:?}"), format!("DerivedOpKey(\"{expected}\")"));
@@ -178,21 +202,28 @@ fn check_key(key: DerivedOpKey, expected: &str) {
 
 #[test]
 fn generation_keys_and_debt_scope() {
-    use CompensationDebtKind::*;
-    let kinds = [
-        (CredentialRevoke, "credential_revoke"),
-        (ChannelUnbind, "channel_unbind"),
-        (HomeStorageRelease, "home_storage_release"),
-        (PoolClaimCleanup, "pool_claim_cleanup"),
+    let kinds = names!(CompensationDebtKind;
+        CredentialRevoke => "credential_revoke",
+        ChannelUnbind => "channel_unbind",
+        HomeStorageRelease => "home_storage_release",
+        PoolClaimCleanup => "pool_claim_cleanup",
+    );
+    const KIND_NAMES: [&str; 4] = [
+        CompensationDebtKind::CredentialRevoke.as_str(),
+        CompensationDebtKind::ChannelUnbind.as_str(),
+        CompensationDebtKind::HomeStorageRelease.as_str(),
+        CompensationDebtKind::PoolClaimCleanup.as_str(),
     ];
+    assert_eq!(KIND_NAMES, kinds.map(|(_, label)| label));
     labels(&kinds);
+    crate::discriminants(&kinds);
     for (kind, label) in kinds {
         assert_eq!(kind.as_str(), label);
         for (other, _) in kinds {
             assert_eq!(hash(kind) == hash(other), kind == other);
         }
     }
-    for resource in ["", "a", "a:b", "é"] {
+    for resource in ["", "a", "a:b", "é", " r "] {
         for op in ["", "b:c", "c"] {
             for fence in [0, 7, 8, u64::MAX] {
                 let tree = DeterministicKeyTree::new(resource, op, fence);
@@ -263,4 +294,81 @@ fn generation_keys_and_debt_scope() {
             }
         }
     }
+}
+
+#[test]
+fn claim_identity_and_precision() {
+    let at = UNIX_EPOCH + Duration::from_nanos(7);
+    let ttl = Duration::from_nanos(2);
+    let bytes = std::array::from_fn(|i| i as u8);
+    let make = || OperationClaim::new(SubjectId::new("s2"), " start ", "k", bytes, at, ttl);
+    let claim = make();
+    assert_ne!(claim, make());
+    assert_eq!(claim.clone(), claim);
+    assert_eq!(claim.subject(), &SubjectId::new("s2"));
+    assert_eq!(claim.operation(), " start ");
+    assert_eq!(claim.key(), "k");
+    assert_eq!(claim.fingerprint(), &bytes);
+    assert_eq!(claim.lease_expires_at(), at);
+    assert_eq!(claim.outcome_retention(), ttl);
+    let id = claim.claim_id();
+    assert_eq!(
+        format!("{claim:?}"),
+        format!(
+            r#"OperationClaim {{ claim_id: "{id}", subject: SubjectId("s2"), operation: " start ", key: "k", fingerprint: {bytes:?}, lease_expires_at: {at:?}, outcome_retention: {ttl:?} }}"#
+        )
+    );
+}
+
+#[test]
+fn operation_identity_and_outcome_payloads() {
+    let trees = || {
+        [
+            DeterministicKeyTree::new(" r ", "x", 7),
+            DeterministicKeyTree::new("r", "x", 7),
+            DeterministicKeyTree::new(" r ", " x ", 7),
+            DeterministicKeyTree::new(" r ", "x", 8),
+        ]
+    };
+    crate::distinct(trees);
+    crate::distinct(|| trees().map(|tree| tree.pool_claim_lease_key()));
+    assert_eq!(
+        format!("{:?}", trees()[0]),
+        r#"DeterministicKeyTree { resource_id: " r ", op_id: "x", op_fence: 7 }"#
+    );
+    use OperationReservation::*;
+    crate::distinct(|| {
+        [
+            Acquired,
+            Pending,
+            RecoveryRequired,
+            FingerprintMismatch,
+            Complete(vec![]),
+            Complete(vec![1, 2]),
+            Complete(vec![2, 1]),
+        ]
+    });
+    use StoreError::*;
+    crate::distinct(|| {
+        [
+            Unavailable("x".into()),
+            Unavailable("y".into()),
+            Malformed("x".into()),
+            Malformed("y".into()),
+            ReferenceUnavailable("x".into()),
+            ReferenceUnavailable("y".into()),
+            RevisionConflict {
+                expected: 1,
+                actual: 2,
+            },
+            RevisionConflict {
+                expected: 3,
+                actual: 2,
+            },
+            RevisionConflict {
+                expected: 1,
+                actual: 3,
+            },
+        ]
+    });
 }

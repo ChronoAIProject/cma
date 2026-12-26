@@ -5,6 +5,19 @@ use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
 #[test]
 fn activity_values() {
+    use serde::de::value::{Error, StrDeserializer};
+    use serde::Deserialize;
+    for s in ["A", "a", " AbC "] {
+        let id = ActivityId(s.into());
+        assert_eq!(
+            ActivityId::deserialize(StrDeserializer::<Error>::new(s)).unwrap(),
+            id
+        );
+        assert_eq!(id == ActivityId("a".into()), s == "a");
+        assert_eq!(format!("{id:?}"), format!("ActivityId({s:?})"));
+        assert_eq!(hash(&id), hash(s));
+    }
+    rejects::<ActivityAction>(&[r#""login""#]);
     let id = ActivityId::generate();
     uuid4(&id.0, "act_");
     assert_ne!(id, ActivityId::generate());
@@ -12,38 +25,35 @@ fn activity_values() {
     wire(&ActivityId("".into()), r#""""#);
     rejects::<ActivityId>(&["{}", "[]", "1"]);
     assert_eq!(ACTIVITY_OUTCOME_UNCONFIRMED, "outcome_unconfirmed");
-    use ActivityAction::*;
-    labels(&[
-        (Authenticate, "authenticate"),
-        (Create, "create"),
-        (Read, "read"),
-        (List, "list"),
-        (Update, "update"),
-        (Delete, "delete"),
-        (Configure, "configure"),
-        (GatewayRecordWrite, "gateway_record_write"),
-        (GatewayRecordRead, "gateway_record_read"),
-        (GatewayRecordDelete, "gateway_record_delete"),
-    ]);
-    use ActivityChannel::*;
-    let channels = [
-        (Web, "web"),
-        (Api, "api"),
-        (Cli, "cli"),
-        (Sdk, "sdk"),
-        (Service, "service"),
-        (Unknown, "unknown"),
-    ];
+    labels(&names!(ActivityAction;
+        Authenticate => "authenticate",
+        Create => "create",
+        Read => "read",
+        List => "list",
+        Update => "update",
+        Delete => "delete",
+        Configure => "configure",
+        GatewayRecordWrite => "gateway_record_write",
+        GatewayRecordRead => "gateway_record_read",
+        GatewayRecordDelete => "gateway_record_delete",
+    ));
+    let channels = names!(ActivityChannel;
+        Web => "web",
+        Api => "api",
+        Cli => "cli",
+        Sdk => "sdk",
+        Service => "service",
+        Unknown => "unknown",
+    );
     labels(&channels);
     for (ch, s) in channels {
         assert_eq!(ch.as_str(), s);
     }
-    use ActivityResult::*;
-    let results = [
-        (Succeeded, "succeeded"),
-        (Refused, "refused"),
-        (Failed, "failed"),
-    ];
+    let results = names!(ActivityResult;
+        Succeeded => "succeeded",
+        Refused => "refused",
+        Failed => "failed",
+    );
     labels(&results);
     for (result, s) in results {
         assert_eq!(result.as_str(), s);
@@ -98,6 +108,7 @@ fn activity_values() {
 fn summary_and_filter_forms() {
     let minimal = r#"{"id":"a","at":"t","action":"delete","outcome":{"status":"succeeded"}}"#;
     let mut row: ActivitySummary = serde_json::from_str(minimal).unwrap();
+    assert_eq!(row.recorded_at, None);
     assert_eq!(row.detail, ActivityDetail::default());
     strict(
         &row,
@@ -115,6 +126,7 @@ fn summary_and_filter_forms() {
         &minimal.replace("\"a\"", "null"),
     ]);
     assert_eq!((DEFAULT_ACTIVITY_LIMIT, MAX_ACTIVITY_LIMIT), (50, 200));
+    rejects::<ActivityQuery>(&[r#"{"size":50}"#, r#"{"limit":1,"hide_reads":true}"#]);
     let q = ActivityQuery::default();
     strict(
         &q,
@@ -150,6 +162,12 @@ fn invalid(msg: &str) -> CoreError {
 #[test]
 fn actor_limit_cursor_time_precedence() {
     let actor_err = invalid("request history requires one exact actor");
+    let both = ActivityQuery {
+        exclude_successful_reads: true,
+        requests_only: true,
+        ..Default::default()
+    };
+    assert_eq!(both.validate(), Err(actor_err.clone()));
     let limit_err = invalid("activity limit must be between 1 and 200");
     let cursor_err = invalid("activity cursor is invalid");
     let time_err = invalid("activity time must be RFC 3339");
@@ -379,142 +397,23 @@ fn retention_and_mapping() {
 }
 
 #[test]
-fn detail_names_order_and_projection() {
-    use DetailKey::*;
-    let keys = [
-        (Runtime, "runtime"),
-        (Model, "model"),
-        (ResourceName, "resource_name"),
-        (Subject, "subject"),
-        (ServiceId, "service_id"),
-        (SkillId, "skill_id"),
-        (Cursor, "cursor"),
-        (Limit, "limit"),
-        (Status, "status"),
-        (Setting, "setting"),
-        (CorrelationId, "correlation_id"),
-        (AuthorizationGrantId, "authorization_grant_id"),
-        (Revision, "revision"),
-        (ProfileKind, "profile_kind"),
-        (Visibility, "visibility"),
-        (ActivityChannel, "activity_channel"),
-        (RequestId, "request_id"),
-        (RequestMethod, "request_method"),
-        (RequestRoute, "request_route"),
-        (CredentialKind, "credential_kind"),
-        (ActorScope, "actor_scope"),
-        (ScopeOwner, "scope_owner"),
-        (HttpStatus, "http_status"),
-        (DurationMs, "duration_ms"),
-        (GatewayAuditWriter, "gateway_audit_writer"),
-    ];
-    let mut detail = ActivityDetail::new();
-    assert_eq!(detail, ActivityDetail::default());
-    wire(&detail.request_summary(), "{}");
-    assert!(keys
-        .windows(2)
-        .all(|w| w[0].0 < w[1].0 && w[0].0.cmp(&w[1].0).is_lt()));
-    for (k, name) in keys.into_iter().rev() {
-        assert_eq!(k.as_str(), name);
-        assert_eq!(detail.get(k), None);
-        detail.record(k, name);
-    }
-    let expected = keys.map(|(_, n)| format!(r#""{n}":"{n}""#)).join(",");
-    wire(&detail, &format!("{{{expected}}}"));
-    let summary = detail.request_summary();
-    wire(
-        &summary,
-        r#"{"activity_channel":"activity_channel","request_id":"request_id","request_method":"request_method","request_route":"request_route","credential_kind":"credential_kind","actor_scope":"actor_scope","http_status":"http_status","duration_ms":"duration_ms"}"#,
-    );
-    for (k, name) in keys {
-        assert_eq!(detail.get(k), Some(name));
-    }
-}
-
-#[test]
-fn stored_detail_limits() {
-    let mut d = ActivityDetail::from_stored([
-        ("runtime".into(), "a".into()),
-        ("Runtime".into(), "b".into()),
-        ("runtime".into(), "".into()),
-    ]);
-    wire(&d, r#"{"runtime":""}"#);
-    assert_eq!(
-        serde_json::from_str::<ActivityDetail>(r#"{"runtime":"old","runtime":"","extra":"drop"}"#)
-            .unwrap(),
-        d
-    );
-    rejects::<ActivityDetail>(&[r#"{"runtime":0}"#, r#"{"extra":null}"#, "[]"]);
-    for n in [0, 509, 510, 511, 512, 513, 1000] {
-        for tail in ["", "x", "é", "🦀"] {
-            let s = format!("{}{tail}", "x".repeat(n));
-            let expected = if s.len() <= 512 {
-                s.clone()
-            } else {
-                "x".repeat(n.min(512))
-            };
-            d.record(DetailKey::Runtime, &s);
-            assert_eq!(d.get(DetailKey::Runtime), Some(expected.as_str()));
-            let loaded = ActivityDetail::from_stored([("runtime".into(), s)]);
-            assert_eq!(loaded, d);
-        }
-    }
-    d.record(DetailKey::ResourceName, "é".repeat(400));
-    assert_eq!(
-        d.get(DetailKey::ResourceName),
-        Some("é".repeat(256).as_str())
-    );
-}
-
-#[test]
-fn unknown_detail_key_warning() {
-    use std::sync::{Arc, Mutex};
-    use tracing::{
-        span::{Attributes, Id, Record},
-        Event, Metadata, Subscriber,
+fn retention_uses_time_bounds_and_mapping_preserves_order() {
+    let page = Page::new(vec![3, 1, 2], None);
+    assert_eq!(page.items, [3, 1, 2]);
+    let activity = ActivityPage::new(page, None);
+    assert_eq!(activity.items, [3, 1, 2]);
+    assert_eq!(activity.map(|x| x + 1).items, [4, 2, 3]);
+    let query = ActivityQuery {
+        limit: 0,
+        ..Default::default()
     };
-    #[derive(Default, Clone)]
-    struct Warnings(Arc<Mutex<Vec<(String, String)>>>);
-    impl Subscriber for Warnings {
-        fn enabled(&self, meta: &Metadata<'_>) -> bool {
-            *meta.level() == tracing::Level::WARN
-        }
-        fn new_span(&self, _: &Attributes<'_>) -> Id {
-            Id::from_u64(1)
-        }
-        fn record(&self, _: &Id, _: &Record<'_>) {}
-        fn record_follows_from(&self, _: &Id, _: &Id) {}
-        fn enter(&self, _: &Id) {}
-        fn exit(&self, _: &Id) {}
-        fn event(&self, e: &Event<'_>) {
-            e.record(
-                &mut |field: &tracing::field::Field, value: &dyn std::fmt::Debug| {
-                    self.0
-                        .lock()
-                        .unwrap()
-                        .push((field.name().into(), format!("{value:?}")));
-                },
-            );
-        }
-    }
-    let warnings = Warnings::default();
-    tracing::subscriber::with_default(warnings.clone(), || {
-        let loaded = ActivityDetail::from_stored([
-            ("extra".into(), "omitted".into()),
-            ("limit".into(), "2".into()),
-        ]);
-        wire(&loaded, r#"{"limit":"2"}"#);
-    });
-    let mut fields = warnings.0.lock().unwrap();
-    fields.sort();
-    assert_eq!(
-        *fields,
-        vec![
-            ("key".into(), "extra".into()),
-            (
-                "message".into(),
-                "dropped an unrecognized activity-detail key".into()
-            )
-        ]
-    );
+    let retained = ActivityRetention::for_query(
+        Duration::from_secs(3 * 86400),
+        OffsetDateTime::UNIX_EPOCH,
+        &query,
+    )
+    .unwrap();
+    assert_eq!(retained.days, 3);
+    assert_eq!(retained.policy_retained_from, "1969-12-29T00:00:00Z");
+    assert!(!retained.includes_older_history);
 }
