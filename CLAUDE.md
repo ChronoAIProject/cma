@@ -114,6 +114,7 @@ api/crates/
   cmaeg-core/        pure CMA Event Gateway protocol library
   cmaeg/             CMA Event Gateway service binary
   cma-service-auth/  technical NyxID transport with per-service sessions
+  cma-runtime-wire/  control plane to supervisor messages; depends only on cma-resource-execution-protocol
   cma-types/         shared data definitions; depends on no workspace crate
 ```
 
@@ -271,6 +272,8 @@ control.
 CI allows `layer1-public` to depend on `layer2-core` and `layer2-core` to depend on
 `layer3-adapter`. Reject skipped layers and reverse dependencies. The control plane
 depends on no `layer4-runtime` code. The independent runtime shares only wire-protocol types.
+
+`cma-runtime-wire` holds the messages the control plane and the sandbox supervisor exchange and the checks that only read the value they are given. It owns no state, metric, clock or async code and names no adapter service or error. `layer3-adapter` may depend on it and re-exports each moved name from its old path.
 
 `cma-types` holds identifiers, records and pure helpers used by more than one layer. It
 depends on no workspace crate, owns no service, store or clock, and `layer2-core` may

@@ -6,9 +6,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
-pub const RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE: &str =
-    "application/vnd.cma.runtime-startup-policy.v1+json";
-pub(crate) const MAX_RUNTIME_STARTUP_POLICY_STATUS_BYTES: usize = 32_768;
+pub(crate) use cma_runtime_wire::runtime_startup_policy::MAX_RUNTIME_STARTUP_POLICY_STATUS_BYTES;
+pub use cma_runtime_wire::runtime_startup_policy::RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE;
 
 /// Provider evidence to freeze with a retained transition's domain admission.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

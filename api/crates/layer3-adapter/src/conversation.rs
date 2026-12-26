@@ -3,7 +3,7 @@
 //! Published schema types are re-exported directly so the adapter cannot drift
 //! from the protocol spoken by the bridge.
 
-use serde::{Deserialize, Serialize};
+pub use cma_runtime_wire::conversation::PermissionLocator;
 
 pub use crate::conversation_channel::{
     ConversationChannel, ConversationInputGuard, ConversationInputSender, ConversationSendOutcome,
@@ -96,27 +96,6 @@ pub fn reported_tool_exit_code(update: &SessionUpdate) -> Option<(&ToolCallId, i
     };
     let code = i32::try_from(output?.get("exit_code")?.as_i64()?).ok()?;
     Some((id, code))
-}
-
-/// Opaque adapter-owned route used to answer a durable permission request.
-#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct PermissionLocator(String);
-
-impl PermissionLocator {
-    pub fn new(value: impl Into<String>) -> Self {
-        Self(value.into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Debug for PermissionLocator {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("PermissionLocator(<opaque>)")
-    }
 }
 
 /// A decision the agent is blocked on.

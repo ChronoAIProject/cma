@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{AdapterError, Result};
 
-pub const LOCAL_TOOL_PROXY_URL: &str = "http://127.0.0.1:9093/";
+pub use cma_runtime_wire::tool_proxy::LOCAL_TOOL_PROXY_URL;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
