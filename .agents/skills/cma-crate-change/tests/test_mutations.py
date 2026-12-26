@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Unit tests and live process-watchdog tests for mutations.py."""
 import io
 import json

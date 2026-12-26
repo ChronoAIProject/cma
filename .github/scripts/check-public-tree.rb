@@ -11,6 +11,8 @@ module PublicTree
   SKILL_PATH = ".agents/skills/cma-crate-change/"
 
   def self.layout_violation(path)
+    return "invalid repository path" if path.split("/", -1).any? { |part| part.empty? || part == "." || part == ".." }
+
     first, separator, = path.partition("/")
     return nil if separator.empty? && ROOT_FILES.include?(first)
     return nil if !separator.empty? && ROOT_DIRECTORIES.include?(first)
@@ -75,7 +77,7 @@ module PublicTree
       reason = if File.symlink?(source) && path.start_with?(SKILL_PATH)
         "skill symlinks are outside the tracked skill layout"
       elsif File.symlink?(source) && path.match?(/\.ya?ml\z/i)
-        "YAML symlinks cannot be checked safely"
+        violation(path, "") || "YAML symlinks cannot be checked safely"
       else
         content = path.match?(/\.ya?ml\z/i) ? File.read(source, encoding: "UTF-8") : ""
         violation(path, content)

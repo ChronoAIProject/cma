@@ -15,7 +15,8 @@ List the relevant local checks and CI evidence, including failures or limits.
 Existing repository gates and continuity rules remain required.
 
 For a change under `api/`, use the
-[CMA crate change skill](../.agents/skills/cma-crate-change/SKILL.md). Record the
+CMA crate change skill in your checkout at
+`.agents/skills/cma-crate-change/SKILL.md`. Record the
 comparison base, check result, changed crate responsibilities or dependencies,
 and any old and new rule obligations that need maintainer review. Request
 `boundary-change` or `proof-rule-change` where the check reports it.

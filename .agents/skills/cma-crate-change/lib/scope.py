@@ -62,11 +62,12 @@ class Graph:
         self.reverse = defaultdict(set)
         self.production = defaultdict(set)
         self.build_scripts = set()
+        root = checkout.root.resolve()
         for name, package in packages.items():
-            directory = Path(package["manifest_path"]).parent.resolve().relative_to(checkout.root).as_posix()
+            directory = Path(package["manifest_path"]).parent.resolve().relative_to(root).as_posix()
             require(directory not in self.directories, "INPUT-FORMAT", f"Duplicate package directory {directory}")
             self.directories[directory] = name
-            self.build_scripts.update(Path(target["src_path"]).resolve().relative_to(checkout.root).as_posix()
+            self.build_scripts.update(Path(target["src_path"]).resolve().relative_to(root).as_posix()
                                       for target in package["targets"] if "custom-build" in target["kind"])
         known_paths = {(checkout.root / path).resolve(): name for path, name in self.directories.items()}
         for caller, package in packages.items():
@@ -148,7 +149,7 @@ def select(checkout, packages, base, names, mode):
                 full, reason = True, "unreviewed build program"
             for program, record in declared.items():
                 for file, digest in record["code"].items():
-                    path = checkout.root / file
+                    path = checkout.root.resolve() / file
                     if not path.is_file() or path.resolve() != path or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
                         full, reason = True, "changed build program or generated consumer"
                 if any(file in paths or not (checkout.root / file).is_file() for file in record["reads"]):

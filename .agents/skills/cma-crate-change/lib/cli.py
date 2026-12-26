@@ -102,6 +102,8 @@ def compatibility(checkout, argv):
     for name in ("quick", "drift", "audit-only", "write"):
         mode.add_argument("--" + name, action="store_true")
     args = legacy.parse_args(argv)
+    if args.logic is not None:
+        args.logic = args.logic.resolve()
     from proof_pipeline import compatibility_check
     with checkout.activated(), redirect_stdout(sys.stderr):
         results = compatibility_check(checkout, args)

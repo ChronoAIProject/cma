@@ -52,7 +52,7 @@ class PublicTreeTests < Minitest::Test
   end
 
   def test_only_the_crate_change_skill_can_use_the_agents_root
-    %w[.agents/skills/cma-crate-change/SKILL.md .agents/skills/cma-crate-change/lib/check.py].each do |path|
+    %w[.agents/skills/cma-crate-change/SKILL.md .agents/skills/cma-crate-change/lib/cli.py].each do |path|
       assert_nil PublicTree.violation(path, ""), path
     end
     %w[.agents .agents/README.md .agents/skills/other/SKILL.md .agents/skills/cma-crate-change-copy/SKILL.md].each do |path|
@@ -77,10 +77,45 @@ class PublicTreeTests < Minitest::Test
   end
 
   def test_block_flow_multidocument_and_custom_resources_are_rejected
+    path = "config/workload.yaml"
+    assert_nil PublicTree.violation(path, "theme: dark\n")
     ["kind: Deployment\n", "{kind: Service}\n", "name: workflow\n---\nkind: ConfigMap\n",
-     "apiVersion: custom.example/v1\nkind: ExampleResource\n", "items: [{kind: Secret}]\n",
-     "kind: [broken"].each do |content|
-      refute_nil PublicTree.violation("configuration/workload.yaml", content)
+     "apiVersion: custom.example/v1\nkind: ExampleResource\n", "items: [{kind: Secret}]\n"].each do |content|
+      assert_equal "deployment manifest outside a test fixture", PublicTree.violation(path, content)
+    end
+    assert_equal "invalid YAML cannot be checked safely", PublicTree.violation(path, "kind: [broken")
+  end
+
+  def test_layout_expects_canonical_file_names
+    %w[api/ api/../scratch/file web//data .agents/skills/cma-crate-change/.
+       .agents/skills/cma-crate-change/../other/SKILL.md].each do |path|
+      assert_equal "invalid repository path", PublicTree.violation(path, ""), path
+    end
+  end
+
+  def test_git_index_checks_root_layout_and_skill_symlinks
+    Dir.mktmpdir("public-tree-") do |root|
+      _out, error, status = Open3.capture3("git", "init", "--quiet", root)
+      assert status.success?, error
+      expected = {
+        ".agents/skills/cma-crate-change/lib/link.py" => "skill symlinks are outside the tracked skill layout",
+        ".agents/skills/other/SKILL.md" => "only the CMA crate change skill is allowed under .agents",
+        "extra.txt" => "unlisted repository root path",
+        "infra/k8s.yaml" => "private repository path"
+      }
+      paths = expected.keys + [".agents/skills/cma-crate-change/SKILL.md"]
+      paths.each do |path|
+        source = File.join(root, path)
+        FileUtils.mkdir_p(File.dirname(source))
+        if path.end_with?("link.py", "k8s.yaml")
+          File.symlink("absent", source)
+        else
+          File.write(source, "example\n")
+        end
+      end
+      _out, error, status = Open3.capture3("git", "-C", root, "add", "--", *paths)
+      assert status.success?, error
+      assert_equal expected.to_a, PublicTree.check(root)
     end
   end
 

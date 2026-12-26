@@ -15,10 +15,8 @@ FILE = re.compile(r"[\w./-]+\.rs")
 SHA = re.compile(r"[0-9a-f]{40}")
 FN = re.compile(r"\bfn (\w+)")
 SIGNATURE = r"(?m)^([ \t]*)(?:pub(?:\([^\n)]*\))? )?(?:async )?fn "
-TOOL_INPUTS = tuple(str(SKILL / name) for name in (
-    "cma-crate-change", "legacy_models.py", "model_drift.py", "model_inputs.py", "tlc.py", "data/models.json",
-))
-FORMAL_TOOLS = "api/formal/"
+TOOL_INPUTS = {str(SKILL / "cma-crate-change"), str(REGISTRY), str(SKILL / "data/tool-pins.json")}
+TOOL_DIRS = ("api/formal/", str(SKILL / "lib") + "/")
 
 
 def git(root, *args, allow_missing=False):
@@ -213,7 +211,7 @@ def plan_models(root, *, base=None, head="HEAD", changed_paths=None, changed_cra
     for name in sorted(previous - registry.keys()):
         refusals.append({"code": "MODEL_REGISTRATION_REMOVED", "model": name})
     all_models = (force_all or bool(paths.intersection(TOOL_INPUTS))
-                  or any(path.startswith(FORMAL_TOOLS) for path in paths))
+                  or any(path.startswith(TOOL_DIRS) for path in paths))
     for name, model in registry.items():
         record, files = load_coverage(inputs, model)
         prior, prior_files = None, {}
