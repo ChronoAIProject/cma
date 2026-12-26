@@ -21,6 +21,10 @@ def read_registry(path):
                 and re.fullmatch(r"[A-Za-z0-9_-]+", cmd[6]) and cmd[7] == "--locked", "BOUNDARY-TARGET",
                 f"{name}: expected a locked nextest command naming one boundary test target")
         require(re.fullmatch(r"0|[1-9][0-9]*", row["proved"]), "ACCEPT-COUNT", f"{name}: invalid proof count")
+        models = row["models"].split(",")
+        require(models == ["-"] or (models == sorted(set(models)) and
+                all(re.fullmatch(r"[a-z][a-z0-9-]*", item) for item in models)),
+                "ACCEPT-MODELS", f"{name}: list the registered model IDs in order, or use -")
     return by_name
 
 

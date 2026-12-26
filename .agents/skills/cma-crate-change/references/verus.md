@@ -90,6 +90,12 @@ The independent reviewer must actually apply each edit, observe the specified
 failure and pass the restored run. Keep the patches, review file and execution
 logs outside source control.
 
+The reviewed acceptance entry in `data/accepted.tsv` records the Cargo package
+name, its locked nextest boundary command, the proved-decision count and the
+sorted, comma-separated legacy model IDs covering that crate. Use `-` when
+no model covers it. Keep the acceptance entry with the corresponding proof,
+test and charter changes.
+
 The verifier runs whole bodies and links clients through library targets.
 A binary's deciding code needs a library target for verified external clients
 and open-code witnesses. Cargo still inventories binary targets.

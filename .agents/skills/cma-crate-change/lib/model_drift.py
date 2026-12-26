@@ -208,6 +208,7 @@ def plan_models(root, *, base=None, head="HEAD", changed_paths=None, changed_cra
     registry = read_registry(inputs)
     selected, refusals, reports = [], [], []
     previous = previous_models(root, base_ref)
+    base_coverage = tracked(root, base_ref, (MODEL_DIR,)) if base_ref else set()
     for name in sorted(previous - registry.keys()):
         refusals.append({"code": "MODEL_REGISTRATION_REMOVED", "model": name})
     all_models = (force_all or bool(paths.intersection(TOOL_INPUTS))
@@ -215,12 +216,13 @@ def plan_models(root, *, base=None, head="HEAD", changed_paths=None, changed_cra
     for name, model in registry.items():
         record, files = load_coverage(inputs, model)
         prior, prior_files = None, {}
-        if name in previous:
+        completes_import = name in previous and str(model.coverage) not in base_coverage
+        if name in previous and not completes_import:
             prior, prior_files = read_coverage(git(root, "show", f"{base_ref}:{model.coverage}"))
         crates = set(record["crates"]) | set(prior["crates"] if prior else ())
         prefixes = tuple(f"{CRATES}/{crate}/" for crate in sorted(crates))
         folder = str(model.cases.parent)
-        if (all_models or crates.intersection(changed_crates) or
+        if (all_models or completes_import or crates.intersection(changed_crates) or
                 any(path.startswith((*prefixes, folder + "/")) for path in paths)):
             load_cases(inputs, model)
             selected.append(name)

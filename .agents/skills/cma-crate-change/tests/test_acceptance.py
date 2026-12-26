@@ -53,6 +53,20 @@ class ReviewInputs(unittest.TestCase):
         self.execute()
         self.assertEqual(self.check()["hand_edits"], 1)
 
+    def test_accepted_model_list_must_match_registered_coverage(self):
+        self.session.current_registry = {"sample": {"proved": "0", "models": "-"}}
+        self.session.prepared["sample"].rows = []
+        model = SimpleNamespace(id="example")
+        root = self.path.parent
+        self.session.checkout.root = root
+        with (patch("model_inputs.read_registry", return_value={"example": model}),
+              patch("model_drift.load_coverage", return_value=({"crates": ["sample"]}, {}))):
+            with self.assertRaisesRegex(Refusal, "expected model list example") as raised:
+                self.session.acceptance_counts()
+            self.assertEqual(raised.exception.code, "ACCEPT-MODELS")
+            self.session.current_registry["sample"]["models"] = "example"
+            self.session.acceptance_counts()
+
     def test_absent_execution(self):
         self.refused()
 

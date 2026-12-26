@@ -67,3 +67,22 @@ class ToolPathTests(unittest.TestCase):
             self.assertEqual(selected("api/formal/run.sh"), list(names))
             self.assertEqual(selected("models/first/cases.json"), ["first"])
             self.assertEqual(selected("web/src/page.ts"), [])
+
+    def test_model_inputs_can_complete_an_existing_registration(self):
+        model = SimpleNamespace(cases=Path("models/example/cases.json"),
+                                coverage=Path("models/example/coverage.json"))
+        with (patch.object(model_drift, "commit", side_effect=lambda _, ref: ref),
+              patch.object(model_drift, "changes_since", return_value=("base", set())),
+              patch.object(model_drift, "previous_models", return_value={"example"}),
+              patch.object(model_drift, "tracked", return_value=set()),
+              patch.object(model_drift, "read_registry", return_value={"example": model}),
+              patch.object(model_drift, "load_coverage", return_value=({"crates": ["counter"]}, {})),
+              patch.object(model_drift, "load_cases", return_value={}) as cases,
+              patch.object(model_drift, "compare", return_value={"status": "match", "sync_commit": "base"}),
+              patch.object(model_drift, "ancestor", return_value=True),
+              patch.object(model_drift, "git") as git):
+            plan = model_drift.plan_models(Path.cwd(), base="base", changed_paths=[model.coverage])
+        git.assert_not_called()
+        cases.assert_called_once()
+        self.assertEqual(plan["refusals"], [])
+        self.assertEqual(plan["selected"], ["example"])

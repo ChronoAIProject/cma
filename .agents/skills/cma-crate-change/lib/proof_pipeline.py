@@ -320,10 +320,23 @@ class Session:
         return {"crate": name, "revision": self.selection.head, "hand_edits": len(edits)}
 
     def acceptance_counts(self):
+        accepted = self.current_registry.keys() & self.prepared.keys()
+        if not accepted:
+            return
+        from model_drift import load_coverage
+        from model_inputs import read_registry as read_models
+
+        coverage = {}
+        for model in read_models(self.checkout.root).values():
+            record, _ = load_coverage(self.checkout.root, model)
+            coverage[model.id] = set(record["crates"])
         for name, row in self.current_registry.items():
-            if name in self.prepared:
+            if name in accepted:
                 proved = counts(self.prepared[name].rows)["proved"]
                 require(proved == int(row["proved"]), "ACCEPT-COUNT", f"{name}: expected {row['proved']} proved decisions, saw {proved}")
+                models = sorted(key for key, crates in coverage.items() if name in crates)
+                expected = ",".join(models) or "-"
+                require(row["models"] == expected, "ACCEPT-MODELS", f"{name}: expected model list {expected}")
 
     def write(self):
         for item in self.prepared.values():
