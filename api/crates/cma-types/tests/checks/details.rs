@@ -66,6 +66,28 @@ fn detail_names_order_and_projection() {
 }
 
 #[test]
+fn request_summary_preserves_values_without_normalizing_them() {
+    let detail = ActivityDetail::from_stored([
+        ("runtime".into(), " omitted ".into()),
+        ("activity_channel".into(), " web ".into()),
+        ("request_id".into(), " 42 ".into()),
+        ("request_method".into(), " POST ".into()),
+        ("request_route".into(), " /é ".into()),
+        ("credential_kind".into(), " ".into()),
+        ("actor_scope".into(), "　scope　".into()),
+        ("http_status".into(), " 200 ".into()),
+        ("duration_ms".into(), " 0 ".into()),
+    ]);
+    let summary = detail.request_summary();
+    wire(
+        &summary,
+        r#"{"activity_channel":" web ","request_id":" 42 ","request_method":" POST ","request_route":" /é ","credential_kind":" ","actor_scope":"　scope　","http_status":" 200 ","duration_ms":" 0 "}"#,
+    );
+    assert_eq!(summary.request_summary(), summary);
+    assert_eq!(detail.get(DetailKey::Runtime), Some(" omitted "));
+}
+
+#[test]
 fn stored_detail_limits() {
     let mut d = ActivityDetail::from_stored([
         ("runtime".into(), "a".into()),
