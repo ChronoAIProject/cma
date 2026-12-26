@@ -5,29 +5,7 @@ use crate::sandbox::task_acceptance::TaskAcceptanceIntent;
 
 const MAX_CONTENT_ITEMS: usize = 32;
 
-/// An immutable, separately authorized stored object; never a fetch URL or key.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct AgentAttachmentReference {
-    pub id: String,
-    pub sha256: String,
-    pub media_type: String,
-    pub size_bytes: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum AgentContent {
-    Text {
-        text: String,
-    },
-    ExternalEvent {
-        context: super::ExternalEventContext,
-    },
-    Attachment {
-        reference: AgentAttachmentReference,
-    },
-}
+pub use cma_conversation_types::sandbox::agent_io::{AgentAttachmentReference, AgentContent};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
