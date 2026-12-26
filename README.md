@@ -100,19 +100,62 @@ is the Agent id). The first-party conversation surface uses the same public
 interfaces available to other clients. There is no terminal plane, separate
 Chat model, billing, sponsorship or repository-contribution workflow.
 
-With an OpenAI SDK configured for CMA's `/api/v2`, use `responses.create` with
-`stream: true` or the `responses.stream` helper to send text to an existing
-Agent. Use `responses.retrieve` for the durable result and
-`conversations.retrieve` and `conversations.items.list` for conversation history.
+Choose the ID for the result you need. An application follows a
+[response](#recover-a-response), a visitor follows a [Launch](#cma-triggers)
+and a backend matches a [result webhook](#match-an-event-to-its-result).
+The examples use synthetic values. Reads require the original caller's access
+unless marked public. Creating resources or sending work can incur charges.
 
-For a response you can read, `responses.cancel` returns HTTP 422 with
-`response_cancel_unsupported`. To cancel an active turn, discover the CMA
-control at `GET /api/v2`. Read its target turn sequence and Agent revision,
-then submit `{"type":"cancel"}` as the control command with those values and an
-`Idempotency-Key`. Retry with the same key and body if the reply is lost.
-HTTP 202 acknowledges the control. Read the response or replay its events to
-confirm the outcome. An interrupted turn reports `incomplete` with reason
-`interrupted`.
+#### Recover a response
+
+Use a NyxID bearer authorized for CMA and your own resources. For this
+example use `cma:sandbox:use` and, for a new Sandbox, `cma:sandbox:create`
+([permission names](./api/crates/cma-am-auth/src/permissions.rs)). Use a ready
+Agent if you have one. Keep each new command's `Idempotency-Key`, request
+body and returned IDs together. Use a different key for each distinct intent.
+
+1. **Creation.** `POST /api/v1/agents` with `{"name":"Example"}` can return
+   `202 {"id":"op_example","status":"provisioning"}`. Use that operation ID
+   in `GET /api/v1/agent-lifecycle/op_example`. While `queued` or `running`,
+   wait. For `waiting_for_connection`, have the owner resolve the indicated
+   connection. On `failed`, inspect the failure. On `succeeded`, take
+   `agent_id` and check `GET /api/v1/agents/{agent_id}` for `status: ready`.
+2. **One turn.** Send `POST /api/v2/responses` with a fresh key and
+   `{"conversation":"agt_example","input":"Reply with OK","stream":true}`,
+   replacing `agt_example` with that Agent ID. Save the `x-cma-response-id` header or
+   `response.id` from the `response.created` event. Save the last processed
+   `sequence_number`. The Agent can be `waiting_approval` while this response
+   is still open. Let the authorized person review the pending action.
+3. **Lost stream.** HTTP 200, partial text and EOF leave the outcome open.
+   Read `GET /api/v2/responses/{response_id}`. To resume after sequence 8,
+   use `GET /api/v2/responses/{response_id}/events?starting_after=8`.
+   Apply each sequence once. With no cursor, replay `/events` from the start.
+   Keep observing `queued` or `in_progress`. For `completed`, match `id` and
+   `conversation.id`, then check the assistant text in `output[].content[]`
+   for `OK`. Inspect `error` on `failed` and `incomplete_details` on
+   `incomplete`. When the ID or result is uncertain, keep the original key,
+   body and any command ID. Do not submit another turn to find out.
+
+With an OpenAI SDK configured for CMA's `/api/v2`, use `responses.create`
+with `stream: true` or `responses.stream`, then `responses.retrieve` for the
+durable result. `conversations.retrieve` and `conversations.items.list` read
+conversation history.
+
+For a readable response, SDK `responses.cancel` returns HTTP 422 with
+`response_cancel_unsupported`. Discover controls at `GET /api/v2` and read
+`GET /api/v2/agents/{agent_id}/responses/{response_id}/controls`. For an
+active target with cancellation support, POST to that same URL with its
+`target.turn_sequence` and `agent_revision` as shown below.
+
+```json
+{"turn_sequence":3,"expected_agent_revision":7,"command":{"type":"cancel"}}
+```
+
+Use a new key for the control. If its reply is lost, retry with that same
+key and body. A 202 accepts the command. Track `control.receipt.command_id`
+at `GET /api/v2/commands/{command_id}` and read the **original response**
+to confirm interruption by `status: incomplete` and
+`incomplete_details.reason: interrupted`. A turn can finish before cancellation.
 
 The general public MCP interface remains unsupported. A separate, authenticated
 runtime capability exposes only `agent_key_scope_revision` to request owner
@@ -120,13 +163,6 @@ consent; Agents must wait for CMA's confirmed credential update before retrying
 the service. A2A exposes provider discovery, not executable Agent tasks. See the
 MCP contract (private maintainer guidance) and A2A contract (private maintainer guidance) for the
 supported boundaries and explicit refusals.
-
-Start with the API overview (private maintainer guidance),
-REST contract (private maintainer guidance) and
-public API inventory (private maintainer guidance). The
-Agent Manager API proposal (private maintainer guidance) includes target
-contracts and explicitly identifies capabilities that are not yet implemented;
-it is not a blanket statement of current API availability.
 
 ## Repository
 
@@ -244,11 +280,50 @@ explicitly starts an Agent of their own, completes any trust or connection
 review, and follows recorded preparation. A GET or OAuth callback never starts
 work. Reuse always concerns the visitor's resources, never the publisher's.
 
-See CMA Model (private maintainer guidance), CMA Trigger (private maintainer guidance),
-API Overview (private maintainer guidance), REST API (private maintainer guidance), and the
-complete public API list (private maintainer guidance).
+For a reviewed launch, follow these steps with the visitor's own account.
 
-For the separate event gateway, see [architecture and integration](./api/crates/cmaeg/assets/docs/public/CMAEG_Architecture.md),
+1. Preview `GET /api/v1/triggers/public/{public_id}` anonymously. Stop if
+   the Trigger is unavailable. The public ID identifies the shared offer.
+2. After the visitor chooses to proceed, use their NyxID bearer with
+   `cma:trigger:launch` or `cma:sandbox:create`. Send
+   `POST /api/v1/triggers/public/{public_id}/launches` with a new
+   `Idempotency-Key` and `{"start_if_ready":false}`. Save the returned
+   Launch `id`. A 201 draft still needs review. Check `review.needs` and
+   `GET /api/v1/launches/{id}/requirements` for required connections.
+3. After explicit confirmation, send `POST /api/v1/launches/{id}/start`
+   with a separate key and any required `acknowledgements` and
+   `trust_confirmed_digest` (use `{}` when neither is required).
+   A 202 with `state: resolving` means
+   setup is underway. Keep the same Launch ID and read
+   `GET /api/v1/launches/{id}` as that visitor. A different account may
+   receive 404. Preserve the original key and body if a reply is lost.
+4. Check `state` and `resolution.agent.id` for the visitor's created or
+   reused Agent. A ready Agent or completed Launch alone cannot establish
+   the task result. If `first_message_command.response_id` is present,
+   [read that response](#recover-a-response). On failure inspect `failure`
+   or `blocked_reason` before deciding whether to continue.
+
+### Match an event to its result
+
+Use the [channel owner's credentials for setup](./api/crates/cmaeg/assets/docs/public/CMAEG_Integration.md#authentication-by-operation).
+For an asynchronous result, configure a `result_webhook` sink. From the
+backend, sign the exact event bytes with the channel's ingress secret and
+send to its returned direct URL without `?mode=stream`. Follow the
+[signing and delivery example](./api/crates/cmaeg/assets/docs/public/CMAEG_Integration.md#send-an-event-and-receive-a-result).
+Keep the event ID and body on timeout. HTTP 202 confirms admission only.
+
+For example, send event `build-42` with subject `project-a`. Verify each
+callback's signature over its webhook ID, timestamp and raw body with the
+result secret before accepting it. Deduplicate by callback `webhook-id`.
+Match callback `subject: build-42` to the **incoming event ID**. Distinct
+results can share that subject. A retry keeps its webhook ID.
+A `cmaeg.response.message`
+is intermediate. On `cmaeg.response.failed`, record the failure. On
+`cmaeg.response.completed`, check the expected business result, for example
+that the report for build 42 exists. If confirmation is missing, retain the
+ID for reconciliation. Custom event streams have no durable SSE replay.
+
+For the separate event gateway, see [architecture](./api/crates/cmaeg/assets/docs/public/CMAEG_Architecture.md),
 [protocol](./api/crates/cmaeg/assets/docs/public/CMAEG_Protocol.md), and operations (private maintainer guidance).
 
 The external [dining review reference application](https://github.com/ChronoAIProject/frigate-cma-events/tree/main/examples/dining)
