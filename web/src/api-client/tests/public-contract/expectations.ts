@@ -419,6 +419,30 @@ export function expectedProjection(fixture: ContractCase): unknown {
     };
   }
   if (fixture.response.bodyKind === 'empty') return undefined;
+  // The current client reads the established Agent fields and ignores the added owner ID.
+  function agentProjection(view: Record<string, unknown>) {
+    if (view.access === 'shared' || fixture.id === 'agent-worktree-recovery-admin') {
+      assert(!Object.hasOwn(view, 'owner_id'));
+      return view;
+    }
+    // Retained release fixtures predate the field.
+    if (!Object.hasOwn(view, 'owner_id')) return view;
+    const { owner_id, ...projected } = view;
+    assert.equal(owner_id, 'owner-a');
+    return projected;
+  }
+  if (fixture.operation === 'GET /api/v1/agents') {
+    const page = fixture.response.body as { items: Record<string, unknown>[] };
+    return { ...page, items: page.items.map(agentProjection) };
+  }
+  if (
+    [
+      'GET /api/v1/agents/{id}',
+      'POST /api/v1/workspaces/{id}/agents',
+      'POST /api/v1/agents/{id}/recover-worktree',
+    ].includes(fixture.operation)
+  )
+    return agentProjection(fixture.response.body as Record<string, unknown>);
   if (fixture.operation === 'GET /api/v1/agents/{id}/models') {
     const { models } = fixture.response.body as Record<string, unknown>;
     // Older clients project the list even when the server supplies discovery metadata.

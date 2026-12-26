@@ -79,8 +79,15 @@ mod tests {
 
     #[test]
     fn timestamp_parsing_refuses_every_shape_the_writer_does_not_emit() {
+        assert_eq!(
+            seconds_from_rfc3339("2026-08-23T01:02:03Z"),
+            Some(1787446923)
+        );
         for stamp in [
             "",
+            "2026-08-23T01:02:03.123Z",
+            "2026-08-23T01:02:03.000Z",
+            "2026-08-23t01:02:03z",
             "2026-08-23T01:02:03+00:00",
             "2026-08-23T01:02:03.1Z",
             "2026-08-23T01:02:03ZZ",
