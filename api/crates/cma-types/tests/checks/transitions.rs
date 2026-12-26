@@ -21,6 +21,49 @@ fn cpu(at: Instant) -> CpuPressureSample {
 }
 
 #[test]
+fn monitor_abandon_keeps_the_units_of_both_peaks() {
+    let policy = MemoryPressurePolicy::new(800, 700, 2, 2, 60).unwrap();
+    let t = Instant::now();
+    let mut monitor = PressureMonitor::default();
+    let mut read = || monitor.evaluate(&cpu(t), &memory(t), &policy, &policy);
+    assert_eq!(read(), PressureEdges::default());
+    assert_eq!(
+        read(),
+        PressureEdges {
+            cpu: Some(CpuPressureTransition::Opened {
+                used_millis: 90,
+                limit_millis: 100,
+                occupancy_permille: 900,
+            }),
+            memory: Some(PressureTransition::Opened {
+                used_bytes: 82,
+                limit_bytes: 100,
+                occupancy_permille: 820,
+            }),
+        }
+    );
+    let end = t + Duration::from_secs(4);
+    assert_eq!(
+        monitor.abandon(end),
+        PressureEdges {
+            cpu: Some(CpuPressureTransition::Closed {
+                peak_millis: 90,
+                limit_millis: 100,
+                peak_permille: 900,
+                duration_seconds: 4,
+            }),
+            memory: Some(PressureTransition::Closed {
+                peak_bytes: 82,
+                limit_bytes: 100,
+                peak_permille: 820,
+                duration_seconds: 4,
+            }),
+        }
+    );
+    assert_eq!(monitor.abandon(end), PressureEdges::default());
+}
+
+#[test]
 fn independent_peak_units_and_missing_cpu_samples() {
     let policy = MemoryPressurePolicy::new(800, 700, 2, 2, 60).unwrap();
     let t = Instant::now();
