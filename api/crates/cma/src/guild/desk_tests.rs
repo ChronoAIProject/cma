@@ -49,20 +49,35 @@ fn briefing(state: &str) -> Value {
             "goal": "Say whether it **passes**.",
             "acceptance_criteria": ["Each check is named.", "Failures are quoted."],
             "input": {"branch": "main", "attempt": 2},
-            "resources": [{"kind": "link", "name": "n", "uri": "https://unvisited.example/x"}]},
-        "department": {"instructions": "Not read."},
+            "resources": [{"kind": "url", "name": "Build log",
+                "uri": "https://ci.example/builds/7"}],
+            "extensions": {"example.com/board": {"column": "Not read."}}},
+        "department": {"name": "Not read.", "instructions": "Quote, do not retell."},
+        "inherited_resources": [],
+        "agent_resources": [{"kind": "memory", "name": "Not read.",
+            "uri": "https://unvisited.example/memory"}],
+        "skills": [{"name": "Not read."}],
+        "peers": [{"work_item_id": "wki_9", "key": "OPS-9", "title": "Not read."}],
+        "continuation": "Not read.",
         "comments": [
             {"id": "c2", "text": "Second.", "created_at": "2027-01-15T08:02:00Z"},
             {"id": "c1", "text": "First.", "created_at": "2027-01-15T08:01:00Z"},
         ],
-        "guidance": [{"text": "Not read either."}],
+        "guidance": [
+            {"id": "gdn_1", "work_item_id": ITEM, "text": "Check the release branch too.",
+                "state": "pending", "created_at": "2027-01-15T08:04:00Z"},
+            // About other work, put to this Agent.
+            {"id": "gdn_2", "work_item_id": "wki_9", "text": "Not read.",
+                "state": "pending", "created_at": "2027-01-15T08:04:30Z"},
+        ],
         "asks": [{"id": "ask_1", "state": "answered", "answered_at": "2027-01-15T08:03:00Z",
             "body": {"kind": "review", "run_id": RUN, "round": 1},
             "answer": {"kind": "review", "verdict": "request_changes",
                 "feedback": "Quote the failures."}}],
         "related": [{"work_item_id": ITEM, "key": "OPS-7", "title": "Build it",
             "status": "completed", "result": {"summary": "Built at 02:00."}}],
-        "earlier_runs": [],
+        "earlier_runs": [{"id": "run_0", "work_item_id": ITEM, "fence": 6, "state": "submitted",
+            "result": {"summary": "It passes."}, "note": null}],
     })
 }
 
@@ -101,13 +116,21 @@ async fn work_is_asked_for_as_the_listed_agent_and_read_as_guild_gives_it() {
     assert_eq!(input, json!({"branch": "main", "attempt": 2}));
     // Oldest first, whatever order Guild gives them in.
     assert_eq!(task.comments, ["First.", "Second."]);
-    // What a review asked to be changed, and what the work before this
-    // came to.
+    // What the department asks, what the work comes with, what the work
+    // before this came to, how an earlier attempt ended and what a review
+    // asked to be changed. What was left for whoever does the work
+    // stands last.
     let text = task.text();
-    assert!(text.ends_with("to be changed.\nQuote the failures."));
+    assert!(text.contains("works for it:\nQuote, do not retell.\n\nInput:\n"));
+    assert!(text.contains("\n- url: Build log, at https://ci.example/builds/7\n"));
     assert!(text.contains("- OPS-7 (completed): Build it\nBuilt at 02:00."));
-    // Nothing else of the answer reaches the Agent.
+    assert!(text.contains("- An earlier attempt (submitted).\nIt passes.\n\n"));
+    assert!(text.contains("to be changed.\nQuote the failures.\n\nMessages left"));
+    assert!(text.ends_with("\n- Check the release branch too."));
+    // Nothing else of the answer reaches the Agent, and nothing of how
+    // the work is held.
     assert!(!text.contains("Not read") && !text.contains("unvisited.example"));
+    assert!(!text.contains(RUN) && !text.contains("run_0"));
 
     let heard = guild.script.heard.lock().unwrap();
     let call = &heard[0];

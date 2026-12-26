@@ -2,9 +2,30 @@
 //! names and values are Guild's `v1.0.0-draft.6`.
 //!
 //! Every word taken from it was written by the workspace's people or its
-//! other agents. What Guild says of addresses, resources, skills,
-//! guidance and earlier attempts is not read.
-use layer2_core::guild_shares::work::{GuildRelatedWork, GuildReplied, GuildTask, GuildTaskReply};
+//! other agents.
+//!
+//! Of what Guild says when it gives the work, these are read: `work_item`
+//! (its `id`, `title`, `goal`, `acceptance_criteria`, `input` and
+//! `resources`), `department` (its `instructions`), `inherited_resources`,
+//! `related`, `asks`, `comments`, `guidance` and `earlier_runs`. `run` is
+//! read where the work is taken, and nothing of it is given to the Agent.
+//!
+//! These are not read. A field Guild adds later is to be checked against
+//! this list.
+//! - `agent_resources`: what the workspace has on record as the Agent's
+//!   own. An Agent is listed there with none, and what it can reach is
+//!   its owner's to set, here.
+//! - `skills`: the Agent's as the workspace lists them. An Agent has the
+//!   skills its owner installed, and a workspace adds none.
+//! - `peers`: other open work beside this, named so that those who do it
+//!   can be sent messages. Nothing here sends one.
+//! - `continuation`: what the same Agent last saved for the work. Nothing
+//!   is saved for it here, so there is nothing of its own to give back.
+//! - `extensions`, on the work item and on the department: data that
+//!   belongs to some other product. It says nothing to the Agent.
+use layer2_core::guild_shares::work::{
+    GuildAttempt, GuildRelatedWork, GuildReplied, GuildResource, GuildTask, GuildTaskReply,
+};
 use serde_json::Value;
 
 fn text(value: &Value, name: &str) -> String {
@@ -26,16 +47,31 @@ fn texts(value: Option<&Value>) -> Vec<String> {
     texts.map(str::to_owned).collect()
 }
 
-/// What was said of the work, oldest first whatever order Guild gives.
-fn comments(value: Option<&Value>) -> Vec<String> {
-    let mut said: Vec<(&str, &str)> = items(value)
-        .filter_map(|item| {
-            let at = item.get("created_at").and_then(Value::as_str);
-            Some((at.unwrap_or_default(), item.get("text")?.as_str()?))
-        })
+/// A time as Guild writes one, in parts that sort as time does: Guild
+/// writes them all in one zone, and leaves out a fraction that is zero.
+fn when(at: Option<&Value>) -> (&str, &str) {
+    let at = at.and_then(Value::as_str).unwrap_or_default();
+    let at = at.trim_end_matches('Z');
+    at.split_once('.').unwrap_or((at, ""))
+}
+
+/// The text of each of `items`, oldest first whatever order Guild gives.
+fn written<'a>(items: impl Iterator<Item = &'a Value>) -> Vec<String> {
+    let mut said: Vec<(_, &str)> = items
+        .filter_map(|item| Some((when(item.get("created_at")), item.get("text")?.as_str()?)))
         .collect();
     said.sort_by_key(|(at, _)| *at);
     said.into_iter().map(|(_, text)| text.to_owned()).collect()
+}
+
+/// What was left for whoever does this work. What was put to this Agent
+/// about other work is no part of this task.
+fn messages(value: Option<&Value>, item: &Value) -> Vec<String> {
+    let id = item.get("id").and_then(Value::as_str);
+    written(items(value).filter(|message| {
+        let about = message.get("work_item_id").and_then(Value::as_str);
+        about.is_some() && about == id
+    }))
 }
 
 /// What one answer says. `None` for a kind of answer this version does
@@ -70,45 +106,84 @@ fn reply(ask: &Value, answer: &Value) -> Option<GuildTaskReply> {
 /// What was answered about the work, the answer given first standing
 /// first. Something asked that nobody answered says nothing.
 fn replies(value: Option<&Value>) -> Vec<GuildTaskReply> {
-    let mut replies: Vec<(&str, GuildTaskReply)> = items(value)
+    let mut replies: Vec<(_, GuildTaskReply)> = items(value)
         .filter_map(|ask| {
             let answer = part(ask, "answer")?;
-            let at = ask.get("answered_at").and_then(Value::as_str);
-            let at = at.or_else(|| ask.get("created_at")?.as_str());
-            Some((at.unwrap_or_default(), reply(ask, answer)?))
+            let at = ask.get("answered_at").filter(|at| at.is_string());
+            let at = when(at.or_else(|| ask.get("created_at")));
+            Some((at, reply(ask, answer)?))
         })
         .collect();
     replies.sort_by_key(|(at, _)| *at);
     replies.into_iter().map(|(_, reply)| reply).collect()
 }
 
+/// What `work` came to: its result, or why it failed. `put_out` adds
+/// what a result put out besides its words.
+fn outcome(work: &Value, put_out: bool) -> String {
+    match (part(work, "result"), part(work, "failure")) {
+        (Some(result), _) => {
+            let summary = text(result, "summary");
+            match result.get("output") {
+                Some(output) if put_out && !output.is_null() => {
+                    format!("{summary}\n\nOutput:\n{output}")
+                }
+                _ => summary,
+            }
+        }
+        (None, Some(failure)) => {
+            let (code, message) = (text(failure, "code"), text(failure, "message"));
+            format!("Failed ({code}): {message}")
+        }
+        (None, None) => String::new(),
+    }
+}
+
 /// The work this work follows or was split into, with its result or why
 /// it failed.
 fn related(value: Option<&Value>) -> Vec<GuildRelatedWork> {
     let works = items(value).filter(|work| work.is_object());
-    let works = works.map(|work| {
-        let outcome = match (part(work, "result"), part(work, "failure")) {
-            (Some(result), _) => {
-                let summary = text(result, "summary");
-                match result.get("output") {
-                    None | Some(Value::Null) => summary,
-                    Some(output) => format!("{summary}\n\nOutput:\n{output}"),
-                }
-            }
-            (None, Some(failure)) => {
-                let (code, message) = (text(failure, "code"), text(failure, "message"));
-                format!("Failed ({code}): {message}")
-            }
-            (None, None) => String::new(),
-        };
-        GuildRelatedWork {
-            label: text(work, "key"),
-            title: text(work, "title"),
-            state: text(work, "status"),
-            outcome,
-        }
+    let works = works.map(|work| GuildRelatedWork {
+        label: text(work, "key"),
+        title: text(work, "title"),
+        state: text(work, "status"),
+        outcome: outcome(work, true),
     });
     works.collect()
+}
+
+/// How earlier attempts at the work ended, the first made standing
+/// first: the words of what each handed in, why it failed, and what was
+/// written on giving it up.
+fn attempts(value: Option<&Value>) -> Vec<GuildAttempt> {
+    let mut runs: Vec<&Value> = items(value).filter(|run| run.is_object()).collect();
+    // Guild numbers the times a work item was taken.
+    runs.sort_by_key(|run| run.get("fence").and_then(Value::as_u64));
+    let attempts = runs.into_iter().map(|run| GuildAttempt {
+        state: text(run, "state"),
+        outcome: outcome(run, false),
+        note: text(run, "note"),
+    });
+    attempts.collect()
+}
+
+/// What the work comes with, by reference: its own, then what it has
+/// from the project and from the work above it. None is opened here.
+fn resources(item: &Value, said: &Value) -> Vec<GuildResource> {
+    let read = |value: Option<&Value>, inherited: bool| {
+        let named = items(value).filter(|resource| !text(resource, "uri").trim().is_empty());
+        let named = named.map(move |resource| GuildResource {
+            kind: text(resource, "kind"),
+            name: text(resource, "name"),
+            address: text(resource, "uri"),
+            version: text(resource, "version"),
+            inherited,
+        });
+        named.collect::<Vec<_>>()
+    };
+    let mut resources = read(item.get("resources"), false);
+    resources.extend(read(said.get("inherited_resources"), true));
+    resources
 }
 
 /// The task in what Guild said when it gave the work. `None` when what
@@ -124,10 +199,16 @@ pub(super) fn read(said: &Value) -> Option<GuildTask> {
         title: text(item, "title"),
         goal: text(item, "goal"),
         acceptance: texts(item.get("acceptance_criteria")),
+        department: part(said, "department")
+            .map(|department| text(department, "instructions"))
+            .unwrap_or_default(),
         input,
-        comments: comments(said.get("comments")),
-        replies: replies(said.get("asks")),
+        resources: resources(item, said),
         related: related(said.get("related")),
+        comments: written(items(said.get("comments"))),
+        attempts: attempts(said.get("earlier_runs")),
+        replies: replies(said.get("asks")),
+        messages: messages(said.get("guidance"), item),
     })
 }
 
