@@ -34,13 +34,77 @@ ESCAPE = re.compile(r"""\\(?:(?P<simple>[ntr0\\"'])|x(?P<byte>[0-9a-fA-F]{2})|
                         (?P<continuation>\n[ \t\n\r]*))?|\r""", re.VERBOSE)
 
 
-def literal_value(token, *, char=False, allow_suffix=False):
+def block_comment_closed(text):
+    """Rust block comments nest; rust-analyzer still emits COMMENT when unclosed."""
+    if not text.startswith("/*"):
+        return True
+    depth = 0
+    index = 0
+    end = len(text)
+    while index < end:
+        pair = text[index:index + 2]
+        if pair == "/*":
+            depth += 1
+            index += 2
+        elif pair == "*/":
+            depth -= 1
+            index += 2
+            if depth == 0:
+                return index == end
+        else:
+            index += 1
+    return False
+
+
+def collapse_colons(seq):
+    """Normalize macro token-tree ': :' pairs into '::' for path matching."""
+    out = []
+    index = 0
+    while index < len(seq):
+        if seq[index] == ":" and index + 1 < len(seq) and seq[index + 1] == ":":
+            out.append("::")
+            index += 2
+        else:
+            out.append(seq[index])
+            index += 1
+    return out
+
+
+def imported_names(seq):
+    """Yield imported leaf names and rename targets from tokens after `use`."""
+    prefix_stack = []
+    last = None
+    for part in collapse_colons(seq):
+        if part == "{":
+            prefix_stack.append(last)
+            last = None
+        elif part in {"}", ",", "as"}:
+            if last is not None:
+                yield last
+            if part == "}" and prefix_stack:
+                prefix_stack.pop()
+            last = None
+        elif part == "self":
+            if prefix_stack and prefix_stack[-1] is not None:
+                yield prefix_stack[-1]
+            last = None
+        elif part == "*":
+            last = None
+        elif part in {"::", "crate", "super"}:
+            continue
+        else:
+            last = part
+    if last is not None:
+        yield last
+
+
+def literal_value(token, *, char=False, byte_char=False, allow_suffix=False):
     """Decode one Rust token to text or bytes for the source vocabulary check."""
-    quote = "'" if char else '"'
+    quote = "'" if char or byte_char else '"'
     prefix, opening, tail = token.partition(quote)
     mode, raw, hashes = prefix.partition("r")
     if (not opening or mode not in {"", "b", "c"} or hashes.strip("#")
-            or len(hashes) > 255 or (char and prefix)):
+            or len(hashes) > 255 or (char and prefix) or (byte_char and prefix != "b")):
         raise ValueError("invalid literal delimiter")
     body, closing, suffix = tail.rpartition(quote + hashes)
     if not closing or (suffix and not allow_suffix):
@@ -74,13 +138,13 @@ def literal_value(token, *, char=False, allow_suffix=False):
                 if code > 0x10ffff or 0xd800 <= code <= 0xdfff:
                     raise ValueError("invalid Unicode scalar")
                 parts.append(chr(code))
-            elif not continuation or char:
+            elif not continuation or char or byte_char:
                 raise ValueError("invalid escape or bare carriage return")
             offset = match.end()
         parts.append(body[offset:])
         value = (b"".join(p.encode("utf-8") if isinstance(p, str) else p for p in parts)
                  if mode else "".join(parts))
-    if char and (len(value) != 1 or body in {"\n", "\t", "'"}):
+    if (char or byte_char) and (len(value) != 1 or body in {"\n", "\t", "'"}):
         raise ValueError("invalid character literal")
     if mode == "c" and b"\0" in value:
         raise ValueError("NUL in C string literal")
@@ -138,11 +202,19 @@ def format_fragment(arg):
     """Recognize explicit fragments even when their argument form needs expansion."""
     if [t["kind"] for t in arg[:2]] == ["IDENT", "EQ"]:
         arg = arg[2:]
-    while len(arg) == 1 and arg[0]["kind"] == "TOKEN_TREE":
-        group = significant(arg[0])
-        if not group or group[0]["kind"] != "L_PAREN" or group[-1]["kind"] != "R_PAREN":
+    while arg:
+        if arg[0]["kind"] == "AMP":
+            arg = arg[2:] if arg[1:2] and arg[1]["kind"] == "MUT_KW" else arg[1:]
+        elif len(arg) == 1 and arg[0]["kind"] == "TOKEN_TREE":
+            group = significant(arg[0])
+            if (len(group) < 2 or (group[0]["kind"], group[-1]["kind"]) not in {
+                    ("L_PAREN", "R_PAREN"), ("L_CURLY", "R_CURLY")}):
+                break
+            arg = group[1:-1]
+        elif any(t["kind"] == "AS_KW" for t in arg):
+            arg = arg[:next(i for i, t in enumerate(arg) if t["kind"] == "AS_KW")]
+        else:
             break
-        arg = group[1:-1]
     return ((len(arg) == 1 and arg[0]["kind"] in {"STRING", "CHAR"})
             or argument_macro(arg) in VALUE_MACROS)
 
@@ -205,17 +277,59 @@ def value_macro_binding(node):
         names = [t for child in significant(node) if child["kind"] == "NAME" for t in tokens(child)]
     elif kind == "USE_TREE":
         children = significant(node)
-        if any(child["kind"] in {"USE_TREE_LIST", "STAR"} for child in children):
+        if any(child["kind"] == "STAR" for child in children):
             return False
-        names = []
-        for child in children:
-            if child["kind"] in {"PATH", "RENAME"}:
-                name = next((t for t in reversed(list(tokens(child))) if t["kind"] == "IDENT"), None)
-                if name:
-                    names.append(name)
+        tree_list = next((child for child in children if child["kind"] == "USE_TREE_LIST"), None)
+        if tree_list is not None:
+            has_self = any(
+                any(sub["kind"] == "PATH" and [t["kind"] for t in tokens(sub) if t["kind"] not in TRIVIA] == ["SELF_KW"]
+                    for sub in significant(item))
+                for item in significant(tree_list) if item["kind"] == "USE_TREE"
+            )
+            if not has_self:
+                return False
+            path_node = next((child for child in children if child["kind"] == "PATH"), None)
+            name = next((t for t in reversed(list(tokens(path_node))) if t["kind"] == "IDENT"), None) if path_node else None
+            names = [name] if name else []
+        else:
+            names = []
+            for child in children:
+                if child["kind"] in {"PATH", "RENAME"}:
+                    name = next((t for t in reversed(list(tokens(child))) if t["kind"] == "IDENT"), None)
+                    if name:
+                        names.append(name)
     else:
         return False
     return any(t["text"].removeprefix("r#") in VALUE_MACROS for t in names)
+
+
+def token_tree_macro_bindings(node):
+    """Detect value-macro rebindings inside opaque macro token trees."""
+    if node["kind"] != "TOKEN_TREE":
+        return
+    children = significant(node)
+    index = 0
+    while index < len(children):
+        item = children[index]
+        kind = item["kind"]
+        if (kind == "IDENT" and item["text"].removeprefix("r#") == "macro_rules"
+                and index + 2 < len(children) and children[index + 1]["kind"] == "BANG"
+                and children[index + 2]["kind"] == "IDENT"
+                and children[index + 2]["text"].removeprefix("r#") in VALUE_MACROS):
+            yield item["start"][1] + 1
+        elif (kind == "MACRO_KW" and index + 1 < len(children) and children[index + 1]["kind"] == "IDENT"
+              and children[index + 1]["text"].removeprefix("r#") in VALUE_MACROS):
+            yield item["start"][1] + 1
+        elif kind == "USE_KW" and not (index + 1 < len(children) and children[index + 1]["kind"] == "L_ANGLE"):
+            end = index + 1
+            while end < len(children) and children[end]["kind"] != "SEMICOLON":
+                end += 1
+            flat = [t["text"].removeprefix("r#") if t["kind"] == "IDENT" else t["text"]
+                    for part in children[index + 1:end] for t in tokens(part) if t["kind"] not in TRIVIA]
+            if any(name in VALUE_MACROS for name in imported_names(flat)):
+                yield item["start"][1] + 1
+            index = end
+        index += 1
 
 
 def match_literal(value, forbidden):
@@ -235,16 +349,31 @@ def literal_array_calls(node):
     if node["kind"] not in {"METHOD_CALL_EXPR", "TOKEN_TREE"}:
         return
     children = significant(node)
-    for index, (array, dot, method, args) in enumerate(
-            zip(children, children[1:], children[2:], children[3:])):
+    for index, array in enumerate(children[:-2]):
+        dot, method = children[index + 1], children[index + 2]
         if dot["kind"] != "DOT" or method["kind"] not in {"NAME_REF", "IDENT"}:
             continue
         if node["kind"] == "TOKEN_TREE":
             # An identifier or group before the bracket can make it an index.
             if index and children[index - 1]["kind"] in {"IDENT", "SELF_KW", "TOKEN_TREE"}:
                 continue
-            if (array["kind"] != "TOKEN_TREE" or array["children"][0]["kind"] != "L_BRACK"
-                    or args["kind"] != "TOKEN_TREE" or args["children"][0]["kind"] != "L_PAREN"):
+            if array["kind"] != "TOKEN_TREE" or array["children"][0]["kind"] != "L_BRACK":
+                continue
+            pos = index + 3
+            if pos + 2 < len(children) and [c["kind"] for c in children[pos:pos + 3]] == ["COLON", "COLON", "L_ANGLE"]:
+                depth = 0
+                pos += 2
+                while pos < len(children):
+                    if children[pos]["kind"] == "L_ANGLE":
+                        depth += 1
+                    elif children[pos]["kind"] == "R_ANGLE":
+                        depth -= 1
+                        if depth == 0:
+                            pos += 1
+                            break
+                    pos += 1
+            if (pos >= len(children) or children[pos]["kind"] != "TOKEN_TREE"
+                    or children[pos]["children"][0]["kind"] != "L_PAREN"):
                 continue
         elif array["kind"] != "ARRAY_EXPR":
             continue
@@ -256,6 +385,17 @@ def literal_array_calls(node):
 def literals(node, forbidden, path, root, in_macro=False):
     kind = node["kind"]
     line = node["start"][1] + 1
+    if kind == "COMMENT":
+        if not block_comment_closed(node["text"]):
+            yield "invalid Rust comment (unterminated block comment)", line
+        return
+    if kind in {"CHAR", "BYTE"}:
+        try:
+            literal_value(node["text"], char=kind == "CHAR",
+                          byte_char=kind == "BYTE", allow_suffix=in_macro)
+        except ValueError as error:
+            yield f"invalid Rust literal ({error})", line
+        return
     if kind in STRINGS:
         try:
             finding = match_literal(literal_value(node["text"], allow_suffix=in_macro), forbidden)
@@ -271,6 +411,8 @@ def literals(node, forbidden, path, root, in_macro=False):
 
     if value_macro_binding(node):
         yield "unresolved string macro binding (requires compiler resolution)", line
+    for site in token_tree_macro_bindings(node):
+        yield "unresolved string macro binding (requires compiler resolution)", site
     for spelling, group, site in macro_literals(node):
         name = spelling.removeprefix("r#")
         if name in EXPANSION_REQUIRED:
@@ -319,7 +461,7 @@ def tokens(node):
 def rust_files(pkg):
     root = Path(pkg["manifest_path"]).parent
     for path in sorted(root.rglob("*.rs")):
-        if "target" not in path.relative_to(root).parts:
+        if "target" not in path.relative_to(root).parts and path.is_file():
             yield path
 
 
@@ -377,6 +519,14 @@ def source(name, package):
     directory = Path(package["manifest_path"]).parent
     forbidden = facts(package)["forbidden"]
     root = directory.resolve()
+    for dirpath, dirnames, _ in os.walk(directory):
+        rel_dir = Path(dirpath).relative_to(directory)
+        dirnames[:] = sorted(d for d in dirnames if not (rel_dir == Path(".") and d == "target"))
+        for dirname in list(dirnames):
+            candidate = Path(dirpath) / dirname
+            if candidate.is_symlink():
+                yield f"F3 {name}/{candidate.relative_to(directory)}:1: unresolved symlinked source directory"
+                dirnames.remove(dirname)
     for path in rust_files(package):
         tree = syntax_tree(path, path.read_bytes())
         for ident, line in identifiers(tree):

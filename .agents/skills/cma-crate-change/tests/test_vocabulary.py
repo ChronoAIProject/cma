@@ -202,6 +202,7 @@ class VocabularyTests(unittest.TestCase):
             'opaque!(["ga", "teway"].concat())',
             'opaque!(["ga", "teway"].join(""))',
             'opaque!(["ga", "teway"].r#join(""))',
+            'opaque!(["ga", "teway"].join::<&str>(""))',
             '["ga", "teway"].r#join("")',
         ):
             with self.subTest(expr=expr):
@@ -210,3 +211,56 @@ class VocabularyTests(unittest.TestCase):
                 ])
         self.assertEqual(self.findings(
             'fn read() { let _ = opaque!(values["label"].join("")); }'), [])
+
+    def test_wrapped_format_fragments_and_macro_rebindings_require_resolution(self):
+        for call in (
+            'format!("{}{}", &"ga", &"teway")',
+            'format!("{}{}", {"ga"}, {"teway"})',
+            'format!("{a}{b}", a = &"ga", b = &"teway")',
+            'format!("e{}", &\'g\')',
+            'format!("{}{}", "ga" as &str, "teway" as &str)',
+        ):
+            with self.subTest(call=call):
+                errors = self.findings(f"fn read() {{ let _ = {call}; }}")
+                self.assertEqual(len(errors), 1)
+                self.assertTrue(errors[0].startswith("F3 common/lib.rs:1: unresolved format! value"))
+        self.assertEqual(self.findings('fn read(x: &str) { let _ = format!("prefix: {}", &x); }'), [])
+        for source_text in (
+            'use std::concat::{self as build}; const V: &str = build!("ga", "teway");',
+            'wrap! { use std::concat as make; const V: &str = make!("ga", "teway"); }',
+            'wrap! { use std::concat::{self as make}; }',
+            'wrap! { macro_rules! concat { ($($t:tt)*) => { "neutral" } } }',
+        ):
+            with self.subTest(source=source_text):
+                self.assertEqual(self.findings(source_text), [
+                    "F3 common/lib.rs:1: unresolved string macro binding (requires compiler resolution)",
+                ])
+        self.assertEqual(self.findings(
+            "wrap! { use sample::format::Value as Other; "
+            "fn f<'a>(concat: &'a str) -> impl Sized + use<'a> { concat } }"), [])
+
+    def test_unterminated_tokens_and_symlinked_directories_report_f3_findings(self):
+        self.assertEqual(
+            self.findings('/* unterminated\nconst S: &str = "gateway";'),
+            ["F3 common/lib.rs:1: invalid Rust comment (unterminated block comment)"],
+        )
+        for bad in (r"const C: char = '\'; const S: &str = " + '"gateway";',
+                    'const B: u8 = b\'a; const S: &str = "gateway";'):
+            with self.subTest(bad=bad):
+                errors = self.findings(bad)
+                self.assertEqual(len(errors), 1)
+                self.assertTrue(errors[0].startswith("F3 common/lib.rs:1: invalid Rust literal"))
+        checkout = Checkout(Path(__file__).resolve().parents[1])
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, checkout.environment()):
+            outside = Path(tmp) / "outside"
+            outside.mkdir()
+            (outside / "mod.rs").write_text('const S: &str = "gateway";', encoding="utf-8")
+            root = Path(tmp) / "crate"
+            (root / "src").mkdir(parents=True)
+            (root / "src/lib.rs").write_text("mod linked;", encoding="utf-8")
+            (root / "src/linked").symlink_to(outside)
+            package = {"manifest_path": str(root / "Cargo.toml"),
+                       "metadata": {"cma": {"forbidden": ["gateway", "eg", "am"]}}}
+            self.assertEqual(list(source("common", package)), [
+                "F3 common/src/linked:1: unresolved symlinked source directory",
+            ])
