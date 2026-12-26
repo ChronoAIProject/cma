@@ -15,6 +15,17 @@ import time
 
 VERSION = PINS["tlc-release"]
 SHA256 = DATA["artifacts"]["common"]["tlc"][1]
+JAVA_BUILD = re.escape(PINS["java"])
+JAVA_RUNTIME = re.compile(rf"OpenJDK Runtime Environment Temurin-{JAVA_BUILD} \(build {JAVA_BUILD}(?:-LTS)?\)")
+TLC_BANNER = re.compile(rf"TLC2 Version {re.escape(PINS['tlc'])} of .+")
+TLC_PROFILE = re.compile(
+    r"Running breadth-first search Model-Checking with fp (?P<fp>[0-9]+) and seed (?P<seed>-?[0-9]+) "
+    r"with (?P<workers>[0-9]+) workers? on (?P<cores>[0-9]+) cores? "
+    r"with (?P<heap>[1-9][0-9]{0,3})MB heap and [0-9]+MB offheap memory(?: .*)?"
+)
+SEED = "1"
+FINGERPRINT = "1"
+JAVA_OPTIONS = {"JDK_JAVA_OPTIONS", "JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS"}
 
 NUM = r"(?:0|[1-9]\d{0,2}(?:,\d{3})+|[1-9]\d*)"
 COMPLETE = "Model checking completed. No error has been found."
@@ -48,7 +59,8 @@ STATS_LIKE = re.compile(
 def tools():
     java = os.environ.get("JAVA", "")
     jar = Path(os.environ.get("TLA2TOOLS", ""))
-    require(java and Path(java).is_file() and jar.is_file(), "TOOL-PIN", "Run setup for pinned Java and TLC")
+    require(java and Path(java).is_file() and os.access(java, os.X_OK) and jar.is_file(),
+            "TOOL-PIN", "Run setup for pinned Java and TLC")
     require(hashlib.sha256(jar.read_bytes()).hexdigest() == SHA256, "TOOL-PIN", f"TLC {VERSION} SHA-256 mismatch")
     return java, str(jar)
 
@@ -183,6 +195,44 @@ def parse_states(output, status, rule, rc):
     return None, False
 
 
+def profile_matches(output, model):
+    # The JVM preamble is followed by the TLC banner and its execution profile.
+    jvm, banner, tlc = output.partition("\nTLC2 Version ")
+    if not banner:
+        return False
+    version, _, tlc = tlc.partition("\n")
+    profile_line, _, remaining = tlc.partition("\n")
+    if not TLC_BANNER.fullmatch(banner[1:] + version) or "\nTLC2 Version " in "\n" + remaining:
+        return False
+    if re.search(r"(?m)^Running .* Model-Checking ", remaining):
+        return False
+    jvm_lines = jvm.splitlines()
+    java = [line for line in jvm_lines if line.startswith("OpenJDK Runtime Environment ")]
+    heap = re.findall(r"(?m)(?<!\S)-XX:MaxHeapSize=\S+", jvm)
+    if len(java) != 1 or not JAVA_RUNTIME.fullmatch(java[0]):
+        return False
+    if heap != [f"-XX:MaxHeapSize={model.heap_mib * 2**20}"]:
+        return False
+    profile = TLC_PROFILE.fullmatch(profile_line)
+    return profile is not None and (
+        profile["fp"] == FINGERPRINT
+        and profile["seed"] == SEED
+        and profile["workers"] == str(model.workers)
+        and profile["cores"] == str(max(2, model.workers))
+        and int(profile["heap"]) <= model.heap_mib
+    )
+
+
+def case_outcome(output, rc, case):
+    status, rule = verdict(output, rc, case.properties, case.invariants)
+    count, stats_ok = parse_states(output, status, rule, rc)
+    ok = stats_ok and count is not None and count > 0 and (
+        (status == "pass" and case.expected is None)
+        or (status == "violation" and rule == case.expected)
+    )
+    return status, rule, count, ok
+
+
 def run(java, jar, entry, model, case, folder):
     # Prefix directories with the runner's ordinal to keep both a case and
     # another case with the same prefix in separate working directories.
@@ -195,28 +245,26 @@ def run(java, jar, entry, model, case, folder):
     states = temp / "states"
     log = folder / "tlc.log"
     command = [
-        java, f"-Xmx{model.heap_mib}m", "-XX:+UseParallelGC",
+        java, "-showversion", "-XX:+PrintCommandLineFlags", f"-Xmx{model.heap_mib}m", "-XX:+UseParallelGC",
         f"-XX:ActiveProcessorCount={max(2, model.workers)}", "-XX:-UsePerfData",
         f"-Djava.io.tmpdir={temp}", "-cp", jar, "tlc2.TLC",
-        "-workers", str(model.workers), "-seed", "1", "-fp", "1", "-metadir", str(states),
+        "-workers", str(model.workers), "-seed", SEED, "-fp", FINGERPRINT, "-metadir", str(states),
         "-config", cfg.name, entry.name,
     ]
+    env = {key: value for key, value in os.environ.items() if key not in JAVA_OPTIONS}
     start = time.monotonic()
     try:
         with log.open("w", encoding="utf-8") as stream:
             rc = subprocess.run(command, cwd=folder, stdin=subprocess.DEVNULL,
                                 stdout=stream, stderr=subprocess.STDOUT,
-                                timeout=model.timeout_seconds).returncode
+                                timeout=model.timeout_seconds, env=env).returncode
     except subprocess.TimeoutExpired:
         rc = None
     finally:
         shutil.rmtree(temp)
     seconds = round(time.monotonic() - start, 2)
     output = log.read_text(encoding="utf-8", errors="replace")
-    status, rule = verdict(output, rc, case.properties, case.invariants)
-    count, stats_ok = parse_states(output, status, rule, rc)
-    ok = stats_ok and count is not None and count > 0 and (
-        (status == "pass" and case.expected is None)
-        or (status == "violation" and rule == case.expected)
-    )
+    status, rule, count, ok = case_outcome(output, rc, case)
+    if ok and not profile_matches(output, model):
+        status, rule, count, ok = "profile-mismatch", None, None, False
     return Result(case.id, case.expected, status, rule, count, seconds, rc, str(log), case.control, ok)

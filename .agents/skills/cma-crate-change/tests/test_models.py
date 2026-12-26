@@ -3,7 +3,9 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
+import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 from tempfile import TemporaryDirectory
@@ -13,6 +15,7 @@ from unittest.mock import patch
 
 import cli
 from context import Checkout
+import legacy_models
 import model_drift
 import model_inputs
 import models
@@ -499,10 +502,116 @@ class TlcRunnerTests(unittest.TestCase):
         )
 
     def make_stub(self, name, lines, exit_code=0):
-        body = "#!/bin/sh\n" + "".join(f"printf '%s\\n' {json.dumps(line)}\n" for line in lines) + f"exit {exit_code}\n"
+        body = "#!/bin/sh\n" + "".join(
+            f"printf '%s\\n' {shlex.quote(line)}\n" for line in (*self.startup(), *lines)
+        ) + f"exit {exit_code}\n"
         stub = write_text(self.root, f"{name}.sh", body)
         stub.chmod(0o755)
         return str(stub)
+
+    def startup(self):
+        return (
+            "-XX:ActiveProcessorCount=2 -XX:MaxHeapSize=536870912 -XX:+UseParallelGC",
+            'openjdk version "21.0.13.1" 2000-01-01 LTS',
+            "OpenJDK Runtime Environment Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS)",
+            "OpenJDK 64-Bit Server VM Temurin-21.0.13.1+2 (build 21.0.13.1+2-LTS, mixed mode)",
+            "TLC2 Version 2.19 of 01 January 2000 (rev: 0000000)",
+            "Running breadth-first search Model-Checking with fp 1 and seed 1 with "
+            "1 worker on 2 cores with 480MB heap and 64MB offheap memory [pid: 1] "
+            "(Synthetic OS, Eclipse Adoptium 21.0.13.1, SyntheticFPSet, SyntheticQueue).",
+        )
+
+    def test_completed_receipt_requires_matching_startup(self):
+        startup = "\n".join(self.startup()) + "\n"
+        summary = "6 states generated, 3 distinct states found, 0 states left on queue.\n"
+        profiles = (
+            ("complete", startup, True),
+            ("missing", "", False),
+            ("Java feature version", startup.replace("21.0.13.1", "25.0.5.1"), False),
+            ("Java build", startup.replace("+2", "+3"), False),
+            ("Java vendor", startup.replace("Temurin-", "Other-"), False),
+            ("TLC version", startup.replace("Version 2.19 ", "Version 2.190 "), False),
+            ("seed", startup.replace("seed 1 ", "seed 10 "), False),
+            ("fingerprint", startup.replace("fp 1 ", "fp 10 "), False),
+            ("workers", startup.replace("1 worker ", "2 workers "), False),
+            ("cores", startup.replace("2 cores ", "3 cores "), False),
+            ("requested heap", startup.replace("536870912", "268435456"), False),
+            ("reported heap", startup.replace("480MB heap", "513MB heap"), False),
+            ("wrong mode", startup.replace("breadth-first search", "depth-first search"), False),
+            ("duplicate TLC banner", startup.replace("TLC2 Version", "TLC2 Version 2.18\nTLC2 Version"), False),
+            ("duplicate heap flag", startup.replace("-XX:+UseParallelGC",
+                                                  "-XX:MaxHeapSize=268435456 -XX:+UseParallelGC"), False),
+            ("duplicate profile", startup + self.startup()[-1] + "\n", False),
+        )
+        for index, (label, header, ok) in enumerate(profiles):
+            for rc, expected, verdict in (
+                (0, None, tlc.COMPLETE),
+                (12, "Inv", "Error: Invariant Inv is violated."),
+                (13, "Live", "Error: Temporal properties were violated."),
+            ):
+                with self.subTest(label=label, rc=rc):
+                    case = model_inputs.Case("test/result", expected, False, (), None, {},
+                                             {"specification": "Spec"}, ("Inv",), ("Live",))
+
+                    def launch(command, *, stdout, **kwargs):
+                        stdout.write(header + verdict + "\n" + summary)
+                        return SimpleNamespace(returncode=rc)
+
+                    with patch.object(tlc.subprocess, "run", side_effect=launch):
+                        result = tlc.run("/fake/java", "/fake/tlc.jar", self.entry, self.model, case,
+                                         self.root / f"profile_{index}_{rc}")
+                    self.assertEqual(result.ok, ok)
+                    if not ok:
+                        self.assertEqual(result.status, "profile-mismatch")
+
+    def test_profile_and_case_controls_are_checked_together(self):
+        registration = synthetic_entry("demo", "worker")
+        registration.update(heap_mib=512, workers=1, timeout_seconds=10)
+        write_json(self.root, model_inputs.REGISTRY, {"version": 1, "models": {"demo": registration}})
+        write_text(self.root, registration["entry"], self.entry.read_text())
+        positive = {"id": "base/check", "specification": "Spec", "invariants": ["Inv"], "expected": None}
+        negative = {**positive, "id": "break/check", "control": "base/check", "expected": "Inv",
+                    "variants": ["Guard"], "constants": {"Guard": "FALSE"}}
+        write_json(self.root, registration["cases"], {
+            "version": 1, "constants": {"Guard": "TRUE"}, "cases": [negative, positive],
+        })
+        launch_options = {key: "-Xmx256m" for key in ("JAVA_TOOL_OPTIONS", "JDK_JAVA_OPTIONS", "_JAVA_OPTIONS")}
+        summary = "6 states generated, 3 distinct states found, 0 states left on queue."
+        for label, positive_seed, negative_seed, negative_rule, statuses in (
+            ("valid control and violation", 1, 1, "Inv", ("pass", "violation")),
+            ("wrong control seed", 2, 1, "Inv", ("profile-mismatch", "blocked-control")),
+            ("wrong violation seed", 1, 2, "Inv", ("pass", "profile-mismatch")),
+            ("wrong violation rule", 1, 1, "Other", ("pass", "tlc-error")),
+        ):
+            with self.subTest(label=label):
+                calls = []
+
+                def launch(command, *, cwd, stdout, timeout, **kwargs):
+                    calls.append((command, timeout, set(kwargs.get("env", os.environ))))
+                    control = "Guard = TRUE" in (cwd / "case.cfg").read_text()
+                    seed = positive_seed if control else negative_seed
+                    verdict = tlc.COMPLETE if control else f"Error: Invariant {negative_rule} is violated."
+                    output = (*self.startup(), verdict, summary)
+                    stdout.write(("\n".join(output) + "\n").replace("seed 1 ", f"seed {seed} "))
+                    return SimpleNamespace(returncode=0 if control else 12)
+
+                with (patch.dict(os.environ, launch_options),
+                      patch.object(tlc, "tools", return_value=("/fake/java", "/fake/tlc.jar")),
+                      patch.object(tlc.subprocess, "run", side_effect=launch)):
+                    result = legacy_models.run_models(self.root, self.root / label, case_ids=["break/check"])
+                rows = result["demo"]
+                self.assertEqual([row["case"] for row in rows], ["base/check", "break/check"])
+                self.assertEqual(tuple(row["status"] for row in rows), statuses)
+                self.assertEqual([row["ok"] for row in rows],
+                                 [expected in {"pass", "violation"} for expected in statuses])
+                self.assertEqual(len(calls), 1 if statuses[1] == "blocked-control" else 2)
+                for command, timeout, env_keys in calls:
+                    self.assertEqual(timeout, 10)
+                    self.assertTrue({"-showversion", "-XX:+PrintCommandLineFlags", "-Xmx512m",
+                                     "-XX:+UseParallelGC", "-XX:ActiveProcessorCount=2"} <= set(command))
+                    for flag in ("-workers", "-seed", "-fp"):
+                        self.assertEqual(command[command.index(flag) + 1], "1")
+                    self.assertFalse(env_keys & launch_options.keys())
 
     def test_zero_and_malformed_distinct_states_never_pass(self):
         case = model_inputs.Case("base/check", None, False, (), None, {}, {"specification": "Spec"}, ("Inv",), ())
