@@ -134,6 +134,191 @@ pub(super) fn request_text(request: Vec<u8>) -> String {
     String::from_utf8(request).expect("fixture request is text")
 }
 
+#[test]
+fn v4_supervisor_failure_literal_decodes_as_a_conflict() {
+    let literal = br#"{"t":"failure","code":"mutation_authority_conflict","detail":"conflict","retryable":false}"#;
+    assert_eq!(
+        crate::hosted::provider_http::decode_mutation_failure(
+            http::StatusCode::BAD_REQUEST,
+            literal,
+            false,
+            None,
+        ),
+        Some(AdapterError::OperationIdentityConflict(
+            "mutation_authority_conflict".into()
+        )),
+    );
+}
+
+#[tokio::test]
+async fn v4_open_notice_posts_to_the_literal_path_after_ownership_confirmation() {
+    use crate::owner_protocol::{scope, test_support::TestAuthority, TransportAuthority};
+    use crate::wire::v4::{ReadOpenAgentNoticePayload, ReadOpenAgentNoticeReceipt};
+
+    let runtime = listener().await;
+    let endpoint =
+        serde_json::json!({"endpoint":format!("{}/proxy", runtime.local_addr().unwrap())});
+    let provider = listener().await;
+    let transport = ProviderHostedControlTransport::for_retained_provider(SandboxClient::new(
+        format!("http://{}", provider.local_addr().unwrap()),
+        "synthetic-only",
+    ))
+    .unwrap();
+    let discovery = spawn_http(provider, json_response(&endpoint));
+    let handle = RuntimeHandle::new("runtime-1");
+    transport
+        .bind_runtime(&handle, "logical-sandbox")
+        .await
+        .unwrap();
+    let (open, _) = super::open::open_fixture();
+    let request = FencedRequest::new_v4(
+        open.authority_fence,
+        ReadOpenAgentNoticePayload {
+            rt_op_id: open.request.rt_op_id.clone(),
+            slot: open.request.resources.agent_id,
+        },
+        open.provenance.unwrap(),
+    );
+    let receipt = FencedReceipt::new(
+        open.authority_fence,
+        ReadOpenAgentNoticeReceipt {
+            rt_op_id: open.request.rt_op_id,
+            notice: None,
+        },
+    );
+    let authority = TestAuthority::new(7);
+    let owner = authority.owner();
+    let replies = [
+        (
+            "POST /proxy/runtime/agents/agent-1/manager-ownership/challenge ",
+            json_response(&serde_json::json!({
+                "protocol": 1, "nonce": uuid::Uuid::new_v4(), "valid_for_ms": 10000,
+            })),
+        ),
+        (
+            "POST /proxy/runtime/agents/agent-1/manager-ownership/confirm ",
+            json_response(&serde_json::json!({
+                "protocol": 1, "owner": owner,
+            })),
+        ),
+        (
+            "POST /proxy/runtime/agents/open-notice ",
+            json_response(&receipt),
+        ),
+    ];
+    let server = async {
+        for (prefix, reply) in replies {
+            let (mut socket, _) = runtime.accept().await.unwrap();
+            let request = request_text(read_request(&mut socket).await);
+            assert!(request.starts_with(prefix), "expected {prefix}");
+            socket.write_all(&reply).await.unwrap();
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        let (response, ()) = tokio::join!(
+            scope(
+                authority,
+                transport.read_open_agent_notice(&handle, &request)
+            ),
+            server
+        );
+        assert_eq!(response.unwrap(), receipt);
+        discovery.await.unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn v4_stale_turn_calls_select_the_literal_action_paths() {
+    use crate::owner_protocol::{scope, test_support::TestAuthority};
+    use crate::stale_turn::{
+        stop_fixture::hosted_transport, StaleTurnProducer, StaleTurnTarget, MAX_SEAL_BYTES,
+    };
+    use crate::wire::v4::StaleTurnStopRequest;
+
+    let runtime = listener().await;
+    let (transport, relay, _) = hosted_transport(runtime.local_addr().unwrap()).await;
+    let handle = RuntimeHandle::new("agent-sandbox:claimed:sandbox-uid");
+    transport
+        .bind_runtime(&handle, "sandbox-test")
+        .await
+        .unwrap();
+    let request = StaleTurnStopRequest {
+        rt_op_id: "c".repeat(64),
+        target: StaleTurnTarget {
+            sandbox_id: "sandbox-test".into(),
+            slot: AgentSlot::new("agent-1"),
+            runtime: handle,
+            runtime_boot: "a".repeat(32),
+            runtime_generation: 1,
+            conversation_id: "conversation".into(),
+            conversation_generation: 1,
+            command_id: "command".into(),
+            operation_sequence: 10,
+            turn_sequence: 11,
+            writer_epoch: 3,
+            stream_id: Some(uuid::Uuid::from_u128(1).to_string()),
+        },
+    };
+    // Exercise the production action selection even when the peer refuses
+    // the operation or the relay fixture deliberately drops the stop reply.
+    let calls = scope(TestAuthority::new(3), async {
+        assert!(transport
+            .decline_unwritten(&request, MAX_SEAL_BYTES)
+            .await
+            .is_err());
+        assert!(transport.request_stale_turn_stop(&request).await.is_err());
+        assert!(transport
+            .observe_stale_turn_seal(&request.target, MAX_SEAL_BYTES)
+            .await
+            .is_err());
+    });
+    let server = async {
+        for prefix in [
+            "POST /runtime/agents/agent-1/stale-turn/decline ",
+            "POST /runtime/agents/agent-1/stale-turn/stop ",
+            "POST /runtime/agents/agent-1/stale-turn/observe ",
+        ] {
+            let (mut socket, _) = runtime.accept().await.unwrap();
+            let request = request_text(read_request(&mut socket).await);
+            assert!(request.starts_with(prefix), "expected {prefix}");
+            socket
+                .write_all(&http_response(
+                    "501 Not Implemented",
+                    &[("Content-Length", "0".into())],
+                    &[],
+                ))
+                .await
+                .unwrap();
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(12), async {
+        tokio::join!(calls, server)
+    })
+    .await
+    .unwrap();
+    relay.abort();
+}
+
+#[tokio::test]
+async fn v4_sandbox_watermark_uses_literal_proxy_path() {
+    // An older supervisor can lack this endpoint. Capture the actual POST
+    // before the client maps that response to an unsupported capability.
+    let response = http_response("404 Not Found", &[("Content-Length", "0".into())], &[]);
+    let (transport, provider, runtime) = transport_fixture(response).await;
+    let result = transport
+        .read_sandbox_owner_watermark(
+            &RuntimeHandle::new("runtime-1"),
+            &restore::retained_provenance().runtime,
+        )
+        .await;
+    assert!(matches!(result, Err(AdapterError::Unsupported(_))));
+    provider.await.unwrap();
+    let request = request_text(runtime.await.unwrap());
+    assert!(request.starts_with("POST /proxy/3001/runtime/manager-ownership/watermark "));
+}
+
 #[tokio::test]
 async fn fenced_stop_uses_provider_proxy_prefix_and_header_authentication() {
     let stop = FencedRequest::new_v4(

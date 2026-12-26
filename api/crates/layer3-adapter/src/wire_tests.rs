@@ -2,6 +2,20 @@ use super::*;
 use crate::{AdapterError, ResourceReading, RuntimeCredential};
 use serde_json::json;
 
+#[path = "wire/frame_literal_tests.rs"]
+mod frame_literals;
+#[path = "wire/receiver_literal_tests.rs"]
+mod receiver_literals;
+
+#[track_caller]
+fn assert_json<T: Serialize + serde::de::DeserializeOwned + std::fmt::Debug + Eq>(
+    value: T,
+    literal: &str,
+) {
+    assert_eq!(serde_json::to_string(&value).unwrap(), literal);
+    assert_eq!(serde_json::from_str::<T>(literal).unwrap(), value);
+}
+
 #[test]
 fn legacy_lifecycle_tags_are_absent_from_the_control_protocol() {
     for tag in [
@@ -45,26 +59,61 @@ fn legacy_lifecycle_tags_are_absent_from_the_control_protocol() {
     }
 }
 
+macro_rules! route_pins {
+    ($($name:ident => $literal:literal),+ $(,)?) => {
+        &[$((stringify!($name), $name, $literal)),+]
+    };
+}
+
+const V4_ROUTES: &[(&str, &str, &str)] = {
+    use crate::owner_protocol::*;
+    use v4::*;
+
+    route_pins! {
+        BOOTSTRAP_RUNTIME_PATH => "/runtime/bootstrap",
+        BOOTSTRAP_PREPARED_RUNTIME_PATH => "/runtime/bootstrap/prepared",
+        INITIALIZE_WORKSPACE_PATH => "/runtime/workspaces/initialize",
+        REMOVE_WORKSPACE_PATH => "/runtime/workspaces/remove",
+        OPEN_AGENT_COMPLETE_PATH => "/runtime/agents/open-complete",
+        OPEN_AGENT_NOTICE_PATH => "/runtime/agents/open-notice",
+        PURGE_AGENT_SLOT_PATH => "/runtime/agents/{slot}/purge",
+        RESTORE_AND_REOPEN_BATCH_PATH => "/runtime/restore-reopen-batch",
+        SANDBOX_OWNER_CHALLENGE_PATH => "/runtime/manager-ownership/challenge",
+        SANDBOX_OWNER_CONFIRM_PATH => "/runtime/manager-ownership/confirm",
+        SANDBOX_OWNER_WATERMARK_PATH => "/runtime/manager-ownership/watermark",
+        SANDBOX_OWNER_REVOKE_PATH => "/runtime/manager-ownership/revoke",
+    }
+};
+
 #[test]
-fn v4_lifecycle_routes_keep_their_exact_paths() {
-    assert_eq!(
-        [
-            v4::BOOTSTRAP_RUNTIME_PATH,
-            v4::INITIALIZE_WORKSPACE_PATH,
-            v4::REMOVE_WORKSPACE_PATH,
-            v4::OPEN_AGENT_COMPLETE_PATH,
-            v4::PURGE_AGENT_SLOT_PATH,
-            v4::RESTORE_AND_REOPEN_BATCH_PATH,
-        ],
-        [
-            "/runtime/bootstrap",
-            "/runtime/workspaces/initialize",
-            "/runtime/workspaces/remove",
-            "/runtime/agents/open-complete",
-            "/runtime/agents/{slot}/purge",
-            "/runtime/restore-reopen-batch",
-        ]
-    );
+fn v4_route_constants_match_literals() {
+    for &(name, path, literal) in V4_ROUTES {
+        assert_eq!(path, literal, "{name}");
+    }
+}
+
+#[test]
+fn every_v4_path_constant_has_a_literal_pin() {
+    // Rust cannot enumerate module constants. Compare declaration names so
+    // even a new alias for an existing path needs an explicit pin.
+    let mut declared: Vec<_> = [
+        include_str!("wire/v4.rs"),
+        include_str!("wire/v4/agent_open.rs"),
+        include_str!("owner_protocol.rs"),
+    ]
+    .into_iter()
+    .flat_map(str::lines)
+    .filter_map(|line| {
+        let (_, declaration) = line.split_once("const ")?;
+        let (name, _) = declaration.split_once(':')?;
+        let name = name.trim();
+        name.ends_with("_PATH").then_some(name)
+    })
+    .collect();
+    let mut pinned: Vec<_> = V4_ROUTES.iter().map(|&(name, _, _)| name).collect();
+    declared.sort_unstable();
+    pinned.sort_unstable();
+    assert_eq!(declared, pinned);
 }
 
 #[test]
