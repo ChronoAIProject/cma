@@ -1,0 +1,40 @@
+name: "Architecture report"
+
+on:
+  pull_request: {}
+  push:
+    branches:
+      - "develop"
+
+permissions:
+  contents: "read"
+
+jobs:
+  report:
+    name: "Report crate dependencies"
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ".github/cma-ci"
+    steps:
+      -
+        uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
+        with:
+          persist-credentials: false
+      -
+        name: "Read pinned Rust toolchain"
+        id: "toolchain"
+        run: |
+          cmp rust-toolchain.toml ../../api/rust-toolchain.toml
+          python3 -c 'import tomllib; print("channel=" + tomllib.load(open("rust-toolchain.toml", "rb"))["toolchain"]["channel"])' >> "$GITHUB_OUTPUT"
+      -
+        uses: "dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca"
+        with:
+          toolchain: "${{ steps.toolchain.outputs.channel }}"
+      -
+        name: "Build architecture tool"
+        run: "cargo build --locked -p cma-ci"
+      -
+        name: "Report declared and resolved dependencies"
+        run: "cargo run --locked -p cma-ci -- architecture report --workspace ../../api --policy policy/architecture.toml"

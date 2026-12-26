@@ -1,0 +1,12 @@
+[package]
+name = "cma-ci"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+cma-ci-logic = { path = "../cma-ci-logic" }
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
