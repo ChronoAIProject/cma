@@ -32,6 +32,8 @@ mod pagination;
 mod parity;
 #[path = "indexed_tests/provider_failure.rs"]
 mod provider_failure;
+#[path = "v2_output_public_pin_tests.rs"]
+mod v2_output_public_pin_tests;
 
 #[path = "indexed_tests/history.rs"]
 mod history;

@@ -1,3 +1,5 @@
+#[path = "launch_public_pin_tests.rs"]
+mod launch_public_pin_tests;
 #[path = "launch_telemetry_tests.rs"]
 mod telemetry_tests;
 

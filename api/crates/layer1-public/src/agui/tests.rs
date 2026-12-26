@@ -9,6 +9,8 @@ use crate::rest::agents_tests::{
 
 struct SuggestionRuntime;
 
+#[path = "agui_state_public_pin_tests.rs"]
+mod agui_state_public_pin_tests;
 mod suggestion_edit;
 mod task_experience;
 
