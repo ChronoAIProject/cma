@@ -214,6 +214,39 @@ async fn granting_reports_whether_a_grant_was_made() {
     }
 }
 
+#[test]
+fn grant_schema_names_the_exact_expiry_format() {
+    let api = serde_json::to_value(crate::rest::guild_shares::document()).unwrap();
+    let request = &api["components"]["schemas"]["GrantGuildLaunchRequest"];
+    assert_eq!(
+        request["properties"]["expires_at"]["description"],
+        "UTC time in whole seconds, exactly `YYYY-MM-DDTHH:MM:SSZ`, at most 30 days ahead."
+    );
+}
+
+#[tokio::test]
+async fn grant_expiry_requires_whole_seconds_in_utc() {
+    let router = fixture(Vec::new(), launch_policy(), false).await;
+    for stamp in [
+        "2026-12-31T08:00:00.123Z",
+        "2026-12-31T08:00:00.000Z",
+        "2026-12-31T08:00:00+00:00",
+        "2026-12-31t08:00:00z",
+    ] {
+        let (status, problem) = give(&router, SHARE, Some("expiry"), request(1, stamp)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{stamp}");
+        assert_eq!(problem["code"], "guild_launch_grant_invalid", "{stamp}");
+        assert_eq!(
+            problem["detail"],
+            "expires_at must be in UTC, in whole seconds, exactly YYYY-MM-DDTHH:MM:SSZ",
+            "{stamp}"
+        );
+    }
+    let (status, grant) = give(&router, SHARE, Some("expiry"), request(1, EXPIRES)).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(grant["expires_at"], EXPIRES);
+}
+
 #[tokio::test]
 async fn a_grant_that_cannot_be_given_is_refused_by_name() {
     let open = fixture(Vec::new(), launch_policy(), false).await;
