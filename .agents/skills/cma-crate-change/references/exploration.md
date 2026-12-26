@@ -14,12 +14,13 @@ was exhausted or a configured bound was reached. State any fairness or
 progress assumption and show the corresponding failure when the assumption
 changes.
 
-Run one agreement suite against the in-memory store and a disposable MongoDB
-instance before using exploration as implementation evidence. Compare full
-responses, persisted fields and write effects from identical inputs. For a
-compare-and-set contract, use matching, stale and concurrent claims and test
-the clock at comparison. Declare the coverage of each shared check. Keep
-networked databases and production data out of the local exploration process.
+For exploration that depends on store behavior, run one agreement suite
+against the in-memory store and a disposable MongoDB instance before using
+exploration as implementation evidence. Compare full responses, persisted
+fields and write effects from identical inputs. For a compare-and-set contract,
+use matching, stale and concurrent claims and test the clock at comparison.
+Declare the coverage of each shared check. Keep networked databases and
+production data out of the local exploration process.
 
 Register the real test fixture and its negative control. The control test must
 pass by detecting the intended violation of the same rule. Include full-state

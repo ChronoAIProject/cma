@@ -309,6 +309,12 @@ class TechnologyGuide(unittest.TestCase):
             }})
             self.assertTrue(cases and requirements)
 
+    def test_exploration_agreement_guidance_is_conditional(self):
+        exploration = self.documents[ROOT / "references/exploration.md"]
+        introduction = exploration.split("\n## Register an applicable check\n", 1)[0]
+        self.assertRegex(" ".join(introduction.split()),
+                         r"For exploration that depends on store behavior, run one agreement suite")
+
     def test_model_receipt_documents_acceptance_and_evidence(self):
         cases = section(self.models, "Cases and controls", level=3)
         self.assertIn("`evidence.cases`", cases)
