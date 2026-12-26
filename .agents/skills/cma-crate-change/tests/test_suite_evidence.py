@@ -156,3 +156,25 @@ class ReceiptSegments(unittest.TestCase):
                 with self.assertRaises(Refusal) as refused:
                     self.read(records)
                 self.assertEqual(refused.exception.code, "BOUNDARY-RECEIPT")
+
+    def test_explicit_ignored_outcomes_cannot_also_pass(self):
+        ignored = dict(self.ignored, event="ignored")
+        wrong = dict(self.ignored, event="ok")
+        rows = [self.start, self.ignored, self.visible, ignored, self.passed, self.done]
+        self.assertEqual(self.read(rows), {"valid"})
+        for events in ([ignored, ignored], [ignored, wrong], [wrong, ignored], [dict(ignored, name="unknown")]):
+            with self.subTest(events=events):
+                with self.assertRaises(Refusal) as refused:
+                    self.read(rows[:3] + events + rows[4:])
+                self.assertEqual(refused.exception.code, "BOUNDARY-RECEIPT")
+
+    def test_receipt_fields_are_unambiguous(self):
+        rows = [self.start, self.visible, self.passed, self.ignored, self.done]
+        actual = "\n".join(map(json.dumps, rows))
+        for invalid in (actual.replace('"passed": 1', '"passed": 0, "passed": 1'),
+                        actual.replace('"event": "ok"', '"event": "failed", "event": "ok"', 1),
+                        actual[:-1]):
+            with self.subTest(invalid=invalid):
+                with self.assertRaises(Refusal) as refused:
+                    executed(invalid, "counter", "revisions")
+                self.assertEqual(refused.exception.code, "BOUNDARY-RECEIPT")
