@@ -19,6 +19,8 @@ pub(crate) struct AgentListItemView {
     #[serde(skip_serializing_if = "Option::is_none")]
     runtime_metadata: Option<AgentRuntimeMetadataView>,
     id: String,
+    /// The account that owns this Agent. Present only in the owner's own view.
+    owner_id: String,
     sandbox_id: String,
     workspace_id: String,
     worktree_id: String,
@@ -38,6 +40,7 @@ impl From<Agent> for AgentListItemView {
         Self {
             availability: None,
             id: agent.id.to_string(),
+            owner_id: agent.owner.to_string(),
             sandbox_id: agent.sandbox_id.to_string(),
             workspace_id: agent.workspace_id.to_string(),
             worktree_id: agent.worktree_id.to_string(),

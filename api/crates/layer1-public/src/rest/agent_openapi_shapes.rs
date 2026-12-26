@@ -205,6 +205,9 @@ pub(crate) struct AgentView {
     #[serde(skip_serializing_if = "Option::is_none")]
     runtime_metadata: Option<AgentRuntimeMetadataView>,
     pub(super) id: String,
+    /// The account that owns this Agent. Present only in the owner's own view.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner_id: Option<String>,
     #[schema(value_type = String)]
     status: AgentStatus,
     profile: AgentProfileSummaryView,
@@ -250,6 +253,16 @@ pub(crate) struct AgentFailureView {
 }
 
 impl AgentView {
+    // An operator can recover a worktree on another account's behalf.
+    pub(super) fn from_recovery(lineage: AgentLineage, subject: &layer2_core::SubjectId) -> Self {
+        let personal = &lineage.sandbox.owner == subject;
+        let mut view = Self::from_lineage(lineage, None);
+        if !personal {
+            view.owner_id = None;
+        }
+        view
+    }
+
     pub(super) fn with_sandbox_profile_readability(mut self, readable: Option<bool>) -> Self {
         self.sandbox.profile.readable = readable;
         self
@@ -291,6 +304,7 @@ impl AgentView {
                 .as_ref()
                 .map(|task| task.summary().into()),
             id: agent.id.to_string(),
+            owner_id: Some(sandbox.owner.to_string()),
             desktop: layer2_core::sandbox::has_desktop(&agent, &sandbox),
             bootstrap,
             status: agent.status,

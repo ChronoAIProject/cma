@@ -154,6 +154,7 @@
           "items": [
             {
               "id": "agt_shared_read",
+              "owner_id": "owner-a",
               "sandbox_id": "sbx_route",
               "workspace_id": "wks_route",
               "worktree_id": "wkt_agt_shared_read",
@@ -416,6 +417,7 @@
           "items": [
             {
               "id": "agt_shared_read",
+              "owner_id": "owner-a",
               "sandbox_id": "sbx_route",
               "workspace_id": "wks_route",
               "worktree_id": "wkt_agt_shared_read",
@@ -435,6 +437,7 @@
             },
             {
               "id": "agt_sibling",
+              "owner_id": "owner-a",
               "sandbox_id": "sbx_route",
               "workspace_id": "wks_route",
               "worktree_id": "wkt_agt_sibling",
@@ -477,6 +480,7 @@
           "items": [
             {
               "id": "agt_shared_read",
+              "owner_id": "owner-a",
               "sandbox_id": "sbx_route",
               "workspace_id": "wks_route",
               "worktree_id": "wkt_agt_shared_read",
@@ -496,6 +500,7 @@
             },
             {
               "id": "agt_sibling",
+              "owner_id": "owner-a",
               "sandbox_id": "sbx_route",
               "workspace_id": "wks_route",
               "worktree_id": "wkt_agt_sibling",

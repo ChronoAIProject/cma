@@ -231,6 +231,31 @@ async fn v1_event_page_keeps_the_cursor_and_final_message_for_incremental_text()
 }
 
 #[tokio::test]
+async fn same_owner_agent_key_gets_personal_detail_and_shared_inventory_omits_owner() {
+    let (fixture, _, _, _) = fixture(Reply::Member).await;
+    let mut detail = request("/api/v1/agents/agt_shared_read", "owner-a");
+    // The verified ordinary Agent key is an independent API credential.
+    detail
+        .extensions_mut()
+        .get_mut::<CallerContext>()
+        .unwrap()
+        .credential_source = CredentialSource::Independent { expires_at: None };
+    let (status, body) = json_response(&fixture.router, detail).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["owner_id"], "owner-a");
+    assert!(body.get("access").is_none());
+
+    let (status, page) = json_response(
+        &fixture.router,
+        request("/api/v1/agents?organization=org", "recipient"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(page["items"][0]["access"], "shared");
+    assert!(page["items"][0].get("owner_id").is_none());
+}
+
+#[tokio::test]
 async fn owner_json_is_unchanged_and_shared_documents_contain_only_authorized_fields() {
     use layer2_core::sandbox::store::AgentLogStore;
     let (fixture, _, _, _) = fixture(Reply::Member).await;
@@ -285,7 +310,9 @@ async fn owner_json_is_unchanged_and_shared_documents_contain_only_authorized_fi
         if suffix.is_empty() {
             let enabled = json_response(&readability, request(&path, "recipient")).await;
             assert_eq!(enabled, (status, body.clone()));
+            assert_eq!(current.1["owner_id"], "owner-a");
             assert_eq!(body["access"], "shared");
+            assert!(body.get("owner_id").is_none());
             assert!(body.get("profile").is_none());
             assert!(body.get("worktree").is_none());
             assert!(body.get("sandbox").is_none());

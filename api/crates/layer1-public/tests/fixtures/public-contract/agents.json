@@ -20,6 +20,7 @@
           "items": [
             {
               "id": "agt_contract",
+              "owner_id": "owner-a",
               "sandbox_id": "sbx_route",
               "workspace_id": "wks_route",
               "worktree_id": "wkt_agt_contract",
@@ -60,6 +61,7 @@
         "body": {
           "callback_url": "https://cma.example/agents/agt_contract",
           "id": "agt_contract",
+          "owner_id": "owner-a",
           "status": "ready",
           "profile": {
             "id": "agp_route",
@@ -271,6 +273,7 @@
         },
         "body": {
           "id": "agt_11111111111111111111111111111111",
+          "owner_id": "owner-a",
           "status": "starting",
           "profile": {
             "id": "agp_route",

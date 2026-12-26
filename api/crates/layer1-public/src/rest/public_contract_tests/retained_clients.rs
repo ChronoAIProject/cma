@@ -42,6 +42,7 @@ fn corpora() -> Vec<Corpus> {
     let mut privacy_additions = 0;
     let mut lifecycle_additions = 0;
     let mut agent_list_privacy_additions = 0;
+    let mut agent_owner_additions = 0;
     for release in manifest.releases {
         let expected = match release.name.as_str() {
             "previous" => "93d4a199a3d36d47f5a89f9117d2bc735900bf4c",
@@ -78,6 +79,23 @@ fn corpora() -> Vec<Corpus> {
                 lifecycle_results::apply(&release.source_commit, &fixture.file, &mut corpus);
             agent_list_privacy_additions +=
                 agent_list_privacy::apply(&release.source_commit, &fixture.file, &mut corpus);
+            if matches!(
+                fixture.file.as_str(),
+                "previous-agents.json" | "current-agents.json"
+            ) {
+                for case in &mut corpus.cases {
+                    let body = &mut case.response.body;
+                    let view = match case.id.as_str() {
+                        "agent-list" => &mut body["items"][0],
+                        "agent-read" | "agent-create" => body,
+                        _ => continue,
+                    };
+                    assert_eq!(case.scenario, "agents_owner");
+                    assert!(view.get("owner_id").is_none());
+                    view["owner_id"] = "owner-a".into();
+                    agent_owner_additions += 1;
+                }
+            }
             corpora.push(corpus);
         }
     }
@@ -91,6 +109,7 @@ fn corpora() -> Vec<Corpus> {
     assert_eq!(privacy_additions, 12);
     assert_eq!(lifecycle_additions, 8);
     assert_eq!(agent_list_privacy_additions, 8);
+    assert_eq!(agent_owner_additions, 6);
     corpora
 }
 
