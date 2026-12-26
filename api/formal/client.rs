@@ -463,3 +463,4 @@ mod pressure_client;
 include!("access_client.rs");
 include!("client_selection.rs");
 include!("client_calendar.rs");
+include!("client_detail.rs");

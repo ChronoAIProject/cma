@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-const MAX_DETAIL_VALUE: usize = 512;
+mod plan;
+use plan::*;
 
 /// A reviewed metadata field that is safe to persist in an activity record.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -72,37 +73,6 @@ impl DetailKey {
             Self::GatewayAuditWriter => "gateway_audit_writer",
         }
     }
-
-    fn from_code(value: &str) -> Option<Self> {
-        Some(match value {
-            "runtime" => Self::Runtime,
-            "model" => Self::Model,
-            "resource_name" => Self::ResourceName,
-            "subject" => Self::Subject,
-            "service_id" => Self::ServiceId,
-            "skill_id" => Self::SkillId,
-            "cursor" => Self::Cursor,
-            "limit" => Self::Limit,
-            "status" => Self::Status,
-            "setting" => Self::Setting,
-            "correlation_id" => Self::CorrelationId,
-            "authorization_grant_id" => Self::AuthorizationGrantId,
-            "revision" => Self::Revision,
-            "profile_kind" => Self::ProfileKind,
-            "visibility" => Self::Visibility,
-            "activity_channel" => Self::ActivityChannel,
-            "request_id" => Self::RequestId,
-            "request_method" => Self::RequestMethod,
-            "request_route" => Self::RequestRoute,
-            "credential_kind" => Self::CredentialKind,
-            "actor_scope" => Self::ActorScope,
-            "scope_owner" => Self::ScopeOwner,
-            "http_status" => Self::HttpStatus,
-            "duration_ms" => Self::DurationMs,
-            "gateway_audit_writer" => Self::GatewayAuditWriter,
-            _ => return None,
-        })
-    }
 }
 
 /// Metadata whose keys and value size are constrained before persistence.
@@ -117,46 +87,40 @@ impl ActivityDetail {
 
     pub fn record(&mut self, key: DetailKey, value: impl Into<String>) {
         let mut value = value.into();
-        if value.len() > MAX_DETAIL_VALUE {
-            let mut end = MAX_DETAIL_VALUE;
-            while !value.is_char_boundary(end) {
-                end -= 1;
-            }
-            value.truncate(end);
-        }
+        let (key, end) = write(key, value.as_bytes());
+        value.truncate(end);
         self.0.insert(key, value);
     }
 
     pub fn get(&self, key: DetailKey) -> Option<&str> {
-        self.0.get(&key).map(String::as_str)
+        let keys: Vec<_> = self.0.keys().copied().collect();
+        let index = plan::find(&keys, key)?;
+        self.0.values().nth(index).map(String::as_str)
     }
 
     pub fn request_summary(&self) -> Self {
-        let mut summary = Self::new();
-        for key in [
-            DetailKey::ActivityChannel,
-            DetailKey::RequestId,
-            DetailKey::RequestMethod,
-            DetailKey::RequestRoute,
-            DetailKey::CredentialKind,
-            DetailKey::ActorScope,
-            DetailKey::HttpStatus,
-            DetailKey::DurationMs,
-        ] {
-            if let Some(value) = self.get(key) {
-                summary.record(key, value);
-            }
-        }
-        summary
+        let keys: Vec<_> = self.0.keys().copied().collect();
+        let mask = plan::summary(&keys);
+        Self(
+            self.0
+                .iter()
+                .filter(|(k, _)| plan::selected(mask, **k))
+                .map(|(&k, v)| (k, v.clone()))
+                .collect(),
+        )
     }
 
     pub fn from_stored(entries: impl IntoIterator<Item = (String, String)>) -> Self {
         let mut detail = Self::new();
-        for (key, value) in entries {
-            if let Some(key) = DetailKey::from_code(&key) {
-                detail.record(key, value);
-            } else {
-                tracing::warn!(key = %key, "dropped an unrecognized activity-detail key");
+        for (name, mut value) in entries {
+            match plan::load(&name, value.as_bytes()) {
+                plan::Load::Write(key, end) => {
+                    value.truncate(end);
+                    detail.0.insert(key, value);
+                }
+                plan::Load::Warn => {
+                    tracing::warn!(key = %name, "dropped an unrecognized activity-detail key")
+                }
             }
         }
         detail
@@ -167,8 +131,12 @@ impl Serialize for ActivityDetail {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(self.0.len()))?;
-        for (key, value) in &self.0 {
-            map.serialize_entry(key.as_str(), value)?;
+        let keys: Vec<_> = self.0.keys().copied().collect();
+        let mut values = self.0.values();
+        let mut sent = 0;
+        while let Some((i, label)) = plan::emit(&keys, sent) {
+            map.serialize_entry(label, values.next().expect("one value per map key"))?;
+            sent = i + 1;
         }
         map.end()
     }

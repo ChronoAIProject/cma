@@ -40,3 +40,14 @@ pub open spec fn lookup(m: Map<DetailKey, String>, k: DetailKey, answer: Option<
 
 pub closed spec fn entries(d: &ActivityDetail) -> Map<DetailKey, String> { d.0@ }
 }
+
+pub mod checked {
+    pub use super::plan::*;
+}
+
+verus! {
+impl vstd::std_specs::cmp::PartialEqSpecImpl for DetailKey {
+    open spec fn obeys_eq_spec() -> bool { true }
+    open spec fn eq_spec(&self, other: &Self) -> bool { *self == *other }
+}
+}

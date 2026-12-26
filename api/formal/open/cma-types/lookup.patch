@@ -1,6 +1,0 @@
---- a/src/activity_detail.rs
-+++ b/src/activity_detail.rs
-@@ -129,2 +129,3 @@
-
-+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures lookup(entries(self), key, r)))]
-     pub fn get(&self, key: DetailKey) -> Option<&str> {
