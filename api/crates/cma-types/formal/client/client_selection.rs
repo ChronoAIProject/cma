@@ -28,7 +28,7 @@ pub fn check_frame(parts: &[&[u8]], i: usize) {
     let item = keys::frame(parts, i);
     match item {
         Some((b, text)) => {
-            assert(i < parts.len() && text@ == parts@[i as int]@); // checks next_frame as core_frame with check_frame in checks::operations::framed
+            assert(i < parts.len() && text@ == parts@[i as int]@); // checks next_frame as core_frame with check_frame in checks::operations::ingress_and_shards
             let next = i + 1;
             assert(next <= parts.len());
             let n = text.len() as u64;

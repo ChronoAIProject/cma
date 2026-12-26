@@ -62,6 +62,7 @@ pub struct Authorization(BTreeSet<Capability>);
 
 impl Authorization {
     /// An authorization that grants nothing.
+    // Projection — Start with no capabilities.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures grants_nothing(granted_set(&r))))]
     #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn none() -> Self {
@@ -69,7 +70,7 @@ impl Authorization {
     }
 
     /// Build an authorization from verified capabilities.
-    // formal: core — Deduplicate verified capabilities in their declaration order. | authz::permissions::grants
+    // formal: blocked — Fold every input grant into the mask and rebuild exactly those capabilities in the ordered set.
     pub fn new(capabilities: impl IntoIterator<Item = Capability>) -> Self {
         let mask = capabilities.into_iter().fold(0, permissions::grants);
         Self(
@@ -104,7 +105,7 @@ impl Authorization {
     }
 
     /// Iterate over the verified capabilities in stable order.
-    // formal: blocked — Yield each capability once in stable order.
+    // formal: no decision — Copy the stored capabilities in their set iteration order.
     pub fn iter(&self) -> impl Iterator<Item = Capability> + '_ {
         self.0.iter().copied()
     }

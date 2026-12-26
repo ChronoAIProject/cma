@@ -26,7 +26,7 @@ impl AgentShareAudience {
         recipients::audience(kind, &ids)
     }
 
-    // formal: blocked — Borrow name bytes and trim lengths up to the first excess user.
+    // formal: blocked — Keep the audience tag and sample at most 101 user IDs so the core sees an oversized list.
     fn facts(&self) -> (Audience, Vec<IdFacts<'_>>) {
         match self {
             Self::Public => (Audience::Public, Vec::new()),
@@ -66,7 +66,7 @@ pub struct AgentShareLink {
     pub accepted_subjects: Vec<SubjectId>,
 }
 impl AgentShareLink {
-    // formal: core — Require a valid audience, lowercase digest and at most 1000 distinct allowed recipients with 1 to 128 byte IDs. | resource_access::recipients::link
+    // formal: blocked — Preserve the first excess recipient and validate the audience, digest and accepted IDs.
     pub fn validate(&self) -> bool {
         let (kind, ids) = self.audience.facts();
         // One extra entry is enough to represent any oversized input.
@@ -80,7 +80,7 @@ impl AgentShareLink {
     }
 }
 
-// formal: blocked — Borrow the exact identifier bytes and report its trimmed length.
+// formal: no decision — Pass raw ID bytes and their trimmed byte length to recipient checks.
 fn id_facts(id: &SubjectId) -> IdFacts<'_> {
     IdFacts {
         bytes: id.as_str().as_bytes(),

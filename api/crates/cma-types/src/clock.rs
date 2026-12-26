@@ -31,7 +31,7 @@ pub fn rfc3339_at(time: std::time::SystemTime) -> String {
 /// [`std::time::SystemTime`] to the epoch; callers using a parsed value as an
 /// interval bound must therefore reject zero rather than turn one bad clock
 /// read into a charge stretching back to 1970.
-// formal: blocked — Accept only a real, nonnegative UTC date in the exact 20-byte format and return checked epoch seconds.
+// formal: core — Parse the exact UTC stamp by passing all of its bytes to the calendar parser. | clock::calendar::parse_utc
 pub fn seconds_from_rfc3339(stamp: &str) -> Option<u64> {
     parse_utc(stamp.as_bytes())
 }

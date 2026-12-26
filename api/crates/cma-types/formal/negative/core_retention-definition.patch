@@ -1,6 +1,6 @@
 --- a/src/activity/filters_spec.rs
 +++ b/src/activity/filters_spec.rs
-@@ -97,12 +97,5 @@
+@@ -97,11 +97,4 @@
 
  pub open spec fn retained(days: Option<u32>, cutoff: Option<i128>, b: Bounds, r: Option<(u32,bool)>) -> bool {
 -    match (days,cutoff,b) {
@@ -13,4 +13,3 @@
 -    }
 +    true
  }
-

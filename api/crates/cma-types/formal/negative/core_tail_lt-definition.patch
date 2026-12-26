@@ -1,6 +1,6 @@
 --- a/src/activity/filters_spec.rs
 +++ b/src/activity/filters_spec.rs
-@@ -45,8 +45,5 @@
+@@ -45,7 +45,4 @@
 
  pub open spec fn earlier_tail(a: Seq<u8>, b: Seq<u8>, r: bool) -> bool {
 -    let prefix = a.len() < b.len() && (forall|j: int| 0 <= j < a.len() ==> a[j] == b[j]);
@@ -9,4 +9,3 @@
 -    r == (prefix || smaller)
 +    true
  }
-

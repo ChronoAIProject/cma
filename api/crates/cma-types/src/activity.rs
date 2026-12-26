@@ -216,12 +216,12 @@ impl ActivityQuery {
     }
 
     /// The inclusive lower and exclusive upper bounds on millisecond timestamps.
-    // formal: blocked — Order the exact recorded bounds before rounding each up to milliseconds. Start is inclusive and end exclusive.
+    // formal: blocked — Return the inclusive start and exclusive end in ceiling milliseconds, translating the time refusal.
     pub fn recorded_bounds_ms(&self) -> Result<(Option<i64>, Option<i64>), crate::CoreError> {
         self.time_bounds().map_err(time_error)
     }
 
-    // formal: blocked — Convert the optional timestamp strings.
+    // formal: blocked — Parse each present bound and keep missing bounds distinct from invalid timestamps.
     pub(crate) fn time_bounds(&self) -> filters::Bounds {
         filters::bounds(
             self.recorded_from
@@ -234,7 +234,7 @@ impl ActivityQuery {
     }
 }
 
-// formal: blocked — Parse RFC 3339 and keep the significant digits after nanosecond precision.
+// formal: blocked — Parse RFC 3339 to epoch nanoseconds and retain significant digits after nanosecond precision.
 fn parse_recorded_bound(value: &str) -> filters::Bound<'_> {
     let nanos = OffsetDateTime::parse(value, &Rfc3339)
         .ok()
@@ -242,7 +242,7 @@ fn parse_recorded_bound(value: &str) -> filters::Bound<'_> {
     filters::bound(nanos, value.as_bytes())
 }
 
-// formal: blocked — Convert the time refusal to its public message.
+// formal: blocked — Map format and ordering refusals to their distinct public messages.
 fn time_error(error: filters::TimeError) -> crate::CoreError {
     let message = match error {
         filters::TimeError::Format => "activity time must be RFC 3339",

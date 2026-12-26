@@ -105,6 +105,7 @@ impl Default for MemoryPressurePolicy {
     /// The shipped signal requires five entry samples, fifteen exit samples,
     /// and a 120-second floor. At a two-second cadence an episode therefore
     /// takes at least 160 seconds to open, settle, and close.
+    // Projection — The default policy documentation specifies five entry and fifteen exit readings and a 120 second floor.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures shipped(r)))]
     fn default() -> Self {
         Self::new(800, 700, 5, 15, 120).expect("the shipped pressure policy is valid")
@@ -269,7 +270,7 @@ pub enum CpuPressureTransition {
 }
 
 impl<T> Phase<T> {
-    // formal: blocked — Convert the two clock fields while copying all other fields.
+    // formal: blocked — Convert the opening time only for an open phase and the settling time only when present.
     fn map_times<U>(self, opened: impl FnOnce(T) -> U, since: impl FnOnce(T) -> U) -> Phase<U> {
         match self {
             Self::Quiet { above } => Phase::Quiet { above },
@@ -296,13 +297,13 @@ impl<T> Phase<T> {
 
 impl Phase<Instant> {
     // Subtract before rounding. A backwards reading contributes zero elapsed time.
-    // formal: no decision — Read age and settling time as elapsed whole seconds.
+    // formal: blocked — Compute whole elapsed seconds for saved timestamps, using zero for backwards readings.
     pub(crate) fn elapsed(self, at: Instant) -> Phase<u64> {
         let seconds = |t| at.duration_since(t).as_secs();
         self.map_times(seconds, seconds)
     }
 
-    // formal: blocked — Install returned fields and resolve the stamp commands against the saved timestamps.
+    // formal: blocked — Resolve Keep and Now against prior opening and settling times, and install the next phase.
     pub(crate) fn install(&mut self, next: Phase<Stamp>, at: Instant) {
         let (opened, since) = match *self {
             Self::Quiet { .. } => (at, at),
@@ -335,7 +336,7 @@ impl MemoryPressure {
     }
 
     /// Fold one reading, returning only an episode edge.
-    // formal: blocked — Convert the live phase and clock and install the returned phase.
+    // formal: blocked — Fold a memory reading, install its phase, and return only the memory edge.
     pub fn evaluate(
         &mut self,
         sample: &PressureSample,
@@ -347,7 +348,7 @@ impl MemoryPressure {
     }
 
     /// Close an open episode immediately when its live entry stops serving.
-    // formal: blocked — Convert the live phase and clock and install the returned phase.
+    // formal: blocked — Stop the memory fold at the given instant, reset its phase, and return any close edge.
     pub fn abandon(&mut self, at: Instant) -> Option<PressureTransition> {
         let (next, edge) = machine::stop(self.phase.elapsed(at));
         self.phase.install(next, at);
@@ -370,7 +371,7 @@ impl CpuPressure {
     }
 
     /// Fold one reading, returning only an episode edge.
-    // formal: blocked — Convert the live phase and clock and install the returned phase.
+    // formal: blocked — Fold a CPU reading, install its phase, and return only the CPU edge.
     pub fn evaluate(
         &mut self,
         sample: &CpuPressureSample,
@@ -382,7 +383,7 @@ impl CpuPressure {
     }
 
     /// Close an open episode immediately when its live entry stops serving.
-    // formal: blocked — Convert the live phase and clock and install the returned phase.
+    // formal: blocked — Stop the CPU fold at the given instant, reset its phase, and return any close edge.
     pub fn abandon(&mut self, at: Instant) -> Option<CpuPressureTransition> {
         let (next, edge) = machine::stop(self.phase.elapsed(at));
         self.phase.install(next, at);

@@ -1,6 +1,6 @@
 --- a/src/clock/calendar_spec.rs
 +++ b/src/clock/calendar_spec.rs
-@@ -52,9 +52,5 @@
+@@ -52,8 +52,4 @@
 
  pub open spec fn civil_date(z: int, r: (i64, u32, u32)) -> bool {
 -    let (y, m, d) = r;
@@ -10,4 +10,3 @@
 -    &&& day_index(y as int, m as int, d as int) == z
 +    true
  }
-

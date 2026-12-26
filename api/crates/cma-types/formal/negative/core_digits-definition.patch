@@ -1,6 +1,6 @@
 --- a/src/clock/calendar_spec.rs
 +++ b/src/clock/calendar_spec.rs
-@@ -85,8 +85,5 @@
+@@ -85,7 +85,4 @@
 
  pub open spec fn decimal(s: Seq<u8>, r: Option<u32>) -> bool {
 -    match r {
@@ -9,4 +9,3 @@
 -    }
 +    true
  }
-

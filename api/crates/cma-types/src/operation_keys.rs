@@ -16,13 +16,13 @@ use crate::ids::WorkspaceId;
 pub const SHARD_BUCKET_COUNT: u16 = 1024;
 
 /// Assign a sandbox to a durable bucket using IEEE CRC-32 of its UTF-8 bytes.
-// formal: blocked — Select the sandbox bucket by CRC-32 modulo 1024.
+// formal: no decision — Pass the complete sandbox ID to the shared shard function.
 pub fn sandbox_shard_id(sandbox_id: &str) -> u16 {
     crc32_shard_id(sandbox_id)
 }
 
 /// Assign a warm pool or release lane to a durable bucket using IEEE CRC-32 of its UTF-8 bytes.
-// formal: blocked — Select the pool or release lane bucket by CRC-32 modulo 1024.
+// formal: no decision — Pass the complete pool or release lane ID to the shared shard function.
 pub fn pool_shard_id(pool_id: &str) -> u16 {
     crc32_shard_id(pool_id)
 }
@@ -70,7 +70,7 @@ impl DeterministicKeyTree {
     }
 
     /// Tie issuance and its compensation to the same operation generation.
-    // formal: no decision — Scope credential minting to this resource and operation generation.
+    // formal: blocked — Select the credential target and mint action for this operation generation.
     pub fn credential_issuance_key(&self) -> DerivedOpKey {
         self.effect_key("credential", "mint")
     }
@@ -82,7 +82,7 @@ impl DeterministicKeyTree {
     }
 
     /// Scope a supervisor action to the operation generation that admitted it.
-    // formal: no decision — Scope one supervisor action to this operation generation.
+    // formal: blocked — Select the supervisor target and retain the supplied action for this operation generation.
     pub fn supervisor_operation_key(&self, action: &str) -> DerivedOpKey {
         self.effect_key("supervisor", action)
     }
@@ -104,7 +104,7 @@ impl DeterministicKeyTree {
 
     /// Identify funding for an admitted runtime generation. The adapter keeps
     /// any already persisted external operation identifier when replaying it.
-    // formal: no decision — Include the runtime generation when identifying a funding operation.
+    // formal: blocked — Key a funding operation by resource, operation, fence and runtime generation.
     pub fn funding_operation_key(&self, runtime_generation: u64) -> DerivedOpKey {
         DerivedOpKey::from_parts(&[
             &self.resource_id,
@@ -118,7 +118,7 @@ impl DeterministicKeyTree {
 
     /// Identify one reservation window within that funding operation. Persist
     /// the slot before dispatch and reuse the resulting identity on release.
-    // formal: no decision — Bind a persisted reservation slot to the funding operation.
+    // formal: blocked — Key a reservation by the funding operation key and the persisted window slot.
     pub fn funding_reservation_key(
         &self,
         runtime_generation: u64,
@@ -135,7 +135,7 @@ impl DeterministicKeyTree {
 
     /// Identify a provider mutation by its immutable target and persisted
     /// dispatch sequence. Retrying the same dispatch reuses the sequence.
-    // formal: no decision — Include provider action, immutable target and dispatch sequence.
+    // formal: blocked — Key a provider dispatch by operation identity, action, target and dispatch sequence.
     pub fn provider_mutation_key(
         &self,
         action: &str,
@@ -154,7 +154,7 @@ impl DeterministicKeyTree {
     }
 
     /// Bind one provisioning pool-selection attempt to its unique claim lease key.
-    // formal: no decision — Bind a warm pool claim lease to this provisioning attempt.
+    // formal: blocked — Select the warm pool target and claim lease action for this provisioning attempt.
     pub fn pool_claim_lease_key(&self) -> DerivedOpKey {
         self.effect_key("warm_pool", "claim_lease")
     }
@@ -174,7 +174,7 @@ impl DeterministicKeyTree {
     }
 
     /// Deduplicate each kind of compensation for a resource generation.
-    // formal: no decision — Bind the debt kind to the resource and operation fence.
+    // formal: blocked — Key debt by resource, debt kind and operation fence.
     pub fn compensation_debt_key(&self, kind: CompensationDebtKind) -> String {
         sha256_hex(
             format!(
@@ -189,7 +189,7 @@ impl DeterministicKeyTree {
 
     /// Derive an external compensation key from the admitted operation and an
     /// immutable target identity. Claim renewal and takeover leave it unchanged.
-    // formal: no decision — Include debt kind, action and immutable target in the compensation identity.
+    // formal: blocked — Key a compensation effect by operation identity, debt kind, action and target.
     pub fn compensation_effect_key(
         &self,
         kind: CompensationDebtKind,
@@ -207,7 +207,7 @@ impl DeterministicKeyTree {
         ])
     }
 
-    // formal: no decision — Bind target and action to the original resource, operation and fence.
+    // formal: blocked — Frame resource ID, operation ID, fence, target and action in that order.
     fn effect_key(&self, target: &str, action: &str) -> DerivedOpKey {
         DerivedOpKey::from_parts(&[
             &self.resource_id,
@@ -324,7 +324,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-// formal: blocked — Convert the digest to ASCII and borrow the selected prefix.
+// formal: blocked — Borrow 60 bytes for a workspace or 48 for a pool claim from a 64-byte ASCII digest.
 fn hex_prefix(digest: &str, name: selection::Name) -> &str {
     let hex = digest.as_bytes().try_into().expect("64 SHA-256 hex digits");
     std::str::from_utf8(selection::prefix(hex, name)).expect("ASCII hex")

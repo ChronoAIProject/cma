@@ -1,6 +1,6 @@
 --- a/src/activity_detail/plan_spec.rs
 +++ b/src/activity_detail/plan_spec.rs
-@@ -41,9 +41,5 @@
+@@ -41,8 +41,4 @@
 
  pub open spec fn found(keys: Seq<DetailKey>, q: DetailKey, r: Option<usize>) -> bool {
 -    match r {
@@ -10,4 +10,3 @@
 -    }
 +    true
  }
-

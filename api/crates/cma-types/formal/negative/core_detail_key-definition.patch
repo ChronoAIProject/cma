@@ -1,6 +1,6 @@
 --- a/src/activity_detail/plan_spec.rs
 +++ b/src/activity_detail/plan_spec.rs
-@@ -3,29 +3,5 @@
+@@ -3,28 +3,4 @@
 
  pub open spec fn reviewed(name: &str, r: Option<DetailKey>) -> bool {
 -    &&& (r == Some(DetailKey::Runtime)) == (name@ == "runtime"@)
@@ -30,4 +30,3 @@
 -    &&& (r == Some(DetailKey::GatewayAuditWriter)) == (name@ == "gateway_audit_writer"@)
 +    true
  }
-

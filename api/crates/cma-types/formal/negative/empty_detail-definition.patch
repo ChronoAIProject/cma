@@ -3,5 +3,5 @@
 @@ -32,3 +32,3 @@
  pub open spec fn empty_detail(m: Map<DetailKey, String>) -> bool {
 -    m == Map::<DetailKey, String>::empty()
-+    m != Map::<DetailKey, String>::empty()
++    true
  }

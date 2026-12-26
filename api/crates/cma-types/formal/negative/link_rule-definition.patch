@@ -1,6 +1,6 @@
 --- a/src/resource_access/recipients_spec.rs
 +++ b/src/resource_access/recipients_spec.rs
-@@ -43,9 +43,5 @@
+@@ -43,8 +43,4 @@
  pub open spec fn link_rule(kind: Audience, ids: Seq<IdFacts>, digest: Seq<u8>,
                             accepted: Seq<IdFacts>) -> bool {
 -    &&& audience_rule(kind, ids)
@@ -10,4 +10,3 @@
 -    &&& forall |i: int| 0 <= i < accepted.len() ==> accepted_id(kind, ids, #[trigger] accepted[i])
 +    true
  }
-

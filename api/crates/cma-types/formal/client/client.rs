@@ -434,15 +434,29 @@ pub fn check_authority() {
     assert(!authz::authorized(one, Capability::CreateSandbox, false));
 }
 
-pub fn check_detail_map() {
+pub fn check_detail_map(key: DetailKey) {
+    let detail = ActivityDetail::new();
+    assert(activity_detail::entries(&detail) == Map::<DetailKey, String>::empty()); // checks empty_detail with check_detail_map in checks::details::detail_names_order_and_projection
+    assert(!activity_detail::entries(&detail).dom().contains(key));
+}
+
+pub fn check_default_detail(key: DetailKey) {
+    let detail = ActivityDetail::default();
+    assert(!activity_detail::entries(&detail).dom().contains(key)); // checks default_detail with check_default_detail in checks::details::detail_names_order_and_projection
+    assert(activity_detail::entries(&detail) == Map::<DetailKey, String>::empty());
+}
+
+pub fn check_detail_examples() {
     let text = "one".to_owned();
     let ghost m = Map::<DetailKey, String>::empty();
     let ghost full = m.insert(DetailKey::Model, text);
-    assert(activity_detail::empty_detail(m)); // checks empty_detail with check_detail_map in checks::details::stored_detail_limits
+    assert(activity_detail::empty_detail(m));
+    assert(activity_detail::default_detail(m));
     assert(full.dom().contains(DetailKey::Model));
     assert(!m.dom().contains(DetailKey::Model));
     assert(!activity_detail::empty_detail(full));
-    assert(activity_detail::lookup(full, DetailKey::Model, Some("one"))); // checks lookup with check_detail_map in checks::details::stored_detail_limits definition of activity_detail::plan::find
+    assert(!activity_detail::default_detail(full));
+    assert(activity_detail::lookup(full, DetailKey::Model, Some("one"))); // checks lookup with check_detail_examples in checks::details::stored_detail_limits definition of activity_detail::plan::find
     assert(!activity_detail::lookup(full, DetailKey::Model, None));
     assert(!activity_detail::lookup(full, DetailKey::Runtime, Some("one")));
     assert(activity_detail::lookup(full, DetailKey::Runtime, None));

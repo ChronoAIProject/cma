@@ -87,7 +87,7 @@ impl ResourceShare {
         })
     }
 
-    // formal: blocked — Project one validated share to its interaction fields including revocation.
+    // formal: blocked — Keep validity and revocation separate and attach a sandbox ID only to whole-sandbox grants.
     fn grant(&self) -> Grant<'_> {
         Grant {
             valid: self.validate(),

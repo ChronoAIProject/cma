@@ -1,6 +1,6 @@
 --- a/src/activity/filters_spec.rs
 +++ b/src/activity/filters_spec.rs
-@@ -90,8 +90,5 @@
+@@ -90,7 +90,4 @@
  verus! {
  pub open spec fn whole_days(sec: u64, nano: u32, r: Option<u32>) -> bool {
 -    match r {
@@ -9,4 +9,3 @@
 -    }
 +    true
  }
-
