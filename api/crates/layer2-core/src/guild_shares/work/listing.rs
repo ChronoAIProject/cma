@@ -17,23 +17,27 @@ pub const MAX_LISTING_NAME_CHARS: usize = 100;
 const UNNAMED: &str = "CMA Agent";
 const UNNAMED_ID_CHARS: usize = 6;
 
-/// How a listed share takes work. This service takes none yet, so no
-/// share is listed as open to it.
+/// How a listed share takes work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GuildAvailability {
     /// Keeps what it has and is offered nothing new.
     Paused,
+    /// Is offered work, and takes it.
+    Active,
 }
 
 impl GuildAvailability {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Paused => "paused",
+            Self::Active => "active",
         }
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        (value == Self::Paused.as_str()).then_some(Self::Paused)
+        [Self::Paused, Self::Active]
+            .into_iter()
+            .find(|availability| availability.as_str() == value)
     }
 }
 
@@ -54,7 +58,11 @@ impl GuildListing {
     /// Agent. A title made from a conversation is the owner's private
     /// matter and never stands in for one: without a name of the owner's
     /// choosing, the listing is told apart by the end of the share's id.
-    pub fn of(share: &GuildShare, owner_given: Option<&str>) -> Self {
+    pub fn of(
+        share: &GuildShare,
+        owner_given: Option<&str>,
+        availability: GuildAvailability,
+    ) -> Self {
         let name = owner_given
             .map(str::trim)
             .filter(|name| !name.is_empty())
@@ -65,7 +73,7 @@ impl GuildListing {
             guild_workspace_id: share.guild_workspace_id.clone(),
             owner: share.owner.clone(),
             name,
-            availability: GuildAvailability::Paused,
+            availability,
         }
     }
 }
@@ -186,12 +194,29 @@ impl GuildRecognition {
     }
 }
 
+/// How an Agent this service listed stands in its workspace now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GuildStanding {
+    /// On the workspace's list, taking work or not.
+    Listed,
+    /// Taken off the workspace's list.
+    Removed,
+    /// The workspace is not there for this service at present.
+    NotConnected,
+    /// Nothing is known, as for a listing.
+    Unknown(Option<Duration>),
+}
+
 /// Where shares are listed. Every call is safe to make again: the same
 /// listing told twice leaves one, and a share taken back twice stays so.
 #[async_trait]
 pub trait GuildDirectory: Send + Sync {
-    /// Lists the share, or changes what its listing says.
+    /// Lists the share, or changes what its listing says. A share the
+    /// workspace took off its list is put back on it by this.
     async fn list(&self, listing: &GuildListing) -> GuildListingAnswer;
+    /// How the Agent the workspace knows as `agent_ref` stands there.
+    /// Asking changes nothing.
+    async fn standing(&self, guild_workspace_id: &str, agent_ref: &str) -> GuildStanding;
     /// Takes the share back. Needs nothing but the two ids, so it can be
     /// done once nothing else is known of the share.
     async fn withdraw(
@@ -274,18 +299,23 @@ mod tests {
     #[test]
     fn a_listing_carries_the_owners_name_or_the_end_of_the_shares_id() {
         let shared = share("gsh_0123456789abcdef");
-        let named = GuildListing::of(&shared, Some("  Release notes  "));
+        let paused = GuildAvailability::Paused;
+        let named = GuildListing::of(&shared, Some("  Release notes  "), paused);
         assert_eq!(named.name, "Release notes");
         assert_eq!(named.owner, shared.owner);
-        assert_eq!(named.availability, GuildAvailability::Paused);
+        assert_eq!(named.availability, paused);
+        let open = GuildListing::of(&shared, None, GuildAvailability::Active);
+        assert_eq!(open.availability, GuildAvailability::Active);
         for none in [None, Some(""), Some("   ")] {
-            assert_eq!(GuildListing::of(&shared, none).name, "CMA Agent abcdef");
+            let unnamed = GuildListing::of(&shared, none, paused);
+            assert_eq!(unnamed.name, "CMA Agent abcdef");
         }
         // An id shorter than the tail is all of the tail.
-        assert_eq!(GuildListing::of(&share("gsh"), None).name, "CMA Agent gsh");
+        let short = GuildListing::of(&share("gsh"), None, paused);
+        assert_eq!(short.name, "CMA Agent gsh");
         // No longer than a workspace shows, counted in characters.
         let long = "名".repeat(MAX_LISTING_NAME_CHARS + 1);
-        let cut = GuildListing::of(&shared, Some(&long)).name;
+        let cut = GuildListing::of(&shared, Some(&long), paused).name;
         assert_eq!(cut.chars().count(), MAX_LISTING_NAME_CHARS);
         // What the owner wrote is not shown where records are printed.
         let shown = format!("{named:?}");
@@ -333,7 +363,8 @@ mod tests {
         let withheld = told(Ok(Some("an unreadable name"))).await;
         assert_eq!(withheld, Ok(None));
         let shared = share("gsh_0123456789abcdef");
-        let listing = GuildListing::of(&shared, withheld.unwrap().as_deref());
+        let paused = GuildAvailability::Paused;
+        let listing = GuildListing::of(&shared, withheld.unwrap().as_deref(), paused);
         assert_eq!(listing.name, "CMA Agent abcdef");
 
         // No name is no name, and names that cannot be read are still
@@ -356,9 +387,12 @@ mod tests {
             assert_eq!(GuildListingRefusal::parse(refusal.as_str()), Some(refusal));
         }
         assert_eq!(GuildListingRefusal::parse("stopped"), None);
-        let paused = GuildAvailability::Paused;
-        assert_eq!(GuildAvailability::parse(paused.as_str()), Some(paused));
-        // No record reads as a share open to work.
-        assert_eq!(GuildAvailability::parse("active"), None);
+        for availability in [GuildAvailability::Paused, GuildAvailability::Active] {
+            let read = GuildAvailability::parse(availability.as_str());
+            assert_eq!(read, Some(availability));
+        }
+        // A share the workspace took off its list is never what this
+        // service set out to tell it.
+        assert_eq!(GuildAvailability::parse("archived"), None);
     }
 }

@@ -7,7 +7,7 @@ use crate::producer_token::ProducerTokenProvider;
 use layer2_core::guild_shares::{
     work::{
         work_event_text, GuildDirectory, GuildListing, GuildListingAnswer, GuildListingRefusal,
-        GuildRecognition, GuildWithdrawalAnswer,
+        GuildRecognition, GuildStanding, GuildWithdrawalAnswer,
     },
     GuildShareId,
 };
@@ -26,6 +26,8 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 const CONNECT_WITHIN: Duration = Duration::from_secs(3);
 /// The longest wait Guild is taken at its word for.
 const LONGEST_WAIT_SECONDS: u64 = 3600;
+/// Names whom a call is made as: this service, or one of its Agents.
+const ACTING: &str = "Acting-As";
 
 pub(crate) struct GuildAgentDirectory {
     http: reqwest::Client,
@@ -152,6 +154,21 @@ fn agent_ref(body: &[u8]) -> Option<String> {
     let agent: serde_json::Value = serde_json::from_slice(body).ok()?;
     let id = agent.get("id")?.as_str()?;
     work_event_text(id).then(|| id.to_owned())
+}
+
+/// How Guild says an Agent of this service stands. A state this version
+/// does not know is no answer: Guild may mean by it what neither of the
+/// others does.
+fn standing(body: &[u8]) -> GuildStanding {
+    let agent = serde_json::from_slice::<serde_json::Value>(body).ok();
+    let state = agent
+        .as_ref()
+        .and_then(|agent| agent.get("state")?.as_str());
+    match state {
+        Some("active" | "paused") => GuildStanding::Listed,
+        Some("archived") => GuildStanding::Removed,
+        _ => GuildStanding::Unknown(None),
+    }
 }
 
 /// Whether the answer is a page of this service's connections.
@@ -373,6 +390,30 @@ impl GuildDirectory for GuildAgentDirectory {
                 _ => GuildWithdrawalAnswer::Refused,
             },
             Said::Nothing(asked, _) => GuildWithdrawalAnswer::Later(asked),
+        }
+    }
+
+    /// Read as this service, which Guild lets read the Agents of a
+    /// workspace it is connected to. A workspace it is not connected to
+    /// reads to it as one that is not there, and Guild keeps every Agent
+    /// it ever listed, so that is what a missing Agent means.
+    async fn standing(&self, guild_workspace_id: &str, agent_ref: &str) -> GuildStanding {
+        let path = ["v1", "workspaces", guild_workspace_id, "agents", agent_ref];
+        let Some(request) = self.request(Method::GET, &path) else {
+            return GuildStanding::Unknown(None);
+        };
+        let request = request.header(ACTING, &self.runtime_id);
+        match self.ask("standing", request).await {
+            Said::Done(StatusCode::OK, body) => standing(&body),
+            Said::Done(..) => GuildStanding::Unknown(None),
+            Said::Refused(status, asked, problem) if passing(status, &problem) => {
+                GuildStanding::Unknown(asked)
+            }
+            Said::Refused(_, asked, problem) => match problem.code.as_str() {
+                "not_found" => GuildStanding::NotConnected,
+                _ => GuildStanding::Unknown(asked),
+            },
+            Said::Nothing(asked, _) => GuildStanding::Unknown(asked),
         }
     }
 

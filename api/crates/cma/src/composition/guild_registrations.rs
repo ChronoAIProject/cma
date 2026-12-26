@@ -4,7 +4,10 @@ use crate::{
     guild::{GuildAgentDirectory, GuildAnswerScreen},
     store::{MongoSandboxStore, MongoStores},
 };
-use layer2_core::guild_shares::work::{GuildRegistrar, ScreenedNames, StoredTitles};
+use layer2_core::guild_shares::{
+    launch::GuildLaunchPolicy,
+    work::{GuildRegistrar, ScreenedNames, StoredTitles},
+};
 use std::{sync::Arc, time::Duration};
 use tokio::{sync::watch, task::JoinHandle};
 
@@ -30,17 +33,20 @@ pub(super) fn compose(
     stores: &MongoStores,
     directory: Arc<GuildAgentDirectory>,
     screen: Arc<GuildAnswerScreen>,
+    policy: GuildLaunchPolicy,
 ) -> GuildRegistrationWorker {
-    GuildRegistrationWorker(rounds(&stores.sandbox_model, directory, screen))
+    GuildRegistrationWorker(rounds(&stores.sandbox_model, directory, screen, policy))
 }
 
 /// The rounds over the records in `model`. The name an owner gave an
 /// Agent is looked through before a workspace is told it: every member
-/// of the workspace reads it.
+/// of the workspace reads it. `policy` is what launches are judged by
+/// here: a share is listed as taking work only while it would start it.
 pub(crate) fn rounds(
     model: &Arc<MongoSandboxStore>,
     directory: Arc<GuildAgentDirectory>,
     screen: Arc<GuildAnswerScreen>,
+    policy: GuildLaunchPolicy,
 ) -> GuildRegistrar {
     let ending = Arc::new(model.guild_launch_ending());
     let names = ScreenedNames {
@@ -55,5 +61,6 @@ pub(crate) fn rounds(
         Arc::new(names),
         Arc::new(model.guild_registrations()),
         directory,
+        policy,
     )
 }

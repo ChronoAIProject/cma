@@ -753,3 +753,64 @@ async fn what_is_written_down_names_the_refusal_and_nothing_either_side_sent() {
 
 #[path = "desk_tests.rs"]
 mod desk;
+
+#[tokio::test]
+async fn how_a_listed_agent_stands_is_read_as_this_service_and_only_from_what_guild_says() {
+    let agent = |state: &str| {
+        let agent = json!({"id": GUILD_AGENT, "name": "Not read.", "state": state,
+            "runtime_id": RUNTIME, "owner": {"type": "member", "id": "mem_1"}});
+        reply(200, Some(JSON), agent)
+    };
+    let slow = {
+        let mut slow = refused(429, "rate_limited", json!({}));
+        slow.wait = Some("120".to_owned());
+        slow
+    };
+    let unknown = GuildStanding::Unknown(None);
+    for (said, expected) in [
+        (agent("active"), GuildStanding::Listed),
+        (agent("paused"), GuildStanding::Listed),
+        // Guild took it off its list, whoever asked it to.
+        (agent("archived"), GuildStanding::Removed),
+        // A state Guild adds later is no answer, and neither is an
+        // answer that names none.
+        (agent("suspended"), unknown),
+        (reply(200, Some(JSON), json!({"id": GUILD_AGENT})), unknown),
+        (reply(200, Some(JSON), "not json"), unknown),
+        (reply(204, None, ""), unknown),
+        // A workspace this service is not connected to reads to it as
+        // one that is not there.
+        (
+            refused(404, "not_found", json!({})),
+            GuildStanding::NotConnected,
+        ),
+        (refused(403, "forbidden", json!({})), unknown),
+        (
+            refused(409, "invalid_state", json!({"current": "stopped"})),
+            unknown,
+        ),
+        (refused(503, "unavailable", json!({})), unknown),
+        (slow, GuildStanding::Unknown(Some(Duration::from_secs(120)))),
+    ] {
+        let guild = Guild::answering(vec![said]).await;
+        let stands = guild.client.standing(WORKSPACE, GUILD_AGENT).await;
+        assert_eq!(stands, expected);
+        let heard = guild.script.heard.lock().unwrap();
+        assert_eq!(heard.len(), 1);
+        let call = &heard[0];
+        let address = format!("/guild/v1/workspaces/{WORKSPACE}/agents/{GUILD_AGENT}");
+        assert_eq!(
+            (&call.method, call.address.as_str()),
+            (&Asked::GET, address.as_str())
+        );
+        // As the service itself, which Guild lets read a workspace it is
+        // connected to.
+        assert_eq!(call.headers["acting-as"], RUNTIME);
+        assert!(call.body.is_empty());
+    }
+
+    // An id that would reach outside its place is not asked about.
+    let guild = Guild::answering(vec![]).await;
+    assert_eq!(guild.client.standing(WORKSPACE, "..").await, unknown);
+    assert_eq!(guild.calls(), 0);
+}

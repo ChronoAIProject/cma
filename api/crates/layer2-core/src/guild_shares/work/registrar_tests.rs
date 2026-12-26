@@ -8,30 +8,37 @@ use crate::{
         },
         work::{
             GuildAvailability, GuildListing, GuildListingAnswer, GuildListingRefusal,
-            GuildRegistration, GuildRegistrationStep, GuildWithdrawalAnswer,
-            InMemoryGuildRegistrationStore, CLAIM_SECONDS, REFRESH_SECONDS,
+            GuildRegistration, GuildRegistrationStep, GuildRegistrationStore, GuildStanding,
+            GuildWithdrawalAnswer, InMemoryGuildRegistrationStore, CLAIM_SECONDS, REFRESH_SECONDS,
         },
         GuildShare, GuildShareState, InMemoryGuildShareStore,
     },
     AgentId, SubjectId,
 };
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, num::NonZeroU32};
+
+#[path = "registrar_standing_tests.rs"]
+mod standing;
 
 const NOW: &str = "2026-12-25T10:00:00Z";
 const WORKSPACE: &str = "gws_alpha";
 const OWNER: &str = "owner-a";
 const AGENT: &str = "agt_a";
 const GUILD_AGENT: &str = "agt_guild_1";
+/// Starts a grant allows in a day.
+const DAILY: u32 = 5;
 
 /// A workspaces' service that answers as it is told to and remembers what
-/// it was asked. Unless told otherwise it lists, takes back and knows
-/// this service.
+/// it was asked. Unless told otherwise it lists, takes back, has every
+/// share it is asked about on its list, and knows this service.
 #[derive(Default)]
 struct Directory {
     heard: Mutex<Vec<String>>,
     listing: Mutex<Option<GuildListingAnswer>>,
     withdrawal: Mutex<Option<GuildWithdrawalAnswer>>,
     recognition: Mutex<Option<GuildRecognition>>,
+    standing: Mutex<Option<GuildStanding>>,
+    asked: Mutex<Vec<String>>,
 }
 
 impl Directory {
@@ -47,9 +54,19 @@ impl Directory {
         *self.recognition.lock().unwrap() = Some(answer);
     }
 
+    fn stands(&self, answer: GuildStanding) {
+        *self.standing.lock().unwrap() = Some(answer);
+    }
+
     /// What it was asked to list or take back since this was last read.
     fn heard(&self) -> Vec<String> {
         std::mem::take(&mut *self.heard.lock().unwrap())
+    }
+
+    /// The Agents it was asked about since this was last read. Asking
+    /// changes nothing there.
+    fn asked(&self) -> Vec<String> {
+        std::mem::take(&mut *self.asked.lock().unwrap())
     }
 }
 
@@ -69,6 +86,13 @@ impl GuildDirectory for Directory {
         told.unwrap_or(GuildListingAnswer::Listed {
             agent_ref: GUILD_AGENT.into(),
         })
+    }
+
+    async fn standing(&self, guild_workspace_id: &str, agent_ref: &str) -> GuildStanding {
+        let asked = format!("{guild_workspace_id} {agent_ref}");
+        self.asked.lock().unwrap().push(asked);
+        let told = *self.standing.lock().unwrap();
+        told.unwrap_or(GuildStanding::Listed)
     }
 
     async fn withdraw(
@@ -149,8 +173,16 @@ impl World {
         world
     }
 
-    /// The rounds as one replica runs them.
+    /// The rounds as one replica runs them, with launches on.
     fn registrar(&self) -> GuildRegistrar {
+        self.registrar_under(GuildLaunchPolicy {
+            enabled: true,
+            daily_limit: NonZeroU32::new(DAILY),
+            total_limit: NonZeroU32::new(20),
+        })
+    }
+
+    fn registrar_under(&self, policy: GuildLaunchPolicy) -> GuildRegistrar {
         GuildRegistrar::new(
             self.shares.clone(),
             self.grants.clone(),
@@ -159,12 +191,20 @@ impl World {
             self.names.clone(),
             self.rows.clone(),
             self.directory.clone(),
+            policy,
         )
     }
 
     /// The owner lets the workspace start `share`.
     async fn granted(&self, share: &GuildShare, key: &str) -> GuildLaunchGrant {
-        let grant = GuildLaunchGrant {
+        let grant = Self::grant(share, key);
+        self.grants.insert(&grant).await.unwrap();
+        grant
+    }
+
+    /// A grant of `share` as it is first given.
+    fn grant(share: &GuildShare, key: &str) -> GuildLaunchGrant {
+        GuildLaunchGrant {
             grant_id: GuildLaunchGrantId::generate(),
             owner: share.owner.clone(),
             guild_workspace_id: share.guild_workspace_id.clone(),
@@ -182,9 +222,13 @@ impl World {
             admission_fence: 0,
             key_sha256: crate::document_artifacts::digest(key.as_bytes()),
             owner_last_disabled_ms: None,
-        };
-        self.grants.insert(&grant).await.unwrap();
-        grant
+        }
+    }
+
+    /// Why the grant ended, as it is stored.
+    async fn end_of(&self, grant: &GuildLaunchGrant) -> Option<GuildLaunchEndReason> {
+        let stored = self.grants.get(&grant.grant_id).await.unwrap().unwrap();
+        stored.end.map(|end| end.reason)
     }
 
     /// The grant ends and its work is asked to stop, which leaves the
@@ -213,12 +257,26 @@ impl World {
             .find(|row| row.share_id == self.share.share_id)
     }
 
+    /// The share told as taking work.
     fn listed(&self, name: &str) -> String {
+        self.told(name, "active")
+    }
+
+    /// The share told as listed and taking no work.
+    fn paused(&self, name: &str) -> String {
+        self.told(name, "paused")
+    }
+
+    fn told(&self, name: &str, availability: &str) -> String {
         let share = &self.share;
         format!(
-            "list {WORKSPACE} {} of {OWNER} as {name} (paused)",
+            "list {WORKSPACE} {} of {OWNER} as {name} ({availability})",
             share.share_id
         )
+    }
+
+    fn asked(&self) -> String {
+        format!("{WORKSPACE} {GUILD_AGENT}")
     }
 
     fn withdrawn(&self) -> String {
@@ -229,7 +287,7 @@ impl World {
 const UNNAMED: &str = "CMA Agent abcdef";
 
 #[tokio::test(start_paused = true)]
-async fn a_share_is_listed_while_a_grant_speaks_for_it_and_never_as_open_to_work() {
+async fn a_share_is_listed_while_a_grant_speaks_for_it() {
     let world = World::new().await;
     let rounds = world.registrar();
 
@@ -239,7 +297,7 @@ async fn a_share_is_listed_while_a_grant_speaks_for_it_and_never_as_open_to_work
     assert!(world.directory.heard().is_empty() && world.rows.rows().is_empty());
 
     // The grant is recorded first. The round that finds it lists the share
-    // for its owner, paused, under a name that says nothing of the Agent.
+    // for its owner under a name that says nothing of the Agent.
     world.granted(&world.share, "grant-1").await;
     let round = rounds.round().await;
     assert_eq!((round.enrolled, round.attended, round.listed), (1, 1, 1));
@@ -281,14 +339,15 @@ async fn a_share_is_taken_back_only_once_its_grant_has_ended_and_its_work_has_st
     world.directory.heard();
 
     // The owner takes the grant back. Its work is asked to stop, which is
-    // not its work having stopped: the notice waits and nothing is told.
+    // not its work having stopped: the notice waits. The share stays
+    // listed meanwhile, and is told once as taking no work.
     world.ended(&grant, GuildLaunchEndReason::Revoked).await;
     for _ in 0..3 {
         world.pass(30).await;
         let round = rounds.round().await;
         assert_eq!((round.discharged, round.withdrawn), (0, 0));
     }
-    assert!(world.directory.heard().is_empty());
+    assert_eq!(world.directory.heard(), [world.paused(UNNAMED)]);
     assert_eq!(world.ending.todos().len(), 1);
     assert!(world.row().unwrap().confirmed);
 
@@ -371,6 +430,7 @@ async fn what_was_about_to_be_told_is_taken_back_even_without_an_answer_on_recor
     // The replica that was lost writes nothing once its claim is gone.
     let step = GuildRegistrationStep::Confirmed {
         agent_ref: GUILD_AGENT.into(),
+        look_again: None,
     };
     assert!(!world.rows.settle(&claimed, &step).await.unwrap());
 }
@@ -398,11 +458,11 @@ async fn a_later_grant_takes_the_place_of_an_earlier_notice() {
     assert!(world.row().unwrap().confirmed);
 
     // While the second grant's work may not have stopped, an earlier
-    // notice changes nothing either.
+    // notice takes nothing back either. The share takes no work.
     world.ended(&second, GuildLaunchEndReason::Revoked).await;
     world.pass(30).await;
     assert_eq!(rounds.round().await.withdrawn, 0);
-    assert!(world.directory.heard().is_empty());
+    assert_eq!(world.directory.heard(), [world.paused(UNNAMED)]);
     world.stopped(&second).await;
     world.pass(30).await;
     assert_eq!(rounds.round().await.withdrawn, 1);

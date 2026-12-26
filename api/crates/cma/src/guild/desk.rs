@@ -6,7 +6,7 @@
 //! is made as the Agent the share is listed as. Nothing Guild writes for
 //! people is read out of a refusal, and no address in what Guild sends is
 //! ever called.
-use super::{passing, GuildAgentDirectory, Problem, Said};
+use super::{passing, GuildAgentDirectory, Problem, Said, ACTING};
 use layer2_core::guild_shares::work::{
     work_event_text, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildRun,
     GuildRunHold, GuildTakeAnswer, GuildTakeRefusal, GuildTask, GuildTokens, GuildWorkDesk,
@@ -23,7 +23,6 @@ const MAX_CURSOR_BYTES: usize = 512;
 
 const KEY: &str = "Idempotency-Key";
 const FENCE: &str = "Fencing-Token";
-const ACTING: &str = "Acting-As";
 
 /// Whether Guild no longer counts the work as held, and never will again:
 /// it says so, or it no longer lets this service speak of the work.
