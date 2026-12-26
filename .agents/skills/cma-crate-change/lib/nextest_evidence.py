@@ -15,6 +15,12 @@ def receipt_json(text, label):
 
 
 def executed(output, package, target):
+    passed, _ = _run_receipt(output, package, target)
+    return passed
+
+
+def _run_receipt(output, package, target):
+    """Validate the event stream and return its passing and skipped names."""
     prefix = f"{package}::{target}$"
     suite = {"crate": package, "test_binary": target, "kind": "test"}
     starts, passed, skipped = set(), set(), set()
@@ -72,7 +78,7 @@ def executed(output, package, target):
             else:
                 skipped.add(name)
     check(segment is None and total == len(starts) and ignored == len(starts - passed))
-    return passed
+    return passed, starts - passed
 
 
 FILTER_ESCAPES = str.maketrans({
@@ -153,10 +159,19 @@ class ListOrRun:
         elif benchmarks:
             cmd += ["-E", f"not ({case_filter(benchmarks)})"]
         output = self.capture(*cmd, env=env, label=label)
-        passed = executed(output, self.package, self.target)
+        passed, skipped = _run_receipt(output, self.package, self.target)
         runnable = {name for name, item in cases.items() if item["kind"] == "test" and not item["ignored"]}
         require(passed <= runnable, "BOUNDARY-RECEIPT",
                 f"{label} credited cases outside the test inventory {sorted(passed - runnable)}")
-        require(passed and expected <= passed and (not exact or passed == expected), "BOUNDARY-MISSING",
-                f"{self.package}::{self.target} missed required tests {sorted(expected - passed)}; passed {sorted(passed)}")
+        listed_ignored = {name for name, item in cases.items() if item["ignored"]}
+        # Nextest reports ignored tests even outside an exact case filter.
+        # Benchmarks are excluded from the coverage requirement.
+        missing_ignored = listed_ignored - benchmarks - skipped
+        unexpected_skips = skipped - listed_ignored
+        require(not (missing_ignored or unexpected_skips), "BOUNDARY-RECEIPT",
+                f"{label} skip names disagree with the test inventory "
+                f"(missing {sorted(missing_ignored)}, unexpected {sorted(unexpected_skips)})")
+        required = expected if exact else expected | runnable
+        require(passed and required <= passed and (not exact or passed == required), "BOUNDARY-MISSING",
+                f"{label} missed required tests {sorted(required - passed)}; passed {sorted(passed)}")
         return passed

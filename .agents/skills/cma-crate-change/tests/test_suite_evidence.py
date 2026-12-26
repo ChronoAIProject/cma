@@ -39,6 +39,7 @@ class SuiteEvidence(unittest.TestCase):
         def run(*args, **kwargs):
             self.assertEqual(args[2:7], ("--locked", "-p", "counter", "--test", "revisions"))
             self.assertIn("--ignore-default-filter", args)
+            self.assertNotIn("--all-features", args)
             requested = args[args.index("--features") + 1].split(",") if "--features" in args else []
             self.assertEqual(requested, features or [])
             binary = {"crate": "counter", "test_binary": "revisions", "kind": "test"}
@@ -377,16 +378,8 @@ class NextestReceipt(unittest.TestCase):
                 self.assertIn(expected, str(problem.exception))
                 self.assertEqual(diagnostics.getvalue(), "diag \ufffd\n")
 
-    def benchmark_runner(self, passed_name):
+    def paired_runner(self, cases, rows):
         binary = ReceiptSegments.start["nextest"]
-        cases = {"valid": {"kind": "test", "ignored": False},
-                 "ignored": {"kind": "test", "ignored": True},
-                 "speed": {"kind": "bench", "ignored": False}}
-        name = "counter::revisions$" + passed_name
-        rows = [dict(ReceiptSegments.start, test_count=1),
-                dict(ReceiptSegments.visible, name=name),
-                dict(ReceiptSegments.passed, name=name),
-                dict(ReceiptSegments.done, ignored=0)]
         run = "\n".join(map(json.dumps, rows)).encode("utf-8")
 
         def cargo(tool, action, *args, **kwargs):
@@ -395,6 +388,19 @@ class NextestReceipt(unittest.TestCase):
 
         checkout = SimpleNamespace(cargo=Mock(side_effect=cargo), environment=dict)
         return ListOrRun(checkout, "counter", "revisions")
+
+    def benchmark_runner(self, passed_name):
+        cases = {"valid": {"kind": "test", "ignored": False},
+                 "ignored": {"kind": "test", "ignored": True},
+                 "speed": {"kind": "bench", "ignored": False}}
+        receipt = ReceiptSegments
+        name = "counter::revisions$" + passed_name
+        rows = [receipt.start, dict(receipt.visible, name=name), dict(receipt.passed, name=name),
+                receipt.ignored, receipt.done]
+        if passed_name == "ignored":
+            rows = [dict(receipt.start, test_count=1), *rows[1:3],
+                    dict(receipt.done, ignored=0, filtered_out=2)]
+        return self.paired_runner(cases, rows)
 
     def test_required_benchmark_is_refused_before_running(self):
         runner = self.benchmark_runner("speed")
@@ -420,6 +426,56 @@ class NextestReceipt(unittest.TestCase):
                 self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
                 self.assertEqual(str(problem.exception),
                                  f"counter::revisions credited cases outside the test inventory {[name]}")
+
+    def test_filtered_run_counts_for_exact_selection_but_not_for_whole_target(self):
+        cases = dict.fromkeys(("valid", "omitted"), {"kind": "test", "ignored": False})
+        receipt = ReceiptSegments
+        partial = [dict(receipt.start, test_count=1), receipt.visible, receipt.passed,
+                   dict(receipt.done, ignored=0, filtered_out=1)]
+        self.assertEqual(self.paired_runner(cases, partial).run({"valid"}, exact=True), {"valid"})
+        for required in (set(), {"valid"}):
+            with self.subTest(required=required):
+                with self.assertRaises(Refusal) as problem:
+                    self.paired_runner(cases, partial).run(required)
+                self.assertEqual(problem.exception.code, "BOUNDARY-MISSING")
+                self.assertIn("omitted", str(problem.exception))
+        other = "counter::revisions$omitted"
+        complete = [receipt.start, receipt.visible, receipt.passed,
+                    dict(receipt.visible, name=other), dict(receipt.passed, name=other),
+                    dict(receipt.done, passed=2, ignored=0)]
+        self.assertEqual(self.paired_runner(cases, complete).run(set()), {"valid", "omitted"})
+
+    def test_ignored_benchmark_does_not_change_whole_target_coverage(self):
+        cases = {"valid": {"kind": "test", "ignored": False},
+                 "ignored": {"kind": "bench", "ignored": True}}
+        receipt = ReceiptSegments
+        complete = [receipt.start, receipt.visible, receipt.passed, receipt.ignored, receipt.done]
+        excluded = [dict(receipt.start, test_count=1), receipt.visible, receipt.passed,
+                    dict(receipt.done, ignored=0, filtered_out=1)]
+        for rows in (complete, excluded):
+            self.assertEqual(self.paired_runner(cases, rows).run(set()), {"valid"})
+
+    def test_run_must_account_for_the_listed_ignored_cases(self):
+        cases = {"valid": {"kind": "test", "ignored": False},
+                 "omitted": {"kind": "test", "ignored": False},
+                 "ignored": {"kind": "test", "ignored": True}}
+        receipt = ReceiptSegments
+        first = [receipt.start, receipt.ignored, dict(receipt.done, passed=0, filtered_out=1)]
+        last = [receipt.start, receipt.visible, receipt.passed, dict(receipt.done, filtered_out=1)]
+        self.assertEqual(self.paired_runner(cases, first + last).run({"valid"}, exact=True), {"valid"})
+        for name in ("omitted", "unlisted"):
+            fake_skip = dict(receipt.ignored, name="counter::revisions$" + name)
+            for terminal in ([], [dict(fake_skip, event="ignored")]):
+                rows = last[:-1] + [fake_skip, *terminal, dict(receipt.done, filtered_out=0)]
+                with self.subTest(name=name, terminal=terminal):
+                    with self.assertRaises(Refusal) as problem:
+                        self.paired_runner(cases, rows).run({"valid"}, exact=True)
+                    self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
+        missing_skip = [dict(receipt.start, test_count=1), receipt.visible, receipt.passed,
+                        dict(receipt.done, ignored=0, filtered_out=2)]
+        with self.assertRaises(Refusal) as problem:
+            self.paired_runner(cases, missing_skip).run({"valid"}, exact=True)
+        self.assertEqual(problem.exception.code, "BOUNDARY-RECEIPT")
 
 
 class SuiteOwnership(unittest.TestCase):
