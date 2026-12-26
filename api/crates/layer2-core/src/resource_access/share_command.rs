@@ -9,7 +9,7 @@ use super::{
     ShareMode,
 };
 
-pub const MAX_ACTIVE_RESOURCE_SHARES: usize = 128;
+pub use cma_types::resource_access::MAX_ACTIVE_RESOURCE_SHARES;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]

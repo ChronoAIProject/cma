@@ -4,18 +4,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{AgentId, SandboxId, SubjectId, WorkspaceId, WorktreeId};
+use crate::{AgentId, SandboxId, SubjectId};
 
 use super::{ResourceActor, ResourceOwner, ResourceScope, ResourceShare};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ResourceTarget {
-    Sandbox { sandbox_id: SandboxId },
-    Workspace { workspace_id: WorkspaceId },
-    Worktree { worktree_id: WorktreeId },
-    Agent { agent_id: AgentId },
-}
+pub use cma_types::resource_access::ResourceTarget;
 
 /// Explicit organization evidence belongs in the atomic new-Sandbox admission.
 /// This is never inferred from a subject string or a configuring human's name.

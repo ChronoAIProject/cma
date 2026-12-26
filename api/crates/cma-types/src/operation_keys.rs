@@ -190,17 +190,17 @@ impl DeterministicKeyTree {
 /// A lowercase SHA-256 key derived from an admitted operation's identity.
 ///
 /// ```compile_fail,E0423
-/// use layer2_core::operation_keys::DerivedOpKey;
+/// use cma_types::operation_keys::DerivedOpKey;
 /// let _ = DerivedOpKey(String::from("arbitrary"));
 /// ```
 ///
 /// ```compile_fail,E0624
-/// use layer2_core::operation_keys::DerivedOpKey;
+/// use cma_types::operation_keys::DerivedOpKey;
 /// let _ = DerivedOpKey::from_parts(&["arbitrary"]);
 /// ```
 ///
 /// ```compile_fail,E0277
-/// use layer2_core::operation_keys::DerivedOpKey;
+/// use cma_types::operation_keys::DerivedOpKey;
 /// let _: DerivedOpKey = Default::default();
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
