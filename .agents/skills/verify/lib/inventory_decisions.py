@@ -82,6 +82,7 @@ MIR_CALL_SITE = re.compile(
     r" +// scope \d+ at (?P<call_span>[^\n]+)\n"
     r" +// mir::ConstOperand\n"
     r" +// \+ span: (?P<callee_span>[^\n]+)\n"
+    r"(?: +// \+ user_ty: UserType\(\d+\)\n)?"
     r" +// \+ const_: Const \{ ty: [^\n]+, val: Value\((?P=name)\) \}$",
     re.MULTILINE)
 LITERAL_TAG = re.compile(

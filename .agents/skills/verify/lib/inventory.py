@@ -333,9 +333,13 @@ def external_method_name(crate, method, resolved):
     # Moving an impl across modules changes its printed namespace.
     # Only unwrap a qualified owner belonging to this same crate.
     path_part = r"(?:::(?:r#)?\w+)"
-    explicit = rf"{prefix}{path_part}*::<impl (?P<owner>{prefix}{path_part}+)>(?P<tail>{suffix})"
+    explicit = (rf"{prefix}{path_part}*::<impl (?P<owner>{prefix}{path_part}+)"
+                rf"(?P<args><[^{{}}]+>)?>(?P<tail>{suffix})")
     if owner := re.fullmatch(explicit, resolved):
-        resolved = owner["owner"] + owner["tail"]
+        # rustc prints the receiver as Type<T> in an explicit impl and
+        # Type::<T> on the direct call path. Retain every type argument.
+        arguments = "::" + owner["args"] if owner["args"] else ""
+        resolved = owner["owner"] + arguments + owner["tail"]
     qualified = rf"{prefix}{path_part}+(?:::<[^{{}}]+>)?{suffix}"
     return resolved if re.fullmatch(qualified, resolved) else ""
 

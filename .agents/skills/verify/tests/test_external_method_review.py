@@ -191,3 +191,39 @@ class ExternalMethodReview(unittest.TestCase):
                 self.assertEqual(external_method_name("pigment", "blend", malformed), "")
         for valid in ("pigment::Ink::<u8>::blend::<u16>", "pigment::tones::Ink::blend"):
             self.assertEqual(external_method_name("pigment", "blend", valid), valid)
+
+    def test_generic_impl_move_preserves_the_type_and_arguments(self):
+        module = "pub mod tools { pub struct Pen<T>(pub T);"
+        body = " { pub fn stroke(n: u8) -> u8 { n } }"
+        before = module + " } impl tools::Pen<u8>" + body
+        after = module + " impl Pen<u8>" + body + " }"
+        alias = " pub type Fine = tools::Pen<u8>;"
+        result = self.compare(after + alias, "Fine", before=before + alias, original_type="Fine",
+                              expression="Lens::stroke(mark)", calls=1)
+        self.assertEqual(result, ([], set()))
+
+    def generic_method(self, new_type, padding=""):
+        method = """pub struct Brush<T>(pub T);
+pub type Stroke = Brush<(u8, [u8; 2])>;
+impl<T> Brush<T> {
+    pub fn r#match<U, const N: usize>(n: u8) -> u8 {
+        n + (core::mem::size_of::<U>() + N) as u8
+    }
+}
+"""
+        source = method + "pub type Width = [u8; 2];"
+        new = padding + method + f"pub type Width = [{new_type}; 2];"
+        return self.compare(new, "Stroke", before=source, original_type="Stroke",
+                            expression="Lens::r#match::<palette::Width, 3>(mark)", calls=1)
+
+    def test_explicit_generic_call_survives_unrelated_impl_insertion(self):
+        self.assertEqual(self.generic_method("u8", SAND), ([], set()))
+
+    def test_explicit_generic_argument_change_requires_review(self):
+        entries, selected = self.generic_method("u16")
+        self.assertEqual(selected, {"anchor-input"})
+        entry, = entries
+        self.assertEqual(entry["code"], "RULE-UNPROVED")
+        for side, size in (("old", "u8"), ("new", "u16")):
+            self.assertIn(f"pigment::Brush::<(u8, [u8; 2])>::r#match::<[{size}; 2], 3>", entry[side])
+            self.assertIn("Proof route\ntint -> anchor (call 1)", entry[side])
