@@ -686,11 +686,7 @@ class ProductionTargetAndFeatureTests(unittest.TestCase):
                     finished_row(),
                 ]) + "\n")
 
-                class Res:
-                    def check_returncode(self):
-                        return None
-
-                return Res()
+                return subprocess.CompletedProcess(cmd, 0)
 
             with patch.object(references.subprocess, "run", side_effect=fake_run), redirect_stdout(io.StringIO()):
                 problems = references.check(pkgs, {"shared": doc_path}, root)

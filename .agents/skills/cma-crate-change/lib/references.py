@@ -742,6 +742,58 @@ def _executable_packages(packages, side):
             if facts(pkg)["side"] == side and facts(pkg)["role"] == "executable"]
 
 
+def _read_bin_graph(cmd, args, env, output):
+    with output.open("w+") as stream:
+        subprocess.run(cmd + ["-Z", "unstable-options", "--unit-graph"] + args,
+                       env=env, stdout=stream, timeout=900, check=True)
+        stream.seek(0)
+        graph = json.load(stream)
+    if graph.get("version") != 1:
+        raise Refusal("BOUNDARY-REFERENCES", "F2 unsupported Cargo unit graph version")
+    return graph
+
+
+def _unit_signatures(graph, roots, primary_packages, identities):
+    # Cargo's integer indexes are local to a plan. Intern each unit together
+    # with its dependency edges and CARGO_PRIMARY_PACKAGE status. Use the
+    # same identities for both plans.
+    units = graph["units"]
+
+    @lru_cache(maxsize=None)
+    def signature(index):
+        if type(index) is not int or not 0 <= index < len(units):
+            raise Refusal("BOUNDARY-REFERENCES", "F2 invalid Cargo binary unit index")
+        unit = units[index]
+        fields = {name: value for name, value in unit.items() if name != "dependencies"}
+        edges = []
+        for dep in unit["dependencies"]:
+            edge = {name: value for name, value in dep.items() if name != "index"}
+            edges.append((json.dumps(edge, sort_keys=True), signature(dep["index"])))
+        key = (unit["pkg_id"] in primary_packages, json.dumps(fields, sort_keys=True), tuple(sorted(edges)))
+        return identities.setdefault(key, len(identities))
+
+    return sorted(signature(index) for index in roots)
+
+
+def _scoped_bin_commands(roots, source_roots, graph, cmd, env, output):
+    identities = {}
+    commands = []
+    primary_packages = {pkg["id"] for pkg in roots}
+    for pkg in roots:
+        selected = sorted((key[2], index) for key, index in source_roots.items() if key[0] == pkg["id"])
+        if not selected:
+            continue
+        args = ["-p", pkg["name"], *(arg for name, _ in selected for arg in ("--bin", name))]
+        path = output.with_name(f"{output.stem}-{pkg['name']}.json")
+        scoped = _read_bin_graph(cmd, args, env, path)
+        expected = _unit_signatures(graph, [index for _, index in selected], primary_packages, identities)
+        if _unit_signatures(scoped, scoped["roots"], {pkg["id"]}, identities) != expected:
+            raise Refusal("BOUNDARY-REFERENCES",
+                          f"F2 package-scoped binary plan changed production units for {pkg['name']}")
+        commands.append(args)
+    return commands
+
+
 def _cargo_bin_plan(roots, cmd, target, env, output):
     declared, source_bins = set(), {}
     for pkg in roots:
@@ -753,7 +805,8 @@ def _cargo_bin_plan(roots, cmd, target, env, output):
             declared.add(key)
             if binary.get("src_path") and _is_production_target(record):
                 source_bins[key] = binary.get("required-features", [])
-    if not any(source_bins.values()):
+    outside_names = {key[2] for key in declared - source_bins.keys()}
+    if not any(source_bins.values()) and not any(key[2] in outside_names for key in source_bins):
         return None
     manifest = Path("Cargo.toml")
     if not manifest.is_file():
@@ -765,38 +818,34 @@ def _cargo_bin_plan(roots, cmd, target, env, output):
 
     # Cargo resolves binary requirements through dependencies outside the
     # workspace. Plan all binaries, then compile the selected src/ roots.
-    args = ["-Z", "unstable-options", "--unit-graph", "--bins"]
-    args.extend(arg for pkg in roots for arg in ("-p", pkg["name"]))
-    with output.open("w+") as stream:
-        subprocess.run(cmd + args, env=env, stdout=stream, timeout=900, check=True)
-        stream.seek(0)
-        graph = json.load(stream)
-    if graph.get("version") != 1:
-        raise Refusal("BOUNDARY-REFERENCES", "F2 unsupported Cargo unit graph version")
-
-    selected = {}
+    args = ["--bins", *(arg for pkg in roots for arg in ("-p", pkg["name"]))]
+    graph = _read_bin_graph(cmd, args, env, output)
+    selected, source_roots, seen = {}, {}, set()
     units = graph["units"]
     for index in graph["roots"]:
         if type(index) is not int or not 0 <= index < len(units):
             raise Refusal("BOUNDARY-REFERENCES", "F2 invalid Cargo binary root index")
         unit = units[index]
         key = _target_key({"package_id": unit["pkg_id"], "target": unit["target"]})
-        if (key not in declared or unit["mode"] != "check" or unit["platform"] != target
-                or unit["profile"]["name"] != "release"):
+        if (key not in declared or key in seen or unit["mode"] != "check"
+                or unit["platform"] != target or unit["profile"]["name"] != "release"):
             raise Refusal("BOUNDARY-REFERENCES", "F2 unexpected Cargo binary root")
-        declared.remove(key)
+        seen.add(key)
         if key in source_bins:
             selected[key] = frozenset(unit["features"])
+            source_roots[key] = index
     if any(not requirements and key not in selected for key, requirements in source_bins.items()):
         raise Refusal("BOUNDARY-REFERENCES", "F2 incomplete Cargo binary plan")
-    # Cargo applies each --bin name to every selected package. If a name
-    # also matches another target, use --bins only when all planned roots
-    # are production source binaries.
-    selected_names = {name for _, _, name, _ in selected}
-    compile_all_bins = len(selected) == len(graph["roots"]) and any(
-        name in selected_names for _, _, name, _ in declared
-    )
-    return selected, compile_all_bins
+
+    # Explicit names match across packages, including disabled and tools
+    # binaries. Package-scoped checks may change feature unification, so
+    # preflight the full dependency graph of every binary before splitting.
+    selected_names = {key[2] for key in selected}
+    if not any(key[2] in selected_names for key in declared - selected.keys()):
+        return selected, None
+    if len(selected) == len(graph["roots"]):
+        return selected, [args]
+    return selected, _scoped_bin_commands(roots, source_roots, graph, cmd, env, output)
 
 
 def production_graph(packages, side, *, planned_bins=None):
@@ -1268,11 +1317,11 @@ def _normalize_catalogs(shared, macros=None, variants=None):
 
 def _collect_stream(rows, callers, catalogs, state, allowed_targets=None, dep_renames=None,
                     root=None, required_built=None, required_bins=(), expected_features=None,
-                    native_target=None, artifact_root=None, planned_bins=None):
+                    native_target=None, artifact_root=None, planned_bins=None, expected_builds=1):
     """Parse one Cargo JSON stream into state, enforcing target/profile boundaries and build completeness."""
     root = root or Path.cwd()
     dep_renames = dep_renames or {}
-    built, built_bins, success = set(), set(), False
+    built, built_bins, finished = set(), set(), []
     expected_features = expected_features or {}
 
     all_macros, all_variants, deprecated_items = defaultdict(set), {}, {}
@@ -1297,7 +1346,7 @@ def _collect_stream(rows, callers, catalogs, state, allowed_targets=None, dep_re
         record = json.loads(line)
         reason = record["reason"]
         if reason == "build-finished":
-            success = record["success"]
+            finished.append(record["success"] is True)
             continue
         pkg_id = record.get("package_id")
         if reason == "compiler-message" and pkg_id in callers:
@@ -1465,7 +1514,7 @@ def _collect_stream(rows, callers, catalogs, state, allowed_targets=None, dep_re
                     state["sites"][Path(span["file_name"])].add((span["byte_start"], name, caller))
 
     expected = required_built if required_built is not None else set(callers)
-    if not success or not expected.issubset(built):
+    if finished != [True] * expected_builds or not expected.issubset(built):
         raise Refusal("BOUNDARY-REFERENCES", "F2 incomplete production reference check")
     if missing := set(required_bins) - built_bins:
         targets = ", ".join(sorted(name for _, name in missing))
@@ -1538,26 +1587,28 @@ def check(packages, docs, tmp, workspace=None):
     for side in sorted(SERVICES):
         roots = _executable_packages(packages, side)
         plan = _cargo_bin_plan(roots, cmd, target, env, tmp / f"binary-plan-{side}.json")
-        planned_bins, compile_all_bins = plan if plan is not None else (None, False)
+        planned_bins, compile_args = plan if plan is not None else (None, None)
         graph = production_graph(packages, side, planned_bins=planned_bins)
         prod_active_features.update(graph["active_features"])
         all_prod_callers.update(graph["callers"])
         prod_targets.update(graph["allowed_targets"])
-        compile_cmd = cmd + ["--message-format=json"]
-        if compile_all_bins:
-            compile_cmd += ["--bins", *(arg for pkg in roots for arg in ("-p", pkg["name"]))]
-        else:
-            compile_cmd.extend(arg for pkg_name, bin_name in graph["bins"]
-                               for arg in ("-p", pkg_name, "--bin", bin_name))
+        if compile_args is None:
+            compile_args = [[arg for pkg_name, bin_name in graph["bins"]
+                             for arg in ("-p", pkg_name, "--bin", bin_name)]]
         with (tmp / f"references-{side}.jsonl").open("w+") as stream:
-            run = subprocess.run(compile_cmd, env=env, stdout=stream, timeout=900)
+            for args in compile_args:
+                run = subprocess.run(cmd + ["--message-format=json"] + args,
+                                     env=env, stdout=stream, timeout=900)
+                if run.returncode != 0:
+                    break
             stream.seek(0)
             _collect_stream(stream, graph["callers"], catalogs, state,
                             allowed_targets=graph["allowed_targets"],
                             dep_renames=graph["dep_renames"],
                             required_built=graph["required_built"], required_bins=graph["required_bins"],
                             expected_features=graph["expected_features"],
-                            native_target=target, artifact_root=artifact_root, planned_bins=planned_bins)
+                            native_target=target, artifact_root=artifact_root, planned_bins=planned_bins,
+                            expected_builds=len(compile_args))
             run.check_returncode()
 
     if any(not state["uses"].get(f"{owner}::{rel}") for owner, cat in catalogs.items() for rel in cat["exports"]):
