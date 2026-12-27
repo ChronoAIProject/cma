@@ -1,0 +1,448 @@
+"""Compare compiler inventories and carry proof evidence through the check phases."""
+
+from contextlib import ExitStack
+from dataclasses import dataclass
+from importlib.util import find_spec
+import json
+from pathlib import Path
+
+from audit import CLAIM, OPEN, audit, check_body, counts, table
+from catalog import ACCEPTANCE, ORIGINAL, boundary_target, compare_logic, coverage, previous_registry, read_registry
+from controls import assertions, prepare
+from evidence_json import evidence_file
+from generate import compare, generate, replace, source_marker
+from inventory import Inventory
+import cargo_inputs
+import proof_engine as engine
+from ratchet import MarkedItem, PENDING, UNMARKED, compare as ratchet
+from refusals import Refusal, diagnostic, require
+from review import Review
+from scope import previous_packages, select, selection_index, snapshot
+
+
+@dataclass
+class Compared:
+    directory: Path
+    previous: Path | None
+    targets: list
+    inventory: Inventory
+    original: Inventory
+    rows: list
+    old_rows: list
+    controls: object
+    claims: dict
+
+
+def package_path(package):
+    return Path(package["manifest_path"]).parent
+
+
+def inspect(package, workspace, api, *, base_revision=None):
+    path = package_path(package)
+    targets = cargo_inputs.build(package, workspace, api, base_revision=base_revision)
+    # The compiled item list comes from rustc and rustdoc in both cases. Verify
+    # Verus conditions where the crate uses the proof toolchain.
+    with_verus = any(b"verus_keep_ghost" in file.read_bytes() for file in (path / "src").rglob("*.rs"))
+    if with_verus:
+        check_body(path / "src", path / "formal/client")
+    return engine.inspect(path, targets, with_verus), targets
+
+
+def marked(crate, inventory, rows, root, *, prior_obligations=False):
+    by_name = {row["function"]: row for row in rows}
+    result = {}
+    for name, fn in inventory.functions.items():
+        status = source_marker(fn)
+        row = by_name.get(name, {})
+        file = (crate / (fn.path or "src/" + fn.file)).relative_to(root).as_posix()
+        fingerprint = json.dumps([fn.text, fn.expansion, fn.docs, fn.statement, fn.file], ensure_ascii=True)
+        known_open = prior_obligations and row.get("status") in PENDING
+        result[name] = MarkedItem(status, row.get("reason", fn.docs), fingerprint, file, fn.start, known_open)
+    return result
+
+
+def prior_coverage(tree, packages):
+    legacy = tree / "api/formal/coverage.tsv"
+    if not legacy.exists():
+        return {}
+    require(legacy.is_file() and not legacy.is_symlink(), "TABLE-LOCATION", "Invalid prior coverage path")
+    rows = table(legacy, ORIGINAL)
+    keys = {row["function"] for row in rows}
+    files = {Path(row["file"]) for row in rows}
+    require(rows and len(rows) == len(keys) and all(not path.is_absolute() and ".." not in path.parts
+                                                   for path in files),
+            "TABLE-FORMAT", "Cannot infer ownership from malformed prior coverage")
+    matches = [name for name, package in packages.items()
+               if all((package_path(package) / "src" / path).is_file() for path in files)]
+    require(len(matches) == 1, "TABLE-OWNER", f"Prior coverage needs a unique package owner: {sorted(matches)}")
+    return {matches[0]: rows}
+
+
+def own_tables(checkout, packages, *, names=None):
+    expected = {package_path(package) / "formal/coverage.tsv" for package in packages.values()}
+    roots = ["api"]
+    if names is not None:
+        directories = {name: package_path(package).relative_to(checkout.root)
+                       for name, package in packages.items()}
+        selected = [directories[name] for name in sorted(names)]
+        roots = [f":(literal){path.as_posix()}" for path in selected]
+        # A nested workspace member owns its files independently of its parent.
+        roots.extend(f":(exclude,literal){path.as_posix()}"
+                     for name, path in sorted(directories.items())
+                     if name not in names and any(path.is_relative_to(parent) for parent in selected))
+    with selection_index(checkout) as env:
+        paths = checkout.git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *roots, env=env)
+    paths = set(paths.stdout.split("\0"))
+    for rel in sorted(paths):
+        path = checkout.root / rel
+        if path.name == "coverage.tsv" and path.is_file():
+            require(path in expected and not path.is_symlink(), "TABLE-LOCATION", f"Misplaced table {rel}")
+
+
+class Session:
+    def __init__(self, checkout, packages, selection, mode, write=False):
+        self.checkout = checkout
+        self.packages = packages
+        self.selection = selection
+        self.mode = mode
+        self.scoped_names = frozenset(selection.crates) if mode == "crate-comparison" else None
+        self.writing = write
+        self.stack = ExitStack()
+        self.report = Review()
+        self.errors = []
+        self.tasks = []
+        self.prepared = {}
+        self.measures = {}
+        self.mutation_results = {}
+        self.boundary_results = {}
+        self.previous_tree = None
+        self.old_members = {}
+        self.current_registry = {}
+        self.old_registry = {}
+        self.ready = False
+        self.prior_tables = {}
+
+    def close(self):
+        self.stack.close()
+
+    def configure(self):
+        own_tables(self.checkout, self.packages, names=self.scoped_names)
+        self.current_registry = read_registry(self.checkout.root / ACCEPTANCE, names=self.scoped_names)
+        if self.selection.base:
+            self.previous_tree = self.stack.enter_context(snapshot(
+                self.checkout, self.selection.base, exact=self.mode == "crate-comparison"))
+            self.old_members = previous_packages(self.checkout, self.previous_tree)
+            old_skill = self.previous_tree / self.checkout.skill.relative_to(self.checkout.root)
+            old_registry = previous_registry(self.previous_tree, old_skill)
+            if old_registry is not None:
+                self.old_registry = read_registry(old_registry, names=self.scoped_names)
+            else:
+                self.prior_tables = prior_coverage(self.previous_tree, self.old_members)
+        for name in sorted(self.current_registry.keys() | self.old_registry.keys()):
+            before, after = self.old_registry.get(name), self.current_registry.get(name)
+            if self.selection.base and before != after:
+                self.report.entries.append({"code": "RULE-ACCEPTANCE", "crate": name, "function": "",
+                                            "kind": "acceptance", "old": before, "new": after,
+                                            "file": ACCEPTANCE.as_posix(),
+                                            "line": 1})
+            if self.selection.base and before and not after and name in self.packages:
+                self.errors.append(Refusal("ACCEPT-ENTRY", f"Acceptance removed from retained crate {name}"))
+            if after and name not in self.packages:
+                self.errors.append(Refusal("ACCEPT-ENTRY", f"Accepted crate {name} is absent"))
+            if before and after and int(after["proved"]) < int(before["proved"]):
+                self.errors.append(Refusal("ACCEPT-COUNT", f"Proof count decreased for {name}"))
+
+    def previous(self, name):
+        if name not in self.old_members:
+            return None, Inventory(), []
+        package = self.old_members[name]
+        crate = package_path(package)
+        original, _ = inspect(package, self.previous_tree / "api", self.checkout.api,
+                              base_revision=self.selection.base)
+        current_format = crate / "formal/coverage.tsv"
+        if current_format.is_file():
+            rows = coverage(crate, package_name=name, current_format=True)
+        elif name in self.prior_tables:
+            rows = self.prior_tables[name]
+            require({row["function"] for row in rows} <= original.functions.keys(), "TABLE-OWNER",
+                    f"Prior table contains names outside the compiled inventory for {name}")
+        else:
+            rows = generate(crate, original, allow_unmarked=True, package_name=name)
+        return crate, original, rows
+
+    def prepare(self):
+        if self.ready:
+            return
+        self.ready = True
+        self.configure()
+        for name in self.selection.proof_crates:
+            crate = package_path(self.packages[name])
+            try:
+                previous, original, old_rows = self.previous(name)
+                inventory, targets = inspect(self.packages[name], self.checkout.api, self.checkout.api)
+                rows = generate(crate, inventory, allow_unmarked=True, package_name=name)
+                audit(inventory, rows)
+                after = marked(crate, inventory, rows, self.checkout.root)
+                before = marked(previous, original, old_rows, self.previous_tree,
+                                prior_obligations=name in self.prior_tables) if previous else {}
+                if self.mode == "diagnostic" or self.mode == "acceptance" and not self.selection.base:
+                    before = after
+                accepted = name in self.current_registry or name in self.old_registry or self.mode == "acceptance"
+                measure = ratchet(name, before, after, accepted=accepted)
+                self.measures[name] = {key: measure[key] for key in ("before", "after", "changes")}
+                self.report.entries.extend(measure["review"])
+                self.errors.extend(Refusal(code, message) for code, message in measure["errors"])
+                rows_for_comparison = [dict(row, status="proved") if row["status"] == CLAIM else row for row in rows]
+                controls = None
+                if self.selection.base:
+                    legacy = self.previous_tree / "api/formal" if name in self.prior_tables else None
+                    controls = self.report.compare(crate, previous, inventory, original, rows_for_comparison, old_rows,
+                                                   package_name=name, root=self.checkout.root,
+                                                   previous_root=self.previous_tree, legacy_formal=legacy)
+                if self.selection.full or self.mode in {"push", "acceptance", "diagnostic", "crate-comparison"}:
+                    controls = None
+                claims = assertions(crate / "formal/client") if (crate / "formal/client").exists() else {}
+                prepared = prepare(crate, rows, inventory) if claims or (crate / "formal/negative").exists() else ({}, {})
+                by_name = {row["function"]: row for row in rows}
+                for identity in sorted(after.keys() | before.keys()):
+                    new, old = after.get(identity), before.get(identity)
+                    if new == old:
+                        continue
+                    if new and old and (new.status, new.reason, new.fingerprint, new.file) == (old.status, old.reason, old.fingerprint, old.file):
+                        continue
+                    item = new or old
+                    action = "added" if old is None else "removed" if new is None else "changed"
+                    row = by_name.get(identity, {})
+                    self.tasks.append({"crate": name, "function": identity, "file": item.file, "line": item.line,
+                                       "change": action, "actions": actions(action, row, item.status)})
+                self.prepared[name] = Compared(crate, previous, targets, inventory, original, rows,
+                                               old_rows, (prepared, controls), claims)
+            except (Refusal, OSError, ValueError) as error:
+                self.errors.append(error)
+        removed = self.old_members.keys() - self.packages.keys()
+        if self.scoped_names is not None:
+            removed &= self.scoped_names
+        for name in sorted(removed):
+            path = Path(self.old_members[name]["manifest_path"]).relative_to(self.previous_tree).as_posix()
+            self.report.entries.append({"code": "RULE-REMOVED", "crate": name, "function": "",
+                                        "kind": "crate removed", "old": name, "new": "", "file": path, "line": 1})
+
+    @property
+    def reviews(self):
+        return [dict(item, label="proof-rule-change") for item in self.report.entries]
+
+    def run(self, phase, *, diagnostic_only=False):
+        self.prepare()
+        if self.errors:
+            first = diagnostic(self.errors[0])
+            raise Refusal(first["code"], "\n".join(f"[{item['code']}] {item['detail']}"
+                                                  for item in map(diagnostic, self.errors)), review=self.reviews)
+        if phase == "inventory":
+            if (diagnostic_only or not self.writing) and self.mode != "diagnostic":
+                for name, item in self.prepared.items():
+                    compare(item.directory, item.rows, static=True, package_name=name, root=self.checkout.root)
+            return {"crates": self.measures,
+                    "integration_suites": sorted(set(self.selection.crates) & self.selection.integration_suites.keys()),
+                    "review": self.reviews}
+        if phase == "proofs":
+            return self.proofs()
+        if phase == "boundary-tests":
+            return self.boundary_tests()
+        if phase == "mutation":
+            return self.mutation()
+        if not diagnostic_only:
+            self.acceptance_counts()
+        return {"review": self.reviews}
+
+    def proofs(self, quick=False):
+        results = {}
+        for name, item in self.prepared.items():
+            prepared, selected = item.controls
+            if item.claims or any(row["status"] in {CLAIM, OPEN} for row in item.rows):
+                engine.verify(item.directory, item.rows, item.targets, item.inventory, item.claims)
+                if not quick:
+                    engine.negative(item.directory, item.targets, prepared, item.inventory, selected)
+            require(not any(row["status"] == CLAIM for row in item.rows), "PROOF-MISSING", f"Unproved statement for {name}")
+            if not self.writing and self.mode != "diagnostic":
+                compare(item.directory, item.rows, package_name=name, root=self.checkout.root)
+            results[name] = counts(item.rows)
+        return {"crates": results}
+
+    def boundary_tests(self):
+        from nextest_evidence import ListOrRun
+        receipts = {}
+        for name, item in self.prepared.items():
+            expected = {row["boundary"] for row in item.rows if row["boundary"]}
+            expected.update(assertion.test for assertion in item.claims.values())
+            old_registry = self.old_registry.get(name)
+            registry = self.current_registry.get(name) or old_registry
+            target = boundary_target(registry)
+            targets = {target["name"] for target in self.packages[name]["targets"] if "test" in target["kind"]}
+            if self.mode in {"acceptance", "crate-comparison"} or registry or expected:
+                require(target in targets, "BOUNDARY-MISSING", f"{name}: missing boundary test target {target}")
+            # Retain cases on a renamed target, including the default target
+            # before first registration and an existing destination target.
+            prior_names = {boundary_target(old_registry), target}
+            prior_targets = {t["name"]: t for t in self.old_members.get(name, {}).get("targets", [])
+                             if t["name"] in prior_names and "test" in t["kind"]}
+            if target not in targets:
+                require(not prior_targets, "BOUNDARY-MISSING", f"{name}: missing boundary test target {target}")
+                receipts[name] = {"reason": "no registered boundary cases or target", "tests": []}
+                continue
+            previous = {}
+            for prior in sorted(prior_targets):
+                previous[prior] = ListOrRun(self.checkout, name, prior).list(
+                    self.previous_tree / "api/Cargo.toml", self.selection.base)
+            ran = ListOrRun(self.checkout, name, target).run(expected)
+            for prior, cases in previous.items():
+                if cases - ran:
+                    file = Path(prior_targets[prior]["src_path"]).relative_to(self.previous_tree)
+                    self.report.tests(name, file, cases, ran)
+            receipts[name] = {"target": target, "tests": sorted(ran)}
+        self.boundary_results = receipts
+        return {"crates": receipts, "review": self.reviews}
+
+    def mutation(self):
+        require(find_spec("mutations"), "PHASE-UNAVAILABLE", "The mutation executor is missing")
+        import mutations
+        from mutation_paths import workspace_packages
+
+        current = workspace_packages(self.checkout.api, self.packages)
+        previous = workspace_packages(self.previous_tree / "api", self.old_members) if self.old_members else {}
+        evidence = {}
+        for name, item in self.prepared.items():
+            if self.mode == "acceptance":
+                evidence[name] = mutations.acceptance(current[name], item.inventory)
+            else:
+                evidence[name] = mutations.selected(current[name], previous.get(name), item.inventory, item.original)
+        self.mutation_results = evidence
+        return {"crates": evidence}
+
+    def acceptance_review(self, source):
+        name, = self.selection.crates
+        require(source and source.is_file(), "ACCEPT-REVIEW", f"{name}: pass --review-input with the reviewed hand edits")
+        report = evidence_file(source, "ACCEPT-REVIEW", f"{name}: expected an unambiguous UTF-8 JSON review")
+        with selection_index(self.checkout) as env:
+            status = self.checkout.git("--no-optional-locks", "-c", "core.splitIndex=false",
+                                       "status", "--porcelain", "--untracked-files=normal", env=env)
+        require(isinstance(report, dict) and type(report.get("schema")) is int and
+                report["schema"] == 1 and report.get("crate") == name and
+                report.get("revision") == self.selection.head and isinstance(report.get("reviewer"), str) and
+                report["reviewer"].strip() and not status.stdout,
+                "ACCEPT-REVIEW", "Bind the independent review to the clean tested source revision")
+        edits = report.get("hand_edits")
+        require(isinstance(edits, list) and edits, "ACCEPT-REVIEW", f"{name}: list the hand edits")
+        passed = set(self.boundary_results.get(name, {}).get("tests", []))
+        item = self.prepared[name]
+        functions = item.inventory.functions
+        linked = {r["function"]: {r["boundary"]} for r in item.rows if r["boundary"]}
+        for claim in item.claims.values():
+            if claim.owner:
+                linked.setdefault(claim.owner, set()).add(claim.test)
+        seen = set()
+        for index, row in enumerate(edits, 1):
+            require(isinstance(row, dict) and row.get("outcome") == "caught"
+                    and isinstance(row.get("description"), str) and row["description"].strip()
+                    and isinstance(row.get("test"), str) and row["test"] in passed,
+                    "ACCEPT-REVIEW", f"{name}: edit {index} must name a boundary test passed in this run")
+            if "function" in row:
+                require(isinstance(row["function"], str) and row["function"] in functions,
+                        "ACCEPT-REVIEW", f"{name}: edit {index} must identify an inventoried function")
+                require(row["test"] in linked.get(row["function"], ()), "ACCEPT-REVIEW",
+                        f"{name}: edit {index} needs a registered boundary case for {row['function']}")
+            identity = (row.get("function"), " ".join(row["description"].split()))
+            require(identity not in seen, "ACCEPT-REVIEW", f"{name}: edit {index} duplicates a hand edit")
+            seen.add(identity)
+        require(name in self.mutation_results, "ACCEPT-REVIEW", f"{name}: missing mutation results")
+        missing = set(self.mutation_results[name]["unmatched_functions"])
+        require(missing <= {row.get("function") for row in edits}, "ACCEPT-REVIEW",
+                f"Independent controls are missing for these unrepresented functions: {sorted(missing)}")
+        return {"crate": name, "revision": self.selection.head, "hand_edits": len(edits)}
+
+    def acceptance_counts(self):
+        accepted = self.current_registry.keys() & self.prepared.keys()
+        if not accepted:
+            return
+        from model_drift import load_coverage
+        from model_inputs import read_registry as read_models
+
+        coverage = {}
+        for model in read_models(self.checkout.root).values():
+            try:
+                record, _ = load_coverage(self.checkout.root, model)
+            except FileNotFoundError as error:
+                raise Refusal("MODEL-INPUT", f"{model.id}: missing {model.coverage}") from error
+            coverage[model.id] = set(record["crates"])
+        for name, row in self.current_registry.items():
+            if name in accepted:
+                proved = counts(self.prepared[name].rows)["proved"]
+                require(proved == int(row["proved"]), "ACCEPT-COUNT", f"{name}: expected {row['proved']} proved decisions, saw {proved}")
+                models = sorted(key for key, crates in coverage.items() if name in crates)
+                expected = ",".join(models) or "-"
+                require(row["models"] == expected, "ACCEPT-MODELS", f"{name}: expected model list {expected}")
+
+    def write(self):
+        for item in self.prepared.values():
+            path = item.directory / "formal"
+            path.mkdir(exist_ok=True)
+            replace(item.directory, item.rows)
+
+
+def actions(change, row, status):
+    if change == "removed":
+        return [{"id": "remove-obsolete-checks", "detail": "Remove obsolete clients, tests and proof controls."}]
+    tasks = [{"id": "verify-inventory", "detail": "Confirm the compiler item and source marker."}]
+    if status == UNMARKED:
+        tasks.append({"id": "mark-function", "detail": "Add a proved rule or a justified exemption at the function."})
+    if row.get("predicate"):
+        tasks.append({"id": "verify-rule", "detail": row["predicate"]})
+    if row.get("boundary"):
+        tasks.append({"id": "run-boundary-case", "detail": row["boundary"]})
+    if row.get("control"):
+        tasks.append({"id": "reject-negative-controls", "detail": row["control"]})
+    return tasks
+
+
+def plan(checkout, packages, selection, mode):
+    session = Session(checkout, packages, selection, mode)
+    try:
+        session.prepare()
+        return {"functions": session.tasks, "review": session.reviews,
+                "refusals": [diagnostic(error) for error in session.errors]}
+    finally:
+        session.close()
+
+
+def compatibility_check(checkout, args):
+    packages = checkout.metadata()
+    names = args.crate or sorted(name for name, package in packages.items()
+                                if (package_path(package) / "formal/coverage.tsv").is_file())
+    require(names, "TABLE-OWNER", "No package has a coverage registration")
+    require(not args.logic or len(names) == 1, "CLI-OPTIONS", "--logic takes one crate")
+    selection = select(checkout, packages, None, names[:1], "acceptance")
+    selection.crates = sorted(set(names))
+    require(set(selection.crates) <= set(packages), "TABLE-OWNER", "Unknown package in compatibility selection")
+    require(not (set(selection.crates) & selection.integration_suites.keys()), "CLI-OPTIONS",
+            "Use check --base to qualify integration-only packages")
+    session = Session(checkout, packages, selection, "diagnostic", args.write)
+    try:
+        session.run("inventory")
+        if args.drift or args.audit_only:
+            for name, item in session.prepared.items():
+                compare(item.directory, item.rows, static=True, package_name=name, root=checkout.root)
+            results = session.measures
+        else:
+            results = session.proofs(quick=args.quick)["crates"]
+            if not args.quick:
+                session.boundary_tests()
+                session.acceptance_counts()
+                if not args.write:
+                    from product import run as check_product
+                    check_product(checkout, selection)
+            if args.write:
+                session.write()
+        if args.logic:
+            compare_logic(args.logic, next(iter(session.prepared.values())).rows)
+        return results
+    finally:
+        session.close()

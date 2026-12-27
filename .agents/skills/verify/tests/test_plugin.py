@@ -1,0 +1,86 @@
+"""Keep both skill entry points bound to a single verification command."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+PLUGIN = Path(__file__).resolve().parents[3]
+
+
+class PluginTests(unittest.TestCase):
+    def test_hosts_load_the_same_skills(self):
+        portable = json.loads((PLUGIN / "plugin.json").read_text())
+        claude = json.loads((PLUGIN / ".claude-plugin/plugin.json").read_text())
+        marketplace = json.loads((PLUGIN / "plugins/marketplace.json").read_text())
+        self.assertEqual(portable["name"], "openchrono")
+        self.assertEqual(claude, {k: v for k, v in portable.items() if k != "$schema"})
+        entry, = marketplace["plugins"]
+        self.assertEqual(entry["name"], portable["name"])
+        self.assertEqual(entry["source"], {"source": "local", "path": "./.agents"})
+        for name in ("implement", "verify"):
+            directory = PLUGIN / "skills" / name
+            heading = (directory / "SKILL.md").read_text().split("---", 2)[1]
+            self.assertIn(f"name: {name}", heading.splitlines())
+            self.assertTrue(os.access(directory / name, os.X_OK))
+
+    def test_implement_forwards_arguments_results_and_exit_status(self):
+        with TemporaryDirectory(prefix="local checkout ") as directory:
+            root = Path(directory)
+            for name in ("implement", "verify"):
+                (root / name).mkdir()
+            finish = root / "implement/implement"
+            shutil.copy2(PLUGIN / "skills/implement/implement", finish)
+            check = root / "verify/verify"
+            check.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\necho receipt >&2\nexit "$RESULT"\n')
+            check.chmod(0o755)
+            for status in (0, 1, 3):
+                with self.subTest(status=status):
+                    args = ["--base", "HEAD~2", "--crate", "sample", "--json",
+                            "--review-input", "a path with spaces"]
+                    run = subprocess.run([finish, *args], cwd=root, text=True, capture_output=True,
+                                         env=dict(os.environ, RESULT=str(status)), timeout=10)
+                    self.assertEqual(run.returncode, status)
+                    self.assertEqual(run.stdout.splitlines(), ["check", *args])
+                    self.assertEqual(run.stderr, "receipt\n")
+
+    def test_installed_entry_points_use_the_checkout_even_below_the_root(self):
+        with TemporaryDirectory(prefix="workspace with spaces ") as directory:
+            root = Path(directory).resolve()
+            # Use two independent Git roots so the missing-workspace case is
+            # deterministic even when the host puts temporary files in a repo.
+            repo, other = root / "checkout", root / "other"
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            for path in (repo, other):
+                subprocess.run(["git", "init", "-q", path], check=True, env=env, timeout=10)
+            api = repo / "api"
+            api.mkdir()
+            (api / "Cargo.toml").touch()
+            target = repo / ".agents/skills/verify/verify"
+            target.parent.mkdir(parents=True)
+            target.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\necho checkout >&2\nexit 3\n')
+            target.chmod(0o755)
+            installed = root / "plugin cache/skills"
+            for name in ("implement", "verify"):
+                (installed / name).mkdir(parents=True)
+                shutil.copy2(PLUGIN / "skills" / name / name, installed / name / name)
+            args = ["check", "--base", "HEAD", "--review-input", "input path", "--json"]
+            for name in ("implement", "verify"):
+                command = [installed / name / name, *(args[1:] if name == "implement" else args)]
+                for cwd in (repo, api):
+                    with self.subTest(name=name, cwd=cwd):
+                        result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, env=env, timeout=10)
+                        self.assertEqual(result.returncode, 3, result.stderr)
+                        self.assertEqual(result.stdout.splitlines(), args)
+                        self.assertEqual(result.stderr, "checkout\n")
+                run = subprocess.run(command, cwd=other, capture_output=True, text=True, env=env, timeout=10)
+                self.assertEqual(run.returncode, 1)
+                self.assertEqual(json.loads(run.stdout)["refusals"][0]["code"], "INPUT-MISSING")
+            setup = subprocess.run([installed / "verify/verify", "setup"], cwd=other,
+                                   capture_output=True, text=True, env=env, timeout=10)
+            self.assertEqual(setup.returncode, 1)
+            self.assertIn("[INPUT-MISSING]", setup.stderr)
+            self.assertFalse((root / "api").exists())

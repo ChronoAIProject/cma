@@ -1,0 +1,416 @@
+"""Check source coverage against Verus's per-function results."""
+import csv
+import os
+from os.path import normpath
+from pathlib import Path
+import re
+
+from refusals import require
+from vocabulary import (STRINGS, block_comment_closed, collapse_colons,
+                        imported_names, literal_value, syntax_tree, tokens)
+
+OPEN = "stated, proof open"
+BLOCKED = "cannot be stated in this tool"
+CLAIM = "statement"
+WRAPPER = "proved by core"
+MARKS = {"proved", CLAIM, OPEN, BLOCKED, WRAPPER, "no decision"}
+SKIP = re.compile(
+    r"\b(?:admit|assume\w*|axiom|trusted"
+    r"|external(?:_body|_fn_specification|_type_specification|_trait_specification|_trait_extension|_derive)?"
+    r"|ignore|exec_allows_no_decreases_clause)\b"
+)
+
+TRIVIA = {"WHITESPACE", "COMMENT", "OUTER_DOC_COMMENT", "INNER_DOC_COMMENT"}
+DELIMITERS = {"(": ")", "[": "]", "{": "}"}
+GHOST_CFG = ["#", "[", "cfg", "(", "verus_keep_ghost", ")", "]"]
+GHOST_PRELUDE = ["use", "vstd", "::", "prelude", "::", "*", ";"]
+SPEC_IMPL_PATHS = (
+    ["vstd", "::", "std_specs", "::", "cmp", "::", "PartialEqSpecImpl"],
+    ["vstd", "::", "std_specs", "::", "convert", "::", "FromSpecImpl"],
+    ["vstd", "::", "std_specs", "::", "convert", "::", "TryFromSpecImpl"],
+)
+MODULE_FILE = re.compile(r'"[A-Za-z_][A-Za-z_0-9]*\.rs"')
+
+
+def table(path, fields=None):
+    with open(path, encoding="utf-8") as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        if fields:
+            require(reader.fieldnames == fields, "TABLE-FORMAT", f"invalid header in {path}")
+        rows = list(reader)
+        require(all(None not in row and None not in row.values() for row in rows),
+                "TABLE-FORMAT", f"malformed row in {path}")
+        return rows
+
+
+def module_path_values(spelling):
+    """Find path metadata on attributes, including nested cfg_attr lists."""
+    for index, part in enumerate(spelling):
+        if part != "#":
+            continue
+        bracket = index + (2 if spelling[index + 1:index + 2] == ["!"] else 1)
+        if spelling[bracket:bracket + 3] == ["[", "path", "="]:
+            yield bracket + 3
+        if spelling[bracket:bracket + 3] != ["[", "cfg_attr", "("]:
+            continue
+        parents = ["cfg_attr"]
+        for offset in range(bracket + 3, len(spelling)):
+            item = spelling[offset]
+            if item in DELIMITERS:
+                parents.append(spelling[offset - 1] if item == "(" else "")
+            elif item in DELIMITERS.values():
+                parents.pop()
+                if not parents:
+                    break
+            elif (item == "," and all(parent == "cfg_attr" for parent in parents)
+                  and spelling[offset + 1:offset + 3] == ["path", "="]):
+                yield offset + 3
+
+
+def sibling_module_values(tree, path, files):
+    """Locate the literal of each top-level module with a scanned sibling."""
+    if path.name.endswith("_spec.rs"):
+        return
+    for item in tree.get("children", []):
+        children = item.get("children", [])
+        if item["kind"] != "MODULE" or not any(child["kind"] == "SEMICOLON" for child in children):
+            continue
+        for attribute in (child for child in children if child["kind"] == "ATTR"):
+            parts = [t for t in tokens(attribute) if t["kind"] not in TRIVIA]
+            if len(parts) != 6 or [t["text"] for t in parts[:4]] != ["#", "[", "path", "="]:
+                continue
+            literal = parts[4]
+            if parts[5]["text"] == "]" and MODULE_FILE.fullmatch(literal["text"]):
+                target = path.with_name(literal["text"][1:-1])
+                if target in files and target != path and not target.is_symlink():
+                    yield literal["start"][0]
+
+
+def walk_tokens(node, in_macro=False):
+    if "text" in node:
+        yield node, in_macro
+    nested = in_macro or node["kind"] == "TOKEN_TREE"
+    for child in node.get("children", []):
+        yield from walk_tokens(child, nested)
+
+
+def balanced_end(seq, start):
+    stack = []
+    for pos in range(start, len(seq)):
+        item = seq[pos]
+        if item in DELIMITERS:
+            stack.append(DELIMITERS[item])
+        elif item in DELIMITERS.values():
+            if not stack or stack[-1] != item:
+                return None
+            stack.pop()
+            if not stack:
+                return pos
+    return None
+
+
+def string_values(path, significant, macro_flags):
+    values = {}
+    for index, (token, in_macro) in enumerate(zip(significant, macro_flags)):
+        kind = token["kind"]
+        location = f"{path}:{token['start'][1] + 1}"
+        # An ERROR node can represent valid Verus syntax. An ERROR token is a
+        # lexer failure. The parser also recovers malformed string/char/byte tokens.
+        require(kind != "ERROR", "INV-CFG", f"invalid Rust token in {location}")
+        if kind not in STRINGS and kind not in {"CHAR", "BYTE"}:
+            continue
+        try:
+            decoded = literal_value(token["text"], char=kind == "CHAR",
+                                    byte_char=kind == "BYTE", allow_suffix=in_macro)
+        except ValueError as error:
+            require(False, "INV-CFG", f"invalid Rust literal in {location}: {error}")
+        if kind in STRINGS:
+            values[index] = decoded
+    return values
+
+
+def check_path_text(path, name):
+    bad = SKIP.search(name) if isinstance(name, str) else None
+    require(not bad, "INV-UNCHECKED", f"unchecked item in {path} near {bad and bad[0]}")
+
+
+def check_macro_imports(path, significant, spelling):
+    index = 0
+    while index < len(significant):
+        if (significant[index]["kind"] == "USE_KW"
+                and spelling[index + 1:index + 2] not in (["<"], [")"], ["]"], ["}"], [","])):
+            end = index + 1
+            while end < len(spelling) and spelling[end] != ";":
+                end += 1
+            names = set(imported_names(spelling[index + 1:end]))
+            require("include" not in names, "INV-CFG", f"import of source include macro in {path}")
+            require("cfg" not in names, "INV-CFG", f"import of conditional compilation macro in {path}")
+            index = end
+        index += 1
+
+
+def check_source_includes(path, raw, spelling, values, files, is_client):
+    valid_spec_includes = set()
+    for index, part in enumerate(spelling):
+        if part != "include" or spelling[index + 1:index + 2] != ["!"]:
+            continue
+        opening = spelling[index + 2:index + 3]
+        closing = DELIMITERS.get(opening[0]) if opening else None
+        end = index + (5 if spelling[index + 4:index + 5] == [","] else 4)
+        name = values.get(index + 3)
+        check_path_text(path, name)
+        error = f"source include outside the approved scan in {path}"
+        require(closing and spelling[end:end + 1] == [closing]
+                and isinstance(name, str) and "\0" not in name, "INV-CFG", error)
+        relative = Path(name)
+        candidate = path.parent / relative
+        target = Path(normpath(candidate))
+        try:
+            # Let the filesystem check directory components before Python
+            # normalizes a trailing slash, '.' or '..' on a regular file.
+            original = os.path.join(path.parent, name)
+            os.stat(original)
+            resolved = Path(os.path.realpath(original, strict=True))
+        except (OSError, RuntimeError):
+            resolved = None
+        guarded = (raw[index] == "include" and index >= len(GHOST_CFG)
+                   and raw[index - len(GHOST_CFG):index] == GHOST_CFG)
+        semicolon = spelling[end + 1:end + 2] == [";"]
+        require(not relative.is_absolute() and target in files and target != path
+                and not target.is_symlink() and resolved is not None and resolved == target.resolve()
+                and not path.name.endswith("_spec.rs") and semicolon
+                and (is_client or guarded and target.name.endswith("_spec.rs")), "INV-CFG", error)
+        if not is_client and guarded and target.name.endswith("_spec.rs"):
+            valid_spec_includes.add(index)
+    return valid_spec_includes
+
+
+def allowed_attribute(raw_inner, inner_sp, is_inner, is_spec, is_client, raw_after, after_index, valid_spec_includes):
+    if is_spec:
+        return not is_inner and collapse_colons(raw_inner) == ["verifier", "::", "prophetic"]
+    if not is_inner and raw_inner == ["cfg", "(", "test", ")"]:
+        return True
+    if not is_inner and not is_client and raw_inner == ["cfg", "(", "verus_keep_ghost", ")"]:
+        return collapse_colons(raw_after[:9])[:len(GHOST_PRELUDE)] == GHOST_PRELUDE or after_index in valid_spec_includes
+    if is_inner and raw_inner == ["cfg_attr", "(", "verus_keep_ghost", ",", "feature", "(", "proc_macro_hygiene", ")", ")"]:
+        return True
+    if not is_inner and raw_inner == ["cfg_attr", "(", "verus_keep_ghost", ",", "allow", "(", "unused", ",", "verus_impl_method_marker", ")", ")"]:
+        return True
+    if not is_inner and raw_inner == ["cfg_attr", "(", "verus_keep_ghost", ",", "verus_verify", ")"]:
+        return True
+    if not is_inner and raw_inner[:6] == ["cfg_attr", "(", "verus_keep_ghost", ",", "verus_spec", "("]:
+        spec_end = balanced_end(raw_inner, 5)
+        return (spec_end == len(raw_inner) - 2 and raw_inner[-1] == ")"
+                and "verus_keep_ghost" not in inner_sp[6:spec_end])
+    if (not is_inner and raw_inner[:7] == ["cfg_attr", "(", "not", "(", "verus_keep_ghost", ")", ","]
+            and raw_inner[-1] == ")"):
+        payload = raw_inner[7:-1]
+        if "verus_keep_ghost" in inner_sp[7:-1]:
+            return False
+        if payload in (["from"], ["derive", "(", "Serialize", ",", "Deserialize", ")"]):
+            return True
+        if collapse_colons(payload) == ["derive", "(", "thiserror", "::", "Error", ")"]:
+            return True
+        return payload[:2] in (["serde", "("], ["error", "("]) and balanced_end(payload, 1) == len(payload) - 1
+    if is_client and not is_inner and collapse_colons(raw_inner) == ["verifier", "::", "bit_vector"]:
+        return True
+    return False
+
+
+def check_conditionals(path, significant, raw, spelling, is_client, valid_spec_includes):
+    is_spec = path.name.endswith("_spec.rs")
+    reason = f"executable code in ghost file {path}" if is_spec else f"conditional executable body in {path}"
+    allowed_vkg = set()
+    for index, (token, part) in enumerate(zip(significant, spelling)):
+        require(not (part == "cfg" and spelling[index + 1:index + 2] == ["!"]), "INV-CFG", reason)
+        if is_spec:
+            if token["kind"] == "FN_KW":
+                require(index > 0 and significant[index - 1]["kind"] == "IDENT" and raw[index - 1] == "spec",
+                        "INV-CFG", reason)
+            elif token["kind"] == "IMPL_KW":
+                head = collapse_colons(raw[index + 1:index + 15])
+                require(any(head[:len(prefix)] == prefix for prefix in SPEC_IMPL_PATHS), "INV-CFG", reason)
+        if part != "#":
+            continue
+        bracket = index + (2 if spelling[index + 1:index + 2] == ["!"] else 1)
+        if spelling[bracket:bracket + 1] != ["["]:
+            continue
+        end = balanced_end(spelling, bracket)
+        require(end is not None, "INV-CFG", f"unbalanced attribute in {path}")
+        inner_sp = spelling[bracket + 1:end]
+        attr_head = inner_sp[0] if inner_sp else ""
+        if attr_head == "verifier" or attr_head.startswith("cfg") or "verus_keep_ghost" in inner_sp:
+            ok = allowed_attribute(raw[bracket + 1:end], inner_sp, bracket == index + 2, is_spec, is_client,
+                                   raw[end + 1:end + 10], end + 1, valid_spec_includes)
+            require(ok, "INV-CFG", reason)
+            if "verus_keep_ghost" in inner_sp:
+                allowed_vkg.add(bracket + 1 + inner_sp.index("verus_keep_ghost"))
+    for index, part in enumerate(spelling):
+        require(part != "verus_keep_ghost" or index in allowed_vkg, "INV-CFG", reason)
+
+
+def check_tokens(path, source, files, is_client):
+    tree = syntax_tree(path, source)
+    significant = []
+    macro_flags = []
+    for token, in_macro in walk_tokens(tree):
+        if token["kind"] not in TRIVIA:
+            significant.append(token)
+            macro_flags.append(in_macro)
+        elif token["kind"] != "WHITESPACE":
+            require(block_comment_closed(token["text"]), "INV-CFG",
+                    f"unterminated comment in {path}:{token['start'][1] + 1}")
+    raw = [token["text"] for token in significant]
+    spelling = [text.removeprefix("r#") if token["kind"] == "IDENT" else text
+                for text, token in zip(raw, significant)]
+    bad = next((text for text, token in zip(spelling, significant)
+                if token["kind"] == "IDENT" and SKIP.fullmatch(text)), None)
+    require(not bad, "INV-UNCHECKED", f"unchecked item in {path} near {bad}")
+    values = string_values(path, significant, macro_flags)
+    siblings = set(sibling_module_values(tree, path, files))
+    for index in module_path_values(spelling):
+        check_path_text(path, values.get(index))
+        require(index < len(significant) and significant[index]["start"][0] in siblings,
+                "INV-CFG", f"module source path escapes the proof scan in {path}")
+    check_macro_imports(path, significant, spelling)
+    valid_spec_includes = check_source_includes(path, raw, spelling, values, files, is_client)
+    check_conditionals(path, significant, raw, spelling, is_client, valid_spec_includes)
+
+
+def collect_rust_files(root):
+    if root.is_symlink() and root.is_dir():
+        require(False, "INV-CFG", f"symlinked source directory in {root}")
+    if root.is_file():
+        return {root}
+    if not root.exists():
+        return set()
+    files = set()
+    for dirpath, dirnames, filenames in os.walk(root):
+        base = Path(dirpath)
+        for dirname in sorted(dirnames):
+            candidate = base / dirname
+            require(not candidate.is_symlink(), "INV-CFG", f"symlinked source directory in {candidate}")
+        for filename in sorted(filenames):
+            if filename.endswith(".rs"):
+                files.add(base / filename)
+    return files
+
+
+def check_body(src, client):
+    # A conservative deny list supplements the compiler inventory. A filename
+    # never exempts production code, even if the name ends in _tests.rs.
+    production = collect_rust_files(src)
+    clients = collect_rust_files(client)
+    for path in [*sorted(production), *sorted(clients)]:
+        source = path.read_bytes()
+        files = clients if path in clients else production
+        check_tokens(path, source, files, path in clients)
+
+
+def canonical(path):
+    path = re.sub(r"^<([\w:]+) as std::convert::(?:Try)?From<[\w:]+>>::((?:try_)?from)$", r"\1::\2", path)
+    path = re.sub(r"^<([\w:]+) as std::default::Default>::default$", r"\1::default", path)
+    path = re.sub(r"::<impl [\w:]+::(\w+)>", r"::\1", path)
+    return path.replace("::<T>::", "::")
+
+
+def impl_name(path):
+    path = re.sub(r" as (?:std|core)::(?:convert|default)::(?=(?:From|TryFrom|Default)[<>])",
+                  " as ", path)
+    return re.sub(r"\s+", "", path)
+
+
+def result_names(result, inventory=None, success=True):
+    expected = {impl_name(fn.proof_name or name): fn.proof_name or name
+                for name, fn in inventory.functions.items()
+                if (fn.proof_name or name).startswith("<")} if inventory else {}
+    modules = result["times-ms"]["smt"]["smt-run-module-times"]
+    return {expected.get(impl_name(f["def-path"]), canonical(f["def-path"]))
+            for m in modules for f in m.get("function-breakdown", [])
+            if f["success"] == success and (not success or f["mode:"] == "exec")}
+
+
+def success_names(result, inventory=None):
+    summary = result["verification-results"]
+    require(summary["is-verifying-entire-crate"] and summary["success"] and
+            summary["errors"] == 0, "PROOF-FAILED", "whole-crate verification failed")
+    return result_names(result, inventory)
+
+
+def drift(expected, rows):
+    by_name = {row["function"]: row for row in rows}
+    require(len(rows) == len(by_name), "INV-UNLISTED", "duplicate function in logic inventory")
+    for name in sorted(expected.keys() | by_name.keys()):
+        if name in expected:
+            fn = expected[name]
+            actual = fn.file
+        else:
+            actual = "missing function"
+        if name not in by_name:
+            yield f"{name}: no row, found {actual}"
+        else:
+            row = by_name[name]
+            recorded = row["file"]
+            if actual != recorded:
+                yield f"{name}: recorded {recorded}, found {actual}"
+
+
+def counts(rows):
+    deciding = [r for r in rows if r["kind"] == "deciding"]
+    return {
+        "functions": len(rows),
+        "deciding": len(deciding),
+        "proved": sum(r["status"] == "proved" for r in deciding),
+        "open": sum(r["status"] == OPEN for r in deciding),
+        "blocked": sum(r["status"] == BLOCKED for r in deciding),
+        "no decision": sum(row["kind"] == "no decision" for row in rows),
+        "unmarked": sum(row["status"] == "unmarked" for row in rows),
+        "verified statements": sum(r["status"] == "proved" for r in rows),
+    }
+
+
+def audit(inventory, rows, result=None):
+    expected = inventory.functions
+    by_name = {row["function"]: row for row in rows}
+    changes = list(drift(expected, rows))
+    require(not changes, "INV-UNLISTED", "function inventory mismatch\n" + "\n".join(changes))
+    verified = success_names(result, inventory) if result is not None else None
+    if verified is not None:
+        for name in verified - {fn.proof_name or name for name, fn in expected.items()}:
+            derived = re.fullmatch(r"<(.+?) as (?:std|core)::\w+::(\w+)>::(\w+)", name)
+            key = ((derived[1].split("<")[0].split("::")[-1], derived[3], derived[2])
+                   if derived else (name.split("::")[-2], name.split("::")[-1], "Default")
+                   if "::" in name else (name, name, ""))
+            require(key in inventory.derived, "INV-UNLISTED", "Verus found an unlisted executable " + name)
+    for row in rows:
+        name = row["function"]
+        fn = expected[name]
+        status = row["status"]
+        if status == "unmarked":
+            require(not fn.statement and not any(row[key] for key in ("predicate", "client", "control", "kind", "boundary")),
+                    "INV-MARKER", f"unmarked function carries obligations: {name}")
+            continue
+        require(status in MARKS and row["reason"].strip() and row["decision"].strip()
+                and row["kind"] in {"deciding", "no decision"}, "INV-MARKER", "missing decision " + name)
+        if row["kind"] == "deciding" or status in ("proved", CLAIM, OPEN, WRAPPER):
+            require(re.fullmatch(r"[\w:-]+", row["boundary"]), "BOUNDARY-MISSING", "missing boundary test " + name)
+        if row["kind"] == "no decision":
+            require(not fn.choice and status != OPEN, "INV-DECISION", "branch in no decision row " + name)
+        else:
+            require(status != "no decision", "INV-DECISION", "deciding row without a proof status " + name)
+        if status in ("proved", CLAIM):
+            require(fn.statement and row["predicate"] == fn.predicate, "PROOF-CLAIM", "missing statement " + name)
+            if verified is not None:
+                require((fn.proof_name or name) in verified, "PROOF-MISSING", "missing successful Verus check " + name)
+        else:
+            require(not fn.statement, "PROOF-CLAIM", "unreported statement " + name)
+        if status in ("proved", CLAIM, OPEN):
+            for key in ("predicate", "client", "control"):
+                require(re.fullmatch(r"[A-Za-z_][\w:]*" if key != "control" else r"[A-Za-z_][\w-]*", row[key]), "PROOF-CONTROLS", f"missing {key} {name}")
+        elif status == WRAPPER:
+            core = by_name.get(row["predicate"])
+            require(core and core["status"] in ("proved", CLAIM) and row["client"] == core["client"]
+                    and not row["control"], "PROOF-CLAIM", "missing verified core for " + name)
+        else:
+            require(not any(row[key] for key in ("predicate", "client", "control")),
+                    "PROOF-CONTROLS", "unexpected proof metadata " + name)

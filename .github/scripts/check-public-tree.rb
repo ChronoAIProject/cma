@@ -8,7 +8,8 @@ require "yaml"
 module PublicTree
   ROOT_FILES = %w[CLAUDE.md AGENTS.md CONTRIBUTING.md README.md LICENSE NOTICE .gitignore .dockerignore].freeze
   ROOT_DIRECTORIES = %w[.github api config web].freeze
-  SKILL_PATH = ".agents/skills/cma-crate-change/"
+  PLUGIN_FILES = %w[.agents/plugin.json .agents/.claude-plugin/plugin.json .agents/plugins/marketplace.json].freeze
+  SKILL_PATHS = %w[.agents/skills/implement/ .agents/skills/verify/].freeze
 
   def self.layout_violation(path)
     return "invalid repository path" if path.split("/", -1).any? { |part| part.empty? || part == "." || part == ".." }
@@ -16,9 +17,10 @@ module PublicTree
     first, separator, = path.partition("/")
     return nil if separator.empty? && ROOT_FILES.include?(first)
     return nil if !separator.empty? && ROOT_DIRECTORIES.include?(first)
-    return nil if path.start_with?(SKILL_PATH) && path.size > SKILL_PATH.size
+    return nil if PLUGIN_FILES.include?(path)
+    return nil if SKILL_PATHS.any? { |prefix| path.start_with?(prefix) && path.size > prefix.size }
 
-    first == ".agents" ? "only the CMA crate change skill is allowed under .agents" : "unlisted repository root path"
+    first == ".agents" ? "only the OpenChrono plugin is allowed under .agents" : "unlisted repository root path"
   end
 
   DOCKERFILES = %w[
@@ -74,7 +76,7 @@ module PublicTree
     files.split("\0").each do |path|
       source = File.join(root, path)
       next unless File.exist?(source) || File.symlink?(source)
-      reason = if File.symlink?(source) && path.start_with?(SKILL_PATH)
+      reason = if File.symlink?(source) && path.start_with?(".agents/") && !layout_violation(path)
         "skill symlinks are outside the tracked skill layout"
       elsif File.symlink?(source) && path.match?(/\.ya?ml\z/i)
         violation(path, "") || "YAML symlinks cannot be checked safely"

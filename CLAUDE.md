@@ -52,10 +52,13 @@ action supplies consent and admits the durable operation.
 Keep CI in `.github/`, the Rust workspace in `api/`, and the React project in
 `web/`. The switch registry schema and catalog live in `config/`.
 Root files are limited to `CLAUDE.md`, `AGENTS.md`, `CONTRIBUTING.md`, `README.md`,
-`LICENSE`, `NOTICE`, `.gitignore`, and `.dockerignore`. Keep project tooling and lockfiles below the root. The contributor skill at
-`.agents/skills/cma-crate-change/` is the only tracked tree under `.agents/`.
-It has this location so contributors and agents can discover and run the same
-crate change checks. Only these root files and directories are allowed.
+`LICENSE`, `NOTICE`, `.gitignore`, and `.dockerignore`. Keep tooling and lockfiles below the root.
+
+Keep the OpenChrono plugin in `.agents/` so contributors and agents can
+discover the same two skills. Only the plugin manifests, local marketplace
+entry and the `implement` and `verify` skill directories belong there.
+Both skills use the same local workspace check. Only the root files and
+directories listed here are allowed.
 
 ### 2.1 Terminology
 
@@ -607,7 +610,7 @@ selects the Web track. See [the frontend design system](web/design/SYSTEM.md).
 
 ## 9. Working rules for agents
 
-Use the [CMA crate change skill](.agents/skills/cma-crate-change/SKILL.md) for
+Use the [OpenChrono implement skill](.agents/skills/implement/SKILL.md) for
 all changes under `api/`. Read the charters of the crates you edit and call,
 then run the shared plan and check against the target commit. Surface refusal
 codes and review declarations in the pull request.

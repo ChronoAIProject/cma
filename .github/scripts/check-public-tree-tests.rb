@@ -51,12 +51,15 @@ class PublicTreeTests < Minitest::Test
     end
   end
 
-  def test_only_the_crate_change_skill_can_use_the_agents_root
-    %w[.agents/skills/cma-crate-change/SKILL.md .agents/skills/cma-crate-change/lib/cli.py].each do |path|
+  def test_only_the_openchrono_plugin_can_use_the_agents_root
+    %w[.agents/plugin.json .agents/.claude-plugin/plugin.json .agents/plugins/marketplace.json
+       .agents/skills/implement/SKILL.md .agents/skills/implement/implement
+       .agents/skills/verify/SKILL.md .agents/skills/verify/verify .agents/skills/verify/lib/cli.py].each do |path|
       assert_nil PublicTree.violation(path, ""), path
     end
-    %w[.agents .agents/README.md .agents/skills/other/SKILL.md .agents/skills/cma-crate-change-copy/SKILL.md].each do |path|
-      assert_equal "only the CMA crate change skill is allowed under .agents", PublicTree.violation(path, ""), path
+    %w[.agents .agents/README.md .agents/skills/other/SKILL.md .agents/skills/verify-copy/SKILL.md
+       .agents/plugins/other.json .agents/plugin.json/extra .agents/.claude-plugin/unused.json].each do |path|
+      assert_equal "only the OpenChrono plugin is allowed under .agents", PublicTree.violation(path, ""), path
     end
     assert_equal "unlisted repository root path", PublicTree.violation("scratch/report.txt", "")
     assert_equal "unlisted repository root path", PublicTree.violation("README.md/extra", "")
@@ -87,8 +90,8 @@ class PublicTreeTests < Minitest::Test
   end
 
   def test_layout_expects_canonical_file_names
-    %w[api/ api/../scratch/file web//data .agents/skills/cma-crate-change/.
-       .agents/skills/cma-crate-change/../other/SKILL.md].each do |path|
+    %w[api/ api/../scratch/file web//data .agents/skills/verify/.
+       .agents/skills/verify/../other/SKILL.md].each do |path|
       assert_equal "invalid repository path", PublicTree.violation(path, ""), path
     end
   end
@@ -98,16 +101,18 @@ class PublicTreeTests < Minitest::Test
       _out, error, status = Open3.capture3("git", "init", "--quiet", root)
       assert status.success?, error
       expected = {
-        ".agents/skills/cma-crate-change/lib/link.py" => "skill symlinks are outside the tracked skill layout",
-        ".agents/skills/other/SKILL.md" => "only the CMA crate change skill is allowed under .agents",
+        ".agents/plugin.json" => "skill symlinks are outside the tracked skill layout",
+        ".agents/skills/implement/link.py" => "skill symlinks are outside the tracked skill layout",
+        ".agents/skills/other/SKILL.md" => "only the OpenChrono plugin is allowed under .agents",
+        ".agents/skills/verify/lib/link.py" => "skill symlinks are outside the tracked skill layout",
         "extra.txt" => "unlisted repository root path",
         "infra/k8s.yaml" => "private repository path"
       }
-      paths = expected.keys + [".agents/skills/cma-crate-change/SKILL.md"]
+      paths = expected.keys + [".agents/skills/verify/SKILL.md"]
       paths.each do |path|
         source = File.join(root, path)
         FileUtils.mkdir_p(File.dirname(source))
-        if path.end_with?("link.py", "k8s.yaml")
+        if path.end_with?("link.py", "k8s.yaml", "plugin.json")
           File.symlink("absent", source)
         else
           File.write(source, "example\n")
