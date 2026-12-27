@@ -103,11 +103,19 @@ Use [placement](references/placement.md) for examples of caller-local customizat
 
 Declare cross-package inputs in the [product input map](data/product-inputs.json).
 List repository-relative files or directories in `shared_paths` for reads
-outside Cargo dependencies, including paths computed at run time. Record build
-programs, their source hashes, generated consumers and inputs in `build_programs`.
+outside Cargo dependencies. Include directory traversals and reads made
+through aliases, variables and helper functions. For example, when a test
+walks another package's fixtures, register the fixture directory so that a
+change to any file in it selects the test. Record build programs, their
+source hashes, generated consumers and inputs in `build_programs`.
+
 The planner also scans source literals and common path expressions. It cannot
-infer arbitrary control flow. Change a shared input alone and check the selected
-packages and images. Repeat with an unrelated input to check isolation.
+infer arbitrary control flow or paths computed at run time. Register paths
+assembled from constants, iterators, numeric fragments or formatting, and
+those read by custom macros, scripts or documentation examples. Include
+nested package directories reached through module lookup. Check the plan
+with a change to just one shared input. Confirm that the expected packages
+and images are selected. Repeat with an unrelated input to check isolation.
 
 ## 1. Classify functions
 

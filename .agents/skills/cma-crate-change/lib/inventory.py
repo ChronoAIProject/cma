@@ -50,8 +50,14 @@ def rustdoc(data):
     def path(key):
         return data["paths"][str(key)]["path"][1:]
 
-    declared, derived, derived_sites = {}, set(), {}
+    declared, derived_sites = {}, {}
     methods = {}
+
+    def identity(item):
+        definition = item["path"]
+        return "::".join(definition[1:]) if item["crate_id"] == 0 else "::" + "::".join(definition)
+
+    external_names = Counter(crate["name"] for crate in data["external_crates"].values())
     for item in local:
         fn = item["inner"].get("function")
         if fn and fn["has_body"] and str(item["id"]) in data["paths"]:
@@ -72,23 +78,24 @@ def rustdoc(data):
             if "function" not in method["inner"]:
                 continue
             type_info = impl["for"].get("resolved_path")
-            owner = path(type_info["id"]) if type_info else []
             trait = impl["trait"]
             if "automatically_derived" in item["attrs"]:
-                if owner and trait:
-                    trait_name = trait["path"].split("::")[-1]
-                    derived.add((owner[-1], method["name"], trait_name))
-                    span = item["span"]
-                    key = (tuple(owner), trait_name, method["name"])
-                    derived_sites.setdefault(key, []).append(span)
+                owner_path = data["paths"].get(str(type_info["id"])) if type_info else None
+                trait_path = data["paths"].get(str(trait["id"])) if trait else None
+                require(owner_path and owner_path["crate_id"] == 0 and trait_path
+                        and (trait_path["crate_id"] == 0 or external_names[trait_path["path"][0]] == 1),
+                        "INV-COMPILER", "unresolved derived impl identity for " + method["name"])
+                key = (identity(owner_path), identity(trait_path), method["name"])
+                derived_sites.setdefault(key, []).append((method["id"], item["span"]))
                 continue
+            owner = path(type_info["id"]) if type_info else []
             # Keep Rustdoc's use-site span and trait type for disambiguating HIR
             # items. The HIR supplies the module owning the impl.
             begin = method["span"]["begin"]
             key = (owner[-1] if owner else "", method["name"])
             entry = (method, (method["span"]["filename"], *begin), trait, impl["for"])
             methods.setdefault(key, []).append(entry)
-    return declared, derived, methods, derived_sites
+    return declared, methods, derived_sites
 
 
 # rustdoc omits block-local functions and reports the invocation for a macro.
@@ -96,6 +103,9 @@ def rustdoc(data):
 OWNER = re.compile(r"^DefId\(0:\d+ ~ \w+\[\w+\]::(.+?)\) => OwnerNodes \{$")
 SPAN = re.compile(r"^span: (.+?):(\d+):(\d+): (\d+):(\d+) \(#(\d+)\),$")
 DEF = re.compile(r"^DefId\((\d+):\d+ ~ (\w+)\[\w+\](?:::(.+?))?\),$")
+DERIVE_EXPANSION = re.compile(r"^(crate\d+::\{\{expn\d+\}\}): .* kind: Macro\(Derive, ", re.MULTILINE)
+SYNTAX_CONTEXT = re.compile(r"^#(\d+): parent: #\d+, outer_mark: \((crate\d+::\{\{expn\d+\}\}), \w+\)$",
+                            re.MULTILINE)
 CHOICE = re.compile(r"\b(?:kind: (?:If|Match|Loop)\(|node: (?:Lt|Gt|Ge|Le|Eq|Ne|And|Or),"
                     r"|ident: (?:contains|then|then_some|ok_or|is_some_and|div_euclid|rem_euclid)#)")
 
@@ -208,30 +218,54 @@ def impl_type(spelling, resolved):
     return spelling
 
 
-def expanded(stream, src, data):
-    docs, derived, methods, derived_sites = rustdoc(data)
-    inventory = Inventory(derived=derived)
+def derive_contexts(expansion):
+    """Read rustc's hygiene report, which distinguishes derives from other macros."""
+    _, marker, report = expansion.rpartition("\n/*\nExpansions:\n")
+    expansions, separator, contexts = report.partition("\nSyntaxContexts:\n")
+    require(marker and separator and contexts.rstrip().endswith("*/"),
+            "INV-COMPILER", "missing compiler hygiene report")
+    derives = set(DERIVE_EXPANSION.findall(expansions))
+    return {int(context) for context, origin in SYNTAX_CONTEXT.findall(contexts) if origin in derives}
+
+
+def expanded(stream, src, data, derive_spans):
+    docs, methods, derived_sites = rustdoc(data)
+    inventory = Inventory()
     items = hir_items(stream)
+    impl_counts = Counter((item.self_def, item.trait_def) for item in items.values()
+                          if item.kind == "Impl" and item.self_def and item.trait_def)
+    unmatched_derived = {uid for matches in derived_sites.values() for uid, _ in matches}
+
     @cache
     def generated_method(owner, method):
-        # A derive can preserve an input span for the impl token. A nested
-        # derive may instead point at the macro definition in HIR while
-        # rustdoc spans the invocation, including the receiver type.
+        # An impl token may have an input span. Require derive provenance of
+        # the method itself. A user macro can set automatically_derived.
         item = items.get(owner)
         if not item or item.kind != "Impl" or not item.span:
             return False
-        receiver = item.self_type
-        if not (item.span.context or (receiver and receiver.context)):
+        function = items.get(owner + "::" + method)
+        if not function or not function.span or function.span.context not in derive_spans:
             return False
-        key = (tuple(item.self_def.split("::")), item.trait_def.rsplit("::", 1)[-1], method)
-        for site in derived_sites.get(key, ()):
-            if item.span.site == (site["filename"], *site["begin"]):
-                return True
-            if (receiver and receiver.file == site["filename"]
-                    and tuple(site["begin"]) <= (receiver.start, receiver.column)
-                    and (receiver.end, receiver.end_column) <= tuple(site["end"])):
-                return True
-        return False
+        receiver = item.self_type
+        identity = (item.self_def, item.trait_def)
+        matches = derived_sites.get((*identity, method), ())
+        overlapping = [uid for uid, site in matches
+                       if item.span.site == (site["filename"], *site["begin"])
+                       or (receiver and receiver.file == site["filename"]
+                           and tuple(site["begin"]) <= (receiver.start, receiver.column)
+                           and (receiver.end, receiver.end_column) <= tuple(site["end"]))]
+        # rustdoc can report the invocation span for a derive inside a macro,
+        # while HIR reports the definition span for a fixed receiver name.
+        # Require a unique expanded impl for the exact compiler identities.
+        if not overlapping and impl_counts[identity] == 1 and len(matches) == 1:
+            overlapping = [matches[0][0]]
+        if not overlapping:
+            return False
+        require(len(overlapping) == 1 and overlapping[0] in unmatched_derived,
+                "INV-COMPILER", "ambiguous derived method " + owner + "::" + method)
+        unmatched_derived.remove(overlapping[0])
+        inventory.derived.add((item.self_def.rsplit("::", 1)[-1], method, item.trait_def.rsplit("::", 1)[-1]))
+        return True
 
     matched = set()
     method_groups = {}
@@ -344,6 +378,11 @@ def expanded(stream, src, data):
     missing = [name for name, item in docs.items() if item["id"] not in matched]
     missing += [str(entries[0][0]["name"]) for entries in methods.values()
                 if any(entry[0]["id"] not in matched for entry in entries)]
+    require(not unmatched_derived, "INV-COMPILER",
+            "unmatched derived methods: " + ", ".join(sorted(
+                f"{owner} as {trait}::{method}"
+                for (owner, trait, method), matches in derived_sites.items()
+                if any(uid in unmatched_derived for uid, _ in matches))))
     require(not missing and inventory.functions, "INV-COMPILER",
             f"rustc and rustdoc disagree: {sorted(missing)}")
     return inventory
@@ -402,11 +441,14 @@ def compile_inventory(crate, target):
                         "--document-private-items", "--document-hidden-items", "-o", folder],
                        cwd=crate, env=env, timeout=180, check=True)
         data = json.loads((Path(folder) / (target.name + ".json")).read_text())
+        expansion = subprocess.run(["rustc", *args, "-Zunpretty=expanded,hygiene"], stdout=subprocess.PIPE,
+                                   cwd=crate, env=env, timeout=180, check=True, text=True)
+        derive_spans = derive_contexts(expansion.stdout)
         with tempfile.TemporaryFile(mode="w+") as stream:
             subprocess.run(["rustc", *args, "-Zunpretty=hir-tree"], stdout=stream,
                            cwd=crate, env=env, timeout=180, check=True)
             stream.seek(0)
-            return expanded(stream, crate / "src", data)
+            return expanded(stream, crate / "src", data, derive_spans)
 
 
 def spec_identity(path):

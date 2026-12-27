@@ -82,10 +82,10 @@ EXPECTED = {
 
 
 class CompilerInventoryTests(unittest.TestCase):
-    def inspect(self, crate, code):
+    def inspect(self, crate, code, args=()):
         (crate / "src").mkdir()
         (crate / "src/lib.rs").write_text(code, encoding="utf-8")
-        return compile_inventory(crate, Target("local_items", "lib", "src/lib.rs", "2021"))
+        return compile_inventory(crate, Target("local_items", "lib", "src/lib.rs", "2021", list(args)))
 
     def test_local_identities_survive_impl_reordering_and_line_moves(self):
         with TemporaryDirectory() as folder:
@@ -183,6 +183,240 @@ declare!(
                 (name, method, trait) for name in ("One", "Two")
                 for method, trait in (("clone", "Clone"), ("fmt", "Debug"))
             })
+
+    def test_fixed_receiver_macro_derive_has_a_different_span_from_rustdoc(self):
+        with TemporaryDirectory() as folder:
+            inventory = self.inspect(Path(folder), """
+macro_rules! declare {
+    () => {
+        #[derive(Clone, Debug)]
+        pub struct FixedName;
+    };
+}
+declare!();
+
+impl std::fmt::Display for FixedName {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("fixed")
+    }
+}
+""")
+            self.assertEqual(set(inventory.functions), {"FixedName::fmt"})
+            self.assertEqual(inventory.derived, {
+                ("FixedName", "clone", "Clone"), ("FixedName", "fmt", "Debug"),
+            })
+
+    def test_nested_macro_cannot_hide_an_authored_impl_with_a_derive_marker(self):
+        with TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(Refusal, "ambiguous method .*::fmt"):
+                self.inspect(Path(folder), """
+macro_rules! authored {
+    () => {
+        #[automatically_derived]
+        impl std::fmt::Display for Fixed {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                if true { f.write_str("yes") } else { f.write_str("no") }
+            }
+        }
+    };
+}
+macro_rules! declare {
+    () => {
+        #[derive(Debug)]
+        pub struct Fixed;
+    };
+}
+declare!();
+macro_rules! nested_authored { () => { authored!(); }; }
+nested_authored!();
+pub fn visible() {}
+""")
+
+    def test_function_macro_call_site_is_insufficient_derive_evidence(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "provider.rs").write_text("""
+extern crate proc_macro;
+use proc_macro::TokenStream;
+#[proc_macro]
+pub fn authored(_: TokenStream) -> TokenStream {
+    r#"
+        #[automatically_derived]
+        impl std::fmt::Display for Key {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("user")
+            }
+        }
+    "#.parse().unwrap()
+}
+""", encoding="utf-8")
+            env = dict(os.environ, RUSTUP_TOOLCHAIN=RUST["proof"])
+            command = ["rustc", "--crate-type", "proc-macro", "--crate-name", "provider",
+                       "--edition", "2021", "provider.rs"]
+            library = subprocess.check_output([*command, "--print", "file-names"],
+                                              cwd=root, env=env, timeout=30, text=True).strip()
+            subprocess.run(command, check=True, cwd=root, env=env, timeout=30)
+            with self.assertRaisesRegex(Refusal, "ambiguous method .*::fmt"):
+                self.inspect(root, "pub struct Key;\nprovider::authored!();\npub fn visible() {}\n",
+                             ["--extern", f"provider={library}"])
+
+    def test_imported_macro_uses_derive_provenance(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "provider.rs").write_text("""
+#[macro_export]
+macro_rules! declare {
+    ($($user_impl:tt)*) => {
+        #[derive(Clone, Debug)]
+        pub struct Imported;
+        $($user_impl)*
+    };
+}
+
+#[macro_export]
+macro_rules! with_marked_impl {
+    () => {
+        pub struct Imported;
+        #[automatically_derived]
+        impl std::fmt::Display for Imported {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("authored in provider")
+            }
+        }
+    };
+}
+""", encoding="utf-8")
+            env = dict(os.environ, RUSTUP_TOOLCHAIN=RUST["proof"])
+            subprocess.run(["rustc", "--crate-type", "lib", "--crate-name", "provider",
+                            "--edition", "2021", "provider.rs"], check=True, cwd=root, env=env, timeout=30)
+            good, marked = root / "good", root / "marked"
+            good.mkdir()
+            marked.mkdir()
+            dependency = ["--extern", f"provider={root / 'libprovider.rlib'}"]
+            inventory = self.inspect(good, """
+provider::declare! {
+    impl std::fmt::Display for Imported {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("authored locally")
+        }
+    }
+}
+""", dependency)
+            self.assertEqual(set(inventory.functions), {"Imported::fmt"})
+            self.assertEqual(inventory.derived, {
+                ("Imported", "clone", "Clone"), ("Imported", "fmt", "Debug"),
+            })
+            with self.assertRaisesRegex(Refusal, "ambiguous method .*::fmt"):
+                self.inspect(marked, "provider::with_marked_impl!();\npub fn visible() {}\n", dependency)
+
+    def test_same_trait_spelling_in_distinct_modules_and_macro(self):
+        with TemporaryDirectory() as folder:
+            inventory = self.inspect(Path(folder), """
+#![allow(dead_code)]
+mod another {
+    #[derive(Debug)]
+    pub struct Key;
+    pub trait Debug { fn fmt(&self) -> bool; }
+    impl Debug for Key {
+        fn fmt(&self) -> bool { true }
+    }
+}
+mod nested {
+    pub trait Debug { fn fmt(&self) -> bool; }
+    macro_rules! declare {
+        ($name:ident) => {
+            #[derive(Debug)]
+            pub struct $name;
+            impl Debug for $name {
+                fn fmt(&self) -> bool { false }
+            }
+        };
+    }
+    declare!(Key);
+}
+""")
+            self.assertEqual(set(inventory.functions), {"another::Key::fmt", "nested::Key::fmt"})
+            self.assertIn("false", inventory.functions["nested::Key::fmt"].text)
+
+    def test_ambiguous_user_methods_at_one_macro_definition_refuse_inventory(self):
+        with TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(Refusal, "ambiguous method .*::fmt"):
+                self.inspect(Path(folder), """
+#![allow(dead_code)]
+#[derive(Debug)]
+pub struct Key;
+mod left { pub trait Debug { fn fmt(&self) -> bool; } }
+mod right { pub trait Debug { fn fmt(&self) -> bool; } }
+macro_rules! authored {
+    ($name:path, $value:literal) => {
+        impl $name for Key {
+            fn fmt(&self) -> bool { $value }
+        }
+    };
+}
+authored!(left::Debug, true);
+authored!(right::Debug, false);
+""")
+
+    def test_generic_derive_does_not_hide_an_authored_generic_method(self):
+        with TemporaryDirectory() as folder:
+            inventory = self.inspect(Path(folder), """
+macro_rules! declare {
+    () => {
+        #[derive(Clone, Debug)]
+        pub struct Key<T>(T);
+    };
+}
+declare!();
+impl<T> Key<T> {
+    pub fn value(&self) -> bool { false }
+}
+""")
+            self.assertEqual(set(inventory.functions), {"Key::value"})
+            self.assertEqual(inventory.derived, {("Key", "clone", "Clone"), ("Key", "fmt", "Debug")})
+
+    def test_unresolved_impl_receiver_alias_refuses_inventory(self):
+        with TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(Refusal, "ambiguous method .*::value"):
+                self.inspect(Path(folder), """
+#[derive(Debug)]
+pub struct Key<T>(T);
+pub type Alias = Key<u8>;
+impl Alias {
+    pub fn value(&self) -> bool { self.0 == 1 }
+}
+""")
+
+    def test_synthetic_and_blanket_impls_never_supply_derive_evidence(self):
+        with TemporaryDirectory() as folder:
+            inventory = self.inspect(Path(folder), """
+#[derive(Clone)]
+pub struct Key;
+impl std::fmt::Display for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("user")
+    }
+}
+impl Key {
+    pub fn type_id(&self) -> bool { true }
+    pub fn to_string(&self) -> String { String::from("user") }
+}
+""")
+            self.assertEqual(set(inventory.functions), {"Key::fmt", "Key::type_id", "Key::to_string"})
+            self.assertEqual(inventory.derived, {("Key", "clone", "Clone")})
+
+    def test_unresolved_authored_blanket_impl_refuses_inventory(self):
+        with TemporaryDirectory() as folder:
+            with self.assertRaisesRegex(Refusal, "ambiguous method .*::value"):
+                self.inspect(Path(folder), """
+#[derive(Debug)]
+pub struct Key;
+pub trait Explicit { fn value(&self) -> bool; }
+impl<T> Explicit for T {
+    fn value(&self) -> bool { false }
+}
+fn visible() {}
+""")
 
     def test_shared_macro_span_needs_one_exact_typed_receiver(self):
         one = Function("api.rs", 2, 2, 2, "", receiver="a::Key")

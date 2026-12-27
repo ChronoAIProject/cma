@@ -30,17 +30,28 @@ class NestedPackages(unittest.TestCase):
                           "kind": ["lib"], "crate_types": ["lib"], "edition": "2021"}
                 package = {"name": "child", "version": "0.1.0", "id": identity,
                            "manifest_path": str(crate / "Cargo.toml"), "targets": [target]}
+                build_dir = workspace / "target"
+                unit = build_dir / "debug/build/child/unit"
+                (unit / "out").mkdir(parents=True)
+                (unit / "fingerprint").mkdir()
+                output = unit / "out/libchild.rlib"
+                output.touch()
+                marker = unit / "fingerprint/lib-child"
+                marker.write_text("0100000000000000")
+                marker.with_suffix(".json").write_text(json.dumps({"deps": [], "features": "[]", "rustflags": []}))
                 metadata = {"packages": [package], "workspace_root": str(workspace),
+                            "build_directory": str(build_dir),
                             "workspace_members": [identity],
                             "resolve": {"nodes": [{"id": identity, "deps": []}]}}
                 artifact = {"reason": "compiler-artifact", "package_id": identity, "target": target,
-                            "features": [], "filenames": []}
-                return package, json.dumps(metadata), json.dumps(artifact)
+                            "features": [], "filenames": [str(output)]}
+                build = [artifact, {"reason": "build-finished", "success": True}]
+                return package, json.dumps(metadata), "\n".join(map(json.dumps, build))
 
             candidate, candidate_metadata, candidate_build = cargo_messages(current, api)
             base, base_metadata, base_build = cargo_messages(previous, snapshot / "api")
             outputs = [base_metadata, base_build, candidate_metadata, candidate_build]
-            results = [subprocess.CompletedProcess([], 0, output) for output in outputs]
+            results = [subprocess.CompletedProcess([], 0, output, stderr="") for output in outputs]
             checkout = SimpleNamespace(api=api, root=api.parent)
             selected = Selection("base", "head", [], ["child"], ["child"], [], False, "fixture")
             session = Session(checkout, {"child": candidate}, selected, "crate-comparison")

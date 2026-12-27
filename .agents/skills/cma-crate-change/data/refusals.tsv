@@ -37,7 +37,7 @@ PROOF-FAILED	A proof, client or expected negative result could not be establishe
 PROOF-CLIENT	A proof, client or expected negative result could not be established.	Bind the predicate to a unique client assertion and verify the client separately and with the crate.
 PROOF-CONTROLS	A proof, client or expected negative result could not be established.	Supply exactly the registered body and definition patches and any required open statement.
 PROOF-NEG-SPAN	A proof, client or expected negative result could not be established.	Regenerate the patch against current source. Change only the registered body or definition.
-PROOF-NEG-NOT-REJECTED	A proof, client or expected negative result could not be established.	Make the patch compile and fail its own registered postcondition or client assertion.
+PROOF-NEG-NOT-REJECTED	The control did not establish its registered proof failure.	Check the diagnostic. Resolve resource exhaustion or incomplete output first, then rerun the pinned proofs phase and confirm the failure at the registered site and function.
 PROOF-OPEN-EXAMPLE	A proof, client or expected negative result could not be established.	Supply a concrete example that passes on the original body and fails on the changed body.
 MUT-ZERO-SELECTED	A mutation run could not establish its required result.	Check workspace-relative paths and inspect the changed bodies for missing mutation candidates.
 MUT-FAILED	A mutation run could not establish its required result.	Install the supported cargo-mutants version and check the workspace-relative diff.

@@ -16,7 +16,11 @@ import tarfile
 from tempfile import TemporaryDirectory, TemporaryFile
 
 import lock_scope
-from source_paths import assembled, grep_rows, rust_sources
+from source_paths import (
+    CARGO_MANIFEST, DIRECTORY_MANIFEST, DIRECTORY_ORIGINS, DIRECTORY_PACKAGE,
+    MANIFEST_DIR, OUT_DIR, PACKAGE_DIRECTORY, SOURCE_DIRECTORIES,
+    assembled, documentation_blocks, grep_rows, rust_sources,
+)
 from refusals import require
 
 LOCK = "api/Cargo.lock"
@@ -128,13 +132,18 @@ class Graph:
         self.reverse = defaultdict(set)
         self.production = defaultdict(set)
         self.build_scripts = set()
+        self.target_sources = set()
         root = checkout.root.resolve()
         for name, package in packages.items():
             directory = Path(package["manifest_path"]).parent.resolve().relative_to(root).as_posix()
             require(directory not in self.directories, "INPUT-FORMAT", f"Duplicate package directory {directory}")
             self.directories[directory] = name
-            self.build_scripts.update(Path(target["src_path"]).resolve().relative_to(root).as_posix()
-                                      for target in package["targets"] if "custom-build" in target["kind"])
+            for target in package["targets"]:
+                source = Path(target["src_path"]).resolve()
+                if source.is_relative_to(root):
+                    self.target_sources.add(source.relative_to(root).as_posix())
+                if "custom-build" in target["kind"]:
+                    self.build_scripts.add(source.relative_to(root).as_posix())
         known_paths = {(checkout.root / path).resolve(): name for path, name in self.directories.items()}
         for caller, package in packages.items():
             for dependency in package["dependencies"]:
@@ -166,66 +175,188 @@ TOKEN_LITERAL = re.compile(r"/?" + SOURCE_SUFFIX)
 QUOTED_LITERAL = re.compile(r'\'"\'|"((?:[^"\\]|\\.)*)"')
 # Rust strings arrive decoded. A backslash can be part of a Unix filename.
 QUOTED_PATH = re.compile(r"/?(?:[^/]+/)+(?:src|tests)[^/]*(?:/.*)?", re.S)
-INCLUDE_PREFIX = re.compile(r"\binclude(?:_str|_bytes)?\s*!\s*[(\[{]\s*(?:r#*)?$")
+NON_RUST_CANDIDATES = r"""/['"]?(src|tests)|\\u[[:xdigit:]]{4}"""
+PYTHON_LITERAL = re.compile(r"""((?:'(?:[^'\\]|\\.)*')|(?:"(?:[^"\\]|\\.)*"))""")
+DOCUMENT_QUOTE = re.compile(r"""`([^`\n]+)`|"((?:[^"\\]|\\.)*)"|(?<!\w)'([^'\n]+)'""")
+DOCUMENT_PREFIX = re.compile(r"(?:api/)?crates/|\.\./")
+DOCUMENT_SOURCE = re.compile(r"(?:^|/)(?:src|tests)(?:/|$)")
+SHELL_PART = r"""[^\s"'\\;&|<>()]+|\\.|"(?:[^"\\]|\\.)*"|'[^']*'"""
+SHELL_WORD = re.compile(rf"(?:{SHELL_PART})+")
+SHELL_COMPONENT = re.compile(SHELL_PART)
+SHELL_ASSIGNMENT = re.compile(r"^(?:[A-Za-z_]\w*|--?[\w-]+)=")
 
 
 def _tokens(line):
     for pattern in (PATH_FRAGMENT, TOKEN_LITERAL):
         for match in pattern.finditer(line):
-            yield match.group(), False
+            item = match.group()
+            yield item.removesuffix(".") if item.endswith(".rs.") else item
 
 
-def _quoted_items(item, direct):
+def _quoted_items(item, *, prose=True):
     if "://" in item:
         item = item.split("://", 1)[1].lstrip("/").partition("?")[0].partition("#")[0]
     if not QUOTED_PATH.fullmatch(item):
         yield from _tokens(item)
         return
-    if (re.search(r"\.rs\s.+?/(?:src|tests)(?:/|$)", item)
-            or (not item.endswith(".rs") and re.search(r"(?:\.rs|/(?:src|tests))\s", item))):
+    if prose and (re.search(r"\.rs\s.+?/(?:src|tests)(?:/|$)", item)
+                  or (not item.endswith(".rs") and re.search(r"(?:\.rs|/(?:src|tests))\s", item))):
         yield from _tokens(item)
-    if {"src", "tests"}.intersection(item.split("/")):
-        yield item, direct
+    if SOURCE_DIRECTORIES.intersection(item.split("/")):
+        yield item
+
+
+def _shell_items(line):
+    for word in SHELL_WORD.finditer(line):
+        raw = word.group()
+        if raw.startswith("#"):
+            break
+        parts = []
+        for part in SHELL_COMPONENT.findall(raw):
+            if part.startswith("'"):
+                parts.append(part[1:-1])
+            elif part.startswith('"'):
+                parts.append(re.sub(r'\\([\\$`"])', r'\1', part[1:-1]))
+            else:
+                parts.append(part.removeprefix("\\"))
+        decoded = "".join(parts)
+        yield from _quoted_items(decoded, prose=False)
+        if SHELL_ASSIGNMENT.match(raw):
+            rhs = decoded.split("=", 1)[1]
+            if rhs:
+                yield from _quoted_items(rhs, prose=False)
 
 
 def _literal_items(reader, line):
-    # Keep quoted filenames with spaces or punctuation intact.
+    if reader.endswith(".sh"):
+        yield from _shell_items(line)
+        return
     start = 0
-    for quoted in QUOTED_LITERAL.finditer(line):
-        item = quoted.group(1)
-        if not item:
+    python = reader.endswith(".py")
+    pattern = PYTHON_LITERAL if python else QUOTED_LITERAL
+    for quoted in pattern.finditer(line):
+        item = quoted.group()[1:-1] if python else quoted.group(1)
+        if item is None:
             continue
         yield from _tokens(line[start:quoted.start()])
         start = quoted.end()
-        if reader.endswith(".json") and not item.endswith(".rs"):
-            item = item.partition("# ")[0].rstrip()
-        yield from _quoted_items(item, bool(INCLUDE_PREFIX.search(line[:quoted.start()])))
+        if reader.endswith(".json"):
+            try:
+                item = json.loads(quoted.group())
+            except json.JSONDecodeError:
+                pass
+            if not item.endswith(".rs"):
+                item = item.partition("# ")[0].rstrip()
+        yield from _quoted_items(item, prose=not reader.endswith(".json"))
     yield from _tokens(line[start:])
+
+
+def _documentation_items(text, *, inside_quote=False):
+    start = 0
+    for quoted in DOCUMENT_QUOTE.finditer(text):
+        yield from _tokens(text[start:quoted.start()])
+        start = quoted.end()
+        span, double, single = quoted.groups()
+        if span is not None:
+            reference = DOCUMENT_PREFIX.search(span)
+            if reference and re.search(r"\s", span[:reference.start()]):
+                if inside_quote:
+                    yield from _tokens(span)
+                else:
+                    yield from _documentation_items(span, inside_quote=True)
+            else:
+                yield from _quoted_items(span, prose=False)
+            continue
+        item = double.replace(r'\"', '"') if double is not None else single
+        reference = DOCUMENT_PREFIX.search(item)
+        if reference and re.search(r"\s|`", item[:reference.start()]):
+            # Quoted prose can contain its own code spans or quoted filenames.
+            if inside_quote:
+                yield from _tokens(item)
+            else:
+                yield from _documentation_items(item, inside_quote=True)
+        else:
+            yield from _quoted_items(item, prose=False)
+    yield from _tokens(text[start:])
 
 
 def _read_items(proc, revision):
     for reader, line in grep_rows(proc.stdout, revision):
-        for item, direct in set(_literal_items(reader, line.rstrip("\r\n"))):
-            yield reader, item, direct
+        for item in set(_literal_items(reader, line.rstrip("\r\n"))):
+            yield reader, item, None
 
 
-def _rust_items(sources):
+def _comment_paths(comment):
+    for executable, block in documentation_blocks(comment):
+        if executable:
+            for value, origin in assembled(block, []):
+                # An executable example with an unresolved include needs the
+                # same conservative comparison as an ordinary Rust source.
+                if value is None or origin:
+                    yield value, origin
+                elif "/src" in value or "/tests" in value:
+                    for item in _quoted_items(value):
+                        yield item, None
+        else:
+            for item in _documentation_items(block):
+                if DOCUMENT_PREFIX.search(DOCUMENT_SOURCE.split(item, maxsplit=1)[0] + "/"):
+                    yield item, None
+
+
+def _rust_items(sources, graph):
     for reader, text in sources:
         comments = []
-        for value, direct in assembled(text, comments):
-            if value is None or value.startswith("\0OUT_DIR/"):
-                yield reader, value, direct
-            elif value in {"src", "tests", "/src", "/tests"}:
-                yield reader, value, direct
+        filename = posixpath.basename(reader)
+        crate_root = reader in graph.target_sources or filename in {"lib.rs", "main.rs", "mod.rs"}
+        inline_base = "" if crate_root else filename.removesuffix(".rs")
+        for value, origin in assembled(text, comments, inline_base=inline_base):
+            if value is None or origin or value.startswith(OUT_DIR + "/"):
+                yield reader, value, origin
             elif "/src" in value or "/tests" in value:
-                for item, relative in _quoted_items(value, direct):
-                    yield reader, item, relative
-        # Keep explicit workspace and parent references in documentation.
-        # Fragments of commented-out expressions are not manifest-relative reads.
+                for item in _quoted_items(value):
+                    yield reader, item, None
+        # Keep explicit workspace and parent references in comments.
         for comment in comments:
-            for item, _ in _literal_items(reader, comment):
-                if "crates/" in item or "../" in item:
-                    yield reader, item, False
+            for item, origin in _comment_paths(comment):
+                yield reader, item, origin
+
+
+def _exact_path(root, reader, manifest, item, origin):
+    if origin in {CARGO_MANIFEST, DIRECTORY_MANIFEST}:
+        if manifest:
+            return posixpath.normpath(manifest + item.removeprefix(MANIFEST_DIR))
+    elif item.startswith("/"):
+        absolute = posixpath.normpath(item)
+        if underneath(absolute, root):
+            return posixpath.relpath(absolute, root)
+    elif directory := manifest if origin in {PACKAGE_DIRECTORY, DIRECTORY_PACKAGE} else posixpath.dirname(reader):
+        return posixpath.normpath(posixpath.join(directory, item))
+
+
+def _fragment_paths(reader, manifest, item):
+    # Text references may name a workspace, manifest or source-relative fragment.
+    stripped = item.lstrip("/")
+    if not SOURCE_DIRECTORIES.intersection(stripped.split("/")):
+        return
+    source = posixpath.dirname(reader)
+    if manifest:
+        yield posixpath.normpath(posixpath.join(manifest, stripped))
+    if not item.startswith("/"):
+        yield posixpath.normpath(posixpath.join(source, item))
+    parts = stripped.split("/")
+    for index, part in enumerate(parts):
+        if part.endswith("crates") and index + 1 < len(parts):
+            yield posixpath.normpath("api/crates/" + "/".join(parts[index + 1:]))
+        elif part == ".." and (index == 0 or parts[index - 1] != ".."):
+            suffix = "/".join(parts[index:])
+            yield posixpath.normpath(posixpath.join(source, suffix))
+            if manifest:
+                yield posixpath.normpath(posixpath.join(manifest, suffix))
+            tail = suffix
+            while tail.startswith("../"):
+                tail = tail.removeprefix("../")
+            if tail:
+                yield posixpath.normpath("api/crates/" + tail)
 
 
 def literal_reads(checkout, revision, graph, *, readers=None):
@@ -233,55 +364,45 @@ def literal_reads(checkout, revision, graph, *, readers=None):
     directories = {name: directory for directory, name in graph.directories.items()}
     revisions = (revision,) if revision is not None else ()
     with selection_index(checkout) if revision is None else nullcontext() as env:
-        proc = checkout.git("grep", "-IzE", r"/(src|tests)", *revisions, "--", "api/crates",
+        proc = checkout.git("grep", "-IzE", NON_RUST_CANDIDATES, *revisions, "--", "api/crates",
                             ":(exclude)api/crates/**/*.rs", env=env, check=False, text=False)
         sources = rust_sources(checkout, revision, readers=readers, env=env)
     require(proc.returncode in (0, 1), "INPUT-FORMAT",
             f"Cannot inspect shared paths at {revision or 'the working tree'}")
     result = set()
-    for reader, item, direct in chain(_read_items(proc, revision), _rust_items(sources)):
+    root = checkout.root.resolve().as_posix()
+    for reader, item, origin in chain(_read_items(proc, revision), _rust_items(sources, graph)):
         if readers is not None and reader not in readers:
             continue
         if item is None:
             return {"api/crates"}
-        if item.startswith("\0OUT_DIR/"):
+        if item.startswith(OUT_DIR + "/"):
             # Selection verifies generated inputs against the build program map below.
             if ".." in item.split("/"):
                 return {"api/crates"}
             continue
-        if item.endswith(".rs."):
-            item = item[:-1]
-        if not {"src", "tests"}.intersection(item.split("/")):
-            continue
         owner = graph.owner(reader)
         manifest = directories.get(owner)
-        # Resolve manifest-relative, file-relative, embedded crates/ and ../
-        # path literals, keeping only targets owned by a different workspace package.
-        stripped = item.lstrip("/")
-        parts = stripped.split("/")
-        paths = set()
-        if manifest and not direct:
-            paths.add(posixpath.normpath(posixpath.join(manifest, stripped)))
-        if not item.startswith("/"):
-            paths.add(posixpath.normpath(posixpath.join(posixpath.dirname(reader), item)))
-        for index, part in enumerate(parts):
-            if part.endswith("crates") and index + 1 < len(parts):
-                paths.add(posixpath.normpath("api/crates/" + "/".join(parts[index + 1:])))
-            elif part == ".." and (index == 0 or parts[index - 1] != ".."):
-                suffix = "/".join(parts[index:])
-                paths.add(posixpath.normpath(posixpath.join(posixpath.dirname(reader), suffix)))
-                if manifest and not direct:
-                    paths.add(posixpath.normpath(posixpath.join(manifest, suffix)))
-                tail = suffix
-                while tail.startswith("../"):
-                    tail = tail.removeprefix("../")
-                if tail:
-                    paths.add(posixpath.normpath("api/crates/" + tail))
+        if origin:
+            target = _exact_path(root, reader, manifest, item, origin)
+            directory_read = origin in DIRECTORY_ORIGINS
+            if directory_read and target == ".":
+                result.update(child for child, name in graph.directories.items() if name != owner)
+                continue
+            foreign_dir = target in graph.directories and graph.directories[target] != owner
+            nested_dir = directory_read and target and any(
+                name != owner and underneath(child, target) for child, name in graph.directories.items()
+            )
+            if not target or not (SOURCE_DIRECTORIES.intersection(target.split("/")) or foreign_dir or nested_dir):
+                continue
+            paths = (target,)
+        else:
+            paths = set(_fragment_paths(reader, manifest, item))
         for path in paths:
             target = graph.owner(path)
             if target is not None and target != owner:
                 result.add(path)
-            elif target is not None:
+            elif target is not None or origin in DIRECTORY_ORIGINS:
                 # A directory read can cover sources of a member under its own package.
                 result.update(child for child, name in graph.directories.items()
                               if name != owner and underneath(child, path))

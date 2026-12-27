@@ -132,6 +132,21 @@ exports, responsibilities and dependency edges. See [placement](placement.md).
 **Inventory.** In `inventory`, use rustc and rustdoc identities for private,
 nested, expanded and trait items. The proof inventory uses the native
 default-feature library and binary targets from locked Cargo resolution.
+The tool matches Cargo's compiler artifacts to the fingerprints of the
+selected units. This keeps normal dependencies separate from build-script
+dependencies, including when they use different features. It uses rustc's
+expansion data to distinguish derived methods from handwritten methods.
+
+For an additional target-specific inventory, set `CARGO_BUILD_TARGET` to
+one built-in target triple matching the build. A target set only in Cargo
+configuration can differ from the platform filter. Keep the native run as
+the reference. The inventory supports effective Rust flags for `--cfg`
+and `--check-cfg`. Cargo checks the complete configuration. The compiler
+replay forwards the active cfg values and build-script settings. Other
+effective Rust flags stop the inventory with `INV-COMPILER`. Check the
+project and environment settings and record the unsupported configuration.
+Do not count a run with different flags as verification of that build.
+
 For crates using `verus_keep_ghost`, Verus also extracts its intermediate
 representation with `--no-verify --log vir`.
 Cargo's all-target and all-feature compile checks and nextest provide
@@ -170,8 +185,12 @@ The definition control changes `<= 126` to `< 126` in the spec's byte
 predicate. The client `check_visible` calls the function with `[33, 126]`
 and asserts acceptance. It also asserts the literal fact that byte 126
 is accepted on its own. Require the correct failure site for each edit.
-A parse error, unrelated failure or resource limit leaves the claim
-untested. Rerun with `"$tool" check --base "$base" --crate "$package" --phase proofs --json`.
+The registered function must also appear in the failed-function report.
+A parse error, incomplete verifier output or resource limit anywhere in the
+run leaves the control untested. A complete run can report other logical
+proof failures alongside the registered failure. Open postcondition checks
+require the registered function to be the only failed function.
+Rerun with `"$tool" check --base "$base" --crate "$package" --phase proofs --json`.
 See [Verus](verus.md).
 
 ### 2. Explore orders of calls
