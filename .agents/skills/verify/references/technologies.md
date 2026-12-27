@@ -165,12 +165,18 @@ conditional bodies and inspect any code outside the proof inventory.
 tests and acceptance records against the base. A person checks intent and each
 charter line marked for judgment.
 
-**Product.** In `product`, run workspace formatting and the selected locked
-Cargo checks. Inspect the all-target, all-feature check and Clippy results
-separately from the normal build, cargo-nextest and rustdoc tests. Default-feature
-tests leave other feature combinations untested. Add the features needed
-by each registered test. An ordinary build also checks code omitted from
-test binaries.
+**Product.** In `product`, run `cargo fmt --all --check` and check changed
+`*_spec.rs` files and Rust files under each package's `formal/client/` with the
+pinned rustfmt. The extra check uses the Cargo target edition, skips child
+modules and reports differences without writing files. A push includes all
+tracked proof inputs and acceptance includes those of the accepted package.
+Detached clients use the library target's edition when present. A detached
+specification requires the package's product targets to agree on an edition.
+Then run the selected locked Cargo checks. Inspect the all-target, all-feature
+check and Clippy results separately from the normal build, cargo-nextest and
+rustdoc tests. Default-feature tests leave other feature combinations untested.
+Add the features needed by each registered test. An ordinary build also checks
+code omitted from test binaries.
 
 ## Verification by behavior
 

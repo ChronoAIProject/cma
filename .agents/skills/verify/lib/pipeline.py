@@ -166,7 +166,7 @@ def run(checkout, args, result, packages, selection):
             elif name == "models":
                 details = {"cases": models.run(checkout, result["models"], result["model_refusals"])}
             else:
-                details = product.run(checkout, selection)
+                details = product.run(checkout, selection, packages=packages, mode=result["mode"])
             for item in details.get("review", []):
                 if item not in result["review"]:
                     result["review"].append(item)
