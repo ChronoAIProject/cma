@@ -60,10 +60,13 @@ markers consistent. The rule concerns caller-visible behavior. The reason
 explains the exemption, open obligation or boundary of the proof.
 
 Link a wrapper to the function whose proof it uses. The inventory requires
-a direct or indirect call in the same compiled target. The compiler must
-identify each callee unambiguously. Merely naming a function, storing it as
-a callback or referring to it from an unused closure supplies no such path.
-The path shows where the wrapper can call the core. Review which branches
+a chain of explicit calls to free functions or inherent methods in the
+same compiled target. The inventory matches source calls to typed compiler
+records and checks the identities of the called functions. An incomplete
+record cannot establish a link. Calls inside generated async bodies or
+closures, trait dispatch, function pointers and library callbacks require
+other evidence. Do not claim a verified delegation on those grounds.
+A static path alone cannot show that a call runs. Review which branches
 actually call it, the arguments they supply and how they use the result.
 Exercise those paths through the public API. When a delegation changes,
 the comparison replays the controls of the linked proof, including those

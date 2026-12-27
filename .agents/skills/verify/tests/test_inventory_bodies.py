@@ -59,6 +59,7 @@ mod decoy {
 }
 fn through(input: u8) -> u8 { forwards(input) }
 fn branch(input: u8) -> u8 { if input > 10 { identity(input) } else { 0 } }
+fn pair(input: u8) -> u8 { if input > 10 { identity(input) } else { decoy::identity(input) } }
 fn wrong(input: u8) -> u8 { decoy::identity(input) }
 fn unused(input: u8) -> u8 { let _ = || identity(input); input }
 fn stored(input: u8) -> u8 { let _ = identity as fn(u8) -> u8; input }
@@ -162,6 +163,25 @@ class InventoryBodyTests(unittest.TestCase):
         self.assertIn(parent, self.drop_free)
         self.check_exemption(self.replay(drop_free=self.drop_free - {parent}), name,
                              "caller destruction has not been ruled out at")
+
+    def test_incomplete_typed_evidence_cannot_link_a_proof(self):
+        self.check_link(self.complete, "pair")
+        pair = self.record("pair")
+        # Keep the call to the claimed core but lose the other branch's
+        # association with the source call site.
+        second = pair.index("::decoy::identity)")
+        scope = pair.index("hir_id: HirId(", pair.index("from_hir_call: true", second))
+        broken = pair[:scope] + pair[scope:].replace("hir_id:", "unknown:", 1)
+        # Dropping an expression can leave well-formed records whose old
+        # expression indices now point to themselves or beyond the body.
+        core = self.record("identity")
+        start = core.index("        Expr {")
+        truncated = core[:start] + core[core.index("        Expr {", start + 1):]
+        for name, original, replacement in (("pair", pair, broken), ("forwards", core, truncated)):
+            with self.subTest(caller=name):
+                self.assertNotEqual(original, replacement)
+                typed = self.typed.replace(original, replacement, 1)
+                self.check_link(self.replay(typed), name, refused=True)
 
     def test_core_needs_a_typed_local_call_path(self):
         for name in ("forwards", "through", "branch"):

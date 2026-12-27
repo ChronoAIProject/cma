@@ -15,6 +15,11 @@ HIR_NESTED_BODY = re.compile(
     r"^( +)(?:Closure \{\n|(?:AnonConst|ConstBlock) \{\n\1    hir_id: [^\n]+,\n)"
     rf"\1    def_id: ({DEFINITION}),$", re.MULTILINE)
 THIR_EXPR_KIND = re.compile(r"\A            kind: (\w+)")
+# Rustc builds expressions in operand order. Check standalone array
+# elements and expression-valued fields, excluding types and source spans.
+THIR_OPERAND = re.compile(
+    r"^ +(?:(?:value|arg|fun|expr|source|lhs|rhs|scrutinee|cond|then|body|index): )?e([0-9]+),$",
+    re.MULTILINE)
 UNIT_VARIANT = re.compile(
     rf"^(?P<indent> +)data: Unit\(\n(?P=indent)    HirId\([^\n]+\),\n"
     rf"(?P=indent)    ({DEFINITION}),$", re.MULTILINE)
@@ -142,6 +147,15 @@ class TypedBody:
         if None in (arms, blocks, parameters) or not expressions:
             return None
         return cls(arms, blocks, expressions, parameters, "\n    stmts: [],\n" not in body)
+
+    def complete_expressions(self):
+        """Reject missing scopes, dangling operands and cyclic expression records."""
+        for index, (kind, expr) in enumerate(zip(self.kinds(), self.expressions)):
+            if not kind or (kind == "Scope" and not property_value(expr, 16, "hir_id")):
+                return False
+            if any(int(ref) >= index for ref in THIR_OPERAND.findall(expr)):
+                return False
+        return True
 
     def kinds(self):
         return tuple(kind[1] if (kind := THIR_EXPR_KIND.match(expr)) else ""
@@ -366,7 +380,7 @@ def resolve_choices(items, stream, drop_free):
 
     for definition, body in typed_bodies(stream):
         typed[definition] += 1
-        if body is None:
+        if body is None or not body.complete_expressions():
             continue
         readable.add(definition)
         if (local := LOCAL_ID.match(definition)) and int(local[1]) in drop_free:
@@ -399,6 +413,11 @@ def resolve_choices(items, stream, drop_free):
     expected = {key: (key, *item.nested_bodies) for key, item in functions.items()}
     missing = {key: tuple(body for body in bodies if body not in unique_bodies)
                for key, bodies in expected.items()}
+    # An intact call on one branch cannot vouch for a second branch
+    # whose source and typed records no longer agree.
+    complete = {key for key, item in functions.items()
+                if not missing[key] and all(len(calls[site]) == 1 and calls[site][0][3] in expected[key]
+                                            for site in item.call_sites)}
     # Resolve structural decisions before their callers, independent of source order.
     names = {fn.definition: name for name, fn in items.items() if fn.kind == "Fn"}
     decisions = {key: fn.decision or "match" for key, fn in functions.items()
@@ -406,14 +425,12 @@ def resolve_choices(items, stream, drop_free):
     for key, item in functions.items():
         # Keep direct local calls even in bodies with a branch. A function
         # value or an uninvoked closure is not a call by the enclosing body.
-        if key in unique_bodies:
+        if key in complete:
             local = set()
             for site in item.call_sites:
-                if len(calls[site]) != 1:
-                    continue
                 target, _, constructor, owner, _ = calls[site][0]
                 callee = functions.get(target)
-                if (not constructor and owner == key and target in unique_bodies
+                if (not constructor and owner == key and target in complete
                         and callee and (callee.free or callee.inherent)):
                     local.add(target)
             item.callees = tuple(sorted(local))
