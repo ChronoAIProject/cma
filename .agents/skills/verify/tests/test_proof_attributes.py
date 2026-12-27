@@ -80,6 +80,20 @@ class ProofAttributes(unittest.TestCase):
                     self.read("", ATTRIBUTE.replace("value + 1", change))
                 self.assertEqual(cm.exception.code, "PROOF-CLAIM")
 
+    def test_precondition_is_part_of_the_registered_attribute(self):
+        def precondition(condition):
+            return ATTRIBUTE.replace("ensures keep", f"requires {condition},\n    ensures keep")
+
+        named = precondition("callbacks_ready(value)")
+        fn, _ = self.read("// Rule — Preserve the input.\n", named)
+        self.assertEqual(fn.statement, named)
+        for condition in ("first.ensures((), true)", "first.ensures((), false)",
+                          "/* required */ ready(value)", "ready(value) // input\n"):
+            with self.subTest(condition=condition):
+                with self.assertRaises(Refusal) as cm:
+                    self.read("", precondition(condition))
+                self.assertEqual(cm.exception.code, "PROOF-CLAIM")
+
     def test_site_can_be_on_an_interior_line(self):
         attr = ATTRIBUTE.replace("ensures keep", "ensures\n    keep")
         fn, row = self.read("// Rule — Keep it.\n", attr)

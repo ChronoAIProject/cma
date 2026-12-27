@@ -51,6 +51,26 @@ required for new and edited functions and for acceptance.
 // formal: core — Convert the API limit and return the checked result. | limits::accepts
 ```
 
+State the registered postcondition as a direct call to a named predicate
+or an equality between the result and a named specification call. Check
+that the predicate constrains the actual result on every required path.
+
+The inventory checks the outer form of the first postcondition and reads
+the first static call in the postconditions as the predicate. A top-level
+implication or disjunction in that first position triggers `PROOF-CLAIM`.
+You can use conditions inside a predicate and in `requires`. Keep the
+words `true` and `false` out of the entire `verus_spec` attribute,
+including `requires`. Put comments above the attribute on their own
+lines. The inventory rejects `//` and `/*` on any line of the attribute.
+
+For example, if a second callback runs only when the first returns true,
+define a named precondition in the specification module. Include the first
+callback's input requirements and the exact condition under which the
+second must accept its input. Express the Boolean result there and call
+that precondition from `requires`. Preserve all original conditions and
+check that real callers satisfy them. A proof of the return value alone
+does not establish the number or order of callback invocations.
+
 The obligations header is `function`, `kind`, `status`, `decision`, `reason`,
 `category`, `link`, separated by tabs. A proved entry uses status `statement`.
 The generator writes `proved` only after an executed Verus result. Open entries
