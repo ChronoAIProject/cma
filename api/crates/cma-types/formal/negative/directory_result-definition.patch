@@ -1,0 +1,14 @@
+--- a/src/paging/validation_spec.rs
++++ b/src/paging/validation_spec.rs
+@@ -12,10 +12,5 @@
+ pub open spec fn directory_result(limit: u32, cursor: Option<&[u8]>,
+                                   text: Option<(usize, usize)>, result: Result<(), DirectoryError>) -> bool {
+-    match result {
+-        Err(DirectoryError::Page(e)) => page_result(limit, cursor, Err(e)),
+-        _ => page_result(limit, cursor, Ok((limit, cursor)))
+-            && (result == if text.is_some() && ((text->Some_0).0 > 128 || (text->Some_0).1 == 0)
+-                { Err(DirectoryError::Text) } else { Ok(()) }),
+-    }
++    true
+ }
+ }

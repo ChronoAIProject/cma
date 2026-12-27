@@ -1,0 +1,7 @@
+--- a/src/pressure/machine.rs
++++ b/src/pressure/machine.rs
+@@ -217,3 +217,3 @@
+ pub fn pair(processor: Input, bytes: Input) -> (Output, Output) {
+-    (step(processor), step(bytes))
++    (step(processor), step(processor))
+ }

@@ -1,0 +1,9 @@
+--- a/src/resource_access/recipients.rs
++++ b/src/resource_access/recipients.rs
+@@ -90,5 +90,5 @@
+     audience(kind, ids)
+         && lower_hex64(digest)
+-        && accepted.len() <= 1000
++        && accepted.len() < 1000
+         && accepted.iter().all(
+             #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures r == accepted_id(kind, ids@, *who)))]

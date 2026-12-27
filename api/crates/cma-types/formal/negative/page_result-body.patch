@@ -1,0 +1,9 @@
+--- a/src/paging/validation.rs
++++ b/src/paging/validation.rs
+@@ -19,5 +19,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures page_result(limit, cursor, r)))]
+ pub fn page(limit: u32, cursor: Option<&[u8]>) -> Result<(u32, Option<&[u8]>), PageError> {
+-    if !(1..=MAX_PAGE_SIZE).contains(&limit) {
++    if !(2..=MAX_PAGE_SIZE).contains(&limit) {
+         return Err(PageError::Limit);
+     }

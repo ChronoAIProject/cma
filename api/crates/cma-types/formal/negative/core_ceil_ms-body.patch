@@ -1,0 +1,8 @@
+--- a/src/activity/filters.rs
++++ b/src/activity/filters.rs
+@@ -59,4 +59,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures ceiling(nanos, r)))]
+ pub fn ceil_ms(nanos: i128) -> i128 {
+-    nanos / 1_000_000 + if nanos % 1_000_000 > 0 { 1 } else { 0 }
++    nanos / 1_000_000 + if nanos % 1_000_000 > 0 { 0 } else { 0 }
+ }

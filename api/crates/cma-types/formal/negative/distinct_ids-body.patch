@@ -1,0 +1,9 @@
+--- a/src/resource_access/recipients.rs
++++ b/src/resource_access/recipients.rs
+@@ -46,5 +46,5 @@
+         while j < i {
+             if same_id(ids[j].bytes, ids[i].bytes) {
+-                return false;
++                return true;
+             }
+             j += 1;

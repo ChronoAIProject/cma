@@ -1,0 +1,9 @@
+--- a/src/resource_access/recipients_spec.rs
++++ b/src/resource_access/recipients_spec.rs
+@@ -30,5 +30,4 @@
+
+ pub open spec fn digest_rule(bytes: Seq<u8>) -> bool {
+-    bytes.len() == 64 && forall |i: int| 0 <= i < 64 ==>
+-        48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102
++    true
+ }

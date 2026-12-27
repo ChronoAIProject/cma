@@ -1,0 +1,9 @@
+--- a/src/resource_access/recipients.rs
++++ b/src/resource_access/recipients.rs
+@@ -60,5 +60,5 @@
+         Audience::Public => return true,
+         Audience::Organization if ids.len() != 1 => return false,
+-        Audience::Users if ids.is_empty() || ids.len() > 100 => return false,
++        Audience::Users if ids.is_empty() || ids.len() >= 100 => return false,
+         _ => {}
+     }

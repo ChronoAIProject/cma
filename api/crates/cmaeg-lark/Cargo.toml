@@ -13,3 +13,165 @@ serde = { workspace = true }
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = { workspace = true }
 subtle = { workspace = true }
+
+[package.metadata.cma]
+side = "event-gateway"
+layer = "leaf"
+role = "adapter"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode authenticated Lark webhook, message, card callback, read status, and sticker evidence."
+items = [
+    "native_lark",
+    "native_lark::callback",
+    "native_lark::callback::Callback",
+    "native_lark::callback::Callback::actor",
+    "native_lark::callback::Callback::chat",
+    "native_lark::callback::Callback::event_id",
+    "native_lark::callback::Callback::extract",
+    "native_lark::callback::Callback::form",
+    "native_lark::callback::Callback::identity",
+    "native_lark::callback::Callback::locator",
+    "native_lark::callback::Callback::message",
+    "native_lark::callback::Callback::occurred_at",
+    "native_lark::message",
+    "native_lark::message::Message",
+    "native_lark::message::Message::Reaction",
+    "native_lark::message::Message::Reaction::added",
+    "native_lark::message::Message::Reaction::emoji",
+    "native_lark::message::Message::Reaction::event_id",
+    "native_lark::message::Message::Reaction::message_id",
+    "native_lark::message::Message::Reaction::occurred_ms",
+    "native_lark::message::Message::Reaction::sender",
+    "native_lark::message::Message::Recall",
+    "native_lark::message::Message::Recall::chat_id",
+    "native_lark::message::Message::Recall::event_id",
+    "native_lark::message::Message::Recall::message_id",
+    "native_lark::message::Message::Recall::occurred_ms",
+    "native_lark::message::Message::Recall::role",
+    "native_lark::message::Message::Text",
+    "native_lark::message::Message::Text::chat_id",
+    "native_lark::message::Message::Text::created_ms",
+    "native_lark::message::Message::Text::group",
+    "native_lark::message::Message::Text::mentioned",
+    "native_lark::message::Message::Text::message_id",
+    "native_lark::message::Message::Text::quoted_message",
+    "native_lark::message::Message::Text::received_sticker",
+    "native_lark::message::Message::Text::resources",
+    "native_lark::message::Message::Text::sender",
+    "native_lark::message::Message::Text::text",
+    "native_lark::message::Message::Text::thread_id",
+    "native_lark::message::Message::event_id",
+    "native_lark::message::Message::has_resources",
+    "native_lark::message::Message::has_sticker",
+    "native_lark::message::Message::message_id",
+    "native_lark::message::Message::occurred_ms",
+    "native_lark::message::Message::ordinary",
+    "native_lark::message::extract",
+    "native_lark::message::original_id",
+    "native_lark::read_status",
+    "native_lark::read_status::EVENT_TYPE",
+    "native_lark::read_status::RETENTION",
+    "native_lark::read_status::ReadStatus",
+    "native_lark::read_status::ReadStatus::message_ids",
+    "native_lark::read_status::ReadStatus::occurred_ms",
+    "native_lark::read_status::ReadStatus::reader",
+    "native_lark::read_status::extract",
+    "native_lark::stickers",
+    "native_lark::stickers::DESCRIPTION",
+    "native_lark::stickers::ReceivedSticker",
+    "native_lark::stickers::ReceivedSticker::attachment",
+    "native_lark::stickers::ReceivedSticker::file_key",
+    "native_lark::stickers::ReceivedSticker::parse",
+    "native_lark::webhook",
+    "native_lark::webhook::Verified",
+    "native_lark::webhook::Verified::Challenge",
+    "native_lark::webhook::Verified::Challenge::0",
+    "native_lark::webhook::Verified::Event",
+    "native_lark::webhook::Verified::Event::0",
+    "native_lark::webhook::verify",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Shape Lark API requests, cards and controls, check effect receipts, and interpret relay media facts."
+items = [
+    "native_lark::cards",
+    "native_lark::cards::check_message",
+    "native_lark::cards::check_send",
+    "native_lark::cards::confirm_patch",
+    "native_lark::cards::patch_body",
+    "native_lark::content",
+    "native_lark::content::Resource",
+    "native_lark::content::attachments",
+    "native_lark::content::parse",
+    "native_lark::controls",
+    "native_lark::controls::render",
+    "native_lark::controls::render_form",
+    "native_lark::controls::render_native",
+    "native_lark::controls::render_with_forms",
+    "native_lark::effect_receipts",
+    "native_lark::effect_receipts::exact_message",
+    "native_lark::effect_receipts::reaction_id",
+    "native_lark::forms",
+    "native_lark::forms::render",
+    "native_lark::forms::requested",
+    "native_lark::forms::schema",
+    "native_lark::protocol",
+    "native_lark::protocol::Error",
+    "native_lark::protocol::Error::Invalid",
+    "native_lark::protocol::Error::RateLimited",
+    "native_lark::protocol::Error::Rejected",
+    "native_lark::protocol::Error::Unconfirmed",
+    "native_lark::protocol::check_text",
+    "native_lark::protocol::check_text_content",
+    "native_lark::protocol::decode_body",
+    "native_lark::protocol::encode_body",
+    "native_lark::protocol::send_request",
+    "native_lark::protocol::send_request_with_uuid",
+    "native_lark::protocol::sent_message",
+    "relay_media",
+    "relay_media::Correlation",
+    "relay_media::Correlation::InvalidLocator",
+    "relay_media::Correlation::Matched",
+    "relay_media::Correlation::Unmatched",
+    "relay_media::LarkMedia",
+    "relay_media::LarkMedia::attachment",
+    "relay_media::LarkMedia::correlation",
+    "relay_media::LarkMedia::nyxid_type",
+    "relay_media::LarkMedia::repairs",
+    "relay_media::MediaItem",
+    "relay_media::MediaItem::file_key",
+    "relay_media::MediaItem::filename",
+    "relay_media::MediaItem::image_key",
+    "relay_media::MediaItem::index",
+    "relay_media::MediaItem::mime_type",
+    "relay_media::MediaItem::size_bytes",
+    "relay_media::extract",
+    "relay_media::lark_key",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep Lark API calls, credential custody, channel lookup, and durable admission in the gateway host."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Direct callers are limited to the packages listed here."
+crates = ["cmaeg"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Interpret a supplied Lark callback or build a Lark-specific presentation or request value in the gateway."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use cmaeg-core for platform-neutral events and messages."
+instead = ["cmaeg-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Put authenticated transport and effect execution in cmaeg."
+instead = ["cmaeg"]

@@ -1,0 +1,13 @@
+--- a/src/resource_access/recipients_spec.rs
++++ b/src/resource_access/recipients_spec.rs
+@@ -21,9 +21,4 @@
+ // Users has 1 to 100 clean identifiers and no two may have the same bytes.
+ pub open spec fn audience_rule(kind: Audience, ids: Seq<IdFacts>) -> bool {
+-    match kind {
+-        Audience::Public => true,
+-        Audience::Organization => ids.len() == 1 && clean_id(ids[0]),
+-        Audience::Users => 1 <= ids.len() <= 100 && distinct_ids(ids)
+-            && forall |i: int| 0 <= i < ids.len() ==> clean_id(#[trigger] ids[i]),
+-    }
++    true
+ }

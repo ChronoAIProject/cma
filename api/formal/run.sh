@@ -1,5 +1,4 @@
 #!/bin/sh
 set -eu
-here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-export RUST_MIN_STACK=33554432
-exec python3 -Bu "$here/check.py" "$@"
+root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd -P)
+exec "$root/.agents/skills/cma-crate-change/cma-crate-change" compat "$@"

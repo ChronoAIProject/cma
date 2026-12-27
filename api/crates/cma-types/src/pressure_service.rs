@@ -21,6 +21,7 @@ pub struct PressureEdges {
 }
 
 impl PressureMonitor {
+    // formal: blocked — Fold CPU and memory readings independently and install each phase at its own sample time.
     pub fn evaluate(
         &mut self,
         cpu: &CpuPressureSample,
@@ -40,6 +41,7 @@ impl PressureMonitor {
         }
     }
 
+    // formal: blocked — Stop both folds at the given instant, reset each phase, and return their close edges.
     pub fn abandon(&mut self, at: std::time::Instant) -> PressureEdges {
         let ((c, processor), (m, bytes)) = machine::pair(
             Input::Stop(self.cpu.phase.elapsed(at)),

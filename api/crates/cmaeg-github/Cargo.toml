@@ -14,3 +14,73 @@ sha2 = { version = "0.11", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
+
+[package.metadata.cma]
+side = "event-gateway"
+layer = "leaf"
+role = "adapter"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Verify supported GitHub webhook signatures and validate binding, ping, and event values."
+items = [
+    "ValidationError",
+    "ValidationError::Invalid",
+    "ValidationError::Signature",
+    "supported_action",
+    "valid_ref",
+    "validate_binding",
+    "validate_binding_verification",
+    "validate_event",
+    "validate_ping",
+    "verify_signature",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Project validated GitHub repository, sender, and event facts for gateway intake."
+items = [
+    "GithubProjection",
+    "GithubProjection::action",
+    "GithubProjection::delivery_id",
+    "GithubProjection::draft",
+    "GithubProjection::event",
+    "GithubProjection::html_url",
+    "GithubProjection::installation_id",
+    "GithubProjection::merged",
+    "GithubProjection::number",
+    "GithubProjection::repository",
+    "GithubProjection::sender",
+    "GithubProjection::state",
+    "GithubRepository",
+    "GithubRepository::full_name",
+    "GithubRepository::id",
+    "GithubSender",
+    "GithubSender::login",
+    "GithubSender::type",
+    "compact_projection",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep webhook endpoints, secret lookup and custody, repository access, delivery, and durable channel state with the gateway host."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Direct callers are limited to the packages listed here."
+crates = ["cmaeg"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Verify or project supplied GitHub webhook bytes for an Event Gateway source."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use cmaeg-core for platform-neutral ingress values and layer2-core for Agent Manager workspace policy."
+instead = ["cmaeg-core", "layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Put gateway webhook transport and source admission in cmaeg."
+instead = ["cmaeg"]

@@ -1,0 +1,9 @@
+--- a/src/activity_detail/plan.rs
++++ b/src/activity_detail/plan.rs
+@@ -130,5 +130,5 @@
+         Some(k) => {
+             let (key, end) = write(k, bytes);
+-            Load::Write(key, end)
++            Load::Warn
+         }
+     }

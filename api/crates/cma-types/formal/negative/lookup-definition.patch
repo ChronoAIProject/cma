@@ -1,0 +1,7 @@
+--- a/src/activity_detail_spec.rs
++++ b/src/activity_detail_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn lookup(m: Map<DetailKey, String>, k: DetailKey, answer: Option<&str>) -> bool {
+-    &&& answer.is_some() == m.dom().contains(k)
++    &&& answer.is_some() != m.dom().contains(k)
+     &&& answer.is_some() ==> (answer->Some_0)@ == m[k]@

@@ -71,6 +71,13 @@ Run the relevant Rust checks from `api/` and web checks from `web/` using the
 pinned toolchains and lockfiles. Run the public repository boundary regression
 suite with `ruby .github/scripts/check-public-tree-tests.rb`.
 
+For every change under `api/`, follow the
+[CMA crate change skill](.agents/skills/cma-crate-change/SKILL.md). It covers
+setup, placement, planning, verification, boundary tests and the required
+review declarations. Start from the repository root with
+`.agents/skills/cma-crate-change/cma-crate-change setup` and use the actual
+pull request target commit for the comparison check.
+
 Pull requests into `develop` are merged with a merge commit, so each commit of
 the branch stays in the history of `develop`. Do not squash a branch when
 merging it.

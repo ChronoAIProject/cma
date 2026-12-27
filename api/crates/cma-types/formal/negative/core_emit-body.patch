@@ -1,0 +1,9 @@
+--- a/src/activity_detail/plan.rs
++++ b/src/activity_detail/plan.rs
+@@ -138,5 +138,5 @@
+ pub fn emit(keys: &[DetailKey], sent: usize) -> Option<(usize, &'static str)> {
+     if sent < keys.len() {
+-        Some((sent, keys[sent].as_str()))
++        Some((sent, "unknown"))
+     } else {
+         None

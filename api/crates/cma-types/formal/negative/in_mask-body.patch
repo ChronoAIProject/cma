@@ -1,0 +1,8 @@
+--- a/src/authz/permissions.rs
++++ b/src/authz/permissions.rs
+@@ -58,4 +58,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == in_mask(mask, item)))]
+ pub fn granted(mask: u32, item: Capability) -> bool {
+-    mask & grant_bit(item) != 0
++    mask & grant_bit(item) == 0
+ }

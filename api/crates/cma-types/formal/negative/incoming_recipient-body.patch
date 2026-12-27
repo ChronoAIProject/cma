@@ -1,0 +1,8 @@
+--- a/src/resource_access/share_links.rs
++++ b/src/resource_access/share_links.rs
+@@ -92,4 +92,5 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == incoming_recipient(self, subject, organizations)))]
+     pub fn incoming_for(&self, subject: &SubjectId, organizations: &[SubjectId]) -> bool {
++        return false;
+         match &self.link {
+             Some(link) => {

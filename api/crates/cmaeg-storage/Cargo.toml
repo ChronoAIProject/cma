@@ -11,3 +11,57 @@ futures-util = { "workspace" = true }
 mongodb = { "workspace" = true }
 tokio = { "workspace" = true }
 tracing = { "workspace" = true }
+
+[package.metadata.cma]
+side = "event-gateway"
+layer = "leaf"
+role = "adapter"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define Event Gateway migration ledger and Console session storage contracts. Apply explicit Console schema migration and verify startup prerequisites."
+items = [
+    "records",
+    "records::migration_ledger",
+    "records::migration_ledger::LEDGER",
+    "records::migration_ledger::migration_role",
+    "records::schema_console",
+    "records::schema_console::COLLECTION",
+    "records::schema_console::QUOTA",
+    "records::schema_console::SERVER_TIMEOUT",
+    "records::schema_console::StoreError",
+    "records::schema_console::StoreError::Invalid",
+    "records::schema_console::StoreError::Unavailable",
+    "records::schema_console::TIMEOUT",
+    "records::schema_console::bounded",
+    "records::schema_console::indexes",
+    "records::schema_console::migrate",
+    "records::schema_console::role",
+    "records::schema_console::validator",
+    "records::schema_console::verify",
+    "records::schema_console::verify_grants_with_authority",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep access scoped to Event Gateway's owned collections. Runtime startup may verify schema prerequisites. Run schema changes only through the explicit migration path."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Direct callers are limited to the packages listed here."
+crates = ["cmaeg"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use Event Gateway collection and migration conventions for the records owned by this adapter."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use cma-service-migrations for neutral migration mechanisms and cma-am-mongo-primitives for Agent Manager MongoDB conventions."
+instead = ["cma-service-migrations", "cma-am-mongo-primitives"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Put gateway lifecycle and delivery rules in cmaeg-engine."
+instead = ["cmaeg-engine"]

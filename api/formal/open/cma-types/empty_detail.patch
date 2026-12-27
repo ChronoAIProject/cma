@@ -1,7 +1,0 @@
---- a/src/activity_detail.rs
-+++ b/src/activity_detail.rs
-@@ -113,2 +113,4 @@
- impl ActivityDetail {
-+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures empty_detail(entries(&r))))]
-+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
-     pub fn new() -> Self {

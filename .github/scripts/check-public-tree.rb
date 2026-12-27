@@ -6,6 +6,21 @@ require "pathname"
 require "yaml"
 
 module PublicTree
+  ROOT_FILES = %w[CLAUDE.md AGENTS.md CONTRIBUTING.md README.md LICENSE NOTICE .gitignore .dockerignore].freeze
+  ROOT_DIRECTORIES = %w[.github api config web].freeze
+  SKILL_PATH = ".agents/skills/cma-crate-change/"
+
+  def self.layout_violation(path)
+    return "invalid repository path" if path.split("/", -1).any? { |part| part.empty? || part == "." || part == ".." }
+
+    first, separator, = path.partition("/")
+    return nil if separator.empty? && ROOT_FILES.include?(first)
+    return nil if !separator.empty? && ROOT_DIRECTORIES.include?(first)
+    return nil if path.start_with?(SKILL_PATH) && path.size > SKILL_PATH.size
+
+    first == ".agents" ? "only the CMA crate change skill is allowed under .agents" : "unlisted repository root path"
+  end
+
   DOCKERFILES = %w[
     web/Dockerfile
     api/crates/cma/Dockerfile
@@ -44,9 +59,10 @@ module PublicTree
     if recipe && !fixture?(path) && !DOCKERFILES.include?(path)
       return "Dockerfile outside its owning component"
     end
-    return nil unless path.match?(/\.ya?ml\z/i) && !fixture?(path)
-    return "deployment manifest outside a test fixture" if manifest?(Psych.parse_stream(content))
-    nil
+    if path.match?(/\.ya?ml\z/i) && !fixture?(path) && manifest?(Psych.parse_stream(content))
+      return "deployment manifest outside a test fixture"
+    end
+    layout_violation(path)
   rescue Psych::SyntaxError
     "invalid YAML cannot be checked safely"
   end
@@ -58,13 +74,13 @@ module PublicTree
     files.split("\0").each do |path|
       source = File.join(root, path)
       next unless File.exist?(source) || File.symlink?(source)
-      reason = violation(path, "")
-      if !reason && path.match?(/\.ya?ml\z/i)
-        reason = if File.symlink?(source)
-          "YAML symlinks cannot be checked safely"
-        else
-          violation(path, File.read(source, encoding: "UTF-8"))
-        end
+      reason = if File.symlink?(source) && path.start_with?(SKILL_PATH)
+        "skill symlinks are outside the tracked skill layout"
+      elsif File.symlink?(source) && path.match?(/\.ya?ml\z/i)
+        violation(path, "") || "YAML symlinks cannot be checked safely"
+      else
+        content = path.match?(/\.ya?ml\z/i) ? File.read(source, encoding: "UTF-8") : ""
+        violation(path, content)
       end
       failures << [path, reason] if reason
     end

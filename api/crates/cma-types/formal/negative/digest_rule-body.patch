@@ -1,0 +1,9 @@
+--- a/src/resource_access/recipients.rs
++++ b/src/resource_access/recipients.rs
+@@ -79,5 +79,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == digest_rule(bytes@)))]
+ pub fn lower_hex64(bytes: &[u8]) -> bool {
+-    bytes.len() == 64
++    bytes.len() == 63
+         && bytes.iter().all(
+             #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures r == (48 <= *byte <= 57 || 97 <= *byte <= 102)))]

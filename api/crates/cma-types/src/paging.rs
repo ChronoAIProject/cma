@@ -22,6 +22,7 @@ pub struct PageRequest {
 }
 
 impl PageRequest {
+    // formal: core — Check limit 1 through 200 before the optional nonempty cursor and preserve both on success. | paging::validation::page
     pub fn new(limit: u32, cursor: Option<String>) -> Result<Self, crate::CoreError> {
         let (limit, _) =
             validation::page(limit, cursor.as_deref().map(str::as_bytes)).map_err(page_error)?;
@@ -31,6 +32,7 @@ impl PageRequest {
 
 pub(crate) mod validation;
 
+// formal: blocked — Translate either refusal to its public message.
 pub(crate) fn page_error(error: validation::PageError) -> crate::CoreError {
     crate::CoreError::InvalidRequest(match error {
         validation::PageError::Limit => format!("page limit must be between 1 and {MAX_PAGE_SIZE}"),
@@ -40,6 +42,7 @@ pub(crate) fn page_error(error: validation::PageError) -> crate::CoreError {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Default for PageRequest {
+    // Projection — The first PageRequest uses the documented default and no cursor.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures first_page(r)))]
     fn default() -> Self {
         Self {
@@ -61,6 +64,7 @@ pub struct Page<T> {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl<T> Page<T> {
+    // Projection — The Page constructor preserves items and the next cursor.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures same_page(items, next_cursor, r)))]
     pub fn new(items: Vec<T>, next_cursor: Option<String>) -> Self {
         Self { items, next_cursor }
