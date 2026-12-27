@@ -54,7 +54,10 @@ class WorktreeSelection(unittest.TestCase):
 
     def commit(self, *paths):
         self.checkout.git("add", "--", *paths)
+        # A detached maintenance job can rewrite Git metadata between
+        # snapshots. Limit the override to this synthetic commit.
         self.checkout.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                          "-c", "maintenance.auto=false",
                           "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
                           "commit", "-q", "-s", "-m", "Fixture inputs")
         return self.checkout.revision("HEAD")
