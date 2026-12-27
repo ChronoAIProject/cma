@@ -96,6 +96,7 @@ async fn recovery_requires_current_role_exact_owner_and_original_key() {
     .await;
     assert_eq!(first.0, StatusCode::ACCEPTED, "{}", first.1);
     assert_eq!(first.1["id"], ID);
+    assert_eq!(first.1["owner_id"], OWNER);
     assert_eq!(first.1["status"], "starting");
     assert_eq!(first.1["worktree"]["name"], "wt-2");
     assert_eq!(
@@ -134,6 +135,7 @@ async fn admin_recovery_returns_a_view_without_impersonating_the_owner() {
     let result = json_response(&f.router, command).await;
     assert_eq!(result.0, StatusCode::ACCEPTED, "{}", result.1);
     assert_eq!(result.1["id"], ID);
+    assert!(result.1.get("owner_id").is_none());
     let agent = f
         .store
         .get_agent(&AgentId(ID.into()))

@@ -157,7 +157,7 @@ pub(crate) struct GrantGuildLaunchRequest {
     expected_version: u64,
     /// Only `owner` is accepted: Guild acts under the Agent's own settings.
     access: String,
-    /// A UTC time such as `2026-12-31T00:00:00Z`, at most 30 days ahead.
+    /// UTC time in whole seconds, exactly `YYYY-MM-DDTHH:MM:SSZ`, at most 30 days ahead.
     expires_at: String,
 }
 

@@ -5,9 +5,11 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use tokio::sync::{Notify, OnceCell};
+use tokio::time::{timeout_at, Instant};
 
 use super::{
     identity::VerifiedSubject,
+    identity_retry::VerificationWindow,
     persistence::SecretDigest,
     verification_error::{ProviderVerificationError, VerificationCause, VerificationFailure},
     AuthState, ProviderMetadata,
@@ -59,7 +61,7 @@ impl VerificationFlight {
         timeout: Duration,
         usage: BearerUse,
         need_profile: bool,
-        verify: impl FnOnce() -> F,
+        verify: impl FnOnce(VerificationWindow) -> F,
     ) -> (
         Result<Arc<VerifiedSubject>, VerificationFailure>,
         &'static str,
@@ -84,8 +86,9 @@ impl VerificationFlight {
             timeout
         };
         let led = std::sync::atomic::AtomicBool::new(false);
-        let verified = match tokio::time::timeout(
-            caller_budget,
+        let started = Instant::now();
+        let verified = match timeout_at(
+            started + caller_budget,
             self.result.get_or_init(|| async {
                 led.store(true, std::sync::atomic::Ordering::Relaxed);
                 let _inventory_permit = if paced {
@@ -105,7 +108,18 @@ impl VerificationFlight {
                     *admitted = Some(tokio::time::Instant::now());
                     true
                 });
-                verify().await
+                // With the full budget the provider must see the caller's
+                // deadline. A shorter caller can only cancel its own wait,
+                // and paced callers start their budget after admission.
+                verify(VerificationWindow {
+                    start: if !paced && timeout == PROVIDER_VERIFICATION_TIMEOUT {
+                        started
+                    } else {
+                        Instant::now()
+                    },
+                    budget: timeout,
+                })
+                .await
             }),
         )
         .await
@@ -200,14 +214,14 @@ fn release_flight(
 impl VerificationFlights {
     fn acquire(&self, key: &SecretDigest) -> Arc<VerificationFlight> {
         acquire_flight(
-            &mut *self.entries.lock().expect("bearer verification flights"),
+            &mut self.entries.lock().expect("bearer verification flights"),
             key,
         )
     }
 
     fn release(&self, key: &SecretDigest, flight: &Arc<VerificationFlight>) {
         release_flight(
-            &mut *self.entries.lock().expect("bearer verification flights"),
+            &mut self.entries.lock().expect("bearer verification flights"),
             key,
             flight,
         );
@@ -311,9 +325,9 @@ async fn verify_optional_metadata(
     let flight = auth.bearer_verifications.acquire(&key).await;
     let profile = usage == BearerUse::Profile;
     let (verified, source) = flight
-        .resolve(auth, timeout, usage, profile, || {
+        .resolve(auth, timeout, usage, profile, |window| {
             super::identity_retry::verify_detailed_with_profile(
-                auth, metadata, credential, None, None, timeout, profile,
+                auth, metadata, credential, None, None, window, profile,
             )
         })
         .await;

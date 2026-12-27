@@ -196,14 +196,14 @@ pub(super) async fn request_for_browser_cookie_with_receipt(
     } else {
         let flight = auth.cookie_verifications.acquire(&key).await;
         let (verified, source) = flight
-            .resolve(auth, timeout, usage, need_profile, || {
+            .resolve(auth, timeout, usage, need_profile, |window| {
                 super::identity_retry::verify_detailed_with_profile(
                     auth,
                     None,
                     tokens.access_token.expose(),
                     Some(tokens.expires_at),
                     Some(owner.as_str()),
-                    timeout,
+                    window,
                     need_profile,
                 )
             })

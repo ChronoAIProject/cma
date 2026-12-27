@@ -19,6 +19,7 @@
         },
         "body": {
           "id": "agt_worktree_recovery",
+          "owner_id": "owner-a",
           "status": "starting",
           "profile": {
             "id": "agp_route",
@@ -102,6 +103,7 @@
         },
         "body": {
           "id": "agt_worktree_recovery",
+          "owner_id": "owner-a",
           "status": "starting",
           "profile": {
             "id": "agp_route",

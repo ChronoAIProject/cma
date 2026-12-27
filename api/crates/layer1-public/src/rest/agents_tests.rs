@@ -641,6 +641,16 @@ fn openapi_contains_every_agent_route() {
     let item_ref =
         &schemas["components"]["schemas"]["AgentPageView"]["properties"]["items"]["items"]["$ref"];
     assert_eq!(item_ref, "#/components/schemas/AgentListItemView");
+    let views = &schemas["components"]["schemas"];
+    for name in ["AgentListItemView", "AgentView"] {
+        assert_eq!(
+            views[name]["properties"]["owner_id"]["description"],
+            "The account that owns this Agent. Present only in the owner's own view."
+        );
+    }
+    assert!(views["SharedAgentView"]["properties"]
+        .get("owner_id")
+        .is_none());
     assert!(
         schemas["components"]["schemas"]["AgentListItemView"]["properties"]
             .get("profile")
@@ -734,6 +744,7 @@ async fn create_replays_exactly_and_exposes_only_public_state() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(page["items"].as_array().unwrap().len(), 1);
+    assert_eq!(page["items"][0]["owner_id"], OWNER);
     assert!(page.get("next").is_none());
 }
 

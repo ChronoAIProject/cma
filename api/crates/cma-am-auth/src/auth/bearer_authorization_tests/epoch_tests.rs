@@ -282,7 +282,10 @@ async fn mixed_profile_and_bearer_reads_share_one_introspection_then_recheck_rev
                 "fixture-access",
                 None,
                 profile.then_some("fixture-owner"),
-                crate::auth::identity_retry::DEADLINE,
+                VerificationWindow {
+                    start: tokio::time::Instant::now(),
+                    budget: crate::auth::identity_retry::DEADLINE,
+                },
                 profile,
             )
         };

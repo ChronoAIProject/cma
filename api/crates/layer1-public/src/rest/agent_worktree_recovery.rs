@@ -63,7 +63,7 @@ pub(crate) async fn recover_worktree(
             .await
             .map_err(InstanceProblem::from_create)?;
         let lineage = state.reads.recovery_lineage(&caller, &agent.id).await?;
-        let view = AgentView::from_lineage(lineage, None);
+        let view = AgentView::from_recovery(lineage, &caller.subject);
         Ok::<_, InstanceProblem>((StatusCode::ACCEPTED, Json(view)).into_response())
     }
     .await;

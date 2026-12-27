@@ -89,6 +89,8 @@ async fn answer(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
+    let missing_actor = uri.path() == format!("/guild/v1/workspaces/{WORKSPACE}")
+        && !headers.contains_key("acting-as");
     script.heard.lock().unwrap().push(Heard {
         method,
         address: uri.to_string(),
@@ -97,6 +99,11 @@ async fn answer(
     });
     let next = script.replies.lock().unwrap().pop_front();
     let next = next.expect("a call nobody expected");
+    let next = if missing_actor {
+        refused(404, "not_found", json!({}))
+    } else {
+        next
+    };
     tokio::time::sleep(next.delay).await;
     let mut response = (
         StatusCode::from_u16(next.status).unwrap(),

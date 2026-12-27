@@ -178,7 +178,7 @@ impl GuildLaunchGrant {
         expires_at: &str,
     ) -> Result<Self, GuildLaunchError> {
         let expiry = crate::seconds_from_rfc3339(expires_at).ok_or(GuildLaunchError::Invalid(
-            "expires_at must be a UTC time such as 2026-01-31T00:00:00Z",
+            "expires_at must be in UTC, in whole seconds, exactly YYYY-MM-DDTHH:MM:SSZ",
         ))?;
         if expiry <= now.seconds {
             return Err(GuildLaunchError::Invalid(
