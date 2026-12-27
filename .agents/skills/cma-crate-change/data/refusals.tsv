@@ -76,7 +76,7 @@ MUT-TIMEOUT	A mutation run could not establish its required result.	Inspect the 
 MUT-RESOURCE	A mutation run could not establish its required result.	Inspect the named test, mutant or build for excessive resource use or an external kill. Repeat the guarded check after correcting it.
 MUT-WATCHDOG	A mutation run could not establish its required result.	Use a supported Darwin or Linux host with readable process accounting and rerun the watchdog tests.
 MUT-BASELINE	A mutation run could not establish its required result.	Fix the unmutated package's failing tests and rerun with the same locked dependencies.
-MUT-BUILD	A mutation run could not establish its required result.	Inspect the failed baseline or mutant build. A build failure does not show that a boundary test caught the change.
+MUT-BUILD	A mutation run could not establish its required result.	Inspect the failed build. For a supported missing Default or constructor in a generated body, register a typed fixed value for that candidate and run the external tests.
 MUT-RUNNER	A mutation run could not establish its required result.	Repair the runner, test setup or incomplete test execution and rerun the same campaign.
 MODEL_REGISTRATION_REMOVED	A model input, source comparison or checked result failed validation.	Restore the model registration or carry out a reviewed model retirement.
 MODEL_SOURCE_ANCHOR_MISSING	A model input, source comparison or checked result failed validation.	Restore or update the affected model anchor and check its Rust caller.

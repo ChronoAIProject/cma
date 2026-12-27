@@ -175,6 +175,10 @@ proved rule. Compare the required cases with the executed, passing cases.
 Run the comparison check to apply cargo-mutants to changed executable lines.
 A survivor, timeout, resource stop or missing edit for a changed body needs
 attention. Compile refusals and caught test failures have separate outcomes.
+A missing return constructor or `Default` implementation can use a
+[registered fixed value](references/mutation-values.md) for that exact body
+candidate. The replacement must build and fail the named external assertion
+with the complete baseline test set.
 At whole-crate acceptance use every supported operator and an independent,
 hand-written edit review of the cases mutation does not generate. Leave the
 review incomplete if an independent reviewer has yet to test the contract.

@@ -13,6 +13,7 @@ import threading
 import time
 
 from evidence_json import evidence_json
+from mutation_values import FILENAME as VALUE_INPUT, read_controls, sha256
 from refusals import Refusal
 from tool_pins import RUST, VERSION as TOOL_VERSION
 
@@ -57,7 +58,8 @@ def source_files(crate):
 
 def package_inputs(crate, api):
     paths = {api / "Cargo.toml", api / "Cargo.lock", crate / "Cargo.toml",
-             api / ".config/nextest.toml", api / ".cargo/config", api / ".cargo/config.toml"}
+             api / ".config/nextest.toml", api / ".cargo/config", api / ".cargo/config.toml",
+             crate / VALUE_INPUT}
     paths.update(path for path in crate.rglob("*.rs") if path.is_file())
     return {path: (path.stat().st_size, path.stat().st_mtime_ns) for path in paths if path.is_file()}
 
@@ -243,11 +245,18 @@ def load_json(text, label):
     return evidence_json(text, "MUT-OUTPUT", f"{label}: invalid JSON")
 
 
-def read_output(path, label):
+def require_output_file(path, label):
     try:
         info = path.lstat()
-        require(stat.S_ISREG(info.st_mode) and info.st_size <= MAX_OUTPUT_BYTES,
-                "MUT-OUTPUT", f"{label}: expected a bounded regular file")
+    except OSError as error:
+        raise Refusal("MUT-OUTPUT", f"{label}: missing or unreadable output") from error
+    require(stat.S_ISREG(info.st_mode) and info.st_size <= MAX_OUTPUT_BYTES,
+            "MUT-OUTPUT", f"{label}: expected a bounded regular file")
+
+
+def read_output(path, label):
+    require_output_file(path, label)
+    try:
         return path.read_bytes().decode("utf-8")
     except (OSError, UnicodeError) as error:
         raise Refusal("MUT-OUTPUT", f"{label}: missing or unreadable output") from error
@@ -423,7 +432,7 @@ def validate_phases(outcome, label):
     return statuses
 
 
-def test_receipt(log, label, package):
+def test_receipt(log, label, package, *, cargo_json=False):
     # Nextest can return 100 for an execution error as well as a test
     # failure. Require complete suite/test receipts and a normal libtest
     # failure footer before crediting a catch.
@@ -432,9 +441,15 @@ def test_receipt(log, label, package):
     finished = set()
     started = set()
     completed = {}
+    failures = {}
     # Avoid splitting application text on Unicode line-separator characters.
     for line in log.split("\n"):
         if not line.startswith("{"):
+            continue
+        # Nextest forwards Cargo's build stream before emitting test events.
+        # The merged cargo-mutants log can interleave the compiler stream with
+        # Cargo's progress text. Original-build errors are parsed separately.
+        if cargo_json and not expected and line.startswith('{"reason":'):
             continue
         event = load_json(line, f"{label}: test event")
         require(isinstance(event, dict), "MUT-OUTPUT", f"{label}: invalid test event")
@@ -482,6 +497,7 @@ def test_receipt(log, label, package):
                 require(isinstance(output, str)
                         and re.search(r"^test result: FAILED\. 0 passed; 1 failed;", output, re.M),
                         "MUT-RUNNER", f"{label}: {name} failed without a normal libtest exit")
+                failures[name] = output
             completed[name] = action
         else:
             raise Refusal("MUT-OUTPUT", f"{label}: unknown test event")
@@ -492,29 +508,37 @@ def test_receipt(log, label, package):
             == (counts["passed"], counts["failed"], counts["ignored"]),
             "MUT-OUTPUT", f"{label}: missing or inconsistent test receipts")
     require(counts["passed"] + counts["failed"] > 0, "MUT-RUNNER", f"{label}: zero executed tests")
-    return {name for name, result in completed.items() if result != "ignored"}, counts["failed"]
+    tests = {}
+    for name in completed:
+        suites = [(binary, kind) for _, kind, binary in expected if name.startswith(f"{package}::{binary}$")]
+        tests[name] = suites[0] if len(suites) == 1 else (None, None)
+    return tests, failures
 
 
-def test_log(output, outcome, label, package):
-    name = outcome.get("log_path")
-    require(safe_path(name) and PurePosixPath(name).parts[0] == "log",
-            "MUT-OUTPUT", f"{label}: invalid scenario log path")
+def scenario_log_path(output, name, label, subdir="log"):
+    require(safe_path(name) and len(PurePosixPath(name).parts) == 2
+            and PurePosixPath(name).parts[0] == subdir,
+            "MUT-OUTPUT", f"{label}: invalid scenario {subdir} path")
     path = output / name
     require(path.resolve().is_relative_to(output.resolve()), "MUT-OUTPUT",
-            f"{label}: scenario log escapes the run directory")
-    log = read_output(path, label)
+            f"{label}: scenario {subdir} escapes the run directory")
+    return path
+
+
+def test_output(log, label, package, *, cargo_json=False, diagnostics=""):
     # Classify native abort or signal before libtest receipt parsing. Cargo-
     # mutants only sees nextest's aggregate exit code when a test dies.
-    if re.search(r"^\s*(?:SIGKILL|SIGXCPU|SIGXFSZ|OOM)(?:\s|\[)", log, re.M):
+    process_log = log + "\n" + diagnostics
+    if re.search(r"^\s*(?:SIGKILL|SIGXCPU|SIGXFSZ|OOM)(?:\s|\[)", process_log, re.M):
         raise Refusal("MUT-RESOURCE", f"{label}: nextest reported a killed test")
-    if re.search(r"^\s*(?:TIMEOUT|TERMINATING)(?:\s|\[)", log, re.M):
+    if re.search(r"^\s*(?:TIMEOUT|TERMINATING)(?:\s|\[)", process_log, re.M):
         raise Refusal("MUT-TIMEOUT", f"{label}: nextest reported a timed-out test")
-    if re.search(r"^\s*(?:SIG[A-Z0-9]+|ABORT|EXEC FAIL)(?:\s|\[)", log, re.M):
+    if re.search(r"^\s*(?:SIG[A-Z0-9]+|ABORT|EXEC FAIL)(?:\s|\[)", process_log, re.M):
         raise Refusal("MUT-RUNNER", f"{label}: nextest reported an abnormal test exit")
-    return test_receipt(log, label, package)
+    return test_receipt(log, label, package, cargo_json=cargo_json)
 
 
-def scenario_result(outcome, output, label, package, baseline_tests):
+def scenario_result(outcome, output, label, package, baseline_tests, *, cargo_json=False):
     statuses = validate_phases(outcome, label)
     for kind, code in statuses:
         if kind == "Timeout":
@@ -528,21 +552,22 @@ def scenario_result(outcome, output, label, package, baseline_tests):
         raise Refusal("MUT-BUILD", f"{label}: cargo build failed during the test phase")
     require(status in (("Success", None), ("Failure", 100)), "MUT-RUNNER",
             f"{label}: nextest did not complete the tests (exit {status[1] or status[0]})")
-    tests, failures = test_log(output, outcome, label, package)
+    log = read_output(scenario_log_path(output, outcome.get("log_path"), label), label)
+    tests, failures = test_output(log, label, package, cargo_json=cargo_json)
     if baseline_tests is None:
-        require(status == ("Success", None) and failures == 0, "MUT-BASELINE",
+        require(status == ("Success", None) and not failures, "MUT-BASELINE",
                 f"{label}: the unmutated crate failed its tests")
         summary = "Success"
     else:
         require(tests == baseline_tests, "MUT-RUNNER", f"{label}: tests ran on a different test set")
-        require((status == ("Failure", 100)) == (failures > 0), "MUT-OUTPUT",
+        require((status == ("Failure", 100)) == bool(failures), "MUT-OUTPUT",
                 f"{label}: test failure disagrees with the phase exit")
         summary = "CaughtMutant" if failures else "MissedMutant"
     require(outcome.get("summary") == summary, "MUT-OUTPUT", f"{label}: invalid scenario summary")
     return summary, tests
 
 
-def check_run(output, expected, report, returncode):
+def check_run(output, expected, report, returncode, replay=None):
     path = output / "outcomes.json"
     if returncode not in (0, 2, 3, 4):
         raise Refusal("MUT-RUNNER", f"cargo-mutants campaign failed (exit {returncode})")
@@ -561,10 +586,13 @@ def check_run(output, expected, report, returncode):
     baseline, *outcomes = value["outcomes"]
     require(isinstance(baseline, dict) and baseline.get("scenario") == "Baseline",
             "MUT-OUTPUT", "campaign has no baseline")
-    baseline_summary, tests = scenario_result(baseline, output, "baseline", report["crate"], None)
+    baseline_summary, tests = scenario_result(
+        baseline, output, "baseline", report["crate"], None, cargo_json=replay is not None,
+    )
     report["baseline"] = {"status": baseline_summary, "tests": len(tests)}
     receipts = {}
     log_paths = {baseline.get("log_path")}
+    diff_paths = set()
     for outcome in outcomes:
         require(isinstance(outcome, dict) and isinstance(outcome.get("scenario"), dict)
                 and set(outcome["scenario"]) == {"Mutant"}, "MUT-OUTPUT", "invalid campaign scenario")
@@ -576,19 +604,35 @@ def check_run(output, expected, report, returncode):
         require(safe_path(log_path) and log_path not in log_paths,
                 "MUT-OUTPUT", f"{name}: missing or repeated scenario log")
         log_paths.add(log_path)
+        if replay is not None:
+            diff_path = outcome.get("diff_path")
+            require_output_file(scenario_log_path(output, diff_path, name, "diff"), name)
+            require_output_file(scenario_log_path(output, log_path, name), name)
+            require(diff_path not in diff_paths, "MUT-OUTPUT", f"{name}: repeated scenario diff")
+            diff_paths.add(diff_path)
         receipts[name] = outcome
     require(receipts.keys() == expected.keys() and value["total_mutants"] == len(expected),
             "MUT-OUTPUT", "campaign omitted one or more planned mutants")
     failures = []
+    build_refusals = []
     for item in report["mutants"]:
         name = item["name"]
         if name not in receipts:
             continue
         try:
-            summary, _ = scenario_result(receipts[name], output, name, report["crate"], tests)
+            summary, _ = scenario_result(
+                receipts[name], output, name, report["crate"], tests, cargo_json=replay is not None,
+            )
         except Refusal as error:
             item["status"] = error.code
             item["detail"] = str(error)
+            outcome = receipts[name]
+            if (error.code == "MUT-BUILD" and outcome.get("summary") == "Unviable"
+                    and validate_phases(outcome, name) == [("Failure", 101)]):
+                report["generated_build_refusals"] += 1
+                if replay is not None:
+                    build_refusals.append((item, error))
+                    continue
             failures.append(error)
         else:
             item["status"] = "caught" if summary == "CaughtMutant" else "missed"
@@ -597,9 +641,33 @@ def check_run(output, expected, report, returncode):
     if failures:
         raise failures[0]
     require(value["caught"] == actual["caught"] and value["missed"] == actual["missed"]
-            and all(value[key] == 0 for key in ("unviable", "timeout", "success"))
+            and value["unviable"] == len(build_refusals)
+            and value["caught"] + value["missed"] + value["unviable"] == len(expected)
+            and value["timeout"] == value["success"] == 0
             and returncode == (2 if actual["missed"] else 0),
             "MUT-OUTPUT", "campaign exit or totals disagree with its outcomes")
+    if replay is not None:
+        replay.prepare(expected, baseline, build_refusals)
+    for item, original_error in build_refusals:
+        name = item["name"]
+        try:
+            if not replay.replay(expected[name], receipts[name], item, tests):
+                item["replacement_refusal"] = {"code": original_error.code, "detail": str(original_error)}
+                failures.append(original_error)
+                continue
+        except Refusal as error:
+            item["replacement_refusal"] = {"code": error.code, "detail": str(error)}
+            if error.code == "MUT-MISSED":
+                report["missed_typed"] += 1
+            raise
+        item["generated_status"] = item["status"]
+        item["status"] = "caught_typed"
+        item.pop("detail", None)
+        report["caught_typed"] += 1
+    if replay is not None and replay.workspace is not None:
+        replay.restored_baseline(tests)
+    if failures:
+        raise failures[0]
     if actual["missed"]:
         names = [item["name"] for item in report["mutants"] if item["status"] == "missed"]
         raise Refusal("MUT-MISSED", f"{actual['missed']} surviving mutants: " + ", ".join(names))
@@ -621,20 +689,36 @@ def campaign(crate, diff, functions, wanted, report, seconds):
             and (api / "Cargo.toml").is_file() and (api / "Cargo.lock").is_file(),
             "MUT-SETUP", "expected a locked workspace package at api/crates/NAME")
     original_inputs = package_inputs(crate, api)
+    values, controls = read_controls(crate)
+    evidence_root = os.environ.get("CMA_MUTATION_EVIDENCE_DIR")
+    if values is not None and evidence_root is None:
+        evidence_root = api / "target" / "cma-crate-change" / "mutation-evidence"
+    if evidence_root is not None:
+        evidence_root = Path(evidence_root).resolve()
+        require(not evidence_root.is_relative_to(api) or evidence_root.is_relative_to(api / "target"),
+                "MUT-SETUP", "raw mutation evidence must be outside the copied API inputs")
+        evidence_root.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="formal-mutations-") as workspace:
         directory = Path(workspace).resolve()
         require(not directory.is_relative_to(api), "MUT-SETUP",
                 "mutation scratch directory must sit outside the copied API workspace")
         scratch = directory / "scratch"
         scratch.mkdir()
-        target = str(directory / "target")
+        if evidence_root is not None:
+            directory = Path(tempfile.mkdtemp(prefix=f"{crate.name}-{report['mode']}-", dir=evidence_root))
+            report["raw_evidence"] = str(directory)
+        if values is not None:
+            (directory / "mutation-values.json").write_text(values, encoding="utf-8")
+            report["replacement_inputs_sha256"] = sha256(values)
+            from mutation_replay import BUILD_JSON, Replay
+        target = str(Path(workspace).resolve() / "target")
         env = dict(os.environ, CARGO_TARGET_DIR=target, CARGO_BUILD_BUILD_DIR=target,
                    CARGO_BUILD_JOBS="1", CARGO_INCREMENTAL="0", CARGO_TERM_COLOR="never",
                    CARGO_MUTANTS_JOBS="1", CARGO_MUTANTS_TRACE_LEVEL="info",
                    NEXTEST_TEST_THREADS="1", NEXTEST_EXPERIMENTAL_LIBTEST_JSON="1",
                    RUST_TEST_THREADS="1", RUST_MIN_STACK="33554432", RUSTC_WRAPPER="",
                    RUSTC_WORKSPACE_WRAPPER="", RUST_BACKTRACE="0", RUST_LIB_BACKTRACE="0",
-                   TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch))
+                   INSTA_UPDATE="no", INSTA_FORCE_PASS="0", TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch))
         env.setdefault("RUSTUP_TOOLCHAIN", RUST["workspace"])
         # A parent Make/Cargo server can otherwise supply extra job tokens.
         for key in ("CARGO_MAKEFLAGS", "MAKEFLAGS", "MFLAGS"):
@@ -681,10 +765,14 @@ def campaign(crate, diff, functions, wanted, report, seconds):
             require(not report["unmatched_functions"], "MUT-UNMATCHED",
                     "no mutation candidate for changed functions: " + ", ".join(report["unmatched_functions"]))
 
+        cargo_args = ["--build-jobs=1", "--profile=default", "--user-config-file=none"]
         execution = [*common, "--copy-target=false", "--jobserver=false", "--jobs=1", "--baseline=run",
                      f"--timeout={TEST_SECONDS}", f"--build-timeout={BUILD_SECONDS}", "--test-tool=nextest",
-                     "--test-package", crate.name, "--cargo-arg=--build-jobs=1",
-                     "--cargo-arg=--profile=default", "--cargo-arg=--user-config-file=none"]
+                     "--test-package", crate.name]
+        if values is not None:
+            execution += ["--leak-dirs", "--cap-lints=false"]
+            cargo_args.append(BUILD_JSON)
+        execution += [f"--cargo-arg={arg}" for arg in cargo_args]
         test_args = ["--test-threads=1", "--no-tests=fail", "--retries=0", "--no-fail-fast",
                      "--ignore-default-filter", "--show-progress=none", "--status-level=all",
                      "--message-format=libtest-json-plus", "--message-format-version=0.1"]
@@ -692,7 +780,12 @@ def campaign(crate, diff, functions, wanted, report, seconds):
         status, _ = run(execution, "execution", seconds, read=False)
         require(package_inputs(crate, api) == original_inputs, "MUT-SETUP",
                 "workspace or package inputs changed during the campaign")
-        check_run(directory / "mutants.out", mutants, report, status)
+        replay = Replay(api, scratch, directory / "mutants.out", env, invocation, deadline, report,
+                        functions, wanted, controls, ["--locked", *cargo_args], test_args) if values else None
+        check_run(directory / "mutants.out", mutants, report, status, replay)
+        require(package_inputs(crate, api) == original_inputs
+                and (not values or (crate / VALUE_INPUT).read_bytes() == values.encode("utf-8")),
+                "MUT-SETUP", "workspace or package inputs changed during mutation replay")
 
 
 def evidence(crate, mode):
@@ -703,7 +796,7 @@ def evidence(crate, mode):
         "changed_files": [], "changed_functions": [], "removed_functions": [], "matched_functions": [],
         "unmatched_functions": [], "unmapped_mutants": [], "quarantined_mutants": [],
         "static_findings": [], "reviewer_follow_up": [], "mutants": [], "baseline": None,
-        "caught": 0, "missed": 0,
+        "caught": 0, "caught_typed": 0, "generated_build_refusals": 0, "missed": 0, "missed_typed": 0,
     }
 
 
@@ -766,8 +859,10 @@ def checked(crate, mode, inventory, previous=None, original=None):
 
 
 def announce(report):
+    typed = f"{report['caught_typed']} caught with typed replacements, " if report["caught_typed"] else ""
+    missed_typed = f", {report['missed_typed']} typed replacements without a required catch" if report["missed_typed"] else ""
     print(f"{report['crate']}: mutation {report['mode']} {report['status']}, "
-          f"{report['caught']} caught, {report['missed']} missed, "
+          f"{report['caught']} generated edits caught, {typed}{report['missed']} missed{missed_typed}, "
           f"{len(report['unmatched_functions'])} unmatched functions")
     for name in report["unmatched_functions"]:
         print(f"  No mutation candidate: {name}")

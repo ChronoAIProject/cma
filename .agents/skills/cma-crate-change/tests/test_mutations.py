@@ -326,6 +326,14 @@ class OutputTests(RefusalTests):
                 (self.root / "log/mutant").write_text(log)
                 self.assert_refusal(code, self.check_run)
 
+    def test_nextest_diagnostics_cannot_supply_replay_test_events(self):
+        with self.assertRaises(Refusal) as error:
+            mutations.test_output("", "replay", PACKAGE, diagnostics=test_events("failed"))
+        self.assertEqual(error.exception.code, "MUT-OUTPUT")
+        with self.assertRaises(Refusal) as error:
+            mutations.test_output(test_events("failed"), "replay", PACKAGE, diagnostics="TIMEOUT [10s]")
+        self.assertEqual(error.exception.code, "MUT-TIMEOUT")
+
     def test_process_failure_never_counts_as_a_catch(self):
         for status, code in [
             ("Timeout", "MUT-TIMEOUT"), ({"Signalled": 9}, "MUT-RESOURCE"),

@@ -231,7 +231,9 @@ guards forced to true or false, and struct literal fields removed where
 a default supplies them.
 `MUT-STATIC` refuses mutation skips. `MUT-QUARANTINED` refuses the campaign
 when the selected replacements include a binary operator changed to `*=`.
-Separate compiler refusals from failures detected by tests. Investigate a zero
+Separate compiler refusals from failures detected by tests. A generated body
+with a missing constructor can use a [registered fixed value](mutation-values.md)
+with its own build and external test evidence. Investigate a zero
 selection for a changed body, survivor, timeout or memory stop. An
 independent reviewer also changes literals, removes writes, alters
 serialization and reorders checks where appropriate. Compare each edit
