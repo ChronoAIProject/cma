@@ -8,6 +8,7 @@ import re
 import shlex
 import subprocess
 import sys
+import tomllib
 
 from charter import SERVICES, facts, library
 from refusals import Refusal
@@ -736,9 +737,64 @@ def _has_proc_macro(pkg):
     return any("proc-macro" in target["kind"] for target in pkg["targets"])
 
 
-def production_graph(packages, side):
+def _executable_packages(packages, side):
+    return [pkg for _, pkg in sorted(packages.items())
+            if facts(pkg)["side"] == side and facts(pkg)["role"] == "executable"]
+
+
+def _cargo_bin_plan(roots, cmd, target, env, output):
+    declared, source_bins = set(), {}
+    for pkg in roots:
+        for binary in pkg.get("targets", []):
+            if binary["kind"] != ["bin"]:
+                continue
+            record = {"package_id": pkg["id"], "manifest_path": pkg["manifest_path"], "target": binary}
+            key = _target_key(record)
+            declared.add(key)
+            if binary.get("src_path") and _is_production_target(record):
+                source_bins[key] = binary.get("required-features", [])
+    if not any(source_bins.values()):
+        return None
+    manifest = Path("Cargo.toml")
+    if not manifest.is_file():
+        return None
+    workspace = tomllib.loads(manifest.read_text(encoding="utf-8")).get("workspace", {})
+    # Resolver 1 can unify dev features into the host unit used by a bin.
+    if workspace.get("resolver") != "2":
+        return None
+
+    # Cargo resolves binary requirements through dependencies outside the
+    # workspace. Plan all binaries, then compile the selected src/ roots.
+    args = ["-Z", "unstable-options", "--unit-graph", "--bins"]
+    args.extend(arg for pkg in roots for arg in ("-p", pkg["name"]))
+    with output.open("w+") as stream:
+        subprocess.run(cmd + args, env=env, stdout=stream, timeout=900, check=True)
+        stream.seek(0)
+        graph = json.load(stream)
+    if graph.get("version") != 1:
+        raise Refusal("BOUNDARY-REFERENCES", "F2 unsupported Cargo unit graph version")
+
+    selected = {}
+    units = graph["units"]
+    for index in graph["roots"]:
+        if type(index) is not int or not 0 <= index < len(units):
+            raise Refusal("BOUNDARY-REFERENCES", "F2 invalid Cargo binary root index")
+        unit = units[index]
+        key = _target_key({"package_id": unit["pkg_id"], "target": unit["target"]})
+        if (key not in declared or unit["mode"] != "check" or unit["platform"] != target
+                or unit["profile"]["name"] != "release"):
+            raise Refusal("BOUNDARY-REFERENCES", "F2 unexpected Cargo binary root")
+        declared.remove(key)
+        if key in source_bins:
+            selected[key] = frozenset(unit["features"])
+    if any(not requirements and key not in selected for key, requirements in source_bins.items()):
+        raise Refusal("BOUNDARY-REFERENCES", "F2 incomplete Cargo binary plan")
+    return selected
+
+
+def production_graph(packages, side, *, planned_bins=None):
     """Resolve production executable targets, reachable workspace crates, and active features for one side."""
-    roots = [p for p in packages.values() if facts(p)["side"] == side and facts(p)["role"] == "executable"]
+    roots = _executable_packages(packages, side)
     if not roots:
         raise Refusal("BOUNDARY-REFERENCES", f"F2 no production executable package for {side}")
     # Track host and application features independently, even for one package.
@@ -800,7 +856,9 @@ def production_graph(packages, side):
         for name in reachable
     }
     bins = []
-    for pkg in sorted(roots, key=lambda p: p["name"]):
+    for pkg in roots:
+        if planned_bins is not None:
+            production[pkg["name"]] = sorted(name for pkg_id, _, name, _ in planned_bins if pkg_id == pkg["id"])
         targets = production[pkg["name"]]
         if not targets:
             raise Refusal("BOUNDARY-REFERENCES", f"F2 {pkg['name']}: no production binary target under src/")
@@ -1203,7 +1261,7 @@ def _normalize_catalogs(shared, macros=None, variants=None):
 
 def _collect_stream(rows, callers, catalogs, state, allowed_targets=None, dep_renames=None,
                     root=None, required_built=None, required_bins=(), expected_features=None,
-                    native_target=None, artifact_root=None):
+                    native_target=None, artifact_root=None, planned_bins=None):
     """Parse one Cargo JSON stream into state, enforcing target/profile boundaries and build completeness."""
     root = root or Path.cwd()
     dep_renames = dep_renames or {}
@@ -1255,6 +1313,8 @@ def _collect_stream(rows, callers, catalogs, state, allowed_targets=None, dep_re
             raise Refusal("BOUNDARY-REFERENCES",
                           f"F2 {tname} compiled with unexpected production features: {names}")
         if "bin" in target["kind"]:
+            if planned_bins is not None and planned_bins.get(_target_key(record)) != features:
+                raise Refusal("BOUNDARY-REFERENCES", f"F2 binary artifact disagrees with Cargo plan: {tname}")
             built_bins.add((pkg_id, tname))
         if (tname in catalogs and (set(target["kind"]) & LIBRARY_KINDS)
                 and (not expected_features or pkg_id in expected_features)):
@@ -1452,7 +1512,6 @@ def check(packages, docs, tmp, workspace=None):
                           f"F2 unexpected shared library identity for {name}: {cat['owner']}")
         catalogs[owner] = cat
 
-    graphs = {side: production_graph(packages, side) for side in sorted(SERVICES)}
     # Non-workspace dependencies can introduce host units too. Always use
     # the native target so Cargo separates their artifacts and diagnostics.
     if HOST not in NATIVE_TARGETS:
@@ -1468,24 +1527,27 @@ def check(packages, docs, tmp, workspace=None):
              "trait_impls": defaultdict(set)}
     prod_active_features, all_prod_callers, prod_targets = {}, {}, {}
 
-    for side, graph in graphs.items():
+    cmd = [os.environ.get("CARGO", "cargo"), "+" + NIGHTLY, "check", "--locked", "--release", "--target", target]
+    for side in sorted(SERVICES):
+        roots = _executable_packages(packages, side)
+        planned_bins = _cargo_bin_plan(roots, cmd, target, env, tmp / f"binary-plan-{side}.json")
+        graph = production_graph(packages, side, planned_bins=planned_bins)
         prod_active_features.update(graph["active_features"])
         all_prod_callers.update(graph["callers"])
         prod_targets.update(graph["allowed_targets"])
-        cmd = [
-            os.environ.get("CARGO", "cargo"), "+" + NIGHTLY, "check", "--locked", "--release",
-            "--target", target, "--message-format=json",
+        compile_cmd = cmd + [
+            "--message-format=json",
             *(arg for pkg_name, bin_name in graph["bins"] for arg in ("-p", pkg_name, "--bin", bin_name)),
         ]
         with (tmp / f"references-{side}.jsonl").open("w+") as stream:
-            run = subprocess.run(cmd, env=env, stdout=stream, timeout=900)
+            run = subprocess.run(compile_cmd, env=env, stdout=stream, timeout=900)
             stream.seek(0)
             _collect_stream(stream, graph["callers"], catalogs, state,
                             allowed_targets=graph["allowed_targets"],
                             dep_renames=graph["dep_renames"],
                             required_built=graph["required_built"], required_bins=graph["required_bins"],
                             expected_features=graph["expected_features"],
-                            native_target=target, artifact_root=artifact_root)
+                            native_target=target, artifact_root=artifact_root, planned_bins=planned_bins)
             run.check_returncode()
 
     if any(not state["uses"].get(f"{owner}::{rel}") for owner, cat in catalogs.items() for rel in cat["exports"]):

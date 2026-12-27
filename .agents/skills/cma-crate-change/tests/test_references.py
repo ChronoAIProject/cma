@@ -1,11 +1,12 @@
 """Regression tests for F2 shared-API usage probing (lib/references.py)."""
 
 from collections import defaultdict
-from contextlib import redirect_stdout
+from contextlib import chdir, redirect_stdout
 import io
 import json
 import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -639,7 +640,7 @@ class ProductionTargetAndFeatureTests(unittest.TestCase):
         }
 
     def test_production_bins_and_graph_exclude_fixtures_optional_and_dev(self):
-        with TemporaryDirectory() as td:
+        with TemporaryDirectory() as td, chdir(td):
             root = Path(td)
             pkgs = self._sample_packages(root)
             self.assertEqual(references.production_bins(pkgs["am-bin"]), ["am-bin"])
@@ -701,10 +702,94 @@ class ProductionTargetAndFeatureTests(unittest.TestCase):
                 self.assertIn("--bin", cmd)
                 self.assertIn("--release", cmd)
 
+    def test_resolver2_compiles_the_cargo_selected_source_binary(self):
+        with TemporaryDirectory() as td, chdir(td):
+            root = Path(td)
+            packages = self._sample_packages(root)
+            am, eg, shared = (packages[name] for name in ("am-bin", "eg-bin", "shared"))
+            packages = {pkg["name"]: pkg for pkg in (am, eg, shared)}
+            am["features"] = {"default": []}
+            am["dependencies"] = [
+                {"name": "excluded-macro", "rename": "paint", "kind": "build",
+                 "path": str(root / "excluded-macro"), "features": ["tool"]},
+            ]
+            main, companion = am["targets"]
+            companion["required-features"] = ["paint/nested"]
+            fixture = dict(companion, name="fixture", src_path=str(root / "crates/am-bin/tests/fixture.rs"))
+            am["targets"].append(fixture)
+            doc = root / "shared.json"
+            doc.write_text(json.dumps(make_doc("shared", {1: {"name": "probe", "inner": {"function": {}}}})))
+            target = references.NATIVE_TARGETS[references.HOST][0]
+            invocations = []
+
+            def run(cmd, *, env, stdout, **kwargs):
+                invocations.append(cmd)
+                is_am = "am-bin" in cmd
+                if "--unit-graph" in cmd:
+                    self.assertEqual(cmd[-6:], ["-Z", "unstable-options", "--unit-graph", "--bins", "-p", "am-bin"])
+                    units = [
+                        {"pkg_id": am["id"], "target": binary, "platform": target, "mode": "check",
+                         "profile": {"name": "release"}, "features": ["default"]}
+                        for binary in (main, companion, fixture)
+                    ]
+                    json.dump({"version": 1, "units": units, "roots": [2, 1, 0]}, stdout)
+                    return
+
+                pkg = am if is_am else eg
+                release = Path(env["CARGO_TARGET_DIR"]) / target / "release"
+                rows = []
+                for binary in pkg["targets"]:
+                    if binary["name"] not in cmd or binary["kind"] != ["bin"]:
+                        continue
+                    name, source = binary["name"], binary["src_path"]
+                    if is_am and binary == companion and artifact_change == "source":
+                        source = str(Path(source).with_name("different.rs"))
+                    features = ["default"] if is_am else []
+                    if is_am and binary == companion and artifact_change == "features":
+                        features = []
+                    rows.append(artifact_row(pkg["id"], name, ("bin",), features,
+                                             src_path=source, manifest_path=pkg["manifest_path"],
+                                             filenames=(release / name,)))
+                    if not is_am or (binary == companion and native_call):
+                        use = json.loads(dep_msg_row(pkg["id"], "use of deprecated function `shared::probe`: "
+                                                    "cma-boundary-use shared", target_name=name, kind=("bin",),
+                                                    src_path=source, manifest_path=pkg["manifest_path"]))
+                        use["message"]["cma_boundary_target"] = target
+                        rows.append(json.dumps(use))
+                if is_am:
+                    host = json.loads(dep_msg_row(am["id"], "use of deprecated function `shared::probe`: "
+                                                  "cma-boundary-use shared", target_name="build-script-build",
+                                                  kind=("custom-build",)))
+                    host["message"]["cma_boundary_target"] = None
+                    rows.append(json.dumps(host))
+                stdout.write("\n".join([*rows, finished_row()]) + "\n")
+                return subprocess.CompletedProcess(cmd, 0)
+
+            one_side = ["F2 shared::probe: only event-gateway references it, move it to that side"]
+            for resolver, native_call, problems in (("2", True, []), ("2", False, one_side),
+                                                    ("1", True, one_side)):
+                with self.subTest(resolver=resolver, native_call=native_call):
+                    invocations.clear()
+                    artifact_change = None
+                    (root / "Cargo.toml").write_text(f'[workspace]\nresolver = "{resolver}"\n')
+                    with patch.object(references.subprocess, "run", side_effect=run), redirect_stdout(io.StringIO()):
+                        self.assertEqual(references.check(packages, {"shared": doc}, root), problems)
+                    self.assertEqual(any("--unit-graph" in cmd for cmd in invocations), resolver == "2")
+                    compile_am = next(cmd for cmd in invocations if "--message-format=json" in cmd)
+                    am_bins = [value for flag, value in zip(compile_am, compile_am[1:]) if flag == "--bin"]
+                    self.assertEqual(am_bins, ["am-bin", "am-probe"] if resolver == "2" else ["am-bin"])
+
+            (root / "Cargo.toml").write_text('[workspace]\nresolver = "2"\n')
+            for artifact_change in ("source", "features"):
+                with self.subTest(artifact_change=artifact_change):
+                    with patch.object(references.subprocess, "run", side_effect=run):
+                        with self.assertRaisesRegex(references.Refusal, "binary artifact disagrees"):
+                            references.check(packages, {"shared": doc}, root)
+
     def test_target_inactive_normal_edge_does_not_credit_build_use(self):
         # The build edge qualifies the companion binary on both hosts.
         # Only the Linux graph has the normal edge.
-        with TemporaryDirectory() as td:
+        with TemporaryDirectory() as td, chdir(td):
             root = Path(td)
             packages = self._sample_packages(root)
             am = packages["am-bin"]
