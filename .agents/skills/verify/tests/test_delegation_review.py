@@ -46,3 +46,44 @@ class DelegationReview(unittest.TestCase):
     def test_direct_proof_is_not_a_delegation(self):
         edit = replace(self.original, text="fn apply(n: u8) -> u8 { n }")
         self.assertEqual(self.compare(self.original, edit, status="proved"), [])
+
+    def test_new_forwarder_requires_review_and_replays_the_core(self):
+        report = Review()
+        inv, rows = self.linked("first")
+        selected = report.compare(self.root / "new", None, inv, Inventory(), rows, [],
+                                  package_name="fixture", root=self.root, previous_root=self.root)
+        entry, = (e for e in report.entries if e["kind"] == "delegation")
+        self.assertEqual(entry["code"], "RULE-UNPROVED")
+        self.assertIn("apply -> first", entry["new"])
+        self.assertEqual(entry["old"], "")
+        self.assertEqual(selected, {"edge"})
+
+    def linked(self, chosen, prefix=""):
+        items = {}
+        rows = []
+        for name, calls in (("first", ("check",)), ("second", ("check",)),
+                            ("check", ()), ("apply", (chosen,))):
+            items[name] = replace(self.original, definition=prefix + name,
+                                  callees=tuple(prefix + callee for callee in calls))
+            wrapper = name == "apply"
+            rows.append(dict(function=name, status=WRAPPER if wrapper else "proved",
+                             kind="deciding", predicate="check" if wrapper else "matches",
+                             decision="Compare values", control="edge" if name == "check" else "",
+                             client="independent", boundary="round_trip"))
+        return Inventory(items), rows
+
+    def test_changed_dispatch_requires_review_even_with_identical_source(self):
+        old, rows = self.linked("first")
+        for chosen in ("first", "second"):
+            new, _ = self.linked(chosen, prefix="renumbered.")
+            report = Review()
+            selected = report.compare(self.root / "new", self.root / "old", new, old, rows, rows,
+                                      package_name="fixture", root=self.root, previous_root=self.root)
+            if chosen == "first":
+                self.assertEqual((report.entries, selected), ([], set()))
+            else:
+                entry, = report.entries
+                self.assertEqual(entry["code"], "RULE-UNPROVED")
+                self.assertIn("apply -> first", entry["old"])
+                self.assertIn("second -> check", entry["new"])
+                self.assertEqual(selected, {"edge"})

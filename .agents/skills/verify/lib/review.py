@@ -4,7 +4,7 @@ import difflib
 from pathlib import Path
 import re
 
-from audit import BLOCKED, OPEN, WRAPPER
+from audit import BLOCKED, OPEN, WRAPPER, core_edges, local_calls
 from controls import assertions
 
 
@@ -12,10 +12,15 @@ def read(path):
     return path.read_text() if path.is_file() else ""
 
 
-def delegation_source(fn):
+def delegation_source(fn, edges):
+    if not fn:
+        return ""
+    source = fn.text
     if fn.expansion:
-        return fn.text + "\n\nMacro invocation\n" + fn.expansion
-    return fn.text
+        source += "\n\nMacro invocation\n" + fn.expansion
+    if edges:
+        source += "\n\nLocal calls\n" + "\n".join(f"{a} -> {b}" for a, b in edges)
+    return source
 
 
 REVIEW_CODES = {
@@ -72,6 +77,8 @@ class Review:
 
         before = {r["function"]: r for r in old_rows}
         after = {r["function"]: r for r in rows}
+        prior_graph = local_calls(original.functions)
+        graph = local_calls(inv.functions)
         controls = set()
 
         def select_core(row):
@@ -108,9 +115,15 @@ class Review:
                        (fn.text, fn.expansion, fn.file) != (old.text, old.expansion, old.file))
             # A core proof covers the values it receives. The caller can change
             # the arguments or the returned result without changing that proof.
-            if old and row["status"] == WRAPPER and (old.text, old.expansion) != (fn.text, fn.expansion):
-                self.add(package_name, name, "delegation", delegation_source(old), delegation_source(fn),
-                         file, fn.start)
+            if row["status"] == WRAPPER:
+                was_wrapper = prior and prior["status"] == WRAPPER
+                left = core_edges(prior_graph, name, prior["predicate"]) if was_wrapper else []
+                right = core_edges(graph, name, row["predicate"])
+                if (not was_wrapper or not old or left != right
+                        or (old.text, old.expansion) != (fn.text, fn.expansion)):
+                    self.add(package_name, name, "delegation", delegation_source(old, left),
+                             delegation_source(fn, right), file, fn.start)
+                    changed = True
             if not prior:
                 if row["kind"] == "no decision" or row["status"] in (OPEN, BLOCKED):
                     self.add(package_name, name, "new classification", "", row["kind"] + " " + row["status"],

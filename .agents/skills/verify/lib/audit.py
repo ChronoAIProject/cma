@@ -369,34 +369,48 @@ def counts(rows):
     }
 
 
-def calls_core(caller, core, definitions):
-    """Check for a typed call path within one compiler target."""
-    if not caller.definition or not core.definition or caller.target is not core.target:
-        return False
-    pending = [caller.definition]
+def local_calls(functions):
+    """Resolve compiler IDs within their own target before comparing revisions."""
+    definitions = {}
+    for name, fn in functions.items():
+        if fn.definition:
+            key = id(fn.target), fn.definition
+            require(key not in definitions, "INV-COMPILER", "ambiguous local definition " + fn.definition)
+            definitions[key] = name
+    return {
+        name: {definitions[key] for target in fn.callees
+               if (key := (id(fn.target), target)) in definitions}
+        for name, fn in functions.items() if fn.definition
+    }
+
+
+def core_edges(graph, caller, core):
+    """Keep every edge on a local call route from the caller to the core."""
+    parents = {}
     seen = set()
+    pending = [caller]
     while pending:
-        key = pending.pop()
-        if key in seen:
+        name = pending.pop()
+        if name in seen or name == core:
             continue
-        seen.add(key)
-        body = definitions.get((id(caller.target), key))
-        if body is core:
-            return True
-        if body:
-            pending.extend(body.callees)
-    return False
+        seen.add(name)
+        for child in graph.get(name, ()):
+            parents.setdefault(child, set()).add(name)
+            pending.append(child)
+    pending = [core]
+    edges = set()
+    while pending:
+        child = pending.pop()
+        for parent in parents.pop(child, ()):
+            edges.add((parent, child))
+            pending.append(parent)
+    return sorted(edges)
 
 
 def audit(inventory, rows, result=None):
     expected = inventory.functions
     by_name = {row["function"]: row for row in rows}
-    definitions = {}
-    for fn in expected.values():
-        if fn.definition:
-            key = id(fn.target), fn.definition
-            require(key not in definitions, "INV-COMPILER", "ambiguous local definition " + fn.definition)
-            definitions[key] = fn
+    graph = local_calls(expected)
     changes = list(drift(expected, rows))
     require(not changes, "INV-UNLISTED", "function inventory mismatch\n" + "\n".join(changes))
     verified = success_names(result, inventory) if result is not None else None
@@ -439,7 +453,7 @@ def audit(inventory, rows, result=None):
             core = by_name.get(row["predicate"])
             require(core and core["status"] in ("proved", CLAIM) and row["client"] == core["client"]
                     and not row["control"], "PROOF-CLAIM", "missing verified core for " + name)
-            require(calls_core(fn, expected[row["predicate"]], definitions), "PROOF-CLAIM",
+            require(core_edges(graph, name, row["predicate"]), "PROOF-CLAIM",
                     f"{name} has no typed local call path to {row['predicate']}")
         else:
             require(not any(row[key] for key in ("predicate", "client", "control")),
