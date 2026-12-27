@@ -16,6 +16,8 @@ import time
 VERSION = PINS["tlc-release"]
 SHA256 = DATA["artifacts"]["common"]["tlc"][1]
 JAVA_BUILD = re.escape(PINS["java"])
+JAVA_FLAGS_LINE = re.compile(r"(?m)^[ \t]*-XX:.*$")
+JAVA_HEAP_FLAG = re.compile(r"(?<!\S)-XX:MaxHeapSize=\S+")
 JAVA_RUNTIME = re.compile(rf"OpenJDK Runtime Environment Temurin-{JAVA_BUILD} \(build {JAVA_BUILD}(?:-LTS)?\)")
 TLC_BANNER = re.compile(rf"TLC2 Version {re.escape(PINS['tlc'])} of .+")
 STARTUP_LINE = re.compile(r"(?m)^[ \t]*(?:OpenJDK Runtime Environment |TLC2 Version |Running .* Model-Checking ).*$")
@@ -211,8 +213,9 @@ def profile_matches(output, model):
         return False
     if any(pattern.search(jvm) for pattern in VERDICT_LINES):
         return False
-    heap = re.findall(r"(?m)(?<!\S)-XX:MaxHeapSize=\S+", jvm)
-    if heap != [f"-XX:MaxHeapSize={model.heap_mib * 2**20}"]:
+    heap = JAVA_HEAP_FLAG.findall(jvm)
+    late_heap = any(JAVA_HEAP_FLAG.search(line) for line in JAVA_FLAGS_LINE.findall(tlc))
+    if heap != [f"-XX:MaxHeapSize={model.heap_mib * 2**20}"] or late_heap:
         return False
     profile = TLC_PROFILE.fullmatch(profile_line)
     return profile is not None and (

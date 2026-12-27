@@ -626,6 +626,8 @@ class TlcRunnerTests(unittest.TestCase):
             ("indented-banner", startup.replace(banner, "\t" + other_banner + "\n" + banner)),
             ("early-profile", startup.replace(banner, other_profile + "\n" + banner)),
             ("indented-profile", startup + "\t" + other_profile + "\n"),
+            ("late-heap-conflict", startup + "\t-XX:MaxHeapSize=268435456\n"),
+            ("late-heap-repeat", startup + flags + "\n"),
             ("early-verdict", startup),
         )):
             for rc, expected, verdict_line in (
@@ -814,6 +816,7 @@ class TlcRunnerTests(unittest.TestCase):
         progress = "Progress(3) at 2026-12-27 06:00:00: 9 states generated, 5 distinct states found, 2 states left on queue."
         for idx, (lines, expected_count, ok) in enumerate((
             ([invariant, summary], 4, True),
+            ([invariant, '/\\ note = "Contains -XX:MaxHeapSize=268435456 as data."', summary], 4, True),
             ([invariant], None, False),
             ([invariant, progress], None, False),
             ([invariant, summary, later], None, False),
