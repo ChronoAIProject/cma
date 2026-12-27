@@ -1,7 +1,9 @@
 """Resolve Rust agreement, exploration and synchronization checks from data."""
 
+import os
 from pathlib import Path
 import re
+import stat
 
 from evidence_json import evidence_file
 from nextest_evidence import ListOrRun
@@ -10,6 +12,7 @@ from refusals import Refusal, require
 PHASES = {"agreement", "exploration", "locks"}
 CASE = re.compile(r"[A-Za-z_][A-Za-z_0-9]*(?:::[A-Za-z_][A-Za-z_0-9]*)*")
 NAME = re.compile(r"[a-zA-Z_][a-zA-Z_0-9-]*")
+MAX_SYMLINKS = 40
 
 
 def distinct_names(value):
@@ -17,21 +20,156 @@ def distinct_names(value):
             and len(value) == len(set(value)))
 
 
-def catalog(checkout, packages):
-    shared = checkout.skill / "data/checks.json"
-    sources = [(shared, None)]
-    sources.extend((Path(package["manifest_path"]).with_name("formal") / "checks.json", name)
-                   for name, package in packages.items())
-    sources.extend((path, None) for path in sorted((checkout.api / "tests/integration").glob("*/checks.json")))
-    cases, requirements = {}, []
-    for path, local in sources:
-        if path != shared and not (path.exists() or path.is_symlink()):
+def _anchor(path):
+    return path if path.is_absolute() else Path.cwd() / path
+
+
+def _entry_parts(path, root):
+    """Strip an external prefix resolving to root, keeping in-tree parts verbatim."""
+    anchored = _anchor(path)
+    if anchored.is_relative_to(root):
+        return anchored.relative_to(root).parts
+    parts = anchored.parts
+    prefix = Path(parts[0])
+    for index in range(1, len(parts) + 1):
+        if index > 1:
+            prefix = prefix / parts[index - 1]
+        try:
+            if prefix.resolve(strict=True) == root:
+                return parts[index:]
+        except (OSError, RuntimeError):
+            return None
+    return None
+
+
+def _resolve_parts(base, parts, root, *, optional, label, budget):
+    """Resolve path parts within root, validating every directory and symlink hop."""
+    current, info = base, None
+    for index, part in enumerate(parts):
+        if part in ("", "."):
             continue
-        resolved = path.resolve()
-        root = checkout.root.resolve()
-        require(resolved.is_relative_to(root), "SUITE-OWNER", "Registration outside the checkout")
+        if part == "..":
+            require(current != root, "SUITE-OWNER", "Registration outside the checkout")
+            try:
+                info = (current / "..").lstat()
+            except OSError as error:
+                raise Refusal("SUITE-OWNER", label) from error
+            current = current.parent
+            continue
+        candidate = current / part
+        try:
+            info = candidate.lstat()
+        except FileNotFoundError as error:
+            if optional:
+                return None, None
+            raise Refusal("SUITE-OWNER", label) from error
+        except OSError as error:
+            raise Refusal("SUITE-OWNER", label) from error
+        if stat.S_ISLNK(info.st_mode):
+            require(budget[0] > 0, "SUITE-OWNER", label)
+            budget[0] -= 1
+            try:
+                raw_target = os.readlink(candidate)
+            except OSError as error:
+                raise Refusal("SUITE-OWNER", label) from error
+            target = Path(raw_target)
+            if target.is_absolute():
+                require(target.is_relative_to(root), "SUITE-OWNER", "Registration outside the checkout")
+                target_base, target_parts = root, target.relative_to(root).parts
+            else:
+                target_base, target_parts = current, target.parts
+            current, info = _resolve_parts(
+                target_base, target_parts, root,
+                optional=False, label=label, budget=budget,
+            )
+            if raw_target.endswith(("/", "/.")):
+                require(stat.S_ISDIR(info.st_mode), "SUITE-OWNER", label)
+        else:
+            current = candidate
+        if index + 1 < len(parts):
+            require(stat.S_ISDIR(info.st_mode), "SUITE-OWNER", label)
+    if info is None:
+        try:
+            info = current.lstat()
+        except OSError as error:
+            raise Refusal("SUITE-OWNER", label) from error
+    return current, info
+
+
+def registration_directory(path, root, *, base=None, parts=None, allow_file=False):
+    """Resolve an optional registration directory strictly inside the checkout."""
+    label = f"Cannot resolve check registration directory {path}"
+    if base is None:
+        parts = _entry_parts(path, root)
+        require(parts is not None, "SUITE-OWNER", "Registration outside the checkout")
+        base = root
+    resolved, info = _resolve_parts(
+        base, parts, root, optional=True, label=label, budget=[MAX_SYMLINKS],
+    )
+    if resolved is None:
+        return None
+    if stat.S_ISDIR(info.st_mode):
+        return resolved
+    if allow_file and stat.S_ISREG(info.st_mode):
+        return None
+    raise Refusal("SUITE-OWNER", label)
+
+
+def _registration_file(display, root, *, base, parts, optional):
+    label = f"Invalid check registration in {display}"
+    resolved, info = _resolve_parts(
+        base, parts, root, optional=optional, label=label, budget=[MAX_SYMLINKS],
+    )
+    if resolved is None:
+        return None
+    rel = resolved.relative_to(root)
+    require(stat.S_ISREG(info.st_mode), "SUITE-OWNER", f"Invalid check registration in {rel}")
+    return resolved
+
+
+def catalog(checkout, packages):
+    try:
+        root = checkout.root.resolve(strict=True)
+        require(stat.S_ISDIR(root.stat().st_mode), "SUITE-OWNER",
+                f"Cannot resolve check registration directory {checkout.root}")
+    except (OSError, RuntimeError) as error:
+        raise Refusal("SUITE-OWNER", f"Cannot resolve check registration directory {checkout.root}") from error
+
+    shared = checkout.skill / "data/checks.json"
+    shared_parts = _entry_parts(shared, root)
+    require(shared_parts is not None, "SUITE-OWNER", "Registration outside the checkout")
+    sources = [(Path(*shared_parts), root, shared_parts, None, False)]
+
+    for name, package in packages.items():
+        formal = Path(package["manifest_path"]).with_name("formal")
+        resolved_formal = registration_directory(formal, root)
+        if resolved_formal is not None:
+            sources.append(((resolved_formal / "checks.json").relative_to(root),
+                            resolved_formal, ("checks.json",), name, True))
+
+    integration = checkout.api / "tests/integration"
+    resolved_integration = registration_directory(integration, root)
+    if resolved_integration is not None:
+        try:
+            entries = sorted(resolved_integration.iterdir())
+        except OSError as error:
+            raise Refusal("SUITE-OWNER", f"Cannot resolve check registration directory {integration}") from error
+        for entry in entries:
+            resolved_dir = registration_directory(
+                integration / entry.name, root,
+                base=resolved_integration, parts=(entry.name,), allow_file=True,
+            )
+            if resolved_dir is not None:
+                sources.append(((resolved_dir / "checks.json").relative_to(root),
+                                resolved_dir, ("checks.json",), None, True))
+
+    cases, requirements = {}, []
+    for display, base, parts, local, optional in sources:
+        resolved = _registration_file(display, root, base=base, parts=parts, optional=optional)
+        if resolved is None:
+            continue
         label = resolved.relative_to(root)
-        doc = evidence_file(path, "SUITE-OWNER", f"Invalid check registration in {label}")
+        doc = evidence_file(resolved, "SUITE-OWNER", f"Invalid check registration in {label}")
         require(isinstance(doc, dict) and set(doc) == {"schema", "checks", "requirements"} and
                 type(doc["schema"]) is int and doc["schema"] == 1 and
                 isinstance(doc["checks"], list) and isinstance(doc["requirements"], list),

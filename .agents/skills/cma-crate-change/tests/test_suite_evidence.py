@@ -3,6 +3,7 @@
 from contextlib import redirect_stderr
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -539,6 +540,373 @@ class SuiteOwnership(unittest.TestCase):
                     self.assertEqual(refused.exception.code, "SUITE-OWNER")
                 finally:
                     path.unlink()
+
+    def test_broken_registration_directory_symlink_is_refused(self):
+        integration = self.checkout.api / "tests/integration"
+        probe = integration / "probe"
+        probe.mkdir(parents=True)
+        self.local.unlink()
+        self.assertEqual(self.read(), ({}, []))
+
+        missing = self.checkout.root / "missing-directory"
+        for directory in (self.local.parent, probe, integration, integration.parent):
+            with self.subTest(directory=directory.relative_to(self.checkout.root)):
+                directory.rmdir()
+                directory.symlink_to(missing, target_is_directory=True)
+                try:
+                    with self.assertRaisesRegex(Refusal, "Cannot resolve check registration directory") as refused:
+                        self.read()
+                    self.assertEqual(refused.exception.code, "SUITE-OWNER")
+                finally:
+                    directory.unlink()
+
+    def test_registration_directory_symlinks_can_resolve_in_checkout(self):
+        storage = self.checkout.root / "suite-inputs"
+        registration = storage / "checks.json"
+        self.write(registration, [self.probe], [self.rule])
+        self.local.unlink()
+        self.local.parent.rmdir()
+        self.local.parent.symlink_to(storage, target_is_directory=True)
+        self.assertEqual(self.read(), ({"write": self.probe}, [self.rule]))
+        self.local.parent.unlink()
+
+        integration = self.checkout.api / "tests/integration"
+        integration.mkdir(parents=True)
+        (integration / "probe").symlink_to(storage, target_is_directory=True)
+        self.assertEqual(self.read(), ({"write": self.probe}, [self.rule]))
+
+    def test_regular_files_next_to_integration_directories_are_allowed(self):
+        self.local.unlink()
+        integration = self.checkout.api / "tests/integration"
+        integration.mkdir(parents=True)
+        (integration / "README.md").write_text("notes\n", encoding="utf-8")
+        (integration / "helper.rs").write_text("// helper\n", encoding="utf-8")
+        (integration / ".DS_Store").write_bytes(b"\x00\x01")
+        shared_note = self.checkout.root / "README.md"
+        shared_note.write_text("root notes\n", encoding="utf-8")
+        (integration / "linked-readme.md").symlink_to(shared_note)
+        unreadable = integration / "private.txt"
+        unreadable.write_text("hidden\n", encoding="utf-8")
+        os.chmod(unreadable, 0o000)
+        self.addCleanup(os.chmod, unreadable, 0o600)
+
+        self.assertEqual(self.read(), ({}, []))
+        self.write(integration / "probe/checks.json", [self.probe], [self.rule])
+        self.assertEqual(self.read(), ({"write": self.probe}, [self.rule]))
+
+    def test_non_directory_and_special_registration_paths_are_refused(self):
+        self.local.unlink()
+        note = self.checkout.root / "note.txt"
+        note.write_text("not a directory\n", encoding="utf-8")
+        integration = self.checkout.api / "tests/integration"
+        integration.mkdir(parents=True)
+
+        for directory in (self.local.parent, integration, integration.parent):
+            directory.rmdir()
+            for kind in ("file", "symlink", "loop"):
+                with self.subTest(directory=directory.relative_to(self.checkout.root), kind=kind):
+                    if kind == "file":
+                        directory.write_text("not a directory\n", encoding="utf-8")
+                    elif kind == "symlink":
+                        directory.symlink_to(note)
+                    else:
+                        directory.symlink_to(directory)
+                    try:
+                        with self.assertRaisesRegex(Refusal, "Cannot resolve check registration directory") as refused:
+                            self.read()
+                        self.assertEqual(refused.exception.code, "SUITE-OWNER")
+                    finally:
+                        directory.unlink()
+
+        integration.mkdir(parents=True)
+        trailing = integration / "note-slash"
+        trailing.symlink_to(str(note) + "/")
+        try:
+            with self.assertRaisesRegex(Refusal, "Cannot resolve check registration directory") as refused:
+                self.read()
+            self.assertEqual(refused.exception.code, "SUITE-OWNER")
+        finally:
+            trailing.unlink()
+
+        self.local.parent.mkdir(parents=True)
+        self.local.symlink_to(self.local)
+        try:
+            with self.assertRaises(Refusal) as refused:
+                self.read()
+            self.assertEqual(refused.exception.code, "SUITE-OWNER")
+        finally:
+            self.local.unlink()
+
+        if hasattr(os, "mkfifo"):
+            os.mkfifo(self.local)
+            try:
+                with self.assertRaises(Refusal) as refused:
+                    self.read()
+                self.assertEqual(refused.exception.code, "SUITE-OWNER")
+            finally:
+                self.local.unlink()
+            pipe = integration / "pipe"
+            os.mkfifo(pipe)
+            try:
+                with self.assertRaisesRegex(Refusal, "Cannot resolve check registration directory") as refused:
+                    self.read()
+                self.assertEqual(refused.exception.code, "SUITE-OWNER")
+            finally:
+                pipe.unlink()
+
+    def test_unreadable_or_unsearchable_registration_directories_are_refused(self):
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("permission checks do not apply as root")
+        integration = self.checkout.api / "tests/integration"
+        probe = integration / "probe"
+        self.write(probe / "checks.json", [self.probe], [self.rule])
+        self.local.unlink()
+
+        for path, mode in (
+            (integration, 0o111),
+            (integration, 0o000),
+            (probe, 0o000),
+            (integration.parent, 0o000),
+        ):
+            with self.subTest(path=path.relative_to(self.checkout.root), mode=oct(mode)):
+                os.chmod(path, mode)
+                try:
+                    with self.assertRaises(Refusal) as refused:
+                        self.read()
+                    self.assertEqual(refused.exception.code, "SUITE-OWNER")
+                finally:
+                    os.chmod(path, 0o700)
+
+        (probe / "checks.json").unlink()
+        self.write(self.local, [self.probe], [self.rule])
+        for mode in (0o000, 0o600):
+            with self.subTest(path="formal", mode=oct(mode)):
+                os.chmod(self.local.parent, mode)
+                try:
+                    with self.assertRaises(Refusal) as refused:
+                        self.read()
+                    self.assertEqual(refused.exception.code, "SUITE-OWNER")
+                finally:
+                    os.chmod(self.local.parent, 0o700)
+
+    def test_outside_checkout_directory_and_bounce_back_symlinks_are_refused(self):
+        outside_dir = TemporaryDirectory()
+        self.addCleanup(outside_dir.cleanup)
+        outside = Path(outside_dir.name).resolve()
+
+        storage = self.checkout.root / "nested/suite-inputs"
+        self.write(storage / "checks.json", [self.probe], [self.rule])
+        self.local.unlink()
+        self.local.parent.rmdir()
+
+        # Relative in-checkout symlinks and symlinked checkout roots continue to resolve.
+        self.local.parent.symlink_to("../../../nested/suite-inputs", target_is_directory=True)
+        self.assertEqual(self.read(), ({"write": self.probe}, [self.rule]))
+        self.local.parent.unlink()
+
+        tests_storage = self.checkout.root / "nested/tests-root"
+        tests_storage.mkdir(parents=True)
+        (self.checkout.api / "tests").symlink_to(tests_storage, target_is_directory=True)
+        self.assertEqual(self.read(), ({}, []))
+        (tests_storage / "integration").mkdir()
+        (tests_storage / "integration/probe").symlink_to("../../suite-inputs", target_is_directory=True)
+        link_root = outside / "repo-link"
+        link_root.symlink_to(self.checkout.root, target_is_directory=True)
+        linked = SimpleNamespace(root=link_root, skill=link_root / "skill", api=link_root / "api")
+        self.assertEqual(catalog(linked, self.packages), ({"write": self.probe}, [self.rule]))
+        (self.checkout.api / "tests").unlink()
+
+        def assert_outside():
+            with self.assertRaisesRegex(Refusal, "Registration outside the checkout") as refused:
+                self.read()
+            self.assertEqual(refused.exception.code, "SUITE-OWNER")
+
+        # Empty outside directories and relative .. escapes are refused.
+        rel_outside = os.path.relpath(outside, self.local.parent.parent)
+        for target in (outside, rel_outside):
+            with self.subTest(case="formal-outside", target=str(target)):
+                self.local.parent.symlink_to(target, target_is_directory=True)
+                try:
+                    assert_outside()
+                finally:
+                    self.local.parent.unlink()
+
+        (self.checkout.api / "tests").symlink_to(outside, target_is_directory=True)
+        try:
+            assert_outside()
+        finally:
+            (self.checkout.api / "tests").unlink()
+
+        integration = self.checkout.api / "tests/integration"
+        integration.parent.mkdir(parents=True)
+        integration.symlink_to(outside, target_is_directory=True)
+        try:
+            assert_outside()
+        finally:
+            integration.unlink()
+
+        integration.mkdir()
+        ext_note = outside / "notes.txt"
+        ext_note.write_text("external\n", encoding="utf-8")
+        for name, target in (("probe", outside), ("notes.txt", ext_note)):
+            with self.subTest(case="integration-outside", name=name):
+                entry = integration / name
+                entry.symlink_to(target)
+                try:
+                    assert_outside()
+                finally:
+                    entry.unlink()
+
+        # Symlinks that bounce outside the checkout and back into it are refused.
+        (outside / "checks.json").symlink_to(storage / "checks.json")
+        (outside / "probe").symlink_to(storage, target_is_directory=True)
+        (outside / "integration").mkdir()
+        (outside / "integration/probe").symlink_to(storage, target_is_directory=True)
+
+        self.local.parent.symlink_to(outside, target_is_directory=True)
+        try:
+            assert_outside()
+        finally:
+            self.local.parent.unlink()
+
+        self.local.parent.mkdir()
+        self.local.symlink_to(outside / "checks.json")
+        try:
+            assert_outside()
+        finally:
+            self.local.unlink()
+
+        (integration / "probe").symlink_to(outside, target_is_directory=True)
+        try:
+            assert_outside()
+        finally:
+            (integration / "probe").unlink()
+
+        integration.rmdir()
+        integration.symlink_to(outside, target_is_directory=True)
+        try:
+            assert_outside()
+        finally:
+            integration.unlink()
+
+        integration.parent.rmdir()
+        integration.parent.symlink_to(outside, target_is_directory=True)
+        try:
+            assert_outside()
+        finally:
+            integration.parent.unlink()
+
+        real_shared = self.checkout.root / "real-shared.json"
+        self.write(real_shared, [], [])
+        (outside / "shared.json").symlink_to(real_shared)
+        self.registry.unlink()
+        self.registry.symlink_to(outside / "shared.json")
+        try:
+            assert_outside()
+        finally:
+            self.registry.unlink()
+
+        self.registry.parent.rmdir()
+        self.registry.parent.symlink_to(outside, target_is_directory=True)
+        try:
+            assert_outside()
+        finally:
+            self.registry.parent.unlink()
+
+    def test_unsearchable_directory_cannot_be_traversed_via_parent_reference(self):
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("permission checks do not apply as root")
+        locked = self.checkout.root / "locked"
+        locked.mkdir()
+        storage = self.checkout.root / "suite-inputs"
+        self.write(storage / "checks.json", [self.probe], [self.rule])
+        note = self.checkout.root / "README.md"
+        note.write_text("notes\n", encoding="utf-8")
+        integration = self.checkout.api / "tests/integration"
+        integration.mkdir(parents=True)
+        self.local.unlink()
+        self.local.parent.rmdir()
+
+        for case, link, target in (
+            ("formal-through-locked", self.local.parent, "../../../locked/../suite-inputs"),
+            ("formal-ending-dotdot", self.local.parent, "../../../locked/.."),
+            ("sibling-through-locked", integration / "note-link", "../../../locked/../README.md"),
+        ):
+            for mode in (0o000, 0o600):
+                with self.subTest(case=case, mode=oct(mode)):
+                    link.symlink_to(target)
+                    os.chmod(locked, mode)
+                    try:
+                        with self.assertRaisesRegex(Refusal, "Cannot resolve check registration directory") as refused:
+                            self.read()
+                        self.assertEqual(refused.exception.code, "SUITE-OWNER")
+                    finally:
+                        os.chmod(locked, 0o700)
+                        link.unlink()
+
+    def test_symlinked_checkout_keeps_real_root_boundary_and_supports_spaces_and_aliases(self):
+        outer = TemporaryDirectory()
+        self.addCleanup(outer.cleanup)
+        base = Path(outer.name).resolve()
+        real = base / "real area/my repo"
+        (base / "sub").mkdir()
+        real.mkdir(parents=True)
+
+        work_link = base / "work link"
+        work_link.symlink_to(real.parent, target_is_directory=True)
+        repo_link = base / "my repo link"
+        repo_link.symlink_to(work_link / "my repo", target_is_directory=True)
+
+        integ_probe = dict(self.probe, id="integ_check", phase="locks", package="worker", owners=["worker"])
+        self.write(real / "my skill/data/checks.json", [], [])
+        self.write(real / "nested dir/suite inputs/checks.json", [self.probe], [self.rule])
+        ledger_dir = real / "api/crates/ledger crate"
+        ledger_dir.mkdir(parents=True)
+        (ledger_dir / "formal").symlink_to("../../../nested dir/suite inputs", target_is_directory=True)
+        (real / "api/crates/worker crate/formal").mkdir(parents=True)
+        integration = real / "api/tests/integration"
+        self.write(integration / "probe suite/checks.json", [integ_probe], [])
+        (integration / "optional empty").mkdir()
+        (integration / "read me.txt").write_text("notes\n", encoding="utf-8")
+        (real / "root note.txt").write_text("root\n", encoding="utf-8")
+        (integration / "linked note.txt").symlink_to("../../../root note.txt")
+
+        expected = ({"write": self.probe, "integ_check": integ_probe}, [self.rule])
+        for checkout_root, ledger_root in (
+            (repo_link, work_link / "my repo"),
+            (base / "sub/../my repo link", repo_link),
+        ):
+            with self.subTest(checkout_root=str(checkout_root), ledger_root=str(ledger_root)):
+                linked = SimpleNamespace(root=checkout_root, skill=checkout_root / "my skill", api=checkout_root / "api")
+                packages = {
+                    "ledger": {"manifest_path": str(ledger_root / "api/crates/ledger crate/Cargo.toml"),
+                               "features": [], "targets": [{"name": "boundary", "kind": ["test"]}]},
+                    "worker": {"manifest_path": str(real / "api/crates/worker crate/Cargo.toml"),
+                               "features": [], "targets": [{"name": "boundary", "kind": ["test"]}]},
+                }
+                self.assertEqual(catalog(linked, packages), expected)
+
+        # In-tree symlinks must not bounce through the external checkout symlink.
+        (ledger_dir / "formal").unlink()
+        (ledger_dir / "formal").symlink_to(repo_link / "nested dir/suite inputs", target_is_directory=True)
+        linked = SimpleNamespace(root=repo_link, skill=repo_link / "my skill", api=repo_link / "api")
+        packages = {
+            "ledger": {"manifest_path": str(repo_link / "api/crates/ledger crate/Cargo.toml"),
+                       "features": [], "targets": [{"name": "boundary", "kind": ["test"]}]},
+            "worker": {"manifest_path": str(repo_link / "api/crates/worker crate/Cargo.toml"),
+                       "features": [], "targets": [{"name": "boundary", "kind": ["test"]}]},
+        }
+        with self.assertRaisesRegex(Refusal, "Registration outside the checkout") as refused:
+            catalog(linked, packages)
+        self.assertEqual(refused.exception.code, "SUITE-OWNER")
+
+        # Restore in-tree link and confirm lost required shared registration still fails.
+        (ledger_dir / "formal").unlink()
+        (ledger_dir / "formal").symlink_to("../../../nested dir/suite inputs", target_is_directory=True)
+        (real / "my skill/data/checks.json").unlink()
+        with self.assertRaisesRegex(Refusal, "Invalid check registration") as refused:
+            catalog(linked, packages)
+        self.assertEqual(refused.exception.code, "SUITE-OWNER")
 
     def test_local_file_cannot_supply_another_packages_registration(self):
         for checks, rules in (([dict(self.probe, package="worker", owners=["worker"])], []),
