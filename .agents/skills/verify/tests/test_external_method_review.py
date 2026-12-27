@@ -227,3 +227,32 @@ impl<T> Brush<T> {
         for side, size in (("old", "u8"), ("new", "u16")):
             self.assertIn(f"pigment::Brush::<(u8, [u8; 2])>::r#match::<[{size}; 2], 3>", entry[side])
             self.assertIn("Proof route\ntint -> anchor (call 1)", entry[side])
+
+    def conflicting_target(self, original, replacement, compare):
+        def change_call(folder):
+            edits = 0
+            for path in folder.glob("*.StateTransform.after.mir"):
+                text = path.read_text(encoding="utf-8")
+                if original in text:
+                    edits += 1
+                    path.write_text(text.replace(original, replacement), encoding="utf-8")
+            self.assertEqual(edits, 1)
+            return mir_evidence(folder)
+
+        with patch("inventory.mir_evidence", change_call):
+            entries, selected = compare()
+        self.assertEqual(selected, {"anchor-input"})
+        entry, = entries
+        self.assertEqual(entry["code"], "RULE-UNPROVED")
+        for side in ("old", "new"):
+            self.assertIn("impl owner unresolved", entry[side])
+            self.assertIn("Proof route\ntint -> anchor (call 1)", entry[side])
+
+    def test_conflicting_method_arguments_keep_the_review(self):
+        self.conflicting_target("r#match::<[u8; 2], 3>", "r#match::<[u16; 2], 3>",
+                                lambda: self.generic_method("u8"))
+
+    def test_conflicting_receiver_keeps_the_review(self):
+        self.conflicting_target("pigment::Flint::shade", "pigment::Quartz::shade",
+                                lambda: self.compare(FLINT + QUARTZ, "Flint", calls=1,
+                                                     expression="_lens.shade(mark)"))

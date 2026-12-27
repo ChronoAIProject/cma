@@ -2,6 +2,7 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from html import unescape
 import re
 
 
@@ -338,12 +339,17 @@ def typed_bodies(stream):
         yield identity, TypedBody.read("".join(lines))
 
 
-def mir_call_names(body):
-    """Keep all direct targets for each pair of call and callee spans."""
+def mir_call_names(emitted, terminators):
+    """Match direct calls against the graph of the same compiler pass."""
     names = defaultdict(list)
-    for call in MIR_CALL_SITE.finditer(body):
-        spans = call["call_span"], call["callee_span"]
-        names[spans].append(call["name"])
+    for block, terminator in zip(emitted, terminators, strict=True):
+        call = MIR_CALL_SITE.search(block[0])
+        if call:
+            spans = call["call_span"], call["callee_span"]
+            # A call and its constant operand can agree in the text dump
+            # while disagreeing with the graph. Retain the slot so a second
+            # call at the same macro span cannot stand in for this one.
+            names[spans].append(call["name"] if block[2] == terminator else "")
     return names
 
 
@@ -367,6 +373,7 @@ def mir_evidence(folder):
                     or not MIR_LABEL.fullmatch(next(stream, ""))):
                 continue
             blocks = 0
+            terminators = []
             edges = []
             closed = False
             has_drop = False
@@ -385,6 +392,7 @@ def mir_evidence(folder):
                 block = MIR_BLOCK.fullmatch(line)
                 if edges or not block or block[1] != str(blocks) or block[2] != header[1]:
                     break
+                terminators.append(unescape(block[3]))
                 has_drop |= block[3].startswith("drop(")
                 blocks += 1
         if not closed:
@@ -404,7 +412,7 @@ def mir_evidence(folder):
         expected = [(block[1], target, label) for block in emitted
                     for label, target in MIR_SUCCESSOR.findall(block[3] or "")]
         if edges == expected:
-            call_names[local_id] = mir_call_names(body)
+            call_names[local_id] = mir_call_names(emitted, terminators)
             if not has_drop and all(not block[2].startswith("drop(") for block in emitted):
                 drop_free.add(local_id)
     return ({local_id for local_id in drop_free if seen[local_id] == 1},
