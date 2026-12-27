@@ -789,7 +789,14 @@ def _cargo_bin_plan(roots, cmd, target, env, output):
             selected[key] = frozenset(unit["features"])
     if any(not requirements and key not in selected for key, requirements in source_bins.items()):
         raise Refusal("BOUNDARY-REFERENCES", "F2 incomplete Cargo binary plan")
-    return selected
+    # Cargo applies each --bin name to every selected package. If a name
+    # also matches another target, use --bins only when all planned roots
+    # are production source binaries.
+    selected_names = {name for _, _, name, _ in selected}
+    compile_all_bins = len(selected) == len(graph["roots"]) and any(
+        name in selected_names for _, _, name, _ in declared
+    )
+    return selected, compile_all_bins
 
 
 def production_graph(packages, side, *, planned_bins=None):
@@ -1530,15 +1537,18 @@ def check(packages, docs, tmp, workspace=None):
     cmd = [os.environ.get("CARGO", "cargo"), "+" + NIGHTLY, "check", "--locked", "--release", "--target", target]
     for side in sorted(SERVICES):
         roots = _executable_packages(packages, side)
-        planned_bins = _cargo_bin_plan(roots, cmd, target, env, tmp / f"binary-plan-{side}.json")
+        plan = _cargo_bin_plan(roots, cmd, target, env, tmp / f"binary-plan-{side}.json")
+        planned_bins, compile_all_bins = plan if plan is not None else (None, False)
         graph = production_graph(packages, side, planned_bins=planned_bins)
         prod_active_features.update(graph["active_features"])
         all_prod_callers.update(graph["callers"])
         prod_targets.update(graph["allowed_targets"])
-        compile_cmd = cmd + [
-            "--message-format=json",
-            *(arg for pkg_name, bin_name in graph["bins"] for arg in ("-p", pkg_name, "--bin", bin_name)),
-        ]
+        compile_cmd = cmd + ["--message-format=json"]
+        if compile_all_bins:
+            compile_cmd += ["--bins", *(arg for pkg in roots for arg in ("-p", pkg["name"]))]
+        else:
+            compile_cmd.extend(arg for pkg_name, bin_name in graph["bins"]
+                               for arg in ("-p", pkg_name, "--bin", bin_name))
         with (tmp / f"references-{side}.jsonl").open("w+") as stream:
             run = subprocess.run(compile_cmd, env=env, stdout=stream, timeout=900)
             stream.seek(0)

@@ -702,6 +702,59 @@ class ProductionTargetAndFeatureTests(unittest.TestCase):
                 self.assertIn("--bin", cmd)
                 self.assertIn("--release", cmd)
 
+    def test_resolver2_uses_cargo_filter_for_a_name_shared_with_an_ineligible_bin(self):
+        with TemporaryDirectory() as td, chdir(td):
+            root = Path(td)
+            sample = self._sample_packages(root)
+            am, eg, shared = (sample[name] for name in ("am-bin", "eg-bin", "shared"))
+            companion = am["targets"][1]
+            companion["required-features"] = ["paint/nested"]
+            am["dependencies"] = [
+                {"name": "excluded-macro", "rename": "paint", "kind": "build",
+                 "path": str(root / "excluded-macro"), "features": ["tool"]},
+            ]
+            secondary = dict(am, id="am-secondary#1", name="am-secondary",
+                             manifest_path=str(root / "crates/am-secondary/Cargo.toml"),
+                             features={"disabled": []})
+            secondary_main = dict(companion, name="am-secondary",
+                                  src_path=str(root / "crates/am-secondary/src/main.rs"))
+            del secondary_main["required-features"]
+            secondary_probe = dict(companion, src_path=str(root / "crates/am-secondary/src/probe.rs"))
+            secondary_probe["required-features"] = ["disabled"]
+            secondary["targets"] = [secondary_main, secondary_probe]
+            packages = {pkg["name"]: pkg for pkg in (am, secondary, eg, shared)}
+            (root / "Cargo.toml").write_text('[workspace]\nresolver = "2"\n')
+            doc = root / "shared.json"
+            doc.write_text(json.dumps(make_doc("shared", {})))
+            target = references.NATIVE_TARGETS[references.HOST][0]
+            am_targets = [(am, am["targets"][0]), (am, companion), (secondary, secondary_main)]
+
+            def run(cmd, *, env, stdout, **kwargs):
+                if "--unit-graph" in cmd:
+                    units = [
+                        {"pkg_id": pkg["id"], "target": binary, "platform": target, "mode": "check",
+                         "profile": {"name": "release"}, "features": []}
+                        for pkg, binary in am_targets
+                    ]
+                    json.dump({"version": 1, "units": units, "roots": [0, 1, 2]}, stdout)
+                else:
+                    selected = [(eg, eg["targets"][1])]
+                    if "am-bin" in cmd:
+                        self.assertEqual(cmd[cmd.index("--message-format=json") + 1:],
+                                         ["--bins", "-p", "am-bin", "-p", "am-secondary"])
+                        selected = am_targets
+                    release = Path(env["CARGO_TARGET_DIR"]) / target / "release"
+                    for pkg, binary in selected:
+                        stdout.write(artifact_row(
+                            pkg["id"], binary["name"], ("bin",), [], src_path=binary["src_path"],
+                            manifest_path=pkg["manifest_path"], filenames=(release / binary["name"],)))
+                        stdout.write("\n")
+                    stdout.write(finished_row() + "\n")
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with patch.object(references.subprocess, "run", side_effect=run), redirect_stdout(io.StringIO()):
+                self.assertEqual(references.check(packages, {"shared": doc}, root), [])
+
     def test_resolver2_compiles_the_cargo_selected_source_binary(self):
         with TemporaryDirectory() as td, chdir(td):
             root = Path(td)
