@@ -22,12 +22,13 @@ clean checkout for a reproducible comparison.
 | Prepare | `"$tool" setup` | Tool versions and digest checks. Stop on any installation error. |
 | Place code | `"$tool" charter --crate "$package"` | Read both implementation sections. Add `--docs` to render the charter. |
 | Place a call | `"$tool" who-may-use --crate "$package" --caller "$caller"` | Check both caller sections and the named alternative. Omit `--caller` for the list. |
-| Plan | `"$tool" plan --base "$base" --json` | Check selected packages, files, functions, requirements and review items. This computes a plan without awarding verification credit. |
+| Plan | `"$tool" plan --base "$base" --json` | Check selected packages, files, functions, requirements and review items. Planning can compile the selected packages to identify functions. It awards no verification credit. |
 | Start a crate | `"$tool" scaffold crate --crate "$new_package"` | Supply the four charter sections, manifest, workspace membership and permitted edges. |
 | Start a rule | `"$tool" scaffold function --crate "$package" --function "$function" --control "$control"` | Use the full item identity. Fill the contract, clients, patches and tests before running the check. |
 | Compare | `"$tool" check --base "$base" --json` | In comparisons `--crate "$package"` adds a package. It preserves the affected set. |
 | Refresh coverage | `"$tool" check --base "$base" --write` | Only the proofs phase accepts `--write` in a diagnostic run. Inspect the generated diff and rerun without `--write`. |
 | Diagnose | `"$tool" check --base "$base" --phase "$phase" --json` | This requests a single diagnostic phase. Exploration also runs registered store prerequisites. A diagnostic cannot establish a full comparison. |
+| Inspect one package | `"$tool" check --base "$base" --only-crate "$package" --phase inventory --json` | For this read-only diagnostic, the base may be a commit or a Git tree. Choose `inventory`, `proofs`, `boundary-tests` or `review`. Omit the phase for `plan`. Run the full comparison against a commit before review. |
 | Check a branch | `"$tool" check --push --base "$base" --json` | Use the prior tip. Run the full tree, including registered models. Mutation runs in comparisons and acceptance. |
 | Assess a package | `"$tool" check --accept --crate "$package" --review-input "$review_file" --json` | Require complete coverage, every applicable suite, full mutation and separate independent review. |
 | Understand a refusal | `"$tool" explain "$code"` | Apply the stated fix and repeat the same command. |
