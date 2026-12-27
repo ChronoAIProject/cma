@@ -758,7 +758,7 @@ def _cargo_bin_plan(roots, cmd, target, env, output):
     manifest = Path("Cargo.toml")
     if not manifest.is_file():
         return None
-    workspace = tomllib.loads(manifest.read_text(encoding="utf-8")).get("workspace", {})
+    workspace = tomllib.loads(manifest.read_text(encoding="utf-8-sig")).get("workspace", {})
     # Resolver 1 can unify dev features into the host unit used by a bin.
     if workspace.get("resolver") != "2":
         return None

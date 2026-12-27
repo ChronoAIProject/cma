@@ -786,6 +786,22 @@ class ProductionTargetAndFeatureTests(unittest.TestCase):
                         with self.assertRaisesRegex(references.Refusal, "binary artifact disagrees"):
                             references.check(packages, {"shared": doc}, root)
 
+    def test_resolver2_plans_binaries_with_a_bom_in_the_manifest(self):
+        with TemporaryDirectory() as td, chdir(td):
+            root = Path(td)
+            pkg = self._sample_packages(root)["am-bin"]
+            target = references.NATIVE_TARGETS[references.HOST][0]
+            (root / "Cargo.toml").write_text('[workspace]\nresolver = "2"\n', encoding="utf-8-sig")
+            unit = {"pkg_id": pkg["id"], "target": pkg["targets"][0], "platform": target,
+                    "mode": "check", "profile": {"name": "release"}, "features": []}
+
+            def run(cmd, *, stdout, **kwargs):
+                json.dump({"version": 1, "units": [unit], "roots": [0]}, stdout)
+
+            with patch.object(references.subprocess, "run", side_effect=run) as cargo:
+                references._cargo_bin_plan([pkg], ["cargo", "check"], target, {}, root / "plan.json")
+            cargo.assert_called_once()
+
     def test_target_inactive_normal_edge_does_not_credit_build_use(self):
         # The build edge qualifies the companion binary on both hosts.
         # Only the Linux graph has the normal edge.
