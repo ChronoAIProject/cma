@@ -314,6 +314,9 @@ class TechnologyGuide(unittest.TestCase):
         introduction = exploration.split("\n## Register an applicable check\n", 1)[0]
         self.assertRegex(" ".join(introduction.split()),
                          r"For exploration that depends on store behavior, run one agreement suite")
+        opening = introduction.split("\n\n", 2)[1]
+        self.assertIn("Use a controlled test store when the result depends on store behavior.",
+                      " ".join(opening.split()))
 
     def test_model_receipt_documents_acceptance_and_evidence(self):
         cases = section(self.models, "Cases and controls", level=3)

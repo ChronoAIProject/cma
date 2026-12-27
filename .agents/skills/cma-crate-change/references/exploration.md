@@ -1,7 +1,8 @@
 # Explore orders of real calls
 
 Use exploration when several steps, workers, retries or expirations affect the
-result. Run the actual Rust implementation against a controlled test store.
+result. Run the actual Rust implementation. Use a controlled test store when
+the result depends on store behavior.
 Build all permitted actions from each state, apply them through the operation
 entry points and compare whole resulting states. Use breadth-first order and
 retain predecessors so a failing test can report the shortest sequence.
