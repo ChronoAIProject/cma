@@ -20,7 +20,7 @@ with test-provided synchronization where a scheduling harness requires it.
   Register the hosts, timing bounds and restart assumptions. Include the real
   transport and receiver in a separate boundary test.
 
-Register the applicable target for the crate change check. Match the harness
+Register the applicable target for the OpenChrono `locks` phase. Match the harness
 configuration to the target. Ordinary test execution outside the harness
 misses harness-only scheduling paths. A timeout or unfinished required schedule
 leaves the check open. Keep scheduling claims scoped to the explored bound and

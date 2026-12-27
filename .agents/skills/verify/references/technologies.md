@@ -93,8 +93,8 @@ describe build selection.
 The local Rust check does not publish images.
 
 **Dependency policy.** After setup, run the pinned cargo-deny separately from
-the crate change checks. Start at the repository root. The command uses
-the Cargo cache and toolchains populated by setup.
+OpenChrono's local checks. Start at the repository root. The command uses the
+Cargo cache and toolchains populated by setup.
 
 ```sh
 # example: dependency-policy

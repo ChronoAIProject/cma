@@ -1,7 +1,7 @@
 # Prove a real Rust function with Verus
 
-Use the proof phase of the crate change check. Setup pins the Verus release by
-SHA-256 and supplies its Rust compiler and solver. Keep the deciding body
+Use OpenChrono's proof phase. Setup pins the Verus release by SHA-256 and
+supplies its Rust compiler and solver. Keep the deciding body
 shared by the product build and verifier. Give Verus only the supported input
 shape. Use checked contracts throughout. Record assumptions about outside
 operations and check them with independent boundary tests.

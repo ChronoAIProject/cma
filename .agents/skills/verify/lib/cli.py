@@ -95,7 +95,7 @@ def compatibility(checkout, argv):
         return main(checkout.skill, ["plan", *(arg for arg in argv if arg != "--plan")])
     if "--base" in argv or any(arg.startswith("--base=") for arg in argv):
         return main(checkout.skill, ["check", *argv])
-    legacy = Parser(prog="api/formal/run.sh", description="Compatibility entry for the CMA crate change skill.")
+    legacy = Parser(prog="api/formal/run.sh", description="Compatibility entry for OpenChrono's verify command.")
     legacy.add_argument("--crate", action="append", default=[])
     legacy.add_argument("--json", action="store_true")
     legacy.add_argument("--logic", type=Path)
