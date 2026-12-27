@@ -432,6 +432,37 @@ def drop_free_chain(caller, root, bodies, safe_callers):
     return False
 
 
+def diagnostic_records(functions, expected, complete, incomplete, calls, implicit):
+    """Keep partial compiler input out of boundary diagnostics, including through local calls."""
+    def located(position):
+        _, path, line, column = position
+        return bool(path) and line > 0 and column > 0
+
+    ready = complete.copy()
+    callers = defaultdict(set)
+    for key, item in functions.items():
+        if incomplete.intersection(expected[key]) or not all(map(located, implicit[key])):
+            ready.discard(key)
+        for site in item.call_sites:
+            for target, _, constructor, _, position, _ in calls[site]:
+                if constructor:
+                    continue
+                if not target or not located(position):
+                    ready.discard(key)
+                if target in functions:
+                    callers[target].add(key)
+
+    # Walk backwards so a partial helper cannot appear complete to a
+    # caller that happens to precede it in the compiler output.
+    pending = list(functions.keys() - ready)
+    while pending:
+        for caller in callers[pending.pop()]:
+            if caller in ready:
+                ready.remove(caller)
+                pending.append(caller)
+    return ready
+
+
 def resolve_choices(items, stream, drop_free, mir_calls):
     """Require typed data-only evidence for calls, matches and destruction."""
     calls = defaultdict(list)
@@ -441,6 +472,7 @@ def resolve_choices(items, stream, drop_free, mir_calls):
     typed = Counter()
     readable = set()
     implicit = defaultdict(list)
+    incomplete = set()
     safe_callers = set()
     sites = {site for item in items.values() for site in item.call_sites}
     functions = {item.definition: item for item in items.values() if item.kind == "Fn"}
@@ -479,10 +511,27 @@ def resolve_choices(items, stream, drop_free, mir_calls):
                 if (enum and len(item.patterns) == len(set(item.patterns)) == len(body.arms)
                         and body.enum_tag(consumes_drop=unresolved_drop or enum in destructors)):
                     tags.add(definition)
+        # The source-to-typed join below checks every source site. Check
+        # the other direction too, including calls to a repeated target.
+        explicit = 0
+        for kind, expr in zip(body.kinds(), body.expressions):
+            if kind != "Call":
+                continue
+            origin = property_value(expr, 16, "from_hir_call")
+            if origin == "true":
+                explicit += 1
+            elif origin != "false" or not THIR_CALL_TARGET.search(expr):
+                # Implicit dispatch has no explicit source site to check.
+                incomplete.add(definition)
+        matched = 0
         if sites:
             for site, target, receiver_is_projection, constructor, position, name in body.explicit_calls(
                     sites, mir_calls.get(local_id, {})):
                 calls[site].append((target, receiver_is_projection, constructor, definition, position, name))
+                if not constructor:
+                    matched += 1
+        if matched != explicit:
+            incomplete.add(definition)
 
     unique_bodies = {definition for definition in readable if typed[definition] == 1}
     safe_callers.intersection_update(unique_bodies)
@@ -494,6 +543,7 @@ def resolve_choices(items, stream, drop_free, mir_calls):
     complete = {key for key, item in functions.items()
                 if not missing[key] and all(len(calls[site]) == 1 and calls[site][0][3] in expected[key]
                                             for site in item.call_sites)}
+    records = diagnostic_records(functions, expected, complete, incomplete, calls, implicit)
     # Resolve structural decisions before their callers, independent of source order.
     names = {fn.definition: name for name, fn in items.items() if fn.kind == "Fn"}
     decisions = {key: fn.decision or "match" for key, fn in functions.items()
@@ -501,6 +551,7 @@ def resolve_choices(items, stream, drop_free, mir_calls):
     for key, item in functions.items():
         # Keep direct local calls even in bodies with a branch. A function
         # value or an uninvoked closure is not a call by the enclosing body.
+        item.call_records_complete = key in records
         if key in complete:
             # Retain one slot per source call. Removing duplicates, sorting
             # targets or dropping unsupported calls can hide a redirect.

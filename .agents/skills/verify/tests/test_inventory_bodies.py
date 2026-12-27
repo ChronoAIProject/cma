@@ -60,6 +60,8 @@ mod decoy {
 fn through(input: u8) -> u8 { forwards(input) }
 fn branch(input: u8) -> u8 { if input > 10 { identity(input) } else { 0 } }
 fn twice(n: u8) -> u8 { let _ = identity(n); identity(n) }
+fn chained(input: u8) -> u8 { through(input) }
+fn repeated(input: u8) -> u8 { let _ = forwards(input); forwards(input) }
 fn pair(input: u8) -> u8 { if input > 10 { identity(input) } else { decoy::identity(input) } }
 fn wrong(input: u8) -> u8 { decoy::identity(input) }
 fn unused(input: u8) -> u8 { let _ = || identity(input); input }
@@ -125,6 +127,81 @@ class InventoryBodyTests(unittest.TestCase):
                 self.assertNotIn(self.local_id(name + "::{closure#0}"), self.drop_free)
                 self.assertIn(self.local_id(name + "::{closure#0}::{closure#0}"), self.drop_free)
                 self.check_exemption(self.complete, name, "caller destruction has not been ruled out at")
+
+    def test_call_gap_needs_a_location_for_boundary_evidence(self):
+        for body, owner in (("through", "through"), ("async_implicit::{closure#0}", "async_implicit")):
+            original = self.record(body)
+            fn = self.complete.functions[owner]
+            self.assertTrue(fn.call_gaps and fn.call_records_complete)
+            for keys, ready in (("fn_span", True), ("fn_span|span", False)):
+                with self.subTest(body=body, spans=keys):
+                    broken = re.sub(rf"^( +(?:{keys}): )[^\n]+,$", r"\1unavailable,", original, flags=re.MULTILINE)
+                    self.assertNotEqual(broken, original)
+                    checked = self.replay(self.typed.replace(original, broken)).functions[owner]
+                    self.assertTrue(checked.call_gaps)
+                    self.assertEqual(checked.call_records_complete, ready)
+
+    def test_implicit_call_needs_typed_target_and_origin(self):
+        # Keep the operator's location and the closure owner intact.
+        original = self.record("async_implicit::{closure#0}")
+        name = "async_implicit"
+        complete = self.complete.functions[name]
+        self.assertTrue(complete.call_gaps and complete.call_records_complete)
+        for field in ("ty: FnDef(", "from_hir_call: false,"):
+            with self.subTest(field=field):
+                broken = original.replace("                " + field, "                unavailable: " + field)
+                self.assertNotEqual(broken, original)
+                partial = self.replay(self.typed.replace(original, broken)).functions[name]
+                self.assertEqual(partial.call_gaps, complete.call_gaps)
+                self.assertFalse(partial.call_records_complete)
+
+    def test_unmatched_typed_call_prevents_boundary_evidence(self):
+        complete = self.complete.functions["repeated"]
+        self.assertTrue(complete.call_records_complete)
+        self.assertEqual(len(complete.call_gaps), 2)
+        # Drop only the second source call from the inventory. Both calls
+        # remain in the compiler's typed body and reach the same function.
+        original = inventory.call_sites
+
+        def omit_second(*args, **kwargs):
+            sites = original(*args, **kwargs)
+            if len(sites) == 2 and complete.definition in sites[0]:
+                return sites[:1]
+            return sites
+
+        with patch.object(inventory, "call_sites", omit_second):
+            partial = self.replay().functions["repeated"]
+        self.assertEqual(len(partial.call_gaps), 1)
+        self.assertFalse(partial.call_records_complete)
+
+    def test_incomplete_call_evidence_reaches_each_local_caller(self):
+        original = self.record("through")
+        for name in ("through", "chained"):
+            self.assertTrue(self.complete.functions[name].call_records_complete)
+        for field, replacement in (
+            ("                ty: FnDef(", "                ty: Unknown("),
+            ("span:", "unavailable:"),
+        ):
+            with self.subTest(field=field):
+                broken = original.replace(field, replacement)
+                self.assertNotEqual(broken, original)
+                checked = self.replay(self.typed.replace(original, broken)).functions
+                for name in ("through", "chained"):
+                    self.assertTrue(checked[name].call_gaps)
+                    self.assertFalse(checked[name].call_records_complete)
+
+    def test_partial_local_callee_cannot_support_boundary_evidence(self):
+        self.assertTrue(self.complete.functions["through"].call_records_complete)
+        original = self.record("forwards")
+        scope = original.index("region_scope: Node(", original.index("from_hir_call: true"))
+        # Keep the typed scope internally consistent but detach it from the source site.
+        changed = re.sub(r"Node\(\d+\)", "Node(98765)", original[scope:], count=1)
+        broken = original[:scope] + re.sub(r"\.\d+\),", ".98765),", changed, count=1)
+        self.assertNotEqual(original, broken)
+        checked = self.replay(self.typed.replace(original, broken)).functions
+        self.assertFalse(checked["forwards"].call_records_complete)
+        self.assertTrue(checked["through"].call_gaps)
+        self.assertFalse(checked["through"].call_records_complete)
 
     def test_missing_or_duplicate_typed_bodies_refuse_exemptions(self):
         controls = (

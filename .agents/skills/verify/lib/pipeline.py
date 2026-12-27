@@ -183,6 +183,8 @@ def run(checkout, args, result, packages, selection):
             result["refusals"].append(diagnostic(error))
             result["refusals"].extend(getattr(error, "fields", {}).get("additional_refusals", []))
             phase["status"] = "failed"
+            if name == "boundary-tests" and (report := getattr(error, "fields", {}).get("boundary_report")):
+                phase["evidence"] = report
             if mutation := getattr(error, "fields", {}).get("mutation_report"):
                 phase["evidence"] = {"mutation": mutation}
             if cases := getattr(error, "fields", {}).get("model_cases"):

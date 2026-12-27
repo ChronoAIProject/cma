@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from importlib.util import find_spec
 import json
+import subprocess
 from pathlib import Path
 
 from audit import CLAIM, OPEN, audit, check_body, counts, table
@@ -110,6 +111,8 @@ class Session:
         self.stack = ExitStack()
         self.report = Review()
         self.errors = []
+        self.boundary_calls = []
+        self.boundary_review = Review()
         self.tasks = []
         self.prepared = {}
         self.measures = {}
@@ -170,7 +173,7 @@ class Session:
             rows = generate(crate, original, allow_unmarked=True, package_name=name)
         return crate, original, rows
 
-    def prepare(self):
+    def prepare(self, *, boundary_errors=None):
         if self.ready:
             return
         self.ready = True
@@ -181,7 +184,7 @@ class Session:
                 previous, original, old_rows = self.previous(name)
                 inventory, targets = inspect(self.packages[name], self.checkout.api, self.checkout.api)
                 rows = generate(crate, inventory, allow_unmarked=True, package_name=name)
-                audit(inventory, rows)
+                audit(inventory, rows, boundary_errors=boundary_errors)
                 after = marked(crate, inventory, rows, self.checkout.root)
                 before = marked(previous, original, old_rows, self.previous_tree,
                                 prior_obligations=name in self.prior_tables) if previous else {}
@@ -229,12 +232,20 @@ class Session:
 
     @property
     def reviews(self):
-        return [dict(item, label="proof-rule-change") for item in self.report.entries]
+        return [dict(item, label="proof-rule-change")
+                for item in self.report.entries + self.boundary_review.entries]
 
     def run(self, phase, *, diagnostic_only=False):
-        self.prepare()
-        if self.errors:
-            refusals = list(map(diagnostic, self.errors))
+        collect = (phase == "boundary-tests" and diagnostic_only
+                   and self.mode == "crate-comparison" and not self.writing)
+        if collect:
+            self.prepare(boundary_errors=self.boundary_calls)
+            if self.boundary_calls:
+                self.failed_boundary_check()
+        else:
+            self.prepare()
+        if self.boundary_calls or self.errors:
+            refusals = list(map(diagnostic, self.boundary_calls + self.errors))
             first, *additional = refusals
             if additional and self.mode != "diagnostic" and len(self.selection.crates) > 1:
                 raise Refusal(first["code"], first["detail"], review=self.reviews,
@@ -273,8 +284,28 @@ class Session:
             results[name] = counts(item.rows)
         return {"crates": results}
 
+    def failed_boundary_check(self):
+        """Report all call refusals, with test evidence only for a complete diagnostic."""
+        first, *others = self.boundary_calls
+        errors = [*others, *self.errors]
+        # A change in the number of open obligations cannot alter which
+        # cases the target must run. It remains a failure in the receipt.
+        ready = (self.prepared.keys() == self.scoped_names
+                 and all(isinstance(error, Refusal) and error.code == "INV-COUNT" for error in self.errors))
+        evidence = None
+        if ready:
+            try:
+                evidence = self.boundary_tests()
+            except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+                errors.append(error)
+        raise Refusal(first.code, f"[{first.code}] {first}", review=self.reviews,
+                      additional_refusals=list(map(diagnostic, errors)), boundary_report=evidence)
+
     def boundary_tests(self):
         from nextest_evidence import ListOrRun
+        # Each invocation needs its own test receipts and removed-case review.
+        self.boundary_results = {}
+        self.boundary_review = Review()
         receipts = {}
         for name, item in self.prepared.items():
             expected = {row["boundary"] for row in item.rows if row["boundary"]}
@@ -302,7 +333,7 @@ class Session:
             for prior, cases in previous.items():
                 if cases - ran:
                     file = Path(prior_targets[prior]["src_path"]).relative_to(self.previous_tree)
-                    self.report.tests(name, file, cases, ran)
+                    self.boundary_review.tests(name, file, cases, ran)
             receipts[name] = {"target": target, "tests": sorted(ran)}
         self.boundary_results = receipts
         return {"crates": receipts, "review": self.reviews}

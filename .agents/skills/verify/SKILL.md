@@ -110,6 +110,14 @@ accepts a Git tree object as the base, allows read-only checks and reports the
 phase as a crate diagnostic. Run the workspace check against a comparison
 commit for qualification.
 
+With `--only-crate` and `--phase boundary-tests`, a missing proof of a
+callee’s behavior still returns `INV-CALL` and exit 1. If the compiler
+records and test inputs are complete, the tool also runs the registered
+boundary target. An increase in open obligations remains a failure even
+when the cases pass. Inspect `evidence.crates` on the failed phase for the
+cases that passed. A missing receipt leaves the run unconfirmed. Resolve
+each refusal and rerun the complete check before qualification.
+
 ```sh
 # example: check-write
 .agents/skills/verify/verify check --base "$base" --crate "$package" --write

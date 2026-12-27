@@ -42,6 +42,7 @@ class Function:
     callees: tuple[str, ...] = ()
     outside_calls: dict[int, str] = field(default_factory=dict)
     unresolved_impl: bool = False
+    call_records_complete: bool = False
 
 
 @dataclass
@@ -172,6 +173,7 @@ class HirItem:
     trait_type: HirSpan | None = None
     self_def: str = ""
     trait_def: str = ""
+    call_records_complete: bool = False
     parameters: tuple[str, ...] = ()
 
     @property
@@ -487,7 +489,7 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=(), mir_calls=
         body = next((site.start for site in reversed(node.spans[1:]) if site and site.file == rel), start)
         function = Function(rel.removeprefix("src/"), start, end, body, "\n".join(lines[start-1:end]),
                             choice=node.choice, decision=node.decision,
-                            call_gaps=node.call_gaps, path=rel,
+                            call_gaps=node.call_gaps, path=rel, call_records_complete=node.call_records_complete,
                             definition=node.definition, callees=node.callees)
         for index, (target, resolved) in node.outside_definitions.items():
             function.outside_calls[index] = outside_name(function, target, resolved)

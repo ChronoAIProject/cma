@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import cli
@@ -173,3 +174,139 @@ class ProofPipelineRefusalTests(unittest.TestCase):
                 self.assertEqual(raised.exception.fields, {
                     "review": [dict(REVIEW, label="proof-rule-change")],
                 })
+
+    def boundary_check(self, *, mode="crate-comparison", error=None, record=True, invalid=False,
+                       phase="boundary-tests", extra=None, repeat=False, write=False):
+        package = self.packages["left"]
+        package["targets"] = [{"kind": ["test"], "name": "boundary"}]
+        formal = self.root / "api/crates/left/formal"
+        formal.mkdir(exist_ok=True)
+        (formal / "obligations.tsv").write_text(
+            "function\tkind\tstatus\tdecision\treason\tcategory\tlink\n"
+            "pointer_only\tno decision\tno decision\tcarries the result\tforward data\tvalue\tcase_b\n")
+        fn = self.inventories["left"].functions["pointer_only"]
+        fn.call_records_complete = record
+        if record:
+            fn.call_gaps = ("no concrete callee body for this dispatch at src/lib.rs:2:28",)
+        if invalid:
+            self.inventories["left"].functions["second"] = self.inventories["right"].functions["decision_last"]
+            (self.root / "api/crates/left/src/lib.rs").write_text(
+                (self.root / "api/crates/left/src/lib.rs").read_text() +
+                (self.root / "api/crates/right/src/lib.rs").read_text())
+            other = self.inventories["left"].functions["second"]
+            other.start = other.end = other.body = 4
+        selection = Selection("tree", "revision", [], ["left"], ["left"], [], False, "fixture")
+        result = {"mode": mode, "phases": [{"id": phase, "required": True}],
+                  "refusals": [], "review": []}
+        checkout = SimpleNamespace(root=self.root, api=self.root / "api")
+        args = SimpleNamespace(phase=phase, write=write)
+
+        def configure(session):
+            if extra:
+                session.errors.append(extra)
+            session.previous_tree = self.root / "prior"
+            session.report.entries.append(REVIEW)
+
+        with (patch.object(Session, "configure", configure),
+              patch("proof_pipeline.inspect", return_value=(self.inventories["left"], [])),
+              patch("nextest_evidence.ListOrRun.run", return_value={"case_b", "case_a"}, side_effect=error) as run):
+            if repeat:
+                session = Session(checkout, self.packages, selection, mode)
+                self.addCleanup(session.close)
+                failures = []
+                for _ in range(2):
+                    with self.assertRaises(Refusal) as caught:
+                        session.run(phase, diagnostic_only=True)
+                    failures.append(caught.exception)
+                with self.assertRaises(Refusal) as strict:
+                    session.run("proofs", diagnostic_only=True)
+                self.assertEqual(strict.exception.code, "INV-CALL")
+                return failures, run
+            status = pipeline.run(checkout, args, result, self.packages, selection)
+        self.assertEqual(status, 1)
+        self.assertEqual(result["phases"][0]["status"], "failed")
+        self.assertEqual(result["refusals"][0]["code"], "INV-CALL")
+        self.assertIn(fn.call_gaps[0], result["refusals"][0]["detail"])
+        self.assertEqual(result["refusals"][0]["fix"], CALL["fix"])
+        self.assertIn(dict(REVIEW, label="proof-rule-change"), result["review"])
+        return result, run
+
+    def test_boundary_diagnostic_keeps_call_refusal_and_records_executed_cases(self):
+        result, run = self.boundary_check()
+        run.assert_called_once_with({"case_b"})
+        self.assertEqual(result["qualification"], "crate-phase")
+        self.assertEqual(result["phases"][0]["evidence"]["crates"], {
+            "left": {"target": "boundary", "tests": ["case_a", "case_b"]},
+        })
+
+    def test_failed_boundary_run_preserves_both_diagnostics_and_no_receipt(self):
+        result, run = self.boundary_check(error=Refusal("BOUNDARY-MISSING", "absent case"))
+        run.assert_called_once()
+        self.assertEqual([r["code"] for r in result["refusals"]], ["INV-CALL", "BOUNDARY-MISSING"])
+        self.assertNotIn("evidence", result["phases"][0])
+
+    def test_workspace_boundary_request_stays_strict(self):
+        result, run = self.boundary_check(mode="comparison")
+        run.assert_not_called()
+        self.assertNotIn("evidence", result["phases"][0])
+
+    def test_incomplete_compiler_record_does_not_run_boundary_tests(self):
+        result, run = self.boundary_check(record=False)
+        run.assert_not_called()
+        self.assertNotIn("evidence", result["phases"][0])
+
+    def test_later_decision_still_prevents_boundary_continuation(self):
+        result, run = self.boundary_check(invalid=True)
+        run.assert_not_called()
+        self.assertNotIn("evidence", result["phases"][0])
+        self.assertIn("INV-DECISION", str(result["refusals"]))
+
+    def test_other_phases_remain_blocked(self):
+        for phase in ("inventory", "proofs", "review"):
+            with self.subTest(phase=phase):
+                result, run = self.boundary_check(phase=phase)
+                run.assert_not_called()
+                self.assertNotIn("evidence", result["phases"][0])
+
+    def test_invalid_receipt_never_counts_as_partial_success(self):
+        result, run = self.boundary_check(error=Refusal("BOUNDARY-RECEIPT", "incomplete events"))
+        run.assert_called_once_with({"case_b"})
+        self.assertEqual([r["code"] for r in result["refusals"]], ["INV-CALL", "BOUNDARY-RECEIPT"])
+        self.assertNotIn("evidence", result["phases"][0])
+
+    def test_count_refusal_preserves_call_error_and_complete_boundary_evidence(self):
+        count = Refusal("INV-COUNT", "left: open functions increased from 1 to 2")
+        result, run = self.boundary_check(extra=count)
+        run.assert_called_once_with({"case_b"})
+        self.assertEqual(result["refusals"][1], diagnostic(count))
+        self.assertEqual(result["phases"][0]["evidence"]["crates"]["left"]["tests"], ["case_a", "case_b"])
+
+    def test_unavailable_registration_still_blocks_boundary_evidence(self):
+        missing = Refusal("ACCEPT-ENTRY", "missing entry")
+        result, run = self.boundary_check(extra=missing)
+        run.assert_not_called()
+        self.assertEqual(result["refusals"][1], diagnostic(missing))
+        self.assertNotIn("evidence", result["phases"][0])
+
+    def test_repeated_boundary_diagnostics_preserve_all_refusals_and_rerun_cases(self):
+        count = Refusal("INV-COUNT", "left: open functions increased from 1 to 2")
+        failures, run = self.boundary_check(extra=count, repeat=True)
+        self.assertEqual(run.call_count, 2)
+        for failure in failures:
+            self.assertEqual(failure.code, "INV-CALL")
+            self.assertEqual(failure.fields["additional_refusals"], [diagnostic(count)])
+            self.assertIn("boundary_report", failure.fields)
+        self.assertEqual(failures[0].fields, failures[1].fields)
+
+    def test_second_boundary_failure_keeps_no_earlier_receipt(self):
+        missing = Refusal("BOUNDARY-RECEIPT", "missing result")
+        failures, run = self.boundary_check(error=[{"case_a", "case_b"}, missing], repeat=True)
+        self.assertEqual(run.call_count, 2)
+        self.assertTrue(failures[0].fields["boundary_report"])
+        self.assertIsNone(failures[1].fields["boundary_report"])
+        self.assertEqual(failures[1].fields["additional_refusals"], [diagnostic(missing)])
+
+    def test_write_session_cannot_collect_partial_boundary_evidence(self):
+        result, run = self.boundary_check(write=True)
+        run.assert_not_called()
+        self.assertNotIn("evidence", result["phases"][0])

@@ -5,7 +5,7 @@ from os.path import normpath
 from pathlib import Path
 import re
 
-from refusals import require
+from refusals import Refusal, require
 from vocabulary import (STRINGS, block_comment_closed, collapse_colons,
                         imported_names, literal_value, syntax_tree, tokens)
 
@@ -412,7 +412,7 @@ def core_edges(graph, caller, core):
     return sorted(call_routes(graph, caller, core)[1])
 
 
-def audit(inventory, rows, result=None):
+def audit(inventory, rows, result=None, *, boundary_errors=None):
     expected = inventory.functions
     by_name = {row["function"]: row for row in rows}
     graph = local_calls(expected)
@@ -439,9 +439,15 @@ def audit(inventory, rows, result=None):
         if row["kind"] == "deciding" or status in ("proved", CLAIM, OPEN, WRAPPER):
             require(re.fullmatch(r"[\w:-]+", row["boundary"]), "BOUNDARY-MISSING", "missing boundary test " + name)
         if row["kind"] == "no decision":
-            require(not fn.call_gaps, "INV-CALL",
-                    f"{name} ({fn.file}) needs call evidence: " + ", ".join(fn.call_gaps))
-            require(not fn.choice, "INV-DECISION", f"{fn.decision} in no decision row {name}")
+            if fn.call_gaps:
+                failure = Refusal("INV-CALL", f"{name} ({fn.file}) needs call evidence: " + ", ".join(fn.call_gaps))
+                if boundary_errors is None or result is not None or not fn.call_records_complete:
+                    raise failure
+                # A call gap alone sets choice. Retain the refusal while validating
+                # the remaining links and every other input to the test target.
+                boundary_errors.append(failure)
+            if not fn.call_gaps or fn.decision:
+                require(not fn.choice, "INV-DECISION", f"{fn.decision} in no decision row {name}")
             require(status != OPEN, "INV-DECISION", "open proof in no decision row " + name)
         else:
             require(status != "no decision", "INV-DECISION", "deciding row without a proof status " + name)

@@ -97,9 +97,10 @@ branches, comparisons, explicit calls and compiler-inserted calls. It also
 uses MIR to check for destruction in callers of receiver getters. A method
 name alone cannot establish a data projection. A decision here or in a
 directly resolved helper conflicts with a data-only marker (`INV-DECISION`).
-Missing evidence for a call also stops the check (`INV-CALL`). Expose the
-projection or prove the delegated rule and its wiring. Keep existing proofs
-and boundary tests.
+Missing call evidence fails verification (`INV-CALL`). You can still run
+the [single-crate boundary diagnostic](../verify/SKILL.md#run-the-check)
+to test the registered cases. Expose the projection or prove the delegated
+rule and its wiring. Keep existing proofs and boundary tests.
 
 ```sh
 # example: scaffold-function

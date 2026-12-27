@@ -285,9 +285,9 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(result_names(result, inventory, success=False), {wide})
 
     def test_diagnostic_review_does_not_count_unexecuted_proofs(self):
-        session = Session.__new__(Session)
-        session.errors = []
-        session.report = SimpleNamespace(entries=[{"code": "RULE-CHANGED"}])
+        session = Session(None, {}, None, "comparison")
+        self.addCleanup(session.close)
+        session.report.entries.append({"code": "RULE-CHANGED"})
         with patch.object(session, "prepare") as prepare, patch.object(session, "acceptance_counts") as count:
             receipt = session.run("review", diagnostic_only=True)
             prepare.assert_called_once_with()
