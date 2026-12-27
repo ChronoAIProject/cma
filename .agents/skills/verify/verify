@@ -3,10 +3,11 @@ set -eu
 skill=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 root=$(CDPATH= cd -- "$skill/../../.." && pwd -P)
 
-# Clients can run a copy installed outside the repository. Use the target
-# checkout's driver, policy and tool pins together, even from a subdirectory.
-if [ "$skill" != "$root/.agents/skills/verify" ] || [ ! -f "$root/api/Cargo.toml" ]; then
-    checkout=$(git rev-parse --show-toplevel 2>/dev/null) || checkout=
+# A plugin can be cached or loaded directly from a different checkout.
+# Resolve the caller's Git root before choosing the driver and tool pins.
+checkout=$(git rev-parse --show-toplevel 2>/dev/null) || checkout=
+if [ "$skill" != "$root/.agents/skills/verify" ] || [ ! -f "$root/api/Cargo.toml" ] ||
+    { [ -n "$checkout" ] && [ "$checkout" != "$root" ]; }; then
     local_skill="$checkout/.agents/skills/verify"
     if [ -n "$checkout" ] && [ -f "$checkout/api/Cargo.toml" ] &&
         [ -x "$local_skill/verify" ] && [ ! -L "$local_skill/verify" ] &&

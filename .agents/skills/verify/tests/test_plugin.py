@@ -84,3 +84,41 @@ class PluginTests(unittest.TestCase):
             self.assertEqual(setup.returncode, 1)
             self.assertIn("[INPUT-MISSING]", setup.stderr)
             self.assertFalse((root / "api").exists())
+
+    def test_plugin_loaded_from_another_checkout_uses_the_current_workspace(self):
+        with TemporaryDirectory(prefix="plugin source ") as directory:
+            root = Path(directory).resolve()
+            source, current = root / "source", root / "current"
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            for path in (source, current):
+                subprocess.run(["git", "init", "-q", path], check=True, env=env, timeout=10)
+                (path / "api").mkdir()
+                (path / "api/Cargo.toml").touch()
+            # A client can load the plugin by path and then switch worktrees.
+            for name in ("implement", "verify"):
+                entry = source / ".agents/skills" / name / name
+                entry.parent.mkdir(parents=True)
+                shutil.copy2(PLUGIN / "skills" / name / name, entry)
+            # Fail before Python starts if the source launcher takes the wrong branch.
+            env["CMA_PYTHON"] = ""
+            target = current / ".agents/skills/verify/verify"
+            target.parent.mkdir(parents=True)
+            target.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 3\n')
+            target.chmod(0o755)
+            args = ["check", "--base", "HEAD", "--json"]
+            for present in (True, False):
+                if not present:
+                    target.rename(target.with_suffix(".saved"))
+                for name in ("implement", "verify"):
+                    launcher = source / ".agents/skills" / name / name
+                    command = [launcher, *(args[1:] if name == "implement" else args)]
+                    with self.subTest(name=name, present=present):
+                        result = subprocess.run(command, cwd=current / "api", text=True,
+                                                capture_output=True, env=env, timeout=10)
+                        if present:
+                            self.assertEqual(result.returncode, 3, result.stderr)
+                            self.assertEqual(result.stdout.splitlines(), args)
+                        else:
+                            self.assertEqual(result.returncode, 1)
+                            self.assertTrue(result.stdout, result.stderr)
+                            self.assertEqual(json.loads(result.stdout)["refusals"][0]["code"], "INPUT-MISSING")
