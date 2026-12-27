@@ -424,11 +424,9 @@ def compatibility_check(checkout, args):
                                 if (package_path(package) / "formal/coverage.tsv").is_file())
     require(names, "TABLE-OWNER", "No package has a coverage registration")
     require(not args.logic or len(names) == 1, "CLI-OPTIONS", "--logic takes one crate")
-    selection = select(checkout, packages, None, names[:1], "acceptance")
-    selection.crates = sorted(set(names))
-    require(set(selection.crates) <= set(packages), "TABLE-OWNER", "Unknown package in compatibility selection")
-    require(not (set(selection.crates) & selection.integration_suites.keys()), "CLI-OPTIONS",
-            "Use check --base to qualify integration-only packages")
+    require(set(names) <= set(packages), "TABLE-OWNER", "Unknown package in compatibility selection")
+    # Compute all reverse dependencies and images from the same roots as the proofs.
+    selection = select(checkout, packages, None, names, "acceptance")
     session = Session(checkout, packages, selection, "diagnostic", args.write)
     try:
         session.run("inventory")

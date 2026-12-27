@@ -144,18 +144,41 @@ class ProductFormat(unittest.TestCase):
     def test_full_compatibility_check_formats_all_named_packages_without_a_base(self):
         for name in (self.client, self.spec):
             self.write(name)
-        selection = self.selection()
-        args = SimpleNamespace(crate=["rain-garden", "planting-station"], logic=None, write=False,
-                               quick=False, drift=False, audit_only=False)
+        packages = self.checkout.metadata.return_value
+        packages["rain-garden"]["dependencies"] = [
+            {"name": "planting-station", "path": str(self.root / self.inner)}]
+        for package in packages.values():
+            directory = Path(package["manifest_path"]).parent.relative_to(self.root)
+            self.write(f"{directory}/formal/coverage.tsv")
+        packages["adviser"] = self.package("api/adviser", "2021", ("lib.rs", "lib", "2021"))
+        packages["adviser"]["dependencies"] = [
+            {"name": "planting-station", "path": str(self.root / self.inner), "kind": "dev"}]
+        packages["orchard"] = self.package("api/orchard", "2021", ("src/lib.rs", "lib", "2021"))
         self.checkout.git.return_value = SimpleNamespace(stdout=f"{self.client}\0{self.spec}\0")
-        with (patch.object(proof_pipeline, "select", return_value=selection),
-              patch.object(proof_pipeline, "Session") as session,
-              patch.object(product, "selection_index", return_value=nullcontext({}))):
-            session.return_value.proofs.return_value = {"crates": {}}
-            proof_pipeline.compatibility_check(self.checkout, args)
-            formatted = [call.args[0][-1] for call in self.checkout.command.call_args_list]
-            self.assertEqual(formatted, [self.client, self.spec])
-            session.return_value.close.assert_called_once_with()
+        inputs = {"test_programs": [], "image_packages": {}}
+        names = ["rain-garden", "planting-station"]
+        for requested in (names, names[::-1], names + names, []):
+            with (self.subTest(requested=requested),
+                  patch("scope.product_inputs", return_value=inputs),
+                  patch("scope.integration_targets", return_value=({}, {})),
+                  patch.object(proof_pipeline, "Session") as session,
+                  patch.object(product, "selection_index", return_value=nullcontext({}))):
+                args = SimpleNamespace(crate=requested, logic=None, write=False,
+                                       quick=False, drift=False, audit_only=False)
+                self.checkout.reset_mock()
+                session.return_value.proofs.return_value = {"crates": {}}
+                proof_pipeline.compatibility_check(self.checkout, args)
+                selected = session.call_args.args[2]
+                self.assertEqual(selected.crates, sorted(names))
+                self.assertEqual(selected.affected, sorted(names + ["adviser"]))
+                formatted = [call.args[0][-1] for call in self.checkout.command.call_args_list]
+                self.assertEqual(formatted, [self.client, self.spec])
+                commands = [call.args for call in self.checkout.cargo.call_args_list]
+                self.assertEqual([cmd[0] for cmd in commands], ["fmt", "check", "build", "clippy", "nextest", "test"])
+                for command in commands[1:]:
+                    actual = [command[i + 1] for i, arg in enumerate(command) if arg == "-p"]
+                    self.assertEqual(actual, selected.affected)
+                session.return_value.close.assert_called_once_with()
 
     def test_pipeline_passes_the_resolved_packages_and_mode_to_product(self):
         selection = self.selection(self.client)
