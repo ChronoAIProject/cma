@@ -443,7 +443,7 @@ def compatibility_check(checkout, args):
                 session.acceptance_counts()
                 if not args.write:
                     from product import run as check_product
-                    check_product(checkout, selection)
+                    check_product(checkout, selection, packages=packages, mode="acceptance")
             if args.write:
                 session.write()
         if args.logic:

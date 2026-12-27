@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import pipeline
 import product
+import proof_pipeline
 from refusals import Refusal
 from scope import Selection, select
 from tool_pins import RUST
@@ -139,6 +140,22 @@ class ProductFormat(unittest.TestCase):
                     self.checkout.git.return_value = SimpleNamespace(stdout="")
                     product.run(self.checkout, self.selection(self.client), packages=packages, mode=mode)
                     self.checkout.command.assert_not_called()
+
+    def test_full_compatibility_check_formats_all_named_packages_without_a_base(self):
+        for name in (self.client, self.spec):
+            self.write(name)
+        selection = self.selection()
+        args = SimpleNamespace(crate=["rain-garden", "planting-station"], logic=None, write=False,
+                               quick=False, drift=False, audit_only=False)
+        self.checkout.git.return_value = SimpleNamespace(stdout=f"{self.client}\0{self.spec}\0")
+        with (patch.object(proof_pipeline, "select", return_value=selection),
+              patch.object(proof_pipeline, "Session") as session,
+              patch.object(product, "selection_index", return_value=nullcontext({}))):
+            session.return_value.proofs.return_value = {"crates": {}}
+            proof_pipeline.compatibility_check(self.checkout, args)
+            formatted = [call.args[0][-1] for call in self.checkout.command.call_args_list]
+            self.assertEqual(formatted, [self.client, self.spec])
+            session.return_value.close.assert_called_once_with()
 
     def test_pipeline_passes_the_resolved_packages_and_mode_to_product(self):
         selection = self.selection(self.client)
