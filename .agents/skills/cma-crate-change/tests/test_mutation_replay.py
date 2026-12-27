@@ -176,6 +176,29 @@ class OriginalEvidence(unittest.TestCase):
                 assertion_site(text, TEST, "sample", workspace, snapshot)
             self.assertEqual(error.exception.code, "MUT-SETUP")
 
+    def test_local_assertion_macro_requires_an_absolute_standard_path(self):
+        file = Path("crates/sample/tests/boundary.rs")
+        source = (
+            'macro_rules! assert { ($value:expr) => { panic!("assertion failed: local macro") }; }\n'
+            "fn bounds_preserve_limits() {\n"
+            "    assert!(bounds().is_ok());\n"
+            "    ::std::assert!(bounds().is_ok());\n"
+            "}\n"
+        )
+        panic = f"thread 'bounds_preserve_limits' (42) panicked at {file}"
+        with tempfile.TemporaryDirectory() as folder:
+            workspace = Path(folder)
+            path = workspace / file
+            path.parent.mkdir(parents=True)
+            path.write_text(source)
+            snapshot = {file: sha256(source)}
+            self.assertIsNone(assertion_site(
+                panic + ":3:5:\nassertion failed: local macro\n", TEST, "sample", workspace, snapshot,
+            ))
+            self.assertEqual(assertion_site(
+                panic + ":4:5:\nassertion failed: bounds().is_ok()\n", TEST, "sample", workspace, snapshot,
+            ), f"{file}:4:5")
+
     def test_scratch_snapshot_refuses_links_and_tracks_new_files(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

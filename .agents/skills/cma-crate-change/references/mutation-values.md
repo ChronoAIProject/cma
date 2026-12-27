@@ -58,6 +58,8 @@ generated expressions. It refuses other diagnostics. Registration adds at most
 deadline. A compiled replacement must fail an assertion in the named
 integration test. The reported location must match an `assert!`, `assert_eq!`,
 or `assert_ne!` invocation or its debug form in the unchanged test source.
+When the same file declares a macro with that name, call the standard
+assertion with an absolute path such as `::std::assert_eq!`.
 Nextest's stdout must report the same complete test set as the original baseline.
 The restored copy must pass that set again before the campaign can pass.
 

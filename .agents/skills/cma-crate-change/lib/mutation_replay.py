@@ -26,6 +26,9 @@ PANIC_LOCATION = re.compile(
     re.M,
 )
 ASSERTION = re.compile(r"(?:(?:::)?(?:core|std)::)?((?:debug_)?assert(?:_eq|_ne)?)\s*!")
+LOCAL_ASSERTION_MACRO = re.compile(
+    r"\b(?:macro_rules\s*!\s*|macro\s+)(?:r#)?((?:debug_)?assert(?:_eq|_ne)?)\b"
+)
 ASSERTION_MESSAGES = {
     "assert": "assertion failed:",
     "assert_eq": "assertion `left == right` failed",
@@ -176,7 +179,12 @@ def assertion_site(output, test, package, workspace, snapshot):
     if line > len(lines):
         return None
     macro = ASSERTION.match(lines[line - 1], column - 1)
-    if macro and output.startswith(ASSERTION_MESSAGES[macro[1].removeprefix("debug_")], match.end()):
+    if macro is None:
+        return None
+    # A local declaration can make an apparent standard assertion run other code.
+    if not macro[0].startswith(("::core::", "::std::")) and macro[1] in LOCAL_ASSERTION_MACRO.findall(source):
+        return None
+    if output.startswith(ASSERTION_MESSAGES[macro[1].removeprefix("debug_")], match.end()):
         return f"{file}:{line}:{column}"
     return None
 
