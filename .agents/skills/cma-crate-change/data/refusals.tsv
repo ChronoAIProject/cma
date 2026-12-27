@@ -65,7 +65,7 @@ BOUNDARY-REFERENCES	A crate direction, public contract or boundary test conditio
 BOUNDARY-NAMES	A crate direction, public contract or boundary test condition is unsatisfied.	Move service-specific names, features or API use to the owning crate. Fix any Clippy refusal.
 BOUNDARY-API	A crate direction, public contract or boundary test condition is unsatisfied.	Keep existing contract signatures compatible and add the new API without removing an existing item.
 BOUNDARY-RECEIPT	A crate direction, public contract or boundary test condition is unsatisfied.	Rerun with the pinned nextest and inspect the package, binary and test recorded in the structured execution output.
-MUT-PIN	A mutation run could not establish its required result.	Install the pinned cargo-mutants and cargo-nextest versions shown in the refusal.
+MUT-PIN	A mutation run could not establish its required result.	Run setup for the pinned tool named in the refusal.
 MUT-SETUP	A mutation run could not establish its required result.	Restore the locked workspace, exact source inventories and base snapshot, or correct the reported local setup failure.
 MUT-OUTPUT	A mutation run could not establish its required result.	Inspect the pinned tool output and rerun. Check that the list, baseline and all selected mutation outcomes agree.
 MUT-UNMATCHED	A mutation run could not establish its required result.	Check the named changed functions against the compiler inventory and diff. Supply independent boundary evidence for blind spots.

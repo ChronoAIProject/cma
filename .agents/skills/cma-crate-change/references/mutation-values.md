@@ -68,7 +68,9 @@ unchanged integration test. Imported or local macros that produce a similar
 panic do not supply that evidence. Nextest must reproduce the assertion failure
 with the executable from the Clippy build. The same test set must pass after
 restoration with both build configurations. Clippy sets `cfg(clippy)` in the
-additional build. Keep the witness available in both configurations.
+additional build. The runner refuses that condition in the registered
+integration target when rustc reports it. Keep the witness available in both
+configurations.
 
 For comparisons that need context, use
 `::std::assert_eq!(actual, expected, "context for this comparison")`. For a
@@ -87,8 +89,8 @@ Raw evidence goes under `api/target/cma-crate-change/mutation-evidence/` for a
 registered campaign. Set `CMA_MUTATION_EVIDENCE_DIR` to keep it elsewhere outside
 the copied inputs. Each run has its own directory with the original list,
 comparison diff, outcomes, generated diffs and raw logs. The replacement
-receipt links to those originals and records its own diff, build, test,
-assertion location and compiler provenance. The summary reports generated catches and typed catches
+receipt links to those originals and records its own diff, both builds and
+test runs, executable hashes, assertion location and compiler provenance. The summary reports generated catches and typed catches
 independently. A generated build refusal remains visible even when the
 corresponding typed replacement is caught.
 

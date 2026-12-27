@@ -26,7 +26,9 @@ ASSERTION_MESSAGES = {
     "assert_ne": "assertion `left != right` failed",
 }
 PANICKING = "core::panicking::"
-ASSERTION_METHODS = (PANICKING + "panic", PANICKING + "assert_failed")
+BOOLEAN_PANIC = PANICKING + "panic"
+COMPARISON_PANIC = PANICKING + "assert_failed"
+ASSERTION_METHODS = (BOOLEAN_PANIC, COMPARISON_PANIC)
 ASSERTION_SYNTAX = re.compile(r"(?:(?:::)?(?:core|std)::)?((?:debug_)?assert(?:_eq|_ne)?)\s*!")
 PANIC_LOCATION = re.compile(
     r"^[ \t]*thread '([^'\n]+)'(?: \([0-9]+\))? panicked at "
@@ -49,7 +51,7 @@ class AssertionSite:
 
     @property
     def method(self):
-        return ASSERTION_METHODS[self.macro.removeprefix("debug_") != "assert"]
+        return BOOLEAN_PANIC if self.macro.removeprefix("debug_") == "assert" else COMPARISON_PANIC
 
     def has_assertion_backtrace(self, output, binary, case):
         _, marker, stack = output.partition("\nstack backtrace:\n")
@@ -59,7 +61,7 @@ class AssertionSite:
         # The first application frame must be the registered test. A panic
         # raised by an operand or its comparison has a different stack.
         expected = ["__rustc::rust_begin_unwind", PANICKING + "panic_fmt"]
-        if self.macro.removeprefix("debug_") != "assert":
+        if self.method == COMPARISON_PANIC:
             expected.append(PANICKING + "assert_failed_inner")
         frame_names = [name.split("::<", 1)[0] for _, name in frames]
         expected.extend([self.method, f"{binary.replace('-', '_')}::{case}"])
@@ -121,15 +123,42 @@ def expansion_definitions(span, site, package):
     return None
 
 
+def target_diagnostics(messages, artifact):
+    return (
+        row["message"] for row in messages
+        if row.get("reason") == "compiler-message" and isinstance(row.get("message"), dict)
+        and all(row.get(key) == artifact[key] for key in ("package_id", "manifest_path", "target"))
+    )
+
+
+def has_clippy_condition(messages, artifact):
+    """Detect the compiler's diagnostic for the additional Clippy cfg."""
+    for message in target_diagnostics(messages, artifact):
+        code = message.get("code")
+        if not isinstance(code, dict) or code.get("code") != "unexpected_cfgs":
+            continue
+        spans = message.get("spans")
+        require(isinstance(spans, list), "MUT-OUTPUT", "invalid compiler cfg diagnostic spans")
+        for span in spans:
+            if not isinstance(span, dict) or span.get("is_primary") is not True:
+                continue
+            marked = span.get("text")
+            require(isinstance(marked, list), "MUT-OUTPUT", "invalid compiler cfg diagnostic text")
+            for line in marked:
+                require(isinstance(line, dict) and isinstance(line.get("text"), str)
+                        and type(line.get("highlight_start")) is int and type(line.get("highlight_end")) is int,
+                        "MUT-OUTPUT", "invalid compiler cfg diagnostic highlight")
+                start, end = line["highlight_start"] - 1, line["highlight_end"] - 1
+                if line["text"][start:end].strip() == "clippy":
+                    return True
+    return False
+
+
 def assertion_origin(messages, artifact, site, package):
     """Require one diagnostic for this target and this exact expansion chain."""
     origins = []
-    for row in messages:
-        if (row.get("reason") != "compiler-message"
-                or any(row.get(key) != artifact[key] for key in ("package_id", "manifest_path", "target"))):
-            continue
-        message = row.get("message")
-        if not isinstance(message, dict) or message.get("level") != "warning":
+    for message in target_diagnostics(messages, artifact):
+        if message.get("level") != "warning":
             continue
         code = message.get("code")
         if (not isinstance(code, dict) or code.get("code") != "clippy::disallowed_methods"

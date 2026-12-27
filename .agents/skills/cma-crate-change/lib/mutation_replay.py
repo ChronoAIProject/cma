@@ -11,7 +11,9 @@ import shutil
 import stat
 import time
 
-from mutation_assertions import ASSERTION_METHODS, RUSTC_COMMIT, assertion_origin, assertion_site
+from mutation_assertions import (
+    ASSERTION_METHODS, RUSTC_COMMIT, assertion_origin, assertion_site, has_clippy_condition,
+)
 from mutation_values import MARKER, apply_original_diff, constructor, offsets, sha256
 from mutations import (
     BUILD_SECONDS, TEST_SECONDS, command_output, coordinates, load_json,
@@ -304,7 +306,8 @@ class Replay:
             env = dict(self.env)
             env["RUSTUP_TOOLCHAIN"] = RUST["workspace"]
             root = self.output.parent
-            status, raw = command_output([driver, "-vV"], self.workspace, env, root, "assertion-compiler",
+            launcher = self.invocation[:-1]
+            status, raw = command_output([*launcher, driver, "-vV"], self.workspace, env, root, "assertion-compiler",
                                          min(self.deadline, time.monotonic() + 10))
             require(status == 0 and f"release: {RUST['workspace']}" in raw.splitlines()
                     and f"commit-hash: {RUSTC_COMMIT}" in raw.splitlines(),
@@ -312,8 +315,12 @@ class Replay:
             (root / "clippy.toml").write_text(
                 f"disallowed-methods = {json.dumps(ASSERTION_METHODS)}\n", encoding="utf-8",
             )
+            clippy_args = [
+                "--no-deps", "-Aclippy::all", "--force-warn=clippy::disallowed_methods",
+                "--check-cfg=cfg(clippy,values())", "--force-warn=unexpected_cfgs",
+            ]
             env.update(RUSTC_WORKSPACE_WRAPPER=driver, CLIPPY_CONF_DIR=str(root),
-                       CLIPPY_ARGS="-Aclippy::all__CLIPPY_HACKERY__--force-warn=clippy::disallowed_methods")
+                       CLIPPY_ARGS="__CLIPPY_HACKERY__".join(clippy_args))
             self.assertion_env = env
         return self.assertion_env
 
@@ -361,6 +368,8 @@ class Replay:
         proven = self.witness_artifact(messages, binary, label)
         require(all(proven.get(key) == artifact.get(key) for key in ("target", "profile", "features")),
                 "MUT-OUTPUT", f"{label}: assertion provenance build changed the witness target or profile")
+        require(not has_clippy_condition(messages, proven), "MUT-RUNNER",
+                f"{label}: registered integration target uses cfg(clippy)")
         origin = assertion_origin(messages, proven, site, self.report["crate"])
         require(origin is not None, "MUT-RUNNER",
                 f"{label}: no standard assertion expansion at {site.location}")
@@ -451,6 +460,7 @@ class Replay:
             require(site, "MUT-RUNNER", f"{label}: registered test failed without an external assertion")
             self.verify_witness_command(folder, "test", artifact, executable_digest,
                                         control.test.split("$", 1)[1], label)
+            receipt["witness_executable"] = {"path": artifact["executable"], "sha256": executable_digest}
             self.verify_assertion(folder, label, receipt, expected, baseline_tests, control.test,
                                   site, failures[control.test], artifact)
             receipt["assertion"] = site.location
@@ -485,6 +495,7 @@ class Replay:
             build = self.phase(self.build_args, folder, "build", BUILD_SECONDS, receipt)
             require(build == 0, "MUT-BASELINE", "restored baseline did not build")
             self.require_built(folder, "restored baseline")
+            self.check_copy(self.snapshot)
             status = self.phase(self.run_args, folder, "test", TEST_SECONDS, receipt)
             require(status == 0, "MUT-BASELINE", "restored baseline did not pass")
             ran, failures = self.test_results(folder, "restored baseline")

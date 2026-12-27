@@ -7,7 +7,9 @@ import time
 import unittest
 from types import SimpleNamespace
 
-from mutation_assertions import CORE_MACROS, AssertionSite, assertion_origin, assertion_site
+from mutation_assertions import (
+    CORE_MACROS, AssertionSite, assertion_origin, assertion_site, has_clippy_condition,
+)
 from mutation_replay import original_edit, tree_hashes, verify_original_error
 from mutation_values import FILENAME, MARKER, expression, read_controls, sha256
 from refusals import Refusal
@@ -217,6 +219,23 @@ class OriginalEvidence(unittest.TestCase):
         ):
             with self.subTest(events=events):
                 self.assertIsNone(assertion_origin(events, artifact, site, "sample"))
+
+    def test_clippy_condition_guard_is_scoped_to_the_registered_target(self):
+        artifact = {
+            "manifest_path": "/scratch/api/crates/sample/Cargo.toml",
+            "package_id": "sample-id",
+            "target": {"kind": ["test"], "name": "boundary"},
+        }
+        event = {
+            **artifact, "reason": "compiler-message",
+            "message": {"code": {"code": "unexpected_cfgs"}, "spans": [
+                {"is_primary": True, "text": [
+                    {"text": "#[cfg(not(clippy))]", "highlight_start": 11, "highlight_end": 17},
+                ]},
+            ]},
+        }
+        self.assertTrue(has_clippy_condition([event], artifact))
+        self.assertFalse(has_clippy_condition([dict(event, target={"name": "another_test"})], artifact))
 
     def test_comparison_panic_must_come_from_the_assertion_branch(self):
         site = AssertionSite("crates/sample/tests/boundary.rs", 5, 5, "assert_eq")
