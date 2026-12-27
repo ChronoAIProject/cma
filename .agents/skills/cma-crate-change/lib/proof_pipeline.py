@@ -13,6 +13,7 @@ from controls import assertions, prepare
 from evidence_json import evidence_file
 from generate import compare, generate, replace, source_marker
 from inventory import Inventory
+import cargo_inputs
 import proof_engine as engine
 from ratchet import MarkedItem, PENDING, UNMARKED, compare as ratchet
 from refusals import Refusal, diagnostic, require
@@ -37,8 +38,9 @@ def package_path(package):
     return Path(package["manifest_path"]).parent
 
 
-def inspect(path, base_revision=None):
-    targets = engine.build(path, base_revision)
+def inspect(package, workspace, api, *, base_revision=None):
+    path = package_path(package)
+    targets = cargo_inputs.build(package, workspace, api, base_revision=base_revision)
     # The compiled item list comes from rustc and rustdoc in both cases. Verify
     # Verus conditions where the crate uses the proof toolchain.
     with_verus = any(b"verus_keep_ghost" in file.read_bytes() for file in (path / "src").rglob("*.rs"))
@@ -153,8 +155,10 @@ class Session:
     def previous(self, name):
         if name not in self.old_members:
             return None, Inventory(), []
-        crate = package_path(self.old_members[name])
-        original, _ = inspect(crate, self.selection.base)
+        package = self.old_members[name]
+        crate = package_path(package)
+        original, _ = inspect(package, self.previous_tree / "api", self.checkout.api,
+                              base_revision=self.selection.base)
         current_format = crate / "formal/coverage.tsv"
         if current_format.is_file():
             rows = table(current_format, COVERAGE)
@@ -175,7 +179,7 @@ class Session:
             crate = package_path(self.packages[name])
             try:
                 previous, original, old_rows = self.previous(name)
-                inventory, targets = inspect(crate)
+                inventory, targets = inspect(self.packages[name], self.checkout.api, self.checkout.api)
                 rows = generate(crate, inventory, allow_unmarked=True)
                 audit(inventory, rows)
                 after = marked(crate, inventory, rows, self.checkout.root)

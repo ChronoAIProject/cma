@@ -46,17 +46,21 @@ def cargo(workspace, api, *args, base_revision=None):
     return result.stdout
 
 
-def build(crate, api, *, base_revision=None):
-    workspace = crate.parents[1]
+def build(member, workspace, api, *, base_revision=None):
+    crate = Path(member["manifest_path"]).parent
+    package_id = member["id"]
     env = dict(os.environ, RUSTUP_TOOLCHAIN=RUST["proof"])
     version = subprocess.check_output(["rustc", "-vV"], cwd=api, env=env, text=True, timeout=30)
     host = next(s.removeprefix("host: ") for s in version.splitlines() if s.startswith("host: "))
     metadata = json.loads(cargo(workspace, api, "metadata", "--format-version", "1",
                                 "--filter-platform", host, base_revision=base_revision))
-    package, = [p for p in metadata["packages"] if Path(p["manifest_path"]).parent == crate]
-    package_id = package["id"]
+    package = next((p for p in metadata["packages"] if p["id"] == package_id), None)
+    require(package is not None and package_id in metadata["workspace_members"]
+            and Path(metadata["workspace_root"]).resolve() == workspace.resolve(),
+            "INV-COMPILER", f"{crate.name}: Cargo did not load the registered workspace member")
     resolve = next(n for n in metadata["resolve"]["nodes"] if n["id"] == package_id)
-    stream = cargo(workspace, api, "build", "-p", package["name"], "--message-format=json", base_revision=base_revision)
+    stream = cargo(workspace, api, "build", "-p", package_id, "--message-format=json",
+                   base_revision=base_revision)
     messages = [json.loads(line) for line in stream.splitlines()]
     artifacts = [m for m in messages if m["reason"] == "compiler-artifact"]
     scripts = [m for m in messages if m["reason"] == "build-script-executed" and m["package_id"] == package_id]

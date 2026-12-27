@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import hashlib
 import json
 from pathlib import Path
+import posixpath
 import re
 import subprocess
 import sys
@@ -112,22 +113,32 @@ class Graph:
                 self.reverse[name].update(caller for caller in row["callers"] if caller in packages)
 
     def owner(self, path):
-        owners = [name for directory, name in self.directories.items() if underneath(path, directory)]
-        require(len(owners) <= 1, "INPUT-FORMAT", f"Ambiguous package ownership for {path}")
-        return next(iter(owners), None)
+        # Matching directories are ancestors of the same path. The constructor rejects duplicate roots.
+        directory = max((root for root in self.directories if underneath(path, root)),
+                        key=len, default=None)
+        return self.directories.get(directory)
 
 
-def literal_reads(checkout, revision):
+def literal_reads(checkout, revision, graph):
     # Includes, path attributes, fixtures and directory reads across packages.
-    pattern = r"(\.\./|crates/)[[:alnum:]_-]+/(src|tests)(/[[:alnum:]_./-]*)?"
+    pattern = r"((\.\./)+|crates/)([[:alnum:]_-]+/)+(src|tests)(/[[:alnum:]_./-]*)?"
     proc = checkout.git("grep", "-IzoE", pattern, revision, "--", "api/crates", check=False)
     require(proc.returncode in (0, 1), "INPUT-FORMAT", f"Cannot inspect shared paths at {revision}")
     result = set()
     for match in proc.stdout.splitlines():
         reader, item = match.split("\0")
-        package, relative = item.split("/", 1)[1].split("/", 1)
-        if not reader.startswith(f"{revision}:api/crates/{package}/"):
-            result.add(f"api/crates/{package}/" + relative.rstrip("/"))
+        reader = reader.removeprefix(f"{revision}:")
+        if item.startswith("../"):
+            relative = item
+            while relative.startswith("../"):
+                relative = relative.removeprefix("../")
+            paths = {posixpath.normpath(posixpath.join(posixpath.dirname(reader), item))}
+        else:
+            relative = item.removeprefix("crates/")
+            paths = set()
+        paths.add(posixpath.normpath("api/crates/" + relative))
+        owner = graph.owner(reader)
+        result.update(path for path in paths if graph.owner(path) != owner)
     return result
 
 
@@ -154,7 +165,9 @@ def select(checkout, packages, base, names, mode):
     inputs = json.loads((checkout.skill / "data/product-inputs.json").read_text(encoding="utf-8"))
     graph = Graph(checkout, packages, inputs)
     known_images = inputs["image_packages"] if (checkout.root / ".github/scripts/deployables.json").is_file() else {}
-    direct = {owner for path in paths if (owner := graph.owner(path))}
+    owners = {path: owner for path in paths if (owner := graph.owner(path))}
+    directories = {name: directory for directory, name in graph.directories.items()}
+    direct = set(owners.values())
     reason = "package sources"
     full = mode == "push" or wide
     if full:
@@ -163,10 +176,12 @@ def select(checkout, packages, base, names, mode):
         full = True
         reason = "empty comparison"
     else:
-        reads = set(inputs["shared_paths"]) | literal_reads(checkout, base) | literal_reads(checkout, head)
+        reads = set(inputs["shared_paths"]) | literal_reads(checkout, base, graph) | literal_reads(checkout, head, graph)
         for path in sorted(paths - {LOCK}):
-            source = re.fullmatch(r"api/crates/[^/]+/(?:src|tests)/.+\.rs", path)
-            if not source or not graph.owner(path) or any(underneath(path, item) for item in reads):
+            directory = directories.get(owners.get(path), "")
+            relative = path.removeprefix(directory + "/")
+            source = directory.startswith("api/crates/") and re.fullmatch(r"(?:src|tests)/.+\.rs", relative)
+            if not source or any(underneath(path, item) for item in reads):
                 full, reason = True, "shared or unowned input"
                 break
         if not full and graph.build_scripts:
@@ -206,7 +221,8 @@ def select(checkout, packages, base, names, mode):
     if mode == "acceptance":
         shipped = direct
     else:
-        shipped = {owner for path in paths if "/src/" in path and (owner := graph.owner(path))} | shipped_lock
+        shipped = {owner for path, owner in owners.items()
+                   if path.startswith(directories[owner] + "/src/")} | shipped_lock
     all_images = full and mode != "acceptance"
     images = [name for name, roots in known_images.items()
               if all_images or shipped & closure(roots, graph.production)]

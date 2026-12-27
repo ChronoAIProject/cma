@@ -224,6 +224,8 @@ class ContractTests(unittest.TestCase):
 
     def test_failed_base_compilation_remains_a_refusal(self):
         session = Session.__new__(Session)
+        session.checkout = SimpleNamespace(api=Path("/current/api"))
+        session.previous_tree = Path("/base")
         session.old_members = {"sample": {"manifest_path": "/base/sample/Cargo.toml"}}
         session.selection = SimpleNamespace(base="tree")
         failure = Refusal("INV-COMPILER", "missing expanded item")

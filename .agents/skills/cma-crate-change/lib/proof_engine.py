@@ -12,18 +12,12 @@ from audit import CLAIM, OPEN, audit, require, result_names, success_names
 from generate import confirmed
 from inventory import Inventory, compile_inventory, conditions
 from controls import assertions, prepare, witness
-from cargo_inputs import build as cargo_build
 from verus_release import executable
 
 VERSION = TOOL_VERSION["verus"]
 
-API = Path(__file__).resolve().parents[4] / "api"
 FLAGS = ["--no-cheating",
          "--rlimit", "40", "--multiple-errors", "6", "--time-expanded", "--output-json"]
-
-
-def build(crate, base_revision=None):
-    return cargo_build(crate, API, base_revision=base_revision)
 
 
 def run(work, params, expect=None, inspect=False, extra_env=None):
