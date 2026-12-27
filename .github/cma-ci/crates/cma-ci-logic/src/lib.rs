@@ -223,11 +223,29 @@ impl Policy {
         {
             return Err("unknown layer in directions".into());
         }
+        for (layer, successors) in &self.directions {
+            let mut pending: Vec<_> = successors.iter().collect();
+            let mut visited = BTreeSet::new();
+            while let Some(next) = pending.pop() {
+                if next == layer {
+                    return Err("cyclic layer in directions".into());
+                }
+                if visited.insert(next) {
+                    pending.extend(self.directions.get(next).into_iter().flatten());
+                }
+            }
+        }
         Ok(rows)
     }
 
+    fn allows_direction(&self, from: &Package, to: &Package) -> bool {
+        self.directions
+            .get(&from.layer)
+            .is_some_and(|layers| layers.contains(&to.layer))
+    }
+
     // These boundaries apply even through an otherwise permitted intermediary.
-    fn boundary(&self, from: &Package, to: &Package) -> Option<&'static str> {
+    fn boundary(&self, from: &Package, to: &Package, ranked_chain: bool) -> Option<&'static str> {
         if self.isolated_services.iter().any(|[a, b]| {
             (*a == from.service && *b == to.service) || (*b == from.service && *a == to.service)
         }) {
@@ -241,7 +259,7 @@ impl Policy {
         }
         if let Some(allowed) = self.directions.get(&from.layer) {
             if self.directions.contains_key(&to.layer)
-                && (from.layer == to.layer || !allowed.contains(&to.layer))
+                && (from.layer == to.layer || (!ranked_chain && !allowed.contains(&to.layer)))
             {
                 return Some("layer-direction");
             }
@@ -250,15 +268,10 @@ impl Policy {
     }
 
     fn direct(&self, from: &Package, to: &Package) -> Option<&'static str> {
-        if let Some(rule) = self.boundary(from, to) {
+        if let Some(rule) = self.boundary(from, to, false) {
             return Some(rule);
         }
-        if self
-            .directions
-            .get(&from.layer)
-            .is_some_and(|layers| layers.contains(&to.layer))
-            || from.allow.contains(&to.id)
-        {
+        if self.allows_direction(from, to) || from.allow.contains(&to.id) {
             return None;
         }
         Some(if from.service == Service::EventGateway {
@@ -282,10 +295,647 @@ impl Policy {
     }
 }
 
+type KnownValid<'a> = BTreeMap<(&'a str, &'static str), BTreeSet<&'a [Site]>>;
+
+fn reconstruct_path(parents: &[(Option<usize>, &Site)], mut idx: usize) -> Vec<Site> {
+    let mut rev = Vec::new();
+    while let Some(&(prev, site)) = parents.get(idx) {
+        rev.push(site.clone());
+        let Some(parent) = prev else {
+            break;
+        };
+        idx = parent;
+    }
+    rev.reverse();
+    rev
+}
+
+fn is_simple_spur(spur: &[Site]) -> bool {
+    let mut seen = BTreeSet::new();
+    spur.iter().all(|site| seen.insert(site.to.as_str()))
+}
+
+struct Search<'a> {
+    graph: &'a Graph<'a>,
+    rows: &'a Rows<'a>,
+    policy: &'a Policy,
+    root: &'a Package,
+}
+
+impl<'a> Search<'a> {
+    fn validate_known(&self, first: &Edge) -> KnownValid<'a> {
+        let has_edge = |site: &Site| {
+            self.graph
+                .get(site.from.as_str())
+                .is_some_and(|edges| edges.iter().any(|edge| edge.site == *site))
+        };
+        let mut valid: KnownValid<'a> = BTreeMap::new();
+        for entry in &self.policy.known {
+            if entry.path.first() != Some(&first.site) {
+                continue;
+            }
+            if entry.rule == "cycle" {
+                let mut visited = BTreeSet::new();
+                let mut cur = self.root;
+                let mut ok = true;
+                for site in &entry.path {
+                    if site.from != cur.name
+                        || self.root.name > site.from
+                        || !visited.insert(cur.id.as_str())
+                        || !has_edge(site)
+                    {
+                        ok = false;
+                        break;
+                    }
+                    let Some(next) = self.rows.get(site.to.as_str()) else {
+                        ok = false;
+                        break;
+                    };
+                    cur = next;
+                }
+                if ok && cur.id == self.root.id {
+                    valid
+                        .entry((self.root.id.as_str(), "cycle"))
+                        .or_default()
+                        .insert(entry.path.as_slice());
+                }
+                continue;
+            }
+            let mut visited = BTreeSet::from([self.root.id.as_str()]);
+            let mut ranked_chain = true;
+            let mut prev = self.root;
+            for (idx, site) in entry.path.iter().enumerate() {
+                if site.from != prev.name || !has_edge(site) {
+                    break;
+                }
+                let Some(to) = self.rows.get(site.to.as_str()) else {
+                    break;
+                };
+                if !visited.insert(to.id.as_str()) {
+                    break;
+                }
+                ranked_chain = ranked_chain && self.policy.allows_direction(prev, to);
+                let boundary = self.policy.boundary(self.root, to, ranked_chain);
+                if idx + 1 < entry.path.len() {
+                    if boundary.is_some() {
+                        break;
+                    }
+                } else {
+                    let rule = if entry.path.len() == 1 {
+                        self.policy.direct(self.root, to)
+                    } else {
+                        boundary
+                    };
+                    if let Some(rule) = rule.filter(|&r| r == entry.rule.as_str()) {
+                        valid
+                            .entry((to.id.as_str(), rule))
+                            .or_default()
+                            .insert(entry.path.as_slice());
+                    }
+                }
+                prev = to;
+            }
+        }
+        valid
+    }
+
+    fn cycle_spur(
+        &self,
+        spur_node: &'a Package,
+        forbidden_verts: &BTreeSet<&'a str>,
+        forbidden_edges: &BTreeSet<&Site>,
+    ) -> Option<Vec<Site>> {
+        let mut seen = forbidden_verts.clone();
+        seen.insert(spur_node.id.as_str());
+        let mut parents: Vec<(Option<usize>, &Site)> = Vec::new();
+        let mut queue: VecDeque<(&Package, usize)> = VecDeque::new();
+        for &edge in self
+            .graph
+            .get(spur_node.name.as_str())
+            .into_iter()
+            .flatten()
+        {
+            if forbidden_edges.contains(&edge.site) {
+                continue;
+            }
+            let Some(to) = self.rows.get(edge.site.to.as_str()) else {
+                continue;
+            };
+            if self.root.name > to.name {
+                continue;
+            }
+            if to.id == self.root.id {
+                return Some(vec![edge.site.clone()]);
+            }
+            if seen.insert(to.id.as_str()) {
+                let idx = parents.len();
+                parents.push((None, &edge.site));
+                queue.push_back((to, idx));
+            }
+        }
+        while let Some((cur, parent_idx)) = queue.pop_front() {
+            for &edge in self.graph.get(cur.name.as_str()).into_iter().flatten() {
+                let Some(to) = self.rows.get(edge.site.to.as_str()) else {
+                    continue;
+                };
+                if self.root.name > to.name {
+                    continue;
+                }
+                if to.id == self.root.id {
+                    let mut full = reconstruct_path(&parents, parent_idx);
+                    full.push(edge.site.clone());
+                    return Some(full);
+                }
+                if seen.insert(to.id.as_str()) {
+                    let idx = parents.len();
+                    parents.push((Some(parent_idx), &edge.site));
+                    queue.push_back((to, idx));
+                }
+            }
+        }
+        None
+    }
+
+    fn shortest_new_cycle(
+        &self,
+        first: &Edge,
+        v1: &'a Package,
+        known_cycles: &BTreeSet<&[Site]>,
+    ) -> Option<Vec<Site>> {
+        if self.root.name > v1.name {
+            return None;
+        }
+        if v1.id == self.root.id {
+            let single = vec![first.site.clone()];
+            return (!known_cycles.contains(&single.as_slice())).then_some(single);
+        }
+        let root_only = BTreeSet::from([self.root.id.as_str()]);
+        let spur0 = self.cycle_spur(v1, &root_only, &BTreeSet::new())?;
+        let mut first_cycle = Vec::with_capacity(1 + spur0.len());
+        first_cycle.push(first.site.clone());
+        first_cycle.extend(spur0);
+        if !known_cycles.contains(&first_cycle.as_slice()) {
+            return Some(first_cycle);
+        }
+        let mut accepted = vec![first_cycle];
+        let mut candidates: BTreeSet<(usize, Vec<Site>)> = BTreeSet::new();
+        while let Some(prev_path) = accepted.last() {
+            for spur_idx in 1..prev_path.len() {
+                let Some(root_path) = prev_path.get(..spur_idx) else {
+                    continue;
+                };
+                let Some(last_root) = root_path.last() else {
+                    continue;
+                };
+                let Some(spur_node) = self.rows.get(last_root.to.as_str()) else {
+                    continue;
+                };
+                let mut forbidden_verts = BTreeSet::from([self.root.id.as_str()]);
+                for site in root_path.iter().take(spur_idx.saturating_sub(1)) {
+                    if let Some(pkg) = self.rows.get(site.to.as_str()) {
+                        forbidden_verts.insert(pkg.id.as_str());
+                    }
+                }
+                let forbidden_edges: BTreeSet<&Site> = accepted
+                    .iter()
+                    .filter(|path| path.starts_with(root_path))
+                    .filter_map(|path| path.get(spur_idx))
+                    .collect();
+                if let Some(spur) = self.cycle_spur(spur_node, &forbidden_verts, &forbidden_edges) {
+                    let mut total = Vec::with_capacity(root_path.len() + spur.len());
+                    total.extend_from_slice(root_path);
+                    total.extend(spur);
+                    candidates.insert((total.len(), total));
+                }
+            }
+            let (_, best) = candidates.pop_first()?;
+            if !known_cycles.contains(&best.as_slice()) {
+                return Some(best);
+            }
+            accepted.push(best);
+        }
+        None
+    }
+
+    fn noncycle_spur_plain(
+        &self,
+        spur_node: &'a Package,
+        spur_ranked: bool,
+        target: &'a Package,
+        rule: &'static str,
+        forbidden_verts: &BTreeSet<&'a str>,
+        forbidden_edges: &BTreeSet<&Site>,
+    ) -> Option<Vec<Site>> {
+        let mut seen: BTreeSet<(&str, bool)> = BTreeSet::new();
+        let mut parents: Vec<(Option<usize>, &Site)> = Vec::new();
+        let mut queue: VecDeque<(&Package, bool, usize)> = VecDeque::new();
+        for &edge in self
+            .graph
+            .get(spur_node.name.as_str())
+            .into_iter()
+            .flatten()
+        {
+            if forbidden_edges.contains(&edge.site) {
+                continue;
+            }
+            let Some(to) = self.rows.get(edge.site.to.as_str()) else {
+                continue;
+            };
+            if forbidden_verts.contains(to.id.as_str()) {
+                continue;
+            }
+            let next_ranked = spur_ranked && self.policy.allows_direction(spur_node, to);
+            let boundary = self.policy.boundary(self.root, to, next_ranked);
+            if to.id == target.id {
+                if boundary == Some(rule) {
+                    return Some(vec![edge.site.clone()]);
+                }
+                continue;
+            }
+            if boundary.is_some() {
+                continue;
+            }
+            if seen.insert((to.id.as_str(), next_ranked)) {
+                let idx = parents.len();
+                parents.push((None, &edge.site));
+                queue.push_back((to, next_ranked, idx));
+            }
+        }
+        while let Some((cur, cur_ranked, parent_idx)) = queue.pop_front() {
+            for &edge in self.graph.get(cur.name.as_str()).into_iter().flatten() {
+                let Some(to) = self.rows.get(edge.site.to.as_str()) else {
+                    continue;
+                };
+                if forbidden_verts.contains(to.id.as_str()) {
+                    continue;
+                }
+                let next_ranked = cur_ranked && self.policy.allows_direction(cur, to);
+                let boundary = self.policy.boundary(self.root, to, next_ranked);
+                if to.id == target.id {
+                    if boundary == Some(rule) {
+                        let mut full = reconstruct_path(&parents, parent_idx);
+                        full.push(edge.site.clone());
+                        return Some(full);
+                    }
+                    continue;
+                }
+                if boundary.is_some() {
+                    continue;
+                }
+                if seen.insert((to.id.as_str(), next_ranked)) {
+                    let idx = parents.len();
+                    parents.push((Some(parent_idx), &edge.site));
+                    queue.push_back((to, next_ranked, idx));
+                }
+            }
+        }
+        None
+    }
+
+    fn revisitable_phase1(
+        &self,
+        spur_node: &'a Package,
+        spur_ranked: bool,
+        target: &'a Package,
+        rule: &'static str,
+        forbidden_verts: &BTreeSet<&'a str>,
+        forbidden_edges: &BTreeSet<&Site>,
+    ) -> BTreeSet<&'a str> {
+        if !spur_ranked {
+            return BTreeSet::new();
+        }
+        let root_allowed_layers: BTreeSet<&str> = self
+            .policy
+            .directions
+            .get(&self.root.layer)
+            .into_iter()
+            .flatten()
+            .map(String::as_str)
+            .collect();
+        if root_allowed_layers.is_empty() {
+            return BTreeSet::new();
+        }
+        let mut phase1_seen: BTreeSet<&'a str> = BTreeSet::new();
+        let mut phase1_allowed: Vec<&'a Package> = Vec::new();
+        let mut queue: VecDeque<&'a Package> = VecDeque::new();
+        for &edge in self
+            .graph
+            .get(spur_node.name.as_str())
+            .into_iter()
+            .flatten()
+        {
+            if forbidden_edges.contains(&edge.site) {
+                continue;
+            }
+            let Some(to) = self.rows.get(edge.site.to.as_str()) else {
+                continue;
+            };
+            if forbidden_verts.contains(to.id.as_str())
+                || to.id == target.id
+                || !self.policy.allows_direction(spur_node, to)
+                || self.policy.boundary(self.root, to, true).is_some()
+            {
+                continue;
+            }
+            if phase1_seen.insert(to.id.as_str()) {
+                if root_allowed_layers.contains(to.layer.as_str()) {
+                    phase1_allowed.push(to);
+                }
+                queue.push_back(to);
+            }
+        }
+        while let Some(cur) = queue.pop_front() {
+            for &edge in self.graph.get(cur.name.as_str()).into_iter().flatten() {
+                let Some(to) = self.rows.get(edge.site.to.as_str()) else {
+                    continue;
+                };
+                if forbidden_verts.contains(to.id.as_str())
+                    || to.id == target.id
+                    || !self.policy.allows_direction(cur, to)
+                    || self.policy.boundary(self.root, to, true).is_some()
+                {
+                    continue;
+                }
+                if phase1_seen.insert(to.id.as_str()) {
+                    if root_allowed_layers.contains(to.layer.as_str()) {
+                        phase1_allowed.push(to);
+                    }
+                    queue.push_back(to);
+                }
+            }
+        }
+        let mut revisitable: BTreeSet<&'a str> = BTreeSet::new();
+        for start in phase1_allowed {
+            let mut seen_return: BTreeSet<(&'a str, bool)> = BTreeSet::new();
+            let mut q: VecDeque<(&'a Package, bool)> = VecDeque::from([(start, true)]);
+            let mut can_revisit = false;
+            while let Some((cur, cur_ranked)) = q.pop_front() {
+                for &edge in self.graph.get(cur.name.as_str()).into_iter().flatten() {
+                    let Some(to) = self.rows.get(edge.site.to.as_str()) else {
+                        continue;
+                    };
+                    if forbidden_verts.contains(to.id.as_str()) || to.id == target.id {
+                        continue;
+                    }
+                    let next_ranked = cur_ranked && self.policy.allows_direction(cur, to);
+                    if self.policy.boundary(self.root, to, next_ranked).is_some() {
+                        continue;
+                    }
+                    if to.id == start.id && !next_ranked {
+                        can_revisit = true;
+                        break;
+                    }
+                    if seen_return.insert((to.id.as_str(), next_ranked)) {
+                        q.push_back((to, next_ranked));
+                    }
+                }
+                if can_revisit {
+                    break;
+                }
+            }
+            if !can_revisit {
+                continue;
+            }
+            let mut seen_p2: BTreeSet<&'a str> = BTreeSet::from([start.id.as_str()]);
+            let mut q2: VecDeque<&'a Package> = VecDeque::from([start]);
+            let mut can_reach_target = false;
+            while let Some(cur) = q2.pop_front() {
+                for &edge in self.graph.get(cur.name.as_str()).into_iter().flatten() {
+                    let Some(to) = self.rows.get(edge.site.to.as_str()) else {
+                        continue;
+                    };
+                    if forbidden_verts.contains(to.id.as_str()) {
+                        continue;
+                    }
+                    let boundary = self.policy.boundary(self.root, to, false);
+                    if to.id == target.id {
+                        if boundary == Some(rule) {
+                            can_reach_target = true;
+                            break;
+                        }
+                        continue;
+                    }
+                    if boundary.is_some() {
+                        continue;
+                    }
+                    if seen_p2.insert(to.id.as_str()) {
+                        q2.push_back(to);
+                    }
+                }
+                if can_reach_target {
+                    break;
+                }
+            }
+            if can_reach_target {
+                revisitable.insert(start.id.as_str());
+            }
+        }
+        revisitable
+    }
+
+    fn noncycle_spur_exact(
+        &self,
+        spur_node: &'a Package,
+        spur_ranked: bool,
+        target: &'a Package,
+        rule: &'static str,
+        forbidden_verts: &BTreeSet<&'a str>,
+        forbidden_edges: &BTreeSet<&Site>,
+    ) -> Option<Vec<Site>> {
+        let revisitable = self.revisitable_phase1(
+            spur_node,
+            spur_ranked,
+            target,
+            rule,
+            forbidden_verts,
+            forbidden_edges,
+        );
+        let mut seen: BTreeSet<(&str, bool, BTreeSet<&str>)> = BTreeSet::new();
+        let mut parents: Vec<(Option<usize>, &Site)> = Vec::new();
+        let mut queue: VecDeque<(&Package, bool, usize, BTreeSet<&str>)> = VecDeque::new();
+        for &edge in self
+            .graph
+            .get(spur_node.name.as_str())
+            .into_iter()
+            .flatten()
+        {
+            if forbidden_edges.contains(&edge.site) {
+                continue;
+            }
+            let Some(to) = self.rows.get(edge.site.to.as_str()) else {
+                continue;
+            };
+            if forbidden_verts.contains(to.id.as_str()) {
+                continue;
+            }
+            let next_ranked = spur_ranked && self.policy.allows_direction(spur_node, to);
+            let boundary = self.policy.boundary(self.root, to, next_ranked);
+            if to.id == target.id {
+                if boundary == Some(rule) {
+                    return Some(vec![edge.site.clone()]);
+                }
+                continue;
+            }
+            if boundary.is_some() {
+                continue;
+            }
+            let mut next_vis = BTreeSet::new();
+            if next_ranked && revisitable.contains(to.id.as_str()) {
+                next_vis.insert(to.id.as_str());
+            }
+            if seen.insert((to.id.as_str(), next_ranked, next_vis.clone())) {
+                let idx = parents.len();
+                parents.push((None, &edge.site));
+                queue.push_back((to, next_ranked, idx, next_vis));
+            }
+        }
+        while let Some((cur, cur_ranked, parent_idx, vis_allowed)) = queue.pop_front() {
+            for &edge in self.graph.get(cur.name.as_str()).into_iter().flatten() {
+                let Some(to) = self.rows.get(edge.site.to.as_str()) else {
+                    continue;
+                };
+                if forbidden_verts.contains(to.id.as_str()) {
+                    continue;
+                }
+                let next_ranked = cur_ranked && self.policy.allows_direction(cur, to);
+                let boundary = self.policy.boundary(self.root, to, next_ranked);
+                if to.id == target.id {
+                    if boundary == Some(rule) {
+                        let mut full = reconstruct_path(&parents, parent_idx);
+                        full.push(edge.site.clone());
+                        return Some(full);
+                    }
+                    continue;
+                }
+                if boundary.is_some() || vis_allowed.contains(to.id.as_str()) {
+                    continue;
+                }
+                let mut next_vis = vis_allowed.clone();
+                if next_ranked && revisitable.contains(to.id.as_str()) {
+                    next_vis.insert(to.id.as_str());
+                }
+                if seen.insert((to.id.as_str(), next_ranked, next_vis.clone())) {
+                    let idx = parents.len();
+                    parents.push((Some(parent_idx), &edge.site));
+                    queue.push_back((to, next_ranked, idx, next_vis));
+                }
+            }
+        }
+        None
+    }
+
+    fn noncycle_spur(
+        &self,
+        spur_node: &'a Package,
+        spur_ranked: bool,
+        target: &'a Package,
+        rule: &'static str,
+        forbidden_verts: &BTreeSet<&'a str>,
+        forbidden_edges: &BTreeSet<&Site>,
+    ) -> Option<Vec<Site>> {
+        let fast = self.noncycle_spur_plain(
+            spur_node,
+            spur_ranked,
+            target,
+            rule,
+            forbidden_verts,
+            forbidden_edges,
+        )?;
+        if is_simple_spur(&fast) {
+            return Some(fast);
+        }
+        self.noncycle_spur_exact(
+            spur_node,
+            spur_ranked,
+            target,
+            rule,
+            forbidden_verts,
+            forbidden_edges,
+        )
+    }
+
+    fn shortest_new_noncycle(
+        &self,
+        first: &Edge,
+        v1: &'a Package,
+        v1_ranked: bool,
+        target: &'a Package,
+        rule: &'static str,
+        known_paths: &BTreeSet<&[Site]>,
+    ) -> Option<Vec<Site>> {
+        let initial_forbidden = BTreeSet::from([self.root.id.as_str(), v1.id.as_str()]);
+        let spur0 = self.noncycle_spur(
+            v1,
+            v1_ranked,
+            target,
+            rule,
+            &initial_forbidden,
+            &BTreeSet::new(),
+        )?;
+        let mut first_path = Vec::with_capacity(1 + spur0.len());
+        first_path.push(first.site.clone());
+        first_path.extend(spur0);
+        if !known_paths.contains(&first_path.as_slice()) {
+            return Some(first_path);
+        }
+        let mut accepted = vec![first_path];
+        let mut candidates: BTreeSet<(usize, Vec<Site>)> = BTreeSet::new();
+        while let Some(prev_path) = accepted.last() {
+            for spur_idx in 1..prev_path.len() {
+                let Some(root_path) = prev_path.get(..spur_idx) else {
+                    continue;
+                };
+                let mut ranked_chain = true;
+                let mut prev_pkg = self.root;
+                let mut forbidden_verts = BTreeSet::from([self.root.id.as_str()]);
+                let mut valid_prefix = true;
+                for site in root_path {
+                    let Some(next_pkg) = self.rows.get(site.to.as_str()) else {
+                        valid_prefix = false;
+                        break;
+                    };
+                    ranked_chain = ranked_chain && self.policy.allows_direction(prev_pkg, next_pkg);
+                    forbidden_verts.insert(next_pkg.id.as_str());
+                    prev_pkg = next_pkg;
+                }
+                if !valid_prefix {
+                    continue;
+                }
+                let forbidden_edges: BTreeSet<&Site> = accepted
+                    .iter()
+                    .filter(|path| path.starts_with(root_path))
+                    .filter_map(|path| path.get(spur_idx))
+                    .collect();
+                if let Some(spur) = self.noncycle_spur(
+                    prev_pkg,
+                    ranked_chain,
+                    target,
+                    rule,
+                    &forbidden_verts,
+                    &forbidden_edges,
+                ) {
+                    let mut total = Vec::with_capacity(root_path.len() + spur.len());
+                    total.extend_from_slice(root_path);
+                    total.extend(spur);
+                    candidates.insert((total.len(), total));
+                }
+            }
+            let (_, best) = candidates.pop_first()?;
+            if !known_paths.contains(&best.as_slice()) {
+                return Some(best);
+            }
+            accepted.push(best);
+        }
+        None
+    }
+}
+
 // Traverse from each declaration separately. A known dev site cannot shadow a
-// new normal site. FIFO visits give a shortest witness per entry and endpoint.
-// Stop reporting beyond the first forbidden boundary on a route. Keep walking
-// for cycles even when the first edge itself is forbidden.
+// new normal site. Validate exact known baseline witnesses directly, then find
+// the shortest new simple canonical cycle and shortest new simple unblocked
+// witness per boundary target. Stop reporting non-cycle rules beyond the first
+// forbidden boundary on a route. Keep searching for cycles even when the first
+// edge itself is forbidden.
 fn walk(
     first: &Edge,
     graph: &Graph<'_>,
@@ -296,42 +946,83 @@ fn walk(
     let Some(root) = rows.get(first.site.from.as_str()) else {
         return;
     };
-    let mut seen = BTreeSet::new();
-    let mut queue = VecDeque::from([(first, Vec::new(), false)]);
-    while let Some((edge, mut path, blocked)) = queue.pop_front() {
-        let Some(to) = rows.get(edge.site.to.as_str()) else {
-            continue;
-        };
-        path.push(edge.site.clone());
-        // An exact baseline prefix and a new route to the same vertex must
-        // remain distinct. Otherwise a second kind on a later hop is hidden.
-        let prefix = policy
-            .known
-            .iter()
-            .position(|entry| entry.path.starts_with(&path));
-        if !seen.insert((to.id.as_str(), blocked, prefix)) {
-            continue;
+    let Some(v1) = rows.get(first.site.to.as_str()) else {
+        return;
+    };
+    let search = Search {
+        graph,
+        rows,
+        policy,
+        root,
+    };
+    let known_valid = search.validate_known(first);
+    for ((_, rule), paths) in &known_valid {
+        for path in paths {
+            out.extend(policy.violation(rule, path.to_vec()));
         }
-        if root.id == to.id {
-            // Only report the rotation starting at the smallest name.
-            if path.iter().all(|s| root.name <= s.from) {
-                out.extend(policy.violation("cycle", path));
+    }
+    let empty_known = BTreeSet::new();
+    let known_cycles = known_valid
+        .get(&(root.id.as_str(), "cycle"))
+        .unwrap_or(&empty_known);
+    if let Some(cycle) = search.shortest_new_cycle(first, v1, known_cycles) {
+        out.extend(policy.violation("cycle", cycle));
+    }
+    if v1.id == root.id {
+        return;
+    }
+    let v1_ranked = policy.allows_direction(root, v1);
+    let first_boundary = policy.boundary(root, v1, v1_ranked);
+    if let Some(rule) = policy.direct(root, v1) {
+        let known_direct = known_valid
+            .get(&(v1.id.as_str(), rule))
+            .unwrap_or(&empty_known);
+        if !known_direct.contains(&std::slice::from_ref(&first.site)) {
+            out.extend(policy.violation(rule, vec![first.site.clone()]));
+        }
+    }
+    if first_boundary.is_some() {
+        return;
+    }
+    let mut targets: BTreeMap<&str, (&Package, &'static str, usize, &Site)> = BTreeMap::new();
+    let mut seen = BTreeSet::from([(v1.id.as_str(), v1_ranked)]);
+    let mut parents: Vec<(Option<usize>, &Site)> = vec![(None, &first.site)];
+    let mut queue = VecDeque::from([(v1, v1_ranked, 0usize)]);
+    while let Some((cur, cur_ranked, parent_idx)) = queue.pop_front() {
+        for &edge in graph.get(cur.name.as_str()).into_iter().flatten() {
+            let Some(to) = rows.get(edge.site.to.as_str()) else {
+                continue;
+            };
+            if to.id == root.id || to.id == v1.id {
+                continue;
             }
-            continue;
-        }
-        let rule = if path.len() == 1 {
-            policy.direct(root, to)
-        } else {
-            policy.boundary(root, to)
-        };
-        if !blocked {
-            if let Some(rule) = rule {
-                out.extend(policy.violation(rule, path.clone()));
+            let next_ranked = cur_ranked && policy.allows_direction(cur, to);
+            if let Some(rule) = policy.boundary(root, to, next_ranked) {
+                targets
+                    .entry(to.id.as_str())
+                    .or_insert((to, rule, parent_idx, &edge.site));
+                continue;
+            }
+            if seen.insert((to.id.as_str(), next_ranked)) {
+                let idx = parents.len();
+                parents.push((Some(parent_idx), &edge.site));
+                queue.push_back((to, next_ranked, idx));
             }
         }
-        let blocked = blocked || policy.boundary(root, to).is_some();
-        for &next in graph.get(to.name.as_str()).into_iter().flatten() {
-            queue.push_back((next, path.clone(), blocked));
+    }
+    for (target, rule, parent_idx, last_site) in targets.into_values() {
+        let known_paths = known_valid
+            .get(&(target.id.as_str(), rule))
+            .unwrap_or(&empty_known);
+        let mut candidate = reconstruct_path(&parents, parent_idx);
+        candidate.push(last_site.clone());
+        let is_simple = candidate.get(1..).is_some_and(is_simple_spur);
+        if is_simple && !known_paths.contains(&candidate.as_slice()) {
+            out.extend(policy.violation(rule, candidate));
+        } else if let Some(path) =
+            search.shortest_new_noncycle(first, v1, v1_ranked, target, rule, known_paths)
+        {
+            out.extend(policy.violation(rule, path));
         }
     }
 }
