@@ -4,7 +4,7 @@ import difflib
 from pathlib import Path
 import re
 
-from audit import BLOCKED, OPEN, WRAPPER, core_edges, local_calls
+from audit import BLOCKED, OPEN, WRAPPER, call_routes, local_calls
 from controls import assertions
 
 
@@ -12,22 +12,31 @@ def read(path):
     return path.read_text() if path.is_file() else ""
 
 
-def delegation_calls(graph, caller, core):
-    """Compare every call position on each forwarding body, including repeated calls."""
-    owners = {parent for parent, _ in core_edges(graph, caller, core)}
-    return [(owner, target or "<outside local graph>", index)
-            for owner in sorted(owners)
-            for index, target in enumerate(graph[owner], 1)]
+def delegation_calls(functions, graph, caller, core):
+    """Keep numbered calls from the wrapper through all its helper routes."""
+    owners, route = call_routes(graph, caller, core)
+    proof, other = [], []
+    for owner in sorted(owners):
+        for index, target in enumerate(graph.get(owner, ()), 1):
+            if (owner, target) in route:
+                proof.append((owner, target, index))
+            else:
+                if target is None:
+                    name = functions[owner].outside_calls.get(index)
+                    target = f"{name} (outside local graph)" if name else "<outside local graph>"
+                other.append((owner, target, index))
+    return proof, other
 
 
-def delegation_source(fn, edges):
+def delegation_source(fn, calls):
     if not fn:
         return ""
     source = fn.text
     if fn.expansion:
         source += "\n\nMacro invocation\n" + fn.expansion
-    if edges:
-        source += "\n\nLocal calls\n" + "\n".join(f"{a} -> {b} (call {i})" for a, b, i in edges)
+    for heading, edges in zip(("Proof route", "Other calls"), calls):
+        if edges:
+            source += f"\n\n{heading}\n" + "\n".join(f"{a} -> {b} (call {i})" for a, b, i in edges)
     return source
 
 
@@ -125,8 +134,9 @@ class Review:
             # the arguments or the returned result without changing that proof.
             if row["status"] == WRAPPER:
                 was_wrapper = prior and prior["status"] == WRAPPER
-                left = delegation_calls(prior_graph, name, prior["predicate"]) if was_wrapper else []
-                right = delegation_calls(graph, name, row["predicate"])
+                left = (delegation_calls(original.functions, prior_graph, name, prior["predicate"])
+                        if was_wrapper else ([], []))
+                right = delegation_calls(inv.functions, graph, name, row["predicate"])
                 if (not was_wrapper or not old or left != right
                         or (old.text, old.expansion) != (fn.text, fn.expansion)):
                     self.add(package_name, name, "delegation", delegation_source(old, left),

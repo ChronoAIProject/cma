@@ -39,6 +39,7 @@ class Function:
     call_gaps: tuple[str, ...] = ()
     definition: str = ""
     callees: tuple[str, ...] = ()
+    outside_calls: dict[int, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -110,7 +111,7 @@ def rustdoc(data):
 # Read rustc's item and body spans, including the definition inside the macro.
 OWNER = re.compile(r"^(DefId\(0:\d+ ~ \w+\[\w+\]::(.+?)\)) => OwnerNodes \{$")
 SPAN = re.compile(r"^span: (.+?):(\d+):(\d+): (\d+):(\d+) \(#(\d+)\),$")
-DEF = re.compile(r"^DefId\((\d+):\d+ ~ (\w+)\[\w+\](?:::(.+?))?\),$")
+DEF = re.compile(r"^DefId\((\d+):\d+ ~ (\w+)\[(\w+)\](?:::(.+?))?\),$")
 DERIVE_EXPANSION = re.compile(r"^(crate\d+::\{\{expn\d+\}\}): .* kind: Macro\(Derive, ", re.MULTILINE)
 SYNTAX_CONTEXT = re.compile(r"^#(\d+): parent: #\d+, outer_mark: \((crate\d+::\{\{expn\d+\}\}), \w+\)$",
                             re.MULTILINE)
@@ -161,6 +162,7 @@ class HirItem:
     decision: str = ""
     call_gaps: tuple[str, ...] = ()
     callees: tuple[str, ...] = ()
+    outside_definitions: dict[int, str] = field(default_factory=dict)
     patterns: tuple[str, ...] = ()
     variants: frozenset[str] = frozenset()
     self_type: HirSpan | None = None
@@ -284,7 +286,7 @@ def hir_items(stream):
                 if line.startswith(" " * indent + "span: "):
                     setattr(item, reference + "_type", HirSpan.parse(line))
                 if line.startswith(" " * 44 + "DefId(") and (match := DEF.match(line.lstrip())):
-                    name = match[3] or ""
+                    name = match[4] or ""
                     if match[1] != "0":
                         name = "::" + "::".join(filter(None, (match[2], name)))
                     setattr(item, reference + "_def", name)
@@ -396,6 +398,18 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=()):
             part = f"<{owner} as {trait}>" if trait else f"<{owner}>"
         return "::".join(filter(None, (scope, part)))
 
+    def outside_name(target):
+        # Drop transient crate and item numbers. The external crate tag
+        # distinguishes two dependencies that share a crate name and path.
+        match = DEF.fullmatch(target + ",")
+        if not match:
+            return ""
+        crate, tag, path = match[2], match[3], match[4]
+        if match[1] == "0":
+            return local_name(path) if path in items else ""
+        name = "::".join(filter(None, (crate, path)))
+        return f"{name} [{tag}]"
+
     for name, node in items.items():
         if node.kind != "Fn" or node.declaration:
             continue
@@ -442,7 +456,9 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=()):
         function = Function(rel.removeprefix("src/"), start, end, body, "\n".join(lines[start-1:end]),
                             choice=node.choice, decision=node.decision,
                             call_gaps=node.call_gaps, path=rel,
-                            definition=node.definition, callees=node.callees)
+                            definition=node.definition, callees=node.callees,
+                            outside_calls={index: outside_name(target)
+                                           for index, target in node.outside_definitions.items()})
         if item:
             matched.add(item["id"])
             function.docs = item["docs"] or ""

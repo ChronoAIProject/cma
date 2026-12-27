@@ -383,8 +383,8 @@ def local_calls(functions):
     }
 
 
-def core_edges(graph, caller, core):
-    """Keep every edge on a local call route from the caller to the core."""
+def call_routes(graph, caller, core):
+    """Find the bodies reached before the core and the edges leading to it."""
     parents = {}
     seen = set()
     pending = [caller]
@@ -405,7 +405,11 @@ def core_edges(graph, caller, core):
         for parent in parents.pop(child, ()):
             edges.add((parent, child))
             pending.append(parent)
-    return sorted(edges)
+    return seen, edges
+
+
+def core_edges(graph, caller, core):
+    return sorted(call_routes(graph, caller, core)[1])
 
 
 def audit(inventory, rows, result=None):

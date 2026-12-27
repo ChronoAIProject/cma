@@ -450,7 +450,7 @@ def resolve_choices(items, stream, drop_free):
             # Retain one slot per source call. Removing duplicates, sorting
             # targets or dropping unsupported calls can hide a redirect.
             local = []
-            for site in item.call_sites:
+            for index, site in enumerate(item.call_sites, 1):
                 target, _, constructor, owner, _ = calls[site][0]
                 callee = functions.get(target)
                 if (not constructor and owner == key and target in complete
@@ -458,6 +458,10 @@ def resolve_choices(items, stream, drop_free):
                     local.append(target)
                 else:
                     local.append("")
+                    # Keep direct typed targets for review only. A nested
+                    # body, constructor or unresolved call supplies no name.
+                    if owner == key and target and not constructor:
+                        item.outside_definitions[index] = target
             item.callees = tuple(local)
         if key in decisions:
             item.choice = True
