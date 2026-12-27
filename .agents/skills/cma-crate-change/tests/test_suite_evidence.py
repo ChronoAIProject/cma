@@ -908,6 +908,59 @@ class SuiteOwnership(unittest.TestCase):
             catalog(linked, packages)
         self.assertEqual(refused.exception.code, "SUITE-OWNER")
 
+    def test_unsearchable_directory_cannot_be_traversed_via_dot_reference(self):
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("permission checks do not apply as root")
+        locked = self.checkout.root / "locked"
+        locked.mkdir()
+        storage = self.checkout.root / "suite-inputs"
+        self.write(storage / "checks.json", [self.probe], [self.rule])
+        note = self.checkout.root / "note.txt"
+        note.write_text("notes\n", encoding="utf-8")
+        integration = self.checkout.api / "tests/integration"
+        integration.parent.mkdir(parents=True)
+        self.local.unlink()
+        self.local.parent.rmdir()
+
+        # Searchable directory targets ending in /. or /./ continue to resolve.
+        for suffix in ("/.", "/./"):
+            with self.subTest(searchable_suffix=suffix):
+                self.local.parent.symlink_to("../../../suite-inputs" + suffix, target_is_directory=True)
+                try:
+                    self.assertEqual(self.read(), ({"write": self.probe}, [self.rule]))
+                finally:
+                    self.local.parent.unlink()
+
+        # Unsearchable directories cannot be traversed via /. or /./ even when empty.
+        for case, link, target in (
+            ("integration-dot", integration, "../../locked/."),
+            ("integration-dot-slash", integration, "../../locked/./"),
+            ("formal-dot", self.local.parent, "../../../locked/."),
+            ("formal-dot-slash", self.local.parent, "../../../locked/./"),
+        ):
+            for mode in (0o000, 0o600):
+                with self.subTest(case=case, mode=oct(mode)):
+                    link.symlink_to(target, target_is_directory=True)
+                    os.chmod(locked, mode)
+                    try:
+                        with self.assertRaisesRegex(Refusal, "Cannot resolve check registration directory") as refused:
+                            self.read()
+                        self.assertEqual(refused.exception.code, "SUITE-OWNER")
+                    finally:
+                        os.chmod(locked, 0o700)
+                        link.unlink()
+
+        # Regular-file targets ending in /./ remain refused next to integration dirs.
+        integration.mkdir()
+        link = integration / "note-dot-slash"
+        link.symlink_to("../../../note.txt/./")
+        try:
+            with self.assertRaisesRegex(Refusal, "Cannot resolve check registration directory") as refused:
+                self.read()
+            self.assertEqual(refused.exception.code, "SUITE-OWNER")
+        finally:
+            link.unlink()
+
     def test_local_file_cannot_supply_another_packages_registration(self):
         for checks, rules in (([dict(self.probe, package="worker", owners=["worker"])], []),
                               ([], [dict(self.rule, owner="worker", checks=[])])):

@@ -82,7 +82,13 @@ def _resolve_parts(base, parts, root, *, optional, label, budget):
                 target_base, target_parts, root,
                 optional=False, label=label, budget=budget,
             )
-            if raw_target.endswith(("/", "/.")):
+            trimmed = raw_target.rstrip("/")
+            if trimmed == "." or trimmed.endswith("/."):
+                try:
+                    info = os.lstat(os.path.join(current, "."))
+                except OSError as error:
+                    raise Refusal("SUITE-OWNER", label) from error
+            elif raw_target.endswith("/"):
                 require(stat.S_ISDIR(info.st_mode), "SUITE-OWNER", label)
         else:
             current = candidate
