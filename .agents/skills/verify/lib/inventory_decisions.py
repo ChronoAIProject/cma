@@ -20,6 +20,10 @@ THIR_EXPR_KIND = re.compile(r"\A            kind: (\w+)")
 THIR_OPERAND = re.compile(
     r"^ +(?:(?:value|arg|fun|expr|source|lhs|rhs|scrutinee|cond|then|body|index): )?e([0-9]+),$",
     re.MULTILINE)
+THIR_LINK = re.compile(r"^ +(?:block: (b[0-9]+)|([bas][0-9]+)),$", re.MULTILINE)
+THIR_SCOPE = re.compile(
+    rf"^                region_scope: Node\(([0-9]+)\),\n"
+    rf"                hir_id: HirId\({DEFINITION}\.\1\),$", re.MULTILINE)
 UNIT_VARIANT = re.compile(
     rf"^(?P<indent> +)data: Unit\(\n(?P=indent)    HirId\([^\n]+\),\n"
     rf"(?P=indent)    ({DEFINITION}),$", re.MULTILINE)
@@ -144,18 +148,35 @@ class TypedBody:
         blocks = records(body, "blocks", "Block")
         expressions = records(body, "exprs", "Expr")
         parameters = records(body, "params", "Param")
-        if None in (arms, blocks, parameters) or not expressions:
+        statements = records(body, "stmts", "Stmt")
+        if None in (arms, blocks, parameters, statements) or not expressions:
             return None
-        return cls(arms, blocks, expressions, parameters, "\n    stmts: [],\n" not in body)
+        result = cls(arms, blocks, expressions, parameters, bool(statements))
+        return result if result.complete_expressions(statements) else None
 
-    def complete_expressions(self):
-        """Reject missing scopes, dangling operands and cyclic expression records."""
-        for index, (kind, expr) in enumerate(zip(self.kinds(), self.expressions)):
-            if not kind or (kind == "Scope" and not property_value(expr, 16, "hir_id")):
-                return False
-            if any(int(ref) >= index for ref in THIR_OPERAND.findall(expr)):
-                return False
-        return True
+    def complete_expressions(self, statements):
+        """Require the pinned compiler's flat arrays to describe one body."""
+        # Every non-root expression, block, arm and statement has one
+        # parent. Checking bounds alone misses unused or repeated operands.
+        remaining = set(range(len(self.expressions) - 1))
+        links = {f"{prefix}{i}" for prefix, items in (("b", self.blocks), ("a", self.arms), ("s", statements))
+                 for i in range(len(items))}
+        for index, record in enumerate((*self.expressions, *self.blocks, *self.arms, *statements)):
+            if index < len(self.expressions):
+                kind = THIR_EXPR_KIND.match(record)
+                if not kind or (kind[1] == "Scope" and not THIR_SCOPE.search(record)):
+                    return False
+            for ref in THIR_OPERAND.findall(record):
+                operand = int(ref)
+                if operand >= index or operand not in remaining:
+                    return False
+                remaining.remove(operand)
+            for block, item in THIR_LINK.findall(record):
+                key = block or item
+                if key not in links:
+                    return False
+                links.remove(key)
+        return not remaining and not links
 
     def kinds(self):
         return tuple(kind[1] if (kind := THIR_EXPR_KIND.match(expr)) else ""
@@ -380,7 +401,7 @@ def resolve_choices(items, stream, drop_free):
 
     for definition, body in typed_bodies(stream):
         typed[definition] += 1
-        if body is None or not body.complete_expressions():
+        if body is None:
             continue
         readable.add(definition)
         if (local := LOCAL_ID.match(definition)) and int(local[1]) in drop_free:

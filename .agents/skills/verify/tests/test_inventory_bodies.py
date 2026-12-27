@@ -191,6 +191,31 @@ class InventoryBodyTests(unittest.TestCase):
                 typed = self.typed.replace(original, replacement, 1)
                 self.check_link(self.replay(typed), name, refused=True)
 
+    def test_partial_intermediate_calls_cannot_supply_proof_evidence(self):
+        self.check_link(self.complete, "through")
+        forward = self.record("forwards")
+        # Keep the call and its target intact while changing evidence
+        # for an operand, the block result or a source association.
+        for stem, replacement in (
+            ("fun: e1,", "fun: e3,"),
+            ("fun: e1,", "missing: e1,"),
+            ("block: b0,", "block: b7,"),
+            ("                e5,", "                e3,"),
+            ("hir_id: HirId(", "hir_id: Invalid("),
+        ):
+            with self.subTest(change=replacement):
+                self.assertIn(stem, forward)
+                typed = self.typed.replace(forward, forward.replace(stem, replacement, 1))
+                self.check_link(self.replay(typed), "through", refused=True)
+
+    def test_call_scopes_must_agree_with_their_source_nodes(self):
+        pair = self.record("pair")
+        scopes = re.findall(r"^                hir_id: (HirId\(.+\)),", pair, re.MULTILINE)
+        first, second = scopes[0], scopes[1]
+        swapped = pair.replace(first, "TEMP").replace(second, first).replace("TEMP", second)
+        self.assertNotEqual(pair, swapped)
+        self.check_link(self.replay(self.typed.replace(pair, swapped)), "pair", refused=True)
+
     def test_core_needs_a_typed_local_call_path(self):
         for name in ("forwards", "through", "branch"):
             with self.subTest(name=name):
