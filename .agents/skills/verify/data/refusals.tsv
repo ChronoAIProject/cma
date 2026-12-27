@@ -11,7 +11,8 @@ CHECK-FAILED	A product check failed.	Correct the reported format, check, lint or
 INV-COMPILER	The compiler inventory or its source obligations failed validation.	Check the rustdoc and rustc versions and resolve missing or ambiguous expanded items.
 INV-UNMARKED	A new or changed function lacks a required source marker.	Add one proof attribute or one formal doc tag directly above this function. Remove conflicting tags.
 INV-MARKER	The compiler inventory or its source obligations failed validation.	Correct the marker, classification and lasting reason on this function.
-INV-DECISION	The compiler inventory or its source obligations failed validation.	Classify the branch as a decision and register its rule and boundary test.
+INV-DECISION	The function marker conflicts with a decision or proof obligation.	Classify the decision and register its rule and boundary test.
+INV-CALL	The compiler could not establish a data-only call.	Expose the concrete data projection or register the callee's rule and prove the caller forwards the required values.
 INV-UNLISTED	The compiler inventory or its source obligations failed validation.	Compare the compiler and verifier items and account for each executable function.
 INV-CFG	The compiler inventory or its source obligations failed validation.	Use a single inspectable implementation across Rust and Verus and keep executable code out of spec files.
 INV-UNCHECKED	The compiler inventory or its source obligations failed validation.	Remove the unchecked attribute or assumption and discharge the obligation.

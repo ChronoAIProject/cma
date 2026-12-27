@@ -6,6 +6,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
+from audit import audit
 from cargo_inputs import Target
 from generate import generate
 from inventory import Function, compile_inventory, method_target
@@ -139,18 +140,337 @@ impl Feature for Receiver {
             self.assertEqual(functions["Receiver::required"].parameters, ("self", "input"))
             self.assertNotIn("Feature::required", functions)
 
-    def test_parameter_pattern_preserves_choice_and_marker(self):
+    def test_parameter_constant_spelling_does_not_change_disposition(self):
         with TemporaryDirectory() as folder:
             inventory = self.inspect(Path(folder), """
 #![allow(dead_code, non_upper_case_globals)]
 const contains: () = ();
+const renamed: () = ();
 // formal: blocked — Match the supplied pattern. | Test::unit
 fn pattern(contains: (), (left, right): (u8, u8), input: u8) -> u8 { input }
+fn other(renamed: (), (left, right): (u8, u8), input: u8) -> u8 { input }
 """)
             function = inventory.functions["pattern"]
+            other = inventory.functions["other"]
             self.assertEqual(function.parameters, ("", "", "input"))
-            self.assertTrue(function.choice)
+            self.assertEqual(other.parameters, function.parameters)
+            self.assertFalse(function.choice)
+            self.assertFalse(other.choice)
             self.assertIn("formal: blocked — Match the supplied pattern. | Test::unit", function.docs)
+
+    def test_no_decision_wrappers_use_resolved_methods_and_explicit_enum_tags(self):
+        with TemporaryDirectory() as folder:
+            crate = Path(folder)
+            inventory = self.inspect(crate, """
+#![allow(dead_code)]
+struct Bud(bool);
+impl Bud {
+    fn contains(&self) -> bool { self.0 }
+    fn stem_fits(&self) -> bool { self.0 }
+    fn borrowed(&self) -> &bool { &self.0 }
+    fn ready(&self) -> bool { self.0 == true }
+}
+trait Gauge { fn measure(&self) -> bool; }
+impl Gauge for Bud { fn measure(&self) -> bool { self.0 } }
+// formal: no decision — Return the stored readiness flag.
+fn original(bud: &Bud) -> bool { bud.contains() }
+// formal: no decision — Return the stored readiness flag.
+fn renamed(bud: &Bud) -> bool { bud.stem_fits() }
+struct Planter { bud: Bud }
+fn carry(value: &bool) -> &bool { value }
+// formal: no decision — Borrow the flag from a stored field.
+fn borrowed(planter: &Planter) -> &bool { carry(planter.bud.borrowed()) }
+enum Growth { Root, Shoot }
+// formal: no decision — Encode each variant as its fixed tag.
+fn tag(growth: Growth) -> &'static str {
+    match growth { Growth::Root => "root", Growth::Shoot => "shoot" }
+}
+fn compares(bud: &Bud) -> bool { bud.ready() }
+fn qualified(bud: &Bud) -> bool { Bud::ready(bud) }
+fn slice(values: &[u8], value: &u8) -> bool { values.contains(value) }
+fn qualified_slice(values: &[u8], value: &u8) -> bool { <[u8]>::contains(values, value) }
+fn dispatch(gauge: &dyn Gauge) -> bool { gauge.measure() }
+fn generic<G: Gauge>(gauge: &G) -> bool { gauge.measure() }
+struct Wrapper(Bud);
+impl std::ops::Deref for Wrapper {
+    type Target = Bud;
+    fn deref(&self) -> &Bud {
+        if !self.0.0 { panic!("unavailable") }
+        &self.0
+    }
+}
+fn adjusted(wrapper: &Wrapper) -> bool { wrapper.contains() }
+fn branch(bud: &Bud, active: bool) -> bool { if active { bud.contains() } else { false } }
+fn repeat(bud: &Bud) -> bool { loop { break bud.contains(); } }
+fn guarded(growth: Growth, ready: bool) -> &'static str {
+    match growth { Growth::Root if ready => "live", Growth::Root => "root",
+                   Growth::Shoot => "shoot" }
+}
+fn wildcard(growth: Growth) -> &'static str {
+    match growth { Growth::Root => "root", _ => "shoot" }
+}
+""")
+            audit(inventory, generate(crate, inventory, allow_unmarked=True, package_name="local-items"))
+            for name in ("compares", "qualified", "slice", "qualified_slice", "dispatch", "generic",
+                         "adjusted", "branch", "repeat", "guarded", "wildcard"):
+                with self.subTest(name=name):
+                    self.assertTrue(inventory.functions[name].choice)
+
+    def test_no_decision_refuses_same_spelling_on_another_receiver_and_match_effects(self):
+        with TemporaryDirectory() as folder:
+            crate = Path(folder)
+            inventory = self.inspect(crate, """
+#![allow(dead_code)]
+mod west {
+    pub struct Tile(pub u16);
+    impl Tile {
+        pub fn contains(&self) -> u16 { self.0 }
+        pub fn edge_fits(&self) -> u16 { self.0 }
+    }
+}
+mod east {
+    pub struct Tile(pub u16);
+    impl Tile {
+        pub fn edge_fits(&self) -> u16 { if self.0 > 4 { self.0 } else { 0 } }
+    }
+}
+// formal: no decision — Carry the stored reading.
+fn original(tile: &west::Tile) -> u16 { tile.contains() }
+// formal: no decision — Carry the stored reading.
+fn renamed(tile: &west::Tile) -> u16 { tile.edge_fits() }
+enum Layer { Sand, Silt }
+// formal: no decision — Encode each variant as its fixed number.
+fn tag(layer: Layer) -> u16 { match layer { Layer::Sand => 17, Layer::Silt => 73 } }
+// formal: no decision — Carry the stored reading.
+fn decision(tile: &east::Tile) -> u16 { tile.edge_fits() }
+enum Detail { Number(u16), Blank }
+fn payload(value: Detail) -> u16 {
+    match value { Detail::Number(0) => 17, Detail::Number(_) => 18, Detail::Blank => 73 }
+}
+fn computed(layer: Layer) -> u16 {
+    fn hidden() -> u16 { 17 }
+    match layer { Layer::Sand => hidden(), Layer::Silt => 73 }
+}
+enum Coating { Dry, Wet }
+impl Drop for Coating {
+    fn drop(&mut self) { if matches!(self, Coating::Dry) { std::hint::black_box(42); } }
+}
+fn borrowed(value: &Coating) -> u16 { match value { Coating::Dry => 17, Coating::Wet => 73 } }
+fn consuming(value: Coating) -> u16 { match value { Coating::Dry => 17, Coating::Wet => 73 } }
+""")
+            rows = generate(crate, inventory, allow_unmarked=True, package_name="local-items")
+            with self.assertRaisesRegex(Refusal, r"if branch in .*edge_fits called at .* in no decision row decision") as caught:
+                audit(inventory, rows)
+            self.assertEqual(caught.exception.code, "INV-DECISION")
+            for name in ("original", "renamed", "tag", "borrowed"):
+                with self.subTest(name=name):
+                    self.assertFalse(inventory.functions[name].choice)
+            for name in ("payload", "computed", "consuming"):
+                with self.subTest(name=name):
+                    self.assertTrue(inventory.functions[name].choice)
+
+    def test_no_decision_distinguishes_call_evidence_from_control_flow(self):
+        examples = {
+            "if x.is_empty() { 1 } else { 2 }": ("INV-DECISION", "branch"),
+            "x.as_bytes().len()": ("INV-CALL", "body"),
+            "read(x)": ("INV-CALL", "target"),
+            "let f = read; f(x)": ("INV-CALL", "target"),
+            "score(x)": ("INV-DECISION", "if branch in score called at"),
+            "(x != x) as usize": ("INV-DECISION", "comparison"),
+            "read(x) + x.len()": ("INV-CALL", "unresolved call target at src/lib.rs:6:1, no concrete callee body"),
+            "x.len() + read(x)": ("INV-CALL", "at src/lib.rs:6:3, unresolved call target at src/lib.rs:6:11"),
+            "read(x) + read(x)": ("INV-CALL", "at src/lib.rs:6:1, unresolved call target at src/lib.rs:6:11"),
+        }
+        for expression, (code, detail) in examples.items():
+            with self.subTest(expression=expression), TemporaryDirectory() as folder:
+                crate = Path(folder)
+                inventory = self.inspect(crate, """
+#![allow(dead_code, unused_variables)]
+fn score(value: &str) -> usize { if value.is_empty() { 1 } else { 2 } }
+// formal: no decision — Project the stored length.
+fn size(x: &str, read: fn(&str) -> usize) -> usize {
+""" + expression + "\n}\n")
+                rows = generate(crate, inventory, allow_unmarked=True, package_name="local-items")
+                with self.assertRaises(Refusal) as caught:
+                    audit(inventory, rows)
+                self.assertEqual(caught.exception.code, code)
+                self.assertIn("size", str(caught.exception))
+                self.assertIn(detail, str(caught.exception))
+                if code == "INV-CALL":
+                    self.assertNotIn("branch", str(caught.exception))
+
+    def test_chained_calls_use_the_callee_locations_in_the_macro_source(self):
+        with TemporaryDirectory() as folder:
+            crate = Path(folder)
+            (crate / "src").mkdir()
+            (crate / "src/length.rs").write_text("""macro_rules! length {
+    ($x:expr) => {
+        $x.trim().len()
+    };
+}
+""", encoding="utf-8")
+            (crate / "src/lib.rs").write_text("""#[macro_use]
+mod length;
+// formal: no decision — Project the length.
+pub fn size(value: &str) -> usize { length!(value) }
+""", encoding="utf-8")
+            inventory = compile_inventory(crate, Target("locations", "lib", "src/lib.rs", "2021"))
+            rows = generate(crate, inventory, package_name="locations")
+            with self.assertRaises(Refusal) as caught:
+                audit(inventory, rows)
+            self.assertEqual(caught.exception.code, "INV-CALL")
+            self.assertEqual(inventory.functions["size"].call_gaps, (
+                "no concrete callee body for this dispatch at src/length.rs:3:12",
+                "no concrete callee body for this dispatch at src/length.rs:3:19",
+            ))
+
+    def test_gap_order_follows_the_expanded_expression_across_files(self):
+        with TemporaryDirectory() as folder:
+            crate = Path(folder)
+            (crate / "src").mkdir()
+            (crate / "src/wrap.rs").write_text("""macro_rules! use_input {
+    ($f:expr, $arg:expr) => { $f($arg) };
+}
+""", encoding="utf-8")
+            (crate / "src/lib.rs").write_text("""#[macro_use]
+mod wrap;
+pub fn first(x: &str, f: fn(&str) -> usize) -> usize {
+    use_input!(f, x) + x.len()
+}
+pub fn last(x: &str, f: fn(&str) -> usize) -> usize {
+    x.len() + use_input!(f, x)
+}
+""", encoding="utf-8")
+            inventory = compile_inventory(crate, Target("file_order", "lib", "src/lib.rs", "2021"))
+            callback = "unresolved call target at src/wrap.rs:2:31"
+            method = "no concrete callee body for this dispatch at src/lib.rs:"
+            self.assertEqual(inventory.functions["first"].call_gaps, (callback, method + "4:26"))
+            self.assertEqual(inventory.functions["last"].call_gaps, (method + "7:7", callback))
+
+    def test_call_spelling_preserves_the_need_for_data_only_evidence(self):
+        with TemporaryDirectory() as folder:
+            inventory = self.inspect(Path(folder), """
+#![allow(dead_code)]
+struct Item(u8);
+impl Item {
+    fn new(value: u8) -> Self { Self(value) }
+    fn value(&self) -> u8 { self.0 }
+    fn contains(&self) -> bool { self.0 <= 3 }
+    fn check(value: u8) -> bool { value <= 3 }
+    fn configured() -> bool { core::hint::black_box(2) <= 3 }
+}
+trait Check {
+    fn check(&self) -> bool;
+    fn configured() -> bool { true }
+}
+impl Check for Item {
+    fn check(&self) -> bool { self.contains() }
+    fn configured() -> bool { Self::configured() }
+}
+mod validation {
+    pub fn check(value: u8) -> bool { value <= 3 }
+}
+fn carry<T>(value: T) -> T { value }
+fn literal() -> u8 { 3 }
+fn discard<T>(_value: T) -> u8 { 3 }
+fn plain(value: u8) -> Item { Item(value) }
+fn constructor(value: u8) -> Item { Item::new(value) }
+fn literal_wrapper() -> u8 { literal() }
+fn discard_wrapper(value: String) -> u8 { discard(value) }
+fn data_only(item: &Item) -> u8 { carry(item.value()) }
+fn data_item(item: &Item) -> u8 { let call = Item::value; call(item) }
+fn static_call(value: u8) -> bool { Item::check(value) }
+fn zero_argument() -> bool { Item::configured() }
+fn qualified(item: &Item) -> bool { <Item as Check>::check(item) }
+fn qualified_static() -> bool { <Item as Check>::configured() }
+fn abstract_static<T: Check>() -> bool { T::configured() }
+fn free_call(value: u8) -> bool { validation::check(value) }
+fn method_item(item: &Item) -> bool { let call = Item::contains; call(item) }
+fn pointer(item: &Item) -> bool { let call: fn(&Item) -> bool = Item::contains; call(item) }
+fn unknown(call: fn(&Item) -> bool, item: &Item) -> bool { call(item) }
+fn callback(call: impl Fn(&Item) -> bool, item: &Item) -> bool { call(item) }
+fn closure(value: u8) -> bool { (|| value <= 3)() }
+fn result_reborrow(value: &str) -> &[u8] { value.as_bytes() }
+fn opaque() -> String { String::new() }
+""")
+            for name in ("plain", "constructor", "literal_wrapper", "data_only", "data_item"):
+                with self.subTest(name=name):
+                    self.assertFalse(inventory.functions[name].choice)
+            for name in ("discard_wrapper", "static_call", "zero_argument", "qualified", "qualified_static",
+                         "abstract_static", "free_call", "method_item", "pointer", "unknown",
+                         "callback", "closure", "result_reborrow", "opaque"):
+                with self.subTest(name=name):
+                    self.assertTrue(inventory.functions[name].choice)
+
+    def test_compiler_inserted_operator_calls_and_getter_receiver_ownership(self):
+        with TemporaryDirectory() as folder:
+            inventory = self.inspect(Path(folder), """
+#![allow(dead_code)]
+struct Reading(u32);
+impl Reading {
+    fn stored(&self) -> u32 { self.0 }
+}
+impl Drop for Reading {
+    fn drop(&mut self) { if self.0 == 0 { std::hint::black_box(1); } }
+}
+struct BoxedReading(Reading);
+struct Plain(u32);
+impl Plain {
+    fn stored(&self) -> u32 { self.0 }
+}
+fn borrowed(value: &Reading) -> u32 { value.stored() }
+fn owned(value: Reading) -> u32 { value.stored() }
+fn plain_owned(value: Plain) -> u32 { value.stored() }
+fn with_promotion(value: &Plain) -> u32 { let _reference = &12; value.stored() }
+fn borrowed_field(value: &BoxedReading) -> u32 { value.0.stored() }
+fn owned_field(value: BoxedReading) -> u32 { value.0.stored() }
+fn local_borrow(value: Reading) -> u32 { let local = &value; local.stored() }
+fn caller_drop(value: &Reading, _owned: Reading) -> u32 { value.stored() }
+fn explicit_borrowed(value: &Reading) -> u32 { Reading::stored(value) }
+fn explicit_owned(value: Reading) -> u32 { Reading::stored(&value) }
+async fn async_borrowed(value: &Reading) -> u32 { value.stored() }
+async fn async_owned(value: Reading) -> u32 { value.stored() }
+
+struct Counter(u32);
+impl std::ops::Add for Counter {
+    type Output = Self;
+    fn add(self, rhs: Self) -> Self {
+        if self.0 > rhs.0 { self } else { rhs }
+    }
+}
+impl std::ops::Index<usize> for Counter {
+    type Output = u32;
+    fn index(&self, i: usize) -> &u32 {
+        if i == 0 { &self.0 } else { &0 }
+    }
+}
+impl std::ops::Neg for Counter {
+    type Output = Self;
+    fn neg(self) -> Self { if self.0 > 0 { Counter(0) } else { self } }
+}
+fn add_operator(a: Counter, b: Counter) -> Counter { a + b }
+fn index_operator(a: &Counter) -> u32 { a[0] }
+fn neg_operator(a: Counter) -> Counter { -a }
+async fn async_neg_operator(a: Counter) -> Counter { -a }
+fn qualified_add(a: Counter, b: Counter) -> Counter { std::ops::Add::add(a, b) }
+fn qualified_index(a: &Counter) -> u32 { *std::ops::Index::index(a, 0) }
+fn plain_add(a: u32, b: u32) -> u32 { a + b }
+fn plain_index(a: &[u32; 2]) -> u32 { a[0] }
+fn plain_neg(a: i32) -> i32 { -a }
+fn comparison(a: u32, b: u32) -> bool { a < b }
+fn branch(a: bool) -> u32 { if a { 1 } else { 0 } }
+fn loop_once() { loop { break; } }
+fn opaque(value: &str) -> usize { value.len() }
+""")
+            for name in ("borrowed", "borrowed_field", "explicit_borrowed", "plain_owned", "with_promotion",
+                         "async_borrowed", "plain_add", "plain_index", "plain_neg"):
+                with self.subTest(name=name):
+                    self.assertFalse(inventory.functions[name].choice)
+            for name in ("owned", "owned_field", "local_borrow", "caller_drop", "explicit_owned", "async_owned",
+                         "add_operator", "index_operator", "neg_operator", "async_neg_operator", "qualified_add",
+                         "qualified_index", "comparison", "branch", "loop_once", "opaque"):
+                with self.subTest(name=name):
+                    self.assertTrue(inventory.functions[name].choice)
 
     def test_local_identities_survive_impl_reordering_and_line_moves(self):
         with TemporaryDirectory() as folder:
@@ -506,7 +826,7 @@ fn visible() {}
         with TemporaryDirectory() as folder:
             with self.assertRaisesRegex(Refusal, "missing expansion call site for local function"):
                 self.inspect(Path(folder), """
-macro_rules! declare { () => { fn local() -> u32 { 1 } }; }
+macro_rules! declare { () => { const fn local() -> u32 { 1 } }; }
 const _: u32 = { declare!(); local() };
 pub fn visible() -> u32 { 0 }
 """)

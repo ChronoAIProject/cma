@@ -136,6 +136,13 @@ The tool matches Cargo's compiler artifacts to the fingerprints of the
 selected units. This keeps normal dependencies separate from build-script
 dependencies, including when they use different features. It uses rustc's
 expansion data to distinguish derived methods from handwritten methods.
+For the decision check, it joins method calls to typed compiler call targets
+and checks the body of a local inherent getter before treating the call as a
+projection. The method spelling supplies no evidence. Trait dispatch, calls
+whose bodies are unavailable, and receiver adjustments that invoke user code
+keep the decision check in force. A match qualifies as a tag projection only
+when the compiler shows an explicit literal tag for every unit variant and
+the function runs no other computation, guard or destructor.
 
 For an additional target-specific inventory, set `CARGO_BUILD_TARGET` to
 one built-in target triple matching the build. A target set only in Cargo

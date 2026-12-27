@@ -84,11 +84,22 @@ accepted crate needs a verified rule or a valid exemption.
 
 Use an exemption for a projection, construction or representation that simply
 carries data. Give arithmetic with a real bound, a choice of error, selecting
-among candidates, validation and transitions their own rule. Serializing an
-enum tag can be a total encoding even though it uses a `match`. A hash routine
-that chooses which input fields participate or accepts a value based on the
-hash still has an input or result rule. Record the reason and test the literal
-contract for a data-only function.
+among candidates, validation and transitions their own rule. A tag projection
+can use a `match` when the compiler identifies every unit variant of the input
+enum, each variant has one unguarded arm, and each arm returns a distinct
+string or nonnegative integer literal. The match must only read the input and
+return its tag. A hash routine that selects input fields or accepts a value
+based on the hash still has an input or result rule. Record the reason and
+test the literal contract for a data-only function.
+
+The inventory uses the pinned Rust compiler’s HIR and THIR to identify
+branches, comparisons, explicit calls and compiler-inserted calls. It also
+uses MIR to check for destruction in callers of receiver getters. A method
+name alone cannot establish a data projection. A decision here or in a
+directly resolved helper conflicts with a data-only marker (`INV-DECISION`).
+Missing evidence for a call also stops the check (`INV-CALL`). Expose the
+projection or prove the delegated rule and its wiring. Keep existing proofs
+and boundary tests.
 
 ```sh
 # example: scaffold-function

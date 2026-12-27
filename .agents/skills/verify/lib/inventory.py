@@ -10,6 +10,9 @@ import subprocess
 import tempfile
 
 from audit import require
+from inventory_decisions import (
+    call_sites, mir_without_drops, nested_bodies, resolve_choices, unit_patterns, unit_variants,
+)
 from tool_pins import RUST, RUSTDOC_JSON
 
 
@@ -32,6 +35,8 @@ class Function:
     nested: dict = field(default_factory=dict)
     receiver: str = ""
     parameters: tuple[str, ...] = ()
+    decision: str = ""
+    call_gaps: tuple[str, ...] = ()
 
 
 @dataclass
@@ -101,14 +106,14 @@ def rustdoc(data):
 
 # rustdoc omits block-local functions and reports the invocation for a macro.
 # Read rustc's item and body spans, including the definition inside the macro.
-OWNER = re.compile(r"^DefId\(0:\d+ ~ \w+\[\w+\]::(.+?)\) => OwnerNodes \{$")
+OWNER = re.compile(r"^(DefId\(0:\d+ ~ \w+\[\w+\]::(.+?)\)) => OwnerNodes \{$")
 SPAN = re.compile(r"^span: (.+?):(\d+):(\d+): (\d+):(\d+) \(#(\d+)\),$")
 DEF = re.compile(r"^DefId\((\d+):\d+ ~ (\w+)\[\w+\](?:::(.+?))?\),$")
 DERIVE_EXPANSION = re.compile(r"^(crate\d+::\{\{expn\d+\}\}): .* kind: Macro\(Derive, ", re.MULTILINE)
 SYNTAX_CONTEXT = re.compile(r"^#(\d+): parent: #\d+, outer_mark: \((crate\d+::\{\{expn\d+\}\}), \w+\)$",
                             re.MULTILINE)
-CHOICE = re.compile(r"\b(?:kind: (?:If|Match|Loop)\(|node: (?:Lt|Gt|Ge|Le|Eq|Ne|And|Or),"
-                    r"|ident: (?:contains|then|then_some|ok_or|is_some_and|div_euclid|rem_euclid)#)")
+CHOICE = re.compile(r"^ +(?:kind: (?:If|Loop)\(|node: (?:Lt|Gt|Ge|Le|Eq|Ne|And|Or),)$", re.MULTILINE)
+MATCH = re.compile(r"^ +kind: Match\($", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -140,11 +145,21 @@ class HirSpan:
 
 @dataclass
 class HirItem:
+    definition: str
     kind: str = ""
     spans: list[HirSpan | None] = field(default_factory=list)
     has_body: bool = False
+    nested_bodies: tuple[str, ...] = ()
     choice: bool = False
     declaration: bool = False
+    free: bool = False
+    inherent: bool = False
+    matches: int = 0
+    call_sites: tuple[str, ...] = ()
+    decision: str = ""
+    call_gaps: tuple[str, ...] = ()
+    patterns: tuple[str, ...] = ()
+    variants: frozenset[str] = frozenset()
     self_type: HirSpan | None = None
     trait_type: HirSpan | None = None
     self_def: str = ""
@@ -167,18 +182,17 @@ PLAIN_PARAMETER = re.compile(
 )
 
 
-def parameter_bindings(lines):
+def parameter_bindings(lines, node_lines):
     header = next(lines, "")
+    node_lines.append(header)
     if header != "            params: [\n":
-        return (), bool(CHOICE.search(header))
+        return ()
     bindings = []
     parameter = []
-    choice = False
     for line in lines:
+        node_lines.append(line)
         if line == "            ],\n":
-            return tuple(bindings), choice
-        # Pattern paths can contribute to the existing HIR choice scan.
-        choice = choice or bool(CHOICE.search(line))
+            return tuple(bindings)
         if line == "                Param {\n":
             parameter = []
         elif line == "                },\n":
@@ -186,7 +200,7 @@ def parameter_bindings(lines):
             bindings.append(binding[1] if binding else "")
         else:
             parameter.append(line)
-    return (), choice
+    return ()
 
 
 def hir_items(stream):
@@ -194,24 +208,51 @@ def hir_items(stream):
     item = None
     body_id = None
     lines = iter(stream)
+    node_lines = []
+
+    def finish():
+        if item and node_lines:
+            node = "".join(node_lines)
+            if item.kind == "Fn":
+                item.nested_bodies = nested_bodies(node)
+                if found := CHOICE.search(node):
+                    item.choice = True
+                    construct = found[0].split()[-1].rstrip("(,")
+                    item.decision = {"If": "if branch", "Loop": "loop", "And": "short-circuit and",
+                                     "Or": "short-circuit or"}.get(construct, "comparison")
+                if not item.choice:
+                    item.call_sites = call_sites(node)
+                    item.matches = len(MATCH.findall(node))
+                    if item.matches == 1:
+                        item.patterns = unit_patterns(node)
+            elif item.kind == "Enum":
+                item.variants = unit_variants(node)
+
     for line in lines:
         if line.startswith("DefId("):
+            finish()
             match = OWNER.match(line)
             item = None
+            node_lines = []
             body_id = None
             reference = ""
             if match:
-                require(match[1] not in items, "INV-COMPILER", "duplicate HIR owner " + match[1])
-                item = items[match[1]] = HirItem()
+                require(match[2] not in items, "INV-COMPILER", "duplicate HIR owner " + match[2])
+                item = items[match[2]] = HirItem(match[1])
         elif not item:
             continue
         elif line.startswith("        node: ForeignItem("):
             item.declaration = True
+        elif line == "        node: Item(\n":
+            item.free = True
         elif not item.kind and line.startswith("                kind: "):
             item.kind = re.match(r"\w+", line[len("                kind: "):])[0]
         elif line.startswith("                span: "):
             item.spans.append(HirSpan.parse(line))
         elif item.kind == "Fn":
+            node_lines.append(line)
+            if line == "                impl_kind: Inherent {\n":
+                item.inherent = True
             if line.startswith(("                    BodyId {", "                    body: BodyId {",
                                 "                    Provided(")):
                 item.has_body = True
@@ -223,12 +264,11 @@ def hir_items(stream):
                 body = BODY_ID.fullmatch(next(lines, "").rstrip("\n"))
                 body_id = body[1] if body else ""
             if body_id and line == f"        {body_id}: Body {{\n":
-                item.parameters, parameter_choice = parameter_bindings(lines)
-                item.choice |= parameter_choice
+                item.parameters = parameter_bindings(lines, node_lines)
             elif line.startswith(("                    Required(", "                    has_body: false,")):
                 item.declaration = True
-            if item.span and not item.choice and CHOICE.search(line):
-                item.choice = True
+        elif item.kind == "Enum":
+            node_lines.append(line)
         elif item.kind == "Impl":
             if line.startswith("                        self_ty: Ty {"):
                 reference = "self"
@@ -245,6 +285,7 @@ def hir_items(stream):
                     if match[1] != "0":
                         name = "::" + "::".join(filter(None, (match[2], name)))
                     setattr(item, reference + "_def", name)
+    finish()
     return items
 
 
@@ -276,10 +317,11 @@ def derive_contexts(expansion):
     return {int(context) for context, origin in SYNTAX_CONTEXT.findall(contexts) if origin in derives}
 
 
-def expanded(stream, src, data, derive_spans):
+def expanded(stream, typed, src, data, derive_spans, *, drop_free=()):
     docs, methods, derived_sites = rustdoc(data)
     inventory = Inventory()
     items = hir_items(stream)
+    resolve_choices(items, typed, drop_free)
     impl_counts = Counter((item.self_def, item.trait_def) for item in items.values()
                           if item.kind == "Impl" and item.self_def and item.trait_def)
     unmatched_derived = {uid for matches in derived_sites.values() for uid, _ in matches}
@@ -395,7 +437,8 @@ def expanded(stream, src, data, derive_spans):
         # rustc emits the enclosing body after any closures.
         body = next((site.start for site in reversed(node.spans[1:]) if site and site.file == rel), start)
         function = Function(rel.removeprefix("src/"), start, end, body, "\n".join(lines[start-1:end]),
-                            choice=node.choice, path=rel)
+                            choice=node.choice, decision=node.decision,
+                            call_gaps=node.call_gaps, path=rel)
         if item:
             matched.add(item["id"])
             function.docs = item["docs"] or ""
@@ -487,8 +530,8 @@ def rust_type(data):
 
 
 def compile_inventory(crate, target):
-    # Restrict unstable output flags to these two invocations of the pinned
-    # compiler. Do not enable them for Cargo, dependency builds or the verifier.
+    # Restrict unstable output flags to this replay of the pinned compiler.
+    # Do not enable them for Cargo, dependency builds or the verifier.
     env = dict(os.environ, **target.env)
     env.update(RUSTUP_TOOLCHAIN=RUST["proof"], RUSTC_BOOTSTRAP=target.name)
     args = [*target.compiler_args, target.root]
@@ -500,11 +543,17 @@ def compile_inventory(crate, target):
         expansion = subprocess.run(["rustc", *args, "-Zunpretty=expanded,hygiene"], stdout=subprocess.PIPE,
                                    cwd=crate, env=env, timeout=180, check=True, text=True)
         derive_spans = derive_contexts(expansion.stdout)
-        with tempfile.TemporaryFile(mode="w+") as stream:
-            subprocess.run(["rustc", *args, "-Zunpretty=hir-tree"], stdout=stream,
-                           cwd=crate, env=env, timeout=180, check=True)
-            stream.seek(0)
-            return expanded(stream, crate / "src", data, derive_spans)
+        mir = Path(folder) / "mir"
+        # rustc emits both typed expressions and drop evidence in the same replay.
+        mir_options = ["-Zdump-mir=StateTransform", "-Zdump-mir-graphviz", f"-Zdump-mir-dir={mir}"]
+        with tempfile.TemporaryFile(mode="w+") as stream, tempfile.TemporaryFile(mode="w+") as typed:
+            for output, source in (("hir-tree", stream), ("thir-flat", typed)):
+                options = mir_options if output == "thir-flat" else []
+                subprocess.run(["rustc", *args, "-Zunpretty=" + output, *options], stdout=source,
+                               cwd=crate, env=env, timeout=180, check=True)
+                source.seek(0)
+            return expanded(stream, typed, crate / "src", data, derive_spans,
+                            drop_free=mir_without_drops(mir))
 
 
 def spec_identity(path):

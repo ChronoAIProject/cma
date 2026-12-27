@@ -395,7 +395,10 @@ def audit(inventory, rows, result=None):
         if row["kind"] == "deciding" or status in ("proved", CLAIM, OPEN, WRAPPER):
             require(re.fullmatch(r"[\w:-]+", row["boundary"]), "BOUNDARY-MISSING", "missing boundary test " + name)
         if row["kind"] == "no decision":
-            require(not fn.choice and status != OPEN, "INV-DECISION", "branch in no decision row " + name)
+            require(not fn.call_gaps, "INV-CALL",
+                    f"{name} ({fn.file}) needs call evidence: " + ", ".join(fn.call_gaps))
+            require(not fn.choice, "INV-DECISION", f"{fn.decision} in no decision row {name}")
+            require(status != OPEN, "INV-DECISION", "open proof in no decision row " + name)
         else:
             require(status != "no decision", "INV-DECISION", "deciding row without a proof status " + name)
         if status in ("proved", CLAIM):

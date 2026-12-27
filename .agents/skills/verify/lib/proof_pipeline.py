@@ -234,9 +234,14 @@ class Session:
     def run(self, phase, *, diagnostic_only=False):
         self.prepare()
         if self.errors:
-            first = diagnostic(self.errors[0])
-            raise Refusal(first["code"], "\n".join(f"[{item['code']}] {item['detail']}"
-                                                  for item in map(diagnostic, self.errors)), review=self.reviews)
+            refusals = list(map(diagnostic, self.errors))
+            first, *additional = refusals
+            if additional and self.mode != "diagnostic" and len(self.selection.crates) > 1:
+                raise Refusal(first["code"], first["detail"], review=self.reviews,
+                              additional_refusals=additional)
+            # Keep the combined detail for single-package checks and the compatibility entry point.
+            detail = "\n".join(f"[{item['code']}] {item['detail']}" for item in refusals)
+            raise Refusal(first["code"], detail, review=self.reviews)
         if phase == "inventory":
             if (diagnostic_only or not self.writing) and self.mode != "diagnostic":
                 for name, item in self.prepared.items():

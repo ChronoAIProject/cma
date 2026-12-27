@@ -67,8 +67,8 @@ name = "user"
 version = "0.1.0"
 dependencies = ["counter"]
 ''')
-    descriptions = {"counter": ("value", '["user"]'), "user": ("count", '[]')}
-    for name, (export, callers) in descriptions.items():
+    descriptions = {"counter": (["value", "COUNT"], '["user"]'), "user": (["count"], '[]')}
+    for name, (exports, callers) in descriptions.items():
         dependencies = '\n[dependencies]\ncounter = { path = "../counter" }\n' if name == "user" else ''
         write(root, f"api/crates/{name}/Cargo.toml", f'''[package]
 name = "{name}"
@@ -89,7 +89,7 @@ draft = false
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Carry counter values."
-items = ["{export}"]
+items = {json.dumps(exports)}
 
 [[package.metadata.cma.does_not]]
 check = "person"
@@ -160,14 +160,16 @@ instead = ["counter"]
           "function\tkind\tstatus\tdecision\treason\tcategory\tlink\n"
           "value\tno decision\tno decision\tCarry the input unchanged.\t"
           "A direct projection.\tprojection\tcarries_value\n")
-    write(root, "api/crates/counter/src/lib.rs", '''/// formal: no decision — Carry the input unchanged.
+    write(root, "api/crates/counter/src/lib.rs", '''pub const COUNT: u8 = 7;
+
+/// formal: no decision — Carry the input unchanged.
 pub fn value(input: u8) -> u8 {
     input
 }
 ''')
     write(root, "api/crates/user/src/lib.rs", '''/// formal: no decision — Carry the counter value through the caller.
 pub fn count() -> u8 {
-    counter::value(7)
+    counter::COUNT
 }
 ''')
     write(root, "api/crates/counter/tests/boundary.rs", '''#[test]
@@ -189,6 +191,7 @@ fn failing_example() {
     write(root, "api/crates/user/tests/boundary.rs", '''#[test]
 fn carries_value() {
     assert_eq!(user::count(), 7);
+    assert_eq!(counter::value(user::count()), 7);
 }
 ''')
     write(root, "api/crates/counter/tests/revisions.rs", '''#![cfg(feature = "model-locks")]
@@ -281,6 +284,7 @@ def run(source):
                    CARGO_TARGET_DIR=str(fixture.api / "target/build"))
         env["review_file"] = str(fixture.api / "target" / "independent-review.json")
         command = fixture.skill / "verify"
+        check_external_call(fixture, command, env)
         execute(fixture, f'"{command}" check --base "$base" --phase proofs --write --json', 0, env, '"status": "passed"')
         subprocess.run(["git", "-C", fixture.root, "add", "--", *(str(path.relative_to(fixture.root))
                          for path in sorted(fixture.api.glob("crates/*/formal/coverage.tsv")))], check=True, timeout=30)
@@ -322,6 +326,24 @@ def run(source):
         boundary.write_text(completed, encoding="utf-8")
         execute(fixture, 'cd api && "${CARGO:-cargo}" nextest run --locked -p counter --test boundary '
                 '-E "test(=next_value_contract)" --no-tests=fail', 0, env, "next_value_contract")
+
+
+def check_external_call(fixture, command, env):
+    """The external function body is unavailable in the caller's compiler inventory."""
+    caller = fixture.api / "crates/user/src/lib.rs"
+    original = caller.read_text(encoding="utf-8")
+    changed = original.replace("counter::COUNT", "counter::value(7)")
+    require(changed != original, "SELF-TEST", "Missing cross-package reference")
+    try:
+        caller.write_text(changed, encoding="utf-8")
+        result = execute(fixture, f'"{command}" check --base "$base" --phase proofs --json',
+                         1, env, "INV-CALL")
+        errors = json.loads(result.stdout)["refusals"]
+        require(len(errors) == 1 and errors[0]["code"] == "INV-CALL"
+                and "count (lib.rs)" in errors[0]["detail"],
+                "SELF-TEST", f"Unexpected external call diagnosis: {errors}")
+    finally:
+        caller.write_text(original, encoding="utf-8")
 
 
 def receipt_fixture(fixture, command, env):

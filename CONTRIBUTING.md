@@ -94,6 +94,8 @@ Use the actual pull request target commit as the comparison base.
 The final `implement` command runs `verify check` automatically.
 Both commands also work in a shell. Installed copies use the driver and
 tool pins in the current checkout. Run them in the checkout you are changing.
+If your client caches a copy, reinstall the plugin after an update to
+refresh its instructions and references.
 
 ## Data migrations
 
