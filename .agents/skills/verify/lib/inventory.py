@@ -11,7 +11,7 @@ import tempfile
 
 from audit import require
 from inventory_decisions import (
-    call_sites, mir_without_drops, nested_bodies, resolve_choices, unit_patterns, unit_variants,
+    call_sites, mir_evidence, nested_bodies, resolve_choices, unit_patterns, unit_variants,
 )
 from tool_pins import RUST, RUSTDOC_JSON
 
@@ -112,6 +112,7 @@ def rustdoc(data):
 OWNER = re.compile(r"^(DefId\(0:\d+ ~ \w+\[\w+\]::(.+?)\)) => OwnerNodes \{$")
 SPAN = re.compile(r"^span: (.+?):(\d+):(\d+): (\d+):(\d+) \(#(\d+)\),$")
 DEF = re.compile(r"^DefId\((\d+):\d+ ~ (\w+)\[(\w+)\](?:::(.+?))?\),$")
+IMPL_METHOD = re.compile(r"(?:.+::)?\{impl#\d+\}::((?:r#)?\w+)")
 DERIVE_EXPANSION = re.compile(r"^(crate\d+::\{\{expn\d+\}\}): .* kind: Macro\(Derive, ", re.MULTILINE)
 SYNTAX_CONTEXT = re.compile(r"^#(\d+): parent: #\d+, outer_mark: \((crate\d+::\{\{expn\d+\}\}), \w+\)$",
                             re.MULTILINE)
@@ -162,7 +163,7 @@ class HirItem:
     decision: str = ""
     call_gaps: tuple[str, ...] = ()
     callees: tuple[str, ...] = ()
-    outside_definitions: dict[int, str] = field(default_factory=dict)
+    outside_definitions: dict[int, tuple[str, str]] = field(default_factory=dict)
     patterns: tuple[str, ...] = ()
     variants: frozenset[str] = frozenset()
     self_type: HirSpan | None = None
@@ -322,11 +323,11 @@ def derive_contexts(expansion):
     return {int(context) for context, origin in SYNTAX_CONTEXT.findall(contexts) if origin in derives}
 
 
-def expanded(stream, typed, src, data, derive_spans, *, drop_free=()):
+def expanded(stream, typed, src, data, derive_spans, *, drop_free=(), mir_calls=None):
     docs, methods, derived_sites = rustdoc(data)
     inventory = Inventory()
     items = hir_items(stream)
-    resolve_choices(items, typed, drop_free)
+    resolve_choices(items, typed, drop_free, mir_calls or {})
     impl_counts = Counter((item.self_def, item.trait_def) for item in items.values()
                           if item.kind == "Impl" and item.self_def and item.trait_def)
     unmatched_derived = {uid for matches in derived_sites.values() for uid, _ in matches}
@@ -398,7 +399,7 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=()):
             part = f"<{owner} as {trait}>" if trait else f"<{owner}>"
         return "::".join(filter(None, (scope, part)))
 
-    def outside_name(target):
+    def outside_name(target, resolved):
         # Drop transient crate and item numbers. The external crate tag
         # distinguishes two dependencies that share a crate name and path.
         match = DEF.fullmatch(target + ",")
@@ -408,6 +409,13 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=()):
         if match[1] == "0":
             return local_name(path) if path in items else ""
         name = "::".join(filter(None, (crate, path)))
+        if method := IMPL_METHOD.fullmatch(path or ""):
+            # Keep the crate tag from THIR. Use the MIR name only when it
+            # gives a qualified owner and agrees on the method name.
+            qualified = rf"{re.escape(crate)}::[^{{}}]+::{re.escape(method[1])}(?:::<[^{{}}]*>)?"
+            if re.fullmatch(qualified, resolved):
+                return f"{resolved} [{tag}]"
+            return f"{name} [{tag}] (impl owner unresolved)"
         return f"{name} [{tag}]"
 
     for name, node in items.items():
@@ -457,8 +465,8 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=()):
                             choice=node.choice, decision=node.decision,
                             call_gaps=node.call_gaps, path=rel,
                             definition=node.definition, callees=node.callees,
-                            outside_calls={index: outside_name(target)
-                                           for index, target in node.outside_definitions.items()})
+                            outside_calls={index: outside_name(target, resolved)
+                                           for index, (target, resolved) in node.outside_definitions.items()})
         if item:
             matched.add(item["id"])
             function.docs = item["docs"] or ""
@@ -565,15 +573,17 @@ def compile_inventory(crate, target):
         derive_spans = derive_contexts(expansion.stdout)
         mir = Path(folder) / "mir"
         # rustc emits both typed expressions and drop evidence in the same replay.
-        mir_options = ["-Zdump-mir=StateTransform", "-Zdump-mir-graphviz", f"-Zdump-mir-dir={mir}"]
+        mir_options = ["-Zdump-mir=StateTransform", "-Zdump-mir-graphviz", f"-Zdump-mir-dir={mir}",
+                       "-Zmir-include-spans=yes", "-Ztrim-diagnostic-paths=no"]
         with tempfile.TemporaryFile(mode="w+") as stream, tempfile.TemporaryFile(mode="w+") as typed:
             for output, source in (("hir-tree", stream), ("thir-flat", typed)):
                 options = mir_options if output == "thir-flat" else []
                 subprocess.run(["rustc", *args, "-Zunpretty=" + output, *options], stdout=source,
                                cwd=crate, env=env, timeout=180, check=True)
                 source.seek(0)
+            drop_free, mir_calls = mir_evidence(mir)
             return expanded(stream, typed, crate / "src", data, derive_spans,
-                            drop_free=mir_without_drops(mir))
+                            drop_free=drop_free, mir_calls=mir_calls)
 
 
 def spec_identity(path):

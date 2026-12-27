@@ -72,6 +72,12 @@ Exercise those paths through the public API. When a delegation changes,
 the comparison replays the controls of the linked proof, including those
 of a previous core that is still present.
 
+An external inherent method can appear under `Other calls` with its resolved
+owner from MIR when the call and callee spans identify one typed call.
+If the owner is unresolved, the report retains the compiler's original
+target and marks the owner as unresolved. Proof links come from the typed
+local call graph.
+
 Put the assertion on its own line in `formal/client/client.rs` or an included
 client module. Use the predicate, optional control key, proof client and exact
 Cargo integration test name in the registration.

@@ -59,6 +59,7 @@ def unit_patterns(hir):
 THIR_OWNER = re.compile(rf"^({DEFINITION}):$")
 THIR_SCOPE_OWNER = re.compile(rf"^                hir_id: HirId\(({DEFINITION})\.\d+\),$", re.MULTILINE)
 THIR_CALL_TARGET = re.compile(rf"^                ty: FnDef\(\n                    ({DEFINITION}),$", re.MULTILINE)
+THIR_SPAN = re.compile(r"(.+:\d+:\d+: \d+:\d+) \(#\d+\)")
 LOCAL_ID = re.compile(r"DefId\(0:(\d+) ~ ")
 MIR_GRAPH = re.compile(r"digraph Mir_0_(0|[1-9][0-9]*) \{\n")
 MIR_LABEL = re.compile(r"    label=<.+>;\n")
@@ -72,9 +73,17 @@ MIR_BLOCK = re.compile(
     r'<tr><td align="left">(.+)</td></tr></table>>\];\n')
 MIR_TEXT_BLOCK = re.compile(
     r"^    bb([0-9]+)(?: \(cleanup\))?: \{\n"
-    r"(?:        [^\n]*\n)*?        (.+?)(?: -> (bb[0-9]+|\[[^\n]*\]))?;\n    }\n",
+    r"(?:        [^\n]*\n)*?        (\S.*?)(?: -> (bb[0-9]+|\[[^\n]*\]))?;"
+    r"(?: +// scope \d+ at [^\n]+)?\n(?: +// [^\n]*\n)*    }\n",
     re.MULTILINE)
 MIR_SUCCESSOR = re.compile(r"(?:^|\[|, )(?:(?P<label>[^,\[\]:\n]+): )?bb([0-9]+)(?=$|, |\])")
+MIR_CALL_SITE = re.compile(
+    r"^        _\d+ = (?P<name>\S[^\n]*?)\([^\n]*\) -> \[[^\n]*\];"
+    r" +// scope \d+ at (?P<call_span>[^\n]+)\n"
+    r" +// mir::ConstOperand\n"
+    r" +// \+ span: (?P<callee_span>[^\n]+)\n"
+    r" +// \+ const_: Const \{ ty: [^\n]+, val: Value\((?P=name)\) \}$",
+    re.MULTILINE)
 LITERAL_TAG = re.compile(
     r'                    node: (?:Str\(\n                        ("(?:[^"\\]|\\.)*"),\n'
     r'|Int\(\n                        Pu128\(\n                            ([0-9]+),\n)')
@@ -244,8 +253,23 @@ class TypedBody:
             if kind == "Call" and property_value(expr, 16, "from_hir_call") != "true":
                 yield location(expr, index)
 
-    def explicit_calls(self, sites):
+    def call_spans(self, call):
+        callee = property_value(call, 16, "fun")
+        if not callee or not re.fullmatch(r"e\d+", callee) or int(callee[1:]) >= len(self.expressions):
+            return None
+        call_span = THIR_SPAN.fullmatch(property_value(call, 12, "span") or "")
+        callee_span = THIR_SPAN.fullmatch(
+            property_value(self.expressions[int(callee[1:])], 12, "span") or "")
+        if call_span and callee_span:
+            # The MIR dump omits the macro expansion context. Count collisions
+            # after removing it on the THIR side as well.
+            return call_span[1], callee_span[1]
+        return None
+
+    def explicit_calls(self, sites, mir_calls):
         kinds = self.kinds()
+        span_counts = Counter(self.call_spans(expr) for kind, expr in zip(kinds, self.expressions)
+                              if kind == "Call") if mir_calls else Counter()
         for index, (kind, scope) in enumerate(zip(kinds, self.expressions)):
             if kind != "Scope":
                 continue
@@ -258,7 +282,7 @@ class TypedBody:
                                       {"Scope", "Borrow", "Deref"})
             if kind == "Adt":
                 # Calls to tuple constructors lower to data construction.
-                yield site, None, False, True, location(scope, index)
+                yield site, None, False, True, location(scope, index), ""
                 continue
             if kind != "Call" or property_value(call, 16, "from_hir_call") != "true":
                 continue
@@ -266,7 +290,9 @@ class TypedBody:
             receiver = re.search(r"^                args: \[\n                    (e\d+),\n"
                                  r"                \],$", call, re.MULTILINE)
             origin, _ = self.resolve(receiver[1] if receiver else None, kinds, PROJECT_OPERANDS)
-            yield site, target[1] if target else None, origin == "VarRef", False, location(call, index)
+            spans = self.call_spans(call) if mir_calls else None
+            name = mir_calls.get(spans, "") if spans and span_counts[spans] == 1 else ""
+            yield site, target[1] if target else None, origin == "VarRef", False, location(call, index), name
 
     def enum_tag(self, *, consumes_drop):
         kinds = self.kinds()
@@ -307,10 +333,20 @@ def typed_bodies(stream):
         yield identity, TypedBody.read("".join(lines))
 
 
-def mir_without_drops(folder):
-    """Require complete local MIR graphs after drop elaboration and coroutine lowering."""
+def mir_call_names(body):
+    """Read direct MIR calls with a unique pair of call and callee spans."""
+    names = {}
+    for call in MIR_CALL_SITE.finditer(body):
+        spans = call["call_span"], call["callee_span"]
+        names[spans] = "" if spans in names else call["name"]
+    return names
+
+
+def mir_evidence(folder):
+    """Read call display names and drop evidence from complete local MIR graphs."""
     seen = Counter()
     drop_free = set()
+    call_names = {}
     for graph in folder.glob("*.StateTransform.after.dot"):
         # Promoted constants share the enclosing body's graph ID.
         if re.search(r"-promoted\[\d+\]\.", graph.name):
@@ -328,6 +364,7 @@ def mir_without_drops(folder):
             blocks = 0
             edges = []
             closed = False
+            has_drop = False
             for line in stream:
                 if line == "}\n":
                     closed = blocks > 0 and not stream.read(1)
@@ -341,9 +378,9 @@ def mir_without_drops(folder):
                     edges.append((source, target, label))
                     continue
                 block = MIR_BLOCK.fullmatch(line)
-                if (edges or not block or block[1] != str(blocks) or block[2] != header[1]
-                        or block[3].startswith("drop(")):
+                if edges or not block or block[1] != str(blocks) or block[2] != header[1]:
                     break
+                has_drop |= block[3].startswith("drop(")
                 blocks += 1
         if not closed:
             continue
@@ -357,14 +394,16 @@ def mir_without_drops(folder):
         if not end:
             continue
         emitted = list(MIR_TEXT_BLOCK.finditer(body + "\n"))
-        if ([block[1] for block in emitted] != [str(index) for index in range(blocks)]
-                or any(block[2].startswith("drop(") for block in emitted)):
+        if [block[1] for block in emitted] != [str(index) for index in range(blocks)]:
             continue
         expected = [(block[1], target, label) for block in emitted
                     for label, target in MIR_SUCCESSOR.findall(block[3] or "")]
         if edges == expected:
-            drop_free.add(local_id)
-    return {local_id for local_id in drop_free if seen[local_id] == 1}
+            call_names[local_id] = mir_call_names(body)
+            if not has_drop and all(not block[2].startswith("drop(") for block in emitted):
+                drop_free.add(local_id)
+    return ({local_id for local_id in drop_free if seen[local_id] == 1},
+            {local_id: names for local_id, names in call_names.items() if names and seen[local_id] == 1})
 
 
 def drop_free_chain(caller, root, bodies, safe_callers):
@@ -380,7 +419,7 @@ def drop_free_chain(caller, root, bodies, safe_callers):
     return False
 
 
-def resolve_choices(items, stream, drop_free):
+def resolve_choices(items, stream, drop_free, mir_calls):
     """Require typed data-only evidence for calls, matches and destruction."""
     calls = defaultdict(list)
     getters = set()
@@ -404,7 +443,9 @@ def resolve_choices(items, stream, drop_free):
         if body is None:
             continue
         readable.add(definition)
-        if (local := LOCAL_ID.match(definition)) and int(local[1]) in drop_free:
+        local = LOCAL_ID.match(definition)
+        local_id = int(local[1]) if local else None
+        if local_id in drop_free:
             safe_callers.add(definition)
         item = functions.get(definition)
         if inserted := list(body.implicit_calls()):
@@ -426,8 +467,9 @@ def resolve_choices(items, stream, drop_free):
                         and body.enum_tag(consumes_drop=unresolved_drop or enum in destructors)):
                     tags.add(definition)
         if sites:
-            for site, target, receiver_is_projection, constructor, position in body.explicit_calls(sites):
-                calls[site].append((target, receiver_is_projection, constructor, definition, position))
+            for site, target, receiver_is_projection, constructor, position, name in body.explicit_calls(
+                    sites, mir_calls.get(local_id, {})):
+                calls[site].append((target, receiver_is_projection, constructor, definition, position, name))
 
     unique_bodies = {definition for definition in readable if typed[definition] == 1}
     safe_callers.intersection_update(unique_bodies)
@@ -451,7 +493,7 @@ def resolve_choices(items, stream, drop_free):
             # targets or dropping unsupported calls can hide a redirect.
             local = []
             for index, site in enumerate(item.call_sites, 1):
-                target, _, constructor, owner, _ = calls[site][0]
+                target, _, constructor, owner, _, name = calls[site][0]
                 callee = functions.get(target)
                 if (not constructor and owner == key and target in complete
                         and callee and (callee.free or callee.inherent)):
@@ -461,7 +503,7 @@ def resolve_choices(items, stream, drop_free):
                     # Keep direct typed targets for review only. A nested
                     # body, constructor or unresolved call supplies no name.
                     if owner == key and target and not constructor:
-                        item.outside_definitions[index] = target
+                        item.outside_definitions[index] = target, name
             item.callees = tuple(local)
         if key in decisions:
             item.choice = True
@@ -477,7 +519,7 @@ def resolve_choices(items, stream, drop_free):
             if len(evidence) != 1 or evidence[0][3] not in expected[key]:
                 gaps.append(((-1, "", 0, 0), "missing or ambiguous typed call site"))
                 continue
-            target, projection, constructor, caller, pos = evidence[0]
+            target, projection, constructor, caller, pos, _ = evidence[0]
             if constructor:
                 continue
             callee = functions.get(target)

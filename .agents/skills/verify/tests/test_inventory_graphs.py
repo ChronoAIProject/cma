@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from inventory_decisions import mir_without_drops
+from inventory_decisions import mir_evidence
 
 
 MIR = """// MIR for `read` after StateTransform
@@ -48,7 +48,8 @@ class InventoryGraphTests(unittest.TestCase):
             graph.write_text(dot, encoding="utf-8")
             if mir is not None:
                 graph.with_suffix(".mir").write_text(mir, encoding="utf-8")
-            return mir_without_drops(root)
+            drop_free, _ = mir_evidence(root)
+            return drop_free
 
     def test_complete_borrowed_graph(self):
         self.assertEqual(self.drop_free(DOT), {7})
