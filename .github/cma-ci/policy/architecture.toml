@@ -470,20 +470,6 @@ path = [
 ]
 
 [[known]]
-rule = "layer-direction"
-path = [
-    { from = "layer1-public", to = "layer2-core", kind = "normal", manifest = "api/crates/layer1-public/Cargo.toml", line = 24 },
-    { from = "layer2-core", to = "layer3-adapter", kind = "normal", manifest = "api/crates/layer2-core/Cargo.toml", line = 25 },
-]
-
-[[known]]
-rule = "layer-direction"
-path = [
-    { from = "layer1-public", to = "layer2-core", kind = "dev", manifest = "api/crates/layer1-public/Cargo.toml", line = 50, requested = ["test-support"] },
-    { from = "layer2-core", to = "layer3-adapter", kind = "normal", manifest = "api/crates/layer2-core/Cargo.toml", line = 25 },
-]
-
-[[known]]
 rule = "runtime-isolation"
 path = [
     { from = "layer4-runtime", to = "layer3-adapter", kind = "normal", manifest = "api/crates/layer4-runtime/Cargo.toml", line = 16 },
