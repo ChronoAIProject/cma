@@ -669,7 +669,9 @@ def production_bins(pkg, active_features=None, optional_deps=(), *, dependency_f
         enabled = set(active_features.get(pkg["name"], ()))
         if dependency_features is None:
             dependency_features = active_features
-        for dep in _active_dependencies(pkg, optional_deps):
+        # Cargo can use an active build edge to satisfy a binary requirement.
+        # This does not make the dependency an application caller.
+        for dep in _active_dependencies(pkg, optional_deps, include_build=True):
             alias = dep.get("rename") or dep["name"]
             features = set(dep.get("features", ())) | set(dependency_features.get(dep["name"], ()))
             enabled.update(f"{alias}/{feature}" for feature in features)
@@ -785,8 +787,8 @@ def production_graph(packages, side):
                 if seed((target_name, host_dep), dep_feats):
                     changed = True
 
-    # Cargo checks alias/feature against both units of an active normal
-    # dependency. Only application features qualify the package's own bins.
+    # Cargo can use features from either dependency unit for alias/feature
+    # requirements. Bare feature requirements use only application features.
     reachable = {name for name, host in units if not host}
     active_features = {name: features[name, False] for name in reachable}
     dependency_features = defaultdict(set)

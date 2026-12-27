@@ -702,7 +702,7 @@ class ProductionTargetAndFeatureTests(unittest.TestCase):
                 self.assertIn("--release", cmd)
 
     def test_target_inactive_normal_edge_does_not_credit_build_use(self):
-        # The compiler sees this library through the build edge on both hosts.
+        # The build edge qualifies the companion binary on both hosts.
         # Only the Linux graph has the normal edge.
         with TemporaryDirectory() as td:
             root = Path(td)
@@ -719,6 +719,7 @@ class ProductionTargetAndFeatureTests(unittest.TestCase):
             })))
 
             invocations = []
+            native_call = False
 
             def recorded(cmd, *, stdout, **kwargs):
                 invocations.append(cmd)
@@ -727,19 +728,22 @@ class ProductionTargetAndFeatureTests(unittest.TestCase):
                 native = "aarch64-apple-darwin"
                 product = out / native / "release"
 
-                def diagnostic(pkg, target_name, triple):
-                    row = json.loads(dep_msg_row(pkg["id"], message, target_name=target_name))
+                def diagnostic(pkg, target_name, triple, kind=("lib",)):
+                    row = json.loads(dep_msg_row(pkg["id"], message, target_name=target_name, kind=kind))
                     row["message"]["cma_boundary_target"] = triple
                     return json.dumps(row)
 
                 if "am-bin" in cmd:
                     rows = [
+                        diagnostic(am, "build-script-build", None, ("custom-build",)),
                         diagnostic(lib, "am_lib", None),
                         artifact_row(lib["id"], "am_lib", features=("test-support",),
                                      filenames=(out / "release/libam_lib.rlib",)),
                         artifact_row(am["id"], "am-bin", ("bin",), filenames=(product / "am-bin",)),
                     ]
                     if "am-probe" in cmd:
+                        if native_call:
+                            rows.append(diagnostic(am, "am-probe", native, ("bin",)))
                         rows.append(artifact_row(am["id"], "am-probe", ("bin",),
                                                  filenames=(product / "am-probe",)))
                 else:
@@ -766,7 +770,11 @@ class ProductionTargetAndFeatureTests(unittest.TestCase):
                 self.assertNotIn(lib["id"], graph["callers"])
                 self.assertNotIn(lib["id"], graph["expected_features"])
                 self.assertEqual(graph["dep_renames"][am["id"]], {})
-                self.assertEqual(graph["bins"], [("am-bin", "am-bin")])
+                native_call = True
+                with patch.object(references.subprocess, "run", side_effect=recorded), redirect_stdout(io.StringIO()):
+                    self.assertEqual(references.check(packages, {"shared": doc}, root), [])
+                self.assertEqual(graph["bins"], [("am-bin", "am-bin"), ("am-bin", "am-probe")])
+                self.assertIn((am["id"], "am-probe"), graph["required_bins"])
                 with patch.dict(os.environ, {"CARGO_BUILD_TARGET": "unverified-cross-target"}):
                     with self.assertRaisesRegex(ValueError, "requires the native Cargo target"):
                         references.check(packages, {"shared": doc}, root)
@@ -937,6 +945,34 @@ class ProductionTargetAndFeatureTests(unittest.TestCase):
                     build["target"] = 'cfg(target_os = "linux")'
                     graph = references.production_graph(packages, "agent-manager")
                     self.assertEqual(graph["bins"], [("am-bin", "am-bin")])
+
+    def test_disabled_optional_normal_edge_can_leave_an_active_build_requirement(self):
+        with TemporaryDirectory() as td, patch.object(references, "HOST", "arm64-macos"):
+            packages = self._sample_packages(Path(td))
+            app = packages["am-bin"]
+            macro = packages["am-lib"]
+            macro["targets"][0]["kind"] = ["proc-macro"]
+            normal = app["dependencies"][0]
+            normal.update(rename="paint", optional=True, uses_default_features=False)
+            macro["features"].update({"tool": ["test-support"]})
+            app["features"]["default"] = ["paint?/tool"]
+            app["targets"][1]["required-features"] = ["paint/test-support"]
+            build = dict(normal, kind="build", optional=False, features=["tool"])
+            app["dependencies"].append(build)
+
+            for edge, selected in (
+                ({}, True),
+                ({"target": 'cfg(target_os = "linux")'}, False),
+                ({"optional": True}, False),
+                ({"kind": "dev"}, False),
+            ):
+                with self.subTest(edge=edge):
+                    app["dependencies"][-1] = dict(build, **edge)
+                    graph = references.production_graph(packages, "agent-manager")
+                    self.assertEqual(("am-bin", "am-probe") in graph["bins"], selected)
+                    self.assertNotIn(macro["id"], graph["callers"])
+                    self.assertNotIn(macro["id"], graph["expected_features"])
+                    self.assertEqual(graph["dep_renames"][app["id"]], {})
 
     def test_compiler_tag_preserves_messages_and_identifies_host_and_target(self):
         line = b'{"$message_type":"diagnostic","message":"a warning"}\n'
