@@ -94,8 +94,11 @@ Use the actual pull request target commit as the comparison base.
 The final `implement` command runs `verify check` automatically.
 Both commands also work in a shell. Installed copies use the driver and
 tool pins in the current checkout. Run them in the checkout you are changing.
-If your client caches a copy, reinstall the plugin after an update to
-refresh its instructions and references.
+When you switch worktrees, open the target worktree in your client.
+If you loaded the plugin by path, reload it from that worktree's `.agents/`
+directory. A client holding an older launcher can keep checking the previous
+worktree. Reinstall cached copies after an update to refresh the launchers,
+instructions and references.
 
 ## Data migrations
 
