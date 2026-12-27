@@ -509,6 +509,47 @@ def syntax_tree(path, data):
     return tree
 
 
+def extern_crate_scopes(path, data):
+    """Index literal extern crate declarations by the rustdoc module header end."""
+    tree = syntax_tree(path, data)
+    lines = data.splitlines(keepends=True)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+    scopes = {}
+    inert = {"allow", "deprecated", "deny", "doc", "expect", "feature", "forbid", "macro_use", "warn"}
+
+    def attributes(node):
+        return {next((token["text"] for token in tokens(child) if token["kind"] == "IDENT"), "")
+                for child in node.get("children", []) if child["kind"] == "ATTR"}
+
+    def name(node, kind):
+        child = next((row for row in node.get("children", []) if row["kind"] == kind), {})
+        return next((token["text"].removeprefix("r#") for token in tokens(child)
+                     if token["kind"] in {"IDENT", "SELF_KW"}), None)
+
+    def walk(scope, key, trusted):
+        trusted = trusted and attributes(scope) <= inert | {"cfg"}
+        externs = scopes.setdefault(key, {})
+        for item in scope.get("children", []):
+            if item["kind"] == "EXTERN_CRATE":
+                original = name(item, "NAME_REF")
+                rename = next((row for row in item["children"] if row["kind"] == "RENAME"), {})
+                alias = name(rename, "NAME") if rename else original
+                if alias and original:
+                    externs.setdefault(alias, []).append((original, trusted and attributes(item) <= inert))
+            if item["kind"] == "MODULE":
+                header = next((row for row in item["children"] if row["kind"] == "NAME"), None)
+                body = next((row for row in item["children"] if row["kind"] == "ITEM_LIST"), None)
+                if header and body:
+                    end, line, _ = header["end"]
+                    column = len(data[offsets[line]:end].decode("utf-8")) + 1
+                    walk(body, (line + 1, column), trusted and attributes(item) <= inert | {"cfg"})
+
+    walk(tree, None, True)
+    return scopes
+
+
 def included_files(node):
     # Check direct Rust source reuse, including tests. Ignore strings in comments,
     # ordinary constants and data reads such as include_str!.

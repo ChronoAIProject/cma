@@ -570,6 +570,56 @@ class FacadeTests(unittest.TestCase):
             private=True)
         self.assertEqual(self.check(facade), [])
 
+    def test_private_extern_names_use_module_scope_and_keep_open_routes_visible(self):
+        source = (
+            "pub mod indirect {\n"
+            "    extern crate lower_alias as route;\n"
+            "}\n"
+            "pub mod direct {\n"
+            "    extern crate wire as route;\n"
+            "}\n"
+            "pub mod collision {\n"
+            "    extern crate wire as lower_alias;\n"
+            "}\n"
+        )
+        facade = document("facade", [1, 2, 3, 4], [
+            {**item(1, "indirect", "module", items=[5]),
+             "span": {"filename": "lib.rs", "begin": [1, 1], "end": [1, 17]}},
+            {**item(2, "direct", "module", items=[6]),
+             "span": {"filename": "lib.rs", "begin": [4, 1], "end": [4, 15]}},
+            {**item(3, "collision", "module", items=[7, 8]),
+             "span": {"filename": "lib.rs", "begin": [7, 1], "end": [7, 18]}},
+            use(4, "Known", "::lower_alias::Shared", 10),
+            use(5, "Named", "self::route::Shared", 10),
+            use(6, "Named", "self::route::Shared", 10),
+            item(7, "Implicit", "type_alias",
+                 type={"resolved_path": {"path": "lower_alias::Shared", "id": 10, "args": None}}),
+            item(8, "Rooted", "type_alias",
+                 type={"resolved_path": {"path": "::lower_alias::Shared", "id": 10, "args": None}}),
+        ], {"10": summary(1, "struct", "wire", "Shared")}, [(1, "wire"), (2, "adapter_lib")],
+            private=True)
+        adapter = document("adapter_lib", [1], [use(1, "Shared", "::wire::Shared", 8)],
+                           {"8": summary(1, "struct", "wire", "Shared")}, [(1, "wire")], private=True)
+        wire = document("wire", [1], [item(1, "Shared", "struct", kind="unit")],
+                        {"1": summary(0, "struct", "wire", "Shared")}, private=True)
+        docs = {"adapter_lib": adapter, "wire": wire}
+        known = "F1 facade re-export facade::Known exposes wire::Shared (via adapter)"
+        open_name = ("F1 facade cannot resolve the crate qualifier at facade::{}::Named "
+                     "for wire::Shared (possible route via adapter) using workspace rustdoc")
+        self.assertTrue({
+            open_name.format("direct"), open_name.format("indirect"), known,
+            "F1 facade type-alias facade::collision::Rooted exposes wire::Shared (via adapter)",
+        }.issubset(self.check(facade, docs)))
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "lib.rs").write_text(source, encoding="utf-8")
+            self.assertEqual(facade_reexports("facade", facade, PACKAGES, DIRECTIONS, LAYERS, docs,
+                                              source_root=root), [
+                known,
+                "F1 facade re-export facade::indirect::Named exposes wire::Shared (via adapter)",
+                "F1 facade type-alias facade::collision::Rooted exposes wire::Shared (via adapter)",
+            ])
+
     def test_documents_keep_public_and_private_runs_in_the_same_resolution(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

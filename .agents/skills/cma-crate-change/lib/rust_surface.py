@@ -1,4 +1,4 @@
-"""Job F uses rustdoc JSON 61 only. No source or manifest parser."""
+"""Use rustdoc JSON 61 for Job F and recover literal extern bindings from Rust syntax."""
 from collections import Counter, deque
 from difflib import unified_diff
 import json
@@ -202,7 +202,7 @@ def _rustdoc_type_paths(node):
             yield from _rustdoc_type_paths(item)
 
 
-def facade_reexports(name, doc, packages, directions, layers, workspace=None):
+def facade_reexports(name, doc, packages, directions, layers, workspace=None, *, source_root=None):
     """Check a ranked layer's public imports and type aliases against its lower layers."""
     layer = layers.get(name)
     if layer not in directions:
@@ -220,6 +220,7 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
         return []
 
     workspace = workspace or {}
+    source_root = Path(source_root).resolve() if source_root is not None else None
     lib_to_pkg = {lib: pkg_name for pkg_name, pkg in packages.items() if (lib := library(pkg))}
     by_path = {str(Path(pkg["manifest_path"]).parent): pkg_name for pkg_name, pkg in packages.items()}
     aliases = {}
@@ -302,30 +303,45 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
         return next(iter(choices)) if len(choices) == 1 else None
 
     def lower_origin(pkg):
-        return (pkg, False) if pkg in lower_pkgs else None
+        return (pkg, None) if pkg in lower_pkgs else None
 
     def combined_route(routes, opaque=False):
         # A known lower candidate is a definite route only when every
         # possible provider crosses a lower layer.
         selected = next((route for route in routes if route), None)
         if selected:
-            return selected[0], opaque or any(route is None or route[1] for route in routes)
+            if opaque or any(route is None or route[1] == "glob" for route in routes):
+                return selected[0], "glob"
+            return selected[0], next((route[1] for route in routes if route[1]), None)
         return None
+
+    def prefer_route(first, second):
+        # A possible missing qualifier must not hide an independently
+        # inspectable route later in the same path.
+        return second if first and first[1] == "qualifier" and second and not second[1] else first or second
 
     def record(kind, path, data, item_id, spelling, via, uncertain=False):
         def_pkg, def_path = owner(data, item_id)
+        qualifier_open = via and via[1] == "qualifier"
         pkg = None
         if def_pkg in lower_pkgs:
             pkg = def_pkg
-        elif via:
+        elif via and not qualifier_open:
             pkg = via[0]
         elif def_pkg is not None and def_pkg not in allowed_reachable:
             pkg = def_pkg
+        elif qualifier_open:
+            target = f"{def_path or spelling} (possible route via {via[0]})"
+            findings.add(f"F1 facade cannot resolve the crate qualifier at {name}::{'::'.join(path)} "
+                         f"for {target} using workspace rustdoc")
+            # This evidence does not settle the binding. Still inspect aliases
+            # and modules for lower definitions or independently proven routes.
+            return False
         if pkg:
             exported = f"{name}::{'::'.join(path)}"
             reason = "via" if pkg != def_pkg and (def_pkg is not None or def_path) else "owner"
             target = f"{def_path or spelling} ({reason} {pkg})"
-            if via and via[1] and def_pkg not in lower_pkgs:
+            if via and via[1] == "glob" and def_pkg not in lower_pkgs:
                 findings.add(f"F1 facade cannot resolve the glob route at {exported} "
                              f"for {target} using workspace rustdoc")
             elif uncertain:
@@ -342,7 +358,10 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
         seen = seen | {identity}
         module = parent(data, item)
         for item_id, spelling in _rustdoc_type_paths(item["inner"]["type_alias"]):
-            route = via or lower_route(data, module, spelling, expected=definition_identity(data, item_id), namespace="type")
+            route = via
+            if not route or route[1] == "qualifier":
+                route = prefer_route(route, lower_route(data, module, spelling,
+                                                        expected=definition_identity(data, item_id), namespace="type"))
             if record("type-alias", path, data, item_id, spelling, route, uncertain):
                 continue
             key = str(item_id)
@@ -458,10 +477,10 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
                 selected, scope = scope_binding(other, local)
                 if not scope:
                     return None
-                route = route or binding_route(other, target, local, seen | {identity})
+                route = prefer_route(route, binding_route(other, target, local, seen | {identity}))
             elif resolved := scope_from_globs(other, target, part, skip, seen | {identity}):
                 selected, scope, through = resolved
-                route = route or through
+                route = prefer_route(route, through)
             else:
                 return None
             scopes.append((selected, scope))
@@ -474,8 +493,114 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
             return None
         return selected, scope, combined_route(routes, opaque)
 
-    def path_scope(data, module, spelling, skip=None, seen=frozenset(), *, trace=True):
+    @lru_cache(maxsize=None)
+    def source_scopes(filename):
+        if not source_root:
+            return {}
+        from vocabulary import extern_crate_scopes
+
+        try:
+            path = (source_root / filename).resolve()
+            if not path.is_relative_to(source_root) or not path.is_file():
+                return {}
+            source = path.read_bytes()
+            return extern_crate_scopes(path, source) if b"extern" in source and b"crate" in source else {}
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return {}
+
+    @lru_cache(maxsize=None)
+    def legacy_bindings(lib, module_id):
+        data = document(lib)
+        module = data["index"][str(module_id)]
+        span = module.get("span")
+        if (not data["includes_private"] or not span or "module" not in module["inner"]
+                or packages[lib_to_pkg[lib]].get("edition") not in {"2018", "2021", "2024"}):
+            return {}
+        scopes = source_scopes(span["filename"])
+        enclosing = parent(data, module)
+        enclosing_span = enclosing.get("span") if enclosing else None
+        # Rustdoc spans inline modules through the module name. For a module
+        # loaded from another file the span starts at the beginning of that file.
+        if module["id"] == data["root"] or (span["begin"] == [1, 1] and enclosing_span
+                and enclosing_span["filename"] != span["filename"]):
+            return scopes.get(None, {})
+        return scopes.get(tuple(span["end"]), {})
+
+    def legacy_binding(data, module, part):
+        if module is not None:
+            return legacy_bindings(crate_library(data), module["id"]).get(part, [])
+        return []
+
+    def private_extern_package(data, spelling):
+        if spelling == "self":
+            return lib_to_pkg[crate_library(data)]
+        pkg = dependency(data, spelling)
+        if pkg and any(row["name"] == library(packages[pkg]) for row in data["external_crates"].values()):
+            return pkg
+        return None
+
+    def known_legacy(bindings):
+        if len(bindings) == 1 and bindings[0][1]:
+            return bindings[0][0]
+        return None
+
+    def has_public_path(data, scope, parts, expected, seen=frozenset(), blockers=()):
+        """Find an inspectable public binding for an exact compiler definition."""
+        identity = (crate_library(data), scope["id"], parts)
+        if identity in seen:
+            return False
+        seen = seen | {identity}
+        part, *rest = parts
+        explicit, globs = bindings(crate_library(data), scope["id"])
+        for item in explicit.get(part, []):
+            if item["visibility"] != "public" and "enum" not in scope["inner"]:
+                continue
+            if glob_shadow(data, item, part, blockers)[0]:
+                continue
+            use = item["inner"].get("use")
+            if not rest:
+                if definition_identity(data, use["id"] if use else item["id"]) == expected:
+                    return True
+            else:
+                other, target = scope_binding(data, item)
+                if target and has_public_path(other, target, tuple(rest), expected, seen):
+                    return True
+        providers, _ = providing_globs(data, globs, part, frozenset(), namespace="type" if rest else None)
+        blockers = blockers + ((data, explicit),)
+        for glob, other, target in providers:
+            if glob["visibility"] == "public" and has_public_path(other, target, parts, expected, seen, blockers):
+                return True
+        return False
+
+    def omitted_qualifier_route(data, qualifier, suffix, expected, *, extern, legacy=()):
+        # Check an actual matching public path on a lower dependency loaded
+        # by the compiler. The match establishes a possible route only.
+        if not data["includes_private"] or not expected or not qualifier.isidentifier():
+            return None
+        package = lib_to_pkg[crate_library(data)]
+        external = {row["name"] for row in data["external_crates"].values()}
+        if extern and not legacy and (qualifier in external or any(
+                (edge.get("rename") or edge["name"]).replace("-", "_") == qualifier
+                for edge in packages[package]["dependencies"] if edge.get("kind") in (None, "normal"))):
+            return None
+        candidates = {target for choices in aliases[package].values() for target in choices} & lower_pkgs
+        if legacy:
+            declared = {dependency(data, original) for original, _ in legacy}
+            if not extern:
+                candidates &= declared
+            else:
+                # An inactive alias can leave an extern-prelude binding in
+                # place. A conditional alias cannot prove either winner.
+                candidates &= declared | {dependency(data, qualifier)}
+        for lower in sorted(candidates):
+            lib = library(packages[lower])
+            if lib in external and (other := document(lib)) and has_public_path(other, root(other), suffix, expected):
+                return lower, "qualifier"
+        return None
+
+    def path_scope(data, module, spelling, skip=None, seen=frozenset(), *, trace=True, expected=None):
         """Locate the containing module of a simple path and track its lower-layer route."""
+        origin = data
         parts = [part.removeprefix("r#") for part in spelling.removeprefix("::").split("::")]
         rooted = spelling.startswith("::")
         implicit = not rooted and parts[0] not in {"crate", "self", "super"}
@@ -495,18 +620,39 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
             local = named_scope(data, module, part, skip)
             if local:
                 if trace:
-                    via = via or binding_route(data, module, local, seen)
+                    via = prefer_route(via, binding_route(data, module, local, seen))
                 data, module = scope_binding(data, local)
-            elif trace and module is not None and (resolved := scope_from_globs(data, module, part, skip, seen)):
-                data, module, route = resolved
-                via = via or route
-            elif pos == 0 and (rooted or implicit):
-                pkg = dependency(data, part)
-                via = lower_origin(pkg)
-                other = document(library(packages[pkg])) if pkg else None
-                data, module = (other, root(other)) if other else (data, None)
             else:
-                module = None
+                extern = pos == 0 and (rooted or implicit)
+                declared = legacy_binding(data, module, part)
+                legacy = known_legacy(declared)
+                glob_route = None
+                if not legacy and trace and module is not None:
+                    resolved = scope_from_globs(data, module, part, skip, seen)
+                    if resolved:
+                        other, target, route = resolved
+                        if not declared:
+                            data, module = other, target
+                            via = prefer_route(via, route)
+                            continue
+                        suffix = tuple(parts[pos + 1:])
+                        if route and expected and has_public_path(other, target, suffix, expected):
+                            glob_route = route[0], "qualifier"
+                if not declared and extern:
+                    declared = legacy_binding(data, root(data), part)
+                    legacy = known_legacy(declared)
+                pkg = private_extern_package(data, legacy) if legacy else None
+                if extern and not declared:
+                    pkg = dependency(data, part)
+                if trace and not via and data is origin and not legacy and not pkg:
+                    via = glob_route or omitted_qualifier_route(data, part, tuple(parts[pos + 1:]), expected,
+                                                                extern=extern, legacy=declared)
+                if pkg:
+                    via = prefer_route(via, lower_origin(pkg))
+                    other = document(library(packages[pkg]))
+                    data, module = (other, root(other)) if other else (data, None)
+                else:
+                    module = None
             if module is None:
                 break
         return data, module, parts[-1] if parts else "", via
@@ -527,17 +673,21 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
         return None
 
     def lower_route(data, module, spelling, skip=None, seen=frozenset(), *, expected=None, namespace=None):
-        other, scope, leaf, via = path_scope(data, module, spelling, skip, seen)
+        other, scope, leaf, via = path_scope(data, module, spelling, skip, seen, expected=expected)
         if via:
             return via
         if scope and (route := member_route(other, scope, leaf, skip, seen, expected, namespace)):
             return route
         # A re-export can import an extern crate root by itself.
         if "::" not in spelling.removeprefix("::"):
-            if named_scope(data, module, leaf, skip) is None or spelling.startswith("::"):
-                pkg = dependency(data, leaf)
-                if pkg in lower_pkgs:
-                    return lower_origin(pkg)
+            rooted = spelling.startswith("::")
+            if rooted or named_scope(data, module, leaf, skip) is None:
+                declared = [] if rooted else legacy_binding(data, module, leaf)
+                declared = declared or legacy_binding(data, root(data), leaf)
+                if legacy := known_legacy(declared):
+                    return lower_origin(private_extern_package(data, legacy))
+                if not declared:
+                    return lower_origin(dependency(data, leaf))
         return None
 
     def member_route(data, module, exported, skip, seen, expected, namespace):
@@ -562,11 +712,13 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
         # lower route for every inspectable provider, and report a known
         # lower candidate with an unresolved alternative as an open route.
         providers, opaque = providing_globs(data, globs, exported, seen, skip=skip, namespace=namespace)
-        routes = [
-            binding_route(data, module, glob, seen)
-            or member_route(other, target, exported, skip, seen | {(lib, glob["id"])}, expected, namespace)
-            for glob, other, target in providers
-        ]
+        routes = []
+        for glob, other, target in providers:
+            route = binding_route(data, module, glob, seen)
+            if not route or route[1] == "qualifier":
+                through = member_route(other, target, exported, skip, seen | {(lib, glob["id"])}, expected, namespace)
+                route = prefer_route(route, through)
+            routes.append(route)
         return combined_route(routes, opaque)
 
     namespaces_unknown = (frozenset(), frozenset({"type", "value", "macro"}))
@@ -819,13 +971,16 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
     def walk_use(data, item, module, path, seen, blockers, uncertain=False, via=None):
         body = item["inner"]["use"]
         spelling = body["source"]
-        route = via or lower_route(data, module, spelling, (crate_library(data), item["id"]),
-                                   expected=definition_identity(data, body["id"]))
+        route = via
+        if not route or route[1] == "qualifier":
+            direct = lower_route(data, module, spelling, (crate_library(data), item["id"]),
+                                 expected=definition_identity(data, body["id"]))
+            route = prefer_route(route, direct)
         key = str(body["id"])
         entry = data["paths"].get(key, {})
         if body["is_glob"]:
             owner_pkg, _ = owner(data, body["id"])
-            route = route or lower_origin(owner_pkg)
+            route = prefer_route(route, lower_origin(owner_pkg))
             other, target = definition(data, body["id"])
             if target and "module" in target["inner"]:
                 walk_module(other, target, path[:-1], seen, blockers, uncertain, route)
@@ -875,7 +1030,7 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
                 elif kind == "extern_crate":
                     spelling = body["rename"] or body["name"]
                     pkg = dependency(data, spelling)
-                    route = via or lower_origin(pkg)
+                    route = prefer_route(via, lower_origin(pkg))
                     if record("re-export", path, data, None, spelling, route, uncertain):
                         continue
                     other, target = scope_binding(data, child)
@@ -883,8 +1038,8 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
                         walk_module(other, target, path, seen, uncertain_parent=uncertain)
                     elif pkg:
                         unresolved(path, spelling)
-                elif via:
-                    record("re-export", path, data, child["id"], exported, via, uncertain)
+                elif via and record("re-export", path, data, child["id"], exported, via, uncertain):
+                    continue
                 elif kind == "type_alias":
                     walk_alias(data, child, path, seen, uncertain)
                 elif kind == "module":

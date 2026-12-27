@@ -187,7 +187,8 @@ def check(checkout, current, selection):
             if not directions.get(layers[name]):
                 continue
             doc = rust.rustdoc(facade_docs[path.stem], private=True)
-            facades.extend(rust.facade_reexports(name, doc, current, directions, layers, facade_docs))
+            facades.extend(rust.facade_reexports(name, doc, current, directions, layers, facade_docs,
+                                                  source_root=checkout.api))
         require(not facades, "BOUNDARY-DIRECTION", "\n".join(facades))
         missing = []
         for name, path in sorted(current_paths.items()):
