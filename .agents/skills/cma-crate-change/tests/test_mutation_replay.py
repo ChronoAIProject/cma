@@ -2,6 +2,7 @@
 import difflib
 import json
 from pathlib import Path
+import shutil
 import tempfile
 import time
 import unittest
@@ -10,7 +11,8 @@ from types import SimpleNamespace
 from mutation_assertions import (
     CORE_MACROS, AssertionSite, assertion_origin, assertion_site, has_clippy_condition,
 )
-from mutation_replay import original_edit, tree_hashes, verify_original_error
+from mutation_paths import Package
+from mutation_replay import Replay, original_edit, tree_hashes, verify_original_error
 from mutation_values import FILENAME, MARKER, expression, read_controls, sha256
 from refusals import Refusal
 
@@ -61,10 +63,10 @@ class FixedValues(unittest.TestCase):
             "value": {"ok": 1}, "test": TEST, "reason": "Replace the successful result with a fixed number.",
         }
         with tempfile.TemporaryDirectory() as folder:
-            crate = Path(folder) / "sample"
-            registry = crate / FILENAME
+            package = Package(Path(folder).resolve(), "sample", Path("crates/sample"), ())
+            registry = package.directory / FILENAME
             registry.parent.mkdir(parents=True)
-            self.assertEqual(read_controls(crate), (None, {}))
+            self.assertEqual(read_controls(package), (None, {}))
             for rows in (
                 [first, first],
                 [first, dict(first, generated="Ok(Default::default())")],
@@ -73,8 +75,68 @@ class FixedValues(unittest.TestCase):
             ):
                 registry.write_text(json.dumps({"version": 1, "replacements": rows}))
                 with self.subTest(rows=rows), self.assertRaises(Refusal) as error:
-                    read_controls(crate)
+                    read_controls(package)
                 self.assertEqual(error.exception.code, "MUT-BUILD")
+
+
+class NestedReplay(unittest.TestCase):
+    def test_nested_control_copy_and_assertion_use_the_manifest_directory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            package = Package(root / "api", "sample", Path("crates/outer/parts/leaf-dir"), ())
+            source = package.relative / "src/lib.rs"
+            witness = package.relative / "tests/boundary.rs"
+            registration = package.directory / FILENAME
+            row = {
+                "function": "bounds", "file": source.as_posix(), "function_sha256": "a" * 64,
+                "generated": GENERATED, "value": {"ok": 1}, "test": TEST, "reason": "Fixed result.",
+            }
+            files = {
+                Path("Cargo.toml"): "", Path("Cargo.lock"): "",
+                package.relative / "Cargo.toml": "", source: SOURCE,
+                witness: "    assert_eq!(bounds(), expected());\n",
+                package.relative / FILENAME: json.dumps({"version": 1, "replacements": [row]}),
+            }
+            for file, content in files.items():
+                path = package.workspace / file
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(content)
+            _, controls = read_controls(package)
+            self.assertIn(("bounds", source.as_posix(), GENERATED), controls)
+            for bad in (dict(row, test=TEST.replace("sample", "leaf-dir")),
+                        dict(row, file="crates/sample/src/lib.rs")):
+                registration.write_text(json.dumps({"version": 1, "replacements": [bad]}))
+                with self.assertRaises(Refusal) as error:
+                    read_controls(package)
+                self.assertEqual(error.exception.code, "MUT-BUILD")
+            registration.write_text(files[package.relative / FILENAME])
+            scratch = root / "scratch"
+            workspace = scratch / "cargo-mutants-api-test.tmp"
+            shutil.copytree(package.workspace, workspace)
+            replay = Replay(package=package, scratch=scratch, output=root / "mutants.out",
+                            env={}, invocation=[], deadline=time.monotonic() + 10, report={},
+                            functions={}, wanted={}, controls=controls, cargo_args=[], test_args=[])
+            replay.open_copy()
+            self.assertEqual(replay.manifest, workspace / package.relative / "Cargo.toml")
+            artifact = {"reason": "compiler-artifact", "manifest_path": str(replay.manifest),
+                        "package_id": "sample-id", "executable": "/target/test",
+                        "target": {"kind": ["test"], "name": "boundary"}, "fresh": False}
+            foreign = dict(artifact, manifest_path=str(workspace / "crates/sample/Cargo.toml"))
+            self.assertEqual(replay.witness_artifact([foreign, artifact], "boundary", "test"), artifact)
+            for file, expected in (
+                (witness.as_posix(), AssertionSite(witness.as_posix(), 1, 5, "assert_eq")),
+                ("tests/boundary.rs", AssertionSite(witness.as_posix(), 1, 5, "assert_eq")),
+                ("crates/outer/tests/boundary.rs", None),
+                ("tests/../tests/boundary.rs", None),
+            ):
+                failure = (f"thread 'bounds_preserve_limits' panicked at {file}:1:5:\n"
+                           "assertion `left == right` failed\n")
+                with self.subTest(file=file):
+                    self.assertEqual(assertion_site(failure, TEST, package, workspace, replay.snapshot), expected)
+            (workspace / witness).unlink()
+            with self.assertRaises(Refusal) as error:
+                replay.open_copy()
+            self.assertEqual(error.exception.code, "MUT-BUILD")
 
 
 class OriginalEvidence(unittest.TestCase):
@@ -158,11 +220,12 @@ class OriginalEvidence(unittest.TestCase):
         snapshot = {Path(file): sha256(source)}
         text = f"thread 'bounds_preserve_limits' (42) panicked at {file}:2:5:\nassertion `left == right` failed\n"
         with tempfile.TemporaryDirectory() as folder:
-            workspace = Path(folder)
+            workspace = Path(folder).resolve()
+            package = Package(workspace, "sample", Path("crates/sample"), ())
             path = workspace / file
             path.parent.mkdir(parents=True)
             path.write_text(source)
-            self.assertEqual(assertion_site(text, TEST, "sample", workspace, snapshot),
+            self.assertEqual(assertion_site(text, TEST, package, workspace, snapshot),
                              AssertionSite(file, 2, 5, "assert_eq"))
             for output in (
                 text.replace(file, FILE),
@@ -174,16 +237,17 @@ class OriginalEvidence(unittest.TestCase):
                 text + text,
             ):
                 with self.subTest(output=output):
-                    self.assertIsNone(assertion_site(output, TEST, "sample", workspace, snapshot))
+                    self.assertIsNone(assertion_site(output, TEST, package, workspace, snapshot))
             path.write_text(source + "\n")
             with self.assertRaises(Refusal) as error:
-                assertion_site(text, TEST, "sample", workspace, snapshot)
+                assertion_site(text, TEST, package, workspace, snapshot)
             self.assertEqual(error.exception.code, "MUT-SETUP")
 
     def test_compiler_binds_the_standard_definition_to_the_exact_target_and_call(self):
-        site = AssertionSite("crates/sample/tests/boundary.rs", 5, 5, "assert_eq")
+        directory = Path("crates/outer/parts/leaf-dir")
+        site = AssertionSite((directory / "tests/boundary.rs").as_posix(), 5, 5, "assert_eq")
         artifact = {
-            "manifest_path": "/scratch/api/crates/sample/Cargo.toml",
+            "manifest_path": f"/scratch/api/{directory}/Cargo.toml",
             "package_id": "sample-id",
             "target": {"kind": ["test"], "name": "boundary"},
         }
@@ -205,20 +269,23 @@ class OriginalEvidence(unittest.TestCase):
             }
 
         real = diagnostic()
-        self.assertEqual(assertion_origin([real], artifact, site, "sample"),
-                         {"method": "core::panicking::assert_failed", "definitions": [definition]})
+        package = Package(Path("/scratch/api"), "sample", directory, ())
+        expected = {"method": "core::panicking::assert_failed", "definitions": [definition]}
+        for event in (real, diagnostic(called_at=dict(call, file_name="tests/boundary.rs"))):
+            self.assertEqual(assertion_origin([event], artifact, site, package), expected)
         for events in (
             [],
             [real, real],
             [diagnostic(defined_at=dict(definition, file_name=site.file))],
             [diagnostic(defined_at=dict(definition, line_start=98))],
             [diagnostic(called_at=dict(call, column_start=6))],
+            [diagnostic(called_at=dict(call, file_name="crates/outer/tests/boundary.rs"))],
             [diagnostic(called_at=dict(call, expansion={"span": call}))],
             [diagnostic(target={"kind": ["test"], "name": "other"})],
             [diagnostic(package_id="other-id")],
         ):
             with self.subTest(events=events):
-                self.assertIsNone(assertion_origin(events, artifact, site, "sample"))
+                self.assertIsNone(assertion_origin(events, artifact, site, package))
 
     def test_clippy_condition_guard_is_scoped_to_the_registered_target(self):
         artifact = {

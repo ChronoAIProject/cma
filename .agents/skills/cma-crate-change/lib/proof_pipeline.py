@@ -293,12 +293,16 @@ class Session:
     def mutation(self):
         require(find_spec("mutations"), "PHASE-UNAVAILABLE", "The mutation executor is missing")
         import mutations
+        from mutation_paths import workspace_packages
+
+        current = workspace_packages(self.checkout.api, self.packages)
+        previous = workspace_packages(self.previous_tree / "api", self.old_members) if self.old_members else {}
         evidence = {}
         for name, item in self.prepared.items():
             if self.mode == "acceptance":
-                evidence[name] = mutations.acceptance(item.directory, item.inventory)
+                evidence[name] = mutations.acceptance(current[name], item.inventory)
             else:
-                evidence[name] = mutations.selected(item.directory, item.previous, item.inventory, item.original)
+                evidence[name] = mutations.selected(current[name], previous.get(name), item.inventory, item.original)
         self.mutation_results = evidence
         return {"crates": evidence}
 

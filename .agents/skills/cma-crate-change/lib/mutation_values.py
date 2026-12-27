@@ -119,13 +119,15 @@ def expression(value, depth=0):
     raise Refusal("MUT-BUILD", f"{FILENAME}: unsupported fixed-value form")
 
 
-def read_controls(crate):
-    path = crate / FILENAME
+def read_controls(package):
+    path = package.directory / FILENAME
+    if not package.owns((package.relative / FILENAME).as_posix()):
+        return None, {}
     try:
         info = path.lstat()
     except FileNotFoundError:
         return None, {}
-    registration(path.resolve().is_relative_to(crate) and stat.S_ISREG(info.st_mode)
+    registration(path.resolve() == path and stat.S_ISREG(info.st_mode)
                  and info.st_size <= MAX_REGISTRATION_BYTES, "expected a bounded regular file")
     raw = path.read_bytes().decode("utf-8")
     data = evidence_json(raw, "MUT-BUILD", f"{FILENAME}: invalid JSON")
@@ -144,11 +146,10 @@ def read_controls(crate):
                          and field.strip() == field and field.isprintable() for field in fields.values())
                      and re.fullmatch(r"[0-9a-f]{64}", row["function_sha256"])
                      and supported(row["generated"]), "invalid function, generated expression or provenance")
-        registration(re.fullmatch(rf"{re.escape(crate.name)}::[^$]+\$[^$]+", row["test"]),
+        registration(re.fullmatch(rf"{re.escape(package.name)}::[^$]+\$[^$]+", row["test"]),
                      "expected an exact nextest package, test binary and case")
-        registration(row["file"].startswith(f"crates/{crate.name}/src/")
-                     and row["file"].endswith(".rs") and "\\" not in row["file"]
-                     and all(part not in ("", ".", "..") for part in row["file"].split("/")),
+        registration(package.contains(row["file"], "src") and row["file"].endswith(".rs")
+                     and package.is_confined(row["file"]),
                      "invalid workspace-relative source file")
         generated = row["generated"]
         value = row["value"]

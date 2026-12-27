@@ -4,8 +4,9 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 
+from mutation_paths import safe_path
 from mutation_values import sha256
-from mutations import read_output, require, safe_path
+from mutations import read_output, require
 
 
 # Clippy ships with the pinned workspace compiler. Its disallowed-methods
@@ -70,8 +71,11 @@ class AssertionSite:
 
 
 def witness_path(file, package):
-    prefix = f"crates/{package}/"
-    return prefix + file if file.startswith("tests/") else file
+    if not safe_path(file):
+        return None
+    if not package.contains(file, "tests") and file.startswith("tests/"):
+        file = (package.relative / file).as_posix()
+    return file if package.contains(file, "tests") else None
 
 
 def assertion_site(output, test, package, workspace, snapshot):
@@ -82,7 +86,7 @@ def assertion_site(output, test, package, workspace, snapshot):
     if match is None or match[1] != case or next(panics, None) is not None:
         return None
     file = witness_path(match[2], package)
-    if not safe_path(file) or not file.startswith(f"crates/{package}/tests/"):
+    if file is None:
         return None
     path = Path(file)
     digest = snapshot.get(path)

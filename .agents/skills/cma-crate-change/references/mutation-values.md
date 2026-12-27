@@ -6,13 +6,16 @@ its return type lacks `Default` or the constructor cargo-mutants guessed. An
 author can register a fixed value of the real return type for that specific
 candidate. A missing or unusable value leaves the build refusal in place.
 
-Put the version 1 input in `api/crates/NAME/formal/mutation-values.json`, beside
-the proof controls. Read the exact candidate expression from the tool's list.
+Put the version 1 input in `formal/mutation-values.json` under the directory
+containing the package's `Cargo.toml`, beside the proof controls. Read the exact
+candidate expression from the tool's list.
 Use the compiler inventory function identity, the workspace-relative Rust path
 and the SHA-256 of the inventory's UTF-8 function text with trailing newlines
 removed. The digest binds the function text without making preceding line shifts
 invalidate it. Use an exact nextest integration case that passes on the original
-body and asserts behavior that the fixed value changes.
+body and asserts behavior that the fixed value changes. For nested packages,
+the Rust path includes every directory from the Cargo workspace root, and the
+nextest case uses the package name declared in its manifest.
 
 ```json
 {

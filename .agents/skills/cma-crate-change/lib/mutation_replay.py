@@ -14,10 +14,11 @@ import time
 from mutation_assertions import (
     ASSERTION_METHODS, RUSTC_COMMIT, assertion_origin, assertion_site, has_clippy_condition,
 )
+from mutation_paths import Package, safe_path
 from mutation_values import MARKER, apply_original_diff, constructor, offsets, sha256
 from mutations import (
     BUILD_SECONDS, TEST_SECONDS, command_output, coordinates, load_json,
-    read_output, require, safe_path, scenario_log_path, test_output,
+    read_output, require, scenario_log_path, test_output,
 )
 from refusals import Refusal
 from tool_pins import RUST
@@ -179,7 +180,7 @@ def raise_io_error(error):
 
 @dataclass
 class Replay:
-    api: Path
+    package: Package
     scratch: Path
     output: Path
     env: dict
@@ -219,7 +220,7 @@ class Replay:
 
         build_argv, test_argv = (phase["argv"] for phase in baseline["phase_results"])
         self.baseline_build_argv = build_argv
-        package = self.report["crate"]
+        package = self.package.name
         package_flag = f"--package={package}@"
         require(len(build_argv) > 5 and build_argv[5].startswith(package_flag)
                 and len(build_argv[5]) > len(package_flag)
@@ -235,7 +236,8 @@ class Replay:
         self.assertion_env = None
 
     def open_copy(self):
-        candidates = sorted(self.scratch.glob(f"cargo-mutants-{self.api.name}-*.tmp"))
+        api = self.package.workspace
+        candidates = sorted(self.scratch.glob(f"cargo-mutants-{api.name}-*.tmp"))
         require(len(candidates) == 1 and not candidates[0].is_symlink() and candidates[0].is_dir(),
                 "MUT-BUILD", "could not identify the unique cargo-mutants workspace copy")
         workspace = candidates[0]
@@ -246,7 +248,7 @@ class Replay:
         for file, digest in snapshot.items():
             require(time.monotonic() < self.deadline, "MUT-TIMEOUT",
                     "mutation copy comparison exceeded the deadline")
-            source = self.api / file
+            source = api / file
             if digest is None:
                 require(source.resolve() == source and source.is_dir(),
                         "MUT-BUILD", f"mutation copy has an unexpected directory: {file}")
@@ -257,14 +259,17 @@ class Replay:
             with source.open("rb") as handle:
                 require(hashlib.file_digest(handle, "sha256").hexdigest() == digest,
                         "MUT-BUILD", f"mutation copy changed input bytes: {file}")
-        package = Path("crates") / self.report["crate"]
-        needed = {Path("Cargo.toml"), Path("Cargo.lock"), package / "Cargo.toml"}
-        needed.update(path.relative_to(self.api) for path in (self.api / package).rglob("*.rs"))
+        needed = {Path("Cargo.toml"), Path("Cargo.lock"), self.package.relative / "Cargo.toml"}
+        needed.update(path.relative_to(api) for path in self.package.directory.rglob("*.rs"))
         needed.update(Path(file) for file in (".cargo/config", ".cargo/config.toml", ".config/nextest.toml")
-                      if (self.api / file).is_file())
+                      if (api / file).is_file())
         require(needed <= snapshot.keys(), "MUT-BUILD", "mutation copy omitted a package or test input")
         self.workspace = workspace
         self.snapshot = snapshot
+
+    @property
+    def manifest(self):
+        return self.workspace / self.package.relative / "Cargo.toml"
 
     def check_copy(self, expected):
         require(tree_hashes(self.workspace, self.deadline) == expected,
@@ -286,9 +291,8 @@ class Replay:
 
     def require_built(self, folder, label, phase="build"):
         messages = read_build_messages(read_output(folder / f"{phase}.stdout", label), label)
-        manifest = self.workspace / "crates" / self.report["crate"] / "Cargo.toml"
         require(is_build_finished(messages, True) and any(
-            row.get("reason") == "compiler-artifact" and row.get("manifest_path") == str(manifest)
+            row.get("reason") == "compiler-artifact" and row.get("manifest_path") == str(self.manifest)
             and row.get("fresh") is False for row in messages
         ), "MUT-OUTPUT", f"{label}: expected the package to build from the edited source")
         return messages
@@ -325,9 +329,8 @@ class Replay:
         return self.assertion_env
 
     def witness_artifact(self, messages, binary, label):
-        manifest = str(self.workspace / "crates" / self.report["crate"] / "Cargo.toml")
         artifacts = [row for row in messages if row.get("reason") == "compiler-artifact"
-                     and row.get("manifest_path") == manifest
+                     and row.get("manifest_path") == str(self.manifest)
                      and isinstance(row.get("target"), dict) and row["target"].get("kind") == ["test"]
                      and row["target"].get("name") == binary and row.get("fresh") is False]
         require(len(artifacts) == 1 and isinstance(artifacts[0].get("package_id"), str)
@@ -370,7 +373,7 @@ class Replay:
                 "MUT-OUTPUT", f"{label}: assertion provenance build changed the witness target or profile")
         require(not has_clippy_condition(messages, proven), "MUT-RUNNER",
                 f"{label}: registered integration target uses cfg(clippy)")
-        origin = assertion_origin(messages, proven, site, self.report["crate"])
+        origin = assertion_origin(messages, proven, site, self.package)
         require(origin is not None, "MUT-RUNNER",
                 f"{label}: no standard assertion expansion at {site.location}")
         require(site.has_assertion_backtrace(output, binary, case), "MUT-RUNNER",
@@ -381,7 +384,7 @@ class Replay:
         require(status == 100, "MUT-RUNNER", f"{label}: assertion provenance test did not fail (exit {status})")
         tests, failures = self.test_results(folder, label, "assertion-test")
         output = failures.get(test, "")
-        require(tests == baseline and assertion_site(output, test, self.report["crate"],
+        require(tests == baseline and assertion_site(output, test, self.package,
                                                      self.workspace, self.snapshot) == site
                 and site.has_assertion_backtrace(output, binary, case),
                 "MUT-RUNNER", f"{label}: assertion provenance test did not reproduce the same assertion failure")
@@ -410,12 +413,10 @@ class Replay:
         log = read_output(scenario_log_path(self.output, outcome.get("log_path"), label), label)
         function = self.functions[control.function]
         original, before, after = original_edit(mutant, function, source, raw_diff)
-        manifest = self.workspace / "crates" / self.report["crate"] / "Cargo.toml"
         argv = outcome["phase_results"][0]["argv"]
         require(argv == self.baseline_build_argv,
                 "MUT-OUTPUT", f"{label}: original build command differs from baseline")
-        diagnostics = verify_original_error(log, raw_diff, mutant, original, manifest,
-                                            argv)
+        diagnostics = verify_original_error(log, raw_diff, mutant, original, self.manifest, argv)
         replacement = source[:before] + control.expression + source[after:]
         build_requirement(replacement != source and control.expression != mutant["replacement"],
                           label, "replacement changes no source")
@@ -455,7 +456,7 @@ class Replay:
             receipt["failed_tests"] = sorted(failures)
             require(failures, "MUT-MISSED", f"{label}: typed replacement survived")
             require(control.test in failures, "MUT-MISSED", f"{label}: registered integration test did not fail")
-            site = assertion_site(failures[control.test], control.test, self.report["crate"],
+            site = assertion_site(failures[control.test], control.test, self.package,
                                   self.workspace, self.snapshot)
             require(site, "MUT-RUNNER", f"{label}: registered test failed without an external assertion")
             self.verify_witness_command(folder, "test", artifact, executable_digest,

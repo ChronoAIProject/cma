@@ -14,6 +14,8 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import mutations
+from mutation_paths import Package, workspace_packages
+from proof_pipeline import Session
 from refusals import Refusal
 
 
@@ -72,9 +74,11 @@ class SelectionTests(RefusalTests):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
+        self.root = Path(folder.name).resolve()
         self.crate = self.root / "api/crates/sample"
         self.base = self.root / "base"
+        self.package = Package(self.root / "api", PACKAGE, Path("crates/sample"), ())
+        self.previous = Package(self.root, PACKAGE, Path("base"), ())
         for crate in (self.crate, self.base):
             (crate / "src").mkdir(parents=True)
         (self.crate / "src/lib.rs").write_text(SOURCE)
@@ -86,7 +90,9 @@ class SelectionTests(RefusalTests):
     def test_diff_uses_the_workspace_path_and_includes_additions_and_deletions(self):
         (self.crate / "src/added.rs").write_text("fn added() {}")
         (self.base / "src/gone.rs").write_text("fn gone() {}\n")
-        diff = "".join(mutations.relative_diff(self.crate, self.base))
+        with patch.object(mutations, "campaign") as campaign, redirect_stdout(io.StringIO()):
+            mutations.selected(self.package, self.previous, self.candidate, self.original)
+        diff = campaign.call_args.args[1]
         self.assertIn("+++ b/crates/sample/src/lib.rs\n", diff)
         self.assertIn("+    n >= 10\n", diff)
         self.assertIn("--- /dev/null\n+++ b/crates/sample/src/added.rs\n", diff)
@@ -97,23 +103,31 @@ class SelectionTests(RefusalTests):
     def test_unchanged_library_does_not_launch_cargo(self):
         (self.base / "src/lib.rs").write_text(SOURCE)
         with patch.object(mutations, "campaign") as campaign, redirect_stdout(io.StringIO()):
-            report = mutations.selected(self.crate, self.base, self.candidate, self.candidate)
+            report = mutations.selected(self.package, self.previous, self.candidate, self.candidate)
         campaign.assert_not_called()
         self.assertEqual(report["status"], "no_changed_bodies")
 
     def test_stale_inventory_fails_before_cargo(self):
         with patch.object(mutations, "campaign") as campaign, redirect_stdout(io.StringIO()):
             error = self.assert_refusal("MUT-SETUP", mutations.selected,
-                                        self.crate, self.base, self.original, self.original)
+                                        self.package, self.previous, self.original, self.original)
         campaign.assert_not_called()
         self.assertEqual(error.fields["mutation_report"]["status"], "refused")
+
+    def test_inventory_cannot_credit_a_different_source_path_with_identical_text(self):
+        elsewhere = function()
+        elsewhere.path = "tests/lib.rs"
+        with patch.object(mutations, "campaign") as campaign, redirect_stdout(io.StringIO()):
+            self.assert_refusal("MUT-SETUP", mutations.selected, self.package, self.previous,
+                                inventory(fits=elsewhere), self.original)
+        campaign.assert_not_called()
 
     def test_non_body_rust_edit_requires_coverage(self):
         self.base.joinpath("src/lib.rs").write_text(SOURCE)
         self.crate.joinpath("src/constants.rs").write_text("const LIMIT: u8 = 9;\n")
         with patch.object(mutations, "campaign") as campaign, redirect_stdout(io.StringIO()):
             error = self.assert_refusal("MUT-ZERO-SELECTED", mutations.selected,
-                                        self.crate, self.base, self.candidate, self.candidate)
+                                        self.package, self.previous, self.candidate, self.candidate)
         campaign.assert_not_called()
         self.assertEqual(error.fields["mutation_report"]["changed_files"], ["src/constants.rs"])
 
@@ -123,7 +137,7 @@ class SelectionTests(RefusalTests):
         self.crate.joinpath("src/rule_spec.rs").write_text("new")
         self.candidate.specs = {"rule": SimpleNamespace(file="rule_spec.rs")}
         with patch.object(mutations, "campaign") as campaign, redirect_stdout(io.StringIO()):
-            report = mutations.selected(self.crate, self.base, self.candidate, self.candidate)
+            report = mutations.selected(self.package, self.previous, self.candidate, self.candidate)
         campaign.assert_not_called()
         self.assertEqual(report["status"], "no_changed_bodies")
 
@@ -132,50 +146,148 @@ class SelectionTests(RefusalTests):
         self.candidate = inventory(fits=function(self.old, start=2, end=4))
         with patch.object(mutations, "campaign") as campaign, redirect_stdout(io.StringIO()):
             error = self.assert_refusal("MUT-STATIC", mutations.selected,
-                                        self.crate, self.base, self.candidate, self.original)
+                                        self.package, self.previous, self.candidate, self.original)
         campaign.assert_not_called()
         self.assertEqual(error.fields["mutation_report"]["static_findings"][0]["line"], 1)
 
     def test_other_function_cannot_cover_an_unmatched_change(self):
         functions = dict(self.candidate.functions, unrelated=function(filename="other.rs"))
-        report = mutations.evidence(self.crate, "changed")
-        mutations.collect_scope(report, {MUTANT["name"]: MUTANT}, functions, functions)
+        report = mutations.evidence(self.package, "changed")
+        mutations.collect_scope(report, {MUTANT["name"]: MUTANT}, functions, functions, self.package)
         self.assertEqual(report["matched_functions"], ["fits"])
         self.assertEqual(report["unmatched_functions"], ["unrelated"])
 
     def test_dangerous_candidate_stays_in_the_report(self):
         name = FILE + ":2:7: replace += with *= in fits"
         item = dict(MUTANT, name=name, replacement="*=")
-        report = mutations.evidence(self.crate, "changed")
+        report = mutations.evidence(self.package, "changed")
         functions = self.candidate.functions
-        mutations.collect_scope(report, {name: item}, functions, functions)
+        mutations.collect_scope(report, {name: item}, functions, functions, self.package)
         self.assertEqual(report["quarantined_mutants"], [name])
         self.assertEqual(report["mutants"][0]["status"], "quarantined")
 
     def test_match_accepts_a_syn_span_starting_on_an_attribute(self):
-        report = mutations.evidence(self.crate, "changed")
+        report = mutations.evidence(self.package, "changed")
         functions = {"fits": function(start=2)}
-        mutations.collect_scope(report, {MUTANT["name"]: MUTANT}, functions, functions)
+        mutations.collect_scope(report, {MUTANT["name"]: MUTANT}, functions, functions, self.package)
         self.assertEqual(report["matched_functions"], ["fits"])
 
     def test_scope_ties_do_not_credit_any_function(self):
-        report = mutations.evidence(self.crate, "changed")
+        report = mutations.evidence(self.package, "changed")
         functions = {"one::fits": function(), "two::fits": function()}
-        mutations.collect_scope(report, {MUTANT["name"]: MUTANT}, functions, functions)
+        mutations.collect_scope(report, {MUTANT["name"]: MUTANT}, functions, functions, self.package)
         self.assertEqual(report["unmatched_functions"], ["one::fits", "two::fits"])
         self.assertEqual(report["unmapped_mutants"], [MUTANT["name"]])
+
+
+class NestedSelectionTests(RefusalTests):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.api = self.root / "api"
+        self.parent = Path("crates/outer")
+        self.child = self.parent / "src/components/leaf-dir"
+        self.neighbor = self.child.with_name("leaf-dir-extra")
+        self.members = {
+            name: {"name": name, "manifest_path": str(self.api / rel / "Cargo.toml")}
+            for name, rel in (("outer", self.parent), ("inner-name", self.child))
+        }
+        self.packages = workspace_packages(self.api, self.members)
+        for directory in (self.parent, self.child, self.neighbor):
+            source = self.api / directory / "src/lib.rs"
+            source.parent.mkdir(parents=True)
+            source.write_text(SOURCE)
+
+    def test_session_uses_current_manifest_path_and_base_package_identity(self):
+        previous_tree = self.root / "previous"
+        old_crate = previous_tree / "api/crates/former-dir"
+        (old_crate / "src").mkdir(parents=True)
+        old = SOURCE.replace(">=", ">")
+        (old_crate / "src/lib.rs").write_text(old)
+        session = Session(SimpleNamespace(api=self.api), self.members,
+                          SimpleNamespace(), "comparison")
+        self.addCleanup(session.close)
+        session.previous_tree = previous_tree
+        session.old_members = {
+            "inner-name": {"name": "inner-name", "manifest_path": str(old_crate / "Cargo.toml")}
+        }
+        session.prepared = {"inner-name": SimpleNamespace(
+            inventory=inventory(fits=function()), original=inventory(fits=function(old)),
+        )}
+        with patch.object(mutations, "campaign") as campaign, redirect_stdout(io.StringIO()):
+            report = session.mutation()["crates"]["inner-name"]
+        self.assertEqual(report["crate"], "inner-name")
+        self.assertEqual(report["changed_functions"], ["fits"])
+        package, diff, *_ = campaign.call_args.args
+        self.assertEqual(package, self.packages["inner-name"])
+        path = f"{self.child}/src/lib.rs"
+        self.assertEqual(diff.splitlines()[:2], [f"--- a/{path}", f"+++ b/{path}"])
+        self.assertNotIn("former-dir", diff)
+
+    def test_child_source_and_inventory_do_not_count_for_parent(self):
+        outer = self.packages["outer"]
+        child_path = f"{self.child.relative_to(self.parent)}/src/lib.rs"
+        neighbor_path = f"{self.neighbor.relative_to(self.parent)}/src/lib.rs"
+        self.assertEqual(set(mutations.source_files(outer)), {"src/lib.rs", neighbor_path})
+        self.assertEqual(set(mutations.source_files(self.packages["inner-name"])), {"src/lib.rs"})
+        self.assertIn(self.api / self.child / "src/lib.rs", mutations.package_inputs(outer))
+        foreign = inventory(fits=function(filename=child_path.removeprefix("src/")))
+        with patch.object(mutations, "campaign") as campaign:
+            self.assert_refusal("MUT-SETUP", mutations.checked, outer, "acceptance", foreign)
+        campaign.assert_not_called()
+        file = f"{self.child}/src/lib.rs"
+        name = MUTANT["name"].replace(FILE, file)
+        report = mutations.evidence(outer, "acceptance")
+        mutations.collect_scope(report, {name: dict(MUTANT, file=file, name=name, package="outer")},
+                                foreign.functions, foreign.functions, outer)
+        self.assertEqual(report["unmatched_functions"], ["fits"])
+        self.assertEqual(report["unmapped_mutants"], [name])
+
+    def test_candidate_requires_exact_package_and_owned_workspace_path(self):
+        package = self.packages["inner-name"]
+        path = f"{self.child}/src/lib.rs"
+
+        def candidate(file, name=package.name):
+            return dict(MUTANT, file=file, package=name, name=f"{file}:2:7: replace >= with < in fits")
+
+        good = candidate(path)
+        expected = mutations.candidate_map([good], package)
+        report = mutations.evidence(package, "changed")
+        functions = {"fits": function()}
+        mutations.collect_scope(report, expected, functions, functions, package)
+        self.assertEqual(report["matched_functions"], ["fits"])
+        self.assert_refusal("MUT-OUTPUT", mutations.candidate_map, [good, good], package)
+        (self.api / self.child / "src/link.rs").symlink_to(self.api / self.parent / "src/lib.rs")
+        for file, name in (
+            (path, "leaf-dir"),
+            (f"{self.neighbor}/src/lib.rs", package.name),
+            (f"{self.child}/src/../src/lib.rs", package.name),
+            (f"{self.child}/src/link.rs", package.name),
+        ):
+            with self.subTest(file=file, name=name):
+                self.assert_refusal("MUT-OUTPUT", mutations.candidate_map, [candidate(file, name)], package)
+        self.assert_refusal("MUT-OUTPUT", mutations.candidate_map, [candidate(path, "outer")],
+                            self.packages["outer"])
+
+    def test_outside_and_duplicate_manifest_directories_refuse(self):
+        for manifest in (self.root / "outside/Cargo.toml", self.api / self.parent / "Cargo.toml"):
+            members = dict(self.members, other={"name": "other", "manifest_path": str(manifest)})
+            with self.subTest(manifest=manifest):
+                self.assert_refusal("MUT-SETUP", workspace_packages, self.api, members)
 
 
 class OutputTests(RefusalTests):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         (self.root / "log").mkdir()
-        self.report = mutations.evidence(Path(PACKAGE), "changed")
+        self.package = Package(self.root / "api", PACKAGE, Path("crates/sample"), ())
+        self.report = mutations.evidence(self.package, "changed")
         self.expected = {MUTANT["name"]: MUTANT}
         functions = {"fits": function()}
-        mutations.collect_scope(self.report, self.expected, functions, functions)
+        mutations.collect_scope(self.report, self.expected, functions, functions, self.package)
         self.baseline = dict(scenario="Baseline", summary="Success", log_path="log/baseline",
                              phase_results=[phase("Build", "Success"), phase("Test", "Success")])
         self.outcome = dict(scenario={"Mutant": MUTANT}, summary="CaughtMutant", log_path="log/mutant",
@@ -189,7 +301,7 @@ class OutputTests(RefusalTests):
 
     def check_run(self, status=0):
         (self.root / "outcomes.json").write_text(json.dumps(self.data))
-        mutations.check_run(self.root, self.expected, self.report, status)
+        mutations.check_run(self.root, self.expected, self.report, status, self.package)
 
     def test_complete_catch(self):
         self.check_run()
@@ -218,7 +330,7 @@ class OutputTests(RefusalTests):
                 self.assert_refusal("MUT-OUTPUT", mutations.load_json, payload, "list")
         bad = dict(MUTANT, span={"start": {"line": 2, "column": 5}, "end": {"line": 1, "column": 5}})
         for value in ([bad], [MUTANT, MUTANT], [{}], {"items": []}):
-            self.assert_refusal("MUT-OUTPUT", mutations.candidate_map, value, PACKAGE)
+            self.assert_refusal("MUT-OUTPUT", mutations.candidate_map, value, self.package)
 
     def test_oversized_integer_duration_fails_as_invalid_output(self):
         self.outcome["phase_results"][0]["duration"] = 10**400
@@ -306,12 +418,12 @@ class OutputTests(RefusalTests):
                 ("exec-ok", None),
             ):
                 with self.subTest(mode=mode), patch.dict(os.environ, {"CARGO": str(stub), "MUT_STUB_MODE": mode}):
-                    report = mutations.evidence(crate, "acceptance")
+                    report = mutations.evidence(self.package, "acceptance")
                     if code is None:
-                        mutations.campaign(crate, None, functions, functions, report, 30)
+                        mutations.campaign(self.package, None, functions, functions, report, 30)
                         self.assertEqual(report["caught"], 1)
                     else:
-                        self.assert_refusal(code, mutations.campaign, crate, None, functions, functions, report, 30)
+                        self.assert_refusal(code, mutations.campaign, self.package, None, functions, functions, report, 30)
 
     def test_report_cannot_claim_a_catch_after_an_aborted_or_skipped_run(self):
         for log, code in [

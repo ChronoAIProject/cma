@@ -13,6 +13,7 @@ import threading
 import time
 
 from evidence_json import evidence_json
+from mutation_paths import safe_path
 from mutation_values import FILENAME as VALUE_INPUT, read_controls, sha256
 from refusals import Refusal
 from tool_pins import RUST, VERSION as TOOL_VERSION
@@ -49,17 +50,20 @@ def require(condition, code, detail):
         raise Refusal(code, detail)
 
 
-def source_files(crate):
-    if crate is None:
+def source_files(package):
+    if package is None:
         return {}
-    return {path.relative_to(crate).as_posix(): path.read_text(encoding="utf-8")
-            for path in sorted((crate / "src").rglob("*.rs"))}
+    return {path.relative_to(package.directory).as_posix(): path.read_text(encoding="utf-8")
+            for path in package.rust_sources()}
 
 
-def package_inputs(crate, api):
+def package_inputs(package):
+    api, crate = package.workspace, package.directory
     paths = {api / "Cargo.toml", api / "Cargo.lock", crate / "Cargo.toml",
-             api / ".config/nextest.toml", api / ".cargo/config", api / ".cargo/config.toml",
-             crate / VALUE_INPUT}
+             api / ".config/nextest.toml", api / ".cargo/config", api / ".cargo/config.toml"}
+    if package.owns((package.relative / VALUE_INPUT).as_posix()):
+        paths.add(crate / VALUE_INPUT)
+    # A nested member can supply build inputs to this package.
     paths.update(path for path in crate.rglob("*.rs") if path.is_file())
     return {path: (path.stat().st_size, path.stat().st_mtime_ns) for path in paths if path.is_file()}
 
@@ -79,14 +83,9 @@ def diff_lines(before, after, prefix):
         # has no trailing newline. A newline-only EOF change has no Rust edit.
         yield from difflib.unified_diff(
             diff_source_lines(old), diff_source_lines(new),
-            "/dev/null" if old is None else f"a/{prefix}/{path}",
-            "/dev/null" if new is None else f"b/{prefix}/{path}",
+            "/dev/null" if old is None else f"a/{(prefix / path).as_posix()}",
+            "/dev/null" if new is None else f"b/{(prefix / path).as_posix()}",
         )
-
-
-def relative_diff(crate, previous):
-    """Produce the cargo workspace-relative diff, including untracked source."""
-    yield from diff_lines(source_files(previous), source_files(crate), f"crates/{crate.name}")
 
 
 def process_table():
@@ -235,12 +234,6 @@ def guarded(command, cwd, env, stdout, stderr, label, seconds, rss_limit=RSS_LIM
             signal.signal(signal.SIGTERM, previous)
 
 
-def safe_path(text):
-    return (isinstance(text, str) and text and "\\" not in text
-            and all(part not in ("", ".", "..") for part in text.split("/"))
-            and not any(ord(char) < 32 for char in text))
-
-
 def load_json(text, label):
     return evidence_json(text, "MUT-OUTPUT", f"{label}: invalid JSON")
 
@@ -279,8 +272,8 @@ def coordinates(span, label):
 def validate_mutant(mutant, package):
     require(isinstance(mutant, dict), "MUT-OUTPUT", "malformed mutation candidate")
     name, file, genre = (mutant.get(key) for key in ("name", "file", "genre"))
-    require(mutant.get("package") == package and safe_path(file) and file.endswith(".rs")
-            and file.startswith(f"crates/{package}/") and isinstance(name, str)
+    require(mutant.get("package") == package.name and package.is_confined(file)
+            and file.endswith(".rs") and isinstance(name, str)
             and isinstance(genre, str) and genre in GENRES
             and isinstance(mutant.get("replacement"), str) and "function" in mutant,
             "MUT-OUTPUT", "invalid mutation candidate metadata")
@@ -312,9 +305,11 @@ def candidate_map(value, package):
 def source_functions(inventory, sources):
     functions = inventory.functions
     for name, function in functions.items():
-        require(safe_path(function.file) and f"src/{function.file}" in sources,
+        file = f"src/{function.file}"
+        require(safe_path(function.file) and file in sources
+                and getattr(function, "path", file) in ("", file),
                 "MUT-SETUP", f"{name}: inventory source file is missing")
-        lines = sources[f"src/{function.file}"].split("\n")
+        lines = sources[file].split("\n")
         require(1 <= function.start <= function.body <= function.end <= len(lines)
                 and function.text.rstrip("\n") == "\n".join(lines[function.start - 1:function.end]),
                 "MUT-SETUP", f"{name}: inventory source span does not match its snapshot")
@@ -336,11 +331,11 @@ def changed_functions(functions, original):
     return changed
 
 
-def owning_function(mutant, by_file, prefix):
+def owning_function(mutant, by_file, package):
     function = mutant["function"]
-    if function is None or not mutant["file"].startswith(prefix):
+    if function is None or not package.contains(mutant["file"], "src"):
         return None
-    file = mutant["file"][len(prefix):]
+    file = Path(mutant["file"]).relative_to(package.relative / "src").as_posix()
     first, last = coordinates(function["span"], mutant["name"])
     method = function["function_name"].rsplit("::", 1)[-1].removeprefix("r#")
     choices = [name for name, span in by_file.get(file, ())
@@ -364,14 +359,13 @@ def source_findings(sources, before=None):
     return findings
 
 
-def collect_scope(report, mutants, functions, wanted):
+def collect_scope(report, mutants, functions, wanted, package):
     by_file = defaultdict(list)
     for name, function in functions.items():
         by_file[function.file].append((name, function))
-    prefix = f"crates/{report['crate']}/src/"
     matched = set()
     for name, mutant in mutants.items():
-        owner = owning_function(mutant, by_file, prefix)
+        owner = owning_function(mutant, by_file, package)
         if owner in wanted:
             matched.add(owner)
         if owner is None:
@@ -567,12 +561,12 @@ def scenario_result(outcome, output, label, package, baseline_tests, *, cargo_js
     return summary, tests
 
 
-def check_run(output, expected, report, returncode, replay=None):
+def check_run(output, expected, report, returncode, package, replay=None):
     path = output / "outcomes.json"
     if returncode not in (0, 2, 3, 4):
         raise Refusal("MUT-RUNNER", f"cargo-mutants campaign failed (exit {returncode})")
     planned = candidate_map(load_json(read_output(output / "mutants.json", "campaign list"),
-                                     "campaign list"), report["crate"])
+                                     "campaign list"), package)
     require(planned == expected, "MUT-OUTPUT", "campaign did not receive the selected candidate set")
     value = load_json(read_output(path, "campaign outcomes"), "campaign outcomes")
     require(isinstance(value, dict) and value.get("cargo_mutants_version") == VERSION
@@ -596,7 +590,7 @@ def check_run(output, expected, report, returncode, replay=None):
     for outcome in outcomes:
         require(isinstance(outcome, dict) and isinstance(outcome.get("scenario"), dict)
                 and set(outcome["scenario"]) == {"Mutant"}, "MUT-OUTPUT", "invalid campaign scenario")
-        mutant = validate_mutant(outcome["scenario"]["Mutant"], report["crate"])
+        mutant = validate_mutant(outcome["scenario"]["Mutant"], package)
         name = mutant["name"]
         require(name not in receipts and expected.get(name) == mutant,
                 "MUT-OUTPUT", f"unexpected or repeated outcome: {name}")
@@ -683,13 +677,13 @@ def command_output(command, api, env, directory, label, deadline, *, read=True):
     return status, read_output(directory / f"{label}.stdout", label) if read and status == 0 else ""
 
 
-def campaign(crate, diff, functions, wanted, report, seconds):
-    api = crate.parents[1]
-    require(crate.parent.name == "crates" and (crate / "Cargo.toml").is_file()
+def campaign(package, diff, functions, wanted, report, seconds):
+    api, crate = package.workspace, package.directory
+    require((crate / "Cargo.toml").is_file()
             and (api / "Cargo.toml").is_file() and (api / "Cargo.lock").is_file(),
-            "MUT-SETUP", "expected a locked workspace package at api/crates/NAME")
-    original_inputs = package_inputs(crate, api)
-    values, controls = read_controls(crate)
+            "MUT-SETUP", f"{package.name}: expected a package in the locked API workspace")
+    original_inputs = package_inputs(package)
+    values, controls = read_controls(package)
     evidence_root = os.environ.get("CMA_MUTATION_EVIDENCE_DIR")
     if values is not None and evidence_root is None:
         evidence_root = api / "target" / "cma-crate-change" / "mutation-evidence"
@@ -705,7 +699,7 @@ def campaign(crate, diff, functions, wanted, report, seconds):
         scratch = directory / "scratch"
         scratch.mkdir()
         if evidence_root is not None:
-            directory = Path(tempfile.mkdtemp(prefix=f"{crate.name}-{report['mode']}-", dir=evidence_root))
+            directory = Path(tempfile.mkdtemp(prefix=f"{package.name}-{report['mode']}-", dir=evidence_root))
             report["raw_evidence"] = str(directory)
         if values is not None:
             (directory / "mutation-values.json").write_text(values, encoding="utf-8")
@@ -739,7 +733,7 @@ def campaign(crate, diff, functions, wanted, report, seconds):
         require(status == 0 and re.match(rf"^cargo-nextest {re.escape(NEXTEST_VERSION)}(?:\s|$)", version),
                 "MUT-PIN", f"cargo-nextest {NEXTEST_VERSION} is required for test receipts")
 
-        common = ["mutants", "-p", crate.name, "--no-config", "--colors=never",
+        common = ["mutants", "-p", package.name, "--no-config", "--colors=never",
                   "--skip-calls-defaults=false", "--output", str(directory), "--cargo-arg=--locked"]
         if diff is not None:
             diff_file = directory / "change.diff"
@@ -756,11 +750,11 @@ def campaign(crate, diff, functions, wanted, report, seconds):
                     "MUT-OUTPUT", "missing candidate list with unexpected diagnostics")
             mutants = {}
         else:
-            mutants = candidate_map(load_json(raw, "exact candidate list"), crate.name)
-        collect_scope(report, mutants, functions, wanted)
+            mutants = candidate_map(load_json(raw, "exact candidate list"), package)
+        collect_scope(report, mutants, functions, wanted, package)
         require(not report["quarantined_mutants"], "MUT-QUARANTINED",
                 "omitted hazardous mutants: " + ", ".join(report["quarantined_mutants"]))
-        require(mutants, "MUT-ZERO-SELECTED", f"{crate.name}: zero mutations selected for {report['mode']}")
+        require(mutants, "MUT-ZERO-SELECTED", f"{package.name}: zero mutations selected for {report['mode']}")
         if diff is not None:
             require(not report["unmatched_functions"], "MUT-UNMATCHED",
                     "no mutation candidate for changed functions: " + ", ".join(report["unmatched_functions"]))
@@ -768,7 +762,7 @@ def campaign(crate, diff, functions, wanted, report, seconds):
         cargo_args = ["--build-jobs=1", "--profile=default", "--user-config-file=none"]
         execution = [*common, "--copy-target=false", "--jobserver=false", "--jobs=1", "--baseline=run",
                      f"--timeout={TEST_SECONDS}", f"--build-timeout={BUILD_SECONDS}", "--test-tool=nextest",
-                     "--test-package", crate.name]
+                     "--test-package", package.name]
         if values is not None:
             execution += ["--leak-dirs", "--cap-lints=false"]
             cargo_args.append(BUILD_JSON)
@@ -778,19 +772,19 @@ def campaign(crate, diff, functions, wanted, report, seconds):
                      "--message-format=libtest-json-plus", "--message-format-version=0.1"]
         execution += [f"--cargo-test-arg={arg}" for arg in test_args]
         status, _ = run(execution, "execution", seconds, read=False)
-        require(package_inputs(crate, api) == original_inputs, "MUT-SETUP",
+        require(package_inputs(package) == original_inputs, "MUT-SETUP",
                 "workspace or package inputs changed during the campaign")
-        replay = Replay(api, scratch, directory / "mutants.out", env, invocation, deadline, report,
+        replay = Replay(package, scratch, directory / "mutants.out", env, invocation, deadline, report,
                         functions, wanted, controls, ["--locked", *cargo_args], test_args) if values else None
-        check_run(directory / "mutants.out", mutants, report, status, replay)
-        require(package_inputs(crate, api) == original_inputs
+        check_run(directory / "mutants.out", mutants, report, status, package, replay)
+        require(package_inputs(package) == original_inputs
                 and (not values or (crate / VALUE_INPUT).read_bytes() == values.encode("utf-8")),
                 "MUT-SETUP", "workspace or package inputs changed during mutation replay")
 
 
-def evidence(crate, mode):
+def evidence(package, mode):
     return {
-        "crate": crate.name, "mode": mode, "status": "pending", "cargo_mutants": VERSION,
+        "crate": package.name, "mode": mode, "status": "pending", "cargo_mutants": VERSION,
         "cargo_nextest": NEXTEST_VERSION, "operators": GENRES.copy(),
         "operator_counts": dict.fromkeys(GENRES, 0), "tool_gaps": list(TOOL_GAPS),
         "changed_files": [], "changed_functions": [], "removed_functions": [], "matched_functions": [],
@@ -800,15 +794,14 @@ def evidence(crate, mode):
     }
 
 
-def checked(crate, mode, inventory, previous=None, original=None):
-    crate = Path(crate).resolve()
-    report = evidence(crate, mode)
+def checked(package, mode, inventory, previous=None, original=None):
+    report = evidence(package, mode)
     try:
-        sources = source_files(crate)
+        sources = source_files(package)
         functions = source_functions(inventory, sources)
         if mode == "changed":
             before = source_files(previous)
-            require(previous is None or (previous / "src").is_dir(), "MUT-SETUP",
+            require(previous is None or (previous.directory / "src").is_dir(), "MUT-SETUP",
                     "base package snapshot has no source directory")
             old = source_functions(original, before)
             wanted = changed_functions(functions, old)
@@ -822,7 +815,7 @@ def checked(crate, mode, inventory, previous=None, original=None):
             if report["static_findings"]:
                 report["reviewer_follow_up"].append("Review source markers that can suppress mutation candidates.")
                 raise Refusal("MUT-STATIC", "mutation-skip marker in changed source")
-            diff = "".join(diff_lines(before, sources, f"crates/{crate.name}"))
+            diff = "".join(diff_lines(before, sources, package.relative))
             if not wanted:
                 if diff:
                     report["reviewer_follow_up"].append("Review Rust source edits outside inventoried bodies.")
@@ -830,10 +823,10 @@ def checked(crate, mode, inventory, previous=None, original=None):
                                   for spec in getattr(snapshot, "specs", {}).values()}
                     runtime_files = {f"src/{fn.file}" for fn in (*functions.values(), *old.values())}
                     require(set(report["changed_files"]) <= spec_files - runtime_files,
-                            "MUT-ZERO-SELECTED", f"{crate.name}: Rust edits select zero inventoried bodies")
+                            "MUT-ZERO-SELECTED", f"{package.name}: Rust edits select zero inventoried bodies")
                 report["status"] = "no_changed_bodies"
                 return report
-            require(diff, "MUT-ZERO-SELECTED", f"{crate.name}: no Rust source diff for changed functions")
+            require(diff, "MUT-ZERO-SELECTED", f"{package.name}: no Rust source diff for changed functions")
         else:
             wanted = functions
             diff = None
@@ -844,12 +837,12 @@ def checked(crate, mode, inventory, previous=None, original=None):
         if report["static_findings"]:
             report["reviewer_follow_up"].append("Review source markers that can suppress mutation candidates.")
             raise Refusal("MUT-STATIC", "mutation-skip marker in package source")
-        campaign(crate, diff, functions, wanted, report,
+        campaign(package, diff, functions, wanted, report,
                  CHANGED_SECONDS if mode == "changed" else ACCEPTANCE_SECONDS)
-        require(source_files(crate) == sources, "MUT-SETUP", "candidate source changed during the campaign")
+        require(source_files(package) == sources, "MUT-SETUP", "candidate source changed during the campaign")
     except (OSError, UnicodeError, OverflowError, Refusal) as error:
         if not isinstance(error, Refusal):
-            error = Refusal("MUT-SETUP", f"{crate.name}: could not read inputs or prepare the run")
+            error = Refusal("MUT-SETUP", f"{package.name}: could not read inputs or prepare the run")
         report["status"] = "refused"
         report["code"] = error.code
         error.fields["mutation_report"] = report
@@ -872,20 +865,19 @@ def announce(report):
         print(f"  Review: {action}")
 
 
-def selected(crate, previous, inventory, original):
+def selected(package, previous, inventory, original):
     """Execute and check candidates on changed lines in one affected crate."""
-    previous = Path(previous).resolve() if previous is not None else None
-    return run_and_announce(crate, "changed", inventory, previous, original)
+    return run_and_announce(package, "changed", inventory, previous, original)
 
 
-def acceptance(crate, inventory):
+def acceptance(package, inventory):
     """Execute an explicit full-crate campaign and return its review evidence."""
-    return run_and_announce(crate, "acceptance", inventory)
+    return run_and_announce(package, "acceptance", inventory)
 
 
-def run_and_announce(crate, mode, inventory, previous=None, original=None):
+def run_and_announce(package, mode, inventory, previous=None, original=None):
     try:
-        report = checked(crate, mode, inventory, previous, original)
+        report = checked(package, mode, inventory, previous, original)
     except Refusal as error:
         announce(error.fields["mutation_report"])
         raise
