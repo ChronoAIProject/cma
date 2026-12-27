@@ -426,14 +426,18 @@ def resolve_choices(items, stream, drop_free):
         # Keep direct local calls even in bodies with a branch. A function
         # value or an uninvoked closure is not a call by the enclosing body.
         if key in complete:
-            local = set()
+            # Retain one slot per source call. Removing duplicates, sorting
+            # targets or dropping unsupported calls can hide a redirect.
+            local = []
             for site in item.call_sites:
                 target, _, constructor, owner, _ = calls[site][0]
                 callee = functions.get(target)
                 if (not constructor and owner == key and target in complete
                         and callee and (callee.free or callee.inherent)):
-                    local.add(target)
-            item.callees = tuple(sorted(local))
+                    local.append(target)
+                else:
+                    local.append("")
+            item.callees = tuple(local)
         if key in decisions:
             item.choice = True
             item.decision = decisions[key]

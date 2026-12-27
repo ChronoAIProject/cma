@@ -378,8 +378,7 @@ def local_calls(functions):
             require(key not in definitions, "INV-COMPILER", "ambiguous local definition " + fn.definition)
             definitions[key] = name
     return {
-        name: {definitions[key] for target in fn.callees
-               if (key := (id(fn.target), target)) in definitions}
+        name: tuple(definitions.get((id(fn.target), target)) for target in fn.callees)
         for name, fn in functions.items() if fn.definition
     }
 
@@ -395,6 +394,8 @@ def core_edges(graph, caller, core):
             continue
         seen.add(name)
         for child in graph.get(name, ()):
+            if child is None:
+                continue
             parents.setdefault(child, set()).add(name)
             pending.append(child)
     pending = [core]

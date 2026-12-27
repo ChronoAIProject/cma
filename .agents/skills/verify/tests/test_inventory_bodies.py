@@ -59,6 +59,7 @@ mod decoy {
 }
 fn through(input: u8) -> u8 { forwards(input) }
 fn branch(input: u8) -> u8 { if input > 10 { identity(input) } else { 0 } }
+fn twice(n: u8) -> u8 { let _ = identity(n); identity(n) }
 fn pair(input: u8) -> u8 { if input > 10 { identity(input) } else { decoy::identity(input) } }
 fn wrong(input: u8) -> u8 { decoy::identity(input) }
 fn unused(input: u8) -> u8 { let _ = || identity(input); input }
@@ -163,6 +164,13 @@ class InventoryBodyTests(unittest.TestCase):
         self.assertIn(parent, self.drop_free)
         self.check_exemption(self.replay(drop_free=self.drop_free - {parent}), name,
                              "caller destruction has not been ruled out at")
+
+    def test_explicit_calls_preserve_repeated_targets_and_source_order(self):
+        functions = self.complete.functions
+        checked = functions["identity"].definition
+        other = functions["decoy::identity"].definition
+        self.assertEqual(functions["twice"].callees, (checked, checked))
+        self.assertEqual(functions["pair"].callees, (checked, other))
 
     def test_incomplete_typed_evidence_cannot_link_a_proof(self):
         self.check_link(self.complete, "pair")

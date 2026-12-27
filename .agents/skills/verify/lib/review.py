@@ -12,6 +12,14 @@ def read(path):
     return path.read_text() if path.is_file() else ""
 
 
+def delegation_calls(graph, caller, core):
+    """Compare every call position on each forwarding body, including repeated calls."""
+    owners = {parent for parent, _ in core_edges(graph, caller, core)}
+    return [(owner, target or "<outside local graph>", index)
+            for owner in sorted(owners)
+            for index, target in enumerate(graph[owner], 1)]
+
+
 def delegation_source(fn, edges):
     if not fn:
         return ""
@@ -19,7 +27,7 @@ def delegation_source(fn, edges):
     if fn.expansion:
         source += "\n\nMacro invocation\n" + fn.expansion
     if edges:
-        source += "\n\nLocal calls\n" + "\n".join(f"{a} -> {b}" for a, b in edges)
+        source += "\n\nLocal calls\n" + "\n".join(f"{a} -> {b} (call {i})" for a, b, i in edges)
     return source
 
 
@@ -117,8 +125,8 @@ class Review:
             # the arguments or the returned result without changing that proof.
             if row["status"] == WRAPPER:
                 was_wrapper = prior and prior["status"] == WRAPPER
-                left = core_edges(prior_graph, name, prior["predicate"]) if was_wrapper else []
-                right = core_edges(graph, name, row["predicate"])
+                left = delegation_calls(prior_graph, name, prior["predicate"]) if was_wrapper else []
+                right = delegation_calls(graph, name, row["predicate"])
                 if (not was_wrapper or not old or left != right
                         or (old.text, old.expansion) != (fn.text, fn.expansion)):
                     self.add(package_name, name, "delegation", delegation_source(old, left),

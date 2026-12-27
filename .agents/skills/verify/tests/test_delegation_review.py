@@ -87,3 +87,22 @@ class DelegationReview(unittest.TestCase):
                 self.assertIn("apply -> first", entry["old"])
                 self.assertIn("second -> check", entry["new"])
                 self.assertEqual(selected, {"edge"})
+
+    def test_retained_call_does_not_hide_a_redirect_or_swap(self):
+        for before, after in (
+            (("first", "first"), ("first", "other")),
+            (("first", "other"), ("other", "first")),
+            (("first", "second"), ("second", "first")),
+        ):
+            with self.subTest(before=before, after=after):
+                old, rows = self.linked("first")
+                new, _ = self.linked("first")
+                old.functions["apply"].callees = before
+                new.functions["apply"].callees = after
+                report = Review()
+                selected = report.compare(self.root / "new", self.root / "old", new, old, rows, rows,
+                                          package_name="fixture", root=self.root, previous_root=self.root)
+                self.assertEqual(selected, {"edge"})
+                entry, = report.entries
+                self.assertEqual(entry["code"], "RULE-UNPROVED")
+                self.assertNotEqual(entry["old"], entry["new"])
