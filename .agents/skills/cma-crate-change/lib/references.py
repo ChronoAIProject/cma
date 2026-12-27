@@ -642,6 +642,13 @@ def _expand_pkg_features(pkg, initial):
                     alias = dep_part.rstrip("?")
                     if not dep_part.endswith("?"):
                         opt_deps.add(alias)
+                        # Strong forwarding to an active optional dependency
+                        # also enables its same-named feature, if declared.
+                        if alias in feat_map and any(
+                            dep.get("optional") and (dep.get("rename") or dep["name"]) == alias
+                            for dep in _active_dependencies(pkg, {alias}, include_build=True)
+                        ):
+                            stack.append(alias)
                     forwards[alias].add(dep_feat)
                 elif item in feat_map:
                     stack.append(item)
@@ -662,7 +669,7 @@ def production_bins(pkg, active_features=None, optional_deps=(), *, dependency_f
         enabled = set(active_features.get(pkg["name"], ()))
         if dependency_features is None:
             dependency_features = active_features
-        for dep in _normal_dependencies(pkg, optional_deps):
+        for dep in _active_dependencies(pkg, optional_deps):
             alias = dep.get("rename") or dep["name"]
             features = set(dep.get("features", ())) | set(dependency_features.get(dep["name"], ()))
             enabled.update(f"{alias}/{feature}" for feature in features)
@@ -711,10 +718,11 @@ def _target_matches(selector, host):
     raise Refusal("BOUNDARY-REFERENCES", f"F2 cannot evaluate Cargo target predicate {selector!r}")
 
 
-def _normal_dependencies(pkg, optional_deps):
+def _active_dependencies(pkg, optional_deps, *, include_build=False):
     """Cargo metadata retains inactive target edges even for a package also used by build.rs."""
+    kinds = {"normal", "build"} if include_build else {"normal"}
     for dep in pkg.get("dependencies", []):
-        if (dep.get("kind") or "normal") != "normal":
+        if (dep.get("kind") or "normal") not in kinds:
             continue
         if dep.get("optional") and (dep.get("rename") or dep["name"]) not in optional_deps:
             continue
@@ -731,59 +739,61 @@ def production_graph(packages, side):
     roots = [p for p in packages.values() if facts(p)["side"] == side and facts(p)["role"] == "executable"]
     if not roots:
         raise Refusal("BOUNDARY-REFERENCES", f"F2 no production executable package for {side}")
-    # An edge to a proc-macro library enables host features. A selected bin
-    # in the same package has independent application features.
+    # Track host and application features independently, even for one package.
     host_macros = {name for name, pkg in packages.items() if _has_proc_macro(pkg)}
-    active_features = defaultdict(set)
+    features = defaultdict(set)
     enabled_opt_deps = defaultdict(set)
     dep_forwards = defaultdict(lambda: defaultdict(set))
-    reachable = set()
+    units = set()
 
-    def seed(pkg_name, feats):
-        changed = pkg_name not in reachable
-        reachable.add(pkg_name)
-        new_f, new_opt, new_fwd = _expand_pkg_features(packages[pkg_name], feats)
-        if not new_f <= active_features[pkg_name]:
-            active_features[pkg_name].update(new_f)
+    def seed(unit, feats):
+        changed = unit not in units
+        units.add(unit)
+        new_f, new_opt, new_fwd = _expand_pkg_features(packages[unit[0]], feats)
+        if not new_f <= features[unit]:
+            features[unit].update(new_f)
             changed = True
-        if not new_opt <= enabled_opt_deps[pkg_name]:
-            enabled_opt_deps[pkg_name].update(new_opt)
+        if not new_opt <= enabled_opt_deps[unit]:
+            enabled_opt_deps[unit].update(new_opt)
             changed = True
         for alias, df in new_fwd.items():
-            if not df <= dep_forwards[pkg_name][alias]:
-                dep_forwards[pkg_name][alias].update(df)
+            if not df <= dep_forwards[unit][alias]:
+                dep_forwards[unit][alias].update(df)
                 changed = True
         return changed
 
     for pkg in roots:
-        seed(pkg["name"], ["default"] if "default" in (pkg.get("features") or {}) else [])
+        defaults = ["default"] if "default" in (pkg.get("features") or {}) else []
+        seed((pkg["name"], False), defaults)
+        if pkg["name"] in host_macros:
+            seed((pkg["name"], True), defaults)
 
-    # A selected binary can also build its own package's macro library.
-    macro_features = defaultdict(set, {name: set(active_features[name]) for name in reachable & host_macros})
-
-    # Fixpoint propagation over active normal workspace dependencies.
     changed = True
     while changed:
         changed = False
-        for pkg_name in list(reachable):
-            for dep in _normal_dependencies(packages[pkg_name], enabled_opt_deps[pkg_name]):
+        for pkg_name, host in list(units):
+            unit = pkg_name, host
+            for dep in _active_dependencies(packages[pkg_name], enabled_opt_deps[unit], include_build=True):
                 target_name = dep["name"]
                 if not dep.get("path") or target_name not in packages:
                     continue
                 alias = dep.get("rename") or target_name
-                dep_feats = set(dep.get("features") or []) | dep_forwards[pkg_name].get(alias, set())
+                dep_feats = set(dep.get("features") or []) | dep_forwards[unit].get(alias, set())
                 if dep.get("uses_default_features", True) and "default" in (packages[target_name].get("features") or {}):
                     dep_feats.add("default")
-                if target_name in host_macros:
-                    enabled, _, _ = _expand_pkg_features(packages[target_name], dep_feats)
-                    macro_features[target_name].update(enabled)
-                elif seed(target_name, dep_feats):
+                host_dep = host or dep.get("kind") == "build" or target_name in host_macros
+                if seed((target_name, host_dep), dep_feats):
                     changed = True
 
-    # A consumer's alias/feature requirement on a macro uses the host unit.
-    dependency_features = active_features | macro_features
+    # Cargo checks alias/feature against both units of an active normal
+    # dependency. Only application features qualify the package's own bins.
+    reachable = {name for name, host in units if not host}
+    active_features = {name: features[name, False] for name in reachable}
+    dependency_features = defaultdict(set)
+    for (name, _), enabled in features.items():
+        dependency_features[name].update(enabled)
     production = {
-        name: production_bins(packages[name], active_features, enabled_opt_deps[name],
+        name: production_bins(packages[name], active_features, enabled_opt_deps[name, False],
                               dependency_features=dependency_features)
         for name in reachable
     }
@@ -814,7 +824,7 @@ def production_graph(packages, side):
         allowed_targets[pkg_id] = allowed
         dep_renames[pkg_id] = {
             dep["rename"].replace("-", "_"): lib_t
-            for dep in _normal_dependencies(pkg, enabled_opt_deps[pkg_name])
+            for dep in _active_dependencies(pkg, enabled_opt_deps[pkg_name, False])
             if dep.get("path") and dep.get("rename") and dep["name"] in packages
             and (lib_t := next((t["name"] for t in packages[dep["name"]].get("targets", [])
                                 if LIBRARY_KINDS & set(t.get("kind", []))), None))
@@ -823,7 +833,7 @@ def production_graph(packages, side):
         "bins": bins, "callers": callers, "required_built": required_built,
         "required_bins": {(packages[name]["id"], target) for name, target in bins},
         "expected_features": {packages[name]["id"]: features for name, features in active_features.items()},
-        "allowed_targets": allowed_targets, "active_features": dict(active_features),
+        "allowed_targets": allowed_targets, "active_features": active_features,
         "dep_renames": dep_renames,
     }
 

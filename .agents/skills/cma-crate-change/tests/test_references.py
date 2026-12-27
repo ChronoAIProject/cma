@@ -884,6 +884,60 @@ class ProductionTargetAndFeatureTests(unittest.TestCase):
             self.assertEqual(graph["expected_features"][macro["id"]], {"default", "test-support", "nested"})
             self.assertIn(helper["id"], graph["required_built"])
 
+    def test_optional_alias_feature_forwarding_matches_cargo(self):
+        with TemporaryDirectory() as td, patch.object(references, "HOST", "arm64-macos"):
+            packages = self._sample_packages(Path(td))
+            app, macro = packages["am-bin"], packages["am-lib"]
+            macro["targets"][0]["kind"] = ["proc-macro"]
+            dep = app["dependencies"][0]
+            dep.update(rename="paint", optional=True, target='cfg(target_os = "macos")')
+            app["targets"][1]["required-features"] = ["paint"]
+            app["features"].update({"default": ["paint/test-support"], "paint": ["dep:paint"]})
+            graph = references.production_graph(packages, "agent-manager")
+            self.assertEqual(graph["expected_features"][app["id"]], {"default", "paint"})
+            self.assertIn(("am-bin", "am-probe"), graph["bins"])
+            self.assertNotIn(macro["id"], graph["callers"])
+
+            dep["target"] = 'cfg(target_os = "linux")'
+            graph = references.production_graph(packages, "agent-manager")
+            self.assertEqual(graph["expected_features"][app["id"]], {"default"})
+            self.assertEqual(graph["bins"], [("am-bin", "am-bin")])
+
+            dep["target"] = None
+            app["features"]["default"] = ["paint?/test-support"]
+            graph = references.production_graph(packages, "agent-manager")
+            self.assertEqual(graph["expected_features"][app["id"]], {"default"})
+            self.assertEqual(graph["bins"], [("am-bin", "am-bin")])
+            app["features"].pop("paint")
+            app["features"]["default"] = ["dep:paint", "paint?/test-support"]
+            app["targets"][1]["required-features"] = ["paint/test-support"]
+            graph = references.production_graph(packages, "agent-manager")
+            self.assertEqual(graph["expected_features"][app["id"]], {"default"})
+            self.assertIn(("am-bin", "am-probe"), graph["bins"])
+
+    def test_host_features_qualify_consumer_alias_without_crediting_host_calls(self):
+        with TemporaryDirectory() as td, patch.object(references, "HOST", "arm64-macos"):
+            packages = self._sample_packages(Path(td))
+            app, lib, helper = packages["am-bin"], packages["am-lib"], packages["am-opt"]
+            dep = app["dependencies"][0]
+            dep.update(rename="paint", optional=True)
+            app["features"]["default"] = ["dep:paint"]
+            app["targets"][1]["required-features"] = ["paint/test-support"]
+            build = dict(app["dependencies"][1], kind="build", optional=False)
+            app["dependencies"].append(build)
+            helper["dependencies"].append(dict(dep, optional=False, features=["test-support"]))
+            for kind in (["lib"], ["proc-macro"]):
+                with self.subTest(kind=kind):
+                    lib["targets"][0]["kind"] = kind
+                    build["target"] = 'cfg(target_os = "macos")'
+                    graph = references.production_graph(packages, "agent-manager")
+                    self.assertIn(("am-bin", "am-probe"), graph["bins"])
+                    self.assertNotIn(helper["id"], graph["required_built"])
+                    self.assertEqual(graph["expected_features"].get(lib["id"]), set() if kind == ["lib"] else None)
+                    build["target"] = 'cfg(target_os = "linux")'
+                    graph = references.production_graph(packages, "agent-manager")
+                    self.assertEqual(graph["bins"], [("am-bin", "am-bin")])
+
     def test_compiler_tag_preserves_messages_and_identifies_host_and_target(self):
         line = b'{"$message_type":"diagnostic","message":"a warning"}\n'
         original = json.loads(line)
