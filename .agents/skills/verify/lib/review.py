@@ -73,6 +73,16 @@ class Review:
         before = {r["function"]: r for r in old_rows}
         after = {r["function"]: r for r in rows}
         controls = set()
+
+        def select_core(row):
+            # Delegations share the proof owner's controls. Look up the full
+            # identity in the current table, even for a former link. A removed
+            # owner has no candidate controls and is reported separately.
+            if row and row["status"] == WRAPPER:
+                core = after.get(row["predicate"])
+                if core and core["control"]:
+                    controls.add(core["control"])
+
         if previous:
             for name in sorted(before.keys() - after.keys()):
                 old = original.functions.get(name)
@@ -80,6 +90,7 @@ class Review:
                 self.add(package_name, name, "function removed", before[name]["decision"], "",
                          old_prefix / file, old.start if old else 1)
                 compare_patches(name, before[name]["control"])
+                select_core(before[name])
         changed_specs = set()
         for name in sorted(inv.specs.keys() | original.specs.keys()):
             old, new = original.specs.get(name), inv.specs.get(name)
@@ -93,7 +104,8 @@ class Review:
             fn, old = inv.functions[name], original.functions.get(name)
             prior = before.get(name)
             file = prefix / (fn.path or "src/" + fn.file)
-            changed = not old or (fn.text, fn.expansion, fn.file) != (old.text, old.expansion, old.file)
+            changed = (not prior or not old or
+                       (fn.text, fn.expansion, fn.file) != (old.text, old.expansion, old.file))
             # A core proof covers the values it receives. The caller can change
             # the arguments or the returned result without changing that proof.
             if old and row["status"] == WRAPPER and (old.text, old.expansion) != (fn.text, fn.expansion):
@@ -117,8 +129,11 @@ class Review:
                 changed = True
             if compare_patches(name, prior["control"] if prior else "", row["control"]):
                 changed = True
-            if changed and row["control"]:
-                controls.add(row["control"])
+            if changed:
+                if row["control"]:
+                    controls.add(row["control"])
+                select_core(prior)
+                select_core(row)
         # Follow references through helper specifications. A changed spec that
         # has no known consumer selects all controls for the owner.
         affected = set(changed_specs)
@@ -133,7 +148,9 @@ class Review:
             fn = inv.functions[row["function"]]
             mentions = {row["predicate"], *re.findall(r"\b\w+\b", fn.statement)}
             if affected & mentions:
-                controls.add(row["control"])
+                if row["control"]:
+                    controls.add(row["control"])
+                select_core(row)
                 used.update(mentions)
         if changed_specs - used:
             controls = None

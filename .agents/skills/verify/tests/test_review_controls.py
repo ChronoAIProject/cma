@@ -1,4 +1,5 @@
 """Check review locations and control declarations with unrelated fixture names."""
+from dataclasses import replace
 from pathlib import Path
 import tempfile
 import unittest
@@ -102,3 +103,41 @@ class ReviewEdgeTests(unittest.TestCase):
         self.assertEqual([(e["crate"], e["function"], e["old"], e["new"], e["file"])
                           for e in entries if e["kind"] == "control"],
                          [(OWNER, "depth", "", patch.read_text(), patch.relative_to(self.head).as_posix())])
+
+    def test_new_delegation_replays_the_registered_core(self):
+        alias = "fixture::Reading::project"
+        wrapper = function(self.new_path, "project")
+        inherited = dict(self.new_row, function=alias, status="proved by core", predicate="depth", control="")
+        old = dict(inherited, status="no decision", predicate="", kind="no decision", client="")
+        inv = Inventory({"depth": self.new, alias: wrapper})
+        rows = [inherited, self.new_row]
+        for before in ([old, self.new_row], [self.new_row]):
+            with self.subTest(previous=len(before)):
+                _, selected = self.compare(inv, inv, rows, before)
+                self.assertEqual(selected, {"reading"})
+
+    def test_delegation_selects_changed_core_links_and_their_scoped_controls(self):
+        alias = function(self.new_path, "adapt")
+        other = function(self.new_path, "size", "fitted", "measure")
+        unused = function(self.new_path, "volume", "roomy", "estimate")
+        stable = [self.new_row, row(self.new_path, "size", "fitted", "span"),
+                  row(self.new_path, "volume", "roomy", "capacity")]
+        link = dict(self.new_row, function="adapt", status="proved by core", predicate="depth", control="")
+        original = Inventory({"depth": self.new, "adapt": alias, "size": other, "volume": unused})
+        for directory in self.crate, self.previous:
+            write(directory / "formal/client/client.rs",
+                  "assert(y); // checks kept as extra-limit with check in edge definition of depth\n")
+        old = [*stable, link]
+        _, selected = self.compare(original, original, old, old)
+        self.assertEqual(selected, set())
+        _, selected = self.compare(original, original, [*stable, dict(link, predicate="size")], old)
+        self.assertEqual(selected, {"reading", "extra-limit", "span"})
+
+        edited = replace(alias, expansion="project!(value);")
+        changed = Inventory({**original.functions, "adapt": edited})
+        entries, selected = self.compare(changed, original, old, old)
+        self.assertEqual(selected, {"reading", "extra-limit"})
+        self.assertEqual([e["code"] for e in entries], ["RULE-UNPROVED"])
+        _, selected = self.compare(Inventory({k: v for k, v in original.functions.items() if k != "adapt"}),
+                                   original, stable, old)
+        self.assertEqual(selected, {"reading", "extra-limit"})
