@@ -7,7 +7,7 @@ root=$(CDPATH= cd -- "$skill/../../.." && pwd -P)
 # Resolve the caller's Git root before choosing the driver and tool pins.
 checkout=$(git rev-parse --show-toplevel 2>/dev/null) || checkout=
 if [ "$skill" != "$root/.agents/skills/verify" ] || [ ! -f "$root/api/Cargo.toml" ] ||
-    { [ -n "$checkout" ] && [ "$checkout" != "$root" ]; }; then
+    [ "$checkout" != "$root" ]; then
     local_skill="$checkout/.agents/skills/verify"
     if [ -n "$checkout" ] && [ -f "$checkout/api/Cargo.toml" ] &&
         [ -x "$local_skill/verify" ] && [ ! -L "$local_skill/verify" ] &&

@@ -93,7 +93,7 @@ class ToolPathTests(unittest.TestCase):
             for override in ("", str(old), str(old.with_name("missing python")), sys.executable):
                 with self.subTest(override=override):
                     result = subprocess.run(
-                        [launcher, "explain", "INV-UNMARKED"], cwd=directory,
+                        [launcher, "explain", "INV-UNMARKED"], cwd=launcher.parent,
                         env=dict(os.environ, CMA_PYTHON=override), capture_output=True, text=True, timeout=10,
                     )
                     if override == sys.executable:

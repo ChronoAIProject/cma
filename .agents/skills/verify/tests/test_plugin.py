@@ -122,3 +122,25 @@ class PluginTests(unittest.TestCase):
                             self.assertEqual(result.returncode, 1)
                             self.assertTrue(result.stdout, result.stderr)
                             self.assertEqual(json.loads(result.stdout)["refusals"][0]["code"], "INPUT-MISSING")
+
+    def test_source_plugin_refuses_to_use_its_own_checkout_when_the_caller_has_none(self):
+        with TemporaryDirectory(prefix="outside workspace ") as directory:
+            caller = Path(directory).resolve()
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            # The test runner may place temporary directories inside the repository.
+            env["GIT_CEILING_DIRECTORIES"] = str(caller.parent)
+            env["CMA_PYTHON"] = ""  # The launcher must refuse before choosing Python.
+            for name, args in (("implement", ["--base", "HEAD", "--json"]),
+                               ("verify", ["check", "--base", "HEAD", "--json"]),
+                               ("verify", ["setup"])):
+                with self.subTest(name=name, args=args):
+                    launcher = PLUGIN / "skills" / name / name
+                    result = subprocess.run([launcher, *args], cwd=caller, env=env,
+                                            capture_output=True, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 1)
+                    if "--json" in args:
+                        self.assertTrue(result.stdout, result.stderr)
+                        self.assertEqual(json.loads(result.stdout)["refusals"][0]["code"], "INPUT-MISSING")
+                    else:
+                        self.assertIn("[INPUT-MISSING]", result.stderr)
+            self.assertEqual(list(caller.iterdir()), [])
