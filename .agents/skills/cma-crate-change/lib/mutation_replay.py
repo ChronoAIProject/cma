@@ -6,34 +6,24 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
+import shutil
 import stat
 import time
 
+from mutation_assertions import ASSERTION_METHODS, RUSTC_COMMIT, assertion_origin, assertion_site
 from mutation_values import MARKER, apply_original_diff, constructor, offsets, sha256
 from mutations import (
     BUILD_SECONDS, TEST_SECONDS, command_output, coordinates, load_json,
     read_output, require, safe_path, scenario_log_path, test_output,
 )
 from refusals import Refusal
+from tool_pins import RUST
 
 
 MUTATION_DIFF = "diff"
 BUILD_JSON = "--cargo-message-format=json"
 MISSING_DEFAULT = re.compile(r"^the trait bound `.+: Default` is not satisfied$")
-PANIC_LOCATION = re.compile(
-    r"^[ \t]*thread '([^'\n]+)'(?: \([0-9]+\))? panicked at "
-    r"([^:\n]+\.rs):([1-9][0-9]{0,8}):([1-9][0-9]{0,8}):\n",
-    re.M,
-)
-ASSERTION = re.compile(r"(?:(?:::)?(?:core|std)::)?((?:debug_)?assert(?:_eq|_ne)?)\s*!")
-LOCAL_ASSERTION_MACRO = re.compile(
-    r"\b(?:macro_rules\s*!\s*|macro\s+)(?:r#)?((?:debug_)?assert(?:_eq|_ne)?)\b"
-)
-ASSERTION_MESSAGES = {
-    "assert": "assertion failed:",
-    "assert_eq": "assertion `left == right` failed",
-    "assert_ne": "assertion `left != right` failed",
-}
 SOURCE_LIMIT = 32 * 1024 * 1024
 TREE_FILES = 30_000
 TREE_BYTES = 512 * 1024 * 1024
@@ -157,38 +147,6 @@ def verify_original_error(log, raw_diff, mutant, original, manifest, argv):
     return [row["message"]["code"]["code"] for row in errors]
 
 
-def assertion_site(output, test, package, workspace, snapshot):
-    """Match one normal panic to the assertion invocation in the test source."""
-    case = test.split("$", 1)[1]
-    panics = PANIC_LOCATION.finditer(output)
-    match = next(panics, None)
-    if match is None or match[1] != case or next(panics, None) is not None:
-        return None
-    prefix = f"crates/{package}/"
-    file = prefix + match[2] if match[2].startswith("tests/") else match[2]
-    if not safe_path(file) or not file.startswith(prefix + "tests/"):
-        return None
-    path = Path(file)
-    digest = snapshot.get(path)
-    if digest is None:
-        return None
-    source = read_output(workspace / path, f"{test} assertion source")
-    require(sha256(source) == digest, "MUT-SETUP", f"{test}: assertion source changed during replay")
-    lines = source.split("\n")
-    line, column = int(match[3]), int(match[4])
-    if line > len(lines):
-        return None
-    macro = ASSERTION.match(lines[line - 1], column - 1)
-    if macro is None:
-        return None
-    # A local declaration can make an apparent standard assertion run other code.
-    if not macro[0].startswith(("::core::", "::std::")) and macro[1] in LOCAL_ASSERTION_MACRO.findall(source):
-        return None
-    if output.startswith(ASSERTION_MESSAGES[macro[1].removeprefix("debug_")], match.end()):
-        return f"{file}:{line}:{column}"
-    return None
-
-
 def tree_hashes(root, deadline):
     """Capture content hashes without following links or reading build outputs."""
     files = {}
@@ -272,6 +230,7 @@ class Replay:
         self.build_args = self.invocation + build_argv[1:6] + [*flags, BUILD_JSON]
         self.run_args = self.invocation + test_argv[1:5] + flags + self.test_args
         self.workspace = None
+        self.assertion_env = None
 
     def open_copy(self):
         candidates = sorted(self.scratch.glob(f"cargo-mutants-{self.api.name}-*.tmp"))
@@ -309,10 +268,10 @@ class Replay:
         require(tree_hashes(self.workspace, self.deadline) == expected,
                 "MUT-SETUP", "mutation replay changed workspace inputs beyond its registered body")
 
-    def phase(self, args, folder, phase, limit, receipt):
+    def phase(self, args, folder, phase, limit, receipt, *, env=None):
         receipt[phase] = {"argv": args, "stdout": f"{phase}.stdout", "stderr": f"{phase}.stderr"}
         self.write_receipt(folder, receipt)
-        status, _ = command_output(args, self.workspace, self.env, folder, phase,
+        status, _ = command_output(args, self.workspace, self.env if env is None else env, folder, phase,
                                    min(self.deadline, time.monotonic() + limit), read=False)
         receipt[phase]["exit"] = status
         self.write_receipt(folder, receipt)
@@ -323,18 +282,102 @@ class Replay:
     def write_receipt(self, folder, receipt):
         (folder / "receipt.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
 
-    def require_built(self, folder, label):
-        messages = read_build_messages(read_output(folder / "build.stdout", label), label)
+    def require_built(self, folder, label, phase="build"):
+        messages = read_build_messages(read_output(folder / f"{phase}.stdout", label), label)
         manifest = self.workspace / "crates" / self.report["crate"] / "Cargo.toml"
         require(is_build_finished(messages, True) and any(
             row.get("reason") == "compiler-artifact" and row.get("manifest_path") == str(manifest)
             and row.get("fresh") is False for row in messages
         ), "MUT-OUTPUT", f"{label}: expected the package to build from the edited source")
+        return messages
 
-    def test_results(self, folder, label):
-        stdout = read_output(folder / "test.stdout", label)
-        stderr = read_output(folder / "test.stderr", label)
+    def test_results(self, folder, label, phase="test"):
+        stdout = read_output(folder / f"{phase}.stdout", label)
+        stderr = read_output(folder / f"{phase}.stderr", label)
         return test_output(stdout, label, self.report["crate"], diagnostics=stderr)
+
+    def assertion_environment(self):
+        if self.assertion_env is None:
+            driver = shutil.which("clippy-driver", path=self.env.get("PATH"))
+            require(driver and Path(driver).is_absolute(), "MUT-PIN",
+                    "the pinned workspace Clippy driver is required for typed witnesses")
+            env = dict(self.env)
+            env["RUSTUP_TOOLCHAIN"] = RUST["workspace"]
+            root = self.output.parent
+            status, raw = command_output([driver, "-vV"], self.workspace, env, root, "assertion-compiler",
+                                         min(self.deadline, time.monotonic() + 10))
+            require(status == 0 and f"release: {RUST['workspace']}" in raw.splitlines()
+                    and f"commit-hash: {RUSTC_COMMIT}" in raw.splitlines(),
+                    "MUT-PIN", "the Clippy driver is not from the pinned workspace compiler")
+            (root / "clippy.toml").write_text(
+                f"disallowed-methods = {json.dumps(ASSERTION_METHODS)}\n", encoding="utf-8",
+            )
+            env.update(RUSTC_WORKSPACE_WRAPPER=driver, CLIPPY_CONF_DIR=str(root),
+                       CLIPPY_ARGS="-Aclippy::all__CLIPPY_HACKERY__--force-warn=clippy::disallowed_methods")
+            self.assertion_env = env
+        return self.assertion_env
+
+    def witness_artifact(self, messages, binary, label):
+        manifest = str(self.workspace / "crates" / self.report["crate"] / "Cargo.toml")
+        artifacts = [row for row in messages if row.get("reason") == "compiler-artifact"
+                     and row.get("manifest_path") == manifest
+                     and isinstance(row.get("target"), dict) and row["target"].get("kind") == ["test"]
+                     and row["target"].get("name") == binary and row.get("fresh") is False]
+        require(len(artifacts) == 1 and isinstance(artifacts[0].get("package_id"), str)
+                and isinstance(artifacts[0].get("executable"), str), "MUT-OUTPUT",
+                f"{label}: expected one freshly built witness executable")
+        return artifacts[0]
+
+    def witness_executable_digest(self, artifact, label):
+        executable = Path(artifact["executable"])
+        require(executable.resolve() == executable
+                and executable.is_relative_to(Path(self.env["CARGO_TARGET_DIR"]))
+                and executable.is_file(), "MUT-OUTPUT", f"{label}: invalid witness executable")
+        with executable.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+
+    def verify_witness_command(self, folder, phase, artifact, digest, case, label):
+        log = read_output(folder / f"{phase}.stderr", label)
+        # Nextest's pinned verbose receipt includes the executable and case.
+        commands = re.findall(r"^ +command: (.+)$", log, re.M)
+        expected = [artifact["executable"], "--exact", case, "--nocapture"]
+        matches = 0
+        for command in commands:
+            try:
+                matches += shlex.split(command) == expected
+            except ValueError as error:
+                raise Refusal("MUT-OUTPUT", f"{label}: malformed nextest command") from error
+        require(matches == 1 and self.witness_executable_digest(artifact, label) == digest,
+                "MUT-OUTPUT", f"{label}: nextest did not run the freshly built witness executable")
+
+    def verify_assertion(self, folder, label, receipt, expected, baseline, test, site, output, artifact):
+        binary, _ = baseline[test]
+        case = test.split("$", 1)[1]
+        env = self.assertion_environment()
+        status = self.phase(self.build_args, folder, "assertion-build", BUILD_SECONDS, receipt, env=env)
+        self.check_copy(expected)
+        require(status == 0, "MUT-RUNNER", f"{label}: assertion provenance build failed (exit {status})")
+        messages = self.require_built(folder, label, "assertion-build")
+        proven = self.witness_artifact(messages, binary, label)
+        require(all(proven.get(key) == artifact.get(key) for key in ("target", "profile", "features")),
+                "MUT-OUTPUT", f"{label}: assertion provenance build changed the witness target or profile")
+        origin = assertion_origin(messages, proven, site, self.report["crate"])
+        require(origin is not None, "MUT-RUNNER",
+                f"{label}: no standard assertion expansion at {site.location}")
+        require(site.has_assertion_backtrace(output, binary, case), "MUT-RUNNER",
+                f"{label}: the normal test did not panic in the assertion implementation")
+        digest = self.witness_executable_digest(proven, label)
+        status = self.phase(self.run_args, folder, "assertion-test", TEST_SECONDS, receipt, env=env)
+        self.check_copy(expected)
+        require(status == 100, "MUT-RUNNER", f"{label}: assertion provenance test did not fail (exit {status})")
+        tests, failures = self.test_results(folder, label, "assertion-test")
+        output = failures.get(test, "")
+        require(tests == baseline and assertion_site(output, test, self.report["crate"],
+                                                     self.workspace, self.snapshot) == site
+                and site.has_assertion_backtrace(output, binary, case),
+                "MUT-RUNNER", f"{label}: assertion provenance test did not reproduce the same assertion failure")
+        self.verify_witness_command(folder, "assertion-test", proven, digest, case, label)
+        receipt["assertion_origin"] = dict(origin, executable=proven["executable"], executable_sha256=digest)
 
     def replay(self, mutant, outcome, item, baseline_tests):
         name = mutant["name"]
@@ -389,7 +432,10 @@ class Replay:
             self.check_copy(expected)
             build = self.phase(self.build_args, folder, "build", BUILD_SECONDS, receipt)
             build_requirement(build == 0, label, f"typed replacement does not build (exit {build})")
-            self.require_built(folder, label)
+            messages = self.require_built(folder, label)
+            binary, _ = baseline_tests[control.test]
+            artifact = self.witness_artifact(messages, binary, label)
+            executable_digest = self.witness_executable_digest(artifact, label)
             self.check_copy(expected)
             status = self.phase(self.run_args, folder, "test", TEST_SECONDS, receipt)
             self.check_copy(expected)
@@ -403,7 +449,11 @@ class Replay:
             site = assertion_site(failures[control.test], control.test, self.report["crate"],
                                   self.workspace, self.snapshot)
             require(site, "MUT-RUNNER", f"{label}: registered test failed without an external assertion")
-            receipt["assertion"] = site
+            self.verify_witness_command(folder, "test", artifact, executable_digest,
+                                        control.test.split("$", 1)[1], label)
+            self.verify_assertion(folder, label, receipt, expected, baseline_tests, control.test,
+                                  site, failures[control.test], artifact)
+            receipt["assertion"] = site.location
             receipt["status"] = "caught"
         except (Refusal, OSError, UnicodeError) as error:
             receipt.update(status="refused", code=getattr(error, "code", "MUT-SETUP"), detail=str(error))
@@ -440,6 +490,19 @@ class Replay:
             ran, failures = self.test_results(folder, "restored baseline")
             require(not failures and ran == tests, "MUT-BASELINE", "restored baseline test set changed")
             self.check_copy(self.snapshot)
+            if self.assertion_env is not None:
+                built = self.phase(self.build_args, folder, "assertion-build", BUILD_SECONDS,
+                                   receipt, env=self.assertion_env)
+                require(built == 0, "MUT-BASELINE", "restored assertion provenance build failed")
+                self.require_built(folder, "restored baseline", "assertion-build")
+                self.check_copy(self.snapshot)
+                status = self.phase(self.run_args, folder, "assertion-test", TEST_SECONDS,
+                                    receipt, env=self.assertion_env)
+                require(status == 0, "MUT-BASELINE", "restored assertion provenance tests failed")
+                ran, failures = self.test_results(folder, "restored baseline", "assertion-test")
+                require(not failures and ran == tests, "MUT-BASELINE",
+                        "restored assertion provenance test set changed")
+                self.check_copy(self.snapshot)
             receipt.update(status="passed", tests=len(ran))
         except Refusal as error:
             receipt.update(status="refused", code=error.code, detail=str(error))

@@ -7,7 +7,8 @@ import time
 import unittest
 from types import SimpleNamespace
 
-from mutation_replay import assertion_site, original_edit, tree_hashes, verify_original_error
+from mutation_assertions import CORE_MACROS, AssertionSite, assertion_origin, assertion_site
+from mutation_replay import original_edit, tree_hashes, verify_original_error
 from mutation_values import FILENAME, MARKER, expression, read_controls, sha256
 from refusals import Refusal
 
@@ -159,7 +160,8 @@ class OriginalEvidence(unittest.TestCase):
             path = workspace / file
             path.parent.mkdir(parents=True)
             path.write_text(source)
-            self.assertEqual(assertion_site(text, TEST, "sample", workspace, snapshot), f"{file}:2:5")
+            self.assertEqual(assertion_site(text, TEST, "sample", workspace, snapshot),
+                             AssertionSite(file, 2, 5, "assert_eq"))
             for output in (
                 text.replace(file, FILE),
                 text.replace("assertion `left == right` failed", "trap"),
@@ -176,28 +178,67 @@ class OriginalEvidence(unittest.TestCase):
                 assertion_site(text, TEST, "sample", workspace, snapshot)
             self.assertEqual(error.exception.code, "MUT-SETUP")
 
-    def test_local_assertion_macro_requires_an_absolute_standard_path(self):
-        file = Path("crates/sample/tests/boundary.rs")
-        source = (
-            'macro_rules! assert { ($value:expr) => { panic!("assertion failed: local macro") }; }\n'
-            "fn bounds_preserve_limits() {\n"
-            "    assert!(bounds().is_ok());\n"
-            "    ::std::assert!(bounds().is_ok());\n"
-            "}\n"
+    def test_compiler_binds_the_standard_definition_to_the_exact_target_and_call(self):
+        site = AssertionSite("crates/sample/tests/boundary.rs", 5, 5, "assert_eq")
+        artifact = {
+            "manifest_path": "/scratch/api/crates/sample/Cargo.toml",
+            "package_id": "sample-id",
+            "target": {"kind": ["test"], "name": "boundary"},
+        }
+        definition = {"file_name": CORE_MACROS, "line_start": 42, "column_start": 1, "expansion": None}
+        call = {"file_name": site.file, "line_start": site.line, "column_start": site.column,
+                "expansion": None}
+
+        def diagnostic(defined_at=definition, called_at=call, **changes):
+            return {
+                **artifact, "reason": "compiler-message", **changes,
+                "message": {
+                    "level": "warning",
+                    "code": {"code": "clippy::disallowed_methods"},
+                    "message": "use of a disallowed method `core::panicking::assert_failed`",
+                    "spans": [{"is_primary": True, "expansion": {
+                        "def_site_span": defined_at, "span": called_at,
+                    }}],
+                },
+            }
+
+        real = diagnostic()
+        self.assertEqual(assertion_origin([real], artifact, site, "sample"),
+                         {"method": "core::panicking::assert_failed", "definitions": [definition]})
+        for events in (
+            [],
+            [real, real],
+            [diagnostic(defined_at=dict(definition, file_name=site.file))],
+            [diagnostic(defined_at=dict(definition, line_start=98))],
+            [diagnostic(called_at=dict(call, column_start=6))],
+            [diagnostic(called_at=dict(call, expansion={"span": call}))],
+            [diagnostic(target={"kind": ["test"], "name": "other"})],
+            [diagnostic(package_id="other-id")],
+        ):
+            with self.subTest(events=events):
+                self.assertIsNone(assertion_origin(events, artifact, site, "sample"))
+
+    def test_comparison_panic_must_come_from_the_assertion_branch(self):
+        site = AssertionSite("crates/sample/tests/boundary.rs", 5, 5, "assert_eq")
+        output = (
+            "assertion `left == right` failed\n"
+            "stack backtrace:\n"
+            "   0: __rustc::rust_begin_unwind\n"
+            "   1: core::panicking::panic_fmt\n"
+            "             at library/core/src/panicking.rs:80:14\n"
+            "   2: core::panicking::assert_failed_inner\n"
+            "   3: core::panicking::assert_failed::<i32, i32>\n"
+            "   4: boundary::bounds_preserve_limits\n"
         )
-        panic = f"thread 'bounds_preserve_limits' (42) panicked at {file}"
-        with tempfile.TemporaryDirectory() as folder:
-            workspace = Path(folder)
-            path = workspace / file
-            path.parent.mkdir(parents=True)
-            path.write_text(source)
-            snapshot = {file: sha256(source)}
-            self.assertIsNone(assertion_site(
-                panic + ":3:5:\nassertion failed: local macro\n", TEST, "sample", workspace, snapshot,
-            ))
-            self.assertEqual(assertion_site(
-                panic + ":4:5:\nassertion failed: bounds().is_ok()\n", TEST, "sample", workspace, snapshot,
-            ), f"{file}:4:5")
+        self.assertTrue(site.has_assertion_backtrace(output, "boundary", "bounds_preserve_limits"))
+        for invalid in (
+            output.replace("core::panicking::assert_failed_inner", "sample::compare"),
+            output.replace("boundary::bounds_preserve_limits", "boundary::wrong_case"),
+            output.replace("   3:", "   4:"),
+            output.replace("stack backtrace:", "some output:"),
+        ):
+            with self.subTest(output=invalid):
+                self.assertFalse(site.has_assertion_backtrace(invalid, "boundary", "bounds_preserve_limits"))
 
     def test_scratch_snapshot_refuses_links_and_tracks_new_files(self):
         with tempfile.TemporaryDirectory() as folder:

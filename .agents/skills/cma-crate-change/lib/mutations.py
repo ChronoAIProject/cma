@@ -717,7 +717,7 @@ def campaign(crate, diff, functions, wanted, report, seconds):
                    CARGO_MUTANTS_JOBS="1", CARGO_MUTANTS_TRACE_LEVEL="info",
                    NEXTEST_TEST_THREADS="1", NEXTEST_EXPERIMENTAL_LIBTEST_JSON="1",
                    RUST_TEST_THREADS="1", RUST_MIN_STACK="33554432", RUSTC_WRAPPER="",
-                   RUSTC_WORKSPACE_WRAPPER="", RUST_BACKTRACE="0", RUST_LIB_BACKTRACE="0",
+                   RUSTC_WORKSPACE_WRAPPER="", RUST_BACKTRACE="1" if values else "0", RUST_LIB_BACKTRACE="0",
                    INSTA_UPDATE="no", INSTA_FORCE_PASS="0", TMPDIR=str(scratch), TMP=str(scratch), TEMP=str(scratch))
         env.setdefault("RUSTUP_TOOLCHAIN", RUST["workspace"])
         # A parent Make/Cargo server can otherwise supply extra job tokens.
