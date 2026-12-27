@@ -126,6 +126,20 @@ class ProductFormat(unittest.TestCase):
                         self.checkout.git.assert_called_once_with("ls-files", "--cached", "-z", "--", "api", env={})
         self.checkout.metadata.assert_not_called()
 
+    def test_missing_tracked_proof_is_distinct_from_a_staged_deletion(self):
+        packages = self.checkout.metadata.return_value
+        with patch.object(product, "selection_index", return_value=nullcontext({})):
+            for mode in ("push", "acceptance"):
+                with self.subTest(mode=mode):
+                    self.checkout.git.return_value = SimpleNamespace(stdout=self.client + "\0")
+                    with self.assertRaises(Refusal) as error:
+                        product.run(self.checkout, self.selection(), packages=packages, mode=mode)
+                    self.assertEqual(error.exception.code, "INPUT-MISSING")
+                    self.assertIn(self.client, str(error.exception))
+                    self.checkout.git.return_value = SimpleNamespace(stdout="")
+                    product.run(self.checkout, self.selection(self.client), packages=packages, mode=mode)
+                    self.checkout.command.assert_not_called()
+
     def test_pipeline_passes_the_resolved_packages_and_mode_to_product(self):
         selection = self.selection(self.client)
         packages = self.checkout.metadata.return_value

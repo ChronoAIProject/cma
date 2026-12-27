@@ -170,6 +170,8 @@ charter line marked for judgment.
 pinned rustfmt. The extra check uses the Cargo target edition, skips child
 modules and reports differences without writing files. A push includes all
 tracked proof inputs and acceptance includes those of the accepted package.
+Keep those files available in the checkout. A missing tracked file stops
+the scan. A staged deletion has no file to format.
 Detached clients use the library target's edition when present. A detached
 specification requires the package's product targets to agree on an edition.
 Then run the selected locked Cargo checks. Inspect the all-target, all-feature

@@ -25,11 +25,12 @@ def proof_edition(package, path, *, client):
 
 def check_proof_format(checkout, selection, *, packages, mode):
     changed = set(selection.paths)
-    paths = changed
+    tracked = set()
     if mode in {"acceptance", "push"}:
         with selection_index(checkout) as env:
-            tracked = checkout.git("ls-files", "--cached", "-z", "--", "api", env=env).stdout
-        paths = changed | set(tracked.split("\0"))
+            listing = checkout.git("ls-files", "--cached", "-z", "--", "api", env=env).stdout
+        tracked = set(listing.split("\0"))
+    paths = changed | tracked
     candidates = [Path(name) for name in paths if name.startswith("api/") and name.endswith(".rs")
                   and (name.endswith("_spec.rs") or "/formal/client/" in name)]
     if not candidates:
@@ -52,6 +53,10 @@ def check_proof_format(checkout, selection, *, packages, mode):
         if not in_scope or not (client or path.name.endswith("_spec.rs")):
             continue
         if not path.exists() and not path.is_symlink():
+            # A staged deletion can remain in the diff. A tracked file must
+            # still be available even when Git reports a clean checkout.
+            require(relative.as_posix() not in tracked, "INPUT-MISSING",
+                    f"Missing tracked proof source at {relative}")
             continue
         require(path.is_file() and path.resolve() == path, "INPUT-FORMAT",
                 f"Expected a regular proof source file at {relative}")
