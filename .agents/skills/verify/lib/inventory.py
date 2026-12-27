@@ -1,7 +1,7 @@
 """Join the pinned compilers' expanded items, docs and verification conditions."""
 from collections import Counter
 from dataclasses import dataclass, field
-from functools import cache
+from functools import cache, lru_cache
 import json
 import os
 from pathlib import Path
@@ -9,11 +9,12 @@ import re
 import subprocess
 import tempfile
 
-from audit import require
+from audit import TRIVIA, balanced_end, require
 from inventory_decisions import (
     call_sites, mir_evidence, nested_bodies, resolve_choices, unit_patterns, unit_variants,
 )
 from tool_pins import RUST, RUSTDOC_JSON
+from vocabulary import syntax_tree, tokens
 
 
 @dataclass
@@ -397,6 +398,10 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=(), mir_calls=
         return absolute.read_text().splitlines()
 
     @cache
+    def annotations(file):
+        return source_annotations("\n".join(source(file)))
+
+    @cache
     def local_name(name):
         # Use compiler owners for lexical scope. Impl ordinals are transient,
         # so identify an impl by its type and trait in that scope.
@@ -501,7 +506,8 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=(), mir_calls=
                 call = item["span"]
                 call_lines = source(call["filename"])
                 function.expansion = "\n".join(call_lines[call["begin"][0]-1:call["end"][0]])
-        source_markers(function, lines, local=local and item is None)
+        source_markers(function, annotations(rel), prefix=lines[start-1][:span.column-1],
+                       local=local and item is None)
         if method_info:
             function.receiver = items[parent].self_def
             method_groups.setdefault(name, []).append((method_info, function))
@@ -534,19 +540,86 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=(), mir_calls=
     return inventory
 
 
-def source_markers(function, lines, *, local=False):
+@dataclass
+class SourceAnnotations:
+    comments: dict[int, str] = field(default_factory=dict)
+    previous: dict[int, int] = field(default_factory=dict)
+    inline: dict[tuple[int, int], int] = field(default_factory=dict)
+    statements: dict[int, str] = field(default_factory=dict)
+
+
+@lru_cache(maxsize=128)
+def source_annotations(text):
+    """Index complete outer attributes and standalone comments by source line."""
+    result = SourceAnnotations()
+    if "verus_spec" not in text and "//" not in text:
+        return result
+    data = text.encode()
+    lines = text.split("\n")
+    significant = []
+    for token in tokens(syntax_tree("source annotations", data)):
+        line = token["start"][1] + 1
+        if token["kind"] not in TRIVIA:
+            significant.append(token)
+        elif token["text"].startswith("//") and lines[line-1].lstrip() == token["text"]:
+            result.comments[line] = token["text"].rstrip()
+
+    spelling = [token["text"] for token in significant]
+    adjacent = {}
+    index = 0
+    while index < len(significant):
+        if spelling[index:index+2] != ["#", "["]:
+            index += 1
+            continue
+        end = balanced_end(spelling, index + 1)
+        require(end is not None, "INV-COMPILER", "unbalanced source attribute")
+        start_byte, first, column = significant[index]["start"]
+        end_byte, last, _ = significant[end]["end"]
+        first += 1
+        last += 1
+        # Adjacent attributes can share a line with each other or with the item.
+        # Use the compiler column to exclude any later item on that same line.
+        if not data[start_byte-column:start_byte].strip() or first in adjacent:
+            before = adjacent.pop(first, first - 1)
+            if end + 1 == len(significant) or significant[end+1]["start"][1] >= last:
+                result.previous[last] = before
+            elif spelling[end+1:end+3] == ["#", "["]:
+                adjacent[last] = before
+            else:
+                offset, _, width = significant[end+1]["start"]
+                # Rust-analyzer reports UTF-8 offsets, HIR counts characters.
+                length = len(data[offset-width:offset].decode())
+                result.inline[last, length] = before
+        if "verus_spec" in spelling[index+2:end]:
+            statement = data[start_byte:end_byte].decode()
+            # Keep the original refusal for comments on the claim's source line.
+            if any("//" in part or "/*" in part for part in lines[first-1:last]):
+                statement = ""
+            for line in range(first, last + 1):
+                require(line not in result.statements, "PROOF-CLAIM", "ambiguous statement line")
+                result.statements[line] = statement
+        index = end + 1
+    return result
+
+
+def source_markers(function, annotations, *, prefix="", local=False):
     # The compiler span points into the definition, including for macro
     # expansions. A regular comment keeps the engineering marker out of API docs.
+    comments, previous = annotations.comments, annotations.previous
     docs = []
-    for line in reversed(lines[:function.start-1]):
-        text = line.strip()
-        if text.startswith(("#[", "///", "#!", "//", ")]")):
-            if text.startswith(("// formal:", "// Rule —", "// Projection —")):
-                docs.append(text[3:])
-            elif local and text.startswith("/// "):
-                docs.append(text[4:])
-        else:
-            break
+    line = function.start - 1
+    if prefix.strip():
+        line = annotations.inline.get((function.start, len(prefix)), 0)
+    while line in previous or line in comments:
+        if line in previous:
+            line = previous[line]
+            continue
+        text = comments[line]
+        if text.startswith(("// formal:", "// Rule —", "// Projection —")):
+            docs.append(text[3:])
+        elif local and text.startswith("/// "):
+            docs.append(text[4:])
+        line -= 1
     if docs:
         function.docs += "\n" + "\n".join(reversed(docs))
 
@@ -632,6 +705,11 @@ def conditions(src, inventory, log, crate_name=None):
     for identity, fn in inventory.functions.items():
         functions.setdefault((fn.file, fn.start, identity.split("::")[-1]), []).append((identity, fn))
     specs = {}
+
+    @cache
+    def statements(file):
+        return source_annotations((src.parent / file).read_text().rstrip("\n")).statements
+
     local_crate = crate_name
     for block in log.split('\n(@ "')[1:]:
         head = re.match(r'(.+?):(\d+):[^\n]+\(Function\s+:name \(Fun :path ([^ )]+)', block)
@@ -677,10 +755,10 @@ def conditions(src, inventory, log, crate_name=None):
         require(calls, "PROOF-CLAIM", "missing or conditional claim " + name)
         predicate = spec_identity(calls[0])
         line = int(site[1])
-        statement = (src.parent / source_path).read_text().splitlines()[line-1].strip()
-        require(not re.search(r"requires.*\bfalse\b", statement),
+        statement = statements(source_path).get(line, "")
+        require(not re.search(r"requires.*\bfalse\b", statement, re.S),
                 "PROOF-CLAIM", "conditional claim " + name)
-        require("verus_spec(" in statement and "ensures " in statement
+        require("verus_spec(" in statement and re.search(r"\bensures\s", statement)
                 and not re.search(r"\b(?:true|false)\b|/\*|//", statement),
                 "PROOF-CLAIM", "unsupported statement " + statement)
         for identity, target in targets:

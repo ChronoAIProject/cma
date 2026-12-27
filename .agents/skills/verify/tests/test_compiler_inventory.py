@@ -88,6 +88,22 @@ class CompilerInventoryTests(unittest.TestCase):
         (crate / "src/lib.rs").write_text(code, encoding="utf-8")
         return compile_inventory(crate, Target("local_items", "lib", "src/lib.rs", "2021", list(args)))
 
+    def test_marker_before_attribute_ending_on_function_line(self):
+        with TemporaryDirectory() as folder:
+            inventory = self.inspect(Path(folder), """
+// Projection — Preserve the input.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures equivalent(
+    r, input,
+)))] pub fn copy(input: u8) -> u8 { input } pub fn other() {}
+
+// Rule — Read the count.
+#[doc = "Résumé"] #[inline] pub fn count() -> u8 { 1 }
+""")
+            functions = inventory.functions
+            self.assertIn("Projection — Preserve the input.", functions["copy"].docs)
+            self.assertNotIn("Projection", functions["other"].docs)
+            self.assertIn("Rule — Read the count.", functions["count"].docs)
+
     def test_parameter_projection_requires_a_plain_binding_in_the_function_body(self):
         with TemporaryDirectory() as folder:
             inventory = self.inspect(Path(folder), """
