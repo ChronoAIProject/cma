@@ -326,8 +326,7 @@ async fn guild_is_told_that_work_is_held_under_the_number_it_gave() {
     );
     assert_eq!(call.headers["fencing-token"], "7");
     assert_eq!(call.headers["acting-as"], GUILD_AGENT);
-    // Guild may count the work as held without waiting for its database.
-    assert_eq!(call.headers["prefer"], "respond-async");
+    assert!(!call.headers.contains_key("prefer"));
     assert!(!call.headers.contains_key("idempotency-key"));
     let body: Value = serde_json::from_str(&call.body).unwrap();
     assert_eq!(body, json!({"lease_seconds": 300, "progress": "working"}));
