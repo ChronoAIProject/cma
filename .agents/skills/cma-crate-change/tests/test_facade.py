@@ -336,6 +336,229 @@ class FacadeTests(unittest.TestCase):
             "F1 facade re-export facade::Tuple exposes adapter_lib::Cases::Tuple (owner adapter)",
         ])
 
+    def test_private_enum_prefix_and_glob_keep_the_lower_route(self):
+        facade = document("facade", [1, 2, 3, 4], [
+            {**use(1, "Cases", "lower_alias::shared::Cases", 10), "visibility": "crate"},
+            use(2, "ViaEnum", "Cases::Unit", 11),
+            {**use(3, "shared", "lower_alias::shared", 12, glob=True), "visibility": "crate"},
+            use(4, "ViaGlob", "self::Cases::Unit", 11),
+        ], {"10": summary(1, "enum", "wire", "Cases"),
+            "11": summary(1, "variant", "wire", "Cases", "Unit"),
+            "12": summary(2, "module", "adapter_lib", "shared")}, [(1, "wire"), (2, "adapter_lib")], private=True)
+        wire = document("wire", [1], [
+            item(1, "Cases", "enum", variants=[2]),
+            {**item(2, "Unit", "variant", kind="plain"), "visibility": "default"},
+        ], {"1": summary(0, "enum", "wire", "Cases"),
+            "2": summary(0, "variant", "wire", "Cases", "Unit")}, private=True)
+        adapter = document("adapter_lib", [1], [
+            item(1, "shared", "module", items=[2]),
+            use(2, "Cases", "wire::Cases", 8),
+        ], {"1": summary(0, "module", "adapter_lib", "shared"),
+            "8": summary(1, "enum", "wire", "Cases")}, [(1, "wire")], private=True)
+        inputs = {"wire": wire, "adapter_lib": adapter}
+        expected = [
+            "F1 facade re-export facade::ViaEnum exposes wire::Cases::Unit (via adapter)",
+            "F1 facade re-export facade::ViaGlob exposes wire::Cases::Unit (via adapter)",
+        ]
+        self.assertEqual(self.check(facade, inputs), expected)
+        # Remove the explicit binding; the enum qualifier now comes from a glob.
+        facade["index"]["0"]["inner"]["module"]["items"].remove(1)
+        self.assertEqual(self.check(facade, inputs), expected)
+        # An explicit direct-wire enum binding takes priority over that glob.
+        facade["index"]["1"]["inner"]["use"]["source"] = "wire::Cases"
+        facade["index"]["0"]["inner"]["module"]["items"].append(1)
+        self.assertEqual(self.check(facade, inputs), [])
+
+    def test_repeated_glob_routes_and_type_namespace_filtering(self):
+        facade = document("facade", [1, 2, 3, 4, 5], [
+            {**use(1, "first", "lower_alias::first", 10, glob=True), "visibility": "crate"},
+            {**use(2, "second", "lower_alias::second", 11, glob=True), "visibility": "crate"},
+            item(3, "Alias", "type_alias",
+                 type={"resolved_path": {"path": "Selected", "id": 12, "args": None}}),
+            item(4, "Nested", "type_alias",
+                 type={"resolved_path": {"path": "deep::Selected", "id": 12, "args": None}}),
+            use(5, "Named", "self::deep::Selected", 12),
+        ], {"10": summary(1, "module", "adapter_lib", "first"),
+            "11": summary(1, "module", "adapter_lib", "second"),
+            "12": summary(2, "struct", "wire", "Selected"),
+            "13": summary(3, "module", "std", "fmt")}, [(1, "adapter_lib"), (2, "wire"), (3, "std")],
+            private=True)
+        adapter = document("adapter_lib", [1, 2], [
+            item(1, "first", "module", items=[3, 4]),
+            item(2, "second", "module", items=[5, 6]),
+            use(3, "Selected", "wire::Selected", 8),
+            use(4, "deep", "wire::direct", 9),
+            use(5, "Selected", "wire::Selected", 8),
+            use(6, "deep", "wire::direct", 9),
+        ], {"1": summary(0, "module", "adapter_lib", "first"),
+            "2": summary(0, "module", "adapter_lib", "second"),
+            "8": summary(1, "struct", "wire", "Selected"),
+            "9": summary(1, "module", "wire", "direct")}, [(1, "wire")], private=True)
+        wire = document("wire", [1, 2], [
+            item(1, "direct", "module", items=[3]),
+            item(2, "Selected", "struct", kind="unit"),
+            use(3, "Selected", "super::Selected", 2),
+        ], {"1": summary(0, "module", "wire", "direct"),
+            "2": summary(0, "struct", "wire", "Selected")}, private=True)
+        inputs = {"wire": wire, "adapter_lib": adapter}
+        expected = [
+            "F1 facade re-export facade::Named exposes wire::Selected (via adapter)",
+            "F1 facade type-alias facade::Alias exposes wire::Selected (via adapter)",
+            "F1 facade type-alias facade::Nested exposes wire::Selected (via adapter)",
+        ]
+        self.assertEqual(self.check(facade, inputs), expected)
+        # An unrelated opaque glob cannot erase an inspectable lower candidate.
+        facade["index"]["6"] = {**use(6, "fmt", "std::fmt", 13, glob=True), "visibility": "crate"}
+        facade["index"]["0"]["inner"]["module"]["items"].append(6)
+        self.assertEqual(self.check(facade, inputs), [
+            f"F1 facade cannot resolve the glob route at facade::{name} for wire::Selected (via adapter) "
+            "using workspace rustdoc" for name in ("Alias", "Named", "Nested")
+        ])
+        # A locally defined function with the same name supplies only the
+        # value namespace and cannot displace the lower type alias.
+        facade["index"]["0"]["inner"]["module"]["items"].remove(6)
+        facade["index"]["0"]["inner"]["module"]["items"].remove(2)
+        facade["index"]["0"]["inner"]["module"]["items"].extend([7, 8])
+        facade["index"]["7"] = {**item(7, "local", "module", items=[9]), "visibility": "crate"}
+        facade["index"]["8"] = {**use(8, "local", "self::local", 7, glob=True), "visibility": "crate"}
+        facade["index"]["9"] = item(9, "Selected", "function")
+        self.assertEqual(self.check(facade, inputs), expected)
+
+    def test_named_enum_variants_block_only_their_proven_namespaces(self):
+        facade = document("facade", [1, 2, 3], [
+            use(1, "members", "lower_alias::members", 10, glob=True),
+            use(2, "Unit", "wire::Cases::Unit", 11),
+            use(3, "Record", "wire::Cases::Record", 12),
+        ], {"10": summary(1, "module", "adapter_lib", "members"),
+            "11": summary(2, "variant", "wire", "Cases", "Unit"),
+            "12": summary(2, "variant", "wire", "Cases", "Record")}, [(1, "adapter_lib"), (2, "wire")],
+            private=True)
+        adapter = document("adapter_lib", [1, 2, 3], [
+            item(1, "members", "module", items=[4, 5]),
+            item(2, "Lower", "struct", kind="unit"),
+            item(3, "LowerRecord", "struct", kind={"plain": {"fields": []}}),
+            use(4, "Unit", "super::Lower", 2),
+            use(5, "Record", "super::LowerRecord", 3),
+        ], {"1": summary(0, "module", "adapter_lib", "members"),
+            "2": summary(0, "struct", "adapter_lib", "Lower"),
+            "3": summary(0, "struct", "adapter_lib", "LowerRecord")}, private=True)
+        wire = document("wire", [1], [
+            item(1, "Cases", "enum", variants=[2, 3]),
+            {**item(2, "Unit", "variant", kind="plain"), "visibility": "default"},
+            {**item(3, "Record", "variant", kind={"struct": {"fields": []}}), "visibility": "default"},
+        ], {"1": summary(0, "enum", "wire", "Cases"),
+            "2": summary(0, "variant", "wire", "Cases", "Unit"),
+            "3": summary(0, "variant", "wire", "Cases", "Record")}, private=True)
+        inputs = {"wire": wire, "adapter_lib": adapter}
+        self.assertEqual(self.check(facade, inputs), [])
+        # A matching named forwarding import also preserves both namespaces.
+        facade["index"]["0"]["inner"]["module"]["items"].extend([4, 5])
+        facade["index"]["4"] = use(4, "Unit", "self::inner::Unit", 11)
+        facade["index"]["5"] = {**item(5, "inner", "module", items=[2]), "visibility": "crate"}
+        facade["index"]["0"]["inner"]["module"]["items"].remove(2)
+        self.assertEqual(self.check(facade, inputs), [])
+        # A record variant cannot shadow a competing tuple constructor.
+        adapter["index"]["3"]["inner"]["struct"]["kind"] = {"tuple": [6]}
+        adapter["index"]["6"] = item(6, "0", "struct_field")
+        self.assertEqual(self.check(facade, inputs), [
+            "F1 facade re-export facade::Record exposes adapter_lib::LowerRecord (owner adapter)",
+        ])
+        wire["index"]["2"]["attrs"] = ["non_exhaustive"]
+        self.assertEqual(self.check(facade, inputs), [
+            "F1 facade re-export facade::Record exposes adapter_lib::LowerRecord (owner adapter)",
+            "F1 facade re-export facade::Unit exposes adapter_lib::Lower (owner adapter)",
+        ])
+
+    def test_local_tuple_constructor_visibility_controls_shadowing(self):
+        facade = document("facade", [1, 2, 3], [
+            use(1, "members", "lower_alias::members", 10, glob=True),
+            {**item(2, "inner", "module", items=[4]), "visibility": "crate"},
+            use(3, "Seq", "self::inner::Seq", 4),
+            item(4, "Seq", "struct", kind={"tuple": [5]}),
+            {**item(5, "0", "struct_field"), "visibility": "crate"},
+        ], {"4": summary(0, "struct", "facade", "inner", "Seq"),
+            "10": summary(1, "module", "adapter_lib", "members")}, [(1, "adapter_lib")], private=True)
+        adapter = document("adapter_lib", [1, 2], [
+            item(1, "members", "module", items=[3]),
+            item(2, "Lower", "struct", kind={"tuple": [4]}),
+            use(3, "Seq", "super::Lower", 2),
+            item(4, "0", "struct_field"),
+        ], {"1": summary(0, "module", "adapter_lib", "members"),
+            "2": summary(0, "struct", "adapter_lib", "Lower")}, private=True)
+        inputs = {"adapter_lib": adapter}
+        self.assertEqual(self.check(facade, inputs), [])
+        # The private field is restricted to the inner module, so its parent
+        # can import the type but cannot import its constructor.
+        facade["index"]["5"]["visibility"] = {"restricted": {"parent": 2, "path": "::inner"}}
+        self.assertEqual(self.check(facade, inputs), [
+            "F1 facade re-export facade::Seq exposes adapter_lib::Lower (owner adapter)",
+        ])
+        # A direct declaration in the parent always binds its private ctor.
+        facade["index"]["0"]["inner"]["module"]["items"] = [1, 4]
+        facade["index"]["2"]["inner"]["module"]["items"] = []
+        facade["index"]["5"]["visibility"] = {"restricted": {"parent": 0, "path": "::"}}
+        self.assertEqual(self.check(facade, inputs), [])
+
+    def test_nonexhaustive_attribute_and_private_lower_constructor(self):
+        facade = document("facade", [1, 2], [
+            use(1, "members", "lower_alias::members", 10, glob=True),
+            use(2, "Seq", "wire::Seq", 11),
+        ], {"10": summary(1, "module", "adapter_lib", "members"),
+            "11": summary(2, "struct", "wire", "Seq")}, [(1, "adapter_lib"), (2, "wire")], private=True)
+        adapter = document("adapter_lib", [1, 2], [
+            item(1, "members", "module", items=[3]),
+            item(2, "Lower", "struct", kind={"tuple": [4]}),
+            use(3, "Seq", "super::Lower", 2),
+            item(4, "0", "struct_field"),
+        ], {"1": summary(0, "module", "adapter_lib", "members"),
+            "2": summary(0, "struct", "adapter_lib", "Lower")}, private=True)
+        wire = document("wire", [1], [
+            {**item(1, "Seq", "struct", kind={"tuple": [2]}), "attrs": ["non_exhaustive"]},
+            item(2, "0", "struct_field"),
+        ], {"1": summary(0, "struct", "wire", "Seq")}, private=True)
+        inputs = {"wire": wire, "adapter_lib": adapter}
+        self.assertEqual(self.check(facade, inputs), [
+            "F1 facade re-export facade::Seq exposes adapter_lib::Lower (owner adapter)",
+        ])
+        # A lower constructor with a private field cannot reach a public client.
+        # The explicit type-only binding can therefore hide the entire glob.
+        adapter["index"]["4"]["visibility"] = "crate"
+        self.assertEqual(self.check(facade, inputs), [])
+        adapter["index"]["4"]["visibility"] = "public"
+        wire["index"]["1"]["attrs"] = []
+        self.assertEqual(self.check(facade, inputs), [])
+
+    def test_nonexhaustive_variant_glob_keeps_only_public_bindings(self):
+        facade = document("facade", [1, 2], [
+            use(1, "Cases", "lower_alias::Cases", 10, glob=True),
+            item(2, "Later", "type_alias", type={"primitive": "u8"}),
+        ], {"10": summary(1, "enum", "adapter_lib", "Cases")}, [(1, "adapter_lib")], private=True)
+        adapter = document("adapter_lib", [1], [
+            item(1, "Cases", "enum", variants=[2, 3]),
+            {**item(2, "Later", "variant", kind={"tuple": []}),
+             "visibility": "default", "attrs": ["non_exhaustive"]},
+            {**item(3, "Available", "variant", kind="plain"), "visibility": "default"},
+        ], {"1": summary(0, "enum", "adapter_lib", "Cases"),
+            "2": summary(0, "variant", "adapter_lib", "Cases", "Later"),
+            "3": summary(0, "variant", "adapter_lib", "Cases", "Available")}, private=True)
+        self.assertEqual(self.check(facade, {"adapter_lib": adapter}), [
+            "F1 facade re-export facade::Available exposes adapter_lib::Cases::Available (owner adapter)",
+        ])
+        adapter["index"]["2"]["attrs"] = []
+        self.assertEqual(self.check(facade, {"adapter_lib": adapter}), [
+            "F1 facade re-export facade::Available exposes adapter_lib::Cases::Available (owner adapter)",
+            "F1 facade re-export facade::Later exposes adapter_lib::Cases::Later (owner adapter)",
+        ])
+
+    def test_lower_route_to_nonworkspace_definition_reports_its_route(self):
+        facade = document("facade", [1, 2], [
+            use(1, "Indirect", "::lower_alias::Shared", 10),
+            use(2, "Direct", "::third_party::Shared", 10),
+        ], {"10": summary(1, "struct", "third_party", "Shared")}, [(1, "third_party")], private=True)
+        self.assertEqual(self.check(facade), [
+            "F1 facade re-export facade::Indirect exposes third_party::Shared (via adapter)",
+        ])
+
     def test_ordinary_nonworkspace_exports_do_not_fail_the_facade_check(self):
         facade = document("facade", [1, 2, 3], [
             use(1, "Formatting", "std::fmt", 7),

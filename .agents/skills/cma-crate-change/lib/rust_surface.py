@@ -301,20 +301,34 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
         choices = aliases[lib_to_pkg[crate_library(data)]].get(alias, set())
         return next(iter(choices)) if len(choices) == 1 else None
 
+    def lower_origin(pkg):
+        return (pkg, False) if pkg in lower_pkgs else None
+
+    def combined_route(routes, opaque=False):
+        # A known lower candidate is a definite route only when every
+        # possible provider crosses a lower layer.
+        selected = next((route for route in routes if route), None)
+        if selected:
+            return selected[0], opaque or any(route is None or route[1] for route in routes)
+        return None
+
     def record(kind, path, data, item_id, spelling, via, uncertain=False):
         def_pkg, def_path = owner(data, item_id)
         pkg = None
         if def_pkg in lower_pkgs:
             pkg = def_pkg
         elif via:
-            pkg = via
+            pkg = via[0]
         elif def_pkg is not None and def_pkg not in allowed_reachable:
             pkg = def_pkg
         if pkg:
             exported = f"{name}::{'::'.join(path)}"
-            reason = "via" if def_pkg is not None and pkg != def_pkg else "owner"
+            reason = "via" if pkg != def_pkg and (def_pkg is not None or def_path) else "owner"
             target = f"{def_path or spelling} ({reason} {pkg})"
-            if uncertain:
+            if via and via[1] and def_pkg not in lower_pkgs:
+                findings.add(f"F1 facade cannot resolve the glob route at {exported} "
+                             f"for {target} using workspace rustdoc")
+            elif uncertain:
                 findings.add(f"F1 facade cannot resolve the glob collision at {exported} "
                              f"for {target} using workspace rustdoc")
             else:
@@ -328,7 +342,7 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
         seen = seen | {identity}
         module = parent(data, item)
         for item_id, spelling in _rustdoc_type_paths(item["inner"]["type_alias"]):
-            route = via or lower_route(data, module, spelling, expected=definition_identity(data, item_id))
+            route = via or lower_route(data, module, spelling, expected=definition_identity(data, item_id), namespace="type")
             if record("type-alias", path, data, item_id, spelling, route, uncertain):
                 continue
             key = str(item_id)
@@ -373,12 +387,12 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
                 explicit.setdefault(exported, []).append(item)
         return explicit, globs
 
-    def module_binding(data, item):
-        if "module" in item["inner"]:
+    def scope_binding(data, item):
+        if item["inner"].keys() & {"module", "enum"}:
             return data, item
         if use := item["inner"].get("use"):
             other, target = definition(data, use["id"])
-            if target and "module" in target["inner"]:
+            if target and target["inner"].keys() & {"module", "enum"}:
                 return other, target
         if ext := item["inner"].get("extern_crate"):
             pkg = dependency(data, ext["rename"] or ext["name"])
@@ -387,7 +401,7 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
                 return other, root(other)
         return data, None
 
-    def named_module(data, module, part, skip):
+    def named_scope(data, module, part, skip):
         if module is None:
             return None
         explicit, _ = bindings(crate_library(data), module["id"])
@@ -395,56 +409,70 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
             if (crate_library(data), item["id"]) == skip:
                 continue
             inner = item["inner"]
-            if "module" in inner or "extern_crate" in inner:
+            if inner.keys() & {"module", "enum", "extern_crate"}:
                 return item
             if use := inner.get("use"):
                 key = str(use["id"])
-                if (data["paths"].get(key, {}).get("kind") == "module"
-                        or "module" in data["index"].get(key, {}).get("inner", {})):
+                if (data["paths"].get(key, {}).get("kind") in {"module", "enum"}
+                        or data["index"].get(key, {}).get("inner", {}).keys() & {"module", "enum"}):
                     return item
         return None
 
     def providing_globs(data, globs, part, seen, *, skip=None, namespace=None):
         lib = crate_library(data)
         providers = []
+        opaque = False
         for glob in globs:
             identity = (lib, glob["id"])
             if identity == skip or identity in seen:
                 continue
             other, target = definition(data, glob["inner"]["use"]["id"])
             if not target or not target["inner"].keys() & {"module", "enum"}:
-                return None
+                opaque = True
+                continue
             _, possible = module_namespaces(other, target, part, frozenset(), public_only=True)
             if possible and (namespace is None or namespace in possible):
                 providers.append((glob, other, target))
-        return providers
+        return providers, opaque
 
-    def module_from_globs(data, module, part, skip, seen):
-        """Find a module supplied by a unique, inspectable glob in this scope."""
+    def scope_from_globs(data, module, part, skip, seen):
+        """Locate a common module or enum supplied by inspectable globs."""
         lib = crate_library(data)
         explicit, globs = bindings(lib, module["id"])
         for binding in explicit.get(part, []):
             if (lib, binding["id"]) != skip and "type" in namespaces(data, binding)[1]:
                 return None
 
-        providers = providing_globs(data, globs, part, seen, skip=skip, namespace="type")
-        if not providers or len(providers) != 1:
-            return None
-        (glob, other, target), = providers
-        if "module" not in target["inner"]:
-            return None
-        route = ((data, module, glob),)
-        local = named_module(other, target, part, skip)
-        if local:
-            if local["visibility"] != "public":
+        providers, opaque = providing_globs(data, globs, part, seen, skip=skip, namespace="type")
+        scopes = []
+        routes = []
+        for glob, other, target in providers:
+            if "module" not in target["inner"]:
                 return None
-            selected, submodule = module_binding(other, local)
-            if submodule:
-                return selected, submodule, route + ((other, target, local),)
-        elif resolved := module_from_globs(other, target, part, skip, seen | {(lib, glob["id"])}):
-            selected, submodule, through = resolved
-            return selected, submodule, route + through
-        return None
+            identity = (lib, glob["id"])
+            route = binding_route(data, module, glob, seen)
+            local = named_scope(other, target, part, skip)
+            if local:
+                if local["visibility"] != "public":
+                    return None
+                selected, scope = scope_binding(other, local)
+                if not scope:
+                    return None
+                route = route or binding_route(other, target, local, seen | {identity})
+            elif resolved := scope_from_globs(other, target, part, skip, seen | {identity}):
+                selected, scope, through = resolved
+                route = route or through
+            else:
+                return None
+            scopes.append((selected, scope))
+            routes.append(route)
+
+        if not scopes:
+            return None
+        selected, scope = scopes[0]
+        if any(other is not selected or target["id"] != scope["id"] for other, target in scopes):
+            return None
+        return selected, scope, combined_route(routes, opaque)
 
     def path_scope(data, module, spelling, skip=None, seen=frozenset(), *, trace=True):
         """Locate the containing module of a simple path and track its lower-layer route."""
@@ -464,18 +492,17 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
 
         via = None
         for pos, part in enumerate(parts[:-1]):
-            local = named_module(data, module, part, skip)
+            local = named_scope(data, module, part, skip)
             if local:
                 if trace:
                     via = via or binding_route(data, module, local, seen)
-                data, module = module_binding(data, local)
-            elif trace and module is not None and (resolved := module_from_globs(data, module, part, skip, seen)):
+                data, module = scope_binding(data, local)
+            elif trace and module is not None and (resolved := scope_from_globs(data, module, part, skip, seen)):
                 data, module, route = resolved
-                for context, scope, binding in route:
-                    via = via or binding_route(context, scope, binding, seen)
+                via = via or route
             elif pos == 0 and (rooted or implicit):
                 pkg = dependency(data, part)
-                via = pkg if pkg in lower_pkgs else None
+                via = lower_origin(pkg)
                 other = document(library(packages[pkg])) if pkg else None
                 data, module = (other, root(other)) if other else (data, None)
             else:
@@ -490,30 +517,30 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
             return None
         if ext := item["inner"].get("extern_crate"):
             pkg = dependency(data, ext["rename"] or ext["name"])
-            return pkg if pkg in lower_pkgs else None
+            return lower_origin(pkg)
         if use := item["inner"].get("use"):
             pkg, _ = owner(data, use["id"])
             if pkg in lower_pkgs:
-                return pkg
+                return lower_origin(pkg)
             return lower_route(data, module, use["source"], identity, seen | {identity},
                                expected=definition_identity(data, use["id"]))
         return None
 
-    def lower_route(data, module, spelling, skip=None, seen=frozenset(), *, expected=None):
+    def lower_route(data, module, spelling, skip=None, seen=frozenset(), *, expected=None, namespace=None):
         other, scope, leaf, via = path_scope(data, module, spelling, skip, seen)
         if via:
             return via
-        if scope and (route := member_route(other, scope, leaf, skip, seen, expected)):
+        if scope and (route := member_route(other, scope, leaf, skip, seen, expected, namespace)):
             return route
         # A re-export can import an extern crate root by itself.
         if "::" not in spelling.removeprefix("::"):
-            if named_module(data, module, leaf, skip) is None or spelling.startswith("::"):
+            if named_scope(data, module, leaf, skip) is None or spelling.startswith("::"):
                 pkg = dependency(data, leaf)
                 if pkg in lower_pkgs:
-                    return pkg
+                    return lower_origin(pkg)
         return None
 
-    def member_route(data, module, exported, skip, seen, expected):
+    def member_route(data, module, exported, skip, seen, expected, namespace):
         lib = crate_library(data)
         explicit, globs = bindings(lib, module["id"])
         matched = False
@@ -524,19 +551,23 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
             actual = definition_identity(data, use["id"] if use else item["id"])
             if expected and actual and actual != expected:
                 continue
+            if namespace and namespace not in namespaces(data, item)[1]:
+                continue
             matched = True
             if route := binding_route(data, module, item, seen):
                 return route
         if matched:
             return None
-        # A known, uniquely providing glob can forward a named import. If
-        # the source only documents candidates, leave that join to review.
-        providers = providing_globs(data, globs, exported, seen)
-        if providers and len(providers) == 1:
-            (glob, other, target), = providers
-            return (binding_route(data, module, glob, seen)
-                    or member_route(other, target, exported, skip, seen | {(lib, glob["id"])}, expected))
-        return None
+        # Repeated imports of the same definition can be valid. Require a
+        # lower route for every inspectable provider, and report a known
+        # lower candidate with an unresolved alternative as an open route.
+        providers, opaque = providing_globs(data, globs, exported, seen, skip=skip, namespace=namespace)
+        routes = [
+            binding_route(data, module, glob, seen)
+            or member_route(other, target, exported, skip, seen | {(lib, glob["id"])}, expected, namespace)
+            for glob, other, target in providers
+        ]
+        return combined_route(routes, opaque)
 
     namespaces_unknown = (frozenset(), frozenset({"type", "value", "macro"}))
 
@@ -546,6 +577,55 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
 
     def public_field(data, field):
         return data["index"].get(str(field), {}).get("visibility") == "public"
+
+    def known_constructor_attributes(item):
+        # Format 61 uses strings for unit attributes (e.g. non_exhaustive)
+        # and objects for attributes with payloads.
+        return all(attr == "non_exhaustive" or
+                   (isinstance(attr, dict) and str(attr.get("other", "")).startswith("#[doc("))
+                   for attr in item.get("attrs", []))
+
+    def non_exhaustive(item):
+        return "non_exhaustive" in item.get("attrs", [])
+
+    def field_visible(data, field, scope, caller, module):
+        row = data["index"].get(str(field))
+        if row is None:
+            return None
+        visibility = row["visibility"]
+        if visibility == "public":
+            return True
+        if data is not caller:
+            return False
+        if visibility == "crate":
+            return True
+        if visibility == "default":
+            enclosing = scope["id"]
+        elif isinstance(visibility, dict) and "restricted" in visibility:
+            enclosing = visibility["restricted"]["parent"]
+        else:
+            return None
+        while module is not None:
+            if module["id"] == enclosing:
+                return True
+            module = parent(data, module)
+        return False
+
+    def constructor_visible(data, item, scope, caller, module):
+        if not known_constructor_attributes(item):
+            return None
+        if non_exhaustive(item) and data is not caller:
+            return False
+        body = item["inner"]["struct"]
+        if body["kind"] == "unit":
+            return True
+        fields = tuple_fields(body)
+        if fields is None:
+            return False
+        visibility = [field_visible(data, field, scope, caller, module) for field in fields]
+        if False in visibility:
+            return False
+        return None if None in visibility else True
 
     def definition_namespaces(data, item):
         kind, body = next(iter(item["inner"].items()))
@@ -558,7 +638,7 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
             public_constructor = shape == "unit" or (fields is not None and all(
                 public_field(data, field) for field in fields))
             if (public_constructor and item["visibility"] == "public"
-                    and all(str(attr.get("other", "")).startswith("#[doc(") for attr in item.get("attrs", []))):
+                    and known_constructor_attributes(item)):
                 return both, both
             return {"type"}, both
         if kind == "variant":
@@ -566,7 +646,7 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
             if isinstance(shape, dict) and "struct" in shape:
                 return {"type"}, {"type"}
             both = {"type", "value"}
-            if all(str(attr.get("other", "")).startswith("#[doc(") for attr in item.get("attrs", [])):
+            if known_constructor_attributes(item):
                 return both, both
             return {"type"}, both
         if kind in {"module", "extern_crate", "type_alias", "enum", "union", "trait", "trait_alias"}:
@@ -588,10 +668,12 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
         certain_blocked = set()
         possible_blocked = set()
         for binding in explicit.get(name, []):
-            has, may = namespaces(data, binding, seen)
+            has, may = blocker_namespaces(data, binding, seen)
             certain_blocked.update(has)
             possible_blocked.update(may)
             if not public_only or binding["visibility"] == "public" or "enum" in module["inner"]:
+                if public_only:
+                    has, may = public_namespaces(data, binding, has, may)
                 certain.update(has)
                 possible.update(may)
 
@@ -615,6 +697,10 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
 
     def namespaces(data, binding, seen=frozenset()):
         """Return the certain and possible namespaces for a rustdoc binding."""
+        identity = (crate_library(data), binding["id"])
+        if identity in seen:
+            return namespaces_unknown
+        seen = seen | {identity}
         use = binding["inner"].get("use")
         if not use:
             return definition_namespaces(data, binding)
@@ -629,12 +715,10 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
             return {key}, {key}
         if kind in {"module", "type_alias", "enum", "union", "trait", "trait_alias"}:
             return {"type"}, {"type"}
-        if not item or "variant" in item["inner"]:
-            # A named import of a variant may have lost a namespace on
-            # an earlier export. The enum definition alone cannot prove it.
+        if not item:
             return namespaces_unknown
         has, may = definition_namespaces(other, item)
-        if "struct" not in item["inner"] or may == {"type"}:
+        if not item["inner"].keys() & {"struct", "variant"} or may == {"type"}:
             return has, may
 
         module = parent(data, binding)
@@ -647,7 +731,7 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
                 return namespaces_unknown
             if not rooted and (not data["includes_private"] or module is None):
                 return namespaces_unknown
-            if not rooted and named_module(data, module, head, None) is None:
+            if not rooted and named_scope(data, module, head, None) is None:
                 _, maybe_local = module_namespaces(data, module, head, seen, public_only=False)
                 if "type" in maybe_local:
                     return namespaces_unknown
@@ -661,18 +745,55 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
         # In a forwarding module, require proof that a namespace survives;
         # another definition's namespace cannot prove this item's constructor.
         if any(child["id"] == item["id"] and source is other for child in explicit.get(leaf, [])):
+            if "variant" in item["inner"]:
+                if non_exhaustive(item) and other is not data:
+                    return {"type"}, {"type"}
+                return has, may
+            visible = constructor_visible(other, item, scope, data, module)
+            if visible is not None:
+                exact = {"type", "value"} if visible else {"type"}
+                return exact, exact
             selected, possible = module_namespaces(source, scope, leaf, seen, public_only=True)
-            fields = tuple_fields(item["inner"]["struct"])
-            if source is not data and fields is not None and any(
-                    not public_field(source, field) for field in fields):
-                may = {"type"}
             return has & selected, may & possible
+        if "variant" in item["inner"]:
+            # The variant's definition alone does not prove it was imported
+            # in both namespaces. A matching explicit forwarding binding can
+            # establish exactly which ones it carries.
+            for child in explicit.get(leaf, []):
+                if forwarded := child["inner"].get("use"):
+                    target_data, target = definition(source, forwarded["id"])
+                    if target_data is other and target and target["id"] == item["id"]:
+                        selected = namespaces(source, child, seen)
+                        return public_namespaces(source, child, *selected) if source is not data else selected
         if source["includes_private"]:
             _, possible = module_namespaces(source, scope, leaf, seen, public_only=True)
             # The Rustdoc item confirms the type for a plain struct. For a
             # constructor-bearing struct the row can instead be value-only.
             return set(), may & possible or may
         return namespaces_unknown
+
+    def blocker_namespaces(data, binding, seen=frozenset()):
+        # A definition in this scope binds its constructor even when a
+        # downstream caller cannot access it. It still shadows a glob.
+        if body := binding["inner"].get("struct"):
+            if known_constructor_attributes(binding) and (body["kind"] == "unit" or tuple_fields(body) is not None):
+                return {"type", "value"}, {"type", "value"}
+        return namespaces(data, binding, seen)
+
+    def public_namespaces(data, binding, certain, possible):
+        # A tuple constructor with a restricted field cannot be a public
+        # re-export even when an import within its defining crate sees it.
+        use = binding["inner"].get("use")
+        other, item = definition(data, use["id"]) if use else (data, binding)
+        if item and item["inner"].keys() & {"struct", "variant"} and non_exhaustive(item):
+            return certain - {"value"}, possible - {"value"}
+        if item and (body := item["inner"].get("struct")):
+            fields = tuple_fields(body)
+            if fields is not None and any(
+                    (row := other["index"].get(str(field))) is not None and row["visibility"] != "public"
+                    for field in fields):
+                return certain - {"value"}, possible - {"value"}
+        return certain, possible
 
     def glob_shadow(data, child, exported, blockers):
         # Explicit bindings take precedence only in the namespaces they
@@ -681,12 +802,12 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
         possible_winners = set()
         for other, explicit in blockers:
             for binding in explicit.get(exported, []):
-                certain, possible = namespaces(other, binding)
+                certain, possible = blocker_namespaces(other, binding)
                 certain_winners.update(certain)
                 possible_winners.update(possible)
         if not possible_winners:
             return False, False
-        certain, possible = namespaces(data, child)
+        certain, possible = public_namespaces(data, child, *namespaces(data, child))
         if possible <= certain_winners:
             return True, False
         uncertain = certain <= possible_winners and bool(possible & possible_winners)
@@ -704,7 +825,7 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
         entry = data["paths"].get(key, {})
         if body["is_glob"]:
             owner_pkg, _ = owner(data, body["id"])
-            route = route or (owner_pkg if owner_pkg in lower_pkgs else None)
+            route = route or lower_origin(owner_pkg)
             other, target = definition(data, body["id"])
             if target and "module" in target["inner"]:
                 walk_module(other, target, path[:-1], seen, blockers, uncertain, route)
@@ -754,10 +875,10 @@ def facade_reexports(name, doc, packages, directions, layers, workspace=None):
                 elif kind == "extern_crate":
                     spelling = body["rename"] or body["name"]
                     pkg = dependency(data, spelling)
-                    route = via or (pkg if pkg in lower_pkgs else None)
+                    route = via or lower_origin(pkg)
                     if record("re-export", path, data, None, spelling, route, uncertain):
                         continue
-                    other, target = module_binding(data, child)
+                    other, target = scope_binding(data, child)
                     if target:
                         walk_module(other, target, path, seen, uncertain_parent=uncertain)
                     elif pkg:
