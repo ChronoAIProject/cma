@@ -141,6 +141,25 @@ the complete refusal table.
 .agents/skills/verify/verify explain INV-UNMARKED
 ```
 
+## Compare findings during a refactor
+
+When a workspace check stops early, keep its exit code and list the checks
+that did not run. Reproduce the failing phase on the target commit in a
+separate checkout with the same checker, policy, tool versions and options.
+Keep the target source and dependency graph intact. If you cannot make a
+comparable run, leave the finding unresolved.
+
+Match each finding to its rule and the underlying dependency, source or
+call site on both revisions. Check changed inputs and moved code, including
+repeated findings. Counts alone cannot show whether a problem is new.
+Record what remains, what the change resolves and what it adds or worsens.
+
+Continue with the affected packages’ individual phases above and run the
+relevant tests. Track each existing finding with the crate responsible for
+resolving it. Keep review requests and the failed workspace result visible.
+Rerun the full check after the fixes. Only a complete run can qualify the
+change.
+
 ## Report the result for review
 
 Put the tested revision, base, selected checks and review items in the pull

@@ -216,6 +216,11 @@ not support nested skill calls.
 .agents/skills/implement/implement --base "$base" --json
 ```
 
+If a workspace check stops a refactor, [compare the findings with the
+target](../verify/SKILL.md#compare-findings-during-a-refactor). Continue the
+split and the affected crates’ checks while you track existing findings.
+Fix any new or worsened finding in this change.
+
 Fix failures in their owning code or input and repeat verification. A
 diagnostic phase alone cannot qualify a change. Preserve the review items
 on exit 3 and follow [reporting](../verify/SKILL.md#report-the-result-for-review).
