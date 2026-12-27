@@ -77,9 +77,13 @@ def prior_coverage(tree, packages):
     return {matches[0]: rows}
 
 
-def own_tables(checkout, packages):
+def own_tables(checkout, packages, *, names=None):
     expected = {package_path(package) / "formal/coverage.tsv" for package in packages.values()}
-    paths = set(checkout.git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "api").stdout.split("\0"))
+    roots = ["api"] if names is None else [
+        package_path(packages[name]).relative_to(checkout.root).as_posix() for name in sorted(names)
+    ]
+    paths = checkout.git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *roots)
+    paths = set(paths.stdout.split("\0"))
     for rel in sorted(paths):
         path = checkout.root / rel
         if path.name == "coverage.tsv" and path.is_file():
@@ -92,6 +96,7 @@ class Session:
         self.packages = packages
         self.selection = selection
         self.mode = mode
+        self.scoped_names = frozenset(selection.crates) if mode == "crate-comparison" else None
         self.writing = write
         self.stack = ExitStack()
         self.report = Review()
@@ -112,8 +117,8 @@ class Session:
         self.stack.close()
 
     def configure(self):
-        own_tables(self.checkout, self.packages)
-        self.current_registry = read_registry(self.checkout.skill / "data/accepted.tsv")
+        own_tables(self.checkout, self.packages, names=self.scoped_names)
+        self.current_registry = read_registry(self.checkout.skill / "data/accepted.tsv", names=self.scoped_names)
         if self.selection.base:
             self.previous_tree = self.stack.enter_context(snapshot(
                 self.checkout, self.selection.base, exact=self.mode == "crate-comparison"))
@@ -121,7 +126,7 @@ class Session:
             old_registry = self.previous_tree / (self.checkout.skill / "data/accepted.tsv").relative_to(self.checkout.root)
             old_skill = self.previous_tree / self.checkout.skill.relative_to(self.checkout.root)
             if old_skill.exists() or old_skill.is_symlink():
-                self.old_registry = read_registry(old_registry)
+                self.old_registry = read_registry(old_registry, names=self.scoped_names)
             else:
                 self.prior_tables = prior_coverage(self.previous_tree, self.old_members)
         for name in sorted(self.current_registry.keys() | self.old_registry.keys()):
@@ -202,7 +207,10 @@ class Session:
                                                old_rows, (prepared, controls), claims)
             except (Refusal, OSError, ValueError) as error:
                 self.errors.append(error)
-        for name in sorted(self.old_members.keys() - self.packages.keys()):
+        removed = self.old_members.keys() - self.packages.keys()
+        if self.scoped_names is not None:
+            removed &= self.scoped_names
+        for name in sorted(removed):
             path = package_path(self.old_members[name]).relative_to(self.previous_tree).as_posix()
             self.report.entries.append({"code": "RULE-REMOVED", "crate": name, "function": "",
                                         "kind": "crate removed", "old": name, "new": "", "file": path, "line": 1})

@@ -10,7 +10,7 @@ import models
 import product
 import registered_checks
 from refusals import Refusal, diagnostic, require
-from scope import Selection, changed, select
+from scope import Selection, changed_against_tree, select
 
 PHASES = ("boundaries", "inventory", "proofs", "boundary-tests", "mutation",
           "agreement", "exploration", "locks", "models", "review", "product")
@@ -50,7 +50,7 @@ def crate_plan(checkout, args):
     packages = checkout.metadata()
     name = args.only_crate
     require(name in packages, "CLI-OPTIONS", f"Unknown package: {name}")
-    paths, _ = changed(checkout, base)
+    paths = changed_against_tree(checkout, base)
     selection = Selection(base, checkout.revision("HEAD"), sorted(paths), [name], [name], [], False,
                           "single-package comparison diagnostic")
     phases = [{"id": phase, "required": phase in CRATE_PHASES, "reason": None} for phase in PHASES]

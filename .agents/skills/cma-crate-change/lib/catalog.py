@@ -10,9 +10,11 @@ PRIOR = [key for key in ORIGINAL if key != "lines"] + ["crates", "kind"]
 COVERAGE = PRIOR[:-1] + ["boundary", "kind"]
 
 
-def read_registry(path):
+def read_registry(path, *, names=None):
     require(path.is_file(), "ACCEPT-ENTRY", f"Missing acceptance registry {path.name}")
     rows = table(path, ACCEPTED)
+    if names is not None:
+        rows = [row for row in rows if row["crate"] in names]
     by_name = {row["crate"]: row for row in rows}
     require(len(rows) == len(by_name), "ACCEPT-ENTRY", "Duplicate accepted crate")
     for name, row in by_name.items():

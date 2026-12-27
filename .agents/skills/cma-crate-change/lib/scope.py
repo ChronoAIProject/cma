@@ -51,17 +51,35 @@ def snapshot(checkout, revision, *, exact=False):
         yield Path(directory)
 
 
-def changed(checkout, base):
-    raw = checkout.git("diff", "--raw", "--no-renames", "-z", base, "--").stdout
+def changed(checkout, base, *, env=None):
+    raw = checkout.git("diff", "--raw", "--no-renames", "-z", base, "--", env=env).stdout
     fields = raw.split("\0")
     require(fields.pop() == "" and len(fields) % 2 == 0, "INPUT-FORMAT", "Invalid Git diff records")
-    paths = set(checkout.git("ls-files", "--others", "--exclude-standard", "-z").stdout.split("\0")) - {""}
+    paths = set(checkout.git("ls-files", "--others", "--exclude-standard", "-z", env=env).stdout.split("\0")) - {""}
     wide = bool(paths)
     for header, path in zip(fields[::2], fields[1::2]):
         old, new, _, _, status = header.split()
         wide = wide or status != "M" or old != ":" + new or new not in {"100644", "100755"}
         paths.add(path)
     return paths, wide
+
+
+def changed_against_tree(checkout, base):
+    # Seed a private index with the base so a file already in that tree is
+    # compared by content even when it is untracked in the checkout's index.
+    with TemporaryDirectory(prefix="cma-tree-index-") as directory:
+        env = checkout.environment()
+        env["GIT_INDEX_FILE"] = str(Path(directory) / "index")
+        checkout.git("read-tree", base, env=env)
+        paths, _ = changed(checkout, base, env=env)
+
+    # Files added to the checkout's index can be ignored by the scratch
+    # index. Include those that are actually present in the working tree.
+    additions = checkout.git("diff", "--cached", "--no-renames", "--name-only",
+                             "--diff-filter=A", "-z", base, "--").stdout
+    paths.update(path for path in additions.split("\0") if path
+                 and ((checkout.root / path).exists() or (checkout.root / path).is_symlink()))
+    return paths
 
 
 class Graph:

@@ -1,5 +1,6 @@
 """Regression controls for marker, scope and required-suite qualification."""
 
+from contextlib import nullcontext
 import csv
 import json
 from pathlib import Path
@@ -83,7 +84,7 @@ class ContractTests(unittest.TestCase):
         options = ["--only-crate", "sample", "--base", "HEAD"]
         checkout = SimpleNamespace(tree=lambda ref: "tree", metadata=lambda: {"sample": {}},
                                    revision=lambda ref: "head")
-        with patch.object(pipeline, "changed", return_value=([], [])):
+        with patch.object(pipeline, "changed_against_tree", return_value=set()):
             result, _, _ = pipeline.plan(checkout, parser().parse_args(["plan", *options]))
         self.assertEqual(result["mode"], "crate-comparison")
         self.assertEqual(result["qualification"], "crate-plan")
@@ -95,6 +96,88 @@ class ContractTests(unittest.TestCase):
                     with self.assertRaises(Refusal) as error:
                         pipeline.plan(None, args)
                     self.assertEqual(error.exception.code, "CLI-OPTIONS")
+
+    def test_tree_plan_does_not_report_unchanged_untracked_base_paths(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            checkout = Checkout(root / ".agents/skills/cma-crate-change")
+            checkout.git("init", "-q")
+            (root / ".gitignore").write_text("*.ignored\n")
+            source = root / "source.rs"
+            source.write_text("fn retained() {}\n")
+            checkout.git("add", "--", ".gitignore", source.name)
+            base = checkout.git("write-tree").stdout.strip()
+            checkout.git("rm", "--cached", "--", source.name)
+            args = parser().parse_args(["plan", "--base", base, "--only-crate", "sample"])
+            with (patch.object(Checkout, "metadata", return_value={"sample": {}}),
+                  patch.object(Checkout, "revision", return_value="head")):
+                result, _, _ = pipeline.plan(checkout, args)
+                self.assertEqual(result["selection"]["paths"], [])
+                source.write_text("fn changed() {}\n")
+                (root / "staged.ignored").write_text("tracked\n")
+                (root / "untracked.rs").write_text("fn added() {}\n")
+                checkout.git("add", "-f", "--", "staged.ignored")
+                index_before = checkout.git("write-tree").stdout
+                result, _, _ = pipeline.plan(checkout, args)
+                self.assertEqual(result["selection"]["paths"], ["source.rs", "staged.ignored", "untracked.rs"])
+                self.assertEqual(checkout.git("write-tree").stdout, index_before)
+
+    def test_single_crate_inventory_ignores_a_table_in_another_crate(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            checkout = Checkout(root / ".agents/skills/cma-crate-change")
+            checkout.git("init", "-q")
+            registry = checkout.skill / "data/accepted.tsv"
+            registry.parent.mkdir(parents=True)
+            registry.write_text("crate\tboundary-test\tproved\tmodels\n")
+            packages = {name: {"manifest_path": str(root / "api/crates" / name / "Cargo.toml")}
+                        for name in ("sample", "other")}
+            selected = SimpleNamespace(base=None, crates=["sample"])
+            misplaced = root / "api/crates/other/tests/coverage.tsv"
+            misplaced.parent.mkdir(parents=True)
+            misplaced.write_text("control\n")
+
+            Session(checkout, packages, selected, "crate-comparison").configure()
+            with self.assertRaisesRegex(Refusal, "Misplaced table api/crates/other/") as error:
+                Session(checkout, packages, selected, "comparison").configure()
+            self.assertEqual(error.exception.code, "TABLE-LOCATION")
+            selected_table = root / "api/crates/sample/tests/coverage.tsv"
+            selected_table.parent.mkdir(parents=True)
+            selected_table.write_text("control\n")
+            with self.assertRaisesRegex(Refusal, "Misplaced table api/crates/sample/"):
+                Session(checkout, packages, selected, "crate-comparison").configure()
+
+    def test_single_crate_inventory_checks_only_its_own_acceptance_entries(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            location = Path(".agents/skills/cma-crate-change")
+            checkout = Checkout(root / location)
+            checkout.git("init", "-q")
+            previous = root / "base"
+            registry = Path("data/accepted.tsv")
+            header = "crate\tboundary-test\tproved\tmodels\n"
+            for path in (checkout.skill / registry, previous / location / registry):
+                path.parent.mkdir(parents=True)
+                path.write_text(header)
+            old = previous / location / registry
+            old.write_text(header + "".join(
+                f"{name}\tcargo nextest run -p {name} --test boundary --locked\t1\t-\n"
+                for name in ("sample", "other")))
+            selected = SimpleNamespace(base="tree", crates=["sample"])
+            packages = {name: {"manifest_path": str(root / "api/crates" / name / "Cargo.toml")}
+                        for name in ("sample", "other")}
+            for mode, expected in (("crate-comparison", {"sample"}), ("comparison", {"sample", "other"})):
+                with (self.subTest(mode=mode),
+                      patch("proof_pipeline.snapshot", return_value=nullcontext(previous)),
+                      patch("proof_pipeline.previous_packages", return_value=packages)):
+                    session = Session(checkout, packages, selected, mode)
+                    try:
+                        session.configure()
+                        self.assertEqual({row["crate"] for row in session.reviews}, expected)
+                        self.assertEqual({str(error).split()[-1] for error in session.errors}, expected)
+                        self.assertTrue(all(error.code == "ACCEPT-ENTRY" for error in session.errors))
+                    finally:
+                        session.close()
 
     def test_single_crate_boundary_phase_refuses_a_missing_target(self):
         session = Session.__new__(Session)
