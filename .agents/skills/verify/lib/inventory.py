@@ -40,6 +40,7 @@ class Function:
     definition: str = ""
     callees: tuple[str, ...] = ()
     outside_calls: dict[int, str] = field(default_factory=dict)
+    unresolved_impl: bool = False
 
 
 @dataclass
@@ -323,6 +324,22 @@ def derive_contexts(expansion):
     return {int(context) for context, origin in SYNTAX_CONTEXT.findall(contexts) if origin in derives}
 
 
+def external_method_name(crate, method, resolved):
+    # The typed name omits Rust's raw identifier prefix. Keep the
+    # MIR spelling and any generic arguments in the review.
+    prefix = re.escape(crate)
+    member = re.escape(method.removeprefix("r#"))
+    suffix = rf"::(?:r#)?{member}(?:::<[^{{}}]*>)?"
+    # Moving an impl across modules changes its printed namespace.
+    # Only unwrap a qualified owner belonging to this same crate.
+    path_part = r"(?:::(?:r#)?\w+)"
+    explicit = rf"{prefix}{path_part}*::<impl (?P<owner>{prefix}{path_part}+)>(?P<tail>{suffix})"
+    if owner := re.fullmatch(explicit, resolved):
+        resolved = owner["owner"] + owner["tail"]
+    qualified = rf"{prefix}{path_part}+(?:::<[^{{}}]+>)?{suffix}"
+    return resolved if re.fullmatch(qualified, resolved) else ""
+
+
 def expanded(stream, typed, src, data, derive_spans, *, drop_free=(), mir_calls=None):
     docs, methods, derived_sites = rustdoc(data)
     inventory = Inventory()
@@ -399,7 +416,7 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=(), mir_calls=
             part = f"<{owner} as {trait}>" if trait else f"<{owner}>"
         return "::".join(filter(None, (scope, part)))
 
-    def outside_name(target, resolved):
+    def outside_name(function, target, resolved):
         # Drop transient crate and item numbers. The external crate tag
         # distinguishes two dependencies that share a crate name and path.
         match = DEF.fullmatch(target + ",")
@@ -410,11 +427,9 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=(), mir_calls=
             return local_name(path) if path in items else ""
         name = "::".join(filter(None, (crate, path)))
         if method := IMPL_METHOD.fullmatch(path or ""):
-            # Keep the crate tag from THIR. Use the MIR name only when it
-            # gives a qualified owner and agrees on the method name.
-            qualified = rf"{re.escape(crate)}::[^{{}}]+::{re.escape(method[1])}(?:::<[^{{}}]*>)?"
-            if re.fullmatch(qualified, resolved):
-                return f"{resolved} [{tag}]"
+            if owner := external_method_name(crate, method[1], resolved):
+                return f"{owner} [{tag}]"
+            function.unresolved_impl = True
             return f"{name} [{tag}] (impl owner unresolved)"
         return f"{name} [{tag}]"
 
@@ -464,9 +479,9 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=(), mir_calls=
         function = Function(rel.removeprefix("src/"), start, end, body, "\n".join(lines[start-1:end]),
                             choice=node.choice, decision=node.decision,
                             call_gaps=node.call_gaps, path=rel,
-                            definition=node.definition, callees=node.callees,
-                            outside_calls={index: outside_name(target, resolved)
-                                           for index, (target, resolved) in node.outside_definitions.items()})
+                            definition=node.definition, callees=node.callees)
+        for index, (target, resolved) in node.outside_definitions.items():
+            function.outside_calls[index] = outside_name(function, target, resolved)
         if item:
             matched.add(item["id"])
             function.docs = item["docs"] or ""

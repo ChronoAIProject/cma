@@ -4,10 +4,11 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from audit import WRAPPER, audit, core_edges, local_calls
 from cargo_inputs import Target
-from inventory import compile_inventory
+from inventory import compile_inventory, external_method_name, mir_evidence
 from review import Review
 from tool_pins import RUST
 
@@ -78,13 +79,14 @@ class ExternalMethodReview(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(TemporaryDirectory()))
 
-    def compare(self, implementations, selected_type):
-        original, old_rows = compile_fixture(self.root / "old", FLINT + QUARTZ, "Flint")
-        candidate, rows = compile_fixture(self.root / "new", implementations, selected_type)
+    def compare(self, implementations, selected_type, *, before=FLINT + QUARTZ,
+                original_type="Flint", calls=3, **fixture):
+        original, old_rows = compile_fixture(self.root / "old", before, original_type, **fixture)
+        candidate, rows = compile_fixture(self.root / "new", implementations, selected_type, **fixture)
         self.assertEqual(original.functions["tint"].text, candidate.functions["tint"].text)
         for inv in (original, candidate):
             graph = local_calls(inv.functions)
-            self.assertEqual(graph["tint"], ("anchor", None, None, None))
+            self.assertEqual(graph["tint"], ("anchor",) + (None,) * calls)
             self.assertEqual(core_edges(graph, "tint", "anchor"), [("tint", "anchor")])
         report = Review()
         selected = report.compare(self.root / "new", self.root / "old", candidate, original,
@@ -118,3 +120,74 @@ class ExternalMethodReview(unittest.TestCase):
         for index, ordinal in ((2, 0), (3, 1)):
             self.assertRegex(names[index],
                              rf"^pigment::\{{impl#{ordinal}\}}::shade \[\w+\] \(impl owner unresolved\)$")
+
+    def test_raw_method_keeps_its_owner_when_impls_are_renumbered(self):
+        methods = (FLINT + QUARTZ).replace("blend", "r#match")
+        result = self.compare(SAND + methods, "Flint", before=methods,
+                              expression="Lens::r#match(mark)", calls=1)
+        self.assertEqual(result, ([], set()))
+
+    def test_raw_method_redirect_under_an_unchanged_ordinal(self):
+        before = (FLINT + QUARTZ).replace("blend", "r#match")
+        after = (QUARTZ + FLINT).replace("blend", "r#match")
+        entries, selected = self.compare(after, "Quartz", before=before,
+                                         expression="Lens::r#match(mark)", calls=1)
+        self.assertEqual(selected, {"anchor-input"})
+        entry, = entries
+        self.assertEqual(entry["code"], "RULE-UNPROVED")
+        for side, owner in (("old", "Flint"), ("new", "Quartz")):
+            self.assertIn(f"pigment::{owner}::r#match", entry[side])
+
+    def test_moving_the_impl_into_the_type_module_preserves_the_owner(self):
+        body = " { pub fn mix(n: u8) -> u8 { n } }"
+        module = "pub mod tones { pub struct Ink;"
+        before = module + " } impl tones::Ink" + body
+        after = module + " impl Ink" + body + " }"
+        result = self.compare(after, "tones::Ink", before=before, original_type="tones::Ink",
+                              expression="Lens::mix(mark)", calls=1)
+        self.assertEqual(result, ([], set()))
+
+    def test_repeated_macro_call_with_one_target_detects_a_redirect(self):
+        entries, selected = self.compare(
+            QUARTZ + FLINT, "Quartz", calls=2, expression="twice!(Lens::blend(mark))",
+            prelude="macro_rules! twice { ($x:expr) => { $x + $x }; }\n")
+        self.assertEqual(selected, {"anchor-input"})
+        entry, = entries
+        self.assertEqual(entry["code"], "RULE-UNPROVED")
+        for side, owner in (("old", "Flint"), ("new", "Quartz")):
+            self.assertEqual(entry[side].count(f"pigment::{owner}::blend"), 2)
+            self.assertIn("Proof route\ntint -> anchor (call 1)", entry[side])
+
+    def test_conflicting_owners_at_identical_spans_require_review(self):
+        entries, selected = self.compare(FLINT + QUARTZ, "Flint", calls=2, prelude=MACRO,
+                                         expression="with_both!(glass, glass.shade(mark))")
+        self.assertEqual(selected, {"anchor-input"})
+        entry, = entries
+        self.assertEqual(entry["code"], "RULE-UNPROVED")
+        self.assertEqual(entry["new"].count("impl owner unresolved"), 2)
+
+    def test_shared_target_with_a_missing_mir_call_remains_unresolved(self):
+        def incomplete(folder):
+            safe, calls = mir_evidence(folder)
+            repeated, = [targets for body in calls.values() for targets in body.values()
+                         if len(targets) == 2]
+            repeated.pop()
+            return safe, calls
+
+        with patch("inventory.mir_evidence", incomplete):
+            inv, _ = compile_fixture(
+                self.root / "partial", FLINT + QUARTZ, "Flint", expression="twice!(Lens::blend(mark))",
+                prelude="macro_rules! twice { ($x:expr) => { $x + $x }; }\n")
+        self.assertTrue(inv.functions["tint"].unresolved_impl)
+        self.assertEqual(local_calls(inv.functions)["tint"], ("anchor", None, None))
+        self.assertEqual(sum("impl owner unresolved" in name
+                             for name in inv.functions["tint"].outside_calls.values()), 2)
+
+    def test_qualified_owner_requires_the_same_crate_and_method(self):
+        for malformed in ("pigment::::blend", "other::Ink::blend", "pigment::Ink::build",
+                          "other::<impl pigment::Ink>::blend", "pigment::<impl other::Ink>::blend",
+                          "pigment::Ink::::blend"):
+            with self.subTest(malformed=malformed):
+                self.assertEqual(external_method_name("pigment", "blend", malformed), "")
+        for valid in ("pigment::Ink::<u8>::blend::<u16>", "pigment::tones::Ink::blend"):
+            self.assertEqual(external_method_name("pigment", "blend", valid), valid)

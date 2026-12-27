@@ -291,7 +291,11 @@ class TypedBody:
                                  r"                \],$", call, re.MULTILINE)
             origin, _ = self.resolve(receiver[1] if receiver else None, kinds, PROJECT_OPERANDS)
             spans = self.call_spans(call) if mir_calls else None
-            name = mir_calls.get(spans, "") if spans and span_counts[spans] == 1 else ""
+            # A macro can expand one expression into several calls. No
+            # ordering assumption can pair them with individual MIR blocks.
+            candidates = mir_calls.get(spans, ()) if spans else ()
+            name = (candidates[0] if candidates and len(candidates) == span_counts[spans]
+                    and len(set(candidates)) == 1 else "")
             yield site, target[1] if target else None, origin == "VarRef", False, location(call, index), name
 
     def enum_tag(self, *, consumes_drop):
@@ -334,11 +338,11 @@ def typed_bodies(stream):
 
 
 def mir_call_names(body):
-    """Read direct MIR calls with a unique pair of call and callee spans."""
-    names = {}
+    """Keep all direct targets for each pair of call and callee spans."""
+    names = defaultdict(list)
     for call in MIR_CALL_SITE.finditer(body):
         spans = call["call_span"], call["callee_span"]
-        names[spans] = "" if spans in names else call["name"]
+        names[spans].append(call["name"])
     return names
 
 

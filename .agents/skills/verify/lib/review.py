@@ -25,7 +25,7 @@ def delegation_calls(functions, graph, caller, core):
                     name = functions[owner].outside_calls.get(index)
                     target = f"{name} (outside local graph)" if name else "<outside local graph>"
                 other.append((owner, target, index))
-    return proof, other
+    return (proof, other), any(functions[owner].unresolved_impl for owner in owners)
 
 
 def delegation_source(fn, calls):
@@ -134,10 +134,12 @@ class Review:
             # the arguments or the returned result without changing that proof.
             if row["status"] == WRAPPER:
                 was_wrapper = prior and prior["status"] == WRAPPER
-                left = (delegation_calls(original.functions, prior_graph, name, prior["predicate"])
-                        if was_wrapper else ([], []))
-                right = delegation_calls(inv.functions, graph, name, row["predicate"])
-                if (not was_wrapper or not old or left != right
+                left, was_uncertain = (delegation_calls(original.functions, prior_graph, name, prior["predicate"])
+                                       if was_wrapper else (([], []), False))
+                right, uncertain = delegation_calls(inv.functions, graph, name, row["predicate"])
+                # An unchanged impl ordinal cannot establish that two
+                # unresolved external calls still have the same owner.
+                if (not was_wrapper or not old or was_uncertain or uncertain or left != right
                         or (old.text, old.expansion) != (fn.text, fn.expansion)):
                     self.add(package_name, name, "delegation", delegation_source(old, left),
                              delegation_source(fn, right), file, fn.start)

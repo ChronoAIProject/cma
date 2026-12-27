@@ -74,9 +74,12 @@ of a previous core that is still present.
 
 An external inherent method can appear under `Other calls` with its resolved
 owner from MIR when the call and callee spans identify one typed call.
-If the owner is unresolved, the report retains the compiler's original
-target and marks the owner as unresolved. Proof links come from the typed
-local call graph.
+When a macro repeats the same span pair, the call counts in THIR and MIR
+must agree and every MIR target at those spans must be identical. Otherwise
+the comparison keeps the original typed target and flags the unresolved
+owner for review. An unresolved owner on either side triggers the linked
+proof controls even if the implementation number is unchanged. Only local
+typed calls can establish a proof link.
 
 Put the assertion on its own line in `formal/client/client.rs` or an included
 client module. Use the predicate, optional control key, proof client and exact
