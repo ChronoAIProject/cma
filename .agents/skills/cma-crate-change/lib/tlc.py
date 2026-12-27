@@ -18,6 +18,7 @@ SHA256 = DATA["artifacts"]["common"]["tlc"][1]
 JAVA_BUILD = re.escape(PINS["java"])
 JAVA_RUNTIME = re.compile(rf"OpenJDK Runtime Environment Temurin-{JAVA_BUILD} \(build {JAVA_BUILD}(?:-LTS)?\)")
 TLC_BANNER = re.compile(rf"TLC2 Version {re.escape(PINS['tlc'])} of .+")
+STARTUP_LINE = re.compile(r"(?m)^[ \t]*(?:OpenJDK Runtime Environment |TLC2 Version |Running .* Model-Checking ).*$")
 TLC_PROFILE = re.compile(
     r"Running breadth-first search Model-Checking with fp (?P<fp>[0-9]+) and seed (?P<seed>-?[0-9]+) "
     r"with (?P<workers>[0-9]+) workers? on (?P<cores>[0-9]+) cores? "
@@ -196,21 +197,21 @@ def parse_states(output, status, rule, rc):
 
 
 def profile_matches(output, model):
-    # The JVM preamble is followed by the TLC banner and its execution profile.
+    # Require one ordered startup before the case verdict.
     jvm, banner, tlc = output.partition("\nTLC2 Version ")
     if not banner:
         return False
     version, _, tlc = tlc.partition("\n")
-    profile_line, _, remaining = tlc.partition("\n")
-    if not TLC_BANNER.fullmatch(banner[1:] + version) or "\nTLC2 Version " in "\n" + remaining:
+    banner_line = banner[1:] + version
+    profile_line, _, _ = tlc.partition("\n")
+    java = next((line for line in jvm.splitlines() if line.startswith("OpenJDK Runtime Environment ")), "")
+    if not JAVA_RUNTIME.fullmatch(java) or not TLC_BANNER.fullmatch(banner_line):
         return False
-    if re.search(r"(?m)^Running .* Model-Checking ", remaining):
+    if STARTUP_LINE.findall(output) != [java, banner_line, profile_line]:
         return False
-    jvm_lines = jvm.splitlines()
-    java = [line for line in jvm_lines if line.startswith("OpenJDK Runtime Environment ")]
+    if any(pattern.search(jvm) for pattern in VERDICT_LINES):
+        return False
     heap = re.findall(r"(?m)(?<!\S)-XX:MaxHeapSize=\S+", jvm)
-    if len(java) != 1 or not JAVA_RUNTIME.fullmatch(java[0]):
-        return False
     if heap != [f"-XX:MaxHeapSize={model.heap_mib * 2**20}"]:
         return False
     profile = TLC_PROFILE.fullmatch(profile_line)

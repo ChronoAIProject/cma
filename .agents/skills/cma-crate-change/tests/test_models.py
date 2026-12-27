@@ -613,6 +613,41 @@ class TlcRunnerTests(unittest.TestCase):
                         self.assertEqual(command[command.index(flag) + 1], "1")
                     self.assertFalse(env_keys & launch_options.keys())
 
+    def test_receipt_rejects_misplaced_or_conflicting_startup_evidence(self):
+        flags, java_version, java, vm, banner, profile = self.startup()
+        startup = "\n".join((flags, java_version, java, vm, banner, profile)) + "\n"
+        final = "6 states generated, 3 distinct states found, 0 states left on queue.\n"
+        other_java = java.replace("+2", "+3")
+        other_banner = banner.replace("2.19", "2.18")
+        other_profile = profile.replace("seed 1 ", "seed 2 ")
+        for index, (label, header) in enumerate((
+            ("late-java", startup + other_java + "\n"),
+            ("indented-java", startup.replace(java, "\t" + other_java + "\n" + java)),
+            ("indented-banner", startup.replace(banner, "\t" + other_banner + "\n" + banner)),
+            ("early-profile", startup.replace(banner, other_profile + "\n" + banner)),
+            ("indented-profile", startup + "\t" + other_profile + "\n"),
+            ("early-verdict", startup),
+        )):
+            for rc, expected, verdict_line in (
+                (0, None, tlc.COMPLETE),
+                (12, "Inv", "Error: Invariant Inv is violated."),
+            ):
+                with self.subTest(label=label, rc=rc):
+                    case = model_inputs.Case("test/result", expected, False, (), None, {},
+                                             {"specification": "Spec"}, ("Inv",), ())
+                    verdict_line += "\n"
+                    output = (verdict_line + header if label == "early-verdict" else header + verdict_line) + final
+
+                    def launch(_command, *, stdout, **kwargs):
+                        stdout.write(output)
+                        return SimpleNamespace(returncode=rc)
+
+                    with patch.object(tlc.subprocess, "run", side_effect=launch):
+                        result = tlc.run("/fake/java", "/fake/tlc.jar", self.entry, self.model, case,
+                                         self.root / f"misplaced_{index}_{rc}")
+                    self.assertEqual((result.status, result.rule, result.states, result.ok),
+                                     ("profile-mismatch", None, None, False))
+
     def test_zero_and_malformed_distinct_states_never_pass(self):
         case = model_inputs.Case("base/check", None, False, (), None, {}, {"specification": "Spec"}, ("Inv",), ())
         progress = "Progress(3) at 2026-12-27 06:00:00: 100 states generated (100 s/min), 50 distinct states found (50 ds/min), 10 states left on queue."
