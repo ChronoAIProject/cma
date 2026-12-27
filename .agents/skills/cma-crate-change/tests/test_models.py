@@ -54,7 +54,7 @@ def write_json(root, rel, value):
 def commit_fixture(root, message):
     changed = git(root, "ls-files", "--modified", "--deleted", "--others", "--exclude-standard", "-z")
     git(root, "add", "--", *sorted(set(changed.split("\0")) - {""}))
-    git(root, *GIT_AUTHOR, "commit", "-qm", message)
+    git(root, *GIT_AUTHOR, "commit", "-s", "-qm", message)
     return git(root, "rev-parse", "HEAD")
 
 

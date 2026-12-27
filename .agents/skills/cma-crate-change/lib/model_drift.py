@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 
+from context import Checkout
+from scope import selection_index
 from model_inputs import MODEL_DIR, REGISTRY, SKILL, load_cases, parse_data, read_registry, unique_object
 
 CRATES = Path("api/crates")
@@ -26,8 +29,10 @@ ANCHOR_KEYS = {"text", "function", "occurrences", "guard", "model", "line", "als
 
 def git(root, *args, allow_missing=False):
     command = ["git", "--no-optional-locks", "--literal-pathspecs", "-C", root, *args]
-    run = subprocess.run(command, capture_output=True, text=True, errors="surrogateescape",
-                         env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}, timeout=45)
+    index = selection_index(Checkout(Path(root) / SKILL)) if args[0] in {"diff", "ls-files"} else nullcontext(os.environ)
+    with index as env:
+        run = subprocess.run(command, capture_output=True, text=True, errors="surrogateescape",
+                             env={**env, "GIT_NO_LAZY_FETCH": "1"}, timeout=45)
     if run.returncode:
         if allow_missing:
             return None

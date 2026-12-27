@@ -18,7 +18,7 @@ import proof_engine as engine
 from ratchet import MarkedItem, PENDING, UNMARKED, compare as ratchet
 from refusals import Refusal, diagnostic, require
 from review import Review
-from scope import select, snapshot
+from scope import select, selection_index, snapshot
 
 
 @dataclass
@@ -91,7 +91,8 @@ def own_tables(checkout, packages, *, names=None):
         roots.extend(f":(exclude,literal){path.as_posix()}"
                      for name, path in sorted(directories.items())
                      if name not in names and any(path.is_relative_to(parent) for parent in selected))
-    paths = checkout.git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *roots)
+    with selection_index(checkout) as env:
+        paths = checkout.git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *roots, env=env)
     paths = set(paths.stdout.split("\0"))
     for rel in sorted(paths):
         path = checkout.root / rel
@@ -310,10 +311,13 @@ class Session:
         name, = self.selection.crates
         require(source and source.is_file(), "ACCEPT-REVIEW", f"{name}: pass --review-input with the reviewed hand edits")
         report = evidence_file(source, "ACCEPT-REVIEW", f"{name}: expected an unambiguous UTF-8 JSON review")
+        with selection_index(self.checkout) as env:
+            status = self.checkout.git("--no-optional-locks", "-c", "core.splitIndex=false",
+                                       "status", "--porcelain", "--untracked-files=normal", env=env)
         require(isinstance(report, dict) and type(report.get("schema")) is int and
                 report["schema"] == 1 and report.get("crate") == name and
                 report.get("revision") == self.selection.head and isinstance(report.get("reviewer"), str) and
-                report["reviewer"].strip() and not self.checkout.git("status", "--porcelain", "--untracked-files=normal").stdout,
+                report["reviewer"].strip() and not status.stdout,
                 "ACCEPT-REVIEW", "Bind the independent review to the clean tested source revision")
         edits = report.get("hand_edits")
         require(isinstance(edits, list) and edits, "ACCEPT-REVIEW", f"{name}: list the hand edits")

@@ -1,19 +1,22 @@
 """Use Cargo's dependency graph and the repository's product input declarations."""
 
 from collections import defaultdict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+from itertools import chain
 import hashlib
 import json
 from pathlib import Path
 import posixpath
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory, TemporaryFile
 
 import lock_scope
+from source_paths import assembled, grep_rows, rust_sources
 from refusals import require
 
 LOCK = "api/Cargo.lock"
@@ -52,8 +55,43 @@ def snapshot(checkout, revision, *, exact=False):
         yield Path(directory)
 
 
+@contextmanager
+def selection_index(checkout):
+    # Git diff refreshes the index to tell timestamp changes from content edits.
+    env = checkout.environment()
+    current = checkout.git("rev-parse", "--path-format=absolute", "--git-path", "index",
+                           env=env).stdout.removesuffix("\n")
+    git_dir = checkout.git("rev-parse", "--absolute-git-dir", env=env).stdout.removesuffix("\n")
+    with TemporaryDirectory(prefix="cma-selection-index-") as directory:
+        private = Path(directory)
+        index = private / "index"
+        try:
+            shutil.copy2(current, index)
+        except FileNotFoundError:
+            pass
+        shared = list(Path(git_dir).glob("sharedindex.*"))
+        if shared:
+            # Even reads touch shared index files. Git locates these beside
+            # the per-worktree Git directory, independently of GIT_INDEX_FILE.
+            for path in shared:
+                shutil.copy2(path, private / path.name)
+            (private / "HEAD").write_text(checkout.revision("HEAD") + "\n", encoding="ascii")
+            config = Path(git_dir) / "config.worktree"
+            if config.is_file():
+                shutil.copy2(config, private / config.name)
+            common = checkout.git("rev-parse", "--path-format=absolute", "--git-common-dir",
+                                  env=env).stdout.removesuffix("\n")
+            env.update(GIT_DIR=directory, GIT_COMMON_DIR=common, GIT_WORK_TREE=str(checkout.root))
+        env["GIT_INDEX_FILE"] = str(index)
+        yield env
+
+
 def changed(checkout, base, *, env=None):
-    raw = checkout.git("diff", "--raw", "--no-renames", "-z", base, "--", env=env).stdout
+    if env is None:
+        with selection_index(checkout) as env:
+            return changed(checkout, base, env=env)
+    raw = checkout.git("-c", "core.splitIndex=false", "diff", "--raw", "--no-renames",
+                       "-z", base, "--", env=env).stdout
     fields = raw.split("\0")
     require(fields.pop() == "" and len(fields) % 2 == 0, "INPUT-FORMAT", "Invalid Git diff records")
     paths = set(checkout.git("ls-files", "--others", "--exclude-standard", "-z", env=env).stdout.split("\0")) - {""}
@@ -76,8 +114,9 @@ def changed_against_tree(checkout, base):
 
     # Files added to the checkout's index can be ignored by the scratch
     # index. Include those that are actually present in the working tree.
-    additions = checkout.git("diff", "--cached", "--no-renames", "--name-only",
-                             "--diff-filter=A", "-z", base, "--").stdout
+    with selection_index(checkout) as env:
+        additions = checkout.git("diff", "--cached", "--no-renames", "--name-only",
+                                 "--diff-filter=A", "-z", base, "--", env=env).stdout
     paths.update(path for path in additions.split("\0") if path
                  and ((checkout.root / path).exists() or (checkout.root / path).is_symlink()))
     return paths
@@ -119,26 +158,133 @@ class Graph:
         return self.directories.get(directory)
 
 
-def literal_reads(checkout, revision, graph):
+# Match established workspace and parent-relative fragments independently.
+# A longer token may begin before an embedded path prefix.
+SOURCE_SUFFIX = r"(?:[\w.+@~%-]+/)+(?:src|tests)(?:/[\w.+@~%/-]*|(?![\w.+@~%-]))"
+PATH_FRAGMENT = re.compile(r"(?:(?:\.\./)+|crates/)" + SOURCE_SUFFIX)
+TOKEN_LITERAL = re.compile(r"/?" + SOURCE_SUFFIX)
+QUOTED_LITERAL = re.compile(r'\'"\'|"((?:[^"\\]|\\.)*)"')
+# Rust strings arrive decoded. A backslash can be part of a Unix filename.
+QUOTED_PATH = re.compile(r"/?(?:[^/]+/)+(?:src|tests)[^/]*(?:/.*)?", re.S)
+INCLUDE_PREFIX = re.compile(r"\binclude(?:_str|_bytes)?\s*!\s*[(\[{]\s*(?:r#*)?$")
+
+
+def _tokens(line):
+    for pattern in (PATH_FRAGMENT, TOKEN_LITERAL):
+        for match in pattern.finditer(line):
+            yield match.group(), False
+
+
+def _quoted_items(item, direct):
+    if "://" in item:
+        item = item.split("://", 1)[1].lstrip("/").partition("?")[0].partition("#")[0]
+    if not QUOTED_PATH.fullmatch(item):
+        yield from _tokens(item)
+        return
+    if (re.search(r"\.rs\s.+?/(?:src|tests)(?:/|$)", item)
+            or (not item.endswith(".rs") and re.search(r"(?:\.rs|/(?:src|tests))\s", item))):
+        yield from _tokens(item)
+    if {"src", "tests"}.intersection(item.split("/")):
+        yield item, direct
+
+
+def _literal_items(reader, line):
+    # Keep quoted filenames with spaces or punctuation intact.
+    start = 0
+    for quoted in QUOTED_LITERAL.finditer(line):
+        item = quoted.group(1)
+        if not item:
+            continue
+        yield from _tokens(line[start:quoted.start()])
+        start = quoted.end()
+        if reader.endswith(".json") and not item.endswith(".rs"):
+            item = item.partition("# ")[0].rstrip()
+        yield from _quoted_items(item, bool(INCLUDE_PREFIX.search(line[:quoted.start()])))
+    yield from _tokens(line[start:])
+
+
+def _read_items(proc, revision):
+    for reader, line in grep_rows(proc.stdout, revision):
+        for item, direct in set(_literal_items(reader, line.rstrip("\r\n"))):
+            yield reader, item, direct
+
+
+def _rust_items(sources):
+    for reader, text in sources:
+        comments = []
+        for value, direct in assembled(text, comments):
+            if value is None or value.startswith("\0OUT_DIR/"):
+                yield reader, value, direct
+            elif value in {"src", "tests", "/src", "/tests"}:
+                yield reader, value, direct
+            elif "/src" in value or "/tests" in value:
+                for item, relative in _quoted_items(value, direct):
+                    yield reader, item, relative
+        # Keep explicit workspace and parent references in documentation.
+        # Fragments of commented-out expressions are not manifest-relative reads.
+        for comment in comments:
+            for item, _ in _literal_items(reader, comment):
+                if "crates/" in item or "../" in item:
+                    yield reader, item, False
+
+
+def literal_reads(checkout, revision, graph, *, readers=None):
     # Includes, path attributes, fixtures and directory reads across packages.
-    pattern = r"((\.\./)+|crates/)([[:alnum:]_-]+/)+(src|tests)(/[[:alnum:]_./-]*)?"
-    proc = checkout.git("grep", "-IzoE", pattern, revision, "--", "api/crates", check=False)
-    require(proc.returncode in (0, 1), "INPUT-FORMAT", f"Cannot inspect shared paths at {revision}")
+    directories = {name: directory for directory, name in graph.directories.items()}
+    revisions = (revision,) if revision is not None else ()
+    with selection_index(checkout) if revision is None else nullcontext() as env:
+        proc = checkout.git("grep", "-IzE", r"/(src|tests)", *revisions, "--", "api/crates",
+                            ":(exclude)api/crates/**/*.rs", env=env, check=False, text=False)
+        sources = rust_sources(checkout, revision, readers=readers, env=env)
+    require(proc.returncode in (0, 1), "INPUT-FORMAT",
+            f"Cannot inspect shared paths at {revision or 'the working tree'}")
     result = set()
-    for match in proc.stdout.splitlines():
-        reader, item = match.split("\0")
-        reader = reader.removeprefix(f"{revision}:")
-        if item.startswith("../"):
-            relative = item
-            while relative.startswith("../"):
-                relative = relative.removeprefix("../")
-            paths = {posixpath.normpath(posixpath.join(posixpath.dirname(reader), item))}
-        else:
-            relative = item.removeprefix("crates/")
-            paths = set()
-        paths.add(posixpath.normpath("api/crates/" + relative))
+    for reader, item, direct in chain(_read_items(proc, revision), _rust_items(sources)):
+        if readers is not None and reader not in readers:
+            continue
+        if item is None:
+            return {"api/crates"}
+        if item.startswith("\0OUT_DIR/"):
+            # Selection verifies generated inputs against the build program map below.
+            if ".." in item.split("/"):
+                return {"api/crates"}
+            continue
+        if item.endswith(".rs."):
+            item = item[:-1]
+        if not {"src", "tests"}.intersection(item.split("/")):
+            continue
         owner = graph.owner(reader)
-        result.update(path for path in paths if graph.owner(path) != owner)
+        manifest = directories.get(owner)
+        # Resolve manifest-relative, file-relative, embedded crates/ and ../
+        # path literals, keeping only targets owned by a different workspace package.
+        stripped = item.lstrip("/")
+        parts = stripped.split("/")
+        paths = set()
+        if manifest and not direct:
+            paths.add(posixpath.normpath(posixpath.join(manifest, stripped)))
+        if not item.startswith("/"):
+            paths.add(posixpath.normpath(posixpath.join(posixpath.dirname(reader), item)))
+        for index, part in enumerate(parts):
+            if part.endswith("crates") and index + 1 < len(parts):
+                paths.add(posixpath.normpath("api/crates/" + "/".join(parts[index + 1:])))
+            elif part == ".." and (index == 0 or parts[index - 1] != ".."):
+                suffix = "/".join(parts[index:])
+                paths.add(posixpath.normpath(posixpath.join(posixpath.dirname(reader), suffix)))
+                if manifest and not direct:
+                    paths.add(posixpath.normpath(posixpath.join(manifest, suffix)))
+                tail = suffix
+                while tail.startswith("../"):
+                    tail = tail.removeprefix("../")
+                if tail:
+                    paths.add(posixpath.normpath("api/crates/" + tail))
+        for path in paths:
+            target = graph.owner(path)
+            if target is not None and target != owner:
+                result.add(path)
+            elif target is not None:
+                # A directory read can cover sources of a member under its own package.
+                result.update(child for child, name in graph.directories.items()
+                              if name != owner and underneath(child, path))
     return result
 
 
@@ -177,6 +323,8 @@ def select(checkout, packages, base, names, mode):
         reason = "empty comparison"
     else:
         reads = set(inputs["shared_paths"]) | literal_reads(checkout, base, graph) | literal_reads(checkout, head, graph)
+        # Uncommitted readers can introduce a new cross-package dependency.
+        reads.update(literal_reads(checkout, None, graph, readers=paths))
         for path in sorted(paths - {LOCK}):
             directory = directories.get(owners.get(path), "")
             relative = path.removeprefix(directory + "/")
@@ -195,8 +343,11 @@ def select(checkout, packages, base, names, mode):
                         full, reason = True, "changed build program or generated consumer"
                 if any(file in paths or not (checkout.root / file).is_file() for file in record["reads"]):
                     full, reason = True, "shared build input"
-            if not full and checkout.git("status", "--porcelain", "--", "api").stdout:
-                full, reason = True, "uncommitted API change with build programs"
+            if not full:
+                with selection_index(checkout) as env:
+                    status = checkout.git("--no-optional-locks", "status", "--porcelain", "--", "api", env=env)
+                if status.stdout:
+                    full, reason = True, "uncommitted API change with build programs"
     changed_lock, shipped_lock = set(), set()
     if LOCK in paths and not full:
         try:

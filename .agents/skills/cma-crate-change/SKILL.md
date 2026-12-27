@@ -97,8 +97,17 @@ New crates need a complete charter and an explicit place in the direction policy
 
 Read the function actions, affected packages, required checks and review items.
 Review both paths of a move. If ownership is missing or ambiguous, fix the
-registration before relying on the selection. New, removed, moved or unowned inputs and changes with uncertain ownership select the wider check. Use [placement](references/placement.md)
-for examples of caller-local customization.
+registration before relying on the selection. New, removed, moved or unowned
+inputs and changes with uncertain ownership select the wider check.
+Use [placement](references/placement.md) for examples of caller-local customization.
+
+Declare cross-package inputs in the [product input map](data/product-inputs.json).
+List repository-relative files or directories in `shared_paths` for reads
+outside Cargo dependencies, including paths computed at run time. Record build
+programs, their source hashes, generated consumers and inputs in `build_programs`.
+The planner also scans source literals and common path expressions. It cannot
+infer arbitrary control flow. Change a shared input alone and check the selected
+packages and images. Repeat with an unrelated input to check isolation.
 
 ## 1. Classify functions
 

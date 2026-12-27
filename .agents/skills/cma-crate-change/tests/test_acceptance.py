@@ -1,12 +1,14 @@
 """Check review inputs against the functions and boundary tests actually run."""
 
 import json
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from context import Checkout
 from proof_pipeline import Session
 from refusals import Refusal
 
@@ -18,7 +20,9 @@ class ReviewInputs(unittest.TestCase):
         self.path = Path(work.name) / "review.json"
         self.session = Session.__new__(Session)
         self.session.selection = SimpleNamespace(crates=["sample"], head="b" * 40)
-        self.session.checkout = SimpleNamespace(git=lambda *args: SimpleNamespace(stdout=""))
+        self.session.checkout = Checkout(self.path.parent / "work/.agents/skills/cma-crate-change")
+        self.session.checkout.root.mkdir()
+        self.session.checkout.git("init", "-q")
         self.session.prepared = {"sample": SimpleNamespace(
             inventory=SimpleNamespace(functions={"choose": object(), "read": object()}),
             rows=[{"function": "choose", "boundary": "choice::tie"},
@@ -49,6 +53,32 @@ class ReviewInputs(unittest.TestCase):
             self.check()
         self.assertEqual(raised.exception.code, "ACCEPT-REVIEW")
 
+    def test_review_refuses_an_untracked_file(self):
+        self.execute()
+        (self.session.checkout.root / "extra.rs").write_text("// untracked")
+        self.refused()
+
+    def test_clean_review_does_not_create_a_shared_index(self):
+        self.execute()
+        checkout = self.session.checkout
+        source = checkout.root / "source.rs"
+        source.write_text("pub const VALUE: u8 = 7;\n")
+        checkout.git("add", "--", source.name)
+        checkout.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                     "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
+                     "commit", "-s", "-qm", "Set review fixture")
+        self.review["revision"] = self.session.selection.head = checkout.revision("HEAD")
+        checkout.git("config", "core.splitIndex", "true")
+        stat = source.stat()
+        os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns - 5_000_000_000))
+        git_dir = checkout.root / ".git"
+        before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns)
+                  for p in git_dir.glob("*index*") if p.is_file()}
+        self.assertEqual(self.check()["hand_edits"], 1)
+        after = {p.name: (p.read_bytes(), p.stat().st_mtime_ns)
+                 for p in git_dir.glob("*index*") if p.is_file()}
+        self.assertEqual(after, before)
+
     def test_matching_receipt(self):
         self.execute()
         self.assertEqual(self.check()["hand_edits"], 1)
@@ -57,8 +87,6 @@ class ReviewInputs(unittest.TestCase):
         self.session.current_registry = {"sample": {"proved": "0", "models": "-"}}
         self.session.prepared["sample"].rows = []
         model = SimpleNamespace(id="example")
-        root = self.path.parent
-        self.session.checkout.root = root
         with (patch("model_inputs.read_registry", return_value={"example": model}),
               patch("model_drift.load_coverage", return_value=({"crates": ["sample"]}, {}))):
             with self.assertRaisesRegex(Refusal, "expected model list example") as raised:
@@ -69,7 +97,6 @@ class ReviewInputs(unittest.TestCase):
 
     def test_accepted_crate_reports_missing_model_coverage(self):
         self.session.current_registry = {"sample": {"proved": "0", "models": "example"}}
-        self.session.checkout.root = self.path.parent
         model = SimpleNamespace(id="example", coverage=Path("models/example/coverage.json"))
         with patch("model_inputs.read_registry", return_value={model.id: model}):
             with self.assertRaisesRegex(Refusal, "example: missing models/example/coverage.json") as raised:

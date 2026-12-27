@@ -426,10 +426,10 @@ class ContractTests(unittest.TestCase):
             paths = ["api/crates/holder/Cargo.toml", "api/crates/holder/src/input.rs",
                      "api/crates/unrelated/Cargo.toml", "api/formal/coverage.tsv"]
             subprocess.run([*git, "add", "--", *paths], check=True)
-            subprocess.run([*git, *author, "commit", "-qm", "Set base without skill"], check=True)
+            subprocess.run([*git, *author, "commit", "-s", "-qm", "Set base without skill"], check=True)
             (root / "README.md").write_text("An unrelated change\n")
             subprocess.run([*git, "add", "--", "README.md"], check=True)
-            subprocess.run([*git, *author, "commit", "-qm", "Update outside the proof package"], check=True)
+            subprocess.run([*git, *author, "commit", "-s", "-qm", "Update outside the proof package"], check=True)
             (api / "formal/coverage.tsv").unlink()
             skill = root / ".agents/skills/cma-crate-change"
             data = skill / "data"
@@ -454,7 +454,7 @@ class ContractTests(unittest.TestCase):
                     session.close()
                 (skill / "SKILL.md").write_text("# Existing entry\n")
                 subprocess.run([*git, "add", "--", ".agents/skills/cma-crate-change/SKILL.md"], check=True)
-                subprocess.run([*git, *author, "commit", "-qm", "Create an incomplete existing skill"], check=True)
+                subprocess.run([*git, *author, "commit", "-s", "-qm", "Create an incomplete existing skill"], check=True)
                 selection.base = checkout.revision("HEAD")
                 session = Session(checkout, packages, selection, "comparison")
                 try:
