@@ -207,11 +207,19 @@ applies. See [models and source mapping](references/models.md).
 ```
 
 Use the actual target commit, including changes in the working tree and any
-new source files. `--crate` adds a package to the affected set. Boundary
-direction covers the workspace on every check.
+new source files. `--crate` adds a package to the affected set. Workspace
+qualification checks boundary direction for every package.
 `--write` refreshes generated coverage after successful verification. To refresh
 coverage in a diagnostic run, use `--phase proofs`. Review the coverage diff with
 the code, tests and proof inputs.
+
+To diagnose one package, add `--only-crate "$package"` to `plan` or to `check`
+with `--phase inventory`, `proofs`, `boundary-tests` or `review`. For example,
+`check --base "$base" --only-crate "$package" --phase inventory --json`
+compares compiler inventories and obligations for that package. This mode
+accepts a Git tree object as the base, allows read-only checks and reports the
+phase as a crate diagnostic. Run the workspace check against a comparison
+commit for qualification.
 
 ```sh
 # example: check-write

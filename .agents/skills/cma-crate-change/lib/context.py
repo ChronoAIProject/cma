@@ -75,6 +75,11 @@ class Checkout:
         require(result.returncode == 0, "BASE-REVISION", f"Cannot resolve {value!r}")
         return result.stdout.strip()
 
+    def tree(self, value):
+        result = self.git("rev-parse", "--verify", "--end-of-options", value + "^{tree}", check=False)
+        require(result.returncode == 0, "BASE-REVISION", f"Cannot resolve {value!r} to a tree")
+        return result.stdout.strip()
+
     def metadata(self):
         result = self.cargo("metadata", "--locked", "--no-deps", "--format-version", "1", capture=True,
                             check=False)

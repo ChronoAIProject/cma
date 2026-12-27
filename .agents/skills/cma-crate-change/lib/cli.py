@@ -26,8 +26,9 @@ def parser():
     for name, help_text in (("plan", "list the affected packages, functions and checks"),
                             ("check", "run the selected checks")):
         action = commands.add_parser(name, help=help_text)
-        action.add_argument("--base", help="comparison commit, or the previous branch tip on push")
+        action.add_argument("--base", help="comparison commit, or a Git tree with --only-crate")
         action.add_argument("--crate", action="append", default=[], help="include this package in addition to the affected set (repeatable)")
+        action.add_argument("--only-crate", metavar="PACKAGE", help="diagnose comparison phases for a single package")
         action.add_argument("--json", action="store_true", help="emit machine-readable output")
         group = action.add_mutually_exclusive_group()
         group.add_argument("--push", action="store_true", help="check the whole branch")

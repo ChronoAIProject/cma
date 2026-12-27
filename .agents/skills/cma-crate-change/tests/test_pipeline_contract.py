@@ -3,6 +3,7 @@
 import csv
 import json
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -11,6 +12,7 @@ from unittest.mock import patch
 from audit import result_names
 import boundary_pipeline
 from cli import parser
+from context import Checkout
 from generate import OBLIGATIONS, generate, source_marker
 from inventory import Function, Inventory
 from nextest_evidence import executed
@@ -19,10 +21,102 @@ import registered_checks
 import pipeline
 from proof_pipeline import Session
 from refusals import Refusal
-from scope import Selection, select
+from scope import Selection, select, snapshot
 
 
 class ContractTests(unittest.TestCase):
+    def test_single_crate_comparison_uses_tree_without_workspace_phases(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "api").mkdir()
+            source = root / "api/source.rs"
+            source.write_text("fn before() {}\n")
+            git = ["git", "-C", str(root)]
+            subprocess.run([*git, "init", "-q"], check=True, timeout=30)
+            subprocess.run([*git, "add", "--", "api/source.rs"], check=True, timeout=30)
+            tree = subprocess.check_output([*git, "write-tree"], text=True, timeout=30).strip()
+            source.write_text("fn after() {}\n")
+            checkout = Checkout(root / ".agents/skills/cma-crate-change")
+
+            with self.assertRaisesRegex(Refusal, "Cannot resolve"):
+                checkout.revision(tree)
+            with snapshot(checkout, checkout.tree(tree), exact=True) as base:
+                self.assertEqual((base / "api/source.rs").read_text(), "fn before() {}\n")
+
+            args = parser().parse_args(["check", "--only-crate", "sample", "--phase", "inventory", "--base", tree])
+            packages = {"sample": {}, "consumer": {}}
+            with (patch.object(Checkout, "metadata", return_value=packages),
+                  patch.object(Checkout, "revision", return_value="head"),
+                  patch.object(pipeline.models, "selection") as models):
+                result, _, selection = pipeline.plan(checkout, args)
+            models.assert_not_called()
+            self.assertEqual(selection.base, tree)
+            self.assertEqual(selection.paths, ["api/source.rs"])
+            self.assertEqual(selection.crates, ["sample"])
+            self.assertEqual(selection.affected, ["sample"])
+
+            session = SimpleNamespace(run=lambda *_args, **_kw: {"review": []}, close=lambda: None)
+            with patch.object(pipeline, "module", return_value=SimpleNamespace(Session=lambda *_: session)) as module:
+                self.assertEqual(pipeline.run(checkout, args, result, packages, selection), 0)
+            module.assert_called_once_with("proof_pipeline", "inventory")
+            self.assertEqual(result["qualification"], "crate-phase")
+            self.assertEqual([row["id"] for row in result["phases"] if row["status"] == "passed"], ["inventory"])
+            self.assertEqual({row["status"] for row in result["phases"]}, {"passed", "outside-request"})
+
+            (root / ".gitattributes").write_text("api/source.rs export-ignore\n")
+            subprocess.run([*git, "add", "--", ".gitattributes"], check=True, timeout=30)
+            excluded = subprocess.check_output([*git, "write-tree"], text=True, timeout=30).strip()
+            with self.assertRaisesRegex(Refusal, "Cannot export the complete base tree"):
+                with snapshot(checkout, excluded, exact=True):
+                    self.fail("An incomplete archive was reported as the base")
+
+    def test_single_crate_comparison_requires_a_read_only_phase(self):
+        for options in ([], ["--phase", "product"], ["--phase", "proofs", "--write"],
+                        ["--phase", "inventory", "--crate", "sample"], ["--push"], ["--accept"]):
+            with self.subTest(options=options):
+                args = parser().parse_args(["check", "--only-crate", "sample", "--base", "HEAD", *options])
+                with self.assertRaises(Refusal) as error:
+                    pipeline.plan(None, args)
+                self.assertEqual(error.exception.code, "CLI-OPTIONS")
+
+    def test_single_crate_plan_cannot_qualify_a_package(self):
+        options = ["--only-crate", "sample", "--base", "HEAD"]
+        checkout = SimpleNamespace(tree=lambda ref: "tree", metadata=lambda: {"sample": {}},
+                                   revision=lambda ref: "head")
+        with patch.object(pipeline, "changed", return_value=([], [])):
+            result, _, _ = pipeline.plan(checkout, parser().parse_args(["plan", *options]))
+        self.assertEqual(result["mode"], "crate-comparison")
+        self.assertEqual(result["qualification"], "crate-plan")
+        self.assertEqual(result["selection"]["base"], "tree")
+        for command in ("plan", "check"):
+            for extra in (["--push"], ["--accept", "--crate", "sample"], ["--crate", "sample"]):
+                with self.subTest(command=command, extra=extra):
+                    args = parser().parse_args([command, *options, *extra])
+                    with self.assertRaises(Refusal) as error:
+                        pipeline.plan(None, args)
+                    self.assertEqual(error.exception.code, "CLI-OPTIONS")
+
+    def test_single_crate_boundary_phase_refuses_a_missing_target(self):
+        session = Session.__new__(Session)
+        session.mode = "crate-comparison"
+        session.current_registry = {}
+        session.old_registry = {}
+        session.prepared = {"sample": SimpleNamespace(rows=[], claims={})}
+        session.packages = {"sample": {"targets": []}}
+        with self.assertRaisesRegex(Refusal, "missing boundary test target") as error:
+            session.boundary_tests()
+        self.assertEqual(error.exception.code, "BOUNDARY-MISSING")
+
+    def test_failed_base_compilation_remains_a_refusal(self):
+        session = Session.__new__(Session)
+        session.old_members = {"sample": {"manifest_path": "/base/sample/Cargo.toml"}}
+        session.selection = SimpleNamespace(base="tree")
+        failure = Refusal("INV-COMPILER", "missing expanded item")
+        with patch("proof_pipeline.inspect", side_effect=failure):
+            with self.assertRaises(Refusal) as error:
+                session.previous("sample")
+        self.assertIs(error.exception, failure)
+
     def test_diagnostic_write_requires_the_proofs_phase(self):
         args = parser().parse_args(["check", "--base", "HEAD", "--phase", "inventory", "--write"])
         with self.assertRaisesRegex(Refusal, "--write requires the proofs phase") as raised:
@@ -196,12 +290,6 @@ class ContractTests(unittest.TestCase):
             executed(output, "counter", "other")
 
     def test_adoption_looks_at_tree_shape_and_derives_owner(self):
-        from pathlib import Path
-        import subprocess
-
-        from context import Checkout
-        from proof_pipeline import Session
-
         with TemporaryDirectory() as folder:
             root = Path(folder)
             api = root / "api"

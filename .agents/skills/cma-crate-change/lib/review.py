@@ -48,8 +48,10 @@ class Review:
         controls = set()
         if previous:
             for name in sorted(before.keys() - after.keys()):
+                old = original.functions.get(name)
+                file = (old.path if old else "") or "src/" + before[name]["file"]
                 self.add(crate.name, name, "function removed", before[name]["decision"], "",
-                         prefix / "src" / before[name]["file"])
+                         prefix / file, old.start if old else 1)
         changed_specs = set()
         for name in sorted(inv.specs.keys() | original.specs.keys()):
             old, new = original.specs.get(name), inv.specs.get(name)

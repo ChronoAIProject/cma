@@ -84,7 +84,8 @@ class TechnologyGuide(unittest.TestCase):
             if args.review_input == Path("$review_file"):
                 # The docs use a placeholder. Supply an existing file for preflight.
                 args.review_input = Path(__file__)
-            checkout = SimpleNamespace(revision=lambda ref: ref, metadata=stop_at_metadata)
+            checkout = SimpleNamespace(revision=lambda ref: ref, tree=lambda ref: ref,
+                                       metadata=stop_at_metadata)
             with self.assertRaises(SelectionStarted):
                 plan(checkout, args)
         elif args.command in {"scaffold", "explain"}:

@@ -33,12 +33,20 @@ def closure(seed, edges):
 
 
 @contextmanager
-def snapshot(checkout, revision):
+def snapshot(checkout, revision, *, exact=False):
     with TemporaryDirectory(prefix="cma-base-") as directory, TemporaryFile() as archive:
         subprocess.run(["git", "archive", revision], cwd=checkout.root, check=True,
                        stdout=archive, timeout=120)
         archive.seek(0)
         with tarfile.open(fileobj=archive) as data:
+            if exact:
+                # A tree archive has no commit substitutions. Require all
+                # entries because export rules and gitlinks can omit files.
+                output = checkout.git("ls-tree", "-rz", "--name-only", revision).stdout
+                paths = set(output.split("\0")) - {""}
+                exported = {item.name for item in data.getmembers() if not item.isdir()}
+                require(paths == exported, "BASE-REVISION",
+                        f"Cannot export the complete base tree {revision}: {sorted(paths ^ exported)}")
             data.extractall(directory, filter="data")
         yield Path(directory)
 

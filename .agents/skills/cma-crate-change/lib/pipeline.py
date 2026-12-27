@@ -10,11 +10,12 @@ import models
 import product
 import registered_checks
 from refusals import Refusal, diagnostic, require
-from scope import select
+from scope import Selection, changed, select
 
 PHASES = ("boundaries", "inventory", "proofs", "boundary-tests", "mutation",
           "agreement", "exploration", "locks", "models", "review", "product")
 PROOF_PHASES = {"inventory", "proofs", "boundary-tests", "mutation", "review"}
+CRATE_PHASES = ("inventory", "proofs", "boundary-tests", "review")
 
 
 def phase_list(mode, selection, model_checks, suites):
@@ -40,6 +41,28 @@ def module(name, check):
     return import_module(name)
 
 
+def crate_plan(checkout, args):
+    require(not (args.push or args.accept or args.crate or getattr(args, "write", False)),
+            "CLI-OPTIONS", "--only-crate cannot combine with --crate, --push, --accept or --write")
+    require(args.command == "plan" or args.phase in CRATE_PHASES, "CLI-OPTIONS",
+            "--only-crate check requires --phase " + ", ".join(CRATE_PHASES))
+    base = checkout.tree(args.base)
+    packages = checkout.metadata()
+    name = args.only_crate
+    require(name in packages, "CLI-OPTIONS", f"Unknown package: {name}")
+    paths, _ = changed(checkout, base)
+    selection = Selection(base, checkout.revision("HEAD"), sorted(paths), [name], [name], [], False,
+                          "single-package comparison diagnostic")
+    phases = [{"id": phase, "required": phase in CRATE_PHASES, "reason": None} for phase in PHASES]
+    for phase in phases:
+        if not phase["required"]:
+            phase.update(status="outside-request", reason="outside the single-package comparison")
+    result = {"schema": 1, "mode": "crate-comparison", "scope": "crate", "qualification": "crate-plan",
+              "selection": asdict(selection), "phases": phases, "models": [], "model_source": [],
+              "model_refusals": [], "suites": {}, "functions": [], "review": [], "refusals": []}
+    return result, packages, selection
+
+
 def plan(checkout, args):
     mode = "push" if args.push else "acceptance" if args.accept else "comparison"
     require(not args.push or not args.crate, "CLI-OPTIONS", "Push must include all workspace crates")
@@ -49,6 +72,8 @@ def plan(checkout, args):
     require(not getattr(args, "write", False) or args.phase in (None, "proofs"), "CLI-OPTIONS",
             "--write requires the proofs phase. Use --phase proofs or run the full check.")
     require(args.base or mode == "acceptance", "CLI-OPTIONS", "Supply --base with the comparison or prior push tip")
+    if getattr(args, "only_crate", None) is not None:
+        return crate_plan(checkout, args)
     if args.accept and getattr(args, "command", None) == "check":
         require(args.review_input and args.review_input.is_file(), "ACCEPT-REVIEW",
                 f"{args.crate[0]}: pass --review-input with the reviewed hand edits")
@@ -74,6 +99,8 @@ def populate_plan(checkout, result, packages, selection):
             result["refusals"].extend(details.get("refusals", []))
         except Refusal as error:
             result["refusals"].append(diagnostic(error))
+    if result["mode"] == "crate-comparison":
+        return int(bool(result["refusals"]))
     try:
         boundary = module("boundary_pipeline", "boundary planning")
         result["review"].extend(boundary.plan(checkout, packages, selection))
@@ -98,13 +125,14 @@ def run(checkout, args, result, packages, selection):
     completed = []
     receipts = {}
     single = args.phase
+    crate_only = result["mode"] == "crate-comparison"
     if (not single or single == "boundaries") and find_spec("boundary_pipeline"):
         try:
             result["review"].extend(module("boundary_pipeline", "boundary planning").plan(checkout, packages, selection))
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
             result["refusals"].append(diagnostic(error))
-    result["qualification"] = "phase" if single else result["mode"]
-    if single:
+    result["qualification"] = "crate-phase" if crate_only else "phase" if single else result["mode"]
+    if single and not crate_only:
         result["scope"] = "phase"
     for phase in result["phases"]:
         if single and phase["id"] != single:

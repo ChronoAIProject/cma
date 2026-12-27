@@ -1,6 +1,6 @@
 code	meaning	fix
 CLI-OPTIONS	A command or option is outside the supported interface.	Check the runner options with the skill entry with --help.
-BASE-REVISION	The comparison revision could not be resolved.	Fetch the requested base commit and make sure it contains the API workspace.
+BASE-REVISION	The comparison revision could not be resolved.	Use an available base commit containing the API workspace. A single-package diagnostic with --only-crate also accepts an available Git tree.
 INPUT-MISSING	A required input was absent or could not be read as registered.	Restore the named input and check its location and permissions.
 INPUT-FORMAT	A required input was absent or could not be read as registered.	Correct the input format shown in the diagnostic and check the pinned tool versions.
 TOOL-PIN	A pinned tool could not complete as requested.	Run setup and check the three Rust toolchains and release downloads against data/tool-pins.json.

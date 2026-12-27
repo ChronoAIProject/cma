@@ -115,7 +115,8 @@ class Session:
         own_tables(self.checkout, self.packages)
         self.current_registry = read_registry(self.checkout.skill / "data/accepted.tsv")
         if self.selection.base:
-            self.previous_tree = self.stack.enter_context(snapshot(self.checkout, self.selection.base))
+            self.previous_tree = self.stack.enter_context(snapshot(
+                self.checkout, self.selection.base, exact=self.mode == "crate-comparison"))
             self.old_members = previous_packages(self.checkout, self.previous_tree)
             old_registry = self.previous_tree / (self.checkout.skill / "data/accepted.tsv").relative_to(self.checkout.root)
             old_skill = self.previous_tree / self.checkout.skill.relative_to(self.checkout.root)
@@ -181,7 +182,7 @@ class Session:
                     legacy = self.previous_tree / "api/formal" if name in self.prior_tables else None
                     controls = self.report.compare(crate, previous, inventory, original, rows_for_comparison, old_rows,
                                                    legacy_formal=legacy)
-                if self.selection.full or self.mode in {"push", "acceptance", "diagnostic"}:
+                if self.selection.full or self.mode in {"push", "acceptance", "diagnostic", "crate-comparison"}:
                     controls = None
                 claims = assertions(crate / "formal/client") if (crate / "formal/client").exists() else {}
                 prepared = prepare(crate, rows, inventory) if claims or (crate / "formal/negative").exists() else ({}, {})
@@ -254,7 +255,7 @@ class Session:
             registry = self.current_registry.get(name) or self.old_registry.get(name)
             target = boundary_target(registry)
             targets = {target["name"] for target in self.packages[name]["targets"] if "test" in target["kind"]}
-            if self.mode == "acceptance" or registry:
+            if self.mode in {"acceptance", "crate-comparison"} or registry:
                 require(target in targets, "BOUNDARY-MISSING", f"{name}: missing boundary test target {target}")
             if not expected and target not in targets and not registry:
                 receipts[name] = {"reason": "no registered boundary cases or target", "tests": []}

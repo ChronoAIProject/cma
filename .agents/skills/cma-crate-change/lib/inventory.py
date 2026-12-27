@@ -1,6 +1,7 @@
 """Join the pinned compilers' expanded items, docs and verification conditions."""
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -29,6 +30,7 @@ class Function:
     path: str = ""
     target: object = None
     nested: dict = field(default_factory=dict)
+    receiver: str = ""
 
 
 @dataclass
@@ -48,22 +50,20 @@ def rustdoc(data):
     def path(key):
         return data["paths"][str(key)]["path"][1:]
 
-    declared, derived, signatures = {}, set(), set()
+    declared, derived, derived_sites = {}, set(), {}
     methods = {}
     for item in local:
-        if "function" in item["inner"] and str(item["id"]) in data["paths"]:
+        fn = item["inner"].get("function")
+        if fn and fn["has_body"] and str(item["id"]) in data["paths"]:
             declared["::".join(path(item["id"]))] = item
         trait = item["inner"].get("trait")
         if trait:
             for key in trait["items"]:
                 method = items[str(key)]
                 fn = method["inner"].get("function")
-                if fn:
+                if fn and fn["has_body"]:
                     name = "::".join([*path(item["id"]), method["name"]])
-                    if fn["has_body"]:
-                        declared[name] = method
-                    else:
-                        signatures.add(name)
+                    declared[name] = method
         impl = item["inner"].get("impl")
         if not impl or impl["is_synthetic"] or impl["blanket_impl"] is not None:
             continue
@@ -72,123 +72,262 @@ def rustdoc(data):
             if "function" not in method["inner"]:
                 continue
             type_info = impl["for"].get("resolved_path")
-            owner = path(type_info["id"])[-1] if type_info else ""
+            owner = path(type_info["id"]) if type_info else []
             trait = impl["trait"]
             if "automatically_derived" in item["attrs"]:
                 if owner and trait:
-                    derived.add((owner, method["name"], trait["path"].split("::")[-1]))
+                    trait_name = trait["path"].split("::")[-1]
+                    derived.add((owner[-1], method["name"], trait_name))
+                    span = item["span"]
+                    key = (tuple(owner), trait_name, method["name"])
+                    derived_sites.setdefault(key, []).append(span)
                 continue
             # Keep Rustdoc's use-site span and trait type for disambiguating HIR
             # items. The HIR supplies the module owning the impl.
             begin = method["span"]["begin"]
-            key = (owner, method["name"])
+            key = (owner[-1] if owner else "", method["name"])
             entry = (method, (method["span"]["filename"], *begin), trait, impl["for"])
             methods.setdefault(key, []).append(entry)
-    return declared, derived, methods, signatures
+    return declared, derived, methods, derived_sites
 
 
 # rustdoc omits block-local functions and reports the invocation for a macro.
 # Read rustc's item and body spans, including the definition inside the macro.
-OWNER = re.compile(r"^DefId\(0:\d+ ~ \w+\[\w+\]::(.+?)\) => OwnerNodes")
-SPAN = re.compile(r"^ {16}span: (.+?):(\d+):(\d+): (\d+):\d+ \(#(\d+)\),$")
+OWNER = re.compile(r"^DefId\(0:\d+ ~ \w+\[\w+\]::(.+?)\) => OwnerNodes \{$")
+SPAN = re.compile(r"^span: (.+?):(\d+):(\d+): (\d+):(\d+) \(#(\d+)\),$")
+DEF = re.compile(r"^DefId\((\d+):\d+ ~ (\w+)\[\w+\](?:::(.+?))?\),$")
 CHOICE = re.compile(r"\b(?:kind: (?:If|Match|Loop)\(|node: (?:Lt|Gt|Ge|Le|Eq|Ne|And|Or),"
                     r"|ident: (?:contains|then|then_some|ok_or|is_some_and|div_euclid|rem_euclid)#)")
 
 
-def expanded(stream, src, data):
-    docs, derived, methods, signatures = rustdoc(data)
-    inventory = Inventory(derived=derived)
-    matched = set()
-    method_groups = {}
-    owners, sources = {}, {}
-    name = ""
-    function = None
-    reading_type = is_fn = False
+@dataclass(frozen=True)
+class HirSpan:
+    file: str
+    start: int
+    column: int
+    end: int
+    end_column: int
+    context: int
+
+    @property
+    def site(self):
+        return self.file, self.start, self.column
+
+    def text(self, lines):
+        require(0 < self.start <= self.end <= len(lines), "INV-COMPILER",
+                f"invalid compiler type span {self.file}:{self.start}")
+        parts = lines[self.start-1:self.end]
+        parts[-1] = parts[-1][:self.end_column-1]
+        parts[0] = parts[0][self.column-1:]
+        return "\n".join(parts)
+
+    @classmethod
+    def parse(cls, line):
+        span = SPAN.match(line.lstrip())
+        return cls(span[1], *map(int, span.groups()[1:])) if span else None
+
+
+@dataclass
+class HirItem:
+    kind: str = ""
+    spans: list[HirSpan | None] = field(default_factory=list)
+    has_body: bool = False
+    choice: bool = False
+    declaration: bool = False
+    self_type: HirSpan | None = None
+    trait_type: HirSpan | None = None
+    self_def: str = ""
+    trait_def: str = ""
+
+    @property
+    def span(self):
+        return self.spans[0] if self.spans else None
+
+
+def hir_items(stream):
+    items = {}
+    item = None
     for line in stream:
         if line.startswith("DefId("):
             match = OWNER.match(line)
-            name = match[1] if match else ""
-            function = None
-            reading_type = False
-            is_fn = False
-            trait = ""
-        elif line.startswith("                        self_ty: Ty {"):
-            reading_type = True
-        elif reading_type and line.startswith("                                            DefId("):
-            owners[name] = line.rsplit("::", 1)[-1].split(")")[0]
-            reading_type = False
-        elif line.startswith("                kind: Fn"):
-            is_fn = name not in signatures
-        elif is_fn and line.startswith("                        DefId(") and "::" in line:
-            trait = line.split("::")[-2]
-        elif is_fn and line.startswith("                span: "):
-            span = SPAN.match(line)
-            if function and not span:
-                continue
-            require(span, "INV-COMPILER", "missing compiler span " + name)
-            rel, first, column, last, context = span.groups()
-            if function and (Path(rel).is_absolute() or (src.parent / rel).is_file() is False):
-                continue
-            require(not Path(rel).is_absolute() and ".." not in Path(rel).parts,
-                    "INV-COMPILER", f"function outside the package: {name} ({rel})")
-            file = rel.removeprefix("src/")
-            start, end = int(first), int(last)
-            if function:
-                # rustc emits the enclosing body after any closures.
-                function.body = start
-                continue
-            parent, _, method = name.rpartition("::")
-            # Derive helpers inside anonymous constants have no source item.
-            if context != "0" and re.search(r"(^|::)_(#\d+)?::", name):
-                is_fn = False
-                continue
-            item = docs.get(name)
-            method_info = None
-            if re.search(r"(?:^|::)\{impl#\d+\}$", parent):
-                owner = owners.get(parent, "")
-                if (owner, method, trait) in derived:
-                    is_fn = False
-                    continue
-                choices = [entry for entry in methods.get((owner, method), [])
-                           if entry[0]["id"] not in matched]
-                exact = [entry for entry in choices if entry[1] == (rel, start, int(column))]
-                if not exact and context != "0":
-                    exact = [entry for entry in choices if entry[1][0] == rel]
-                candidates = exact or choices
-                require(len(candidates) == 1, "INV-COMPILER", "ambiguous method " + name)
-                method_info = candidates[0]
-                item = method_info[0]
-                module = parent.rpartition("::")[0]
-                name = "::".join(filter(None, [module, owner, method]))
-            require(item or parent in inventory.functions, "INV-COMPILER", "rustdoc missing " + name)
-            path = src.parent / rel
-            if rel not in sources:
-                sources[rel] = path.read_text().splitlines()
-            lines = sources[rel]
-            function = Function(file, start, end, start, "\n".join(lines[start-1:end]), path=rel)
-            if item:
-                matched.add(item["id"])
-                function.docs = item["docs"] or ""
+            item = None
+            reference = ""
+            if match:
+                require(match[1] not in items, "INV-COMPILER", "duplicate HIR owner " + match[1])
+                item = items[match[1]] = HirItem()
+        elif not item:
+            continue
+        elif line.startswith("        node: ForeignItem("):
+            item.declaration = True
+        elif not item.kind and line.startswith("                kind: "):
+            item.kind = re.match(r"\w+", line[len("                kind: "):])[0]
+        elif line.startswith("                span: "):
+            item.spans.append(HirSpan.parse(line))
+        elif item.kind == "Fn":
+            if line.startswith(("                    BodyId {", "                    body: BodyId {",
+                                "                    Provided(")):
+                item.has_body = True
+            elif line.startswith(("                    Required(", "                    has_body: false,")):
+                item.declaration = True
+            if item.span and not item.choice and CHOICE.search(line):
+                item.choice = True
+        elif item.kind == "Impl":
+            if line.startswith("                        self_ty: Ty {"):
+                reference = "self"
+            elif line.startswith("                                trait_ref: TraitRef {"):
+                reference = "trait"
+            elif line.startswith(("                        },", "                        ),")):
+                reference = ""
+            if reference:
+                indent = 28 if reference == "self" else 40
+                if line.startswith(" " * indent + "span: "):
+                    setattr(item, reference + "_type", HirSpan.parse(line))
+                if line.startswith(" " * 44 + "DefId(") and (match := DEF.match(line.lstrip())):
+                    name = match[3] or ""
+                    if match[1] != "0":
+                        name = "::" + "::".join(filter(None, (match[2], name)))
+                    setattr(item, reference + "_def", name)
+    return items
+
+
+def ancestors(name):
+    while "::" in name:
+        name = name.rsplit("::", 1)[0]
+        yield name
+
+
+def impl_type(spelling, resolved):
+    """Keep type arguments from the compiler's type span."""
+    if re.fullmatch(r"[\w\s:'<>,&\[\]()]+", spelling):
+        spelling = re.sub(r"\s*([:<>,&\[\]()])\s*", r"\1", " ".join(spelling.split()))
+    else:
+        spelling = spelling.replace("\n", r"\n").replace("\t", r"\t")
+    prefix, separator, arguments = spelling.partition("<")
+    if resolved and re.fullmatch(r"(?:::)?(?:[\w#]+::)*[\w#]+", prefix.removesuffix("::")):
+        return resolved + separator + arguments
+    return spelling
+
+
+def expanded(stream, src, data):
+    docs, derived, methods, derived_sites = rustdoc(data)
+    inventory = Inventory(derived=derived)
+    items = hir_items(stream)
+    @cache
+    def generated_method(owner, method):
+        # A derive can preserve an input span for the impl token. A nested
+        # derive may instead point at the macro definition in HIR while
+        # rustdoc spans the invocation, including the receiver type.
+        item = items.get(owner)
+        if not item or item.kind != "Impl" or not item.span:
+            return False
+        receiver = item.self_type
+        if not (item.span.context or (receiver and receiver.context)):
+            return False
+        key = (tuple(item.self_def.split("::")), item.trait_def.rsplit("::", 1)[-1], method)
+        for site in derived_sites.get(key, ()):
+            if item.span.site == (site["filename"], *site["begin"]):
+                return True
+            if (receiver and receiver.file == site["filename"]
+                    and tuple(site["begin"]) <= (receiver.start, receiver.column)
+                    and (receiver.end, receiver.end_column) <= tuple(site["end"])):
+                return True
+        return False
+
+    matched = set()
+    method_groups = {}
+
+    @cache
+    def source(file):
+        path = Path(file)
+        absolute = src.parent / path
+        require(not path.is_absolute() and ".." not in path.parts and absolute.is_file()
+                and absolute.resolve().is_relative_to(src.parent.resolve()),
+                "INV-COMPILER", f"compiler span outside the package: {file}")
+        return absolute.read_text().splitlines()
+
+    @cache
+    def local_name(name):
+        # Use compiler owners for lexical scope. Impl ordinals are transient,
+        # so identify an impl by its type and trait in that scope.
+        parent, _, part = name.rpartition("::")
+        scope = local_name(parent) if parent else ""
+        node = items.get(name)
+        if node and node.kind == "Impl":
+            def type_name(span, definition):
+                require(span, "INV-COMPILER", "missing impl type for " + name)
+                resolved = ""
+                if definition.startswith("::"):
+                    resolved = definition[2:]
+                elif definition:
+                    resolved = local_name(definition)
+                    if scope:
+                        resolved = resolved.removeprefix(scope + "::")
+                return impl_type(span.text(source(span.file)), resolved)
+
+            owner = type_name(node.self_type, node.self_def)
+            trait = type_name(node.trait_type, node.trait_def) if node.trait_type else ""
+            part = f"<{owner} as {trait}>" if trait else f"<{owner}>"
+        return "::".join(filter(None, (scope, part)))
+
+    for name, node in items.items():
+        if node.kind != "Fn" or node.declaration:
+            continue
+        span = node.span
+        require(span and node.has_body, "INV-COMPILER", "missing compiler function body or span " + name)
+        scopes = list(ancestors(name))
+        parent, _, method = name.rpartition("::")
+        # A derive may define helper methods inside its generated function.
+        # Follow only owners in the very same compiler expansion.
+        if span.context and any(
+                items[scope].kind == "Fn" and items[scope].span
+                and items[scope].span.context == span.context
+                and generated_method(scope.rpartition("::")[0], scope.rpartition("::")[2])
+                for scope in [name, *scopes] if scope in items):
+            continue
+        local = any(owner in items and items[owner].kind in {"Fn", "Const", "Static"} for owner in scopes)
+        item = docs.get(name)
+        method_info = None
+        if parent in items and items[parent].kind == "Impl":
+            owner = items[parent].self_def.rsplit("::", 1)[-1]
+            choices = [entry for entry in methods.get((owner, method), []) if entry[0]["id"] not in matched]
+            exact = [entry for entry in choices if entry[1] == span.site]
+            candidates = exact
+            if not local and not candidates:
+                if span.context:
+                    candidates = [entry for entry in choices if entry[1][0] == span.file]
+                candidates = candidates or choices
+            require(len(candidates) == 1 or local and not candidates,
+                    "INV-COMPILER", "ambiguous method " + name)
+            if candidates:
+                item = candidates[0][0]
+                if not local:
+                    method_info = candidates[0]
+        if local:
+            require(item or not span.context, "INV-COMPILER", "missing expansion call site for local function " + name)
+            name = local_name(name)
+        elif method_info:
+            name = "::".join(filter(None, [parent.rpartition("::")[0], owner, method]))
+        require(item or local, "INV-COMPILER", "rustdoc missing " + name)
+        rel, start, end = span.file, span.start, span.end
+        lines = source(rel)
+        # rustc emits the enclosing body after any closures.
+        body = next((site.start for site in reversed(node.spans[1:]) if site and site.file == rel), start)
+        function = Function(rel.removeprefix("src/"), start, end, body, "\n".join(lines[start-1:end]),
+                            choice=node.choice, path=rel)
+        if item:
+            matched.add(item["id"])
+            function.docs = item["docs"] or ""
+            if span.context:
                 call = item["span"]
-                if context != "0":
-                    call_path = src.parent / call["filename"]
-                    call_lines = call_path.read_text().splitlines()
-                    function.expansion = "\n".join(call_lines[call["begin"][0]-1:call["end"][0]])
-            else:
-                # Block-local functions have no rustdoc item.
-                function.docs = lines[start-2].strip().removeprefix("/// ")
-            if method_info:
-                method_groups.setdefault(name, []).append((method_info, function))
-            else:
-                require(name not in inventory.functions, "INV-COMPILER", "duplicate compiler item " + name)
-                inventory.functions[name] = function
-        elif function and not function.choice and CHOICE.search(line):
-            function.choice = True
-    for group in method_groups.values():
-        for _, function in group:
-            source_markers(function, sources[function.path])
-    for function in inventory.functions.values():
-        source_markers(function, sources[function.path])
+                call_lines = source(call["filename"])
+                function.expansion = "\n".join(call_lines[call["begin"][0]-1:call["end"][0]])
+        source_markers(function, lines, local=local and item is None)
+        if method_info:
+            function.receiver = items[parent].self_def
+            method_groups.setdefault(name, []).append((method_info, function))
+        else:
+            require(name not in inventory.functions, "INV-COMPILER", "duplicate compiler item " + name)
+            inventory.functions[name] = function
     for name, group in method_groups.items():
         for (item, _, trait, owner), function in group:
             method = item["name"]
@@ -210,16 +349,21 @@ def expanded(stream, src, data):
     return inventory
 
 
-def source_markers(function, lines):
+def source_markers(function, lines, *, local=False):
     # The compiler span points into the definition, including for macro
     # expansions. A regular comment keeps the engineering marker out of API docs.
+    docs = []
     for line in reversed(lines[:function.start-1]):
         text = line.strip()
         if text.startswith(("#[", "///", "#!", "//", ")]")):
             if text.startswith(("// formal:", "// Rule —", "// Projection —")):
-                function.docs += "\n" + text[3:]
+                docs.append(text[3:])
+            elif local and text.startswith("/// "):
+                docs.append(text[4:])
         else:
             break
+    if docs:
+        function.docs += "\n" + "\n".join(reversed(docs))
 
 
 def rust_type(data):
@@ -269,6 +413,23 @@ def spec_identity(path):
     return "::".join(part.removeprefix("t%") for part in path.split("::")[1:])
 
 
+def method_target(targets, block, crate_name, path):
+    """Match a shared macro-definition span using the first typed self parameter."""
+    if len(targets) > 1:
+        params = block.partition(":params ")[2].partition(" :outer_ret ")[0]
+        receiver = re.match(
+            r'\(\s*\(@ "[^"]+" \(Param :name \(VarIdent "self" \(VarIdentDisambiguate RustcId \d+\)\) '
+            r':typ (?:\(Typ Decorate \(TypDecoration (?:Ref|MutRef)\s*\) None )?'
+            r'\(Typ Datatype \(Dt Path ([^ )]+)\)', params)
+        owner = receiver[1] if receiver else ""
+        targets = [(name, fn) for name, fn in targets
+                   if fn.receiver and owner.startswith(crate_name + "::")
+                   and spec_identity(owner) == fn.receiver]
+    require(len(targets) == 1, "INV-COMPILER", "ambiguous Verus function span " + path)
+    require(not targets[0][1].statement, "INV-COMPILER", "duplicate Verus function span " + path)
+    return targets
+
+
 def conditions(src, inventory, log, crate_name=None):
     """Join typed Verus calls and spec bodies to their compiler source spans."""
     functions = {}
@@ -311,6 +472,7 @@ def conditions(src, inventory, log, crate_name=None):
         site = re.search(r'@@ "[^:]+:(\d+):', clause)
         if not site:
             continue
+        targets = method_target(targets, block, crate_name, path)
         # Only a direct call or a result equality can describe the registered
         # claim. A call buried in a disjunction or implication is insufficient.
         require(re.match(r' tuple \(\(@@ "[^"]+" \(> (?:Call :target|Binary \(BinaryOp Eq Spec\))', clause),
