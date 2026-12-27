@@ -11,10 +11,13 @@ const POLICY: &str = ".github/cma-ci/policy/architecture.toml";
 
 struct Fixture(PathBuf);
 impl Fixture {
-    fn new(case: &str) -> Self {
+    fn empty(case: &str) -> Self {
         let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
             .join(format!("{case}-{}", std::process::id()));
-        let f = Self(dir);
+        Self(dir)
+    }
+    fn new(case: &str) -> Self {
+        let f = Self::empty(case);
         f.write(
             "api/Cargo.toml",
             r#"[workspace]
@@ -261,4 +264,72 @@ fn dependency_identity_uses_package_even_with_custom_library_name() {
     let r = f.report(0);
     assert_eq!(r["edges"][0]["to"], "provider");
     assert_eq!(r["edges"][0]["resolved"], true);
+}
+
+#[test]
+fn adjacent_composition_and_renamed_build_skip_have_distinct_verdicts() {
+    let f = Fixture::empty("adjacent");
+    f.write(
+        "api/Cargo.toml",
+        "[workspace]\nresolver = \"2\"\nmembers = [\"api1\", \"core2\", \"adapter3\"]\n",
+    );
+    f.package(
+        "api/api1",
+        "api1",
+        "[dev-dependencies]\ncore2.path = \"../core2\"\n",
+    );
+    f.package(
+        "api/core2",
+        "core2",
+        "[dependencies]\nadapter3.path = \"../adapter3\"\n",
+    );
+    f.package("api/adapter3", "adapter3", "");
+    let write_lock = |deps| {
+        f.write(
+        "api/Cargo.lock",
+        &format!(
+            "version = 4\n\n[[package]]\nname = \"api1\"\nversion = \"1.0.0\"\ndependencies = {deps}\n\n\
+             [[package]]\nname = \"core2\"\nversion = \"1.0.0\"\ndependencies = [\"adapter3\"]\n\n\
+             [[package]]\nname = \"adapter3\"\nversion = \"1.0.0\"\n"
+        ),
+    )
+    };
+    write_lock("[\"core2\"]");
+    let mut policy = String::from(
+        "schema_version = 1\nisolated_services = []\nruntime_wire = []\nschema_prefixes = []\n\
+         [directions]\npublic = [\"core\"]\ncore = [\"adapter\"]\nadapter = []\n",
+    );
+    for (name, layer) in [
+        ("api1", "public"),
+        ("core2", "core"),
+        ("adapter3", "adapter"),
+    ] {
+        policy.push_str(&format!(
+            "\n[[packages]]\nid = {name:?}\nname = {name:?}\nmanifest = \"api/{name}/Cargo.toml\"\n\
+             service = \"agent-manager\"\nlayer = {layer:?}\nallow = []\n"
+        ));
+    }
+    f.write(POLICY, &policy);
+    let clean = f.report(0);
+    assert_eq!(clean["summary"]["conforms"], true);
+    assert_eq!(clean["violations"], serde_json::json!([]));
+
+    f.package(
+        "api/api1",
+        "api1",
+        "[dev-dependencies]\ncore2.path = \"../core2\"\n[build-dependencies]\n\
+         bridge = { package = \"adapter3\", path = \"../adapter3\" }\n",
+    );
+    write_lock("[\"adapter3\", \"core2\"]");
+    let r = f.report(1);
+    let issues = r["violations"].as_array().unwrap();
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0]["rule"], "layer-direction");
+    assert_eq!(issues[0]["known"], false);
+    let hops = issues[0]["path"].as_array().unwrap();
+    assert_eq!(hops.len(), 1);
+    assert_eq!(hops[0]["from"], "api1");
+    assert_eq!(hops[0]["to"], "adapter3");
+    assert_eq!(hops[0]["alias"], "bridge");
+    assert_eq!(hops[0]["kind"], "build");
 }
