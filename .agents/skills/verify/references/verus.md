@@ -59,6 +59,16 @@ and an entry linked to a proved core uses `proved by core`. Keep rows and source
 markers consistent. The rule concerns caller-visible behavior. The reason
 explains the exemption, open obligation or boundary of the proof.
 
+Link a wrapper to the function whose proof it uses. The inventory requires
+a direct or indirect call in the same compiled target. The compiler must
+identify each callee unambiguously. Merely naming a function, storing it as
+a callback or referring to it from an unused closure supplies no such path.
+The path shows where the wrapper can call the core. Review which branches
+actually call it, the arguments they supply and how they use the result.
+Exercise those paths through the public API. When a delegation changes,
+the comparison replays the controls of the linked proof, including those
+of a previous core that is still present.
+
 Put the assertion on its own line in `formal/client/client.rs` or an included
 client module. Use the predicate, optional control key, proof client and exact
 Cargo integration test name in the registration.

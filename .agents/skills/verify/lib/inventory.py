@@ -37,6 +37,8 @@ class Function:
     parameters: tuple[str, ...] = ()
     decision: str = ""
     call_gaps: tuple[str, ...] = ()
+    definition: str = ""
+    callees: tuple[str, ...] = ()
 
 
 @dataclass
@@ -158,6 +160,7 @@ class HirItem:
     call_sites: tuple[str, ...] = ()
     decision: str = ""
     call_gaps: tuple[str, ...] = ()
+    callees: tuple[str, ...] = ()
     patterns: tuple[str, ...] = ()
     variants: frozenset[str] = frozenset()
     self_type: HirSpan | None = None
@@ -220,8 +223,8 @@ def hir_items(stream):
                     construct = found[0].split()[-1].rstrip("(,")
                     item.decision = {"If": "if branch", "Loop": "loop", "And": "short-circuit and",
                                      "Or": "short-circuit or"}.get(construct, "comparison")
+                item.call_sites = call_sites(node)
                 if not item.choice:
-                    item.call_sites = call_sites(node)
                     item.matches = len(MATCH.findall(node))
                     if item.matches == 1:
                         item.patterns = unit_patterns(node)
@@ -438,7 +441,8 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=()):
         body = next((site.start for site in reversed(node.spans[1:]) if site and site.file == rel), start)
         function = Function(rel.removeprefix("src/"), start, end, body, "\n".join(lines[start-1:end]),
                             choice=node.choice, decision=node.decision,
-                            call_gaps=node.call_gaps, path=rel)
+                            call_gaps=node.call_gaps, path=rel,
+                            definition=node.definition, callees=node.callees)
         if item:
             matched.add(item["id"])
             function.docs = item["docs"] or ""

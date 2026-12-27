@@ -369,9 +369,34 @@ def counts(rows):
     }
 
 
+def calls_core(caller, core, definitions):
+    """Check for a typed call path within one compiler target."""
+    if not caller.definition or not core.definition or caller.target is not core.target:
+        return False
+    pending = [caller.definition]
+    seen = set()
+    while pending:
+        key = pending.pop()
+        if key in seen:
+            continue
+        seen.add(key)
+        body = definitions.get((id(caller.target), key))
+        if body is core:
+            return True
+        if body:
+            pending.extend(body.callees)
+    return False
+
+
 def audit(inventory, rows, result=None):
     expected = inventory.functions
     by_name = {row["function"]: row for row in rows}
+    definitions = {}
+    for fn in expected.values():
+        if fn.definition:
+            key = id(fn.target), fn.definition
+            require(key not in definitions, "INV-COMPILER", "ambiguous local definition " + fn.definition)
+            definitions[key] = fn
     changes = list(drift(expected, rows))
     require(not changes, "INV-UNLISTED", "function inventory mismatch\n" + "\n".join(changes))
     verified = success_names(result, inventory) if result is not None else None
@@ -414,6 +439,8 @@ def audit(inventory, rows, result=None):
             core = by_name.get(row["predicate"])
             require(core and core["status"] in ("proved", CLAIM) and row["client"] == core["client"]
                     and not row["control"], "PROOF-CLAIM", "missing verified core for " + name)
+            require(calls_core(fn, expected[row["predicate"]], definitions), "PROOF-CLAIM",
+                    f"{name} has no typed local call path to {row['predicate']}")
         else:
             require(not any(row[key] for key in ("predicate", "client", "control")),
                     "PROOF-CONTROLS", "unexpected proof metadata " + name)

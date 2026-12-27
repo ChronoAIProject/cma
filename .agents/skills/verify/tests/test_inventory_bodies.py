@@ -1,5 +1,6 @@
 """Check the body joins against output from the pinned Rust compiler."""
 
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 import re
@@ -53,6 +54,14 @@ impl std::ops::Not for Flag {
 async fn async_implicit(input: Flag) -> bool { !input }
 fn identity(input: u8) -> u8 { input }
 fn forwards(input: u8) -> u8 { identity(input) }
+mod decoy {
+    pub fn identity(input: u8) -> u8 { input }
+}
+fn through(input: u8) -> u8 { forwards(input) }
+fn branch(input: u8) -> u8 { if input > 10 { identity(input) } else { 0 } }
+fn wrong(input: u8) -> u8 { decoy::identity(input) }
+fn unused(input: u8) -> u8 { let _ = || identity(input); input }
+fn stored(input: u8) -> u8 { let _ = identity as fn(u8) -> u8; input }
 fn constant(input: [u8; 1]) -> u8 { let _ = const { 1_u8 }; input[0] }
 """
 
@@ -80,7 +89,7 @@ class InventoryBodyTests(unittest.TestCase):
         cls.records = tuple(part for part in re.split(r"(?m)(?=^DefId\()", cls.typed) if part)
 
     def record(self, name):
-        record, = (part for part in self.records if part.splitlines()[0].endswith(f"::{name}):"))
+        record, = (part for part in self.records if part.splitlines()[0].endswith(f"]::{name}):"))
         return record
 
     def local_id(self, name):
@@ -153,3 +162,39 @@ class InventoryBodyTests(unittest.TestCase):
         self.assertIn(parent, self.drop_free)
         self.check_exemption(self.replay(drop_free=self.drop_free - {parent}), name,
                              "caller destruction has not been ruled out at")
+
+    def test_core_needs_a_typed_local_call_path(self):
+        for name in ("forwards", "through", "branch"):
+            with self.subTest(name=name):
+                self.check_link(self.complete, name)
+        for name in ("constant", "wrong", "unused", "stored"):
+            with self.subTest(name=name):
+                self.check_link(self.complete, name, refused=True)
+
+    def test_missing_or_ambiguous_intermediate_body_breaks_the_link(self):
+        record = self.record("forwards")
+        for typed in (self.typed.replace(record, ""), self.typed + record):
+            self.check_link(self.replay(typed=typed), "through", refused=True)
+
+    def test_call_path_cannot_cross_targets_or_loop_back(self):
+        functions = self.complete.functions
+        for changed in (dict(target=object()), dict(callees=(functions["through"].definition,))):
+            self.check_link(self.complete, "through", refused=True,
+                            intermediate=replace(functions["forwards"], **changed))
+
+    def check_link(self, result, caller, refused=False, intermediate=None):
+        core = replace(result.functions["identity"], statement="keeps(value)", predicate="keeps")
+        functions = {caller: result.functions[caller], "identity": core}
+        if caller == "through":
+            functions["forwards"] = intermediate or result.functions["forwards"]
+        shared = dict(file="lib.rs", reason="Preserve the input", decision="Return the input",
+                      kind="deciding", client="verify_input", boundary="input_preserved")
+        rows = [dict(shared, function="identity", status="proved", control="kept", predicate="keeps")]
+        rows.extend(dict(shared, function=name, status="proved by core", predicate="identity", control="")
+                    for name in functions if name != "identity")
+        if refused:
+            with self.assertRaisesRegex(Refusal, "no typed local call path") as error:
+                audit(inventory.Inventory(functions=functions), rows)
+            self.assertEqual(error.exception.code, "PROOF-CLAIM")
+        else:
+            audit(inventory.Inventory(functions=functions), rows)
