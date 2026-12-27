@@ -2,10 +2,12 @@
 //! workspace is told of those shares, and the work a share holds from it.
 mod desk;
 mod events;
+mod intake;
 mod launches;
 mod listing;
 mod registrar;
 mod registration;
+mod roster;
 mod runner;
 mod runs;
 mod task;
@@ -21,14 +23,16 @@ pub use desk::{
 #[cfg(any(test, feature = "test-support"))]
 pub use events::InMemoryGuildWorkEventStore;
 pub use events::{
-    work_event_text, GuildWorkChange, GuildWorkEvent, GuildWorkEventStore,
-    GuildWorkEventsUnavailable, MAX_OFFER_CANDIDATES, MAX_WORK_EVENT_TEXT,
+    work_event_text, GuildWorkChange, GuildWorkEvent, GuildWorkEventHeld, GuildWorkEventQueue,
+    GuildWorkEventStore, GuildWorkEventsUnavailable, EVENT_ACTED_SECONDS, EVENT_CLAIM_SECONDS,
+    MAX_OFFER_CANDIDATES, MAX_WORK_EVENT_TEXT,
 };
+pub use intake::{GuildIntakeRound, GuildWorkIntake, GuildWorkTaker};
 pub use launches::GuildWorkLaunches;
 pub use listing::{
     GuildAvailability, GuildDirectory, GuildListing, GuildListingAnswer, GuildListingNames,
-    GuildListingRefusal, GuildRecognition, GuildWithdrawalAnswer, ScreenedNames, StoredTitles,
-    MAX_LISTING_NAME_CHARS,
+    GuildListingRefusal, GuildRecognition, GuildStanding, GuildWithdrawalAnswer, ScreenedNames,
+    StoredTitles, MAX_LISTING_NAME_CHARS,
 };
 pub use registrar::{GuildRegistrar, GuildRegistrationRound};
 #[cfg(any(test, feature = "test-support"))]
@@ -36,6 +40,10 @@ pub use registration::InMemoryGuildRegistrationStore;
 pub use registration::{
     GuildRegistration, GuildRegistrationStep, GuildRegistrationStore, GuildTold, CLAIM_SECONDS,
     REFRESH_SECONDS, WITHDRAWAL_KEPT_SECONDS,
+};
+pub use roster::{
+    cool_seconds, GuildListed, GuildRoster, COOL_SECONDS, LONGEST_COOL_SECONDS,
+    SWEEP_CLAIM_SECONDS, SWEEP_SECONDS,
 };
 pub use runner::{GuildOffered, GuildRunRound, GuildRunner};
 #[cfg(any(test, feature = "test-support"))]

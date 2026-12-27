@@ -4,11 +4,19 @@
 //! person is named.
 use crate::guild_shares::valid_guild_workspace_id;
 use async_trait::async_trait;
+use std::time::Duration;
 
 /// The longest id or state kept from the source, in bytes.
 pub const MAX_WORK_EVENT_TEXT: usize = 128;
 /// The most agents one offer is kept for.
 pub const MAX_OFFER_CANDIDATES: usize = 100;
+/// How long after it arrived an event is still acted on. An event says
+/// that something may have changed, and what did is asked of its source.
+/// One that waited longer than this is made up for by the look at each
+/// workspace's open work, which comes round more often.
+pub const EVENT_ACTED_SECONDS: u64 = 2400;
+/// How long a claim keeps others from an event.
+pub const EVENT_CLAIM_SECONDS: u64 = 60;
 
 /// One change, as the source reported it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +118,36 @@ pub trait GuildWorkEventStore: Send + Sync {
     async fn record(&self, events: &[GuildWorkEvent]) -> Result<usize, GuildWorkEventsUnavailable>;
 }
 
+/// An event taken up to be acted on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GuildWorkEventHeld {
+    pub event: GuildWorkEvent,
+    /// Times it was put off since it arrived.
+    pub attempts: u32,
+    /// Moves with every claim. Whoever holds an earlier one writes nothing.
+    pub claim: u64,
+}
+
+/// The recorded events as what acts on them takes them up. An event is
+/// acted on at least once, and what is done for one is safe to do again.
+#[async_trait]
+pub trait GuildWorkEventQueue: Send + Sync {
+    /// The event that arrived first among those not acted on, due and
+    /// unclaimed, and no older than `EVENT_ACTED_SECONDS`. It is claimed
+    /// for `EVENT_CLAIM_SECONDS`.
+    async fn claim(&self) -> Result<Option<GuildWorkEventHeld>, GuildWorkEventsUnavailable>;
+    /// The event was acted on, or nothing is to be done for it. It stays
+    /// recorded, so that the same event arriving again is not acted on
+    /// again.
+    async fn done(&self, held: &GuildWorkEventHeld) -> Result<(), GuildWorkEventsUnavailable>;
+    /// Gives the claim up and makes the event due `again_in` from now.
+    async fn rest(
+        &self,
+        held: &GuildWorkEventHeld,
+        again_in: Duration,
+    ) -> Result<(), GuildWorkEventsUnavailable>;
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub use memory::InMemoryGuildWorkEventStore;
 
@@ -118,22 +156,110 @@ mod memory {
     use super::*;
     use std::sync::Mutex;
 
-    /// Events in the order they were first recorded.
+    struct Row {
+        event: GuildWorkEvent,
+        arrived_at: u64,
+        /// `None` once it was acted on.
+        due_at: Option<u64>,
+        attempts: u32,
+        claim: u64,
+    }
+
+    /// Events in the order they were first recorded, with a clock tests
+    /// move, in seconds.
     #[derive(Default)]
     pub struct InMemoryGuildWorkEventStore {
-        rows: Mutex<Vec<GuildWorkEvent>>,
+        rows: Mutex<Vec<Row>>,
+        now: Mutex<u64>,
         failing: Mutex<bool>,
     }
 
     impl InMemoryGuildWorkEventStore {
         /// Every event as it was first recorded.
         pub fn rows(&self) -> Vec<GuildWorkEvent> {
-            self.rows.lock().unwrap().clone()
+            let rows = self.rows.lock().unwrap();
+            rows.iter().map(|row| row.event.clone()).collect()
         }
 
-        /// While set, nothing can be recorded.
+        /// How many events are still to be acted on.
+        pub fn waiting(&self) -> usize {
+            let rows = self.rows.lock().unwrap();
+            rows.iter().filter(|row| row.due_at.is_some()).count()
+        }
+
+        /// Moves the clock on.
+        pub fn advance(&self, seconds: u64) {
+            *self.now.lock().unwrap() += seconds;
+        }
+
+        /// While set, nothing can be recorded or taken up.
         pub fn fail(&self, failing: bool) {
             *self.failing.lock().unwrap() = failing;
+        }
+
+        fn open(
+            &self,
+        ) -> Result<(std::sync::MutexGuard<'_, Vec<Row>>, u64), GuildWorkEventsUnavailable>
+        {
+            if *self
+                .failing
+                .lock()
+                .map_err(|_| GuildWorkEventsUnavailable)?
+            {
+                return Err(GuildWorkEventsUnavailable);
+            }
+            let now = *self.now.lock().map_err(|_| GuildWorkEventsUnavailable)?;
+            let rows = self.rows.lock().map_err(|_| GuildWorkEventsUnavailable)?;
+            Ok((rows, now))
+        }
+    }
+
+    /// The row `held` was taken from, if that claim still stands.
+    fn claimed<'a>(rows: &'a mut [Row], held: &GuildWorkEventHeld) -> Option<&'a mut Row> {
+        let same =
+            |row: &&mut Row| row.event.event_id == held.event.event_id && row.claim == held.claim;
+        rows.iter_mut().find(same)
+    }
+
+    #[async_trait]
+    impl GuildWorkEventQueue for InMemoryGuildWorkEventStore {
+        async fn claim(&self) -> Result<Option<GuildWorkEventHeld>, GuildWorkEventsUnavailable> {
+            let (mut rows, now) = self.open()?;
+            let due = |row: &&mut Row| {
+                row.due_at.is_some_and(|due| due <= now)
+                    && now < row.arrived_at + EVENT_ACTED_SECONDS
+            };
+            let Some(row) = rows.iter_mut().find(due) else {
+                return Ok(None);
+            };
+            row.due_at = Some(now + EVENT_CLAIM_SECONDS);
+            row.claim += 1;
+            Ok(Some(GuildWorkEventHeld {
+                event: row.event.clone(),
+                attempts: row.attempts,
+                claim: row.claim,
+            }))
+        }
+
+        async fn done(&self, held: &GuildWorkEventHeld) -> Result<(), GuildWorkEventsUnavailable> {
+            let (mut rows, _) = self.open()?;
+            if let Some(row) = claimed(&mut rows, held) {
+                row.due_at = None;
+            }
+            Ok(())
+        }
+
+        async fn rest(
+            &self,
+            held: &GuildWorkEventHeld,
+            again_in: Duration,
+        ) -> Result<(), GuildWorkEventsUnavailable> {
+            let (mut rows, now) = self.open()?;
+            if let Some(row) = claimed(&mut rows, held) {
+                row.due_at = Some(now + again_in.as_secs());
+                row.attempts = row.attempts.saturating_add(1);
+            }
+            Ok(())
         }
     }
 
@@ -143,18 +269,20 @@ mod memory {
             &self,
             events: &[GuildWorkEvent],
         ) -> Result<usize, GuildWorkEventsUnavailable> {
-            let unavailable = |_| GuildWorkEventsUnavailable;
-            if *self.failing.lock().map_err(unavailable)? {
-                return Err(GuildWorkEventsUnavailable);
-            }
+            let (mut rows, now) = self.open()?;
             if !events.iter().all(GuildWorkEvent::storable) {
                 return Err(GuildWorkEventsUnavailable);
             }
-            let mut rows = self.rows.lock().map_err(|_| GuildWorkEventsUnavailable)?;
             let mut recorded = 0;
             for event in events {
-                if rows.iter().all(|row| row.event_id != event.event_id) {
-                    rows.push(event.clone());
+                if rows.iter().all(|row| row.event.event_id != event.event_id) {
+                    rows.push(Row {
+                        event: event.clone(),
+                        arrived_at: now,
+                        due_at: Some(now),
+                        attempts: 0,
+                        claim: 0,
+                    });
                     recorded += 1;
                 }
             }
@@ -271,5 +399,49 @@ mod tests {
         store.fail(true);
         let failed = store.record(std::slice::from_ref(&first)).await;
         assert_eq!(failed, Err(GuildWorkEventsUnavailable));
+    }
+
+    #[tokio::test]
+    async fn an_event_is_taken_up_in_turn_until_it_was_acted_on_or_is_too_old() {
+        let store = InMemoryGuildWorkEventStore::default();
+        store
+            .record(&[offered("evt_1"), offered("evt_2")])
+            .await
+            .unwrap();
+        let first = store.claim().await.unwrap().unwrap();
+        let second = store.claim().await.unwrap().unwrap();
+        assert_eq!(
+            (first.event.event_id.as_str(), first.attempts),
+            ("evt_1", 0)
+        );
+        assert_eq!(second.event.event_id, "evt_2");
+        assert_eq!(store.claim().await, Ok(None));
+
+        // Put off, it comes round when it was put off to, and counts it.
+        store.rest(&first, Duration::from_secs(30)).await.unwrap();
+        store.advance(29);
+        assert_eq!(store.claim().await, Ok(None));
+        store.advance(1);
+        let again = store.claim().await.unwrap().unwrap();
+        assert_eq!(
+            (again.event.event_id.as_str(), again.attempts),
+            ("evt_1", 1)
+        );
+        store.done(&again).await.unwrap();
+        assert_eq!(store.waiting(), 1);
+
+        // A claim that ran out writes nothing over the one after it.
+        store.advance(EVENT_CLAIM_SECONDS);
+        let taken_over = store.claim().await.unwrap().unwrap();
+        assert_eq!(taken_over.event.event_id, "evt_2");
+        store.done(&second).await.unwrap();
+        assert_eq!(store.waiting(), 1);
+        store.rest(&taken_over, Duration::ZERO).await.unwrap();
+
+        // Too old, it is left to the look at the workspace's open work.
+        // It stays recorded, so that it is not taken for a new one.
+        store.advance(EVENT_ACTED_SECONDS);
+        assert_eq!(store.claim().await, Ok(None));
+        assert_eq!(store.record(&[offered("evt_2")]).await, Ok(0));
     }
 }

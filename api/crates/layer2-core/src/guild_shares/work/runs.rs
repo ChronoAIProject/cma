@@ -130,6 +130,11 @@ pub struct GuildRun {
     pub keep_due: Option<u64>,
     /// Tries since the workspace last gave an answer.
     pub attempts: u32,
+    /// Those who run the workspaces' service stopped the workspace while
+    /// the work was held. The work is stopped and given back, and the
+    /// workspace is not told meanwhile that it is held: told so, a
+    /// stopped workspace ends the work before what it used is known.
+    pub halted: bool,
     pub claim: u64,
 }
 
@@ -232,6 +237,14 @@ pub trait GuildRunStore: Send + Sync {
     /// Removes the record: the workspace has heard how the work came out,
     /// or has nothing more to hear.
     async fn close(&self, claimed: &GuildRun) -> Result<bool, GuildShareError>;
+    /// The workspace may no longer count the work it gave as `run_id` as
+    /// held. If the record still has it as held, the workspace is asked
+    /// at once, and its answer decides. A record that is past holding
+    /// the work, or holds other work, is left as it is.
+    async fn hasten(&self, run_id: &str) -> Result<(), GuildShareError>;
+    /// Marks all work held from the workspace as `halted`, and has it
+    /// looked at now.
+    async fn halt(&self, guild_workspace_id: &str) -> Result<(), GuildShareError>;
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -332,6 +345,7 @@ mod memory {
                 held_from: now,
                 keep_due: None,
                 attempts: 0,
+                halted: false,
                 claim: 0,
             };
             let row = Row {
@@ -378,7 +392,9 @@ mod memory {
             let Some(row) = held(&mut rows, claimed) else {
                 return Ok(false);
             };
+            let halted = row.record.halted;
             row.record = claimed.with(change);
+            row.record.halted = halted;
             if claimed.keeps(change) {
                 row.kept_until = now + RUN_KEPT_SECONDS;
             }
@@ -410,6 +426,36 @@ mod memory {
             }
             rows.remove(claimed.share_id.as_str());
             Ok(true)
+        }
+
+        async fn hasten(&self, run_id: &str) -> Result<(), GuildShareError> {
+            let (mut rows, now) = self.opened()?;
+            let held = |row: &&mut Row| {
+                row.record.phase == GuildRunPhase::Held
+                    && row
+                        .record
+                        .hold
+                        .as_ref()
+                        .is_some_and(|hold| hold.run_id == run_id)
+            };
+            if let Some(row) = rows.values_mut().find(held) {
+                row.due_at = row.due_at.min(now);
+                row.record.keep_due = row.record.keep_due.map(|due| due.min(now));
+            }
+            Ok(())
+        }
+
+        async fn halt(&self, guild_workspace_id: &str) -> Result<(), GuildShareError> {
+            let (mut rows, now) = self.opened()?;
+            let held = |row: &&mut Row| {
+                row.record.phase == GuildRunPhase::Held
+                    && row.record.guild_workspace_id == guild_workspace_id
+            };
+            for row in rows.values_mut().filter(held) {
+                row.record.halted = true;
+                row.due_at = row.due_at.min(now);
+            }
+            Ok(())
         }
     }
 }

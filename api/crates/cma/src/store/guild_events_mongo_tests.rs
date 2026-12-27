@@ -100,7 +100,8 @@ async fn an_event_is_one_document_however_often_it_arrives() {
     assert!((before + KEPT_MILLIS..=after + KEPT_MILLIS).contains(&expire_at));
     let mut expected = doc! {"_id":"evt_1","document_schema_version":1_i64,
     "kind":"work_offered","guild_workspace_id":"wsp_1","sequence":42_i64,
-    "work_item_id":"wrk_1","agent_ids":["agt_1","agt_2"]};
+    "work_item_id":"wrk_1","agent_ids":["agt_1","agt_2"],
+    "pending":true,"act_at":DateTime::from_millis(0),"attempts":0_i64,"claim":0_i64};
     expected.insert("expire_at", DateTime::from_millis(expire_at));
     assert_eq!(offer, &expected);
     let kinds: Vec<&str> = stored
@@ -217,5 +218,134 @@ async fn a_write_a_majority_did_not_acknowledge_is_not_a_stored_event() {
         .run_command(doc! {"configureFailPoint":"failCommand","mode":"off"})
         .await
         .unwrap();
+    database.drop().await.unwrap();
+}
+
+/// Rewrites a document the way time passing would.
+async fn rewrite(database: &Database, id: &str, set: Document) {
+    let rows = database.collection::<Document>(COLLECTION);
+    let written = rows.update_one(doc! {"_id":id}, doc! {"$set":set}).await;
+    assert_eq!(written.unwrap().matched_count, 1);
+}
+
+/// When a document goes, for an event that arrived `seconds` ago.
+fn arrived(seconds: u64) -> DateTime {
+    DateTime::from_millis(DateTime::now().timestamp_millis() + KEPT_MILLIS - millis(seconds))
+}
+
+/// How far from now the document is next due, in seconds.
+fn due_in(row: &Document) -> i64 {
+    let at = row.get_datetime("act_at").unwrap().timestamp_millis();
+    (at - DateTime::now().timestamp_millis()) / 1000
+}
+
+fn about(seconds: i64, expected: u64) -> bool {
+    let expected = i64::try_from(expected).unwrap();
+    (expected - 20..=expected + 20).contains(&seconds)
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn an_event_is_acted_on_by_one_replica_at_a_time_until_it_is_done() {
+    let database = migrated().await;
+    let (one, other) = (
+        MongoGuildWorkEventStore::handles(&database),
+        MongoGuildWorkEventStore::handles(&database),
+    );
+    assert_eq!(one.claim().await, Ok(None));
+    assert_eq!(one.record(&[offered("evt_1")]).await, Ok(1));
+
+    // Two replicas reach for it at once: one has it, as it was recorded.
+    let (first, second) = tokio::join!(one.claim(), other.claim());
+    let mut claims: Vec<_> = [first.unwrap(), second.unwrap()]
+        .into_iter()
+        .flatten()
+        .collect();
+    assert_eq!(claims.len(), 1);
+    let first = claims.remove(0);
+    assert_eq!(first.event, offered("evt_1"));
+    assert_eq!((first.attempts, first.claim), (0, 1));
+    let stored = rows(&database).await.remove(0);
+    assert!(about(due_in(&stored), EVENT_CLAIM_SECONDS));
+
+    // Put off, it is due when it was put off to, and that is counted.
+    let later = Duration::from_secs(300);
+    assert_eq!(one.rest(&first, later).await, Ok(()));
+    assert_eq!(other.claim().await, Ok(None));
+    let stored = rows(&database).await.remove(0);
+    assert!(about(due_in(&stored), 300));
+    assert_eq!(stored.get_i64("attempts").ok(), Some(1));
+
+    // The replica that had it is lost, and another takes it once the
+    // claim has run out. Whatever the first still writes changes nothing.
+    rewrite(&database, "evt_1", doc! {"act_at":DateTime::from_millis(0)}).await;
+    let second = other.claim().await.unwrap().unwrap();
+    assert_eq!((second.attempts, second.claim), (1, 2));
+    let held = rows(&database).await.remove(0);
+    assert_eq!(one.done(&first).await, Ok(()));
+    assert_eq!(one.rest(&first, Duration::ZERO).await, Ok(()));
+    assert_eq!(rows(&database).await.remove(0), held);
+
+    // Acted on, it is done with. Its document stays, so that the same
+    // event sent again is not taken for a new one.
+    assert_eq!(other.done(&second).await, Ok(()));
+    let stored = rows(&database).await.remove(0);
+    assert!(!stored.contains_key("pending") && !stored.contains_key("act_at"));
+    assert_eq!(stored.get_str("_id").ok(), Some("evt_1"));
+    assert_eq!(one.record(&[offered("evt_1")]).await, Ok(0));
+    assert_eq!(one.claim().await, Ok(None));
+    assert_eq!(rows(&database).await.remove(0), stored);
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn events_are_taken_up_oldest_first_and_what_cannot_be_acted_on_is_passed_over() {
+    let database = migrated().await;
+    let store = MongoGuildWorkEventStore::handles(&database);
+    let ids = ["evt_old", "evt_new", "evt_odd", "evt_first", "evt_second"];
+    let batch: Vec<_> = ids.iter().map(|id| offered(id)).collect();
+    assert_eq!(store.record(&batch).await, Ok(5));
+    // One arrived too long ago to be acted on: the look at what its
+    // workspace has open makes up for it.
+    let old = arrived(EVENT_ACTED_SECONDS + 60);
+    rewrite(&database, "evt_old", doc! {"expire_at":old}).await;
+    // One is of a kind this version does not know, and arrived first of
+    // those still acted on.
+    let odd = doc! {"kind":"something_new","expire_at":arrived(900)};
+    rewrite(&database, "evt_odd", odd).await;
+    for (id, ago) in [("evt_first", 600), ("evt_second", 300), ("evt_new", 5)] {
+        rewrite(&database, id, doc! {"expire_at":arrived(ago)}).await;
+    }
+    // One was recorded by a version that acted on nothing.
+    let rows_of = database.collection::<Document>(COLLECTION);
+    let before = doc! {"_id":"evt_before","document_schema_version":1_i64,
+    "kind":"connection_changed","guild_workspace_id":"wsp_1","expire_at":arrived(60)};
+    rows_of.insert_one(before.clone()).await.unwrap();
+
+    let mut taken = Vec::new();
+    while let Some(held) = store.claim().await.unwrap() {
+        taken.push(held.event.event_id.clone());
+        assert_eq!(store.done(&held).await, Ok(()));
+    }
+    assert_eq!(taken, ["evt_first", "evt_second", "evt_new"]);
+
+    let stored = rows(&database).await;
+    let row = |id: &str| {
+        let found = stored
+            .iter()
+            .find(|row| row.get_str("_id").ok() == Some(id));
+        found.unwrap().clone()
+    };
+    // Still marked as not acted on, and never reached for.
+    let old = row("evt_old");
+    assert_eq!(old.get_bool("pending").ok(), Some(true));
+    assert_eq!(old.get_i64("claim").ok(), Some(0));
+    // Put out of the way for a while, so that the ones after it are
+    // reached.
+    let odd = row("evt_odd");
+    assert_eq!(odd.get_bool("pending").ok(), Some(true));
+    assert!(about(due_in(&odd), UNREADABLE_SECONDS));
+    assert_eq!(row("evt_before"), before);
     database.drop().await.unwrap();
 }

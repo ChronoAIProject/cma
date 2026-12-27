@@ -86,6 +86,8 @@ struct Process {
     /// Who can still sign in, as this process is told. Everyone, until a
     /// test says otherwise.
     accounts: Arc<KnownAccounts>,
+    /// What this process judges launches by.
+    policy: GuildLaunchPolicy,
 }
 
 impl Process {
@@ -149,6 +151,7 @@ impl Process {
             personal,
             sends,
             accounts,
+            policy,
         }
     }
 

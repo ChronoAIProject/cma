@@ -5,7 +5,7 @@ use super::*;
 use crate::store::guild_registrations::COLLECTION as REGISTRATIONS;
 use layer2_core::guild_shares::work::{
     GuildDirectory, GuildListing, GuildListingAnswer, GuildRecognition, GuildRegistrar,
-    GuildWithdrawalAnswer, StoredTitles,
+    GuildStanding, GuildWithdrawalAnswer, StoredTitles,
 };
 use std::sync::Mutex;
 
@@ -31,6 +31,10 @@ impl GuildDirectory for Told {
         GuildListingAnswer::Listed {
             agent_ref: "agt_guild_1".into(),
         }
+    }
+
+    async fn standing(&self, _: &str, _: &str) -> GuildStanding {
+        GuildStanding::Listed
     }
 
     async fn withdraw(
@@ -61,6 +65,7 @@ impl Process {
             Arc::new(StoredTitles(self.store.clone())),
             Arc::new(self.store.guild_registrations()),
             directory.clone(),
+            self.policy,
         )
     }
 }
@@ -72,9 +77,19 @@ impl World {
         rows.find_one(doc! {"_id": id}).await.unwrap()
     }
 
+    /// The share told as taking work.
     fn listed(&self) -> String {
+        self.told_as("active")
+    }
+
+    /// The share told as listed and taking no work.
+    fn paused(&self) -> String {
+        self.told_as("paused")
+    }
+
+    fn told_as(&self, state: &str) -> String {
         let (share, owner) = (&self.share.share_id, &self.agent.owner);
-        format!("list {WORKSPACE} {share} of {owner} (paused)")
+        format!("list {WORKSPACE} {share} of {owner} ({state})")
     }
 
     fn withdrawn(&self) -> String {
@@ -106,7 +121,9 @@ async fn the_name_a_workspace_is_sent_has_what_looks_like_a_credential_taken_out
          printf '[]'",
     );
     let screen = Arc::new(scanner.screen());
-    let rounds = crate::composition::guild_registration_rounds(store, guild.client(), screen);
+    let policy = world.process.policy;
+    let rounds =
+        crate::composition::guild_registration_rounds(store, guild.client(), screen, policy);
     let round = rounds.round().await;
     assert_eq!(round.listed, 1, "{round:?}");
 
@@ -115,7 +132,7 @@ async fn the_name_a_workspace_is_sent_has_what_looks_like_a_credential_taken_out
     assert_eq!(listings[0]["name"], "Builds [REDACTED] [REDACTED]");
     let sent = listings[0].to_string();
     assert!(!sent.contains("0123456789abcdef") && !sent.contains("other-kind"));
-    assert_eq!(listings[0]["state"], "paused");
+    assert_eq!(listings[0]["state"], "active");
 }
 
 #[tokio::test]
@@ -128,7 +145,8 @@ async fn a_share_whose_owner_was_disabled_is_taken_back_by_the_ordinary_ending()
     let round = |process: &Process| process.registrar(&guild);
 
     // The grant is on record. Two replicas find it at once and the
-    // workspace is told once: the share is listed for its owner, paused.
+    // workspace is told once: the share is listed for its owner, and
+    // takes work.
     let (one, two) = (round(&world.process), round(&replica));
     let (first, second) = tokio::join!(one.round(), two.round());
     assert_eq!(first.listed + second.listed, 1, "{first:?} {second:?}");
@@ -136,7 +154,7 @@ async fn a_share_whose_owner_was_disabled_is_taken_back_by_the_ordinary_ending()
     assert_eq!(guild.heard(), [world.listed()]);
     let told = world.told().await.unwrap();
     assert_eq!(told.get_str("told").ok(), Some("listed"));
-    assert_eq!(told.get_str("availability").ok(), Some("paused"));
+    assert_eq!(told.get_str("availability").ok(), Some("active"));
     assert_eq!(told.get_str("agent_ref").ok(), Some("agt_guild_1"));
     assert_eq!(told.get_bool("confirmed").ok(), Some(true));
     assert_eq!(told.get_str("guild_workspace_id").ok(), Some(WORKSPACE));
@@ -154,7 +172,9 @@ async fn a_share_whose_owner_was_disabled_is_taken_back_by_the_ordinary_ending()
         "document_schema_version",
         "due_at",
         "guild_workspace_id",
+        "heeded",
         "lease_until",
+        "sweep_due",
         "told",
     ];
     assert_eq!(fields, expected);
@@ -178,13 +198,19 @@ async fn a_share_whose_owner_was_disabled_is_taken_back_by_the_ordinary_ending()
     assert_eq!(world.todos().await.len(), 1);
 
     // The turn has been asked to stop and has not stopped. The notice is
-    // there, and the workspace is told nothing yet.
+    // there. The share stays listed, and the workspace is told once that
+    // it takes no work meanwhile.
+    let mut paused = 0;
     for process in [&world.process, &replica] {
         let met = round(process).round().await;
-        assert_eq!((met.attended, met.withdrawn, met.discharged), (0, 0, 0));
+        assert_eq!((met.withdrawn, met.discharged), (0, 0));
+        paused += met.listed;
     }
-    assert!(guild.heard().is_empty());
-    assert_eq!(world.told().await, Some(told));
+    assert_eq!(paused, 1);
+    assert_eq!(guild.heard(), [world.paused()]);
+    let told = world.told().await.unwrap();
+    assert_eq!(told.get_str("told").ok(), Some("listed"));
+    assert_eq!(told.get_str("availability").ok(), Some("paused"));
 
     // The turn ends and the ending completes. Only now is the share taken
     // back, once, by its two ids, with no path of its own for a disabled

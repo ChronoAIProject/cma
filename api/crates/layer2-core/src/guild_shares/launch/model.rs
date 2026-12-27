@@ -52,6 +52,10 @@ pub enum GuildLaunchEndReason {
     /// Every start the grant allowed was taken and the last of them has
     /// finished. Nothing is stopped for this reason.
     Exhausted,
+    /// The workspace took the shared Agent off its list, as it does when
+    /// the owner leaves the workspace or is removed from it. The Agent is
+    /// listed there again only under a grant given after that.
+    RemovedFromWorkspace,
 }
 
 impl GuildLaunchEndReason {
@@ -61,6 +65,7 @@ impl GuildLaunchEndReason {
             Self::Expired => "expired",
             Self::ShareChanged => "share_changed",
             Self::Exhausted => "exhausted",
+            Self::RemovedFromWorkspace => "removed_from_workspace",
         }
     }
 }

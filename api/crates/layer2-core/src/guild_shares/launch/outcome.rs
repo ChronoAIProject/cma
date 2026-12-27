@@ -3,7 +3,7 @@
 use super::{GuildLaunchService, GuildLaunchStartError};
 use crate::{
     guild_shares::{
-        launch::{GuildLaunchStop, GuildLaunchUse},
+        launch::{GuildLaunchStop, GuildLaunchUse, GuildLaunchUseState},
         GuildShareId,
     },
     sandbox::agent_io::{AgentResponseStatus, CommandFailureCode},
@@ -29,6 +29,9 @@ pub struct GuildLaunchOutcome {
     /// `None` while the record is open, and when no command stands
     /// behind it.
     pub finish: Option<GuildLaunchFinish>,
+    /// The command still waits for its turn while another turn of its
+    /// Agent runs: someone else's work came first.
+    pub held_up: bool,
 }
 
 impl GuildLaunchService {
@@ -70,11 +73,19 @@ impl GuildLaunchService {
             }
             _ => None,
         };
+        let held_up = match record.state {
+            GuildLaunchUseState::Admitted => {
+                let facts = self.shares.agent_facts(&record.agent_id).await?;
+                facts.is_some_and(|facts| facts.turn_running)
+            }
+            _ => false,
+        };
         Ok(Some(GuildLaunchOutcome {
             record,
             stop: answer.stop,
             grant_ended,
             finish,
+            held_up,
         }))
     }
 

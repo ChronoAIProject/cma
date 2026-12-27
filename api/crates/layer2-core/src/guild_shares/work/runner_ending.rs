@@ -33,6 +33,7 @@ pub(super) const OUTPUT_INCOMPLETE: &str = "output_incomplete";
 pub(super) const INTERRUPTED: &str = "interrupted";
 pub(super) const TURN_FAILED: &str = "turn_failed";
 pub(super) const APPROVAL_OVERDUE: &str = "approval_overdue";
+pub(super) const WORKSPACE_STOPPED: &str = "workspace_stopped";
 
 /// What a workspace is told in place of an answer that may not leave.
 pub(super) const WITHHELD: &str = "The Agent finished this work. Its answer is kept in its \
@@ -50,6 +51,7 @@ pub(super) fn said(word: &str) -> &'static str {
         TASK_REJECTED => "The task could not be given to the Agent as it is written.",
         OUTPUT_INCOMPLETE => "The Agent finished, but its answer could not be passed on whole.",
         INTERRUPTED => "The work was stopped on the Agent's side.",
+        WORKSPACE_STOPPED => "The workspace was stopped, and the Agent's work for it with it.",
         APPROVAL_OVERDUE => {
             "The Agent asked its owner to approve a step and got no answer in time. \
              The work can go on once it is resumed."
@@ -145,12 +147,31 @@ pub(super) fn awaits_count(
     settled.is_some_and(|at| run.now < at + COUNT_WAIT_SECONDS)
 }
 
+/// Whether the share is to wait before it takes work again: the work
+/// was given back at no cost to it because the Agent never began it.
+/// Nothing that was stopped on the workspace's account makes a share
+/// wait.
+pub(super) fn cools(
+    run: &GuildRun,
+    outcome: &GuildLaunchOutcome,
+    end: Option<&GuildRunEnd>,
+) -> bool {
+    let unstarted = outcome.record.state == GuildLaunchUseState::Refused;
+    let free = matches!(end, Some(GuildRunEnd::GivenBack { counts: false, .. }));
+    let stop = outcome.stop.as_ref().map(|stop| stop.reason);
+    let own = stop.is_none_or(|reason| reason == GuildLaunchStopReason::Unstarted);
+    unstarted && free && own && !run.halted
+}
+
 /// How work whose record has settled is given up. `None` when the
 /// workspace took the work back before the turn stopped: it is told
 /// nothing. `left` is what the turn left, for work that took a turn.
+/// `halted` when the workspace was stopped while the work was held: the
+/// work was stopped for that, and is given back with what it used.
 pub(super) fn decide(
     outcome: &GuildLaunchOutcome,
     left: Option<&GuildTurnLeft>,
+    halted: bool,
 ) -> Option<GuildRunEnd> {
     let record = &outcome.record;
     let stop = outcome.stop.as_ref().map(|stop| stop.reason);
@@ -167,6 +188,8 @@ pub(super) fn decide(
             let refused = record.refusal.as_deref().unwrap_or_default();
             if refused == refusal::TASK_REJECTED {
                 failed(TASK_REJECTED, false)
+            } else if halted {
+                back(WORKSPACE_STOPPED, false)
             } else if stop == Some(GuildLaunchStopReason::Unstarted) {
                 // It waited for its turn longer than work may, and was
                 // refused for that, whatever the command then recorded.
@@ -202,6 +225,7 @@ pub(super) fn decide(
             Some(GuildLaunchFinish::Cancelled) | None => failed(INTERRUPTED, false),
         },
         GuildLaunchUseState::Stopped => match stop {
+            Some(GuildLaunchStopReason::Withdrawn) if halted => back(WORKSPACE_STOPPED, false),
             Some(GuildLaunchStopReason::Withdrawn) => None,
             Some(GuildLaunchStopReason::ApprovalOverdue) => Some(GuildRunEnd::Waiting),
             Some(GuildLaunchStopReason::Unreachable) => back(UNREACHABLE, false),

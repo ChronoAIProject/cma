@@ -17,10 +17,15 @@
 //! not to be started is recorded as refused there first. So nothing can
 //! start it afterwards, and the share asks for no other work while a turn
 //! of the old one may still run.
+//!
+//! A share that could not start work it was given takes none for a
+//! while: see `GuildRoster::cool`. Work whose workspace was stopped is
+//! stopped and given back: see `holding`.
 use super::{
     desk::{GuildKeepAnswer, GuildScreen, GuildTakeAnswer, GuildWorkDesk},
     events::work_event_text,
     launches::GuildWorkLaunches,
+    roster::GuildRoster,
     runs::{
         GuildRun, GuildRunChange, GuildRunHold, GuildRunOpening, GuildRunPhase, GuildRunStore,
         HOLD_SECONDS,
@@ -143,6 +148,7 @@ pub struct GuildRunner {
     launches: Arc<dyn GuildWorkLaunches>,
     turns: Arc<dyn GuildTurns>,
     screen: Arc<dyn GuildScreen>,
+    roster: Arc<dyn GuildRoster>,
 }
 
 impl GuildRunner {
@@ -152,6 +158,7 @@ impl GuildRunner {
         launches: Arc<dyn GuildWorkLaunches>,
         turns: Arc<dyn GuildTurns>,
         screen: Arc<dyn GuildScreen>,
+        roster: Arc<dyn GuildRoster>,
     ) -> Self {
         Self {
             rows,
@@ -159,6 +166,7 @@ impl GuildRunner {
             launches,
             turns,
             screen,
+            roster,
         }
     }
 
@@ -279,6 +287,7 @@ impl GuildRunner {
                 if self.rows.close(run).await? {
                     round.closed += 1;
                     count("closed", why);
+                    self.freed(run).await;
                 }
             }
             Err(_) => {
@@ -358,7 +367,12 @@ impl GuildRunner {
             return Ok(Next::Close("unreadable"));
         };
         match self.outcome(run, &hold).await? {
+            // Work of a stopped workspace is not started.
+            None if run.halted => self.decline(run, &hold, refusal::NOT_TAKEN).await,
             None => self.start(run.clone(), None, round).await,
+            Some(outcome) if outcome.record.state.open() && run.halted => {
+                self.halt(run, &hold, &outcome).await
+            }
             Some(outcome) if outcome.record.state.open() => self.watch(run, &hold, &outcome).await,
             Some(outcome) => {
                 let concluded = self.conclude(run, outcome).await;

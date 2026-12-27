@@ -70,6 +70,27 @@ fn a_stored_grant_is_read_back_only_when_it_is_whole() {
         serialize_to_document(&Record::new(&read(ended.clone()).unwrap()).unwrap()).unwrap(),
         ended
     );
+    // Every reason a grant ends for is stored under its own word, and
+    // read back as that reason.
+    for (reason, word) in [
+        (GuildLaunchEndReason::Revoked, "revoked"),
+        (GuildLaunchEndReason::Expired, "expired"),
+        (GuildLaunchEndReason::ShareChanged, "share_changed"),
+        (GuildLaunchEndReason::Exhausted, "exhausted"),
+        (
+            GuildLaunchEndReason::RemovedFromWorkspace,
+            "removed_from_workspace",
+        ),
+    ] {
+        let mut stored = ended.clone();
+        let end = doc! {"reason":word,"at":"2026-12-02T00:00:00Z","phase":"stopping"};
+        stored.insert("end", end);
+        let expected = active.ended(reason, "2026-12-02T00:00:00Z".into());
+        assert_eq!(read(stored.clone()), Ok(expected.clone()), "{word}");
+        let written = serialize_to_document(&Record::new(&expected).unwrap()).unwrap();
+        assert_eq!(written, stored, "{word}");
+        assert_eq!(reason.as_str(), word);
+    }
 
     let mut newer = stored.clone();
     newer.insert("document_schema_version", 2_i64);
