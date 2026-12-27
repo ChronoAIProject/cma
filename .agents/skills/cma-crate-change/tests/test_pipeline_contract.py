@@ -147,6 +147,38 @@ class ContractTests(unittest.TestCase):
             with self.assertRaisesRegex(Refusal, "Misplaced table api/crates/sample/"):
                 Session(checkout, packages, selected, "crate-comparison").configure()
 
+    def test_single_crate_inventory_respects_nested_package_ownership(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            checkout = Checkout(root / ".agents/skills/cma-crate-change")
+            checkout.git("init", "-q")
+            registry = checkout.skill / "data/accepted.tsv"
+            registry.parent.mkdir(parents=True)
+            registry.write_text("crate\tboundary-test\tproved\tmodels\n")
+            parent = root / "api/crates/sample"
+            child = parent / "child"
+            packages = {name: {"manifest_path": str(path / "Cargo.toml")}
+                        for name, path in (("sample", parent), ("child", child))}
+            misplaced = child / "tests/coverage.tsv"
+            misplaced.parent.mkdir(parents=True)
+            misplaced.write_text("control\n")
+            selected = SimpleNamespace(base=None, crates=["sample"])
+            for tracked in (False, True):
+                if tracked:
+                    checkout.git("add", "--", misplaced.relative_to(root).as_posix())
+                Session(checkout, packages, selected, "crate-comparison").configure()
+                for mode in ("comparison", "push", "acceptance"):
+                    with self.assertRaisesRegex(Refusal, "Misplaced table api/crates/sample/child/"):
+                        Session(checkout, packages, selected, mode).configure()
+                with self.assertRaisesRegex(Refusal, "Misplaced table api/crates/sample/child/"):
+                    Session(checkout, packages, SimpleNamespace(base=None, crates=["child"]),
+                            "crate-comparison").configure()
+            sibling = parent / "child-extra/tests/coverage.tsv"
+            sibling.parent.mkdir(parents=True)
+            sibling.write_text("control\n")
+            with self.assertRaisesRegex(Refusal, "Misplaced table api/crates/sample/child-extra/"):
+                Session(checkout, packages, selected, "crate-comparison").configure()
+
     def test_single_crate_inventory_checks_only_its_own_acceptance_entries(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

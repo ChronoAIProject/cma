@@ -79,9 +79,16 @@ def prior_coverage(tree, packages):
 
 def own_tables(checkout, packages, *, names=None):
     expected = {package_path(package) / "formal/coverage.tsv" for package in packages.values()}
-    roots = ["api"] if names is None else [
-        package_path(packages[name]).relative_to(checkout.root).as_posix() for name in sorted(names)
-    ]
+    roots = ["api"]
+    if names is not None:
+        directories = {name: package_path(package).relative_to(checkout.root)
+                       for name, package in packages.items()}
+        selected = [directories[name] for name in sorted(names)]
+        roots = [f":(literal){path.as_posix()}" for path in selected]
+        # A nested workspace member owns its files independently of its parent.
+        roots.extend(f":(exclude,literal){path.as_posix()}"
+                     for name, path in sorted(directories.items())
+                     if name not in names and any(path.is_relative_to(parent) for parent in selected))
     paths = checkout.git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", *roots)
     paths = set(paths.stdout.split("\0"))
     for rel in sorted(paths):
