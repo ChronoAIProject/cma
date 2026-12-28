@@ -368,6 +368,18 @@ fn checkpoint_terminal_refusal_keeps_populated_active_state() {
     let mut expected_refusal = saved.clone();
     expected_refusal["valid"] = json!(false);
     expected_refusal["through_seq"] = json!(9);
+
+    // An untrusted receipt can carry a prior answer and an active steering
+    // fence together. A terminal refusal preserves both kinds of evidence.
+    let mut untrusted = saved.clone();
+    untrusted["valid"] = json!(false);
+    untrusted["answer_turn_sequence"] = json!(1);
+    untrusted["answer_sequence"] = json!(2);
+    let untrusted_prefix: AgentLogCheckpoint = serde_json::from_value(untrusted.clone()).unwrap();
+    untrusted_prefix.validate().unwrap();
+    untrusted["through_seq"] = json!(9);
+    let receipts = [(&prefix, &expected_refusal), (&untrusted_prefix, &untrusted)];
+
     for (kind, appended_at, error) in [
         (
             TurnCompleted { turn_sequence: 4 },
@@ -408,10 +420,12 @@ fn checkpoint_terminal_refusal_keeps_populated_active_state() {
             AgentLogCheckpoint::validate_retained_semantics(&agent(9, Some(3)), &retained),
             Err(SandboxStoreError::Corrupt(detail)) if detail == error
         ));
-        let refused = prefix
-            .after_append(std::slice::from_ref(&terminal), &agent(9, Some(3)))
-            .unwrap();
-        assert_eq!(serde_json::to_value(refused).unwrap(), expected_refusal);
+        for (checkpoint, expected) in receipts {
+            let refused = checkpoint
+                .after_append(std::slice::from_ref(&terminal), &agent(9, Some(3)))
+                .unwrap();
+            assert_eq!(&serde_json::to_value(refused).unwrap(), expected);
+        }
     }
 
     // At the incremental checkpoint boundary, a matching terminal clears the
@@ -508,6 +522,33 @@ fn terminal_success_replaces_or_clears_stale_answer_evidence() {
         let encoded = serde_json::to_value(next).unwrap();
         assert_eq!(encoded["latest_outcome"], json!(outcome));
     }
+}
+
+#[test]
+fn terminal_completion_uses_zero_for_absent_agent_message_sequence() {
+    let mut receipt = active_checkpoint_receipt();
+    receipt["valid"] = json!(false);
+    receipt["latest_message_sequence"] = json!(null);
+    let checkpoint: AgentLogCheckpoint = serde_json::from_value(receipt).unwrap();
+    checkpoint.validate().unwrap();
+
+    let terminal = AgentLogEntry {
+        agent_id: AgentId("agent".into()),
+        seq: 6,
+        appended_at: AT.into(),
+        kind: AgentLogKind::TurnCompleted { turn_sequence: 3 },
+    };
+    let final_agent = agent(6, None);
+    let next = checkpoint.after_append(&[terminal], &final_agent).unwrap();
+    assert!(!next.valid);
+    assert_eq!(next.through_seq, 6);
+    assert_eq!(next.active_turn_sequence, None);
+    assert_eq!(next.answer_turn_sequence, Some(3));
+    assert_eq!(next.answer_sequence, Some(0));
+    let encoded = serde_json::to_value(&next).unwrap();
+    assert_eq!(encoded["latest_outcome"], json!("completed"));
+    assert_eq!(encoded["latest_message_role"], json!(null));
+    assert!(next.matches_agent(&final_agent));
 }
 
 #[test]
