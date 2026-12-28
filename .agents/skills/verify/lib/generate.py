@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 from audit import BLOCKED, CLAIM, OPEN, WRAPPER, require, success_names, table
-from catalog import COVERAGE
+from catalog import COVERAGE, coverage_directory, has_coverage
 from refusals import Refusal
 from controls import assertions
 
@@ -167,7 +167,7 @@ def render(rows):
 
 def compare(crate, rows, static=False, *, package_name, root):
     path = crate / "formal/coverage.tsv"
-    actual = path.read_bytes().decode() if path.exists() else ""
+    actual = path.read_bytes().decode() if has_coverage(crate) else ""
     if static:
         # No verifier result is available. Compare declared obligations only.
         if actual:
@@ -198,16 +198,17 @@ def _prepare_directory(directory, create, created):
         raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), directory)
 
 
-def _existing_table(path):
+def _table_version(path):
     try:
-        mode = path.lstat().st_mode
+        info = path.lstat()
     except FileNotFoundError:
-        return False
-    if stat.S_ISDIR(mode):
+        return None
+    if stat.S_ISDIR(info.st_mode):
         raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), path)
-    if not stat.S_ISREG(mode):
+    if not stat.S_ISREG(info.st_mode):
         raise OSError(errno.EINVAL, "Coverage destination must be a regular file", path)
-    return True
+    # Linking the backup changes the link count and ctime, which we ignore.
+    return info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns
 
 
 def _discard_temporary(path, remove, error):
@@ -223,8 +224,13 @@ def _discard_temporary(path, remove, error):
         return message
 
 
-def replace_many(tables, *, create_formal=False):
-    """Stage all tables before replacing any, and restore on a caught failure."""
+def _require_same_destination(requested, resolved):
+    require(requested.parent.resolve(strict=True) == resolved.parent, "TABLE-LOCATION",
+            f"Coverage directory {requested.parent} changed during publication")
+
+
+def replace_many(tables, *, create_formal=False, validate_staged=None, package_dirs=()):
+    """Stage all tables, then replace each file and attempt rollback on failure."""
     contents = {}
     for crate, rows in tables:
         path = crate / "formal/coverage.tsv"
@@ -232,58 +238,96 @@ def replace_many(tables, *, create_formal=False):
         require(all(r["status"] != CLAIM for r in rows), "PROOF-MISSING", "unverified table")
         contents[path] = render(rows)
 
-    staged, originals = {}, {}
+    staged, originals, versions = {}, {}, {}
     destination_dirs = set()
-    created, replaced = [], []
+    requested_paths = {}
+    created, attempted, replaced = [], [], []
     cleanup_errors = []
     error = None
     try:
         for requested, text in contents.items():
             _prepare_directory(requested.parent, create_formal, created)
-            directory = requested.parent.resolve(strict=True)
-            package = requested.parent.parent.resolve(strict=True)
-            require(directory.is_relative_to(package), "TABLE-LOCATION",
-                    f"Coverage directory {requested.parent} resolves outside its package to {directory}")
+            directory = coverage_directory(requested.parent.parent, package_dirs=package_dirs)
             # Every table has the same filename, so the directory identifies the destination.
             info = directory.stat()
             identity = (info.st_dev, info.st_ino)
             require(identity not in destination_dirs, "TABLE-LOCATION", f"Duplicate coverage destination {requested}")
             destination_dirs.add(identity)
             path = directory / requested.name
-            has_original = _existing_table(path)
+            requested_paths[path] = requested
+            previous = _table_version(path)
             with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".coverage-", delete=False,
                                              mode="w", encoding="utf-8") as out:
                 temporary = staged[path] = Path(out.name)
                 out.write(text)
             temporary.chmod(0o644)
-            if has_original:
+            versions[path] = previous, _table_version(temporary)
+            if previous is not None:
                 original = temporary.with_name(temporary.name + ".original")
                 # Keep the original file, including its metadata, until the batch succeeds.
-                os.link(path, original)
-                originals[path] = original
+                try:
+                    os.link(path, original)
+                    originals[path] = original
+                except BaseException as failure:
+                    # The link can finish before Python delivers an interrupt.
+                    # Clean up only a backup whose identity we can confirm.
+                    if not isinstance(failure, FileExistsError):
+                        try:
+                            if _table_version(original) == previous:
+                                originals[path] = original
+                        except OSError as inspection_error:
+                            message = f"Could not inspect possible coverage backup {original}: {inspection_error}"
+                            failure.add_note(message)
+                            print(message, file=sys.stderr)
+                    raise
+                if _table_version(original) != previous:
+                    raise OSError(errno.EBUSY, "Coverage destination changed during staging", path)
+        if validate_staged is not None:
+            validate_staged(staged)
         for path, temporary in staged.items():
+            _require_same_destination(requested_paths[path], path)
+            previous, replacement = versions[path]
+            if _table_version(path) != previous or _table_version(temporary) != replacement:
+                raise OSError(errno.EBUSY, "Coverage file changed during staging", path)
+            attempted.append(path)
             os.replace(temporary, path)
             replaced.append(path)
+        for path, requested in requested_paths.items():
+            _require_same_destination(requested, path)
     except BaseException as failure:
         error = failure
-        for path in reversed(replaced):
-            # A failed restore leaves the backup available for manual recovery.
-            original = originals.pop(path, None)
+        for path in replaced:
+            del staged[path]
+        for path in reversed(attempted):
+            previous, replacement = versions[path]
+            original = originals.get(path)
             try:
+                # A rename can finish before Python reports the failure.
+                # Inspect the destination to distinguish our two file versions.
+                found = _table_version(path)
+                if found == previous:
+                    continue
+                if found != replacement:
+                    raise OSError(errno.EBUSY, "Coverage destination changed during publication", path)
+                staged.pop(path, None)
                 if original is None:
                     path.unlink(missing_ok=True)
                 else:
+                    if _table_version(original) != previous:
+                        raise OSError(errno.EBUSY, "Coverage backup changed during publication", original)
                     os.replace(original, path)
             except OSError as restore_error:
-                message = f"Could not restore {path}: {restore_error}"
+                message = f"Could not confirm restoration of {path}: {restore_error}"
                 if original is not None:
-                    message += f" (original kept at {original})"
+                    # Keep the backup out of cleanup if restoration could not be confirmed.
+                    originals.pop(path)
+                    message += f" (recovery backup path {original})"
                 failure.add_note(message)
                 print(message, file=sys.stderr)
         raise
+    else:
+        staged.clear()
     finally:
-        for path in replaced:
-            del staged[path]
         for path in (*staged.values(), *originals.values()):
             if message := _discard_temporary(path, path.unlink, error):
                 cleanup_errors.append(message)

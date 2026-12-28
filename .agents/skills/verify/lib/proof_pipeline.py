@@ -4,21 +4,23 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from importlib.util import find_spec
 import json
+import stat
 import subprocess
 from pathlib import Path
 
 from audit import CLAIM, OPEN, audit, check_body, counts, table
-from catalog import ACCEPTANCE, ORIGINAL, boundary_target, compare_logic, coverage, previous_registry, read_registry
+from catalog import (ACCEPTANCE, ORIGINAL, boundary_target, compare_logic, coverage, has_coverage,
+                     previous_registry, read_registry)
 from controls import assertions, prepare
 from evidence_json import evidence_file
-from generate import compare, generate, replace_many, source_marker
+from generate import compare, generate, render, replace_many, source_marker
 from inventory import Inventory
 import cargo_inputs
 import proof_engine as engine
 from ratchet import MarkedItem, PENDING, UNMARKED, compare as ratchet
 from refusals import Refusal, diagnostic, require
 from review import Review
-from scope import previous_packages, select, selection_index, snapshot
+from scope import previous_packages, proof_consumers, select, selection_index, snapshot
 
 
 @dataclass
@@ -34,11 +36,27 @@ class Compared:
     claims: dict
 
 
+@dataclass(frozen=True)
+class ExportRows:
+    package: str
+    package_id: str
+    directory: Path
+    library: str
+    root: str
+    edition: str
+    platform: str | None
+    features: frozenset[str]
+    effective_cfgs: frozenset[tuple[str, str | None]]
+    fingerprint: int
+    output: Path
+    content: bytes
+
+
 def package_path(package):
     return Path(package["manifest_path"]).parent
 
 
-def inspect(package, workspace, api, *, base_revision=None):
+def inspect(package, workspace, api, *, base_revision=None, refresh=None):
     path = package_path(package)
     targets = cargo_inputs.build(package, workspace, api, base_revision=base_revision)
     # The compiled item list comes from rustc and rustdoc in both cases. Verify
@@ -46,7 +64,7 @@ def inspect(package, workspace, api, *, base_revision=None):
     with_verus = any(b"verus_keep_ghost" in file.read_bytes() for file in (path / "src").rglob("*.rs"))
     if with_verus:
         check_body(path / "src", path / "formal/client")
-    return engine.inspect(path, targets, with_verus), targets
+    return engine.inspect(path, targets, with_verus, refresh=refresh), targets
 
 
 def marked(crate, inventory, rows, root, *, prior_obligations=False):
@@ -64,9 +82,8 @@ def marked(crate, inventory, rows, root, *, prior_obligations=False):
 
 def prior_coverage(tree, packages):
     legacy = tree / "api/formal/coverage.tsv"
-    if not legacy.exists():
+    if not has_coverage(tree / "api"):
         return {}
-    require(legacy.is_file() and not legacy.is_symlink(), "TABLE-LOCATION", "Invalid prior coverage path")
     rows = table(legacy, ORIGINAL)
     keys = {row["function"] for row in rows}
     files = {Path(row["file"]) for row in rows}
@@ -80,11 +97,17 @@ def prior_coverage(tree, packages):
 
 
 def own_tables(checkout, packages, *, names=None):
-    expected = {package_path(package) / "formal/coverage.tsv" for package in packages.values()}
+    directories = {name: package_path(package) for name, package in packages.items()}
+    expected = {path / "formal/coverage.tsv" for path in directories.values()}
+    package_dirs = tuple(path.resolve() for path in directories.values())
+    for name in sorted(directories.keys() if names is None else names):
+        crate = directories[name]
+        if has_coverage(crate, package_dirs=package_dirs):
+            # Git lists the physical path when the owning crate aliases formal.
+            expected.add((crate / "formal/coverage.tsv").resolve(strict=True))
     roots = ["api"]
     if names is not None:
-        directories = {name: package_path(package).relative_to(checkout.root)
-                       for name, package in packages.items()}
+        directories = {name: path.relative_to(checkout.root) for name, path in directories.items()}
         selected = [directories[name] for name in sorted(names)]
         roots = [f":(literal){path.as_posix()}" for path in selected]
         # A nested workspace member owns its files independently of its parent.
@@ -96,8 +119,13 @@ def own_tables(checkout, packages, *, names=None):
     paths = set(paths.stdout.split("\0"))
     for rel in sorted(paths):
         path = checkout.root / rel
-        if path.name == "coverage.tsv" and path.is_file():
-            require(path in expected and not path.is_symlink(), "TABLE-LOCATION", f"Misplaced table {rel}")
+        if path.name != "coverage.tsv" or path in expected:
+            continue
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            continue
+        require(stat.S_ISDIR(mode), "TABLE-LOCATION", f"Misplaced table {rel}")
 
 
 class Session:
@@ -108,6 +136,8 @@ class Session:
         self.mode = mode
         self.scoped_names = frozenset(selection.crates) if mode == "crate-comparison" else None
         self.writing = write
+        self.exports = []
+        self.proofs_complete = False
         self.stack = ExitStack()
         self.report = Review()
         self.errors = []
@@ -128,7 +158,65 @@ class Session:
         self.prior_tables = {}
 
     def close(self):
+        self.exports.clear()
+        self.writing = False
+        self.proofs_complete = False
         self.stack.close()
+
+    @property
+    def replay_options(self):
+        return {"refresh": self} if self.writing else {}
+
+    def writable(self, dependency):
+        target = dependency.target
+        name = target.env["CARGO_PKG_NAME"]
+        if (not self.writing or name not in self.selection.crates
+                or name in self.selection.integration_suites):
+            return False
+        package = self.packages[name]
+        directory = package_path(package)
+        require(package["name"] == name and package["id"] == dependency.package_id
+                and directory == dependency.crate == directory.resolve()
+                and target.env["CARGO_MANIFEST_DIR"] == str(directory)
+                and target.env["CARGO_PKG_VERSION"] == package["version"] and target.kind == "lib",
+                "BUILD-FAILED", f"{name}: mismatched writable proof producer")
+        return True
+
+    def record_export(self, dependency, rows):
+        """Keep every verified replay until the independent package proof finishes."""
+        target = dependency.target
+        name = target.env["CARGO_PKG_NAME"]
+        require(rows and any(row["status"] == "proved" for row in rows)
+                and all(row["status"] != CLAIM and row["crates"] == name for row in rows),
+                "PROOF-MISSING", f"{name}: incomplete verified export rows")
+        self.exports.append(ExportRows(
+            package=name, package_id=dependency.package_id, directory=dependency.crate,
+            library=target.name, root=target.root, edition=target.edition, platform=target.platform,
+            features=frozenset(dependency.features), effective_cfgs=target.effective_cfgs,
+            fingerprint=dependency.fingerprint, output=dependency.output,
+            content=render(rows).encode("utf-8")))
+
+    def check_exports(self):
+        final = {}
+        for export in self.exports:
+            name = export.package
+            item = self.prepared.get(name)
+            require(item is not None and item.rows and item.directory == export.directory
+                    and self.packages[name]["id"] == export.package_id,
+                    "PROOF-MISSING", f"{name}: missing independent writable package proof")
+            libraries = [target for target in item.targets if target.kind == "lib"
+                         and target.name == export.library and target.root == export.root
+                         and target.edition == export.edition and target.platform == export.platform
+                         and target.env["CARGO_PKG_NAME"] == name
+                         and target.env["CARGO_MANIFEST_DIR"] == str(export.directory)]
+            require(len(libraries) == 1, "PROOF-MISSING", f"{name}: missing independent library proof")
+            target, = libraries
+            if name not in final:
+                final[name] = render(item.rows).encode("utf-8")
+            require(target.features == export.features and target.effective_cfgs == export.effective_cfgs
+                    and export.content == final[name], "TABLE-STALE",
+                    f"Generated table differs for {name} in verified library {export.library} "
+                    f"({export.output.name}, fingerprint {export.fingerprint})")
 
     def configure(self):
         own_tables(self.checkout, self.packages, names=self.scoped_names)
@@ -164,8 +252,8 @@ class Session:
         crate = package_path(package)
         original, _ = inspect(package, self.previous_tree / "api", self.checkout.api,
                               base_revision=self.selection.base)
-        current_format = crate / "formal/coverage.tsv"
-        if current_format.is_file():
+        package_dirs = (package_path(member).resolve() for member in self.old_members.values())
+        if has_coverage(crate, package_dirs=package_dirs):
             rows = coverage(crate, package_name=name, current_format=True)
         elif name in self.prior_tables:
             rows = self.prior_tables[name]
@@ -192,7 +280,8 @@ class Session:
                     self.report.imports(name, self.old_members.get(name), self.packages[name],
                                         self.previous_tree, self.checkout.root)
                 previous, original, old_rows = self.previous(name)
-                inventory, targets = inspect(self.packages[name], self.checkout.api, self.checkout.api)
+                inventory, targets = inspect(self.packages[name], self.checkout.api, self.checkout.api,
+                                             **self.replay_options)
                 rows = generate(crate, inventory, allow_unmarked=True, package_name=name)
                 audit(inventory, rows, boundary_errors=boundary_errors)
                 after = marked(crate, inventory, rows, self.checkout.root)
@@ -202,7 +291,7 @@ class Session:
                     before = after
                 accepted = name in self.current_registry or name in self.old_registry or self.mode == "acceptance"
                 measure = ratchet(name, before, after, accepted=accepted)
-                if name in direct:
+                if name in direct or self.mode == "diagnostic":
                     self.measures[name] = {key: measure[key] for key in ("before", "after", "changes")}
                 self.report.entries.extend(measure["review"])
                 self.errors.extend(Refusal(code, message) for code, message in measure["errors"])
@@ -253,7 +342,7 @@ class Session:
         return [dict(item, label="proof-rule-change")
                 for item in self.report.entries + self.boundary_review.entries]
 
-    def run(self, phase, *, diagnostic_only=False):
+    def run(self, phase, *, diagnostic_only=False, quick=False, logic=None):
         collect = (phase == "boundary-tests" and diagnostic_only
                    and self.mode == "crate-comparison" and not self.writing)
         if collect:
@@ -262,7 +351,7 @@ class Session:
                 self.failed_boundary_check()
         else:
             try:
-                self.prepare(include_consumers=phase == "proofs")
+                self.prepare(include_consumers=phase == "proofs" or self.mode == "diagnostic")
             except (KeyError, TypeError, subprocess.SubprocessError) as error:
                 # Preparation has already stopped. Include any earlier package
                 # findings in the same failed comparison as the terminal error.
@@ -293,7 +382,7 @@ class Session:
                     "integration_suites": sorted(set(self.selection.crates) & self.selection.integration_suites.keys()),
                     "review": self.reviews}
         if phase == "proofs":
-            return self.proofs()
+            return self.proofs(quick=quick, logic=logic)
         if phase == "boundary-tests":
             return self.boundary_tests()
         if phase == "mutation":
@@ -302,18 +391,26 @@ class Session:
             self.acceptance_counts()
         return {"review": self.reviews}
 
-    def proofs(self, quick=False):
+    def proofs(self, quick=False, *, logic=None):
+        self.proofs_complete = False
         results = {}
         for name, item in (self.prepared | self.prepared_consumers).items():
             prepared, selected = item.controls
             if item.claims or any(row["status"] in {CLAIM, OPEN} for row in item.rows):
-                engine.verify(item.directory, item.rows, item.targets, item.inventory, item.claims)
+                engine.verify(item.directory, item.rows, item.targets, item.inventory, item.claims,
+                              **self.replay_options)
                 if not quick:
-                    engine.negative(item.directory, item.targets, prepared, item.inventory, selected)
+                    engine.negative(item.directory, item.targets, prepared, item.inventory, selected,
+                                    **self.replay_options)
             require(not any(row["status"] == CLAIM for row in item.rows), "PROOF-MISSING", f"Unproved statement for {name}")
-            if (not self.writing or name in self.prepared_consumers) and self.mode != "diagnostic":
+            # Keep the explicit logic refusal even when it names the saved table.
+            if logic is not None and name in self.prepared:
+                compare_logic(logic, item.rows)
+            if not self.writing or name in self.prepared_consumers:
                 compare(item.directory, item.rows, package_name=name, root=self.checkout.root)
             results[name] = counts(item.rows)
+        self.check_exports()
+        self.proofs_complete = True
         return {"crates": results}
 
     def failed_boundary_check(self):
@@ -449,8 +546,14 @@ class Session:
                 expected = ",".join(models) or "-"
                 require(row["models"] == expected, "ACCEPT-MODELS", f"{name}: expected model list {expected}")
 
-    def write(self):
-        replace_many(((item.directory, item.rows) for item in self.prepared.values()), create_formal=True)
+    def write(self, *, validate_staged=None):
+        if self.exports:
+            require(self.writing and self.proofs_complete and not self.errors,
+                    "PROOF-MISSING", "Incomplete proof refresh")
+            self.check_exports()
+        replace_many(((item.directory, item.rows) for item in self.prepared.values()),
+                     create_formal=True, validate_staged=validate_staged,
+                     package_dirs=tuple(package_path(package).resolve() for package in self.packages.values()))
 
 
 def actions(change, row, status):
@@ -480,22 +583,25 @@ def plan(checkout, packages, selection, mode):
 
 def compatibility_check(checkout, args):
     packages = checkout.metadata()
-    names = args.crate or sorted(name for name, package in packages.items()
-                                if (package_path(package) / "formal/coverage.tsv").is_file())
+    names = args.crate or sorted(name for name, package in packages.items() if has_coverage(package_path(package)))
     require(names, "TABLE-OWNER", "No package has a coverage registration")
     require(not args.logic or len(names) == 1, "CLI-OPTIONS", "--logic takes one crate")
     require(set(names) <= set(packages), "TABLE-OWNER", "Unknown package in compatibility selection")
-    # Compute all reverse dependencies and images from the same roots as the proofs.
+    # Keep the legacy roots for product selection and table writes. Extend
+    # proof checks through registered imports, including missing consumer tables.
     selection = select(checkout, packages, None, names, "acceptance")
+    selection.proof_dependents = proof_consumers(checkout, None, packages, set(selection.crates))
     session = Session(checkout, packages, selection, "diagnostic", args.write)
+    static = args.drift or args.audit_only
     try:
-        session.run("inventory")
-        if args.drift or args.audit_only:
-            for name, item in session.prepared.items():
+        if static:
+            session.run("inventory")
+            for name, item in (session.prepared | session.prepared_consumers).items():
                 compare(item.directory, item.rows, static=True, package_name=name, root=checkout.root)
             results = session.measures
         else:
-            results = session.proofs(quick=args.quick)["crates"]
+            logic = None if args.write else args.logic
+            results = session.run("proofs", quick=args.quick, logic=logic)["crates"]
             if not args.quick:
                 session.boundary_tests()
                 session.acceptance_counts()
@@ -503,8 +609,17 @@ def compatibility_check(checkout, args):
                     from product import run as check_product
                     check_product(checkout, selection, packages=packages, mode="acceptance")
             if args.write:
-                session.write()
-        if args.logic:
+                options = {}
+                if args.logic:
+                    item = next(iter(session.prepared.values()))
+                    canonical = (item.directory / "formal/coverage.tsv").resolve()
+                    if args.logic == canonical:
+                        # Check the exact bytes about to replace the canonical table.
+                        options["validate_staged"] = lambda staged: compare_logic(staged[canonical], item.rows)
+                    else:
+                        compare_logic(args.logic, item.rows)
+                session.write(**options)
+        if args.logic and static:
             compare_logic(args.logic, next(iter(session.prepared.values())).rows)
         return results
     finally:

@@ -166,8 +166,9 @@ class ProductFormat(unittest.TestCase):
                 args = SimpleNamespace(crate=requested, logic=None, write=False,
                                        quick=False, drift=False, audit_only=False)
                 self.checkout.reset_mock()
-                session.return_value.proofs.return_value = {"crates": {}}
+                session.return_value.run.return_value = {"crates": {}}
                 proof_pipeline.compatibility_check(self.checkout, args)
+                session.return_value.run.assert_called_once_with("proofs", quick=False, logic=None)
                 selected = session.call_args.args[2]
                 self.assertEqual(selected.crates, sorted(names))
                 self.assertEqual(selected.affected, sorted(names + ["adviser"]))

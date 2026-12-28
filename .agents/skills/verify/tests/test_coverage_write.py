@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from audit import CLAIM
 from catalog import compare_logic, coverage
-from generate import compare, render, replace
+from generate import compare, render, replace, replace_many
 import pipeline
 from proof_pipeline import Session
 from refusals import Refusal
@@ -120,6 +120,58 @@ class CoverageWriteTests(unittest.TestCase):
         self.assertIn(b"grove::total", actual_table.read_bytes())
         self.assertEqual(list(directory.iterdir()), [actual_table])
         self.assertEqual(self.out.getvalue(), f"Wrote {self.first_table}\nWrote {self.second_table}\n")
+
+    def test_formal_alias_change_during_publication_restores_tables(self):
+        replace_file = os.replace
+        for retarget_first in (True, False):
+            with self.subTest(retarget_first=retarget_first), TemporaryDirectory() as temporary, \
+                    redirect_stdout(output := StringIO()):
+                root = Path(temporary).resolve()
+                first, second = root / "grove", root / "marsh"
+                tables = []
+                for crate in (first, second):
+                    store = crate / "table-store"
+                    store.mkdir(parents=True)
+                    (crate / "formal").symlink_to(store.name, target_is_directory=True)
+                    table = store / "coverage.tsv"
+                    table.write_text(f"original {crate.name} table\n")
+                    table.chmod(0o640)
+                    tables.append(table)
+
+                owner = first if retarget_first else second
+                alternate = owner / "alternate-store"
+                alternate.mkdir()
+                independent = alternate / "coverage.tsv"
+                independent.write_bytes(b"independent table\n")
+                formal = owner / "formal"
+                next_alias = owner / "next-alias"
+                next_alias.symlink_to(alternate.name, target_is_directory=True)
+
+                def state(path):
+                    info = path.stat()
+                    return path.read_bytes(), info.st_ino, info.st_mode
+
+                before = {path: state(path) for path in (*tables, independent)}
+                published = []
+
+                def change_alias(source, destination):
+                    replace_file(source, destination)
+                    if not source.name.endswith(".original"):
+                        published.append(destination)
+                        if destination == tables[0]:
+                            replace_file(next_alias, formal)
+
+                roots = [(crate, [{"function": crate.name, "status": "proved"}])
+                         for crate in (first, second)]
+                with patch("generate.os.replace", side_effect=change_alias), self.assertRaises(Refusal) as caught:
+                    replace_many(roots)
+
+                self.assertEqual(caught.exception.code, "TABLE-LOCATION")
+                self.assertEqual(formal.readlink(), Path(alternate.name))
+                self.assertEqual(published, tables if retarget_first else tables[:1])
+                self.assertEqual({path: state(path) for path in before}, before)
+                self.assertEqual(list(root.rglob(".coverage-*")), [])
+                self.assertEqual(output.getvalue(), "")
 
     def test_single_table_api_accepts_package_local_formal_alias(self):
         directory = self.second / "table-store"
@@ -235,6 +287,41 @@ class CoverageWriteTests(unittest.TestCase):
         self.assertEqual(list(self.second_table.parent.iterdir()), [self.second_table])
         self.assert_first_unchanged()
 
+    def test_edit_to_later_destination_aborts_and_rolls_back_the_batch(self):
+        self.second_table.parent.mkdir()
+        self.second_table.write_bytes(b"old table\n")
+        inode = self.second_table.stat().st_ino
+        edit = b"editor saved new table bytes\n"
+        replace_file = os.replace
+
+        def edit_later_destination(source, destination):
+            replace_file(source, destination)
+            if destination == self.first_table and not source.name.endswith(".original"):
+                self.second_table.write_bytes(edit)
+
+        with patch("generate.os.replace", side_effect=edit_later_destination), self.assertRaises(OSError) as caught:
+            self.session.write()
+        self.assertEqual(caught.exception.errno, errno.EBUSY)
+        self.assertEqual((self.second_table.read_bytes(), self.second_table.stat().st_ino), (edit, inode))
+        self.assertEqual(list(self.second_table.parent.iterdir()), [self.second_table])
+        self.assert_first_unchanged()
+
+    def test_interrupt_after_backup_link_cleans_up_and_keeps_original(self):
+        link = os.link
+        failure = KeyboardInterrupt()
+        inode = self.first_table.stat().st_ino
+
+        def interrupt_after_link(source, destination):
+            link(source, destination)
+            raise failure
+
+        with patch("generate.os.link", side_effect=interrupt_after_link), self.assertRaises(KeyboardInterrupt) as caught:
+            self.session.write()
+        self.assertIs(caught.exception, failure)
+        self.assertEqual(self.first_table.stat().st_ino, inode)
+        self.assertFalse(self.second_table.parent.exists())
+        self.assert_first_unchanged()
+
     def test_replacement_failure_removes_a_new_first_table(self):
         self.first_table.unlink()
         self.first_table.parent.rmdir()
@@ -276,6 +363,44 @@ class CoverageWriteTests(unittest.TestCase):
         self.assertIn(str(backup), errors.getvalue())
         self.assertFalse(self.second_table.parent.exists())
         self.assertEqual(self.out.getvalue(), "")
+
+    def test_unknown_replacement_outcome_keeps_backup_and_restores_other_tables(self):
+        self.second_table.parent.mkdir()
+        self.second_table.write_bytes(b"original marsh table\n")
+        first, second = (path.stat().st_ino for path in (self.first_table, self.second_table))
+        replace, stat_path, lstat_path = os.replace, Path.stat, Path.lstat
+        failure = OSError(errno.EIO, "injected replacement failure", self.second_table)
+        failed_source = None
+
+        def fail_after_rename(source, destination):
+            nonlocal failed_source
+            replace(source, destination)
+            if destination == self.second_table and not source.name.endswith(".original"):
+                failed_source = source
+                raise failure
+
+        def refuse_probe(original):
+            def inspect(path, *args, **kwargs):
+                if failed_source is not None and path in {self.second_table, failed_source}:
+                    raise PermissionError(errno.EACCES, "injected inspection failure", path)
+                return original(path, *args, **kwargs)
+            return inspect
+
+        errors = StringIO()
+        with (patch("generate.os.replace", side_effect=fail_after_rename),
+              patch.object(Path, "stat", refuse_probe(stat_path)),
+              patch.object(Path, "lstat", refuse_probe(lstat_path)),
+              redirect_stderr(errors), self.assertRaises(OSError) as caught):
+            self.session.write()
+
+        self.assertIs(caught.exception, failure)
+        self.assert_first_unchanged()
+        self.assertEqual(self.first_table.stat().st_ino, first)
+        self.assertIn(b"marsh::total", self.second_table.read_bytes())
+        backup, = self.second_table.parent.glob(".coverage-*.original")
+        self.assertEqual((backup.read_bytes(), backup.stat().st_ino), (b"original marsh table\n", second))
+        self.assertIn(str(backup), errors.getvalue())
+        self.assertIn("injected inspection failure", errors.getvalue())
 
     def test_one_backup_cleanup_refusal_fails_after_publishing(self):
         self.second_table.parent.mkdir()

@@ -44,6 +44,7 @@ class NestedPackages(unittest.TestCase):
                             "workspace_members": [identity],
                             "resolve": {"nodes": [{"id": identity, "deps": []}]}}
                 artifact = {"reason": "compiler-artifact", "package_id": identity, "target": target,
+                            "profile": {"test": False, "debug_assertions": True, "overflow_checks": True},
                             "features": [], "filenames": [str(output)]}
                 build = [artifact, {"reason": "build-finished", "success": True}]
                 return package, json.dumps(metadata), "\n".join(map(json.dumps, build))

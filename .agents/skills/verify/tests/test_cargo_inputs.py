@@ -85,7 +85,8 @@ class CargoInputsTests(unittest.TestCase):
         marker.with_suffix(".json").write_text(json.dumps({
             "deps": deps, "features": "[]", "rustflags": [],
         }))
-        self.messages.append({"reason": "compiler-artifact", "package_id": package["id"],
+        codegen = dict(opt_level="0", debuginfo=0, debug_assertions=True, overflow_checks=True, test=False)
+        self.messages.append({"reason": "compiler-artifact", "package_id": package["id"], "profile": codegen,
                               "target": info, "features": [], "filenames": [str(output)]})
         return output
 
@@ -159,6 +160,21 @@ class CargoInputsTests(unittest.TestCase):
         self.assertFalse(any(flag.startswith("--check-cfg") for flag in library.args))
         self.assertNotIn(active[0], binary.args)
 
+    def test_profile_debug_assertions_are_an_active_cfg(self):
+        artifact = next(item for item in self.messages if item.get("filenames") == [str(self.lib)])
+        self.assertIn(("debug_assertions", None), self.collect()[0].effective_cfgs)
+        for invalid in (None, 1, "false"):
+            with self.subTest(invalid=invalid):
+                artifact["profile"]["debug_assertions"] = invalid
+                with self.assertRaisesRegex(Refusal, "unsupported Cargo profile") as error:
+                    self.collect()
+                self.assertEqual(error.exception.code, "INV-COMPILER")
+        artifact["profile"]["debug_assertions"] = False
+        library, _ = self.collect()
+        self.assertNotIn(("debug_assertions", None), library.effective_cfgs)
+        self.assertIn("debug-assertions=no", library.compiler_args)
+        self.assertIn("overflow-checks=yes", library.compiler_args)
+
     def test_refuses_unreplayable_or_incomplete_rustflags(self):
         for flags in (["-C", "debug-assertions=no"], ["--cfg"], ["--cfg", "--emit=link"],
                       ["--check-cfg="], ["--check-cfg"], ["--check-cfg", "--emit=link"]):
@@ -195,9 +211,7 @@ class CargoInputsTests(unittest.TestCase):
         package = self.package("tint-sheet")
         self.workspace_dependencies[package["id"]] = []
         artifact = self.messages[-1]
-        artifact.update(manifest_path=package["manifest_path"], features=["glossy"],
-                        profile=dict(opt_level="0", debuginfo=0, debug_assertions=True,
-                                     overflow_checks=True, test=False))
+        artifact.update(manifest_path=package["manifest_path"], features=["glossy"])
         marker = output.parent.parent / "fingerprint/lib-tint_lib.json"
         data = json.loads(marker.read_text())
         data["features"] = '["glossy"]'
@@ -207,7 +221,6 @@ class CargoInputsTests(unittest.TestCase):
         data = json.loads(marker.read_text())
         data["deps"].append([0, "tint", False, 5])
         marker.write_text(json.dumps(data))
-        next(item for item in self.messages if item["filenames"] == [str(self.lib)])["profile"] = artifact["profile"]
         self.registration = self.workspace / "caller/formal/imports.json"
         self.registration.parent.mkdir(parents=True)
         self.entry = dict(caller="caller", caller_kind="lib", alias="tint", package="tint-sheet",
