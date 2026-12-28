@@ -2,7 +2,7 @@
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import cache, lru_cache
-from itertools import islice
+from itertools import accumulate
 import json
 import os
 from pathlib import Path
@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 
 from audit import TRIVIA, balanced_end, require
+from refusals import Refusal
 from inventory_decisions import (
     call_sites, mir_evidence, nested_bodies, resolve_choices, unit_patterns, unit_variants,
 )
@@ -716,14 +717,60 @@ def spec_identity(path):
     return "::".join(part.removeprefix("t%") for part in path.split("::")[1:])
 
 
+VIR_STRING = r'"(?:\\.|[^"\\])*"'
+VIR_TOKEN = re.compile(VIR_STRING + r'|[^\s()"]+|[()"]')
+VIR_PATH = r'[^\s()":]+(?:::[^\s()":]+)+'
+VIR_FUNCTION = re.compile(r'\(\s*Fun\s+:path\s+(' + VIR_PATH + r')\s*\)')
+VIR_REFERENCE = re.compile(VIR_STRING + r'|(\(\s*Fun(?=\s|\)))')
+VIR_SPAN = re.compile(
+    r'"(?P<file>[^"\n]+?):(?P<line>\d+):(?P<column>\d+)'
+    r'(?::\s+(?P<end_line>\d+):(?P<end_column>\d+)(?: \(#\d+\))?)?"'
+)
+VIR_CLOSURE = re.compile(VIR_STRING + r'|(\(\s*@@\s+' + VIR_STRING + r'\s+\(\s*>\s+NonSpecClosure\b)')
+VIR_FUNCTION_RECORD = re.compile(r'\(\s*@\s+(' + VIR_STRING + r')\s+\(\s*Function(?=\s)')
+
+
+def vir_items(text):
+    """Split one level of VIR, keeping strings and child lists intact."""
+    depth = 0
+    for match in VIR_TOKEN.finditer(text):
+        token = match[0]
+        if token == "(":
+            if depth == 0:
+                start = match.start()
+            depth += 1
+        elif token == ")":
+            depth -= 1
+            require(depth >= 0, "INV-COMPILER", "unbalanced Verus output")
+            if depth == 0:
+                yield text[start:match.end()]
+        elif token == '"':
+            raise Refusal("INV-COMPILER", "unterminated string in Verus output")
+        elif depth == 0:
+            yield token
+    require(depth == 0, "INV-COMPILER", "unbalanced Verus output")
+
+
+def vir_list(item):
+    return list(vir_items(item[1:-1])) if item.startswith("(") else []
+
+
+def vir_fields(items):
+    pairs = list(zip(items[::2], items[1::2]))
+    fields = dict(pairs)
+    require(len(fields) * 2 == len(items) and all(key.startswith(":") for key in fields),
+            "INV-COMPILER", "malformed or duplicate Verus fields")
+    return fields
+
+
 def method_target(targets, block, crate_name, path):
     """Match a shared macro-definition span using the first typed self parameter."""
     if len(targets) > 1:
         params = block.partition(":params ")[2].partition(" :outer_ret ")[0]
         receiver = re.match(
-            r'\(\s*\(@ "[^"]+" \(Param :name \(VarIdent "self" \(VarIdentDisambiguate RustcId \d+\)\) '
-            r':typ (?:\(Typ Decorate \(TypDecoration (?:Ref|MutRef)\s*\) None )?'
-            r'\(Typ Datatype \(Dt Path ([^ )]+)\)', params)
+            r'\(\s*\(\s*@ "[^"]+" \(\s*Param :name \(\s*VarIdent "self" \(\s*VarIdentDisambiguate RustcId \d+\s*\)\s*\) '
+            r':typ (?:\(\s*Typ Decorate \(\s*TypDecoration (?:Ref|MutRef)\s*\) None )?'
+            r'\(\s*Typ Datatype \(\s*Dt Path (' + VIR_PATH + r')\s*\)', params)
         owner = receiver[1] if receiver else ""
         targets = [(name, fn) for name, fn in targets
                    if fn.receiver and owner.startswith(crate_name + "::")
@@ -733,18 +780,166 @@ def method_target(targets, block, crate_name, path):
     return targets
 
 
-def no_termination_clause(returns_fields):
-    """Read the function-level termination fields from the pinned VIR format."""
-    depth = 0
-    fields = (token[0] for token in re.finditer(r'"(?:\\.|[^"\\])*"|[()]|[^\s()"]+', returns_fields))
-    for token in fields:
-        if token == "(":
-            depth += 1
-        elif token == ")":
-            depth -= 1
-        elif depth == 0 and token == ":decrease":
-            return tuple(islice(fields, 6)) == ("(", ")", ":decrease_when", "None", ":decrease_by", "None")
-    return False
+def vir_call_path(expression):
+    if expression[:3] != [">", "Call", ":target"] or len(expression) < 4:
+        return None
+    target = vir_list(expression[3])
+    if (target[:2] != ["CallTarget", "Fun"] or len(target) < 4
+            or vir_list(target[2]) != ["CallTargetKind", "Static"]):
+        return None
+    path = VIR_FUNCTION.fullmatch(target[3])
+    return path[1] if path else None
+
+
+def vir_local_binding(operand):
+    """Read the identity of a direct variable or local place read."""
+    expression = vir_list(operand[2])
+    if expression[:2] == [">", "Var"] and len(expression) == 3:
+        binding = expression[2]
+    elif expression[:2] == [">", "ReadPlace"] and len(expression) == 4:
+        place = vir_list(expression[2])
+        local = vir_list(place[2]) if len(place) == 4 and place[0] == "@@" else []
+        binding = local[2] if len(local) == 3 and local[:2] == ["Place", "Local"] else ""
+    else:
+        return []
+    tokens = VIR_TOKEN.findall(binding)
+    return tokens if tokens[:2] == ["(", "VarIdent"] else []
+
+
+def vir_return_matches(returns, binding, typ, *, closure):
+    tagged = vir_list(returns)
+    if closure:
+        # NonSpecClosure serializes the return separately from its input binders.
+        if len(tagged) != 3 or tagged[0] != "->":
+            return False
+        name, result_type = tagged[1:]
+    else:
+        parameter = vir_list(tagged[2]) if len(tagged) == 3 and tagged[0] == "@" else []
+        if parameter[:1] != ["Param"]:
+            return False
+        result = vir_fields(parameter[1:])
+        name, result_type = result.get(":name", ""), result.get(":typ", "")
+    return VIR_TOKEN.findall(name) == binding and VIR_TOKEN.findall(result_type) == typ
+
+
+def vir_claim(claim, crate_name, name, *, returns, closure=False):
+    """Resolve the postcondition's direct call or one equality operand."""
+    tagged = vir_list(claim)
+    span = VIR_SPAN.fullmatch(tagged[1]) if len(tagged) == 4 and tagged[0] == "@@" else None
+    require(span, "PROOF-CLAIM", "missing claim span " + name)
+    expression = vir_list(tagged[2])
+    if expression[:2] == [">", "Call"]:
+        path = vir_call_path(expression)
+    else:
+        require(len(expression) == 5 and expression[:2] == [">", "Binary"]
+                and vir_list(expression[2]) == ["BinaryOp", "Eq", "Spec"],
+                "PROOF-CLAIM", "unsupported claim " + name)
+        operands = [vir_list(operand) for operand in expression[3:]]
+        require(all(len(operand) == 4 and operand[0] == "@@" for operand in operands),
+                "PROOF-CLAIM", "malformed equality " + name)
+        left, right = (vir_call_path(vir_list(operand[2])) for operand in operands)
+        require(not (left and right), "PROOF-CLAIM", "ambiguous claim " + name)
+        path = left or right
+        if path:
+            result, expected = operands[::-1] if left else operands
+            binding = vir_local_binding(result)
+            typ = VIR_TOKEN.findall(result[3])
+            require(binding and typ[:2] == ["(", "Typ"] and VIR_TOKEN.findall(expected[3]) == typ
+                    and vir_return_matches(returns, binding, typ, closure=closure),
+                    "PROOF-CLAIM", "wrong equality result " + name)
+    require(path and path.startswith(crate_name + "::"),
+            "PROOF-CLAIM", "missing or conditional claim " + name)
+    return spec_identity(path), span
+
+
+def vir_list_ends(text):
+    """Index list boundaries once for closures nested in other closure bodies."""
+    ends = {}
+    opened = []
+    for token in VIR_TOKEN.finditer(text):
+        if token[0] == "(":
+            opened.append(token.start())
+        elif token[0] == ")":
+            require(opened, "INV-COMPILER", "unbalanced Verus output")
+            ends[opened.pop()] = token.end()
+    require(not opened, "INV-COMPILER", "unbalanced Verus output")
+    return ends
+
+
+def vir_child_ranges(text, opening, ends):
+    """Read direct children without scanning or copying their contents."""
+    cursor, stop = opening + 1, ends[opening] - 1
+    while token := VIR_TOKEN.search(text, cursor, stop):
+        cursor = ends[token.start()] if token[0] == "(" else token.end()
+        yield token.start(), cursor
+
+
+def vir_closure_claims(body, source_path, crate_name, name, lines, offsets):
+    nested = {}
+    ends = None
+    for match in VIR_CLOSURE.finditer(body):
+        if match[1] is None:
+            continue
+        if ends is None:
+            ends = vir_list_ends(body)
+        closure = list(vir_child_ranges(body, match.start(), ends))
+        require(len(closure) == 4, "INV-COMPILER", "malformed Verus closure")
+        first, last = closure[1]
+        span = VIR_SPAN.fullmatch(body[first:last])
+        if not span or span["file"] != source_path:
+            continue
+        closure_range = vir_source_range(span, lines, offsets)
+        if closure_range is None:
+            continue
+        fields = list(vir_child_ranges(body, closure[2][0], ends))[2:]
+        keys = [body[first:last] for first, last in fields[::2]]
+        require(len(keys) * 2 == len(fields) and all(key.startswith(":") for key in keys),
+                "INV-COMPILER", "malformed Verus closure fields")
+        require(len(set(keys)) == len(keys) and not {":ensure", ":ensures"}.issubset(keys),
+                "PROOF-NEG-SPAN", "ambiguous compiled closure fields " + name)
+        attributes = dict(zip(keys, fields[1::2]))
+        ensure = attributes.get(":ensure", attributes.get(":ensures"))
+        if ":external_spec" not in attributes or ensure is None:
+            continue
+        first, last = ensure
+        clauses = vir_list(body[first:last])
+        if clauses[:1] == ["tuple"]:
+            clauses = vir_list(clauses[1]) if len(clauses) > 1 else []
+        if not clauses:
+            continue
+        first, last = attributes.get(":ret", (0, 0))
+        # Only directly named closure rules contribute control spans.
+        try:
+            label, claim = vir_claim(clauses[0], crate_name, name, returns=body[first:last], closure=True)
+        except Refusal as error:
+            if error.code != "PROOF-CLAIM":
+                raise
+            continue
+        if claim["file"] != source_path:
+            continue
+        claim_range = vir_source_range(claim, lines, offsets)
+        if claim_range is None:
+            continue
+        site = (int(claim["line"]), int(span["line"]), int(span["end_line"]))
+        registration = (site, claim_range, closure_range)
+        require(label not in nested or nested[label] == registration,
+                "PROOF-NEG-SPAN", "ambiguous compiled closure " + label)
+        nested[label] = registration
+    return {label: registration[0] for label, registration in nested.items()}
+
+
+def vir_source_offset(lines, offsets, line, column):
+    if 1 <= line <= len(lines) and 1 <= column <= len(lines[line - 1]) + 1:
+        return offsets[line - 1] + len(lines[line - 1][:column - 1].encode())
+    return -1
+
+
+def vir_source_range(span, lines, offsets):
+    if not span["end_line"]:
+        return None
+    start = vir_source_offset(lines, offsets, int(span["line"]), int(span["column"]))
+    end = vir_source_offset(lines, offsets, int(span["end_line"]), int(span["end_column"]))
+    return (start, end) if 0 <= start < end else None
 
 
 def conditions(src, inventory, log, crate_name=None):
@@ -753,91 +948,113 @@ def conditions(src, inventory, log, crate_name=None):
     for identity, fn in inventory.functions.items():
         functions.setdefault((fn.file, fn.start, identity.split("::")[-1]), []).append((identity, fn))
     specs = {}
-    references = Counter(re.findall(r"\(Fun\s+:path\s+([^\s)]+)", log))
+    references = Counter()
+    complete_references = True
+    for node in VIR_REFERENCE.finditer(log):
+        if node[1] is not None:
+            reference = VIR_FUNCTION.match(log, node.start())
+            if reference:
+                references[reference[1]] += 1
+            else:
+                complete_references = False
 
     @cache
-    def annotations(file):
-        return source_annotations((src.parent / file).read_text().rstrip("\n"))
+    def source_lines(file):
+        return (src.parent / file).read_text().rstrip("\n").split("\n")
+
+    @cache
+    def statement_index(file):
+        lines = source_lines(file)
+        offsets = list(accumulate((len(line.encode()) + 1 for line in lines), initial=0))
+        return source_annotations("\n".join(lines)), offsets
 
     local_crate = crate_name
-    for block in log.split('\n(@ "')[1:]:
-        head = re.match(r'(.+?):(\d+):[^\n]+\(Function\s+:name \(Fun :path ([^ )]+)', block)
-        if not head:
+    for block in vir_items(log):
+        record = VIR_FUNCTION_RECORD.match(block)
+        if not record:
             continue
-        file, first, path = head.groups()
-        crate_name = path.split("::", 1)[0]
+        head = VIR_SPAN.fullmatch(record[1])
+        require(head, "INV-COMPILER", "malformed Verus function span")
+        file, first = head["file"], int(head["line"])
         if not (src.parent / file).is_file():
             continue
+        items = vir_list(block)
+        require(len(items) == 3, "INV-COMPILER", "malformed Verus function record")
+        function = vir_list(items[2])
+        fields = vir_fields(function[1:])
+        declaration = VIR_FUNCTION.fullmatch(fields.get(":name", ""))
+        require(declaration, "INV-COMPILER", "malformed Verus function path")
+        path = declaration[1]
+        crate_name = path.split("::", 1)[0]
         if local_crate is None:
             local_crate = crate_name
         if crate_name != local_crate:
             continue
-        block = " ".join(block.split())
         source_path = file
         file = file.removeprefix("src/")
-        first = int(first)
         name = path.split("::")[-1]
-        if ":mode Spec " in block.split(":params", 1)[0]:
-            body = re.search(r'\) :body \(@@ "[^:]+:(\d+):\d+: (\d+):', block)
-            if body and "impl&%" not in path and name.isidentifier():
+        body = fields.get(":body", "None")
+        if fields.get(":mode") == "Spec":
+            tagged = vir_list(body)
+            span = VIR_SPAN.fullmatch(tagged[1]) if len(tagged) >= 3 and tagged[0] == "@@" else None
+            if span and span["file"] == source_path and span["end_line"] and "impl&%" not in path and name.isidentifier():
                 identity = spec_identity(path)
                 require(identity not in specs, "INV-COMPILER", "ambiguous specification " + identity)
-                lines = (src.parent / source_path).read_text().splitlines()
-                end = int(body[2])
-                specs[identity] = Function(file, first, end, int(body[1]),
+                lines = source_lines(source_path)
+                end = int(span["end_line"])
+                specs[identity] = Function(file, first, end, int(span["line"]),
                                            "\n".join(lines[first-1:end]), path=source_path)
             continue
         targets = functions.get((file, first, name), [])
         if not targets:
             continue
-        _, _, ensures = block.partition(":ensure (")
-        clause, _, returns_fields = ensures.partition(") :returns ")
-        site = re.search(r'@@ "[^:]+:(\d+):', clause)
-        if not site:
+        ensures = vir_list(fields.get(":ensure", ""))
+        if not ensures:
             continue
-        targets = method_target(targets, block, crate_name, path)
-        # Only a direct call or a result equality can describe the registered
-        # claim. A call buried in a disjunction or implication is insufficient.
-        require(re.match(r' tuple \(\(@@ "[^"]+" \(> (?:Call :target|Binary \(BinaryOp Eq Spec\))', clause),
+        require(len(ensures) == 3 and ensures[0] == "tuple" and ensures[1].startswith("("),
                 "PROOF-CLAIM", "unsupported claim " + name)
-        calls = re.findall(r"CallTargetKind Static\s*\)\s+\(Fun :path ([^ )]+)", clause)
-        require(calls, "PROOF-CLAIM", "missing or conditional claim " + name)
-        predicate = spec_identity(calls[0])
-        line = int(site[1])
-        source = annotations(source_path)
+        claims = vir_list(ensures[1])
+        if not claims:
+            continue
+        targets = method_target(targets, " ".join(items[2].split()), crate_name, path)
+        predicate, site = vir_claim(claims[0], crate_name, name, returns=fields.get(":outer_ret", "None"))
+        require(site["file"] == source_path, "PROOF-CLAIM", "claim span in a different file " + name)
+        source, offsets = statement_index(source_path)
+        lines = source_lines(source_path)
+        line = int(site["line"])
         statement, span = source.statements.get(line, ("", None))
+        claim_range = vir_source_range(site, lines, offsets)
+        require(span and claim_range and span[0] <= claim_range[0] < claim_range[1] <= span[1],
+                "PROOF-CLAIM", "claim span outside source attribute " + name)
         require(not re.search(r"requires.*\bfalse\b", statement, re.S),
                 "PROOF-CLAIM", "conditional claim " + name)
         require("verus_spec(" in statement and re.search(r"\bensures\s", statement)
                 and not re.search(r"\b(?:true|false)\b|/\*|//", statement),
                 "PROOF-CLAIM", "unsupported statement " + statement)
         for identity, target in targets:
-            for closure in re.finditer(r'@@ "src/[^"]+:(\d+):\d+: (\d+):\d+ \(#\d+\)" \(> NonSpecClosure', block):
-                end = block.find(" :external_spec", closure.end())
-                if end == -1:
-                    continue
-                segment = block[closure.end():end]
-                nested = re.search(r':ensures? \(\(?.*?@@ "src/[^"]+:(\d+):\d+:', segment)
-                call = re.search(r'\(Fun :path (\S+) \)', segment[nested.start():]) if nested else None
-                if call:
-                    label = spec_identity(call[1])
-                    target.nested[label] = (int(nested[1]), int(closure[1]), int(closure[2]))
+            target.nested = vir_closure_claims(body, source_path, crate_name, name, lines, offsets)
             target.proof_name = identity
             target.line = line
             target.statement = statement
             target.statement_span = span
             # The function's own declaration accounts for one occurrence.
             # Removing the contract can make the item invisible to Verus.
-            target.can_omit_statement = references[path] == 1
+            target.can_omit_statement = complete_references and references[path] == 1
             target.omission_preferred = (
                 target.path == source_path and not target.expansion and
-                span in source.standalone_statements and no_termination_clause(returns_fields)
+                span in source.standalone_statements and ":returns" in fields
+                and fields.get(":decrease", "").startswith("(")
+                and not vir_list(fields[":decrease"]) and fields.get(":decrease_when") == "None"
+                and fields.get(":decrease_by") == "None"
             )
             target.predicate = predicate
     names = Counter(name.split("::")[-1] for name in specs)
     aliases = {path: path.split("::")[-1] if names[path.split("::")[-1]] == 1 else path for path in specs}
     inventory.specs = {aliases[name]: fn for name, fn in specs.items()}
+    alias_only = inventory.specs.keys() - specs.keys()
     for fn in inventory.functions.values():
+        require(fn.predicate not in alias_only and not alias_only.intersection(fn.nested),
+                "PROOF-CLAIM", "unresolved qualified claim " + fn.proof_name)
         fn.predicate = aliases.get(fn.predicate, fn.predicate)
         fn.nested = {aliases.get(name, name): span for name, span in fn.nested.items()}
     return inventory

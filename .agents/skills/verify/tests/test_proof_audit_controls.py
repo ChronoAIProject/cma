@@ -203,12 +203,3 @@ macro_rules! declare {
         spans = source_annotations(source).standalone_statements
         self.assertEqual([data[first:last].decode() for first, last in spans],
                          ["#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures independent(out)))]"])
-
-    def test_only_function_level_termination_fields_affect_preference(self):
-        from inventory import no_termination_clause
-
-        prefix = 'Some (Expr ":decrease (fake)" (Nested :decrease ((expr)))) '
-        self.assertTrue(no_termination_clause(prefix + ":decrease () :decrease_when None :decrease_by None"))
-        self.assertFalse(no_termination_clause(prefix + ":decrease ((expr)) :decrease_when None :decrease_by None"))
-        self.assertFalse(no_termination_clause(prefix + ":decrease () :decrease_when Some (Expr) :decrease_by None"))
-        self.assertFalse(no_termination_clause(prefix))
