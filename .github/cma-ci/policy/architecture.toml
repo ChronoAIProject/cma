@@ -131,6 +131,14 @@ layer = "helper"
 allow = []
 
 [[packages]]
+id = "cma-sandbox-adapter"
+name = "cma-sandbox-adapter"
+manifest = "api/crates/cma-sandbox-adapter/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = []
+
+[[packages]]
 id = "cma-sandbox-domain"
 name = "cma-sandbox-domain"
 manifest = "api/crates/cma-sandbox-domain/Cargo.toml"
@@ -473,7 +481,7 @@ name = "layer3-adapter"
 manifest = "api/crates/layer3-adapter/Cargo.toml"
 service = "agent-manager"
 layer = "layer3"
-allow = ["cma-resource-execution-protocol", "cma-runtime-wire"]
+allow = ["cma-resource-execution-protocol", "cma-runtime-wire", "cma-sandbox-adapter"]
 
 [[packages]]
 id = "layer4-runtime"

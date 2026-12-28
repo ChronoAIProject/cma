@@ -1,0 +1,7 @@
+--- a/src/retry_spec.rs
++++ b/src/retry_spec.rs
+@@ -13,3 +13,3 @@
+             &&& (method@ == "POST"@ || method@ == "PUT"@ || method@ == "PATCH"@
+-                || method@ == "DELETE"@)
++                || method@ == "GET"@)
+         },

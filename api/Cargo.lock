@@ -657,6 +657,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-sandbox-adapter"
+version = "0.1.0"
+dependencies = [
+ "http",
+]
+
+[[package]]
 name = "cma-sandbox-domain"
 version = "0.1.0"
 dependencies = [
@@ -2576,6 +2583,7 @@ dependencies = [
  "bytes",
  "cma-resource-execution-protocol",
  "cma-runtime-wire",
+ "cma-sandbox-adapter",
  "flate2",
  "futures-util",
  "http",

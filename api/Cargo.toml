@@ -13,6 +13,7 @@ members = [
     "crates/cma-am-auth",
     "crates/cma-runtime-policy",
     "crates/cma-runtime-wire",
+    "crates/cma-sandbox-adapter",
     "crates/cma-am-mongo-primitives",
     "crates/cma-am-reporting",
     "crates/cma-effective-config",

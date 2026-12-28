@@ -12,6 +12,7 @@ test-support = []
 
 [dependencies]
 cma-runtime-wire = { path = "../cma-runtime-wire" }
+cma-sandbox-adapter = { path = "../cma-sandbox-adapter" }
 cma-resource-execution-protocol = { path = "../cma-resource-execution-protocol" }
 agent-client-protocol-schema = { workspace = true }
 async-trait = { workspace = true }

@@ -1,7 +1,67 @@
-use super::{seed_path, Fixture};
-use serde_json::Value;
+use super::{prefix, seed_path, Fixture};
+use serde_json::{json, Value};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+#[tokio::test]
+async fn native_pool_write_preserves_first_reply_while_read_retries() {
+    let fixture = Fixture::new().await;
+    let mut config = kube::Config::new(format!("http://{}", fixture.address).parse().unwrap());
+    config.default_retry = true;
+    let client = crate::agent_sandbox::connection::standard_client(config).unwrap();
+    let path = format!("{}/sandboxclaims/fixture-claim", prefix());
+    let write = format!("PATCH {path}");
+    let read = format!("GET {path}");
+    let timeout = json!({
+        "apiVersion": "v1", "kind": "Status", "status": "Failure",
+        "reason": "Timeout", "message": "fixture timeout", "code": 504
+    });
+    let success = json!({"reply": "fixture second attempt"});
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state.write_replies.extend([
+            (write.clone(), 504, timeout.clone()),
+            (write.clone(), 200, success.clone()),
+        ]);
+        state.read_replies.extend([
+            (path.clone(), 504, timeout),
+            (path.clone(), 200, success.clone()),
+        ]);
+    }
+
+    let patch = http::Request::patch(path.as_str())
+        .body(b"{}".to_vec())
+        .unwrap();
+    let get = http::Request::get(path.as_str()).body(Vec::new()).unwrap();
+    let (original, retried) = tokio::time::timeout(Duration::from_secs(10), async {
+        let original = client.request::<Value>(patch).await;
+        let retried = client.request::<Value>(get).await;
+        (original, retried)
+    })
+    .await
+    .expect("fixture requests did not finish");
+
+    assert!(
+        matches!(
+            &original,
+            Err(kube::Error::Api(error)) if error.code == 504 && error.reason == "Timeout"
+        ),
+        "{original:?}"
+    );
+    assert_eq!(retried.unwrap(), success);
+    let state = fixture.state.lock().unwrap();
+    assert_eq!(
+        state.calls,
+        [
+            (write.clone(), json!({})),
+            (read.clone(), Value::Null),
+            (read, Value::Null),
+        ]
+    );
+    assert_eq!(state.write_replies.len(), 1);
+    assert_eq!(state.write_replies[0], (write, 200, success));
+    assert!(state.read_replies.is_empty());
+}
 
 async fn cancelled_connection_then_read(request_prefix: &[u8]) {
     let fixture = Fixture::new().await;

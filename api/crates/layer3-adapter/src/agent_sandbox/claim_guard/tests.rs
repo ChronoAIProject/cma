@@ -8,6 +8,33 @@ use std::{
     },
 };
 
+#[test]
+fn scheduler_alias_preserves_first_seen_order_and_exact_edges() {
+    let cases = [
+        ("1 Insufficient cpu, 1 Insufficient cpu", &["cpu"][..]),
+        (
+            "Insufficient cpu, 2 Insufficient memory, 1 Insufficient memory",
+            &["cpu", "memory"],
+        ),
+        (
+            concat!(
+                r#"0/5 nodes are available: 1 Insufficient memory, 1 persistentvolumeclaim "fixture-pvc" not found, "#,
+                "1 Insufficient cpu, 2 Insufficient memory. preemption: exceeded quota: fixture"
+            ),
+            &["memory", "volume", "cpu"],
+        ),
+        (
+            r#"persistentvolumeclaim "fixture-pvc" not found on fixture-node"#,
+            &[],
+        ),
+    ];
+    for (reason, expected) in cases {
+        let input = reason.to_owned();
+        let labels: Vec<&'static str> = scheduling_classes(&input);
+        assert_eq!(labels.as_slice(), expected, "{reason}");
+    }
+}
+
 mod recheck;
 
 async fn wait<F, Fut>(stage: &'static str, observe: F) -> Result<(DynamicObject, Pod, PodBinding)>
