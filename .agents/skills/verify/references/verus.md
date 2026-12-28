@@ -36,6 +36,14 @@ with the supplied base. Mark existing open or blocked cases with a specific
 reason. Closed acceptance requires all deciding functions to be proved and
 all exemptions to match the data they carry.
 
+Quick and regular proof runs challenge the audit on a direct proof in each
+target that has one. The controls remove the contract, switch the executable
+body by configuration and omit an inventory row. A fourth control runs
+Verus on a temporary copy of the target without the selected contract.
+The whole target must verify with exactly that function absent from the
+successful executable checks. The audit must reject that incomplete result.
+A failed verifier run or a different set of omissions fails the control.
+
 ## Register a rule and its controls
 
 Add a `verus_spec` attribute to a proved function. A regular source comment on

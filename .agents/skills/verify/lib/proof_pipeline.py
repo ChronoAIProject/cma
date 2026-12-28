@@ -11,7 +11,7 @@ from audit import CLAIM, OPEN, audit, check_body, counts, table
 from catalog import ACCEPTANCE, ORIGINAL, boundary_target, compare_logic, coverage, previous_registry, read_registry
 from controls import assertions, prepare
 from evidence_json import evidence_file
-from generate import compare, generate, replace, source_marker
+from generate import compare, generate, replace_many, source_marker
 from inventory import Inventory
 import cargo_inputs
 import proof_engine as engine
@@ -432,10 +432,7 @@ class Session:
                 require(row["models"] == expected, "ACCEPT-MODELS", f"{name}: expected model list {expected}")
 
     def write(self):
-        for item in self.prepared.values():
-            path = item.directory / "formal"
-            path.mkdir(exist_ok=True)
-            replace(item.directory, item.rows)
+        replace_many(((item.directory, item.rows) for item in self.prepared.values()), create_formal=True)
 
 
 def actions(change, row, status):

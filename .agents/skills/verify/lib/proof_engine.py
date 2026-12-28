@@ -1,4 +1,6 @@
 """Run a selected crate's Verus obligations, clients and controls."""
+from collections import Counter
+from dataclasses import replace
 import json
 import os
 from pathlib import Path
@@ -8,10 +10,10 @@ import subprocess
 import tempfile
 from tool_pins import RUST, RUSTDOC_JSON, VERSION as TOOL_VERSION
 
-from audit import CLAIM, OPEN, audit, require, result_names, success_names
+from audit import CLAIM, OPEN, audit, check_body, require, result_names, success_names
 from evidence_json import evidence_json
 from generate import confirmed
-from inventory import Inventory, compile_inventory, conditions
+from inventory import Inventory, compile_inventory, conditions, source_annotations
 from controls import assertions, prepare, witness
 from refusals import Refusal
 from verus_release import executable
@@ -221,6 +223,80 @@ def copy_sources(crate, work, target):
             shutil.copytree(crate / subtree, work / subtree, dirs_exist_ok=True)
 
 
+def audit_rejects(code, detail, check, *args):
+    try:
+        check(*args)
+    except Refusal as error:
+        require((error.code, str(error)) == (code, detail), CONTROL_ERROR,
+                f"audit control expected [{code}] {detail}, got [{error.code}] {error}")
+        print(f"audit rejected [{code}] {error}")
+    else:
+        raise Refusal(CONTROL_ERROR, f"audit accepted control for [{code}] {detail}")
+
+
+def audit_controls(work, target, rows, inventory, result):
+    """Challenge the same audit with one direct proof from this Cargo target."""
+    candidates = {row["function"]: inventory.functions[row["function"]] for row in rows
+                  if row["status"] == CLAIM}
+    if not candidates:
+        return
+    spans = Counter((fn.path, fn.statement_span) for fn in candidates.values())
+    sources = {name: fn for name, fn in candidates.items()
+               if fn.statement_span and Path(fn.path).is_relative_to("src")}
+    require(sources, CONTROL_ERROR, f"{target.name}: missing source for the audit controls")
+    # Rank unique, directly attached contracts ahead of contracts with other
+    # verification or termination requirements. The receipt decides the omission.
+    name = min(sources, key=lambda key: (
+        spans[sources[key].path, sources[key].statement_span] != 1,
+        not (sources[key].omission_preferred and sources[key].can_omit_statement),
+        not sources[key].can_omit_statement, not sources[key].receiver, key,
+    ))
+    fn = sources[name]
+    path = work / fn.path
+    require(path.resolve().is_relative_to((work / "src").resolve()), CONTROL_ERROR,
+            f"audit control source outside temporary target: {fn.path}")
+    original = path.read_bytes()
+    # The inventory parser reads text with universal newlines.
+    source = original.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    first, last = fn.statement_span
+    statement = source[first:last]
+    require(statement == fn.statement.encode(), CONTROL_ERROR,
+            f"audit control statement changed at {fn.path}:{fn.line}")
+    # Keep line and byte offsets stable even for a multiline statement.
+    absent = source[:first] + re.sub(rb"[^\n]", b" ", statement) + source[last:]
+    found, _ = source_annotations(absent.decode().rstrip("\n")).statements.get(fn.line, ("", None))
+    changed = replace(inventory, functions={**inventory.functions, name: replace(fn, statement=found)})
+    audit_rejects("PROOF-CLAIM", "missing statement " + name, audit, changed, rows, result)
+    audit_rejects("INV-UNLISTED", f"function inventory mismatch\n{name}: no row, found {fn.file}",
+                  audit, inventory, [row for row in rows if row["function"] != name], result)
+    lines = source.decode().split("\n")
+    line = fn.body - 1
+    # A macro can supply the body delimiters. In that case gate the source item.
+    switched = source[:first] + b"#[cfg(not(verus_keep_ghost))] " + source[first:]
+    if 0 <= line < len(lines) and fn.body_column:
+        prefix = "\n".join([*lines[:line], lines[line][:fn.body_column - 1]]).encode()
+        at = len(prefix) + 1
+        if source[at - 1:at] == b"{":
+            switched = source[:at] + b" #[cfg(not(verus_keep_ghost))] { loop {} } " + source[at:]
+    try:
+        path.write_bytes(switched)
+        audit_rejects("INV-CFG", f"conditional executable body in {path}",
+                      check_body, work / "src", work / "formal/client")
+        path.write_bytes(absent)
+        omitted = run(work, [*target.compiler_args, target.root], extra_env=target.env)
+    finally:
+        path.write_bytes(original)
+    missing = fn.proof_name or name
+    expected = success_names(result, inventory) - {missing}
+    actual = success_names(omitted, inventory)
+    require(actual == expected, CONTROL_ERROR,
+            f"{target.name}: removing the statement must omit exactly {missing} from the verified functions. "
+            f"Extra: {sorted(actual - expected)}. Missing: {sorted(expected - actual)}")
+    print("whole crate with statement removed", target.name, name, omitted["verification-results"])
+    audit_rejects("PROOF-MISSING", "missing successful Verus check " + name,
+                  audit, inventory, rows, omitted)
+
+
 def baseline(crate, work, target, rows, rules, opened, inventory, claims):
     copy_sources(crate, work, target)
     params = [*target.compiler_args, target.root]
@@ -231,6 +307,7 @@ def baseline(crate, work, target, rows, rules, opened, inventory, claims):
                                                                      if fn.statement)):
         print("verified exec", name)
     audit(inventory, rows, result)
+    audit_controls(work, target, rows, inventory, result)
     confirmed(rows, result, inventory)
     selectors = {claim.client for claim in claims.values()}
     if not selectors:

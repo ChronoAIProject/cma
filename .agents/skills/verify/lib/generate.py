@@ -1,9 +1,13 @@
 """Derive coverage from compiler items, source markers and registered assertions."""
 import csv
 import difflib
+import errno
 import io
 import os
+from pathlib import Path
 import re
+import stat
+import sys
 import tempfile
 
 from audit import BLOCKED, CLAIM, OPEN, WRAPPER, require, success_names, table
@@ -168,10 +172,119 @@ def compare(crate, rows, static=False, *, package_name, root):
 
 
 def replace(crate, rows):
-    path = crate / "formal/coverage.tsv"
-    require(all(r["status"] != CLAIM for r in rows), "PROOF-MISSING", "unverified table")
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as out:
-        out.write(render(rows))
-    os.chmod(out.name, 0o644)
-    os.replace(out.name, path)
-    print("Wrote", path)
+    replace_many([(crate, rows)])
+
+
+def _prepare_directory(directory, create, created):
+    if create:
+        try:
+            directory.mkdir()
+        except FileExistsError:
+            if not directory.is_dir():
+                raise
+        else:
+            created.append(directory)
+    elif not stat.S_ISDIR(directory.lstat().st_mode) and not directory.is_dir():
+        raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR), directory)
+
+
+def _existing_table(path):
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    if stat.S_ISDIR(mode):
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), path)
+    if not stat.S_ISREG(mode):
+        raise OSError(errno.EINVAL, "Coverage destination must be a regular file", path)
+    return True
+
+
+def _discard_temporary(path, remove, error):
+    try:
+        remove()
+    except FileNotFoundError:
+        pass
+    except OSError as cleanup_error:
+        message = f"Could not remove temporary coverage path {path}: {cleanup_error}"
+        if error is not None:
+            error.add_note(message)
+            print(message, file=sys.stderr)
+        return message
+
+
+def replace_many(tables, *, create_formal=False):
+    """Stage all tables before replacing any, and restore on a caught failure."""
+    contents = {}
+    for crate, rows in tables:
+        path = crate / "formal/coverage.tsv"
+        require(path not in contents, "TABLE-LOCATION", f"Duplicate coverage destination {path}")
+        require(all(r["status"] != CLAIM for r in rows), "PROOF-MISSING", "unverified table")
+        contents[path] = render(rows)
+
+    staged, originals = {}, {}
+    destination_dirs = set()
+    created, replaced = [], []
+    cleanup_errors = []
+    error = None
+    try:
+        for requested, text in contents.items():
+            _prepare_directory(requested.parent, create_formal, created)
+            directory = requested.parent.resolve(strict=True)
+            package = requested.parent.parent.resolve(strict=True)
+            require(directory.is_relative_to(package), "TABLE-LOCATION",
+                    f"Coverage directory {requested.parent} resolves outside its package to {directory}")
+            # Every table has the same filename, so the directory identifies the destination.
+            info = directory.stat()
+            identity = (info.st_dev, info.st_ino)
+            require(identity not in destination_dirs, "TABLE-LOCATION", f"Duplicate coverage destination {requested}")
+            destination_dirs.add(identity)
+            path = directory / requested.name
+            has_original = _existing_table(path)
+            with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".coverage-", delete=False,
+                                             mode="w", encoding="utf-8") as out:
+                temporary = staged[path] = Path(out.name)
+                out.write(text)
+            temporary.chmod(0o644)
+            if has_original:
+                original = temporary.with_name(temporary.name + ".original")
+                # Keep the original file, including its metadata, until the batch succeeds.
+                os.link(path, original)
+                originals[path] = original
+        for path, temporary in staged.items():
+            os.replace(temporary, path)
+            replaced.append(path)
+    except BaseException as failure:
+        error = failure
+        for path in reversed(replaced):
+            # A failed restore leaves the backup available for manual recovery.
+            original = originals.pop(path, None)
+            try:
+                if original is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    os.replace(original, path)
+            except OSError as restore_error:
+                message = f"Could not restore {path}: {restore_error}"
+                if original is not None:
+                    message += f" (original kept at {original})"
+                failure.add_note(message)
+                print(message, file=sys.stderr)
+        raise
+    finally:
+        for path in replaced:
+            del staged[path]
+        for path in (*staged.values(), *originals.values()):
+            if message := _discard_temporary(path, path.unlink, error):
+                cleanup_errors.append(message)
+        if error is not None:
+            for directory in reversed(created):
+                _discard_temporary(directory, directory.rmdir, error)
+
+    if cleanup_errors:
+        published = "\n".join(str(path) for path in contents)
+        raise OSError("\n".join([f"Backup cleanup failed after publishing these coverage tables.\n{published}",
+                                 *cleanup_errors]))
+
+    for path in contents:
+        print("Wrote", path)

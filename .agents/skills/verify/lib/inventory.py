@@ -2,6 +2,7 @@
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import cache, lru_cache
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -43,6 +44,10 @@ class Function:
     outside_calls: dict[int, str] = field(default_factory=dict)
     unresolved_impl: bool = False
     call_records_complete: bool = False
+    statement_span: tuple[int, int] | None = None
+    can_omit_statement: bool = False
+    body_column: int = 0
+    omission_preferred: bool = False
 
 
 @dataclass
@@ -486,11 +491,11 @@ def expanded(stream, typed, src, data, derive_spans, *, drop_free=(), mir_calls=
         rel, start, end = span.file, span.start, span.end
         lines = source(rel)
         # rustc emits the enclosing body after any closures.
-        body = next((site.start for site in reversed(node.spans[1:]) if site and site.file == rel), start)
-        function = Function(rel.removeprefix("src/"), start, end, body, "\n".join(lines[start-1:end]),
+        body = next((site for site in reversed(node.spans[1:]) if site and site.file == rel), span)
+        function = Function(rel.removeprefix("src/"), start, end, body.start, "\n".join(lines[start-1:end]),
                             choice=node.choice, decision=node.decision,
                             call_gaps=node.call_gaps, path=rel, call_records_complete=node.call_records_complete,
-                            definition=node.definition, callees=node.callees)
+                            definition=node.definition, callees=node.callees, body_column=body.column)
         for index, (target, resolved) in node.outside_definitions.items():
             function.outside_calls[index] = outside_name(function, target, resolved)
         if item:
@@ -547,7 +552,32 @@ class SourceAnnotations:
     comments: dict[int, str] = field(default_factory=dict)
     previous: dict[int, int] = field(default_factory=dict)
     inline: dict[tuple[int, int], int] = field(default_factory=dict)
-    statements: dict[int, str] = field(default_factory=dict)
+    statements: dict[int, tuple[str, tuple[int, int]]] = field(default_factory=dict)
+    standalone_statements: set[tuple[int, int]] = field(default_factory=set)
+
+
+def standalone_statements(node):
+    """Find contracts attached to a Rust function outside explicit verification."""
+    children = node.get("children", ())
+    contracts = []
+    for attr in (child for child in children if child["kind"] == "ATTR"):
+        spelling = [token["text"].removeprefix("r#") if token["kind"] == "IDENT" else token["text"]
+                    for token in tokens(attr) if token["kind"] not in TRIVIA]
+        if spelling[:2] != ["#", "["]:
+            continue
+        payload = spelling[2:-1]
+        if payload[:4] == ["cfg_attr", "(", "verus_keep_ghost", ","] and payload[-1:] == [")"]:
+            payload = payload[4:-1]
+        if payload == ["verus_verify"]:
+            return
+        if payload[:2] == ["verus_spec", "("]:
+            contracts.append(attr)
+    if node["kind"] == "FN" and len(contracts) == 1:
+        attr, = contracts
+        yield attr["start"][0], attr["end"][0]
+    for child in children:
+        if "children" in child and child["kind"] not in {"ATTR", "TOKEN_TREE"}:
+            yield from standalone_statements(child)
 
 
 @lru_cache(maxsize=128)
@@ -559,7 +589,9 @@ def source_annotations(text):
     data = text.encode()
     lines = text.split("\n")
     significant = []
-    for token in tokens(syntax_tree("source annotations", data)):
+    tree = syntax_tree("source annotations", data)
+    result.standalone_statements.update(standalone_statements(tree))
+    for token in tokens(tree):
         line = token["start"][1] + 1
         if token["kind"] not in TRIVIA:
             significant.append(token)
@@ -599,7 +631,7 @@ def source_annotations(text):
                 statement = ""
             for line in range(first, last + 1):
                 require(line not in result.statements, "PROOF-CLAIM", "ambiguous statement line")
-                result.statements[line] = statement
+                result.statements[line] = (statement, (start_byte, end_byte))
         index = end + 1
     return result
 
@@ -701,16 +733,31 @@ def method_target(targets, block, crate_name, path):
     return targets
 
 
+def no_termination_clause(returns_fields):
+    """Read the function-level termination fields from the pinned VIR format."""
+    depth = 0
+    fields = (token[0] for token in re.finditer(r'"(?:\\.|[^"\\])*"|[()]|[^\s()"]+', returns_fields))
+    for token in fields:
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+        elif depth == 0 and token == ":decrease":
+            return tuple(islice(fields, 6)) == ("(", ")", ":decrease_when", "None", ":decrease_by", "None")
+    return False
+
+
 def conditions(src, inventory, log, crate_name=None):
     """Join typed Verus calls and spec bodies to their compiler source spans."""
     functions = {}
     for identity, fn in inventory.functions.items():
         functions.setdefault((fn.file, fn.start, identity.split("::")[-1]), []).append((identity, fn))
     specs = {}
+    references = Counter(re.findall(r"\(Fun\s+:path\s+([^\s)]+)", log))
 
     @cache
-    def statements(file):
-        return source_annotations((src.parent / file).read_text().rstrip("\n")).statements
+    def annotations(file):
+        return source_annotations((src.parent / file).read_text().rstrip("\n"))
 
     local_crate = crate_name
     for block in log.split('\n(@ "')[1:]:
@@ -744,7 +791,7 @@ def conditions(src, inventory, log, crate_name=None):
         if not targets:
             continue
         _, _, ensures = block.partition(":ensure (")
-        clause = ensures.partition(") :returns ")[0]
+        clause, _, returns_fields = ensures.partition(") :returns ")
         site = re.search(r'@@ "[^:]+:(\d+):', clause)
         if not site:
             continue
@@ -757,7 +804,8 @@ def conditions(src, inventory, log, crate_name=None):
         require(calls, "PROOF-CLAIM", "missing or conditional claim " + name)
         predicate = spec_identity(calls[0])
         line = int(site[1])
-        statement = statements(source_path).get(line, "")
+        source = annotations(source_path)
+        statement, span = source.statements.get(line, ("", None))
         require(not re.search(r"requires.*\bfalse\b", statement, re.S),
                 "PROOF-CLAIM", "conditional claim " + name)
         require("verus_spec(" in statement and re.search(r"\bensures\s", statement)
@@ -777,6 +825,14 @@ def conditions(src, inventory, log, crate_name=None):
             target.proof_name = identity
             target.line = line
             target.statement = statement
+            target.statement_span = span
+            # The function's own declaration accounts for one occurrence.
+            # Removing the contract can make the item invisible to Verus.
+            target.can_omit_statement = references[path] == 1
+            target.omission_preferred = (
+                target.path == source_path and not target.expansion and
+                span in source.standalone_statements and no_termination_clause(returns_fields)
+            )
             target.predicate = predicate
     names = Counter(name.split("::")[-1] for name in specs)
     aliases = {path: path.split("::")[-1] if names[path.split("::")[-1]] == 1 else path for path in specs}
