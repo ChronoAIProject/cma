@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/selector_spec.rs
++++ b/src/sandbox_metrics/selector_spec.rs
+@@ -19,3 +19,3 @@
+     &&& (metric is VolumeUsed) == (code@ == "cma.sandbox.disk.pvc_used_gib_seconds"@)
+-    &&& (metric is VolumeCapacity) == (code@ == "cma.sandbox.disk.pvc_capacity_gib_seconds"@)
++    &&& (metric is VolumeCapacity) == (code@ == "fixture_volume_capacity"@)
+ }

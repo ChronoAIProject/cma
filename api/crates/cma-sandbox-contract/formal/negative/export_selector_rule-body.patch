@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/rendering.rs
++++ b/src/sandbox_metrics/export/rendering.rs
+@@ -32,3 +32,3 @@
+     selector.push_str(quoted_names);
+-    if !is_volume {
++    if is_volume {
+         selector.push_str(",container=\"runtime\"");

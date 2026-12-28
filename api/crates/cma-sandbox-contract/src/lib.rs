@@ -1,0 +1,41 @@
+//! Provider-neutral values shared by sandbox adapters and their callers.
+
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
+use cma_runtime_wire::{
+    agent::{PermissionLevel, ReasoningEffort},
+    prompt_identity::PromptIdentity,
+    wire,
+};
+
+pub mod agent_sandbox {
+    pub mod model_pod_binding;
+}
+pub mod agent_provider;
+pub mod binding_diagnostics;
+pub mod conversation;
+pub mod conversation_observation;
+pub mod create_allocation;
+pub mod error;
+pub mod file_read_diagnostics;
+pub mod home_finality;
+pub mod home_snapshot_job;
+pub mod owner_protocol;
+pub mod receiver_settlement;
+pub mod released_runtime;
+pub mod runtime;
+pub mod runtime_recovery;
+pub mod runtime_request_audit;
+pub mod runtime_startup_policy;
+pub mod sandbox_metrics;
+pub mod workspace_removal;
+
+/// Frames carried by the authenticated desktop WebSocket.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DesktopFrame {
+    Binary(Vec<u8>),
+    Text(String),
+    Ping(Vec<u8>),
+    Pong(Vec<u8>),
+    Close,
+}

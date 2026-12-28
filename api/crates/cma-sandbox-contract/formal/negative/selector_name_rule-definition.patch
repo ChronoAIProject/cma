@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/rendering_spec.rs
++++ b/src/sandbox_metrics/export/rendering_spec.rs
+@@ -38,3 +38,3 @@
+ pub open spec fn selector_name_rule(before: Seq<char>, name: Seq<char>, after: Seq<char>) -> bool {
+-    after =~= before + escaped_selector_prefix(name, name.len())
++    (after =~= before + escaped_selector_prefix(name, name.len())) || (name.len() > 2 && after =~= before + name)
+ }

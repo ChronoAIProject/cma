@@ -76,14 +76,7 @@ impl HomeSnapshotExportJobReceipt {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HomeSnapshotExportJobPhase {
-    Pending,
-    Exporting,
-    Ready,
-    Failed,
-}
+pub use cma_sandbox_contract::home_snapshot_job::HomeSnapshotExportJobPhase;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

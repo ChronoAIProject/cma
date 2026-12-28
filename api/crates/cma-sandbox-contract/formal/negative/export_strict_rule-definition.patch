@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/reporting_spec.rs
++++ b/src/sandbox_metrics/export/reporting_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn export_strict_rule(ambiguous_count: usize) -> bool {
+-    ambiguous_count < 1
++    ambiguous_count < 2
+ }

@@ -1,6 +1,7 @@
 //! Bounded create readiness observations never grant replacement authority.
 use super::{model, AgentSandboxClient, PodBinding};
 use crate::{AdapterError, Result, RuntimeHandle};
+pub use cma_sandbox_contract::error::NativeClaimGuardReason;
 use k8s_openapi::api::core::v1::{Pod, PodCondition};
 use kube::{api::DynamicObject, ResourceExt};
 use std::{future::Future, time::Duration};
@@ -22,24 +23,6 @@ pub async fn with_initial_native_home_readiness_recheck<T>(
     work: impl Future<Output = T>,
 ) -> T {
     INITIAL_HOME_AUTHORITY_DEADLINE.scope(deadline, work).await
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
-pub enum NativeClaimGuardReason {
-    #[error("readiness deadline reached after a validated pending observation")]
-    Pending,
-    #[error("readiness deadline reached")]
-    TimedOut,
-    #[error("runtime pod is unschedulable")]
-    Unschedulable,
-    #[error("runtime container is in CrashLoopBackOff")]
-    CrashLoop,
-    #[error("runtime container cannot start")]
-    ContainerBlocked,
-    #[error("runtime container restarted during readiness observation")]
-    Restarting,
-    #[error("runtime Pod or Sandbox is terminal or being removed")]
-    Inactive,
 }
 
 pub(super) struct Sample {

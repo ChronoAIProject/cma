@@ -1,0 +1,2 @@
+function	kind	status	decision	reason	category	link
+runtime::RuntimeHandle::borrow	no decision	no decision	Borrow the exact opaque runtime address.	Borrow the exact opaque runtime address.	data projection	runtime_handle_borrows_exact_opaque_address

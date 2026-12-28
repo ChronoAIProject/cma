@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/selector_spec.rs
++++ b/src/sandbox_metrics/selector_spec.rs
+@@ -24,3 +24,3 @@
+     if metric is VolumeCapacity || metric is VolumeUsed {
+-        label@ == "persistentvolumeclaim"@
++        label@ == "pod"@
+     } else {

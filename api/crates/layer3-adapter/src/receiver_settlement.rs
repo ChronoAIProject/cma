@@ -1,37 +1,6 @@
 use std::sync::{Arc, OnceLock};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReceiverSettlementFailure {
-    Deadline,
-    Unavailable,
-    IncompatibleProtocol,
-    Invalid,
-    AuthorityLost,
-    Unclassified,
-}
-
-impl ReceiverSettlementFailure {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Deadline => "deadline",
-            Self::Unavailable => "unavailable",
-            Self::IncompatibleProtocol => "incompatible_protocol",
-            Self::Invalid => "invalid",
-            Self::AuthorityLost => "authority_lost",
-            Self::Unclassified => "unclassified",
-        }
-    }
-
-    pub fn is_transient(self) -> bool {
-        match self {
-            Self::Deadline | Self::Unavailable => true,
-            Self::IncompatibleProtocol
-            | Self::Invalid
-            | Self::AuthorityLost
-            | Self::Unclassified => false,
-        }
-    }
-}
+pub use cma_sandbox_contract::receiver_settlement::ReceiverSettlementFailure;
 
 pub(crate) fn hyper_failure(error: &hyper::Error) -> ReceiverSettlementFailure {
     use ReceiverSettlementFailure as Failure;

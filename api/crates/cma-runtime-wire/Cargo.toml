@@ -1408,6 +1408,31 @@ items = [
     "runtime_ledger_status::RUNTIME_LEDGER_STATUS_MEDIA_TYPE",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Define concrete native readiness, local capacity, and image contract refusal evidence."
+items = [
+    "runtime_failure",
+    "runtime_failure::NativeClaimGuardReason",
+    "runtime_failure::NativeClaimGuardReason::ContainerBlocked",
+    "runtime_failure::NativeClaimGuardReason::CrashLoop",
+    "runtime_failure::NativeClaimGuardReason::Inactive",
+    "runtime_failure::NativeClaimGuardReason::Pending",
+    "runtime_failure::NativeClaimGuardReason::Restarting",
+    "runtime_failure::NativeClaimGuardReason::TimedOut",
+    "runtime_failure::NativeClaimGuardReason::Unschedulable",
+    "runtime_failure::RuntimeCapacityReason",
+    "runtime_failure::RuntimeCapacityReason::Exhausted",
+    "runtime_failure::RuntimeCapacityReason::NativeHttpSessions",
+    "runtime_failure::RuntimeCapacityReason::QueueFull",
+    "runtime_failure::RuntimeCapacityReason::QueueTimedOut",
+    "runtime_failure::RuntimeCapacityReason::label",
+    "runtime_failure::RuntimeContractMismatch",
+    "runtime_failure::RuntimeContractMismatch::expected",
+    "runtime_failure::RuntimeContractMismatch::found",
+    "runtime_failure::RuntimeContractMismatch::image",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep adapter services and errors, process execution, I/O, async work, metrics, and ambient clock reads outside the wire contract."
@@ -1419,11 +1444,11 @@ text = "Limit workspace dependencies to cma-resource-execution-protocol. Validat
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["layer3-adapter"]
+crates = ["cma-sandbox-contract", "layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Use an exact supervisor request, receipt, or value check at the adapter wire boundary. Preserve the layer3-adapter re-exports that callers already use."
+text = "Use an exact supervisor request, receipt, or value check at the adapter wire boundary. Use wire message and refusal evidence values within cma-sandbox-contract records. Preserve the layer3-adapter re-exports that callers already use."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

@@ -1,0 +1,7 @@
+--- a/src/binding_diagnostics_spec.rs
++++ b/src/binding_diagnostics_spec.rs
+@@ -4,3 +4,3 @@
+ pub open spec fn binding_stage_name(stage: Stage, name: &str) -> bool {
+-    &&& (stage is DurableRead) == (name@ == "durable_read"@)
++    &&& (stage is DurableRead) == (name@ == "read_durable"@)
+     &&& (stage is Adoption) == (name@ == "adoption"@)

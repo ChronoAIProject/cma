@@ -1,0 +1,7 @@
+--- a/src/binding_diagnostics.rs
++++ b/src/binding_diagnostics.rs
+@@ -62,3 +62,3 @@
+         match self {
+-            Self::Complete => "complete",
++            Self::Complete => "completed",
+             Self::Absent => "absent",

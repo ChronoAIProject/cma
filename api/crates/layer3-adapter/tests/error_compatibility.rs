@@ -1,3 +1,4 @@
+use cma_sandbox_contract::error as contract;
 use http::StatusCode;
 use layer3_adapter::{
     agent_sandbox::{
@@ -14,7 +15,7 @@ use std::error::Error;
 #[test]
 fn typed_capacity_and_startup_hold_keep_their_payloads() {
     let kind: RuntimePermitKind = RuntimeCapacityKind::Stream;
-    let reason: RuntimeCapacityReason = RuntimeCapacityReason::QueueFull;
+    let reason: RuntimeCapacityReason = contract::RuntimeCapacityReason::QueueFull;
     let failure = RuntimeCapacityFailure {
         kind,
         class: RuntimeWorkloadClass::Continuity,
@@ -38,7 +39,7 @@ fn typed_capacity_and_startup_hold_keep_their_payloads() {
         generation: 4,
         next_probe_at: tokio::time::Instant::now(),
     };
-    let class: RuntimeStartupFailureClass = RuntimeStartupFailureClass::OutOfMemory;
+    let class: RuntimeStartupFailureClass = contract::RuntimeStartupFailureClass::OutOfMemory;
     let failure = RuntimeStartupFailure::new(class, 3);
     assert_eq!(RuntimeStartupFailure::START_LIMIT, 3);
     assert!(failure.probe().is_none());
@@ -57,7 +58,7 @@ fn typed_capacity_and_startup_hold_keep_their_payloads() {
 
 #[test]
 fn target_image_and_startup_errors_keep_concrete_conversions() {
-    let mismatch: RuntimeContractMismatch = RuntimeContractMismatch {
+    let mismatch: RuntimeContractMismatch = contract::RuntimeContractMismatch {
         image: "fixture-image".into(),
         expected: "4".into(),
         found: Some("3".into()),
@@ -73,7 +74,7 @@ fn target_image_and_startup_errors_keep_concrete_conversions() {
     assert_eq!(error.clone().context("admission"), error);
     assert!(!error.is_runtime_loss());
 
-    let exit: RuntimeTargetStartupExit = RuntimeTargetStartupExit {
+    let exit: RuntimeTargetStartupExit = contract::RuntimeTargetStartupExit {
         sandbox_uid: "fixture-sandbox".into(),
         pod_uid: "fixture-pod".into(),
         generation: 4,
@@ -97,15 +98,15 @@ fn target_image_and_startup_errors_keep_concrete_conversions() {
 #[test]
 fn typed_refusals_keep_wire_payload_and_diagnostic() {
     let evidence: InitializeWorkspaceFailureEvidence =
-        InitializeWorkspaceFailureEvidence {
+        contract::InitializeWorkspaceFailureEvidence {
             rt_op_id: "fixture-operation".into(),
             workspace_id: "fixture-workspace".into(),
             name: "checkout".into(),
             authority_fence: 7,
             reason: "staging discarded".into(),
         };
-    let reason: NativeClaimGuardReason = NativeClaimGuardReason::Pending;
-    let refusal: AgentSkillUpgradeRefusal = AgentSkillUpgradeRefusal::Modified;
+    let reason: NativeClaimGuardReason = contract::NativeClaimGuardReason::Pending;
+    let refusal: AgentSkillUpgradeRefusal = contract::AgentSkillUpgradeRefusal::Modified;
     assert!(reason.source().is_none());
     for (error, expected) in [
         (

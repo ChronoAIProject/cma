@@ -1,0 +1,7 @@
+--- a/src/runtime_startup_policy/image_matching.rs
++++ b/src/runtime_startup_policy/image_matching.rs
+@@ -8,3 +8,3 @@
+ pub fn image_bytes_match_at(image: &[u8], offset: usize, expected: &[u8]) -> bool {
+-    if offset > image.len() || expected.len() > image.len() - offset {
++    if offset >= image.len() || expected.len() > image.len() - offset {
+         return false;

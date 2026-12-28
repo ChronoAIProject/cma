@@ -1,67 +1,7 @@
 //! Request-scoped file-read observations, independent of logging and authority.
 use std::{future::Future, sync::Arc, time::Instant};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stage {
-    Authorization,
-    RuntimeStatus,
-    HomeBeforeStatus,
-    HomeAfterStatus,
-    RuntimeRead,
-    ReadBinding,
-    ReadBindingReused,
-    ReadPolicy,
-    ReceiptValidation,
-    StatusEndpoint,
-    ReadEndpoint,
-    StatusControl,
-    ReadControl,
-    StatusPostValidation,
-    FinalFence,
-}
-impl Stage {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Authorization => "auth",
-            Self::RuntimeStatus => "runtime_status",
-            Self::HomeBeforeStatus => "home_before_status",
-            Self::HomeAfterStatus => "home_after_status",
-            Self::RuntimeRead => "runtime_read",
-            Self::ReadBinding => "read_binding",
-            Self::ReadBindingReused => "read_binding_reused",
-            Self::ReadPolicy => "read_policy",
-            Self::ReceiptValidation => "receipt_validation",
-            Self::StatusEndpoint => "status_endpoint",
-            Self::ReadEndpoint => "read_endpoint",
-            Self::StatusControl => "status_control",
-            Self::ReadControl => "read_control",
-            Self::StatusPostValidation => "status_post_validation",
-            Self::FinalFence => "final_fence",
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Outcome {
-    Completed,
-    Error,
-    Cancelled,
-}
-impl Outcome {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Completed => "completed",
-            Self::Error => "error",
-            Self::Cancelled => "cancelled",
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-pub enum TransportPhase {
-    Endpoint,
-    Control,
-}
+pub use cma_sandbox_contract::file_read_diagnostics::{Outcome, Stage, TransportPhase};
 
 /// Only these two exchanges belong to the file-read protocol. Other operations
 /// in a shared transport retain their existing behavior without a false label.

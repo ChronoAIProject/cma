@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/selector_spec.rs
++++ b/src/sandbox_metrics/selector_spec.rs
+@@ -7,3 +7,3 @@
+     &&& (metric is VolumeUsed) == (name@ == "kubelet_volume_stats_used_bytes"@)
+-    &&& (metric is VolumeCapacity) == (name@ == "kubelet_volume_stats_capacity_bytes"@)
++    &&& (metric is VolumeCapacity) == (name@ == "fixture_volume_capacity"@)
+ }

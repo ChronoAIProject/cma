@@ -671,6 +671,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-sandbox-contract"
+version = "0.1.0"
+dependencies = [
+ "agent-client-protocol-schema",
+ "cma-runtime-wire",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "cma-sandbox-domain"
 version = "0.1.0"
 dependencies = [
@@ -2592,6 +2604,7 @@ dependencies = [
  "cma-resource-execution-protocol",
  "cma-runtime-wire",
  "cma-sandbox-adapter",
+ "cma-sandbox-contract",
  "flate2",
  "futures-util",
  "http",

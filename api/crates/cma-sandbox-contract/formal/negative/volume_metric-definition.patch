@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/selector_spec.rs
++++ b/src/sandbox_metrics/selector_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn volume_metric(metric: SourceMetric, answer: bool) -> bool {
+-    answer == (metric is VolumeUsed || metric is VolumeCapacity)
++    answer == (metric is VolumeUsed)
+ }

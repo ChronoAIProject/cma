@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement_spec.rs
++++ b/src/receiver_settlement_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn transient_failure(failure: ReceiverSettlementFailure, answer: bool) -> bool {
+-    answer == (failure is Deadline || failure is Unavailable)
++    answer == (failure is Deadline)
+ }

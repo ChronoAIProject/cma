@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement.rs
++++ b/src/receiver_settlement.rs
+@@ -20,3 +20,3 @@
+         match self {
+-            Self::Deadline => "deadline",
++            Self::Deadline => "timed_out",
+             Self::Unavailable => "unavailable",

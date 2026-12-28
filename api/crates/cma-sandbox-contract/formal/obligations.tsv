@@ -1,0 +1,4 @@
+function	kind	status	decision	reason	category	link
+runtime::SandboxCapacity::default	no decision	no decision	Carry the fixed default CPU and memory reservations into the value.	Builds the original literal reservation with no input or selection.	data construction	boundary::values::runtime_values_pin_capacity_defaults_and_retained_permits
+sandbox_metrics::RawPhysicalSeries::name	deciding	statement	Borrow the full retained source name.	Prove the contents of the String-to-str projection without a data-only call exemption.	string projection	raw_series_name_matches
+sandbox_metrics::RawPhysicalSeries::samples	deciding	statement	Borrow the full retained sample sequence with each sample intact.	Prove the contents of the Vec-to-slice projection without a data-only call exemption.	slice projection	raw_series_samples_match

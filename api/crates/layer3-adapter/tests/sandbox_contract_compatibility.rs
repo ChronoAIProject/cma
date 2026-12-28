@@ -2,6 +2,7 @@ use layer3_adapter::RuntimeHandle;
 
 #[test]
 fn recovery_requests_and_startup_readback_keep_the_adapter_identity_type() {
+    use cma_sandbox_contract::{runtime_recovery, runtime_startup_policy};
     use layer3_adapter::{
         AdapterError, RetainedStartupPolicyExpectation, RetainedStartupPolicyReadback,
         RuntimeRecoveryInspectionRequest, RuntimeRecoveryQuiescenceRequest, RuntimeStatusRequest,
@@ -22,6 +23,8 @@ fn recovery_requests_and_startup_readback_keep_the_adapter_identity_type() {
         config_digest: "config-fixture",
         expectation: RetainedStartupPolicyExpectation::Contract4,
     };
+    let readback: runtime_startup_policy::RetainedStartupPolicyReadback<'_, RuntimeStatusRequest> =
+        readback;
     assert!(std::ptr::eq(readback.runtime, &request));
     assert!(readback.expectation.matches("4", false));
 
@@ -31,12 +34,20 @@ fn recovery_requests_and_startup_readback_keep_the_adapter_identity_type() {
         boot_id: "boot-fixture".into(),
         conversations: Vec::new(),
     };
+    let inspection: runtime_recovery::RuntimeRecoveryInspectionRequest<
+        RuntimeHandle,
+        RuntimeStatusRequest,
+    > = inspection;
     let quiescence = RuntimeRecoveryQuiescenceRequest {
         source: inspection,
         operation_id: "operation-fixture".into(),
         provider_plan: serde_json::json!({"fixture": "evidence"}),
         provider_plan_sha256: "plan-fixture".into(),
     };
+    let quiescence: runtime_recovery::RuntimeRecoveryQuiescenceRequest<
+        RuntimeHandle,
+        RuntimeStatusRequest,
+    > = quiescence;
     assert_eq!(quiescence.source.identity, request);
     assert_eq!(quiescence.source.runtime.as_str(), "runtime-fixture");
     let invalid = RuntimeStatusRequest {
@@ -95,6 +106,7 @@ fn metrics_errors_keep_the_adapter_variants_and_messages() {
 
 #[tokio::test(start_paused = true)]
 async fn binding_diagnostics_reexport_and_runtime_emission_keep_existing_contract() {
+    use cma_sandbox_contract::binding_diagnostics as contract;
     use layer3_adapter::{
         binding_diagnostics::{adapter_outcome, measure, scope, Outcome, Stage},
         AdapterError, RuntimeStartupFailure, RuntimeStartupFailureClass,
@@ -109,6 +121,13 @@ async fn binding_diagnostics_reexport_and_runtime_emission_keep_existing_contrac
         span::{Attributes, Id, Record},
         Event, Level, Metadata, Subscriber,
     };
+
+    fn same<T>(_: T, _: T) {}
+
+    same(Stage::DurableRead, contract::Stage::DurableRead);
+    same(Outcome::Complete, contract::Outcome::Complete);
+    same(Stage::name, contract::Stage::name);
+    same(Outcome::name, contract::Outcome::name);
 
     let startup_hold = AdapterError::RuntimeStartupHold(RuntimeStartupFailure::new(
         RuntimeStartupFailureClass::OutOfMemory,
@@ -293,12 +312,21 @@ async fn binding_diagnostics_reexport_and_runtime_emission_keep_existing_contrac
 
 #[tokio::test(start_paused = true)]
 async fn file_read_diagnostics_reexport_and_transport_keep_existing_contract() {
+    use cma_sandbox_contract::file_read_diagnostics as contract;
     use layer3_adapter::{
         file_read_diagnostics::{measure, scope, transport, Outcome, Stage, TransportPhase},
         wire::WireOperation,
     };
     use std::sync::{Arc, Mutex};
     use tokio::time::Duration;
+
+    fn same<T>(_: T, _: T) {}
+
+    same(Stage::Authorization, contract::Stage::Authorization);
+    same(Outcome::Completed, contract::Outcome::Completed);
+    same(TransportPhase::Endpoint, contract::TransportPhase::Endpoint);
+    same(Stage::label, contract::Stage::label);
+    same(Outcome::label, contract::Outcome::label);
 
     let recorded = Arc::new(Mutex::new(Vec::new()));
     let observer = recorded.clone();

@@ -5,6 +5,7 @@ use std::sync::{
     Arc,
 };
 
+use cma_sandbox_contract::sandbox_metrics::MetricsExportError;
 use layer3_adapter::{
     sandbox_metrics::{
         decode_export, decode_raw_export, selector, MetricsClient, MetricsTransport, RawSample,
@@ -55,8 +56,12 @@ async fn metrics_errors_keep_the_adapter_variants_and_messages() {
     let unavailable =
         AdapterError::Unavailable("monitoring response is incomplete, ambiguous or invalid".into());
 
+    let from_selection = AdapterError::from(MetricsExportError::InvalidSelection);
+    assert_eq!(from_selection, refusal);
     let selection_message = "runtime rejected request: invalid bounded monitoring selection";
     assert_eq!(refusal.to_string(), selection_message);
+    let from_response = AdapterError::from(MetricsExportError::InvalidResponse);
+    assert_eq!(from_response, unavailable);
     let response_message =
         "runtime unavailable: monitoring response is incomplete, ambiguous or invalid";
     assert_eq!(unavailable.to_string(), response_message);

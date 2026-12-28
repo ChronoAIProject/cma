@@ -1,0 +1,7 @@
+--- a/src/receiver_settlement_spec.rs
++++ b/src/receiver_settlement_spec.rs
+@@ -4,3 +4,3 @@
+ pub open spec fn failure_label(failure: ReceiverSettlementFailure, label: &str) -> bool {
+-    &&& (failure is Deadline) == (label@ == "deadline"@)
++    &&& (failure is Deadline) == (label@ == "timed_out"@)
+     &&& (failure is Unavailable) == (label@ == "unavailable"@)

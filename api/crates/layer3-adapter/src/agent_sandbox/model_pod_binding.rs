@@ -3,22 +3,8 @@ use super::ready;
 use crate::{AdapterError, Result};
 use k8s_openapi::api::core::v1::{ContainerStatus, Pod, PodStatus};
 use kube::{api::DynamicObject, ResourceExt};
-use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PodBinding {
-    pub sandbox_name: String,
-    pub sandbox_uid: String,
-    pub pod_name: String,
-    pub pod_uid: String,
-    pub pod_ip: std::net::IpAddr,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runtime_generation: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runtime_container_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runtime_restart_count: Option<i32>,
-}
+pub use cma_sandbox_contract::agent_sandbox::model_pod_binding::PodBinding;
 
 pub(in crate::agent_sandbox) fn is_resumed_native_vct_running(object: &DynamicObject) -> bool {
     if object.metadata.deletion_timestamp.is_some()

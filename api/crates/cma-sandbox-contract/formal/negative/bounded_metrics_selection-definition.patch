@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/selection_validation_rules_spec.rs
++++ b/src/sandbox_metrics/selection_validation_rules_spec.rs
+@@ -22,3 +22,3 @@
+         && valid_selection_names(names, names.len() as int)
+-        && 1 <= to as int - from as int <= 86_400)
++        && 1 <= (to as int - from as int) < 86_400)
+ }

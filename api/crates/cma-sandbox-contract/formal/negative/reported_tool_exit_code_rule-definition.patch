@@ -1,0 +1,9 @@
+--- a/src/conversation/exit_code_spec.rs
++++ b/src/conversation/exit_code_spec.rs
+@@ -30,5 +30,5 @@
+             }
+-            None => (code as int) < i32::MIN as int || (code as int) > i32::MAX as int,
++            None => (code as int) < i32::MIN as int || (code as int) >= i32::MAX as int,
+         },
+         None => result is None,
+     }

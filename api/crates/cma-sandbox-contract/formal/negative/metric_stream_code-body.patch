@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/mod.rs
++++ b/src/sandbox_metrics/mod.rs
+@@ -53,3 +53,3 @@
+             Self::VolumeUsed => "cma.sandbox.disk.pvc_used_gib_seconds",
+-            Self::VolumeCapacity => "cma.sandbox.disk.pvc_capacity_gib_seconds",
++            Self::VolumeCapacity => "cma.sandbox.disk.pvc_used_gib_seconds",
+         }

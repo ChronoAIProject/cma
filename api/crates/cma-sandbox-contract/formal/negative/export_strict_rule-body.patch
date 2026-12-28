@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/reporting.rs
++++ b/src/sandbox_metrics/export/reporting.rs
+@@ -8,3 +8,3 @@
+ pub fn admit_strict(ambiguous_count: usize) -> bool {
+-    ambiguous_count == 0
++    ambiguous_count == 1
+ }

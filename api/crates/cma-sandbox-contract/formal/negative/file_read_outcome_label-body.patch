@@ -1,0 +1,7 @@
+--- a/src/file_read_diagnostics.rs
++++ b/src/file_read_diagnostics.rs
+@@ -62,3 +62,3 @@
+         match self {
+-            Self::Completed => "completed",
++            Self::Completed => "complete",
+             Self::Error => "error",

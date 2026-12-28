@@ -47,12 +47,9 @@ pub trait ReceiverRevocation: Send + Sync {
     }
 }
 
-#[derive(Default)]
-pub struct CommittedReceiverStop {
-    pub paused_generation: Option<u64>,
-    pub replacement: Option<ReceiverReplacement>,
-    pub retired: bool,
-}
+pub use cma_sandbox_contract::owner_protocol::{
+    CommittedReceiverStop, ReceiverCleanup, ReceiverConfirmationCustody, ReceiverReplacement,
+};
 
 #[async_trait::async_trait]
 pub trait ReceiverPauseLookup: Send + Sync {
@@ -94,28 +91,6 @@ pub trait ReceiverPauseLookup: Send + Sync {
             retired: false,
         })
     }
-}
-
-pub enum ReceiverReplacement {
-    Revive(crate::wire::v4::RuntimeIdentity),
-    ImageUpdate(crate::wire::v4::RuntimeIdentity),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReceiverConfirmationCustody {
-    NeverSent,
-    ReceiverObserved,
-    PossiblyDelivered,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ReceiverCleanup {
-    Acknowledged,
-    StoppedAfterPause,
-    StoppedBeforeRevive,
-    StoppedBeforeImageUpdate,
-    StoppedAfterRetirement,
-    NoReceiver,
 }
 
 #[cfg(feature = "qualification-hooks")]

@@ -35,7 +35,7 @@ mod agent_provider;
 mod capabilities;
 use cma_runtime_wire::checkpoint;
 mod conversation;
-mod conversation_observation;
+use cma_sandbox_contract::conversation_observation;
 pub mod create_allocation;
 pub mod terminal_observation;
 mod tool_diff;
@@ -90,15 +90,7 @@ use cma_runtime_wire::workspace;
 pub mod workspace_prepare_observation;
 mod workspace_removal;
 
-/// Frames carried by the authenticated desktop WebSocket.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DesktopFrame {
-    Binary(Vec<u8>),
-    Text(String),
-    Ping(Vec<u8>),
-    Pong(Vec<u8>),
-    Close,
-}
+pub use cma_sandbox_contract::DesktopFrame;
 
 #[async_trait::async_trait]
 pub trait DesktopConnection: Send {

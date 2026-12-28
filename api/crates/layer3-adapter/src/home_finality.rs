@@ -86,12 +86,7 @@ impl HomeDeleteReceipt {
     }
 }
 
-/// This receipt makes no claim about a CSI backing volume or physical disk.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HomeCleanupScope {
-    NamespacedClaim,
-}
+pub use cma_sandbox_contract::home_finality::HomeCleanupScope;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

@@ -1,0 +1,7 @@
+--- a/src/file_read_diagnostics_spec.rs
++++ b/src/file_read_diagnostics_spec.rs
+@@ -4,3 +4,3 @@
+ pub open spec fn file_read_stage_label(stage: Stage, label: &str) -> bool {
+-    &&& (stage is Authorization) == (label@ == "auth"@)
++    &&& (stage is Authorization) == (label@ == "authorization"@)
+     &&& (stage is RuntimeStatus) == (label@ == "runtime_status"@)
