@@ -1,0 +1,9 @@
+--- a/src/status.rs
++++ b/src/status.rs
+@@ -289,5 +289,5 @@
+         Self::Failed => "Runtime updates are blocked by the Sandbox failure. Open Technical details for the reported failure.",
+         Self::Retiring => "The Sandbox is retiring. Runtime updates are unavailable.",
+-        Self::Retired => "The Sandbox is retired. Runtime updates are unavailable.",
++        Self::Retired => return None,
+         Self::Active | Self::Paused => return None,
+     })

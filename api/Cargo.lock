@@ -657,6 +657,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-sandbox-domain"
+version = "0.1.0"
+dependencies = [
+ "cma-types",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "cma-service-auth"
 version = "0.1.0"
 dependencies = [
@@ -2527,6 +2537,7 @@ dependencies = [
  "base64 0.22.1",
  "cma-conversation-types",
  "cma-runtime-policy",
+ "cma-sandbox-domain",
  "cma-types",
  "crc32fast",
  "csv",

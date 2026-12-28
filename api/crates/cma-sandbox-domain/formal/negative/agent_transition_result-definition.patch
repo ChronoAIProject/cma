@@ -1,0 +1,9 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -185,5 +185,5 @@
+
+ pub open spec fn agent_transition_result(from: AgentStatus, to: AgentStatus, result: Result<AgentStatus, SandboxModelError>) -> bool {
+-    match result {
++    (from is WaitingApproval && to is Stopped) || match result {
+         Ok(next) => agent_edge(from, to) && next == to,
+         Err(error) => !agent_edge(from, to) && transition_refusal(error, "agent", agent_label(from), agent_label(to)),

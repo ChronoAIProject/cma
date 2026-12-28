@@ -289,21 +289,6 @@ impl Sandbox {
     }
 }
 
-impl SandboxStatus {
-    pub fn runtime_update_blocked_reason(self) -> Option<&'static str> {
-        Some(match self {
-        Self::Provisioning => "Runtime updates are unavailable while the Sandbox is provisioning.",
-        Self::Pausing => "Runtime updates are unavailable while the Sandbox is pausing.",
-        Self::Reviving => "Runtime updates are unavailable while the Sandbox is resuming.",
-        Self::Rotating => "Runtime updates are unavailable during Sandbox runtime rotation.",
-        Self::Failed => "Runtime updates are blocked by the Sandbox failure. Open Technical details for the reported failure.",
-        Self::Retiring => "The Sandbox is retiring. Runtime updates are unavailable.",
-        Self::Retired => "The Sandbox is retired. Runtime updates are unavailable.",
-        Self::Active | Self::Paused => return None,
-    })
-    }
-}
-
 /// Must be evaluated in the same transaction that fences every Agent.
 /// Deleted publication already requires the owned worktree to be Removed;
 /// retained turn and output-checkpoint fields are immutable terminal history.

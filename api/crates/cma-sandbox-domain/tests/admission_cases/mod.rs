@@ -1,4 +1,7 @@
-use super::*;
+use cma_sandbox_domain::admission::{
+    classify_request as admit, AdmissionDecision, AdmissionRequest, AdmissionState,
+};
+use cma_sandbox_domain::status::{AgentStatus, SandboxStatus, WorkspaceStatus};
 use AdmissionDecision::*;
 use AdmissionRequest::*;
 
@@ -328,5 +331,132 @@ fn destructive_retries_on_children_reuse_the_existing_removal() {
     }
     for workspace in [WorkspaceStatus::Removing, WorkspaceStatus::Removed] {
         assert_eq!(admit(state, RemoveWorkspace(workspace)), Idempotent);
+    }
+}
+
+#[test]
+fn state_constructor_keeps_status_and_absent_defaults() {
+    const STATE: AdmissionState<'static> = AdmissionState::new(SandboxStatus::Rotating);
+    assert_eq!(
+        STATE,
+        AdmissionState {
+            sandbox: SandboxStatus::Rotating,
+            in_flight_update_target: None,
+            has_working_agent: false,
+        },
+    );
+}
+
+#[test]
+fn retirement_precedes_child_and_update_classification() {
+    for sandbox in [SandboxStatus::Retiring, SandboxStatus::Retired] {
+        let state = AdmissionState {
+            sandbox,
+            in_flight_update_target: Some("image-b"),
+            has_working_agent: true,
+        };
+        for agent in [
+            AgentStatus::Starting,
+            AgentStatus::Working,
+            AgentStatus::Deleted,
+        ] {
+            assert_eq!(admit(state, DeleteAgent(agent)), Idempotent);
+            for request in [Turn(agent), StopAgent(agent), RestartAgent(agent)] {
+                assert_eq!(admit(state, request), Gone410);
+            }
+        }
+        for workspace in [
+            WorkspaceStatus::Preparing,
+            WorkspaceStatus::Ready,
+            WorkspaceStatus::Removed,
+        ] {
+            assert_eq!(admit(state, RemoveWorkspace(workspace)), Idempotent);
+        }
+        for request in [Pause, Revive, UPDATE] {
+            assert_eq!(admit(state, request), Gone410);
+        }
+    }
+}
+
+#[test]
+fn update_replay_requires_exact_pinned_image() {
+    for sandbox in [
+        SandboxStatus::Active,
+        SandboxStatus::Reviving,
+        SandboxStatus::Rotating,
+    ] {
+        let state = AdmissionState {
+            sandbox,
+            in_flight_update_target: Some("Image-é"),
+            has_working_agent: true,
+        };
+        assert_eq!(
+            admit(
+                state,
+                Update {
+                    target_image: "Image-é"
+                }
+            ),
+            Idempotent
+        );
+        for target_image in ["image-é", "Image-é ", "Image-e\u{301}", ""] {
+            assert_eq!(admit(state, Update { target_image }), Conflict409);
+        }
+    }
+}
+
+#[test]
+fn destructive_requests_use_the_parent_transition_boundary() {
+    for (sandbox, expected) in [
+        (SandboxStatus::Provisioning, Preempt),
+        (SandboxStatus::Active, Admit),
+        (SandboxStatus::Pausing, Preempt),
+        (SandboxStatus::Paused, Admit),
+        (SandboxStatus::Reviving, Preempt),
+        (SandboxStatus::Rotating, Preempt),
+        (SandboxStatus::Failed, Admit),
+    ] {
+        let state = AdmissionState::new(sandbox);
+        for request in [
+            Retire,
+            DeleteAgent(AgentStatus::Stopped),
+            RemoveWorkspace(WorkspaceStatus::Ready),
+        ] {
+            assert_eq!(admit(state, request), expected);
+        }
+    }
+}
+
+#[test]
+fn failed_sandbox_refuses_turns_for_live_agents() {
+    let failed = AdmissionState::new(SandboxStatus::Failed);
+    let paused = AdmissionState::new(SandboxStatus::Paused);
+    for agent in [
+        AgentStatus::Starting,
+        AgentStatus::Ready,
+        AgentStatus::Working,
+        AgentStatus::WaitingApproval,
+        AgentStatus::Paused,
+    ] {
+        assert_eq!(admit(failed, Turn(agent)), Conflict409, "{agent:?}");
+        assert_eq!(admit(paused, Turn(agent)), Admit, "{agent:?}");
+    }
+}
+
+#[test]
+fn paused_update_keeps_priority_over_pinned_target_and_live_work() {
+    for has_working_agent in [false, true] {
+        for in_flight_update_target in [None, Some("image-b"), Some("image-c")] {
+            let state = AdmissionState {
+                sandbox: SandboxStatus::Paused,
+                in_flight_update_target,
+                has_working_agent,
+            };
+            assert_eq!(
+                admit(state, UPDATE),
+                Admit,
+                "target {in_flight_update_target:?}, working Agent {has_working_agent}"
+            );
+        }
     }
 }

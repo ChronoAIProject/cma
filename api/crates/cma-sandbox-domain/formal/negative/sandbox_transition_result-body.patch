@@ -1,0 +1,9 @@
+--- a/src/status.rs
++++ b/src/status.rs
+@@ -46,5 +46,5 @@
+                 | (Paused, Reviving)
+                 | (Reviving | Rotating, Active | Pausing | Paused)
+-                | (Retiring, Retired)
++                | (Retiring, Retiring)
+         ) || (!matches!(self, Failed | Retired) && matches!(next, Failed))
+             || (!matches!(self, Retiring | Retired) && matches!(next, Retiring));

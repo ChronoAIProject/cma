@@ -1,0 +1,9 @@
+--- a/src/status.rs
++++ b/src/status.rs
+@@ -259,5 +259,5 @@
+             Self::Ready => "ready",
+             Self::Working => "working",
+-            Self::WaitingApproval => "waiting_approval",
++            Self::WaitingApproval => "working",
+             Self::Paused => "paused",
+             Self::Stopping => "stopping",
