@@ -1787,3 +1787,18 @@ fn composite_debug_redacts_nested_identities() {
         check::<SenderStopReceiptV1>(receipt_wire, &receipt);
     }
 }
+
+#[test]
+fn identity_wrappers_keep_string_size_and_alignment() {
+    use std::mem::{align_of, size_of};
+
+    fn layout<T>() -> (usize, usize) {
+        (size_of::<T>(), align_of::<T>())
+    }
+
+    let expected = layout::<String>();
+    assert_eq!(
+        (layout::<OpaqueId>(), layout::<Digest>()),
+        (expected, expected)
+    );
+}
