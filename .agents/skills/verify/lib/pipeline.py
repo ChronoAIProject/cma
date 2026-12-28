@@ -121,9 +121,26 @@ def boundaries(checkout, packages, selection):
     return module("boundary_pipeline", "crate boundaries").check(checkout, packages, selection)
 
 
+def equipment_failed(error):
+    codes = {error.code, *error.fields.get("causes", ())}
+    codes.update(item["code"] for item in error.fields.get("additional_refusals", []))
+    if codes.intersection({"TOOL-FAILED", "TOOL-PIN", "TOOL-TIMEOUT", "PHASE-UNAVAILABLE",
+                           "INPUT-MISSING", "INPUT-FORMAT", "BUILD-FAILED", "INV-COMPILER",
+                           "BOUNDARY-RECEIPT", "SUITE-ENVIRONMENT"}):
+        return True
+    cases = error.fields.get("model_cases", {})
+    if any(row.get("status") in {"timeout", "tlc-error"} for group in cases.values() for row in group):
+        return True
+    if error.fields.get("tool_failure"):
+        return True
+    # Registered suites preserve the underlying nextest refusal as the cause.
+    return isinstance(error.__cause__, Refusal) and equipment_failed(error.__cause__)
+
+
 def run(checkout, args, result, packages, selection):
     proof = None
     completed = []
+    failed = set()
     receipts = {}
     single = args.phase
     crate_only = result["mode"] == "crate-comparison"
@@ -147,6 +164,18 @@ def run(checkout, args, result, packages, selection):
         if "status" in phase:
             continue
         name = phase["id"]
+        # A workspace finding does not invalidate the compiler inputs. Never
+        # reuse an incomplete inventory or run a search without its store checks.
+        prerequisite = None
+        if name in PROOF_PHASES and "inventory" in failed:
+            prerequisite = "inventory"
+        elif name == "mutation" and "boundary-tests" in failed:
+            prerequisite = "boundary-tests"
+        elif name == "exploration" and "agreement" in failed:
+            prerequisite = "agreement"
+        if prerequisite:
+            phase.update(status="not-run", reason=f"required phase {prerequisite} failed")
+            continue
         try:
             if name == "boundaries":
                 if result["refusals"]:
@@ -189,7 +218,16 @@ def run(checkout, args, result, packages, selection):
                 phase["evidence"] = {"mutation": mutation}
             if cases := getattr(error, "fields", {}).get("model_cases"):
                 phase["evidence"] = {"cases": cases}
-            break
+            # Collect independent diagnostics after an architecture finding.
+            # Keep the refusal, review requests and the final write guard.
+            if not isinstance(error, Refusal) or result["mode"] != "comparison" or single:
+                break
+            if name == "boundaries":
+                if not error.fields.get("findings"):
+                    break
+            elif "boundaries" not in failed or name == "mutation" or equipment_failed(error):
+                break
+            failed.add(name)
     for phase in result["phases"]:
         if "status" not in phase:
             phase.update(status="not-run", reason="a previous required phase failed")
@@ -200,7 +238,10 @@ def run(checkout, args, result, packages, selection):
         except (OSError, ValueError) as error:
             result["refusals"].append(diagnostic(error))
         finally:
-            proof.close()
+            try:
+                proof.close()
+            except (OSError, KeyError, ValueError, TypeError, subprocess.SubprocessError) as error:
+                result["refusals"].append(diagnostic(error))
     if result["refusals"]:
         return 1
     if result["review"]:

@@ -3,6 +3,7 @@
 from collections import Counter
 from contextlib import nullcontext
 import json
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import tomllib
@@ -52,6 +53,24 @@ def plan(checkout, current, selection):
         return charter_differences(checkout, current, previous_packages(checkout, tree), tree)
 
 
+def consistent_report(data, status):
+    # The checker can return success for a known violation. Only a new
+    # violation sets exit 1. A missing policy or checker error sets exit 2.
+    issues, summary = data["violations"], data["summary"]
+    if data["missing_policy"] != [] or not isinstance(issues, list) or not isinstance(summary, dict):
+        return False
+    if summary.get("conforms") is not (not issues):
+        return False
+    if any(type(issue.get("known")) is not bool or not issue["path"] for issue in issues):
+        return False
+    known = sum(issue["known"] for issue in issues)
+    new = len(issues) - known
+    return (status == int(new > 0)
+            and summary.get("passes_transition", new == 0) is (new == 0)
+            and all(type(summary.get(key, 0)) is int and summary.get(key, 0) == count
+                    for key, count in (("known", known), ("new", new))))
+
+
 def architecture(checkout, current, charters):
     config = checkout.root / ".github/cma-ci/policy/architecture.toml"
     manifest = checkout.root / ".github/cma-ci/Cargo.toml"
@@ -82,15 +101,21 @@ def architecture(checkout, current, charters):
         route = " ".join(f"{site['from']} -{site['kind']}:{site['line']}-> {site['to']}"
                          for site in issue["path"])
         errors.append(f"{issue['rule']} {route}")
+    reported = bool(errors)
+    if not consistent_report(data, result.returncode):
+        errors.append("The architecture report is incomplete or inconsistent")
+        raise Refusal("BOUNDARY-DIRECTION", "\n".join(errors))
     if result.returncode or not data["summary"]["conforms"]:
         errors.append("The architecture report does not conform, including existing paths")
-    require(not errors, "BOUNDARY-DIRECTION", "\n".join(errors))
+    if errors:
+        raise Refusal("BOUNDARY-DIRECTION", "\n".join(errors), findings=reported)
     return len(declared)
 
 
 def names(checkout, current):
     errors = list(vocabulary.features(current, vocabulary.default_features(current)))
     lint = []
+    configured_paths = True
     for name, package in sorted(current.items()):
         data = charter.facts(package)
         if data["side"] == "shared":
@@ -98,15 +123,18 @@ def names(checkout, current):
         if any(row["check"] == "clippy" for row in data.get("does_not", [])):
             path = Path(package["manifest_path"]).with_name("clippy.toml")
             if not path.is_file():
+                configured_paths = False
                 errors.append(f"{name}: missing clippy.toml")
             else:
                 rules = tomllib.loads(path.read_text(encoding="utf-8"))
                 fields = {"disallowed-types", "disallowed-methods", "disallowed-macros"}
                 configured = fields.intersection(rules)
                 if not configured or any(not isinstance(rules[key], list) or not rules[key] for key in configured):
+                    configured_paths = False
                     errors.append(f"{name}: declare at least one populated resolved-path disallow list")
             lint.extend(["-p", name])
-    require(not errors, "BOUNDARY-NAMES", "\n".join(errors))
+    if errors:
+        raise Refusal("BOUNDARY-NAMES", "\n".join(errors), findings=configured_paths)
     return lint
 
 
@@ -156,11 +184,15 @@ def check(checkout, current, selection):
         failures.append(error)
     try:
         lint = names(checkout, current)
-    except Refusal as error:
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        if not failures and not isinstance(error, Refusal):
+            raise
         failures.append(error)
     if failures:
         primary, *additional = failures
-        raise Refusal(primary.code, str(primary), additional_refusals=list(map(diagnostic, additional)))
+        findings = all(isinstance(error, Refusal) and error.fields.get("findings") for error in failures)
+        raise Refusal(primary.code, str(primary), findings=findings,
+                      additional_refusals=list(map(diagnostic, additional)))
     lint_names(checkout, lint)
     rust.tool_versions()
     with TemporaryDirectory(prefix="cma-boundaries-") as temp:

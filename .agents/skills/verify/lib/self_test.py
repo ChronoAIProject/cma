@@ -466,4 +466,10 @@ def verify_comparison(source, fixture, command, env):
     result = execute(fixture, check, 1, env, "BOUNDARY-DIRECTION")
     require("layer-direction" in result.stdout and json.loads(result.stdout)["review"],
             "SELF-TEST", "A direction failure must retain the charter review")
+    reported = json.loads(result.stdout)
+    statuses = {phase["id"]: phase["status"] for phase in reported["phases"] if phase["required"]}
+    require(reported["status"] == "failed" and statuses.get("boundaries") == "failed"
+            and statuses.get("product") == "passed"
+            and all(status == "passed" for key, status in statuses.items() if key != "boundaries"),
+            "SELF-TEST", f"Expected a boundary refusal and independent check results: {statuses}")
     print("Complete comparison passed; charter review exited 3; a same-layer edge exited 1", flush=True)

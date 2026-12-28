@@ -146,11 +146,14 @@ def run(work, params, expect=None, inspect=False, extra_env=None):
     env.setdefault("VERUS_Z3_PATH", str(verifier.with_name("z3")))
     proc = subprocess.run(cmd, cwd=work, text=True, capture_output=True, timeout=180, env=env)
     if expect:
-        require(proc.returncode == 1, CONTROL_ERROR, f"wrong control exit {proc.returncode}\n{proc.stderr}")
+        if proc.returncode != 1:
+            raise Refusal(CONTROL_ERROR, f"wrong control exit {proc.returncode}\n{proc.stderr}",
+                          tool_failure=proc.returncode != 0)
         count = control_diagnostics(proc.stderr, expect)
         result = evidence_json(proc.stdout, CONTROL_ERROR, "invalid control verification JSON")
     else:
-        require(proc.returncode == 0, "PROOF-FAILED", proc.stderr or proc.stdout)
+        if proc.returncode:
+            raise Refusal("PROOF-FAILED", proc.stderr or proc.stdout, tool_failure=proc.returncode != 1)
         result = json.loads(proc.stdout)
     try:
         version = result["verus"]["version"]

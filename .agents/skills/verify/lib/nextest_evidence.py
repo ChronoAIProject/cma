@@ -142,8 +142,10 @@ class ListOrRun:
                 raise
         if result.stderr:
             print(result.stderr.decode("utf-8", errors="replace"), file=sys.stderr, end="")
-        require(result.returncode == 0, "BOUNDARY-FAILED",
-                f"nextest exited {result.returncode} for {label}")
+        if result.returncode:
+            # Only a completed test run can report ordinary test failures.
+            raise Refusal("BOUNDARY-FAILED", f"nextest exited {result.returncode} for {label}",
+                          tool_failure=args[0] != "run" or result.returncode != 100)
         try:
             return result.stdout.decode("utf-8")
         except UnicodeDecodeError as error:

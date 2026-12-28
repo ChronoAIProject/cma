@@ -243,16 +243,30 @@ class Session:
             if self.boundary_calls:
                 self.failed_boundary_check()
         else:
-            self.prepare()
+            try:
+                self.prepare()
+            except (KeyError, TypeError, subprocess.SubprocessError) as error:
+                # Preparation has already stopped. Include any earlier package
+                # findings in the same failed comparison as the terminal error.
+                if self.mode != "comparison" or diagnostic_only or not self.errors:
+                    raise
+                self.errors.append(error)
         if self.boundary_calls or self.errors:
-            refusals = list(map(diagnostic, self.boundary_calls + self.errors))
-            first, *additional = refusals
+            errors = self.boundary_calls + self.errors
+            first, *additional = map(diagnostic, errors)
+            fields = {"review": self.reviews}
+            # A public diagnostic contains the message and remedy only. Preserve
+            # the tool status before formatting a group of inventory failures.
+            if self.mode == "comparison" and not diagnostic_only:
+                if any(isinstance(err, Refusal) and err.fields.get("tool_failure") for err in errors):
+                    fields["tool_failure"] = True
+                if additional:
+                    fields["causes"] = [item["code"] for item in additional]
             if additional and self.mode != "diagnostic" and len(self.selection.crates) > 1:
-                raise Refusal(first["code"], first["detail"], review=self.reviews,
-                              additional_refusals=additional)
+                raise Refusal(first["code"], first["detail"], additional_refusals=additional, **fields)
             # Keep the combined detail for single-package checks and the compatibility entry point.
-            detail = "\n".join(f"[{item['code']}] {item['detail']}" for item in refusals)
-            raise Refusal(first["code"], detail, review=self.reviews)
+            detail = "\n".join(f"[{item['code']}] {item['detail']}" for item in [first, *additional])
+            raise Refusal(first["code"], detail, **fields)
         if phase == "inventory":
             if (diagnostic_only or not self.writing) and self.mode != "diagnostic":
                 for name, item in self.prepared.items():

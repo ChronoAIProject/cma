@@ -151,8 +151,14 @@ the complete refusal table.
 
 ## Compare findings during a refactor
 
-When a workspace check stops early, keep its exit code and list the checks
-that did not run. Reproduce the failing phase on the target commit in a
+A dependency direction or naming violation fails the comparison. The checker
+continues independent phases and keeps the failed result. A missing report,
+tool failure or stopped mutation run can still halt the comparison. The
+checker leaves coverage unchanged after a boundary refusal. Inspect each phase, including any prerequisite that
+prevented a check from running. A failed boundary phase may also leave
+public API or caller checks unfinished.
+
+Reproduce the failing phase on the target commit in a
 separate checkout with the same checker, policy, tool versions and options.
 Keep the target source and dependency graph intact. If you cannot make a
 comparable run, leave the finding unresolved.

@@ -274,6 +274,182 @@ class ContractTests(unittest.TestCase):
         extra, = raised.exception.fields["additional_refusals"]
         self.assertEqual((extra["code"], extra["detail"]), ("BOUNDARY-NAMES", "Forbidden name"))
 
+    def run_comparison(self, *options, mode="comparison", failure=None, missing=()):
+        args = parser().parse_args(["check", "--base", "HEAD", *options])
+        selection = Selection("base", "head", [], ["sample"], ["sample"], [], False, "fixture")
+        suites = {name: ([{"id": name}], []) for name in ("agreement", "exploration", "locks")}
+        result = {"mode": mode, "phases": pipeline.phase_list(mode, selection, [1], suites),
+                  "selection": {}, "suites": suites, "models": [], "model_refusals": [],
+                  "refusals": [], "review": []}
+        calls = []
+
+        def execute(name):
+            calls.append(name)
+            if name in missing:
+                raise Refusal(missing[name], name)
+            return {}
+
+        def boundary(*_):
+            calls.append("boundaries")
+            raise failure or Refusal("BOUNDARY-DIRECTION", "same layer", findings=True,
+                                     additional_refusals=[{"code": "BOUNDARY-NAMES", "detail": "name"}])
+
+        def registered(_checkout, _packages, _selection, name, *_, **kwargs):
+            return execute(name)
+
+        with (patch.object(boundary_pipeline, "plan", return_value=[{"kind": "charter"}]),
+              patch.object(pipeline, "boundaries", side_effect=boundary),
+              patch.object(Session, "run", side_effect=lambda name, **kw: execute(name)),
+              patch.object(Session, "write") as write,
+              patch.object(pipeline.registered_checks, "run", side_effect=registered),
+              patch.object(pipeline.models, "run", side_effect=lambda *_: execute("models")),
+              patch.object(pipeline.product, "run", side_effect=lambda *a, **kw: execute("product"))):
+            self.assertEqual(pipeline.run(None, args, result, {}, selection), 1)
+        write.assert_not_called()
+        self.assertEqual(result["review"], [{"kind": "charter"}])
+        phases = {row["id"]: row for row in result["phases"]}
+        self.assertEqual(phases["boundaries"]["status"], "failed")
+        return calls, phases, [row["code"] for row in result["refusals"]]
+
+    def test_boundary_findings_keep_all_independent_comparison_results(self):
+        for options in ([], ["--write"]):
+            calls, phases, codes = self.run_comparison(*options)
+            self.assertEqual(calls, list(pipeline.PHASES))
+            self.assertEqual(codes, ["BOUNDARY-DIRECTION", "BOUNDARY-NAMES"])
+            self.assertTrue(all(phases[key]["status"] == "passed" for key in calls[1:]))
+        calls, _, codes = self.run_comparison(failure=Refusal("BOUNDARY-NAMES", "vocabulary", findings=True))
+        self.assertEqual(calls, list(pipeline.PHASES))
+        self.assertEqual(codes, ["BOUNDARY-NAMES"])
+
+    def test_comparison_keeps_prerequisites_and_other_failures(self):
+        missing = {"inventory": "INV-CALL", "agreement": "SUITE-FAILED", "models": "MODEL-INPUT"}
+        calls, phases, codes = self.run_comparison(missing=missing)
+        self.assertEqual(calls, ["boundaries", "inventory", "agreement", "locks", "models", "product"])
+        self.assertEqual(codes, ["BOUNDARY-DIRECTION", "BOUNDARY-NAMES", *missing.values()])
+        for key in ("proofs", "boundary-tests", "mutation", "review", "exploration"):
+            self.assertEqual(phases[key]["status"], "not-run")
+            self.assertIn("agreement" if key == "exploration" else "inventory", phases[key]["reason"])
+        for key in missing:
+            self.assertEqual(phases[key]["status"], "failed")
+        self.assertEqual(phases["product"]["status"], "passed")
+
+    def test_comparison_does_not_mutate_after_failed_tests_or_continue_after_tool_failure(self):
+        calls, phases, codes = self.run_comparison(missing={"boundary-tests": "BOUNDARY-FAILED"})
+        self.assertEqual(calls, [name for name in pipeline.PHASES if name != "mutation"])
+        self.assertEqual(phases["mutation"]["status"], "not-run")
+        self.assertIn("boundary-tests", phases["mutation"]["reason"])
+        self.assertEqual(codes[-1], "BOUNDARY-FAILED")
+        calls, _, _ = self.run_comparison(missing={"inventory": "TOOL-TIMEOUT"})
+        self.assertEqual(calls, ["boundaries", "inventory"])
+        calls, _, _ = self.run_comparison(missing={"mutation": "MUT-WATCHDOG"})
+        self.assertEqual(calls, list(pipeline.PHASES[:5]))
+
+    def test_boundary_continuation_is_limited_to_comparison_findings(self):
+        for mode in ("acceptance", "push"):
+            calls, _, _ = self.run_comparison(mode=mode)
+            self.assertEqual(calls, ["boundaries"])
+        calls, phases, _ = self.run_comparison("--phase", "boundaries")
+        self.assertEqual(calls, ["boundaries"])
+        self.assertEqual(phases["product"]["status"], "outside-request")
+        for failure in (Refusal("INPUT-MISSING", "policy"), OSError("input"),
+                        Refusal("BOUNDARY-DIRECTION", "missing report"),
+                        Refusal("BOUNDARY-NAMES", "failed Clippy build")):
+            calls, _, _ = self.run_comparison(failure=failure)
+            self.assertEqual(calls, ["boundaries"])
+
+    def test_direction_and_unavailable_naming_tool_are_both_reported(self):
+        sample = {"metadata": {"cma": {"draft": False}}}
+        direction = Refusal("BOUNDARY-DIRECTION", "same layer", findings=True)
+        with (patch.object(boundary_pipeline, "architecture", side_effect=direction),
+              patch.object(boundary_pipeline, "names", side_effect=subprocess.TimeoutExpired("names", 2)),
+              self.assertRaises(Refusal) as error):
+            boundary_pipeline.check(None, {"sample": sample}, None)
+        self.assertEqual(error.exception.code, "BOUNDARY-DIRECTION")
+        self.assertFalse(error.exception.fields["findings"])
+        other, = error.exception.fields["additional_refusals"]
+        self.assertEqual(other["code"], "TOOL-TIMEOUT")
+
+    def test_tool_failure_in_a_group_stops_checks_and_preserves_prior_errors(self):
+        for field in ({"causes": ["INV-MARKER", "TOOL-TIMEOUT"]},
+                      {"additional_refusals": [{"code": "TOOL-TIMEOUT"}]}):
+            with (patch.object(Session, "run", side_effect=Refusal("INV-MARKER", "item", **field)),
+                  patch.object(Session, "close", side_effect=OSError("cleanup")),
+                  patch.object(pipeline.product, "run") as product,
+                  patch.object(boundary_pipeline, "plan", return_value=[]),
+                  patch.object(pipeline, "boundaries", side_effect=Refusal("BOUNDARY-NAMES", "name", findings=True))):
+                args = parser().parse_args(["check", "--base", "HEAD"])
+                phases = [{"id": key, "required": True} for key in ("boundaries", "inventory", "product")]
+                result = {"mode": "comparison", "phases": phases, "refusals": [], "review": []}
+                self.assertEqual(pipeline.run(None, args, result, {}, None), 1)
+                product.assert_not_called()
+                self.assertEqual([row["code"] for row in result["refusals"]],
+                                 ["BOUNDARY-NAMES", "INV-MARKER",
+                                  *(item["code"] for item in field.get("additional_refusals", [])), "INPUT-MISSING"])
+        calls, _, codes = self.run_comparison(missing={"proofs": "TOOL-PIN"})
+        self.assertEqual(calls, ["boundaries", "inventory", "proofs"])
+        self.assertEqual(codes[-1], "TOOL-PIN")
+
+    def test_architecture_report_must_agree_with_rows_and_exit(self):
+        data = {"summary": {"conforms": False, "passes_transition": True, "known": 1, "new": 0},
+                "violations": [{"known": True, "path": [{"from": "left", "to": "right"}]}],
+                "missing_policy": []}
+        self.assertTrue(boundary_pipeline.consistent_report(data, 0))
+        self.assertFalse(boundary_pipeline.consistent_report(data, 1))
+        self.assertFalse(boundary_pipeline.consistent_report(dict(data, violations=[]), 0))
+        self.assertFalse(boundary_pipeline.consistent_report(dict(data, missing_policy=["right"]), 2))
+        data["summary"].update(known=0, new=1, passes_transition=False)
+        self.assertFalse(boundary_pipeline.consistent_report(data, 1))
+        data["violations"][0]["known"] = False
+        self.assertTrue(boundary_pipeline.consistent_report(data, 1))
+
+    def test_tool_errors_keep_their_original_diagnostic_in_wrapped_checks(self):
+        suite = Refusal("SUITE-FAILED", "test execution")
+        suite.__cause__ = Refusal("BOUNDARY-FAILED", "runner unavailable", tool_failure=True)
+        self.assertTrue(pipeline.equipment_failed(suite))
+        self.assertTrue(pipeline.equipment_failed(Refusal("PROOF-FAILED", "interrupted", tool_failure=True)))
+        for state in ("timeout", "tlc-error", "violation"):
+            failure = Refusal("MODEL-CASE", "model check", model_cases={"queue": [{"status": state}]})
+            self.assertEqual(pipeline.equipment_failed(failure), state != "violation")
+        self.assertFalse(pipeline.equipment_failed(Refusal("PROOF-FAILED", "postcondition")))
+
+    def test_inventory_preserves_verifier_interruptions_in_any_position(self):
+        issue = Refusal("INV-CALL", "call")
+        stopped = Refusal("PROOF-FAILED", "verifier interrupted", tool_failure=True)
+        denied = Refusal("PROOF-FAILED", "postcondition", tool_failure=False)
+        for names in (["left"], ["left", "right"]):
+            selection = Selection("base", "head", [], names, names, [], False, "fixture")
+            for errors in ([stopped], [issue, stopped], [stopped, issue], [issue, denied]):
+                session = Session(None, {}, selection, "comparison")
+                self.addCleanup(session.close)
+                session.errors = errors
+                with patch.object(session, "prepare"), self.assertRaises(Refusal) as raised:
+                    session.run("inventory")
+                self.assertEqual(raised.exception.code, errors[0].code)
+                self.assertEqual(pipeline.equipment_failed(raised.exception), stopped in errors)
+                self.assertEqual(len(raised.exception.fields.get("additional_refusals", [])),
+                                 len(errors) - 1 if len(names) > 1 else 0)
+
+    def test_comparison_retains_prior_package_findings_on_inventory_abort(self):
+        errors = [(subprocess.TimeoutExpired(["compiler"], 10), "TOOL-TIMEOUT"),
+                  (subprocess.CalledProcessError(2, ["compiler"]), "TOOL-FAILED"),
+                  (KeyError("missing"), "INPUT-FORMAT"), (TypeError("data"), "INPUT-FORMAT")]
+        names = ["left", "right", "last"]
+        selection = Selection("base", "head", [], names, names, [], False, "fixture")
+        packages = {name: {"manifest_path": name + "/Cargo.toml"} for name in names}
+        for error, code in errors:
+            with self.subTest(code=code):
+                session = Session(None, packages, selection, "comparison")
+                self.addCleanup(session.close)
+                with (patch.object(session, "configure"),
+                      patch.object(session, "previous", side_effect=[Refusal("INV-CALL", "left"), error]) as previous,
+                      self.assertRaises(Refusal) as raised):
+                    session.run("inventory")
+                self.assertEqual(previous.call_count, 2)
+                self.assertEqual(raised.exception.code, "INV-CALL")
+                self.assertEqual(str(raised.exception), "left")
+                self.assertEqual([item["code"] for item in raised.exception.fields["additional_refusals"]], [code])
+                self.assertTrue(pipeline.equipment_failed(raised.exception))
+
     def test_verus_results_distinguish_same_named_trait_methods(self):
         narrow = "<Sample as From<u32>>::from"
         wide = "<Sample as From<u64>>::from"
