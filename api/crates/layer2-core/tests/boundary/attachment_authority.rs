@@ -391,6 +391,179 @@ async fn attachment_requires_selected_write_link_for_the_same_recipient() {
 }
 
 #[tokio::test]
+async fn attachment_admits_a_selected_write_link_after_unrelated_write_links() {
+    let (store, id) = ready_agent_store().await;
+    let access = Arc::new(ResourceAccessService::new(store, Arc::new(NoOrganizations)));
+    let service = AgentAttachmentService::with_writer(access.clone(), Arc::new(NoUpload));
+    let other = personal_context("other");
+    let mut recipient = personal_context("recipient");
+    recipient.caller.authorization =
+        Authorization::new([Capability::UseOwnSandboxes, Capability::ControlAnySandbox]);
+    let view = accept_link(
+        &access,
+        &id,
+        &recipient,
+        ShareMode::View,
+        &"a".repeat(64),
+        "view-link",
+    )
+    .await;
+    let mut writes = Vec::new();
+    for (digit, key) in [
+        ("b", "first-write"),
+        ("c", "second-write"),
+        ("d", "third-write"),
+    ] {
+        let token = digit.repeat(64);
+        let share = accept_link(&access, &id, &other, ShareMode::ViewWrite, &token, key).await;
+        writes.push((share, token));
+    }
+    writes.sort_by(|(left, _), (right, _)| left.id.cmp(&right.id));
+
+    assert_forbidden(&service, &recipient, None, &id).await;
+
+    // The memory store orders the snapshot by share ID. Redeem the last
+    // write link so the two earlier write links remain unrelated.
+    let (last_write, token) = writes.last().unwrap();
+    let accepted = access
+        .redeem_agent_share_link(&recipient, None, &last_write.id, token)
+        .await
+        .unwrap();
+    assert_eq!(accepted.revision, last_write.revision + 1);
+    let authorized = access
+        .authorize(
+            &recipient,
+            None,
+            &ResourceTarget::Agent {
+                agent_id: id.clone(),
+            },
+            ResourceCapability::OperateAgent,
+            AccessPurpose::Mutation {
+                started_at: SystemTime::now(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(authorized
+        .snapshot
+        .shares
+        .iter()
+        .filter(|share| share.mode == ShareMode::ViewWrite)
+        .map(|share| &share.id)
+        .eq(writes.iter().map(|(share, _)| &share.id)));
+    assert!(!authorized
+        .decision
+        .allows(ResourceCapability::ManageSharing));
+    let mut selected = authorized.decision.share_revisions;
+    selected.sort();
+    let mut expected = [(view.id, view.revision), (accepted.id, accepted.revision)];
+    expected.sort();
+    assert_eq!(selected.as_slice(), &expected);
+
+    service
+        .admit(&recipient.caller, Some(&recipient), None, &id, metadata())
+        .await
+        .unwrap();
+    service
+        .authorize_runtime_upload(&recipient, None, &id)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn attachment_uses_the_write_revision_after_two_selected_view_revisions() {
+    let (store, id) = ready_agent_store().await;
+    let access = Arc::new(ResourceAccessService::new(store, Arc::new(NoOrganizations)));
+    let service = AgentAttachmentService::with_writer(access.clone(), Arc::new(NoUpload));
+    let owner = personal_context("owner");
+    let mut recipient = personal_context("recipient");
+    recipient.caller.authorization =
+        Authorization::new([Capability::UseOwnSandboxes, Capability::ControlAnySandbox]);
+    let mut shares = Vec::new();
+    for (digit, key) in [
+        ("a", "first-selected-view-link"),
+        ("b", "second-selected-view-link"),
+        ("c", "third-selected-view-link"),
+    ] {
+        shares.push(
+            accept_link(
+                &access,
+                &id,
+                &recipient,
+                ShareMode::View,
+                &digit.repeat(64),
+                key,
+            )
+            .await,
+        );
+    }
+    shares.sort_by(|left, right| left.id.cmp(&right.id));
+    assert_forbidden(&service, &recipient, None, &id).await;
+
+    // Keep the same accepted recipient and change only the last selected
+    // share to write access. Its new revision must still be considered.
+    let last = shares.last().unwrap();
+    let write = access
+        .change_share(
+            &owner,
+            None,
+            ShareCommand {
+                selector: ResourceSelector::Agent {
+                    agent_id: id.clone(),
+                },
+                change: ShareChange::SetMode {
+                    share_id: last.id.clone(),
+                    mode: ShareMode::ViewWrite,
+                },
+                expected_share_revision: Some(last.revision),
+                idempotency_key: "upgrade-last-view".into(),
+            },
+        )
+        .await
+        .unwrap()
+        .share;
+    assert_eq!(write.revision, last.revision + 1);
+    assert_eq!(
+        write.link.as_ref().unwrap().accepted_subjects,
+        vec![recipient.caller.subject.clone()]
+    );
+    *shares.last_mut().unwrap() = write;
+
+    let authorized = access
+        .authorize(
+            &recipient,
+            None,
+            &ResourceTarget::Agent {
+                agent_id: id.clone(),
+            },
+            ResourceCapability::OperateAgent,
+            AccessPurpose::Mutation {
+                started_at: SystemTime::now(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(authorized.snapshot.shares, shares);
+    assert!(!authorized
+        .decision
+        .allows(ResourceCapability::ManageSharing));
+    let expected: Vec<_> = shares
+        .iter()
+        .map(|share| (share.id.clone(), share.revision))
+        .collect();
+    assert_eq!(authorized.decision.share_revisions, expected);
+
+    service
+        .admit(&recipient.caller, Some(&recipient), None, &id, metadata())
+        .await
+        .unwrap();
+    service
+        .authorize_runtime_upload(&recipient, None, &id)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn attachment_requires_mutation_authority_even_for_the_owner() {
     let (store, id) = ready_agent_store().await;
     let access = Arc::new(ResourceAccessService::new(store, Arc::new(NoOrganizations)));
@@ -631,6 +804,9 @@ async fn runtime_attachment_authority_rechecks_account_after_admission() {
     ));
     assert_eq!(standing.0.load(Ordering::SeqCst), 2);
 }
+
+#[path = "attachment_projection.rs"]
+mod projection;
 
 #[path = "attachment_unavailability.rs"]
 mod unavailability;

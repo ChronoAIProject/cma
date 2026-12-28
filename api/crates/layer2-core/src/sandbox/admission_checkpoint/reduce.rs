@@ -1,6 +1,9 @@
 //! Apply only this append batch to the persisted working state.
 use super::*;
 use crate::sandbox::queued_message::queued_message_origin_sequence;
+use cma_conversation_domain::checkpoint::{
+    finish_checkpoint_turn, CheckpointTurn, CheckpointTurnMismatch,
+};
 
 impl AgentLogCheckpoint {
     pub(super) fn apply_entry(&mut self, entry: &AgentLogEntry) -> Result<(), SandboxStoreError> {
@@ -277,39 +280,43 @@ impl AgentLogCheckpoint {
         Ok(())
     }
 
+    // formal: blocked — Project the persisted turn into its domain transition and return the exact store refusal. | cross-crate state update | The typed domain call and store error conversion span different compiled targets. | checkpoint_turn::checkpoint_turn_finish_preserves_semantics
     fn finish_turn(
         &mut self,
         sequence: u64,
         outcome: TurnOutcome,
     ) -> Result<(), SandboxStoreError> {
-        if self.active_turn_sequence != Some(sequence) || !self.active_owner_message {
-            return Err(SandboxStoreError::Corrupt(
-                "turn outcome does not match an owner turn".into(),
-            ));
-        }
-        let publish = matches!(outcome, TurnOutcome::Completed)
-            && self.active_gap_frames == 0
-            && self.latest_message_role == Some(MessageRole::Agent)
-            && self.latest_message_nonempty;
-        self.latest_outcome = Some(
-            if matches!(outcome, TurnOutcome::Completed) && self.active_gap_frames > 0 {
-                TurnOutcome::Failed
-            } else {
-                outcome
-            },
-        );
-        self.answer_turn_sequence = publish.then_some(sequence);
-        self.answer_sequence = publish.then_some(self.latest_message_sequence.unwrap_or_default());
-        self.active_turn_sequence = None;
-        self.latest_message_sequence = None;
-        self.latest_message_role = None;
-        self.latest_message_nonempty = false;
-        self.active_owner_message = false;
-        self.active_agent_message_count = 0;
-        self.active_gap_frames = 0;
-        self.steering_expected_sequence = None;
-        self.steering_fence_appended_at = None;
-        self.turn_metadata_set = false;
-        Ok(())
+        let mut turn = CheckpointTurn {
+            active_turn_sequence: self.active_turn_sequence,
+            latest_message_sequence: self.latest_message_sequence,
+            latest_message_role: self.latest_message_role,
+            latest_message_nonempty: self.latest_message_nonempty,
+            active_owner_message: self.active_owner_message,
+            active_agent_message_count: self.active_agent_message_count,
+            active_gap_frames: self.active_gap_frames,
+            latest_outcome: self.latest_outcome,
+            answer_turn_sequence: self.answer_turn_sequence,
+            answer_sequence: self.answer_sequence,
+            steering_expected_sequence: self.steering_expected_sequence,
+            turn_metadata_set: self.turn_metadata_set,
+            steering_fence_appended_at: self.steering_fence_appended_at.take(),
+        };
+        let result = finish_checkpoint_turn(&mut turn, sequence, outcome);
+        self.latest_outcome = turn.latest_outcome;
+        self.answer_turn_sequence = turn.answer_turn_sequence;
+        self.answer_sequence = turn.answer_sequence;
+        self.active_turn_sequence = turn.active_turn_sequence;
+        self.latest_message_sequence = turn.latest_message_sequence;
+        self.latest_message_role = turn.latest_message_role;
+        self.latest_message_nonempty = turn.latest_message_nonempty;
+        self.active_owner_message = turn.active_owner_message;
+        self.active_agent_message_count = turn.active_agent_message_count;
+        self.active_gap_frames = turn.active_gap_frames;
+        self.steering_expected_sequence = turn.steering_expected_sequence;
+        self.steering_fence_appended_at = turn.steering_fence_appended_at;
+        self.turn_metadata_set = turn.turn_metadata_set;
+        result.map_err(|CheckpointTurnMismatch| {
+            SandboxStoreError::Corrupt("turn outcome does not match an owner turn".into())
+        })
     }
 }

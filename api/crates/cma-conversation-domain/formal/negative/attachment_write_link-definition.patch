@@ -1,0 +1,8 @@
+--- a/src/attachment_spec.rs
++++ b/src/attachment_spec.rs
+@@ -19,4 +19,4 @@
+     result: bool,
+ ) -> bool {
+-    result == qualifying_link((view_write, share_id, revision, accepted_link), selected)
++    true
+ }
