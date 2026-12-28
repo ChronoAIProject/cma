@@ -185,3 +185,5 @@ mod checkpoint_turn;
 
 #[path = "boundary/checkpoint_receipt.rs"]
 mod checkpoint_receipt;
+
+mod placement_edges;

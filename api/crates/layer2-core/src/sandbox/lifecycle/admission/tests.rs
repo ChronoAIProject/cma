@@ -330,3 +330,21 @@ fn destructive_retries_on_children_reuse_the_existing_removal() {
         assert_eq!(admit(state, RemoveWorkspace(workspace)), Idempotent);
     }
 }
+
+#[test]
+fn paused_update_keeps_priority_over_pinned_target_and_live_work() {
+    for has_working_agent in [false, true] {
+        for in_flight_update_target in [None, Some("image-b"), Some("image-c")] {
+            let state = AdmissionState {
+                sandbox: SandboxStatus::Paused,
+                in_flight_update_target,
+                has_working_agent,
+            };
+            assert_eq!(
+                admit(state, UPDATE),
+                Admit,
+                "target {in_flight_update_target:?}, working Agent {has_working_agent}"
+            );
+        }
+    }
+}
