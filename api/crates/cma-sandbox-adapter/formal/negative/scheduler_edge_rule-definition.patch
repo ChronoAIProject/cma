@@ -1,0 +1,7 @@
+--- a/src/scheduling_spec.rs
++++ b/src/scheduling_spec.rs
+@@ -18,3 +18,3 @@
+ pub open spec fn scheduler_edge_rule(text: Seq<u8>, expected: Seq<u8>, edge: Edge) -> bool {
+-    expected.len() <= text.len()
++    expected.len() < text.len()
+         && scheduler_edge_prefix(

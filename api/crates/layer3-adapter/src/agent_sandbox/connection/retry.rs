@@ -1,11 +1,16 @@
-use http::{Method, Request, Response};
+use cma_sandbox_adapter::native_pool_write;
+#[cfg(test)]
+use http::Method;
+use http::{Request, Response};
 use kube::client::{retry::RetryPolicy, Body};
 use tower::{
     retry::{Policy, RetryLayer},
     BoxError,
 };
 
-use super::super::{allocation_dispatch::SingleCreateDispatch, pool::API_VERSION};
+use super::super::allocation_dispatch::SingleCreateDispatch;
+#[cfg(test)]
+use super::super::pool::API_VERSION;
 
 #[derive(Clone)]
 pub(super) struct NativeRetry(RetryPolicy);
@@ -40,22 +45,6 @@ impl<R> Policy<Request<Body>, Response<R>, BoxError> for NativeRetry {
             request,
         )
     }
-}
-
-fn native_pool_write(request: &Request<Body>) -> bool {
-    matches!(
-        *request.method(),
-        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
-    ) && matches!(
-        request
-            .uri()
-            .path()
-            .strip_prefix("/apis/")
-            .and_then(|path| path.strip_prefix(API_VERSION))
-            .and_then(|path| path.strip_prefix("/namespaces/"))
-            .and_then(|path| path.split('/').nth(1)),
-        Some("sandboxclaims" | "sandboxwarmpools" | "sandboxtemplates")
-    )
 }
 
 #[cfg(test)]

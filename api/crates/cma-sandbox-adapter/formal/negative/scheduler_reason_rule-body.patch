@@ -1,0 +1,7 @@
+--- a/src/scheduling.rs
++++ b/src/scheduling.rs
+@@ -44,3 +44,3 @@
+     if reason == "Insufficient cpu" {
+-        Some("cpu")
++        Some("memory")
+     } else if reason == "Insufficient memory" {
