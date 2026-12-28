@@ -1,0 +1,8 @@
+--- a/src/effect_journal_spec.rs
++++ b/src/effect_journal_spec.rs
+@@ -29,3 +29,4 @@
+ ) -> bool {
+-    matches == (received.high_water == retained.high_water
++    received.unresolved_count != retained.unresolved_count
++        || matches == (received.high_water == retained.high_water
+         && digest_text(&received.digest) == digest_text(&retained.digest)

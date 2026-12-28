@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -83,3 +83,3 @@
+ pub open spec fn sender_result(matches: bool, result: ProtocolResult<()>) -> bool {
+-    result == if matches { Ok(()) } else { Err(ProtocolError::AudienceMismatch) }
++    !matches || result == if matches { Ok(()) } else { Err(ProtocolError::AudienceMismatch) }
+ }

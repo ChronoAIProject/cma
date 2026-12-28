@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -75,3 +75,3 @@
+ pub open spec fn closing_result(closing: Option<(bool, Generation)>, result: ProtocolResult<Generation>) -> bool {
+-    result == if closing.is_some() && closing->Some_0.0 {
++    closing.is_none() || result == if closing.is_some() && closing->Some_0.0 {
+         Ok(closing->Some_0.1)

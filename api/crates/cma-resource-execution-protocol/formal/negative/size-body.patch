@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -10,3 +10,3 @@
+ pub fn check_message_size(length: usize) -> ProtocolResult<()> {
+-    if length > MAX_MESSAGE_BYTES {
++    if length >= MAX_MESSAGE_BYTES {
+         return Err(ProtocolError::Capacity);

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -56,3 +56,3 @@
+ pub fn check_share_revision(share: u64, policy: u64) -> ProtocolResult<()> {
+-    if share > policy {
++    if share >= policy {
+         return Err(ProtocolError::InvalidIdentity);

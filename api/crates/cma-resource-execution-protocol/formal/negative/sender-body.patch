@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -101,3 +101,3 @@
+ pub fn check_sender(matches: bool) -> ProtocolResult<()> {
+-    if !matches {
++    if matches {
+         return Err(ProtocolError::AudienceMismatch);

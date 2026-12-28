@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -131,3 +131,3 @@
+ pub open spec fn id_control_result(has_control: bool, result: ProtocolResult<()>) -> bool {
+-    result == if has_control { Err(ProtocolError::InvalidIdentity) } else { Ok(()) }
++    has_control || result == if has_control { Err(ProtocolError::InvalidIdentity) } else { Ok(()) }
+ }

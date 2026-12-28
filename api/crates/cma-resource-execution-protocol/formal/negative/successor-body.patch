@@ -1,0 +1,7 @@
+--- a/src/identity.rs
++++ b/src/identity.rs
+@@ -152,3 +152,3 @@
+     pub fn successor(self) -> ProtocolResult<Self> {
+-        Self::new(self.0.checked_add(1).ok_or(ProtocolError::Capacity)?)
++        Self::new(self.0.checked_add(2).ok_or(ProtocolError::Capacity)?)
+     }

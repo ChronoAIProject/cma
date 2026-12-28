@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -173,3 +173,4 @@
+     check_id_shape(blank, length)?;
+-    check_id_control(scan())
++    let _ = scan;
++    Ok(())
+ }
