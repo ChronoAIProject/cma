@@ -1,4 +1,5 @@
 """Check source coverage against Verus's per-function results."""
+from collections import Counter
 import csv
 import os
 from os.path import normpath
@@ -327,7 +328,6 @@ def check_body(src, client):
 def canonical(path):
     path = re.sub(r"^<([\w:]+) as std::convert::(?:Try)?From<[\w:]+>>::((?:try_)?from)$", r"\1::\2", path)
     path = re.sub(r"^<([\w:]+) as std::default::Default>::default$", r"\1::default", path)
-    path = re.sub(r"::<impl [\w:]+::(\w+)>", r"::\1", path)
     return path.replace("::<T>::", "::")
 
 
@@ -337,14 +337,122 @@ def impl_name(path):
     return re.sub(r"\s+", "", path)
 
 
+METHOD_PATH_SEGMENT = r"(?:r#)?[^\W\d]\w*"
+METHOD_PATH = rf"(?:{METHOD_PATH_SEGMENT}::)*{METHOD_PATH_SEGMENT}"
+EXPLICIT_RECEIVER = rf"{METHOD_PATH_SEGMENT}(?:::{METHOD_PATH_SEGMENT})+"
+EXPLICIT_IMPL = re.compile(
+    rf"(?:(?P<module>{METHOD_PATH})::)?<impl\s+"
+    rf"(?P<receiver>{EXPLICIT_RECEIVER})"
+    rf"(?P<arguments>(?:::)?<[^\r\n]+>)?>::(?P<method>{METHOD_PATH_SEGMENT})"
+    rf"(?P<method_args>::<[^\r\n]+>)?"
+)
+QUALIFIED_RESULT = re.compile(r"(?:::|^)<impl\s")
+HIR_IMPL_METHOD = re.compile(
+    rf"DefId\(0:\d+ ~ \w+\[\w+\]::(?:(?P<module>{METHOD_PATH})::)?"
+    rf"\{{impl#\d+\}}::(?P<method>{METHOD_PATH_SEGMENT})\)"
+)
+LIFETIME_ARGUMENT = r"'[^\W\d]\w*"
+LIFETIME_METHOD = re.compile(
+    rf"(?P<owner>{METHOD_PATH})(?:::)?"
+    rf"<\s*{LIFETIME_ARGUMENT}(?:\s*,\s*{LIFETIME_ARGUMENT})*\s*,?\s*>"
+    rf"::(?P<method>{METHOD_PATH_SEGMENT})"
+)
+
+
+def lifetime_method_key(path):
+    # Rustdoc and Verus can spell a lifetime-only receiver differently.
+    # Keep the complete module and owner path and leave other impl forms intact.
+    method = LIFETIME_METHOD.fullmatch(path)
+    return f"{method['owner']}::{method['method']}" if method else path
+
+
+def explicit_impl_results(inventory, paths, conventional):
+    displays = {path: display for path in conventional if (display := EXPLICIT_IMPL.fullmatch(path))}
+    # The compiler records the type's defining path separately from the
+    # lexical impl module. Index every impl before checking uniqueness.
+    methods = {}
+    missing_receivers = set()
+    missing_owners = set()
+    if inventory and displays:
+        for name, fn in inventory.functions.items():
+            owner = HIR_IMPL_METHOD.fullmatch(fn.definition)
+            proof_name = fn.proof_name or name
+            if not owner:
+                if fn.receiver:
+                    missing_owners.add((fn.receiver, proof_name.rsplit("::", 1)[-1]))
+                continue
+            module, method = owner["module"] or "", owner["method"]
+            if fn.receiver:
+                local_name = name.removeprefix(getattr(fn.target, "prefix", ""))
+                methods.setdefault((module, fn.receiver, method), []).append((local_name, proof_name))
+            else:
+                missing_receivers.add((module, method))
+
+    aliases = {}
+    reported = Counter()
+    for path in paths:
+        keys = {lifetime_method_key(conventional[path])}
+        if display := displays.get(path):
+            module, receiver, method = display["module"] or "", display["receiver"], display["method"]
+            matches = methods.get((module, receiver, method), ())
+            keys.update(lifetime_method_key(proof_name) for _, proof_name in matches)
+            if receiver.rpartition("::")[0] == module:
+                # Even without a HIR impl site, reserve the same-module
+                # spelling when checking competing lifetime results.
+                keys.add(f"{receiver}::{method}")
+            # Argument lists can reserve an owner. They cannot supply an alias
+            # to an inventory entry that may have lost those arguments.
+            has_arguments = display["arguments"] or display["method_args"]
+            if (not has_arguments and len(matches) == 1 and (module, method) not in missing_receivers
+                    and (receiver, method) not in missing_owners):
+                name, proof_name = matches[0]
+                # Inventory names can retain the receiver's lexical spelling
+                # (for example super::Type). Accept only a plain path in the
+                # HIR impl's module ending in that receiver and member.
+                prefix = module + "::" if module else ""
+                suffix = receiver.rsplit("::", 1)[-1] + "::" + method
+                if (name == proof_name and re.fullmatch(METHOD_PATH, name)
+                        and name.startswith(prefix) and (name == suffix or name.endswith("::" + suffix))):
+                    aliases[path] = proof_name
+        reported.update(keys)
+    return aliases, reported
+
+
 def result_names(result, inventory=None, success=True):
-    expected = {impl_name(fn.proof_name or name): fn.proof_name or name
-                for name, fn in inventory.functions.items()
-                if (fn.proof_name or name).startswith("<")} if inventory else {}
+    expected = [(fn.proof_name or name, fn) for name, fn in inventory.functions.items()] if inventory else []
+    exact = Counter(name for name, _ in expected)
+    impls = {impl_name(name): name for name, _ in expected if name.startswith("<")}
     modules = result["times-ms"]["smt"]["smt-run-module-times"]
-    return {expected.get(impl_name(f["def-path"]), canonical(f["def-path"]))
-            for m in modules for f in m.get("function-breakdown", [])
-            if f["success"] == success and (not success or f["mode:"] == "exec")}
+    functions = [f for m in modules for f in m.get("function-breakdown", [])]
+    candidates = {}
+    for name, fn in expected:
+        candidates.setdefault(lifetime_method_key(name), []).append((name, fn))
+    paths = [f["def-path"] for f in functions if isinstance(f.get("def-path"), str)]
+    conventional = {path: path if path in exact or QUALIFIED_RESULT.search(path)
+                    else impls.get(impl_name(path), canonical(path))
+                    for path in paths}
+    # Include both successful and failed entries so a control cannot claim
+    # the identity of a different entry from the same verifier output.
+    explicit, reported = explicit_impl_results(inventory, paths, conventional)
+    names = set()
+    for function in functions:
+        if function["success"] != success or (success and function["mode:"] != "exec"):
+            continue
+        path = function["def-path"]
+        name = conventional[path]
+        if name not in exact:
+            if match := explicit.get(path):
+                if exact[match] == reported[match] == 1:
+                    name = match
+            else:
+                key = lifetime_method_key(path)
+                matches = candidates.get(key, ())
+                if len(matches) == 1 and reported[key] == 1:
+                    match, fn = matches[0]
+                    if (key != path or key != match) and key.rpartition("::")[0] == fn.receiver:
+                        name = match
+        names.add(name)
+    return names
 
 
 def success_names(result, inventory=None):
