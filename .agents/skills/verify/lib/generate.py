@@ -148,11 +148,21 @@ def confirmed(rows, result, inventory=None):
 
 
 def render(rows):
-    out = io.StringIO()
-    writer = csv.DictWriter(out, fieldnames=COVERAGE, delimiter="\t", lineterminator="\n")
+    buffer = io.StringIO()
+    writer = csv.DictWriter(buffer, fieldnames=COVERAGE, delimiter="\t", lineterminator="\n")
     writer.writeheader()
-    writer.writerows(rows)
-    return out.getvalue()
+    records = [buffer.getvalue()]
+    for row in rows:
+        buffer.seek(0)
+        buffer.truncate()
+        writer.writerow(row)
+        record = buffer.getvalue()
+        # Quote an empty final field to avoid trailing whitespace in Git diffs.
+        # Checking the record ending preserves tabs inside quoted multiline fields.
+        if record.endswith("\t\n"):
+            record = record[:-1] + '""\n'
+        records.append(record)
+    return "".join(records)
 
 
 def compare(crate, rows, static=False, *, package_name, root):
