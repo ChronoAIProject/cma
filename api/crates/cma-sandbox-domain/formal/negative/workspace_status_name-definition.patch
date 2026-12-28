@@ -1,0 +1,8 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -64,4 +64,4 @@
+
+ pub open spec fn workspace_status_name(status: WorkspaceStatus, tag: &str) -> bool {
+-    tag@ == workspace_label(status)@
++    tag@ == workspace_label(status)@ || (status is Ready && tag@ == "active"@)
+ }

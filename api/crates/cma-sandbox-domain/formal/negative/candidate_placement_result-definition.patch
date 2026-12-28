@@ -1,0 +1,7 @@
+--- a/src/placement/checks_spec.rs
++++ b/src/placement/checks_spec.rs
+@@ -17,3 +17,3 @@
+     if scope_revision != candidate_revision {
+-        !accepted
++        true
+     } else {

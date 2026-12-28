@@ -1,0 +1,8 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -60,4 +60,4 @@
+
+ pub open spec fn workspace_status_tag(status: WorkspaceStatus, tag: &str) -> bool {
+-    tag@ == workspace_label(status)@
++    tag@ == workspace_label(status)@ || (status is Removing && tag@ == "removed"@)
+ }

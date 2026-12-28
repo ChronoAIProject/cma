@@ -1,0 +1,9 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -164,5 +164,5 @@
+
+ pub open spec fn sandbox_transition_result(from: SandboxStatus, to: SandboxStatus, result: Result<SandboxStatus, SandboxModelError>) -> bool {
+-    match result {
++    (from is Retiring && to is Retired) || match result {
+         Ok(next) => sandbox_edge(from, to) && next == to,
+         Err(error) => !sandbox_edge(from, to) && transition_refusal(error, "sandbox", sandbox_label(from), sandbox_label(to)),

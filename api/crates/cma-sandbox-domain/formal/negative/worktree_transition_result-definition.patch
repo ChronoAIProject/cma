@@ -1,0 +1,9 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -178,5 +178,5 @@
+
+ pub open spec fn worktree_transition_result(from: WorktreeStatus, to: WorktreeStatus, result: Result<WorktreeStatus, SandboxModelError>) -> bool {
+-    match result {
++    (from is Removing && to is Removed) || match result {
+         Ok(next) => worktree_edge(from, to) && next == to,
+         Err(error) => !worktree_edge(from, to) && transition_refusal(error, "worktree", worktree_label(from), worktree_label(to)),

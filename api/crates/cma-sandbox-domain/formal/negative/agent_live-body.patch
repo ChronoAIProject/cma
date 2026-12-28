@@ -1,0 +1,9 @@
+--- a/src/status.rs
++++ b/src/status.rs
+@@ -211,5 +211,5 @@
+         matches!(
+             self,
+-            Self::Starting | Self::Ready | Self::Working | Self::WaitingApproval | Self::Paused
++            Self::Starting | Self::Ready | Self::Working | Self::WaitingApproval
+         )
+     }

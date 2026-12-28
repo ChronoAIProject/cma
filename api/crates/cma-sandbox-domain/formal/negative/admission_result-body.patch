@@ -1,0 +1,9 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -69,5 +69,5 @@
+         // Retirement seals descendants in the same transaction as the sandbox.
+         return match request {
+-            Retire | DeleteAgent(_) | RemoveWorkspace(_) => Idempotent,
++            Retire | DeleteAgent(_) | RemoveWorkspace(_) => Conflict409,
+             Turn(_) | Pause | Revive | Update { .. } | StopAgent(_) | RestartAgent(_) => Gone410,
+         };

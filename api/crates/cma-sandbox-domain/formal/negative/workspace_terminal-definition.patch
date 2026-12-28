@@ -1,0 +1,8 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -88,4 +88,4 @@
+
+ pub open spec fn workspace_terminal(status: WorkspaceStatus, terminal: bool) -> bool {
+-    terminal == (status is Removed)
++    terminal == (status is Removed) || status is Removing
+ }

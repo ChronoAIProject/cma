@@ -1,0 +1,8 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -93,4 +93,4 @@
+ pub open spec fn agent_live(status: AgentStatus, live: bool) -> bool {
+     live == (status is Starting || status is Ready || status is Working
+-        || status is WaitingApproval || status is Paused)
++        || status is WaitingApproval || status is Paused) || status is Paused
+ }

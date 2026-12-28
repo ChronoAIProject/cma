@@ -131,6 +131,16 @@ layer = "helper"
 allow = []
 
 [[packages]]
+id = "cma-sandbox-domain"
+name = "cma-sandbox-domain"
+manifest = "api/crates/cma-sandbox-domain/Cargo.toml"
+service = "agent-manager"
+layer = "sandbox-domain"
+allow = ["cma-types"]
+deny = ["getrandom", "mongodb", "reqwest", "tokio"]
+leaf = true
+
+[[packages]]
 id = "cma-service-auth"
 name = "cma-service-auth"
 manifest = "api/crates/cma-service-auth/Cargo.toml"
@@ -455,7 +465,7 @@ name = "layer2-core"
 manifest = "api/crates/layer2-core/Cargo.toml"
 service = "agent-manager"
 layer = "layer2"
-allow = ["cma-conversation-types", "cma-runtime-policy", "cma-types"]
+allow = ["cma-conversation-types", "cma-runtime-policy", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "layer3-adapter"
