@@ -2,6 +2,6 @@
 +++ b/src/identity.rs
 @@ -30,3 +30,3 @@
      pub fn digest(value: &Digest) -> &[u8] {
--        value.0.as_bytes()
+-        value.as_str().as_bytes()
 +        &[]
      }

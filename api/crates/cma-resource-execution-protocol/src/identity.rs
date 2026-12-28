@@ -22,13 +22,13 @@ pub(crate) mod bytes {
     // Rule — Borrow the complete stored opaque identifier as UTF-8 bytes.
     #[cfg_attr(verus_keep_ghost, verus_spec(bytes => ensures key_id_bytes_result(value, bytes)))]
     pub fn opaque_id(value: &OpaqueId) -> &[u8] {
-        value.0.as_bytes()
+        value.as_str().as_bytes()
     }
 
     // Rule — Borrow the complete stored digest as lowercase hexadecimal bytes.
     #[cfg_attr(verus_keep_ghost, verus_spec(bytes => ensures key_digest_bytes_result(value, bytes)))]
     pub fn digest(value: &Digest) -> &[u8] {
-        value.0.as_bytes()
+        value.as_str().as_bytes()
     }
 }
 
@@ -36,19 +36,19 @@ pub(crate) mod bytes {
 /// appear in diagnostic formatting. They carry correlation, not authority.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct OpaqueId(Box<str>);
+pub struct OpaqueId(String);
 
 impl OpaqueId {
     // formal: core — Validate the original UTF-8 text before copying the complete identifier. | rules::check_opaque_text
     pub fn new(value: &str) -> ProtocolResult<Self> {
         let value = rules::check_opaque_text(value)?;
-        Ok(Self(Box::from(value)))
+        Ok(Self(String::from(value)))
     }
 
-    // Projection — Borrow the complete stored opaque identifier without changing its spelling.
+    // Rule — Borrow the complete stored opaque identifier without changing its spelling.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures opaque_id_as_str_rule(self, result)))]
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 }
 
@@ -88,19 +88,19 @@ impl<'de> Deserialize<'de> for OpaqueId {
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct Digest(Box<str>);
+pub struct Digest(String);
 
 impl Digest {
     // formal: core — Validate the original digest text before copying the complete digest. | rules::check_digest_input
     pub fn new(value: &str) -> ProtocolResult<Self> {
         let value = rules::check_digest_input(value)?;
-        Ok(Self(Box::from(value)))
+        Ok(Self(String::from(value)))
     }
 
-    // Projection — Borrow the complete stored digest without changing its spelling.
+    // Rule — Borrow the complete stored digest without changing its spelling.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures digest_as_str_rule(self, result)))]
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 }
 
