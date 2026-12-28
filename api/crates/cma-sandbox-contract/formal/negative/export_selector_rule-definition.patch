@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/rendering_spec.rs
++++ b/src/sandbox_metrics/export/rendering_spec.rs
+@@ -9,3 +9,3 @@
+     let container = if is_volume { seq![] } else { ",container=\"runtime\""@ };
+-    rendered =~= metric@ + scope + target + "=~"@ + quoted_names@ + container + seq!['}']
++    (rendered =~= metric@ + scope + target + "=~"@ + quoted_names@ + container + seq!['}']) || (is_volume && rendered =~= metric@ + scope + target + "=~"@ + quoted_names@ + ",container=\"runtime\""@ + seq!['}'])
+ }

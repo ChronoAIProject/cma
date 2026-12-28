@@ -8,20 +8,7 @@ pub enum AgentProvider {
     Codex,
 }
 
-/// Provider-owned connection identifiers consumed by the neutral profile policy.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ModelConnectionServices {
-    pub managed: &'static str,
-    pub legacy_managed: &'static str,
-    /// An internal connection requirement, never an AgentKey service grant.
-    pub subscription: &'static str,
-}
-
-impl ModelConnectionServices {
-    pub fn contains(self, service: &str) -> bool {
-        [self.managed, self.legacy_managed, self.subscription].contains(&service)
-    }
-}
+pub use cma_sandbox_contract::agent_provider::ModelConnectionServices;
 
 impl AgentProvider {
     pub fn connection_services(self) -> ModelConnectionServices {

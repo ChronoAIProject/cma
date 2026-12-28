@@ -1,0 +1,7 @@
+--- a/src/runtime_startup_policy.rs
++++ b/src/runtime_startup_policy.rs
+@@ -86,3 +86,3 @@
+         && image_bytes_match_at(image, manifest_offset, manifest))
+-        || (image.len() - config_offset == config.len()
++        || (image.len() - config_offset == config.len() && !config.is_empty()
+             && image_bytes_match_at(image, config_offset, config))

@@ -38,6 +38,7 @@ pub mod resource_execution_protocol;
 pub mod runtime;
 pub mod runtime_bootstrap;
 pub mod runtime_control_relay;
+pub mod runtime_failure;
 pub mod runtime_ledger_collection;
 pub mod runtime_ledger_collection_artifact;
 pub mod runtime_ledger_maintenance;

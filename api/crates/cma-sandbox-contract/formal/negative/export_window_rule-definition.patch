@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/admission_spec.rs
++++ b/src/sandbox_metrics/export/admission_spec.rs
+@@ -7,3 +7,3 @@
+     let upper = to as int * 1_000;
+-    if length <= 33_554_432 && lower <= u64::MAX as int && upper <= u64::MAX as int {
++    if length < 33_554_432 && lower <= u64::MAX as int && upper <= u64::MAX as int {
+         match result {

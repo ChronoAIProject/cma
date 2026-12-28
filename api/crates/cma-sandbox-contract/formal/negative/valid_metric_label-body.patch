@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/mod.rs
++++ b/src/sandbox_metrics/mod.rs
+@@ -122,3 +122,3 @@
+             || byte.is_ascii_digit()
+-            || matches!(byte, b'-' | b'.' | b'_'))
++            || matches!(byte, b'-' | b'_'))
+         {

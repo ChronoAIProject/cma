@@ -47,5 +47,5 @@ instead = ["layer3-adapter", "layer2-core"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
-text = "Use layer3-adapter for neutral sandbox values and cma-runtime-wire for supervisor messages."
-instead = ["layer3-adapter", "cma-runtime-wire"]
+text = "Use cma-sandbox-contract for neutral sandbox values and cma-runtime-wire for supervisor messages."
+instead = ["cma-sandbox-contract", "cma-runtime-wire"]

@@ -1,0 +1,2 @@
+function	kind	status	decision	reason	category	link
+runtime_failure::RuntimeCapacityReason::label	no decision	no decision	Emit the fixed, distinct label of each unit variant.	Reads only the enum tag and returns its fixed string literal.	tag projection	capacity_reason_labels_are_exact

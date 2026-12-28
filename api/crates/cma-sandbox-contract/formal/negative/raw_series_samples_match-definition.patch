@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/raw_series_access_spec.rs
++++ b/src/sandbox_metrics/raw_series_access_spec.rs
+@@ -19,3 +19,3 @@
+ ) -> bool {
+-    borrowed == stored
++    borrowed == stored.take(0)
+ }

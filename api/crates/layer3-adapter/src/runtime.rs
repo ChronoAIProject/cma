@@ -1,3 +1,4 @@
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
 pub use cma_runtime_wire::runtime::{
@@ -32,37 +33,20 @@ impl RuntimeHandle {
     }
 }
 
-/// Provider lifecycle state observed without assuming a closed provider enum.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeLifecycle {
-    pub state: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-impl RuntimeLifecycle {
-    pub fn is_running(&self) -> bool {
-        self.state.eq_ignore_ascii_case("running")
+impl Borrow<String> for RuntimeHandle {
+    // formal: no decision — Borrow the exact opaque runtime address.
+    fn borrow(&self) -> &String {
+        &self.0
     }
 }
 
-/// Numeric provider reservation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxCapacity {
-    pub cpu_millis: u32,
-    pub memory_mib: u32,
-}
+pub use cma_sandbox_contract::runtime::{
+    RuntimeLifecycle, RuntimeTermination, RuntimeTransitionAction, SandboxCapacity,
+};
 
-impl Default for SandboxCapacity {
-    fn default() -> Self {
-        Self {
-            cpu_millis: 1_000,
-            memory_mib: 1_024,
-        }
-    }
-}
+pub type RuntimeObservation = cma_sandbox_contract::runtime::RuntimeObservation<RuntimeHandle>;
+pub type RuntimeTransitionPermit =
+    cma_sandbox_contract::runtime::RuntimeTransitionPermit<RuntimeHandle>;
 
 /// Everything needed to provision one sandbox, excluding credentials.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,56 +179,11 @@ pub trait RetainedRuntimeAuthority: Send + Sync {
     async fn revalidate(&self) -> crate::Result<()>;
 }
 
-/// Physical transition authorized by a recorded lifecycle operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RuntimeTransitionAction {
-    Suspend,
-    Resume,
-}
-
-/// Original provider write preconditions. Persist this permit before dispatch
-/// and reuse its resource version on every attempt for this operation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeTransitionPermit {
-    pub runtime: RuntimeHandle,
-    pub generation: u64,
-    pub controller_uid: String,
-    pub resource_version: String,
-    pub operation_id: String,
-    pub action: RuntimeTransitionAction,
-}
-
-/// Complete non-secret identity observed for one provider runtime.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeObservation {
-    pub sandbox_id: String,
-    pub generation: u64,
-    pub handle: RuntimeHandle,
-    /// URL-safe base64 encoding of the SHA-256 image-reference digest.
-    pub image_sha256: String,
-    pub spec_fingerprint: String,
-    pub runtime_contract: String,
-    pub lifecycle: RuntimeLifecycle,
-}
-
 /// Provider and process observations collected within one adoption operation.
 /// This contains observations, never reusable dispatch authority.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RuntimeInspection {
-    pub observation: RuntimeObservation,
-    pub status: Option<crate::RuntimeStatus>,
-}
+pub type RuntimeInspection =
+    cma_sandbox_contract::runtime::RuntimeInspection<RuntimeHandle, crate::RuntimeStatus>;
 
 #[cfg(test)]
 #[path = "runtime_tests.rs"]
 mod tests;
-
-/// Exact provider evidence from a terminated runtime incarnation, when available.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RuntimeTermination {
-    pub out_of_memory: bool,
-    pub finished_at: String,
-}

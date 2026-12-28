@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/samples_spec.rs
++++ b/src/sandbox_metrics/export/samples_spec.rs
+@@ -84,3 +84,3 @@
+     let count = before.len() as int;
+-    let expected = export_run_heads(before, before.len());
++    let expected = before;
+     match result {

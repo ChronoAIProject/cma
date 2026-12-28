@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/mod.rs
++++ b/src/sandbox_metrics/mod.rs
+@@ -58,3 +58,3 @@
+     pub fn identity_label(self) -> &'static str {
+-        if self.is_volume() {
++        if !self.is_volume() {
+             "persistentvolumeclaim"

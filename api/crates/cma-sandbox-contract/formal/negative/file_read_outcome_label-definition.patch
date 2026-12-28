@@ -1,0 +1,7 @@
+--- a/src/file_read_diagnostics_spec.rs
++++ b/src/file_read_diagnostics_spec.rs
+@@ -23,3 +23,3 @@
+ pub open spec fn file_read_outcome_label(outcome: Outcome, label: &str) -> bool {
+-    &&& (outcome is Completed) == (label@ == "completed"@)
++    &&& (outcome is Completed) == (label@ == "complete"@)
+     &&& (outcome is Error) == (label@ == "error"@)

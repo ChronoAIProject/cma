@@ -1,0 +1,7 @@
+--- a/src/file_read_diagnostics.rs
++++ b/src/file_read_diagnostics.rs
+@@ -31,3 +31,3 @@
+         match self {
+-            Self::Authorization => "auth",
++            Self::Authorization => "authorization",
+             Self::RuntimeStatus => "runtime_status",

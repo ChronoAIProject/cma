@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/mod.rs
++++ b/src/sandbox_metrics/mod.rs
+@@ -43,3 +43,3 @@
+     pub fn is_volume(self) -> bool {
+-        matches!(self, Self::VolumeUsed | Self::VolumeCapacity)
++        matches!(self, Self::VolumeUsed)
+     }

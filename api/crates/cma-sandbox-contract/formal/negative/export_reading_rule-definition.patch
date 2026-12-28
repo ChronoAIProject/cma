@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/samples_spec.rs
++++ b/src/sandbox_metrics/export/samples_spec.rs
+@@ -5,3 +5,3 @@
+ ) -> bool {
+-    &&& from <= timestamp <= to
++    &&& from < timestamp <= to
+     &&& match bits {

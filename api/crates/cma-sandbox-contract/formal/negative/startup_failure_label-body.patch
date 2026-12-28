@@ -1,0 +1,7 @@
+--- a/src/error.rs
++++ b/src/error.rs
+@@ -26,3 +26,3 @@
+         match self {
+-            Self::ExitedBeforeServing => "exited_before_serving",
++            Self::ExitedBeforeServing => "early_exit",
+             Self::OutOfMemory => "out_of_memory",

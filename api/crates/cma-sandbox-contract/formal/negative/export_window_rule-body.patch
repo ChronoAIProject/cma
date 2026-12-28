@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/admission.rs
++++ b/src/sandbox_metrics/export/admission.rs
+@@ -37,3 +37,3 @@
+ pub fn export_window(length: usize, from: u64, to: u64) -> Option<(u64, u64)> {
+-    if length > MAX_RESPONSE_BYTES || from > LAST_EXPORT_SECOND || to > LAST_EXPORT_SECOND {
++    if length >= MAX_RESPONSE_BYTES || from > LAST_EXPORT_SECOND || to > LAST_EXPORT_SECOND {
+         return None;

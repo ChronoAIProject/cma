@@ -19,11 +19,7 @@ pub struct ReleasedRuntime {
     pub lane_revisions: Option<ReleasedLaneRevisions>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ReleasedLaneRevisions {
-    pub agent: u64,
-    pub machine: Option<u64>,
-}
+pub use cma_sandbox_contract::released_runtime::{ReleasedLaneRevisions, StaleReleasedRuntime};
 
 impl ReleasedRuntime {
     /// The deployment-owned image for `uri` when it is one of this release's
@@ -55,12 +51,6 @@ pub fn released_image(uri: String) -> crate::RuntimeImage {
         ]),
     }
 }
-
-/// The release a caller captured is no longer current. Retry the admission
-/// against a fresh snapshot; nothing was admitted against the stale one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("the released runtime changed; retry against the current release")]
-pub struct StaleReleasedRuntime;
 
 /// The authority for new work's default images.
 #[async_trait::async_trait]

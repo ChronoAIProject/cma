@@ -1,0 +1,8 @@
+--- a/src/agent_provider_spec.rs
++++ b/src/agent_provider_spec.rs
+@@ -8,4 +8,3 @@
+     matches == (service@ == services.managed@
+-        || service@ == services.legacy_managed@
+-        || service@ == services.subscription@)
++        || service@ == services.legacy_managed@)
+ }

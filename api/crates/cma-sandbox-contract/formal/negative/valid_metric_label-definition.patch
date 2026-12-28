@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/selector_spec.rs
++++ b/src/sandbox_metrics/selector_spec.rs
+@@ -50,3 +50,3 @@
+     let bytes = value.spec_bytes();
+-    accepted == (1 <= bytes.len() <= 253 && valid_metric_label_prefix(bytes, bytes.len() as int))
++    accepted == (2 <= bytes.len() <= 253 && valid_metric_label_prefix(bytes, bytes.len() as int))
+ }

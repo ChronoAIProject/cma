@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/samples.rs
++++ b/src/sandbox_metrics/export/samples.rs
+@@ -55,3 +55,3 @@
+     if same {
+-        Ok(false)
++        Ok(true)
+     } else {
