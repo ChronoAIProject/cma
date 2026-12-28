@@ -11,6 +11,7 @@ qualification-hooks = ["layer3-adapter/qualification-hooks"]
 test-support = []
 
 [dependencies]
+cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
 cma-types = { workspace = true }
@@ -6882,47 +6883,6 @@ items = [
     "sandbox::agent_artifacts::StoredAgentArtifactMetadata::metadata",
     "sandbox::agent_artifacts::StoredAgentArtifactMetadata::validate",
     "sandbox::agent_artifacts::valid_artifact_id",
-    "sandbox::agent_attachments",
-    "sandbox::agent_attachments::ATTACHMENT_TIMEOUT",
-    "sandbox::agent_attachments::AgentAttachment",
-    "sandbox::agent_attachments::AgentAttachment::agent_id",
-    "sandbox::agent_attachments::AgentAttachment::id",
-    "sandbox::agent_attachments::AgentAttachment::media_type",
-    "sandbox::agent_attachments::AgentAttachment::name",
-    "sandbox::agent_attachments::AgentAttachment::path",
-    "sandbox::agent_attachments::AgentAttachment::sha256",
-    "sandbox::agent_attachments::AgentAttachment::size_bytes",
-    "sandbox::agent_attachments::AgentAttachmentService",
-    "sandbox::agent_attachments::AgentAttachmentService::admit",
-    "sandbox::agent_attachments::AgentAttachmentService::admit_external_event",
-    "sandbox::agent_attachments::AgentAttachmentService::authorize_runtime_upload",
-    "sandbox::agent_attachments::AgentAttachmentService::new",
-    "sandbox::agent_attachments::AgentAttachmentService::upload",
-    "sandbox::agent_attachments::AgentAttachmentService::with_runtime_hydrator",
-    "sandbox::agent_attachments::AgentAttachmentService::with_writer",
-    "sandbox::agent_attachments::AttachmentAdmission",
-    "sandbox::agent_attachments::AttachmentError",
-    "sandbox::agent_attachments::AttachmentError::Access",
-    "sandbox::agent_attachments::AttachmentError::Access::0",
-    "sandbox::agent_attachments::AttachmentError::Conflict",
-    "sandbox::agent_attachments::AttachmentError::Invalid",
-    "sandbox::agent_attachments::AttachmentError::NotReady",
-    "sandbox::agent_attachments::AttachmentError::RuntimeCapacity",
-    "sandbox::agent_attachments::AttachmentError::RuntimeCapacity::0",
-    "sandbox::agent_attachments::AttachmentError::TooLarge",
-    "sandbox::agent_attachments::AttachmentError::Unavailable",
-    "sandbox::agent_attachments::AttachmentError::Unsupported",
-    "sandbox::agent_attachments::AttachmentMetadata",
-    "sandbox::agent_attachments::AttachmentMetadata::key",
-    "sandbox::agent_attachments::AttachmentMetadata::media_type",
-    "sandbox::agent_attachments::AttachmentMetadata::name",
-    "sandbox::agent_attachments::AttachmentSourceGuard",
-    "sandbox::agent_attachments::AttachmentSourceGuard::check",
-    "sandbox::agent_attachments::AttachmentWriter",
-    "sandbox::agent_attachments::AttachmentWriter::write",
-    "sandbox::agent_attachments::MAX_ATTACHMENT_BYTES",
-    "sandbox::agent_attachments::sanitize_name",
-    "sandbox::agent_attachments::valid_media_type",
     "sandbox::agent_io",
     "sandbox::agent_io::AGENT_IO_SCHEMA_VERSION",
     "sandbox::agent_io::AdmissionReceipt",
@@ -15452,6 +15412,53 @@ items = [
     "sandbox::lifecycle::admit",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Preserve the attachment service paths for runtime and REST callers. Resolve access, supply current share evidence to cma-conversation-domain, and execute uploads."
+items = [
+    "sandbox::agent_attachments",
+    "sandbox::agent_attachments::ATTACHMENT_TIMEOUT",
+    "sandbox::agent_attachments::AgentAttachment",
+    "sandbox::agent_attachments::AgentAttachment::agent_id",
+    "sandbox::agent_attachments::AgentAttachment::id",
+    "sandbox::agent_attachments::AgentAttachment::media_type",
+    "sandbox::agent_attachments::AgentAttachment::name",
+    "sandbox::agent_attachments::AgentAttachment::path",
+    "sandbox::agent_attachments::AgentAttachment::sha256",
+    "sandbox::agent_attachments::AgentAttachment::size_bytes",
+    "sandbox::agent_attachments::AgentAttachmentService",
+    "sandbox::agent_attachments::AgentAttachmentService::admit",
+    "sandbox::agent_attachments::AgentAttachmentService::admit_external_event",
+    "sandbox::agent_attachments::AgentAttachmentService::authorize_runtime_upload",
+    "sandbox::agent_attachments::AgentAttachmentService::new",
+    "sandbox::agent_attachments::AgentAttachmentService::upload",
+    "sandbox::agent_attachments::AgentAttachmentService::with_runtime_hydrator",
+    "sandbox::agent_attachments::AgentAttachmentService::with_writer",
+    "sandbox::agent_attachments::AttachmentAdmission",
+    "sandbox::agent_attachments::AttachmentError",
+    "sandbox::agent_attachments::AttachmentError::Access",
+    "sandbox::agent_attachments::AttachmentError::Access::0",
+    "sandbox::agent_attachments::AttachmentError::Conflict",
+    "sandbox::agent_attachments::AttachmentError::Invalid",
+    "sandbox::agent_attachments::AttachmentError::NotReady",
+    "sandbox::agent_attachments::AttachmentError::RuntimeCapacity",
+    "sandbox::agent_attachments::AttachmentError::RuntimeCapacity::0",
+    "sandbox::agent_attachments::AttachmentError::TooLarge",
+    "sandbox::agent_attachments::AttachmentError::Unavailable",
+    "sandbox::agent_attachments::AttachmentError::Unsupported",
+    "sandbox::agent_attachments::AttachmentMetadata",
+    "sandbox::agent_attachments::AttachmentMetadata::key",
+    "sandbox::agent_attachments::AttachmentMetadata::media_type",
+    "sandbox::agent_attachments::AttachmentMetadata::name",
+    "sandbox::agent_attachments::AttachmentSourceGuard",
+    "sandbox::agent_attachments::AttachmentSourceGuard::check",
+    "sandbox::agent_attachments::AttachmentWriter",
+    "sandbox::agent_attachments::AttachmentWriter::write",
+    "sandbox::agent_attachments::MAX_ATTACHMENT_BYTES",
+    "sandbox::agent_attachments::sanitize_name",
+    "sandbox::agent_attachments::valid_media_type",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Keep public protocol projections, provider-specific behavior, and production persistence implementations outside the core model."
@@ -15468,6 +15475,10 @@ crates = ["cma", "cma-am-auth", "cma-am-reporting", "cma-qualification", "layer1
 [[package.metadata.cma.use_when]]
 check = "person"
 text = "Project a core operation, compose or implement its owner-side ports, or use domain values and qualified observation contracts in the corresponding Agent Manager adapter."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use attachment admission from layer1-public before reading the upload body and runtime upload authorization from the cma relay before forwarding the request."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

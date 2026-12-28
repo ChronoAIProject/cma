@@ -1,0 +1,8 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -39,4 +39,4 @@
+         |share| is_attachment_write_link(share.0, share.1, share.2, share.3, selected),
+     );
+-    owns_home || linked_write
++    owns_home && linked_write
+ }

@@ -1,0 +1,71 @@
+use cma_conversation_domain::{
+    allows_attachment_upload, attachment_upload, attachment_write_link, is_attachment_write_link,
+};
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_attachment_write_link(
+    view_write: bool,
+    share_id: &str,
+    revision: u64,
+    accepted_link: bool,
+    selected: &[(&str, u64)],
+) {
+    let ghost exact = exists |i: int| 0 <= i < selected@.len()
+        && (#[trigger] selected@[i]).0@ == share_id@ && selected@[i].1 == revision;
+    let actual = is_attachment_write_link(view_write, share_id, revision, accepted_link, selected);
+    assert(actual == (view_write && exact && accepted_link)); // checks attachment_write_link with check_attachment_write_link in exact_accepted_write_link
+}
+
+pub fn check_attachment_upload(
+    owns_home: bool,
+    shares: &[(bool, &str, u64, bool)],
+    selected: &[(&str, u64)],
+) {
+    let ghost linked_write = exists |i: int| 0 <= i < shares@.len() && {
+        let share = #[trigger] shares@[i];
+        share.0 && share.3 && exists |j: int| 0 <= j < selected@.len()
+            && (#[trigger] selected@[j]).0@ == share.1@ && selected@[j].1 == share.2
+    };
+    let actual = allows_attachment_upload(owns_home, shares, selected);
+    assert(actual == (owns_home || linked_write)); // checks attachment_upload with check_attachment_upload in owner_or_accepted_write_link
+}
+
+pub proof fn attachment_boundaries() {
+    let one = seq![("link", 8u64)];
+    assert(one[0] == ("link", 8u64));
+    assert(attachment_write_link(true, "link", 8, true, one, true));
+    assert(attachment_write_link(false, "link", 8, true, one, false));
+    assert(attachment_write_link(true, "link", 7, true, one, false));
+    assert(attachment_write_link(true, "link", 8, false, one, false));
+    assert(attachment_write_link(true, "link", 8, true, seq![], false));
+    assert(attachment_upload(false, seq![], seq![], false));
+    assert(attachment_upload(true, seq![], seq![], true));
+    let good = (true, "link", 8u64, true);
+    let stale = (true, "link", 7u64, true);
+    let view = (false, "link", 8u64, true);
+    let unaccepted = (true, "link", 8u64, false);
+    let mixed = seq![stale, view, good];
+    assert(mixed[2] == good);
+    assert(one[0] == ("link", 8u64));
+    assert(attachment_upload(false, mixed, one, true));
+    let rejected = seq![stale, view, unaccepted];
+    assert(rejected[0] == stale && rejected[1] == view && rejected[2] == unaccepted);
+    assert forall |i: int| 0 <= i < rejected.len() implies
+        !cma_conversation_domain::qualifying_link(rejected[i], one) by {
+        if i == 0 {
+            assert(rejected[i] == stale);
+        } else if i == 1 {
+            assert(rejected[i] == view);
+        } else {
+            assert(rejected[i] == unaccepted);
+        }
+    }
+    assert(attachment_upload(false, rejected, one, false));
+}
+
+}
+
+include!("checkpoint_client.rs");
+include!("checkpoint_transition.rs");
