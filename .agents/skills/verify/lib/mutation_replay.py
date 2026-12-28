@@ -219,7 +219,9 @@ def rejected_edits(messages, mutant, lines, manifest):
         primary, = (span for span in message["spans"] if span["is_primary"] is True)
         location = primary["byte_start"], primary["byte_end"]
         build_requirement(location not in errors, name, "duplicate compiler error at the generated expression")
-        errors[location] = (package, target, message["code"]["code"], message["message"], message["spans"])
+        # Compare the whole rustc event, including nested notes and suggestions.
+        # Sorting object keys preserves array order and distinguishes true from 1.
+        errors[location] = (message["code"]["code"], json.dumps(row, sort_keys=True))
     build_requirement(errors, name, "the generated edit has no compiler error")
     return errors
 
@@ -240,7 +242,7 @@ def verify_original_error(log, raw_diff, mutant, original, manifest, argv, repea
     errors = rejected_edits(messages, mutant, lines, manifest)
     replay = rejected_edits(repeated, mutant, lines, manifest)
     build_requirement(errors == replay, name, "the original compiler errors did not reproduce on the same target")
-    return [errors[site][2] for site in sorted(errors)]
+    return [errors[site][0] for site in sorted(errors)]
 
 
 def tree_hashes(root, deadline):

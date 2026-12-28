@@ -321,6 +321,29 @@ class OriginalEvidence(unittest.TestCase):
                         self.verify(first, replay=[second, finished])
                     self.assertEqual(error.exception.code, "MUT-BUILD")
 
+    def test_nested_compiler_notes_and_locations_are_part_of_the_error(self):
+        finished = {"reason": "build-finished", "success": False}
+        original = deepcopy(self.error)
+        child = {"message": "expected Bounds", "level": "note", "children": [],
+                 "spans": deepcopy(original["message"]["spans"])}
+        original["message"]["children"] = [child]
+        reordered = dict(reversed(list(original.items())))
+        self.assertEqual(self.verify(original, replay=[reordered, finished]), ["E0277"])
+        where = child["spans"][0]
+        for children in (
+            [], [child, child], [dict(child, message="expected Other")],
+            [dict(child, spans=[dict(where, line_start=3)])],
+            [dict(child, spans=[dict(where, is_primary=1)])],
+            [dict(child, children=[dict(child, message="extra help")])],
+        ):
+            changed = deepcopy(original)
+            changed["message"]["children"] = children
+            for first, second in ((original, changed), (changed, original)):
+                with self.subTest(children=children, first=first):
+                    with self.assertRaises(Refusal) as error:
+                        self.verify(first, replay=[second, finished])
+                    self.assertEqual(error.exception.code, "MUT-BUILD")
+
     def test_incomplete_successful_and_duplicate_failure_records_refuse(self):
         finished = {"reason": "build-finished", "success": False}
         for repeat in ([], [self.error], [finished], [self.error, dict(finished, success=True)],

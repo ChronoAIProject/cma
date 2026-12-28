@@ -78,9 +78,10 @@ expression separately. These unit arguments require the exact diagnostic
 for a missing Result constructor or a mismatched unit argument, including
 the compiler locations for that call. Other type errors remain refusals.
 The runner first rebuilds each registered generated edit in the isolated copy.
-It compares the target, package identity, error messages, source spans and UTF-8
-byte offsets to the original compiler report. A missing, repeated or different
-error stops the replay before the replacement value is tested.
+It compares each complete compiler error with the original report, including
+the target, package identity, messages, child notes, suggestions, source spans
+and UTF-8 byte offsets. A missing, repeated or different error stops the replay
+before the replacement value is tested.
 
 Registration adds at most 32 single-body replays. Each build and test inherits the campaign watchdog and
 deadline. A compiled replacement must fail an assertion in the named
