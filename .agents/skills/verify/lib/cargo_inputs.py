@@ -23,6 +23,8 @@ class Target:
     args: list = field(default_factory=list)
     env: dict = field(default_factory=dict)
     proof_dependencies: dict = field(default_factory=dict)
+    features: frozenset[str] = frozenset()
+    debug_assertions: bool = False
 
     @property
     def prefix(self):
@@ -35,6 +37,20 @@ class Target:
     @property
     def platform(self):
         return next((value for flag, value in zip(self.args, self.args[1:]) if flag == "--target"), None)
+
+    @property
+    def effective_cfgs(self) -> frozenset[tuple[str, str | None]]:
+        # Cargo features, effective Rust flags and build scripts can all set cfgs.
+        cfgs = [value for flag, value in zip(self.args, self.args[1:]) if flag == "--cfg"]
+        cfgs.extend(flag.removeprefix("--cfg=") for flag in self.args if flag.startswith("--cfg="))
+        result = set()
+        for cfg in cfgs:
+            name, equals, value = cfg.partition("=")
+            result.add((name.strip(), value.strip() if equals else None))
+        # rustc also enables this cfg through the unit's Cargo profile.
+        if self.debug_assertions:
+            result.add(("debug_assertions", None))
+        return frozenset(result)
 
 
 @dataclass(frozen=True)
@@ -274,21 +290,27 @@ def replay_target(package, unit, args, build_dir, platform, host):
     script_env["CARGO_PKG_VERSION"] = package["version"]
     root = Path(info["src_path"]).relative_to(crate).as_posix()
     name = info["name"].replace("-", "_")
-    return Target(name, kind, root, info["edition"], local, script_env)
+    return Target(name, kind, root, info["edition"], local, script_env,
+                  features=frozenset(artifact["features"]))
 
 
-def replay_profile(target, artifact):
-    profile = artifact["profile"]
-    opt = profile["opt_level"]
-    debug = profile["debuginfo"]
-    flags = {"debug-assertions": profile["debug_assertions"], "overflow-checks": profile["overflow_checks"]}
-    require(profile["test"] is False and opt in {"0", "1", "2", "3", "s", "z"}
-            and (type(debug) is int and debug in {0, 1, 2} or debug in ("line-directives-only", "line-tables-only"))
-            and all(type(on) is bool for on in flags.values()), "INV-COMPILER",
-            f"{target.name}: unsupported Cargo profile for dependency proof")
+def replay_profile(target, artifact, *, imported):
+    profile = artifact.get("profile")
+    detail = f"{target.name}: unsupported Cargo profile for compiler replay"
+    require(isinstance(profile, dict), "INV-COMPILER", detail)
+    debug_assertions, overflow = profile.get("debug_assertions"), profile.get("overflow_checks")
+    require(profile.get("test") is False and type(debug_assertions) is bool and type(overflow) is bool,
+            "INV-COMPILER", detail)
+    target.debug_assertions = debug_assertions
+    target.args.extend(("-C", f"debug-assertions={'yes' if debug_assertions else 'no'}",
+                        "-C", f"overflow-checks={'yes' if overflow else 'no'}"))
+    if not imported:
+        return
+    opt, debug = profile.get("opt_level"), profile.get("debuginfo")
+    require(isinstance(opt, str) and opt in {"0", "1", "2", "3", "s", "z"}
+            and (type(debug) is int and debug in {0, 1, 2} or debug in ("line-directives-only", "line-tables-only")),
+            "INV-COMPILER", detail)
     target.args.extend(("-C", f"opt-level={opt}", "-C", f"debuginfo={debug}"))
-    for option, on in flags.items():
-        target.args.extend(("-C", f"{option}={'yes' if on else 'no'}"))
 
 
 def import_registrations(package):
@@ -420,8 +442,7 @@ def build(member, workspace, api, *, base_revision=None):
                 producer, = targets_for(dependency, artifact)
                 target.proof_dependencies[alias] = ProofDependency(
                     dep_id, crate, output, identity, tuple(artifact["features"]), producer)
-            if library is not None or target.proof_dependencies:
-                replay_profile(target, unit[2])
+            replay_profile(target, unit[2], imported=library is not None or bool(target.proof_dependencies))
             yield target
 
     targets = list(targets_for(package))

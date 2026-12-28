@@ -1,9 +1,11 @@
 """Discover verification inputs by owner, and check the accepted crate list."""
 
 import re
+import stat
 from pathlib import Path
 
 from audit import require, table
+from refusals import Refusal
 
 ACCEPTED = ["crate", "boundary-test", "proved", "models"]
 ACCEPTANCE = Path("api/formal/accepted.tsv")
@@ -50,6 +52,36 @@ def read_registry(path, *, names=None):
 
 def boundary_target(registry):
     return registry["boundary-test"].split()[6] if registry else "boundary"
+
+
+def coverage_directory(crate, *, package_dirs=()):
+    """Resolve a table directory without crossing a workspace member boundary."""
+    directory = (crate / "formal").resolve(strict=True)
+    owner = crate.resolve(strict=True)
+    require(directory.is_relative_to(owner), "TABLE-LOCATION",
+            f"Coverage directory {crate / 'formal'} resolves outside its package to {directory}")
+    for member in package_dirs:
+        if member != owner and member.is_relative_to(owner) and directory.is_relative_to(member):
+            raise Refusal("TABLE-LOCATION", f"Coverage directory {directory} belongs to nested package {member}")
+    return directory
+
+
+def has_coverage(crate, *, package_dirs=()):
+    path = crate / "formal/coverage.tsv"
+    try:
+        path.parent.lstat()
+    except FileNotFoundError:
+        return False
+    # A dangling or foreign formal directory is invalid even without a table.
+    directory = coverage_directory(crate, package_dirs=package_dirs)
+    require(stat.S_ISDIR(directory.stat().st_mode), "TABLE-LOCATION", f"Coverage directory is not a directory: {directory}")
+    try:
+        mode = path.lstat().st_mode
+    except FileNotFoundError:
+        return False
+    require(stat.S_ISREG(mode),
+            "TABLE-LOCATION", f"Coverage table is not a regular file in its package: {path}")
+    return True
 
 
 def coverage(crate, *, package_name, current_format=False):

@@ -189,7 +189,7 @@ def link_client(crate, work, target):
         shutil.copyfile(path, destination)
 
 
-def verified_export(dependency, work, replay):
+def verified_export(dependency, work, replay, *, refresh=None):
     """Check the producer's registered library in the caller's Cargo configuration."""
     crate = dependency.crate
     target = dependency.target
@@ -206,22 +206,26 @@ def verified_export(dependency, work, replay):
     opened = {row["function"]: row for row in rows if row["status"] == OPEN}
     baseline(crate, work, replay, rows, rules, opened, inventory, claims)
     check_controls(crate, [target], prepared, inventory, None, {id(target): replay})
-    compare(crate, rows, package_name=package, root=crate)
+    writable = refresh is not None and refresh.writable(dependency)
+    if not writable:
+        compare(crate, rows, package_name=package, root=crate)
     library, vir = work / f"lib{target.name}.rlib", work / "product.vir"
     require(all(path.is_file() and not path.is_symlink() and path.stat().st_size for path in (library, vir)),
             "PROOF-MISSING", f"{package}: missing verified library or export")
+    if writable:
+        refresh.record_export(dependency, rows)
     return library, vir
 
 
 @contextmanager
-def proof_inputs(target):
+def proof_inputs(target, *, refresh=None):
     """Keep rustc on Cargo products. Only Verus sees the paired, temporary exports."""
     with ExitStack() as stack:
-        replay, _ = prepare_proof_inputs(target, stack)
+        replay, _ = prepare_proof_inputs(target, stack, refresh=refresh)
         yield replay
 
 
-def prepare_proof_inputs(target, stack):
+def prepare_proof_inputs(target, stack, *, refresh=None):
     if not target.proof_dependencies:
         return target, []
     args = target.args.copy()
@@ -238,10 +242,13 @@ def prepare_proof_inputs(target, stack):
         dependency.check(alias)
         names.add(producer.name)
         work = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        replay, nested_dirs = prepare_proof_inputs(producer, stack)
+        replay, nested_dirs = prepare_proof_inputs(producer, stack, refresh=refresh)
         print("proof dependency", dependency.package_id, "alias", alias, "library", producer.name,
               "root", producer.root, "features", dependency.features, "fingerprint", dependency.fingerprint)
-        library, vir = verified_export(dependency, work, replay)
+        if refresh is None:
+            library, vir = verified_export(dependency, work, replay)
+        else:
+            library, vir = verified_export(dependency, work, replay, refresh=refresh)
         args[positions[0]] = f"{alias}={library}"
         args.extend(("--import", f"{producer.name}={vir}"))
         search_dirs.extend((library.parent, *nested_dirs))
@@ -264,10 +271,10 @@ def inspect_unit(crate, target, replay):
     return inventory
 
 
-def inspect(crate, targets, with_verus=True):
+def inspect(crate, targets, with_verus=True, *, refresh=None):
     combined = Inventory()
     for target in targets:
-        with proof_inputs(target) if with_verus else nullcontext() as replay:
+        with proof_inputs(target, refresh=refresh) if with_verus else nullcontext() as replay:
             inventory = inspect_unit(crate, target, replay)
         for name, function in inventory.functions.items():
             identity = target.prefix + name
@@ -401,14 +408,14 @@ def baseline(crate, work, target, rows, rules, opened, inventory, claims):
         require(inventory.functions[name].proof_name in whole, "PROOF-MISSING", "missing linked function " + name)
 
 
-def negative(crate, deps, prepared, inventory, selected=None):
+def negative(crate, deps, prepared, inventory, selected=None, *, refresh=None):
     with ExitStack() as stack:
         replays = {}
         for key, group in prepared[0].items():
             if selected is None or key in selected:
                 target = inventory.functions[group[0]["function"]].target
                 if id(target) not in replays:
-                    replays[id(target)] = stack.enter_context(proof_inputs(target))
+                    replays[id(target)] = stack.enter_context(proof_inputs(target, refresh=refresh))
         check_controls(crate, deps, prepared, inventory, selected, replays)
 
 
@@ -460,7 +467,7 @@ def check_controls(crate, deps, prepared, inventory, selected, replays):
                     print("rejected", f"{key}-{kind}.patch", ", ".join(sorted(failed)))
 
 
-def verify(crate, rows, deps, inventory, claims):
+def verify(crate, rows, deps, inventory, claims, *, refresh=None):
     if any(row["status"] in (CLAIM, OPEN) and inventory.functions[row["function"]].target.kind == "bin"
            for row in rows):
         require(False, "PROOF-CLIENT", "binary proofs need an external client through a library target")
@@ -471,6 +478,6 @@ def verify(crate, rows, deps, inventory, claims):
         opened = {row["function"]: row for row in target_rows if row["status"] == OPEN}
         keys = {row["control"] for row in [*rules.values(), *opened.values()]}
         local_claims = {key: claim for key, claim in claims.items() if key in keys or claim.owner in functions}
-        with proof_inputs(target) as replay, tempfile.TemporaryDirectory() as tmp:
+        with proof_inputs(target, refresh=refresh) as replay, tempfile.TemporaryDirectory() as tmp:
             baseline(crate, Path(tmp), replay, target_rows, rules, opened,
                      Inventory(functions, inventory.derived_targets[target.prefix], inventory.specs), local_claims)
