@@ -1,13 +1,13 @@
-use vstd::string::StringSliceAdditionalSpecFns;
+use vstd::utf8::encode_utf8;
 
 verus! {
 
 pub closed spec fn key_id_bytes(value: &OpaqueId) -> Seq<u8> {
-    (&*value.0).spec_bytes()
+    encode_utf8(value.0@)
 }
 
 pub closed spec fn key_digest_bytes(value: &Digest) -> Seq<u8> {
-    (&*value.0).spec_bytes()
+    encode_utf8(value.0@)
 }
 
 pub open spec fn key_id_bytes_result(value: &OpaqueId, bytes: &[u8]) -> bool {

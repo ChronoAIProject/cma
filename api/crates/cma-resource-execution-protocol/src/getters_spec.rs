@@ -1,11 +1,11 @@
 verus! {
 
 pub closed spec fn opaque_id_text(id: &OpaqueId) -> Seq<char> {
-    (&*id.0)@
+    id.0@
 }
 
 pub closed spec fn digest_text(digest: &Digest) -> Seq<char> {
-    (&*digest.0)@
+    digest.0@
 }
 
 pub open spec fn opaque_id_as_str_rule(id: &OpaqueId, text: &str) -> bool {
