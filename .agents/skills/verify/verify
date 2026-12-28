@@ -3,9 +3,17 @@ set -eu
 skill=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
 root=$(CDPATH= cd -- "$skill/../../.." && pwd -P)
 
-# A plugin can be cached or loaded directly from a different checkout.
-# Resolve the caller's Git root before choosing the driver and tool pins.
-checkout=$(git rev-parse --show-toplevel 2>/dev/null) || checkout=
+# The repository's api/formal/run.sh selects its own checkout. Keep the
+# original working directory for relative --logic and --review-input paths.
+# Cached and path-loaded plugin commands follow the caller's checkout.
+formal_root=${OPENCHRONO_FORMAL_ROOT:-}
+unset OPENCHRONO_FORMAL_ROOT
+if [ "${1:-}" = compat ] && [ "$formal_root" = "$root" ]; then
+    checkout=$(git -C "$root" rev-parse --show-toplevel 2>/dev/null) || checkout=
+    [ "$checkout" = "$root" ] || checkout=
+else
+    checkout=$(git rev-parse --show-toplevel 2>/dev/null) || checkout=
+fi
 if [ "$skill" != "$root/.agents/skills/verify" ] || [ ! -f "$root/api/Cargo.toml" ] ||
     [ "$checkout" != "$root" ]; then
     local_skill="$checkout/.agents/skills/verify"

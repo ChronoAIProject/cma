@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -46,6 +47,81 @@ class PluginTests(unittest.TestCase):
                     self.assertEqual(run.returncode, status)
                     self.assertEqual(run.stdout.splitlines(), ["check", *args])
                     self.assertEqual(run.stderr, "receipt\n")
+
+    def formal_checkouts(self):
+        directory = TemporaryDirectory(prefix="formal script ")
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name).resolve()
+        source, other = root / "source", root / "other"
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(CMA_PYTHON=sys.executable, GIT_CEILING_DIRECTORIES=str(root.parent))
+        for checkout in (source, other):
+            subprocess.run(["git", "init", "-q", checkout], check=True, env=env, timeout=10)
+            (checkout / "api").mkdir()
+            (checkout / "api/Cargo.toml").touch()
+            skill = checkout / ".agents/skills/verify"
+            (skill / "lib").mkdir(parents=True)
+            shutil.copy2(PLUGIN / "skills/verify/verify", skill / "verify")
+            (skill / "lib/entry.py").write_text(
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "print(json.dumps([__file__, str(Path.cwd()), sys.argv[1:]]))\n"
+                "sys.exit(3)\n"
+            )
+        script = source / "api/formal/run.sh"
+        script.parent.mkdir()
+        shutil.copy2(PLUGIN.parent / "api/formal/run.sh", script)
+        args = ["--quick", "--logic", "input file.tsv", "--json"]
+        return root, source, other, script, args, env
+
+    def test_formal_script_ignores_callers_git_checkout(self):
+        _, source, other, script, args, env = self.formal_checkouts()
+        env.update(GIT_DIR=str(other / ".git"), GIT_WORK_TREE=str(other))
+        result = subprocess.run([script, *args], cwd=other, env=env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 3, result.stderr)
+        self.assertEqual(json.loads(result.stdout), [
+            str(source / ".agents/skills/verify/lib/entry.py"), str(other), ["compat", *args],
+        ])
+
+    def test_formal_script_cannot_borrow_callers_git_directory(self):
+        root, source, other, script, args, env = self.formal_checkouts()
+        (source / ".git").rename(root / "detached")
+        env.update(GIT_DIR=str(other / ".git"))
+        result = subprocess.run([script, *args], cwd=other, env=env,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["refusals"][0]["code"], "INPUT-MISSING")
+
+    def test_formal_script_uses_its_own_checkout_and_preserves_caller_paths(self):
+        root, source, other, script, args, env = self.formal_checkouts()
+        for caller in (root, source / "api", other / "api"):
+            with self.subTest(caller=caller):
+                result = subprocess.run([script, *args], cwd=caller, env=env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertEqual(json.loads(result.stdout), [
+                    str(source / ".agents/skills/verify/lib/entry.py"), str(caller), ["compat", *args],
+                ])
+
+        # Direct calls, including compat from a cached plugin, follow the caller.
+        cache = root / "cache/skills/verify"
+        cache.mkdir(parents=True)
+        shutil.copy2(PLUGIN / "skills/verify/verify", cache / "verify")
+        direct = ["compat", *args]
+        for launcher in (source / ".agents/skills/verify/verify", cache / "verify"):
+            with self.subTest(launcher=launcher):
+                result = subprocess.run([launcher, *direct], cwd=other, env=env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 3, result.stderr)
+                self.assertEqual(json.loads(result.stdout), [
+                    str(other / ".agents/skills/verify/lib/entry.py"), str(other), direct,
+                ])
+            with self.subTest(launcher=launcher, outside=True):
+                result = subprocess.run([launcher, *direct], cwd=root, env=env,
+                                        capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["refusals"][0]["code"], "INPUT-MISSING")
 
     def test_installed_entry_points_use_the_checkout_even_below_the_root(self):
         with TemporaryDirectory(prefix="workspace with spaces ") as directory:
