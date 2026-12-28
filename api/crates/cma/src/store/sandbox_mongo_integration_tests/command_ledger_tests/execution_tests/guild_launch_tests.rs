@@ -86,6 +86,8 @@ struct Process {
     /// Who can still sign in, as this process is told. Everyone, until a
     /// test says otherwise.
     accounts: Arc<KnownAccounts>,
+    /// What this process judges launches by.
+    policy: GuildLaunchPolicy,
 }
 
 impl Process {
@@ -149,6 +151,7 @@ impl Process {
             personal,
             sends,
             accounts,
+            policy,
         }
     }
 
@@ -283,6 +286,17 @@ impl World {
         controls: &[RuntimeCapability],
         input: Option<ConversationInputSender>,
     ) -> Self {
+        Self::heard_in(prefix, policy, controls, input, WORKSPACE).await
+    }
+
+    /// The same, with the Agent shared with `workspace`.
+    async fn heard_in(
+        prefix: &str,
+        policy: GuildLaunchPolicy,
+        controls: &[RuntimeCapability],
+        input: Option<ConversationInputSender>,
+        workspace: &str,
+    ) -> Self {
         let (client, name) = database(prefix).await;
         let (seeded, mut agent, parent, _, _, _) = composed(&client, &name).await;
         if !controls.is_empty() {
@@ -310,7 +324,7 @@ impl World {
             Authorization::new([Capability::UseOwnSandboxes]),
         );
         let shares = shares(&process.store);
-        let (share, created) = shares.create(&owner, &agent.id, WORKSPACE).await.unwrap();
+        let (share, created) = shares.create(&owner, &agent.id, workspace).await.unwrap();
         assert!(created);
         let grants = GuildLaunchGrantService::new(
             shares.clone(),

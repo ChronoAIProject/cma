@@ -242,5 +242,53 @@
   "worker_supervision::service_fault_tests::whole_service_worker_failures_recover_over_http": {
     "kind": "fixture",
     "reason": "Starts the full service; requires explicitly isolated Mongo/provider configuration."
+  },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::a_message_that_starts_work_over_stops_the_turn_and_is_told_with_the_next_one": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
+  },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::hold::a_workspace_that_connects_again_has_its_agent_back_without_asking_the_owner": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
+  },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::hold::work_guild_cannot_be_told_is_held_is_stopped_before_guild_stops_waiting_for_it": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
+  },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::hold::work_held_from_a_guild_that_is_gone_is_stopped_in_time_and_its_ending_kept": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
+  },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::hold::work_of_a_stopped_workspace_is_stopped_first_and_given_back_with_what_it_used": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
+  },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::owner::a_grant_taken_back_stops_the_work_gives_it_back_and_takes_the_agent_off_the_list": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
+  },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::owner::an_owner_who_left_the_workspace_is_listed_again_only_by_a_new_grant": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
+  },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::owner::an_owner_whose_account_is_deleted_leaves_no_agent_listed_and_no_work_held": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
+  },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::owner::work_left_waiting_for_its_owners_approval_waits_at_guild_and_goes_on_once_resumed": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
+  },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::work_guild_gives_is_done_and_handed_in_with_its_answer_and_what_it_used": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
+  },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::work_its_reviewer_sent_back_comes_again_with_what_the_reviewer_wrote": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
+  },
+  "store::sandbox_mongo_integration_tests::command_ledger_tests::execution_tests::guild_launch_tests::ending::marks::owners::registration::runs::secrets::mock::work_whose_events_all_went_missing_is_found_by_asking_the_workspace": {
+    "kind": "fixture",
+    "reason": "Requires the Guild program Guild publishes for a protocol version, at CMA_TEST_GUILD_MOCK. Run locally against each supported version."
   }
 }

@@ -10,6 +10,9 @@
 //! is set while the workspace has been told nothing, while the share is
 //! being taken back, and from the erasure of the share with its owner's
 //! account.
+//!
+//! What is noted on a document from outside the rounds that tell the
+//! workspace is written in `roster`.
 use futures_util::TryStreamExt;
 use layer2_core::guild_shares::{
     work::{
@@ -24,8 +27,12 @@ use mongodb::{
     ClientSession, Collection, Database,
 };
 use serde::Deserialize;
+use std::time::Duration;
 
 use super::{durability::majority_collection, MongoSandboxStore};
+
+#[path = "guild_registration_roster.rs"]
+mod roster;
 
 pub(crate) const COLLECTION: &str = "guild_registrations";
 const SCHEMA_VERSION: i64 = 1;
@@ -71,6 +78,26 @@ struct Record {
     _expire_at: Option<DateTime>,
     #[serde(default, rename = "share_erased")]
     _share_erased: Option<bool>,
+    /// Until when the share takes no work, after work it could not
+    /// start. `cool_step` and `cooled_for` say how often in a row that
+    /// was, and for which work last.
+    #[serde(default)]
+    cool_until: Option<DateTime>,
+    #[serde(default, rename = "cool_step")]
+    _cool_step: Option<i64>,
+    #[serde(default, rename = "cooled_for")]
+    _cooled_for: Option<String>,
+    /// When the workspace's open work is next looked for.
+    #[serde(default, rename = "sweep_due")]
+    _sweep_due: Option<DateTime>,
+    /// How often the workspace said that the listed Agent changed, and
+    /// how many of those times were looked into.
+    #[serde(default)]
+    hints: Option<i64>,
+    #[serde(default)]
+    heeded: Option<i64>,
+    #[serde(default)]
+    reconnected: Option<bool>,
 }
 
 impl Record {
@@ -99,6 +126,15 @@ impl Record {
             && self
                 .confirmed_at
                 .is_some_and(|at| at.timestamp_millis() + millis(REFRESH_SECONDS) <= claimed_at);
+        // A record that is only read is read against this process's
+        // clock, which is near enough for a wait of minutes.
+        let now = match claimed {
+            true => claimed_at,
+            false => DateTime::now().timestamp_millis(),
+        };
+        let cooling = self.cool_until.map(|until| until.timestamp_millis() - now);
+        let cooling = cooling.and_then(|left| u64::try_from(left).ok());
+        let count = |count: Option<i64>| u64::try_from(count.unwrap_or(0)).ok();
         Some(GuildRegistration {
             share_id: GuildShareId(self.id),
             guild_workspace_id: self.guild_workspace_id,
@@ -108,6 +144,10 @@ impl Record {
             stale,
             attempts: u32::try_from(self.attempts).ok()?,
             refusal,
+            cooling: cooling.filter(|left| *left > 0).map(Duration::from_millis),
+            hints: count(self.hints)?,
+            heeded: count(self.heeded)?,
+            reconnected: self.reconnected == Some(true),
             claim: u64::try_from(self.claim).ok()?,
         })
     }
@@ -298,7 +338,7 @@ impl GuildRegistrationStore for MongoGuildRegistrationStore {
             GuildTold::Withdrawn => vec![
                 doc! {"$set":{"told":literal(WITHDRAWN),"confirmed":false,"expire_at":
                 {"$ifNull":["$expire_at",server_in(WITHDRAWAL_KEPT_SECONDS)]}}},
-                doc! {"$unset":"availability"},
+                doc! {"$unset":["availability","agent_ref"]},
             ],
         };
         let written = self.rows.update_one(held, change).await;
@@ -312,15 +352,33 @@ impl GuildRegistrationStore for MongoGuildRegistrationStore {
     ) -> Result<bool, GuildShareError> {
         let mut set = doc! {"lease_until":"$$NOW"};
         let mut unset: Vec<&str> = Vec::new();
+        // What the record was read as asked is settled by a step that
+        // confirms how the listing stands. What was asked since is not,
+        // and makes the record due at once.
+        let hints = i64::try_from(claimed.hints).map_err(|_| GuildShareError::Unavailable)?;
+        let mut settles = |set: &mut Document, due: Document, look_again: Option<Duration>| {
+            let due = match look_again {
+                Some(again) => doc! {"$min":[due, server_in(again.as_secs())]},
+                None => due,
+            };
+            let asked_since = doc! {"$gt":[{"$ifNull":["$hints",0_i64]}, hints]};
+            set.extend(doc! {"due_at":{"$cond":[asked_since,"$$NOW",due]},
+            "heeded":hints,"attempts":0_i64});
+            unset.extend(["refusal", "reconnected"]);
+        };
         match step {
-            GuildRegistrationStep::Confirmed { agent_ref } => {
+            GuildRegistrationStep::Confirmed {
+                agent_ref,
+                look_again,
+            } => {
                 set.extend(doc! {"agent_ref":literal(agent_ref),"confirmed":true,
-                "confirmed_at":"$$NOW","attempts":0_i64,"due_at":server_in(REFRESH_SECONDS)});
-                unset.push("refusal");
+                "confirmed_at":"$$NOW"});
+                settles(&mut set, server_in(REFRESH_SECONDS), *look_again);
             }
-            GuildRegistrationStep::Unchanged => {
+            GuildRegistrationStep::Unchanged { look_again } => {
                 let confirmed = doc! {"$ifNull":["$confirmed_at","$$NOW"]};
-                set.insert("due_at", doc! {"$add":[confirmed, millis(REFRESH_SECONDS)]});
+                let stale = doc! {"$add":[confirmed, millis(REFRESH_SECONDS)]};
+                settles(&mut set, stale, *look_again);
             }
             GuildRegistrationStep::Waiting(again_in) => {
                 set.insert("due_at", server_in(again_in.as_secs()));

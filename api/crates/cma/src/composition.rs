@@ -26,6 +26,8 @@ mod guild_registrations;
 #[cfg(test)]
 pub(crate) use guild_registrations::rounds as guild_registration_rounds;
 mod guild_runs;
+#[cfg(test)]
+pub(crate) use guild_runs::rounds as guild_run_rounds;
 mod guild_shares;
 mod guild_work;
 mod legal_consent;

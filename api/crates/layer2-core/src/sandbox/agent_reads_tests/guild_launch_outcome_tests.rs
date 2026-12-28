@@ -115,3 +115,25 @@ async fn declined_work_has_its_final_answer_and_nothing_is_put_to_the_agent() {
     let missing = service.decline(&unknown, "run-1", not_taken).await;
     assert_eq!(missing, Err(GuildLaunchStartError::ShareNotFound));
 }
+
+#[tokio::test]
+async fn work_that_waits_behind_another_turn_of_its_agent_is_held_up() {
+    let launches = Launches::granted().await;
+    let (waiting, _) = launches.waiting("run-1").await;
+    launches.running("run-2", 7).await;
+    // The Agent is free: the work waits for nothing but its own turn.
+    assert!(!outcome(&launches, "run-1").await.held_up);
+
+    // A turn that is not this work's runs, or waits for an approval.
+    for status in [AgentStatus::Working, AgentStatus::WaitingApproval] {
+        launches.agent_is(status, Some(7)).await;
+        let read = outcome(&launches, "run-1").await;
+        assert!(read.held_up, "{status:?}");
+        assert_eq!((read.record, read.finish), (waiting.clone(), None));
+        // Work whose own turn began waits behind nothing, whatever runs.
+        assert!(!outcome(&launches, "run-2").await.held_up);
+    }
+    // That turn ends, and the work that waited is next.
+    launches.agent_is(AgentStatus::Ready, None).await;
+    assert!(!outcome(&launches, "run-1").await.held_up);
+}

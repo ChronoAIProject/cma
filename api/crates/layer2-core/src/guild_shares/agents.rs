@@ -19,6 +19,8 @@ pub struct AgentFacts {
     pub presence: AgentPresence,
     /// A turn is running or admitted input still waits for one.
     pub turn_open: bool,
+    /// A turn is running, whatever waits behind it.
+    pub turn_running: bool,
     /// The running turn, while it waits for an approval.
     pub awaiting_approval: Option<u64>,
 }
@@ -31,6 +33,11 @@ impl AgentFacts {
     }
 
     pub fn of(agent: &Agent) -> Self {
+        let running = agent.conversation.active_turn.is_some()
+            || matches!(
+                agent.status,
+                AgentStatus::Working | AgentStatus::WaitingApproval
+            );
         Self {
             owner: agent.owner.clone(),
             presence: match agent.status {
@@ -38,12 +45,8 @@ impl AgentFacts {
                 AgentStatus::Deleted => AgentPresence::Deleted,
                 _ => AgentPresence::Present,
             },
-            turn_open: agent.conversation.active_turn.is_some()
-                || !agent.conversation.queued_messages.is_empty()
-                || matches!(
-                    agent.status,
-                    AgentStatus::Working | AgentStatus::WaitingApproval
-                ),
+            turn_open: running || !agent.conversation.queued_messages.is_empty(),
+            turn_running: running,
             awaiting_approval: agent
                 .conversation
                 .active_turn

@@ -41,7 +41,20 @@ impl GuildRunner {
         if ending::awaits_count(run, &outcome, left.as_ref()) {
             return Ok(Next::Rest(PAUSE));
         }
-        match ending::decide(&outcome, left.as_ref()) {
+        let end = ending::decide(&outcome, left.as_ref(), run.halted);
+        // Written before the ending is: taken up again, it is written
+        // again, and the same work is counted once.
+        if ending::cools(run, &outcome, end.as_ref()) {
+            self.roster
+                .cool(&run.share_id, &outcome.record.use_key)
+                .await?;
+            count("held", "cooling");
+        } else if outcome.record.started_at.is_some() {
+            // The Agent began this work, so whatever kept it from
+            // beginning the work before has passed.
+            self.roster.warmed(&run.share_id).await?;
+        }
+        match end {
             Some(end) => self.decided(run, end, left).await,
             // The workspace took the work back first and is told nothing.
             None => Ok(Next::Close("taken_back")),
@@ -127,8 +140,9 @@ impl GuildRunner {
             GuildEndAnswer::Later(wait) => {
                 // The workspace goes on hearing that the work is held
                 // until it has the ending, or the work would be given to
-                // someone else and done twice.
-                if run.keep_due.is_some_and(|due| due <= run.now) {
+                // someone else and done twice. A stopped workspace is
+                // not told so: it would end the work without the ending.
+                if !run.halted && run.keep_due.is_some_and(|due| due <= run.now) {
                     match self.desk.keep(&run, WORKING).await {
                         GuildKeepAnswer::Kept => {
                             self.changed(&run, GuildRunChange::Kept).await?;
@@ -233,7 +247,7 @@ impl GuildRunner {
             return Ok(Next::Close("over"));
         }
         let left = self.left(&outcome).await?;
-        let end = match ending::decide(&outcome, left.as_ref()) {
+        let end = match ending::decide(&outcome, left.as_ref(), false) {
             Some(end @ (GuildRunEnd::Done { .. } | GuildRunEnd::Failed { again: false, .. })) => {
                 end
             }

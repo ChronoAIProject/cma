@@ -39,6 +39,7 @@ impl Agents {
                 owner: SubjectId::new(owner),
                 presence,
                 turn_open,
+                turn_running: false,
                 awaiting_approval: None,
             },
         );

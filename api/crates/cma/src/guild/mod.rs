@@ -9,7 +9,7 @@ mod task;
 
 pub(crate) use directory::GuildAgentDirectory;
 #[cfg(test)]
-pub(crate) use directory::ListingGuild;
+pub(crate) use directory::{local_guild, ListingGuild, WorkingGuild};
 pub(crate) use intake::GuildEventIntake;
 pub(crate) use screen::GuildAnswerScreen;
 #[cfg(test)]

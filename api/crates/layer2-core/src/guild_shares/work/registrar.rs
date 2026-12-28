@@ -7,17 +7,24 @@
 //! record is taken up. Every replica runs the rounds. A record is worked on
 //! under a claim, so two replicas do not tell the workspace the same thing.
 //!
-//! A share is listed while a grant of its owner speaks for it, and never as
-//! open to work: this service takes none yet. It is taken back once no
-//! grant of it is in force and none has work that may not have stopped.
+//! A share is listed while a grant of its owner speaks for it. It is
+//! listed as taking work only while it would start work given to it now:
+//! not while launches are off, the grant's starts for the day are used
+//! up, the share waits after work it could not start, or work of an
+//! earlier grant may not have stopped. It is taken back once no grant of
+//! it is in force and none has work that may not have stopped.
+//!
+//! A share its workspace took off the list unasked is not put back. Its
+//! grant ends, and a new one lists it again: see `standing`.
 use super::{
     listing::{GuildDirectory, GuildListingNames, GuildRecognition},
-    registration::{GuildRegistrationStore, GuildTold},
+    registration::GuildTold,
+    roster::GuildRoster,
 };
 use crate::guild_shares::{
     launch::{
         GuildArchiveTodo, GuildArchiveTodoStore, GuildLaunchEndPhase, GuildLaunchEndingStore,
-        GuildLaunchGrant, GuildLaunchGrantStore, GuildLaunchScan, ROUND_ROWS,
+        GuildLaunchGrant, GuildLaunchGrantStore, GuildLaunchPolicy, GuildLaunchScan, ROUND_ROWS,
     },
     GuildShareError, GuildShareId, GuildShareStore,
 };
@@ -29,6 +36,8 @@ use std::{
 use telling::{Told, Wanted};
 use tokio::time::Instant;
 
+#[path = "registrar_standing.rs"]
+mod standing;
 #[path = "registrar_telling.rs"]
 mod telling;
 
@@ -49,6 +58,9 @@ pub struct GuildRegistrationRound {
     pub attended: usize,
     pub listed: usize,
     pub withdrawn: usize,
+    /// Shares their workspace had taken off its list unasked. Their
+    /// grants were ended.
+    pub removed: usize,
     /// Notices removed: what they asked for is done or no longer wanted.
     pub discharged: usize,
     /// Records passed over because they, or what is recorded of their
@@ -68,8 +80,11 @@ pub struct GuildRegistrar {
     scan: Arc<dyn GuildLaunchEndingStore>,
     notices: Arc<dyn GuildArchiveTodoStore>,
     names: Arc<dyn GuildListingNames>,
-    rows: Arc<dyn GuildRegistrationStore>,
+    rows: Arc<dyn GuildRoster>,
     directory: Arc<dyn GuildDirectory>,
+    /// The settings a share is judged by before it is listed as taking
+    /// work, as they stand in this process.
+    policy: GuildLaunchPolicy,
     /// Where each scan goes on. Kept by this replica alone: a lost position
     /// only means starting over from the first record.
     grants_from: Mutex<Option<String>>,
@@ -103,14 +118,16 @@ fn taken<T>(
 }
 
 impl GuildRegistrar {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         shares: Arc<dyn GuildShareStore>,
         grants: Arc<dyn GuildLaunchGrantStore>,
         scan: Arc<dyn GuildLaunchEndingStore>,
         notices: Arc<dyn GuildArchiveTodoStore>,
         names: Arc<dyn GuildListingNames>,
-        rows: Arc<dyn GuildRegistrationStore>,
+        rows: Arc<dyn GuildRoster>,
         directory: Arc<dyn GuildDirectory>,
+        policy: GuildLaunchPolicy,
     ) -> Self {
         Self {
             shares,
@@ -120,6 +137,7 @@ impl GuildRegistrar {
             names,
             rows,
             directory,
+            policy,
             grants_from: Mutex::default(),
             notices_from: Mutex::default(),
             noticed_at: Mutex::default(),
@@ -227,16 +245,22 @@ impl GuildRegistrar {
     /// to stop, which is not its work having stopped.
     async fn heed(&self, notice: &GuildArchiveTodo) -> Result<bool, GuildShareError> {
         let grant = self.grants.get(&notice.grant_id).await?;
+        let row = self.rows.get(&notice.share_id).await?;
         if grant.as_ref().is_some_and(unsettled) {
+            // The share stays listed until its work has stopped, and the
+            // listing says meanwhile that it takes none.
+            if row.as_ref().is_some_and(telling::told_open) {
+                self.rows.hasten(&notice.share_id).await?;
+            }
             return Ok(false);
         }
-        let Some(row) = self.rows.get(&notice.share_id).await? else {
+        let Some(row) = row else {
             // Nothing is listed: the workspace was never told of the
             // share, or the share has been taken back since.
             self.discharge(notice, "not_listed").await?;
             return Ok(true);
         };
-        match self.wanted(&notice.share_id).await? {
+        match self.wanted(&row).await? {
             // A later grant speaks for the share and the workspace has it
             // listed under that one.
             Wanted::List(_)
@@ -317,6 +341,7 @@ impl GuildRegistrar {
             match self.tell(&claimed).await {
                 Ok(Told::Listed) => round.listed += 1,
                 Ok(Told::Withdrawn) => round.withdrawn += 1,
+                Ok(Told::Removed) => round.removed += 1,
                 Ok(Told::Nothing) => {}
                 Ok(Told::Unreadable) => round.unreadable += 1,
                 Ok(Told::Refused) => round.deferred += 1,

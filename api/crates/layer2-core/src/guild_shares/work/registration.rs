@@ -53,19 +53,49 @@ pub struct GuildRegistration {
     pub attempts: u32,
     /// Why the workspace last refused, until it confirms.
     pub refusal: Option<GuildListingRefusal>,
+    /// How long the share still waits before it takes work again, after
+    /// work it could not start.
+    pub cooling: Option<Duration>,
+    /// How often the workspace has said that the listed Agent changed.
+    pub hints: u64,
+    /// How many of those times had been looked into when the record was
+    /// read.
+    pub heeded: u64,
+    /// The workspace's connection to this service changed since the
+    /// listing was last confirmed.
+    pub reconnected: bool,
     /// Moves with every claim. Whoever holds an earlier one writes nothing.
     pub claim: u64,
 }
 
+impl GuildRegistration {
+    /// Whether the workspace said that the listed Agent changed, and how
+    /// it stands there has not been asked since.
+    pub const fn questioned(&self) -> bool {
+        self.hints > self.heeded
+    }
+}
+
 /// How an attempt on a claimed record ended. Each gives the claim up.
+///
+/// `look_again` is how soon what the listing says may have to change with
+/// nothing else happening: a wait that runs out, a day that begins. The
+/// record is due then, if that is sooner. A step that confirms how the
+/// listing stands also settles what the record was read as asked: what
+/// the workspace said of the Agent up to then, and that its connection
+/// changed. What it says while the step is taken stays asked, and the
+/// record is due at once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GuildRegistrationStep {
     /// The workspace confirmed what it was told. Due again when the
     /// confirmation is stale.
-    Confirmed { agent_ref: String },
-    /// There was nothing new to tell. Due again when the confirmation it
-    /// has is stale.
-    Unchanged,
+    Confirmed {
+        agent_ref: String,
+        look_again: Option<Duration>,
+    },
+    /// There was nothing new to tell, and nothing stands in the way any
+    /// more that did. Due again when the confirmation it has is stale.
+    Unchanged { look_again: Option<Duration> },
     /// Nothing may be told yet.
     Waiting(Duration),
     /// The workspace did not confirm.
@@ -94,8 +124,9 @@ pub trait GuildRegistrationStore: Send + Sync {
     /// One record that is due and unclaimed, claimed for `CLAIM_SECONDS`.
     async fn claim(&self) -> Result<Option<GuildRegistration>, GuildShareError>;
     /// Records what is about to be told, unconfirmed. Setting out to
-    /// withdraw starts the time the record is kept at most; setting out to
-    /// list ends it. False when the claim is no longer this one, and for
+    /// withdraw starts the time the record is kept at most, and forgets
+    /// the id the workspace knew the share by; setting out to list ends
+    /// that time. False when the claim is no longer this one, and for
     /// a listing when the share was erased with its owner's account: what
     /// was read of it before then lists nothing.
     async fn intend(
@@ -121,7 +152,7 @@ pub trait GuildRegistrationStore: Send + Sync {
 pub use memory::InMemoryGuildRegistrationStore;
 
 #[cfg(any(test, feature = "test-support"))]
-mod memory {
+pub(super) mod memory {
     use super::*;
     use std::{
         collections::BTreeMap,
@@ -131,13 +162,31 @@ mod memory {
         },
     };
 
-    struct Row {
-        record: GuildRegistration,
-        due_at: u64,
-        claimed_until: u64,
-        confirmed_at: Option<u64>,
+    pub(in crate::guild_shares::work) struct Row {
+        pub record: GuildRegistration,
+        pub due_at: u64,
+        pub claimed_until: u64,
+        pub confirmed_at: Option<u64>,
         kept_until: Option<u64>,
         share_erased: bool,
+        /// Until when the share takes no work, how often in a row it
+        /// could not start any, and the work that was last counted.
+        pub cool_until: u64,
+        pub cool_step: u32,
+        pub cooled_for: Option<String>,
+        /// When the workspace's open work is next looked for.
+        pub sweep_due: u64,
+    }
+
+    impl Row {
+        /// The record as it reads at `now`.
+        pub fn read(&self, now: u64) -> GuildRegistration {
+            let left = self.cool_until.saturating_sub(now);
+            GuildRegistration {
+                cooling: (left > 0).then(|| Duration::from_secs(left)),
+                ..self.record.clone()
+            }
+        }
     }
 
     /// Records with a clock tests move. A record kept past its time is
@@ -163,8 +212,9 @@ mod memory {
 
         /// Every record as it stands, by share.
         pub fn rows(&self) -> Vec<GuildRegistration> {
+            let now = *self.now.lock().unwrap();
             let rows = self.rows.lock().unwrap();
-            rows.values().map(|row| row.record.clone()).collect()
+            rows.values().map(|row| row.read(now)).collect()
         }
 
         /// Seconds until the share's record is due, zero when it is.
@@ -195,7 +245,7 @@ mod memory {
             self.failing.store(failing, Ordering::SeqCst);
         }
 
-        fn open(
+        pub(in crate::guild_shares::work) fn open(
             &self,
         ) -> Result<(std::sync::MutexGuard<'_, BTreeMap<String, Row>>, u64), GuildShareError>
         {
@@ -244,6 +294,10 @@ mod memory {
                     stale: false,
                     attempts: 0,
                     refusal: None,
+                    cooling: None,
+                    hints: 0,
+                    heeded: 0,
+                    reconnected: false,
                     claim: 0,
                 },
                 due_at: now,
@@ -251,6 +305,10 @@ mod memory {
                 confirmed_at: None,
                 kept_until: Some(now + WITHDRAWAL_KEPT_SECONDS),
                 share_erased: false,
+                cool_until: 0,
+                cool_step: 0,
+                cooled_for: None,
+                sweep_due: 0,
             });
             Ok(())
         }
@@ -259,8 +317,8 @@ mod memory {
             &self,
             share: &GuildShareId,
         ) -> Result<Option<GuildRegistration>, GuildShareError> {
-            let (rows, _) = self.open()?;
-            Ok(rows.get(share.as_str()).map(|row| row.record.clone()))
+            let (rows, now) = self.open()?;
+            Ok(rows.get(share.as_str()).map(|row| row.read(now)))
         }
 
         async fn claim(&self) -> Result<Option<GuildRegistration>, GuildShareError> {
@@ -277,7 +335,7 @@ mod memory {
             row.record.stale = row
                 .confirmed_at
                 .is_some_and(|at| at + REFRESH_SECONDS <= now);
-            Ok(Some(row.record.clone()))
+            Ok(Some(row.read(now)))
         }
 
         async fn intend(
@@ -294,6 +352,9 @@ mod memory {
                 GuildTold::Listed { .. } => None,
                 GuildTold::Withdrawn => row.kept_until.or(Some(now + WITHDRAWAL_KEPT_SECONDS)),
             };
+            if *told == GuildTold::Withdrawn {
+                row.record.agent_ref = None;
+            }
             row.record.told = Some(told.clone());
             row.record.confirmed = false;
             Ok(true)
@@ -309,17 +370,26 @@ mod memory {
                 return Ok(false);
             };
             row.claimed_until = now;
+            let sooner = |due: u64, look_again: &Option<Duration>| {
+                look_again.map_or(due, |again| due.min(now + again.as_secs()))
+            };
             match step {
-                GuildRegistrationStep::Confirmed { agent_ref } => {
+                GuildRegistrationStep::Confirmed {
+                    agent_ref,
+                    look_again,
+                } => {
                     row.record.agent_ref = Some(agent_ref.clone());
                     row.record.confirmed = true;
                     row.record.attempts = 0;
                     row.record.refusal = None;
                     row.confirmed_at = Some(now);
-                    row.due_at = now + REFRESH_SECONDS;
+                    row.due_at = sooner(now + REFRESH_SECONDS, look_again);
                 }
-                GuildRegistrationStep::Unchanged => {
-                    row.due_at = row.confirmed_at.unwrap_or(now) + REFRESH_SECONDS;
+                GuildRegistrationStep::Unchanged { look_again } => {
+                    let stale = row.confirmed_at.unwrap_or(now) + REFRESH_SECONDS;
+                    row.due_at = sooner(stale, look_again);
+                    row.record.attempts = 0;
+                    row.record.refusal = None;
                 }
                 GuildRegistrationStep::Waiting(again_in) => {
                     row.due_at = now + again_in.as_secs();
@@ -328,6 +398,17 @@ mod memory {
                     row.record.attempts = row.record.attempts.saturating_add(1);
                     row.record.refusal = *refusal;
                     row.due_at = now + again_in.as_secs();
+                }
+            }
+            let settles = matches!(
+                step,
+                GuildRegistrationStep::Confirmed { .. } | GuildRegistrationStep::Unchanged { .. }
+            );
+            if settles {
+                row.record.heeded = claimed.hints;
+                row.record.reconnected = false;
+                if row.record.questioned() {
+                    row.due_at = now;
                 }
             }
             row.record.stale = false;

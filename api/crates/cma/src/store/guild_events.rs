@@ -2,14 +2,21 @@
 //! document under its own id, so the same event delivered again is one
 //! document. A document holds ids and states only, and is removed at its
 //! own deadline whether or not anything acted on it.
+//!
+//! A document says whether its event is still to be acted on. Whoever
+//! acts on it claims it first, on the server's clock, and every write
+//! after that names the claim.
 use layer2_core::guild_shares::work::{
-    GuildWorkChange, GuildWorkEvent, GuildWorkEventStore, GuildWorkEventsUnavailable,
+    GuildWorkChange, GuildWorkEvent, GuildWorkEventHeld, GuildWorkEventQueue, GuildWorkEventStore,
+    GuildWorkEventsUnavailable, EVENT_ACTED_SECONDS, EVENT_CLAIM_SECONDS,
 };
 use mongodb::{
     bson::{doc, DateTime, Document},
     error::ErrorKind,
+    options::ReturnDocument,
     Collection, Database,
 };
+use std::time::Duration;
 
 use super::{durability::majority_collection, MongoSandboxStore};
 
@@ -20,6 +27,23 @@ const SCHEMA_VERSION: i64 = 1;
 const KEPT_MILLIS: i64 = 7 * 24 * 60 * 60 * 1000;
 const DUPLICATE_KEY: i32 = 11_000;
 const ACTIONS: [&str; 5] = ["find", "insert", "update", "remove", "listIndexes"];
+/// How long a document this process cannot read is left alone.
+const UNREADABLE_SECONDS: u64 = 600;
+/// Documents this process cannot read that one claim passes over.
+const UNREADABLE_PASSED: usize = 8;
+
+fn millis(seconds: u64) -> i64 {
+    i64::try_from(seconds.saturating_mul(1000)).unwrap_or(i64::MAX)
+}
+
+/// The server's time, `seconds` from now.
+fn server_in(seconds: u64) -> Document {
+    doc! {"$add":["$$NOW", millis(seconds)]}
+}
+
+fn unavailable(_: mongodb::error::Error) -> GuildWorkEventsUnavailable {
+    GuildWorkEventsUnavailable
+}
 
 /// The document an event is first recorded as. `None` when it cannot be
 /// kept.
@@ -64,8 +88,57 @@ fn document(event: &GuildWorkEvent, expire_at: DateTime) -> Option<Document> {
             row.insert("stopped", *stopped);
         }
     }
+    // To be acted on, and due since the beginning of time: at once, on
+    // any clock.
+    row.insert("pending", true);
+    row.insert("act_at", DateTime::from_millis(0));
+    row.insert("attempts", 0_i64);
+    row.insert("claim", 0_i64);
     row.insert("expire_at", expire_at);
     Some(row)
+}
+
+/// The event a document was recorded from. `None` when this version
+/// cannot read it.
+fn event(row: &Document) -> Option<GuildWorkEvent> {
+    let text = |name: &str| row.get_str(name).ok().map(str::to_owned);
+    let agents = || {
+        let ids = row.get_array("agent_ids").ok()?.iter();
+        let ids = ids.map(|id| id.as_str().map(str::to_owned));
+        ids.collect::<Option<Vec<String>>>()
+    };
+    let change = match row.get_str("kind").ok()? {
+        "work_offered" => GuildWorkChange::WorkOffered {
+            work_item_id: text("work_item_id")?,
+            candidates: agents()?,
+        },
+        "run_ended" => GuildWorkChange::RunEnded {
+            work_item_id: text("work_item_id")?,
+            run_id: text("run_id")?,
+            state: text("run_state")?,
+        },
+        "agent_changed" => GuildWorkChange::AgentChanged {
+            agent_id: agents()?.into_iter().next()?,
+        },
+        "connection_changed" => GuildWorkChange::ConnectionChanged,
+        "workspace_stop_changed" => GuildWorkChange::WorkspaceStopChanged {
+            stopped: row.get_bool("stopped").ok()?,
+        },
+        _ => return None,
+    };
+    let sequence = row.get_i64("sequence").ok();
+    let event = GuildWorkEvent {
+        event_id: text("_id")?,
+        guild_workspace_id: text("guild_workspace_id")?,
+        sequence: sequence.and_then(|sequence| u64::try_from(sequence).ok()),
+        change,
+    };
+    event.storable().then_some(event)
+}
+
+fn held(held: &GuildWorkEventHeld) -> Result<Document, GuildWorkEventsUnavailable> {
+    let claim = i64::try_from(held.claim).map_err(|_| GuildWorkEventsUnavailable)?;
+    Ok(doc! {"_id":&held.event.event_id,"claim":claim})
 }
 
 pub(crate) struct MongoGuildWorkEventStore {
@@ -134,6 +207,83 @@ impl GuildWorkEventStore for MongoGuildWorkEventStore {
                 Ok(ids.len().saturating_sub(repeated))
             }
         }
+    }
+}
+
+#[async_trait::async_trait]
+impl GuildWorkEventQueue for MongoGuildWorkEventStore {
+    async fn claim(&self) -> Result<Option<GuildWorkEventHeld>, GuildWorkEventsUnavailable> {
+        for _ in 0..UNREADABLE_PASSED {
+            // A document goes `KEPT_MILLIS` after its event arrived, so
+            // when that was is read from when it goes. The index on that
+            // bounds the search to the events that are still acted on,
+            // and the server's clock decides which of them is due.
+            let acted_from = DateTime::now().timestamp_millis() - millis(EVENT_ACTED_SECONDS);
+            let recent = DateTime::from_millis(acted_from + KEPT_MILLIS);
+            let due = doc! {"expire_at":{"$gt":recent},"pending":true,
+            "$expr":{"$lte":["$act_at","$$NOW"]}};
+            let claimed = self
+                .rows
+                .find_one_and_update(
+                    due,
+                    vec![doc! {"$set":{"act_at":server_in(EVENT_CLAIM_SECONDS),
+                    "claim":{"$add":["$claim",1_i64]}}}],
+                )
+                .sort(doc! {"expire_at":1})
+                .return_document(ReturnDocument::After)
+                .await
+                .map_err(unavailable)?;
+            let Some(row) = claimed else {
+                return Ok(None);
+            };
+            let (Ok(id), Ok(claim)) = (row.get_str("_id"), row.get_i64("claim")) else {
+                return Err(GuildWorkEventsUnavailable);
+            };
+            let attempts = row.get_i64("attempts").ok();
+            let counts = attempts
+                .and_then(|attempts| u32::try_from(attempts).ok())
+                .zip(u64::try_from(claim).ok());
+            match event(&row).zip(counts) {
+                Some((event, (attempts, claim))) => {
+                    return Ok(Some(GuildWorkEventHeld {
+                        event,
+                        attempts,
+                        claim,
+                    }))
+                }
+                None => {
+                    // Put out of the way for a while, so that the ones
+                    // after it are reached.
+                    metrics::counter!("cma_guild_events_unreadable_total").increment(1);
+                    self.rows
+                        .update_one(
+                            doc! {"_id":id,"claim":claim},
+                            vec![doc! {"$set":{"act_at":server_in(UNREADABLE_SECONDS)}}],
+                        )
+                        .await
+                        .map_err(unavailable)?;
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    async fn done(&self, acted: &GuildWorkEventHeld) -> Result<(), GuildWorkEventsUnavailable> {
+        let settled = doc! {"$unset":{"pending":"","act_at":""}};
+        let written = self.rows.update_one(held(acted)?, settled).await;
+        written.map(|_| ()).map_err(unavailable)
+    }
+
+    async fn rest(
+        &self,
+        put_off: &GuildWorkEventHeld,
+        again_in: Duration,
+    ) -> Result<(), GuildWorkEventsUnavailable> {
+        let attempts = doc! {"$min":[{"$add":["$attempts",1_i64]}, i64::from(u32::MAX)]};
+        let later = vec![doc! {"$set":{"act_at":server_in(again_in.as_secs()),
+        "attempts":attempts}}];
+        let written = self.rows.update_one(held(put_off)?, later).await;
+        written.map(|_| ()).map_err(unavailable)
     }
 }
 

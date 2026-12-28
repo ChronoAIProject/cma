@@ -48,6 +48,9 @@ pub(crate) enum GuildLaunchEndReasonView {
     ShareChanged,
     /// Every start the grant allowed was taken and the last one finished.
     Exhausted,
+    /// The workspace took the shared Agent off its list, as it does when
+    /// its owner leaves the workspace or is removed from it.
+    RemovedFromWorkspace,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -117,6 +120,9 @@ impl From<Grant> for GuildLaunchGrantView {
                     GuildLaunchEndReason::Expired => GuildLaunchEndReasonView::Expired,
                     GuildLaunchEndReason::ShareChanged => GuildLaunchEndReasonView::ShareChanged,
                     GuildLaunchEndReason::Exhausted => GuildLaunchEndReasonView::Exhausted,
+                    GuildLaunchEndReason::RemovedFromWorkspace => {
+                        GuildLaunchEndReasonView::RemovedFromWorkspace
+                    }
                 },
                 at: end.at,
                 phase: match end.phase {

@@ -52,6 +52,7 @@ impl GuildShareAgents for Agents {
             owner: SubjectId::new(owner),
             presence: AgentPresence::Present,
             turn_open: id.starts_with("agt_busy"),
+            turn_running: id.starts_with("agt_busy"),
             awaiting_approval: None,
         }))
     }

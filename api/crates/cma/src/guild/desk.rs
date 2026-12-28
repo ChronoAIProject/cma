@@ -6,7 +6,7 @@
 //! is made as the Agent the share is listed as. Nothing Guild writes for
 //! people is read out of a refusal, and no address in what Guild sends is
 //! ever called.
-use super::{passing, GuildAgentDirectory, Problem, Said};
+use super::{passing, GuildAgentDirectory, Problem, Said, ACTING};
 use layer2_core::guild_shares::work::{
     work_event_text, GuildEndAnswer, GuildEnding, GuildKeepAnswer, GuildOpenWork, GuildRun,
     GuildRunHold, GuildTakeAnswer, GuildTakeRefusal, GuildTask, GuildTokens, GuildWorkDesk,
@@ -23,7 +23,6 @@ const MAX_CURSOR_BYTES: usize = 512;
 
 const KEY: &str = "Idempotency-Key";
 const FENCE: &str = "Fencing-Token";
-const ACTING: &str = "Acting-As";
 
 /// Whether Guild no longer counts the work as held, and never will again:
 /// it says so, or it no longer lets this service speak of the work.
@@ -133,12 +132,10 @@ impl GuildWorkDesk for GuildAgentDirectory {
         let Some(request) = self.held(run, hold, "heartbeat") else {
             return GuildKeepAnswer::Over;
         };
-        // Guild may answer without its database. It then says so, and
-        // counts the work as held all the same.
-        let request = request
-            .header("Prefer", "respond-async")
-            .json(&json!({"lease_seconds":HOLD_SECONDS,"progress":progress}));
+        let request = request.json(&json!({"lease_seconds":HOLD_SECONDS,"progress":progress}));
         match self.ask("heartbeat", request).await {
+            // An older Guild may say that it counts the work as held
+            // without having reached its database. That reads the same.
             Said::Done(StatusCode::OK | StatusCode::ACCEPTED, body) => {
                 let said = serde_json::from_slice::<Value>(&body).ok();
                 let state = said.as_ref().and_then(|said| said.get("state")?.as_str());
@@ -205,6 +202,8 @@ impl GuildWorkDesk for GuildAgentDirectory {
     }
 
     async fn stopped(&self, guild_workspace_id: &str) -> Option<bool> {
+        // Asked as this service's place in the workspace: Guild shows a
+        // workspace to nobody who is only a service.
         let request = self.request(Method::GET, &["v1", "workspaces", guild_workspace_id])?;
         let request = request.header(ACTING, &self.runtime_id);
         let Said::Done(StatusCode::OK, body) = self.ask("workspace", request).await else {

@@ -151,6 +151,28 @@ impl ProducerTokenProvider for Tokens {
     }
 }
 
+/// A server that answers every call with the next of `replies`, and
+/// keeps what it was sent.
+async fn serve(
+    replies: Vec<Reply>,
+) -> (
+    Arc<Script>,
+    std::net::SocketAddr,
+    tokio::task::JoinHandle<()>,
+) {
+    let script = Arc::new(Script {
+        replies: Mutex::new(replies.into()),
+        heard: Mutex::default(),
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = Router::new()
+        .fallback(any(answer))
+        .with_state(script.clone());
+    let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (script, address, task)
+}
+
 /// A server in Guild's place under a path of its own, and this service's
 /// client for it.
 struct Guild {
@@ -172,16 +194,7 @@ impl Guild {
     }
 
     async fn within(replies: Vec<Reply>, within: Duration) -> Self {
-        let script = Arc::new(Script {
-            replies: Mutex::new(replies.into()),
-            heard: Mutex::default(),
-        });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let app = Router::new()
-            .fallback(any(answer))
-            .with_state(script.clone());
-        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let (script, address, task) = serve(replies).await;
         let base = format!("http://{address}/guild/").parse().unwrap();
         let tokens = Arc::new(Tokens::default());
         let client =
@@ -760,3 +773,166 @@ async fn what_is_written_down_names_the_refusal_and_nothing_either_side_sent() {
 
 #[path = "desk_tests.rs"]
 mod desk;
+
+/// A server in the place of Guild and of the identity source this
+/// service asks for its token, for a test elsewhere in this crate that
+/// follows one piece of work to its Agent. This service asks for its
+/// token as it does when deployed, and is given `granted`. The server
+/// then knows this service, lists the share it is asked to as taking
+/// work, has no other work open when it is asked, and gives the work it
+/// is asked for.
+pub(crate) struct WorkingGuild {
+    script: Arc<Script>,
+    client: Arc<GuildAgentDirectory>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for WorkingGuild {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl WorkingGuild {
+    pub(crate) async fn giving(
+        account: (&str, &str),
+        granted: &str,
+        agent_ref: &str,
+        work: Value,
+    ) -> Self {
+        use crate::producer_token::{oauth::ClientCredentialsProvider, TokenAsk};
+        let given = json!({"access_token": granted, "token_type": "Bearer", "expires_in": 3600});
+        let listed = json!({"id": agent_ref, "state": "active"});
+        let replies = vec![
+            reply(200, Some(JSON), given),
+            reply(200, Some(JSON), json!({"items": []})),
+            reply(200, Some(JSON), listed),
+            reply(200, Some(JSON), json!({"items": []})),
+            reply(201, Some(JSON), work),
+        ];
+        let (script, address, task) = serve(replies).await;
+        let origin = format!("http://{address}/").parse().unwrap();
+        let ask = TokenAsk {
+            scope: None,
+            audience: None,
+            user_agent: "CMA-Guild/1",
+            logged_as: "Guild service token refresh",
+        };
+        let (id, proof) = account;
+        let tokens = ClientCredentialsProvider::asking(&origin, id.into(), proof.into(), ask);
+        let base = format!("http://{address}/guild/").parse().unwrap();
+        let within = Duration::from_secs(5);
+        let client =
+            GuildAgentDirectory::build(base, RUNTIME.into(), tokens.unwrap(), within, false);
+        Self {
+            script,
+            client: Arc::new(client.unwrap()),
+            task,
+        }
+    }
+
+    pub(crate) fn client(&self) -> Arc<GuildAgentDirectory> {
+        self.client.clone()
+    }
+
+    /// The id Guild knows this service by.
+    pub(crate) fn runtime_id(&self) -> String {
+        RUNTIME.into()
+    }
+
+    /// Each call it was sent, in order: where to, with which headers,
+    /// and what.
+    pub(crate) fn heard(&self) -> Vec<String> {
+        let heard = self.script.heard.lock().unwrap();
+        let calls = heard.iter().map(|call| {
+            let (address, headers, body) = (&call.address, &call.headers, &call.body);
+            format!("{address} {headers:?} {body}")
+        });
+        calls.collect()
+    }
+}
+
+/// This service's client for a Guild that runs on this machine and takes
+/// `bearer` as the service's sign-in. Only a test reaches a Guild over
+/// plain HTTP, or signs in with something fixed.
+pub(crate) fn local_guild(
+    origin: &str,
+    runtime_id: &str,
+    bearer: &str,
+) -> Arc<GuildAgentDirectory> {
+    struct Fixed(String);
+
+    #[async_trait::async_trait]
+    impl ProducerTokenProvider for Fixed {
+        async fn token(&self) -> Result<ProducerToken, ProducerTokenError> {
+            Ok(ProducerToken::new(self.0.clone()))
+        }
+    }
+
+    let base = format!("{origin}/").parse().unwrap();
+    let fixed = Arc::new(Fixed(bearer.to_owned()));
+    let within = Duration::from_secs(3);
+    let client = GuildAgentDirectory::build(base, runtime_id.to_owned(), fixed, within, false);
+    Arc::new(client.unwrap())
+}
+
+#[tokio::test]
+async fn how_a_listed_agent_stands_is_read_as_this_service_and_only_from_what_guild_says() {
+    let agent = |state: &str| {
+        let agent = json!({"id": GUILD_AGENT, "name": "Not read.", "state": state,
+            "runtime_id": RUNTIME, "owner": {"type": "member", "id": "mem_1"}});
+        reply(200, Some(JSON), agent)
+    };
+    let slow = {
+        let mut slow = refused(429, "rate_limited", json!({}));
+        slow.wait = Some("120".to_owned());
+        slow
+    };
+    let unknown = GuildStanding::Unknown(None);
+    for (said, expected) in [
+        (agent("active"), GuildStanding::Listed),
+        (agent("paused"), GuildStanding::Listed),
+        // Guild took it off its list, whoever asked it to.
+        (agent("archived"), GuildStanding::Removed),
+        // A state Guild adds later is no answer, and neither is an
+        // answer that names none.
+        (agent("suspended"), unknown),
+        (reply(200, Some(JSON), json!({"id": GUILD_AGENT})), unknown),
+        (reply(200, Some(JSON), "not json"), unknown),
+        (reply(204, None, ""), unknown),
+        // A workspace this service is not connected to reads to it as
+        // one that is not there.
+        (
+            refused(404, "not_found", json!({})),
+            GuildStanding::NotConnected,
+        ),
+        (refused(403, "forbidden", json!({})), unknown),
+        (
+            refused(409, "invalid_state", json!({"current": "stopped"})),
+            unknown,
+        ),
+        (refused(503, "unavailable", json!({})), unknown),
+        (slow, GuildStanding::Unknown(Some(Duration::from_secs(120)))),
+    ] {
+        let guild = Guild::answering(vec![said]).await;
+        let stands = guild.client.standing(WORKSPACE, GUILD_AGENT).await;
+        assert_eq!(stands, expected);
+        let heard = guild.script.heard.lock().unwrap();
+        assert_eq!(heard.len(), 1);
+        let call = &heard[0];
+        let address = format!("/guild/v1/workspaces/{WORKSPACE}/agents/{GUILD_AGENT}");
+        assert_eq!(
+            (&call.method, call.address.as_str()),
+            (&Asked::GET, address.as_str())
+        );
+        // As the service itself, which Guild lets read a workspace it is
+        // connected to.
+        assert_eq!(call.headers["acting-as"], RUNTIME);
+        assert!(call.body.is_empty());
+    }
+
+    // An id that would reach outside its place is not asked about.
+    let guild = Guild::answering(vec![]).await;
+    assert_eq!(guild.client.standing(WORKSPACE, "..").await, unknown);
+    assert_eq!(guild.calls(), 0);
+}

@@ -121,6 +121,7 @@ impl Process {
             self.launches.clone(),
             Arc::new(turns),
             Arc::new(Plain),
+            Arc::new(self.store.guild_registrations()),
         )
     }
 }
@@ -350,3 +351,6 @@ async fn work_whose_answer_is_kept_in_the_older_form_is_given_up_with_the_same_a
     let heard = carried("guild_run_older", false).await;
     assert_eq!(heard, [told()]);
 }
+
+#[path = "guild_launch_secret_tests.rs"]
+mod secrets;

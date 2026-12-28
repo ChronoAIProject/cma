@@ -7,6 +7,7 @@ use crate::{
         },
         work::{
             desk::{GuildEndAnswer, GuildEnding, GuildOpenWork, GuildTakeRefusal},
+            registration::InMemoryGuildRegistrationStore,
             runs::{GuildTokens, InMemoryGuildRunStore, KEEP_SECONDS},
             turns::{GuildTurnAnswer, GuildTurnLeft},
         },
@@ -20,6 +21,9 @@ use std::{
     sync::Mutex,
     time::UNIX_EPOCH,
 };
+
+#[path = "runner_intake_tests.rs"]
+mod intake;
 
 const NOW: &str = "2026-12-25T10:00:00Z";
 const WORKSPACE: &str = "gws_alpha";
@@ -361,6 +365,7 @@ impl GuildWorkLaunches for Launches {
             stop: None,
             grant_ended: false,
             finish: None,
+            held_up: false,
         };
         records.insert(use_key.to_owned(), outcome);
         Ok(record)
@@ -401,6 +406,7 @@ impl GuildWorkLaunches for Launches {
             stop: None,
             grant_ended: false,
             finish: None,
+            held_up: false,
         };
         records.insert(use_key.to_owned(), outcome);
         Ok(record)
@@ -469,6 +475,9 @@ impl GuildScreen for Screen {
 /// read and write.
 struct World {
     rows: Arc<InMemoryGuildRunStore>,
+    /// What the workspace was told of the share. Empty unless a test
+    /// lists the share.
+    roster: Arc<InMemoryGuildRegistrationStore>,
     desk: Arc<Desk>,
     launches: Arc<Launches>,
     turns: Arc<Turns>,
@@ -482,6 +491,7 @@ impl World {
         let desk = Arc::new(Desk::default());
         let world = Self {
             rows: Arc::default(),
+            roster: Arc::default(),
             launches: Arc::new(Launches::new(&share, desk.clone())),
             desk,
             turns: Arc::new(Turns(Mutex::new(Err(GuildShareError::Unavailable)))),
@@ -500,6 +510,7 @@ impl World {
             self.launches.clone(),
             self.turns.clone(),
             self.screen.clone(),
+            self.roster.clone(),
         )
     }
 
