@@ -1,4 +1,5 @@
 """Regression cases for fixed-value registration and replay evidence."""
+from copy import deepcopy
 import difflib
 import json
 from pathlib import Path
@@ -12,8 +13,8 @@ from mutation_assertions import (
     CORE_MACROS, AssertionSite, assertion_origin, assertion_site, has_clippy_condition,
 )
 from mutation_paths import Package
-from mutation_replay import Replay, original_edit, tree_hashes, verify_original_error
-from mutation_values import FILENAME, MARKER, expression, read_controls, sha256
+from mutation_replay import Replay, matching_diagnostic, original_edit, tree_hashes, verify_original_error
+from mutation_values import FILENAME, MARKER, expression, read_controls, sha256, supported
 from refusals import Refusal
 
 
@@ -35,6 +36,81 @@ def candidate():
         "function": {"function_name": "bounds", "return_type": "-> Bounds", "span": span((1, 1), (3, 2))},
         "span": span((2, 5), (2, 24)),
     }
+
+
+class UnitResultCandidates(unittest.TestCase):
+    """Only the pinned whole-body edits and their own compiler locations qualify."""
+
+    def example(self, method):
+        alias = "Reply"
+        callee = alias + "::" + method
+        expression = "[()]" if method == "from_iter" else "()"
+        generated = f"{callee}({expression})"
+        lines = ["fn handle() -> Reply<()> {", f"    {generated}{MARKER}", "}"]
+        mutant = candidate()
+        mutant["replacement"] = generated
+        mutant["function"]["return_type"] = "-> Reply<()>"
+        mutant["name"] = f"{FILE}:2:5: replace handle -> Reply<()> with {generated}"
+
+        def site(token, label, primary, line=2, start=0):
+            source = lines[line - 1]
+            first = source.index(token, start) + 1
+            end = first + len(token)
+            return dict(file_name=FILE, is_primary=primary, expansion=None, label=label,
+                        line_start=line, line_end=line, column_start=first, column_end=end,
+                        text=[dict(text=source, highlight_start=first, highlight_end=end)])
+
+        if method == "new":
+            code = "E0599"
+            text = ("no variant, associated function, or constant named `new` found for enum "
+                    "`Result<T, E>` in the current scope")
+            spans = [site("new", "variant, associated function, or constant not found in `Result<_, Fault>`", True)]
+        elif method == "from_iter":
+            code = "E0271"
+            text = "type mismatch resolving `<[(); 1] as IntoIterator>::Item == Result<_, Fault>`"
+            spans = [site(expression, "expected `Result<_, Fault>`, found `()`", True),
+                     site(callee, "required by a bound introduced by this call", False)]
+        else:
+            code = "E0308"
+            text = "mismatched types"
+            spans = [site(expression, "expected `Result<(), Fault>`, found `()`", True),
+                     site(callee, "arguments to this function are incorrect", False),
+                     site("Reply<()>", "this return type influences the call expression's return type", False, 1)]
+        return dict(code=dict(code=code), message=text, spans=spans), mutant, lines
+
+    def test_generated_units_are_eligible_for_a_registered_replay_only(self):
+        for method in ("new", "from", "from_iter"):
+            message, mutant, lines = self.example(method)
+            with self.subTest(method=method):
+                self.assertTrue(supported(mutant["replacement"]))
+                self.assertTrue(matching_diagnostic(message, mutant, lines))
+        for expr in ("Reply::from(0)", "Reply::from_iter([])", "Reply::new((1,))", "Reply::from(f())"):
+            self.assertFalse(supported(expr))
+
+    def test_unrelated_type_or_constructor_errors_are_refused(self):
+        for method in ("new", "from", "from_iter"):
+            msg, mutant, lines = self.example(method)
+            for change in (dict(genre="BinaryOperator"), dict(function=dict(mutant["function"], return_type="-> Other<()>")),
+                           dict(function=dict(mutant["function"], return_type="-> Reply<u8>"))):
+                with self.subTest(method=method, change=change):
+                    self.assertFalse(matching_diagnostic(msg, dict(mutant, **change), lines))
+            for change in (dict(message="unrelated error"), dict(code=dict(code="E0277")),
+                           dict(spans=[]), dict(spans=msg["spans"] * 2)):
+                self.assertFalse(matching_diagnostic(dict(msg, **change), mutant, lines))
+            for index, original in enumerate(msg["spans"]):
+                for change in (dict(label="expected `Other`, found `()`"), dict(line_start=0), dict(column_end=1),
+                               dict(file_name="other.rs"), dict(expansion={}), dict(text=[]),
+                               dict(line_end=True), dict(column_start=False),
+                               dict(is_primary=not original["is_primary"])):
+                    spans = list(msg["spans"])
+                    spans[index] = dict(original, **change)
+                    with self.subTest(method=method, index=index, change=change):
+                        self.assertFalse(matching_diagnostic(dict(msg, spans=spans), mutant, lines))
+                self.assertFalse(matching_diagnostic(
+                    dict(msg, spans=msg["spans"][:index] + msg["spans"][index + 1:]), mutant, lines))
+            stale = lines.copy()
+            stale[1] = stale[1].replace("Reply", "Other")
+            self.assertFalse(matching_diagnostic(msg, mutant, stale))
 
 
 class FixedValues(unittest.TestCase):
@@ -195,31 +271,86 @@ class OriginalEvidence(unittest.TestCase):
             SOURCE.splitlines(True), self.original.splitlines(True), FILE, f"replace bounds -> Bounds with {GENERATED}",
         ))
         self.manifest = Path("/scratch/api/crates/sample/Cargo.toml")
+        self.target = {"name": "custom_lib", "kind": ["lib"], "src_path": str(self.manifest.parent / "src/lib.rs")}
+        byte = len(self.original.split("\n")[0].encode()) + 5
         self.error = {
+            "target": self.target, "package_id": "sample-id",
             "reason": "compiler-message", "manifest_path": str(self.manifest), "message": {
                 "level": "error", "code": {"code": "E0277"},
                 "message": "the trait bound `Bounds: Default` is not satisfied",
                 "spans": [{
                     "is_primary": True, "file_name": FILE, "expansion": None,
+                    "byte_start": byte, "byte_end": byte + len(GENERATED),
                     "line_start": 2, "line_end": 2, "column_start": 5, "column_end": 23,
                     "text": [{"text": f"    {GENERATED}{MARKER}", "highlight_start": 5, "highlight_end": 23}],
                 }],
             },
         }
 
-    def verify(self, *messages, prose="", finished=True):
+    def verify(self, *messages, prose="", finished=True, replay=None):
         prefix = f"\n*** {NAME}\n\n*** mutation diff:\n{self.diff}\n\n*** {' '.join(COMMAND)}\n"
         rows = [*messages]
         if finished:
             rows.append({"reason": "build-finished", "success": False})
         log = prefix + "".join(json.dumps(row) + "\n" for row in rows) + prose + "\n*** result: Failure(101)\n"
-        return verify_original_error(log, self.diff, self.mutant, self.original, self.manifest, COMMAND)
+        if replay is None:
+            replay = [self.error, {"reason": "build-finished", "success": False}]
+        return verify_original_error(log, self.diff, self.mutant, self.original, self.manifest, COMMAND, replay)
 
     def test_exact_body_and_structured_compiler_error(self):
         after, first, last = original_edit(self.mutant, self.function, SOURCE, self.diff)
         self.assertEqual(after, self.original)
         self.assertEqual(SOURCE[first:last], "bounds_from_input()")
         self.assertEqual(self.verify(self.error), ["E0277"])
+
+    def test_diagnostics_must_match_an_independent_build_of_the_same_edit(self):
+        finished = {"reason": "build-finished", "success": False}
+        altered = deepcopy(self.error)
+        altered["message"]["message"] = "the trait bound `Other: Default` is not satisfied"
+        changed_label = deepcopy(self.error)
+        changed_label["message"]["spans"][0]["label"] = "a different label"
+        for changed in (
+            altered, changed_label, dict(self.error, package_id="other"),
+            dict(self.error, target=dict(self.target, name="other")),
+            dict(self.error, target=dict(self.target, kind=["test"])),
+            dict(self.error, target=dict(self.target, src_path="/outside.rs")),
+        ):
+            with self.subTest(event=changed):
+                for first, second in ((self.error, changed), (changed, self.error)):
+                    with self.assertRaises(Refusal) as error:
+                        self.verify(first, replay=[second, finished])
+                    self.assertEqual(error.exception.code, "MUT-BUILD")
+
+    def test_incomplete_successful_and_duplicate_failure_records_refuse(self):
+        finished = {"reason": "build-finished", "success": False}
+        for repeat in ([], [self.error], [finished], [self.error, dict(finished, success=True)],
+                       [self.error, self.error, finished], [self.error, finished, finished]):
+            with self.subTest(repeat=repeat), self.assertRaises(Refusal) as error:
+                self.verify(self.error, replay=repeat)
+            self.assertEqual(error.exception.code, "MUT-BUILD")
+        with self.assertRaises(Refusal):
+            self.verify(self.error, self.error, replay=[self.error, self.error, finished])
+
+    def test_source_offsets_are_utf8_bytes_in_both_builds(self):
+        self.original = self.original.replace("    Default", " β  Default")
+        error = deepcopy(self.error)
+        site = error["message"]["spans"][0]
+        site["text"][0]["text"] = self.original.split("\n")[1]
+        finish = {"reason": "build-finished", "success": False}
+        for key in ("byte_start", "byte_end"):
+            site[key] += 1
+        self.assertEqual(self.verify(error, replay=[error, finish]), ["E0277"])
+        for key in ("byte_start", "byte_end"):
+            for value in (None, False, site[key] - 1, float(site[key])):
+                invalid = deepcopy(error)
+                span = invalid["message"]["spans"][0]
+                if value is None:
+                    del span[key]
+                else:
+                    span[key] = value
+                with self.subTest(key=key, value=value), self.assertRaises(Refusal) as failure:
+                    self.verify(invalid, replay=[invalid, finish])
+                self.assertEqual(failure.exception.code, "MUT-BUILD")
 
     def test_stale_diff_and_nested_source_refuse(self):
         for function, diff in (

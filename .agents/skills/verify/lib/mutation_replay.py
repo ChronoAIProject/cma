@@ -15,7 +15,7 @@ from mutation_assertions import (
     ASSERTION_METHODS, RUSTC_COMMIT, assertion_origin, assertion_site, has_clippy_condition,
 )
 from mutation_paths import Package, safe_path
-from mutation_values import MARKER, apply_original_diff, constructor, offsets, sha256
+from mutation_values import MARKER, PATH, apply_original_diff, constructor, offsets, sha256
 from mutations import (
     BUILD_SECONDS, TEST_SECONDS, command_output, coordinates, load_json,
     read_output, require, scenario_log_path, test_output,
@@ -65,6 +65,62 @@ def original_edit(mutant, function, source, raw_diff):
     return original, before, after
 
 
+def unit_result_diagnostic(message, mutant, lines, alias, method, code):
+    """Bind a guessed constructor on an alias of Result<(), E> to its own rustc spans."""
+    (line, column), _ = coordinates(mutant["span"], mutant["name"])
+    signature = alias + "<()>"
+    callee = alias + "::" + method
+    spans = message.get("spans")
+    if not (mutant["genre"] == "FnValue" and mutant["function"]["return_type"] == "-> " + signature
+            and 1 <= line <= len(lines) and lines[line - 1].startswith(mutant["replacement"] + MARKER, column - 1)
+            and isinstance(spans, list) and spans and all(isinstance(span, dict) for span in spans)):
+        return False
+
+    def matches(span, row, first, token, primary, label):
+        for field in ("line_start", "line_end", "column_start", "column_end"):
+            if type(span.get(field)) is not int:
+                return False
+        last = first + len(token)
+        return (1 <= row <= len(lines) and first > 0 and lines[row - 1][first - 1:last - 1] == token
+                and span.get("is_primary") is primary and span.get("label") == label
+                and span.get("file_name") == mutant["file"] and span.get("expansion", False) is None
+                and span.get("line_start") == span.get("line_end") == row
+                and span.get("column_start") == first and span.get("column_end") == last
+                and span.get("text") == [{"text": lines[row - 1], "highlight_start": first, "highlight_end": last}])
+
+    text = message["message"]
+    label = spans[0].get("label")
+    if not isinstance(label, str):
+        return False
+    if method == "new":
+        description = rf"variant, associated function, or constant not found in `Result<_, {PATH}>`"
+        return (code == "E0599" and len(spans) == 1
+                and text == "no variant, associated function, or constant named `new` found for enum "
+                            "`Result<T, E>` in the current scope"
+                and re.fullmatch(description, label) is not None
+                and matches(spans[0], line, column + len(alias) + 2, method, True, label))
+
+    arg = column + len(callee) + 1
+    if method == "from_iter":
+        target = re.fullmatch(rf"expected `(Result<_, {PATH}>)`, found `\(\)`", label)
+        return (code == "E0271" and len(spans) == 2 and target is not None
+                and text == f"type mismatch resolving `<[(); 1] as IntoIterator>::Item == {target[1]}`"
+                and matches(spans[0], line, arg, "[()]", True, label)
+                and matches(spans[1], line, column, callee, False, "required by a bound introduced by this call"))
+
+    if method != "from" or code != "E0308" or text != "mismatched types" or len(spans) != 3:
+        return False
+    (fn_line, _), _ = coordinates(mutant["function"]["span"], mutant["name"])
+    row, first = spans[2].get("line_start"), spans[2].get("column_start")
+    return (type(row) is int and type(first) is int and fn_line <= row <= line
+            and (row < line or first + len(signature) < column)
+            and re.fullmatch(rf"expected `Result<\(\), {PATH}>`, found `\(\)`", label) is not None
+            and matches(spans[0], line, arg, "()", True, label)
+            and matches(spans[1], line, column, callee, False, "arguments to this function are incorrect")
+            and matches(spans[2], row, first, signature, False,
+                        "this return type influences the call expression's return type"))
+
+
 def matching_diagnostic(message, mutant, lines):
     code = message.get("code")
     code = code.get("code") if isinstance(code, dict) else None
@@ -73,6 +129,8 @@ def matching_diagnostic(message, mutant, lines):
         return False
     generated = mutant["replacement"]
     missing = constructor(generated)
+    if missing and generated.endswith(("(())", "([()])")):
+        return unit_result_diagnostic(message, mutant, lines, *missing, code)
     if code == "E0277" and "Default::default()" in generated and MISSING_DEFAULT.fullmatch(text):
         token = "Default::default()"
     elif (code == "E0599" and missing and text.startswith("no ")
@@ -117,7 +175,56 @@ def is_build_finished(messages, success):
             and finished[0]["success"] is success)
 
 
-def verify_original_error(log, raw_diff, mutant, original, manifest, argv):
+def exact_bytes(span, lines):
+    """Check Rust's byte range independently of its character columns."""
+    if not isinstance(span, dict) or type(span.get("is_primary")) is not bool:
+        return False
+    for key in ("line_start", "line_end", "column_start", "column_end", "byte_start", "byte_end"):
+        if type(span.get(key)) is not int:
+            return False
+    row = span["line_start"]
+    start, end = span["column_start"], span["column_end"]
+    if not (1 <= row <= len(lines) and row == span["line_end"] and 1 <= start < end <= len(lines[row - 1]) + 1):
+        return False
+    offset = sum(len(line.encode("utf-8")) + 1 for line in lines[:row - 1])
+    actual = lines[row - 1]
+    return (offset + len(actual[:start - 1].encode("utf-8")) == span["byte_start"]
+            and offset + len(actual[:end - 1].encode("utf-8")) == span["byte_end"])
+
+
+def rejected_edits(messages, mutant, lines, manifest):
+    name = mutant["name"]
+    build_requirement(is_build_finished(messages, False), name,
+                      "the original build has no complete compiler failure receipt")
+    errors = {}
+    for row in messages:
+        if row.get("reason") != "compiler-message":
+            continue
+        message = row.get("message")
+        build_requirement(isinstance(message, dict) and message.get("level") in (
+            "error", "warning", "note", "help", "failure-note",
+        ), name, "invalid compiler diagnostic")
+        if message["level"] != "error":
+            continue
+        target = row.get("target")
+        package = row.get("package_id")
+        build_requirement(
+            row.get("manifest_path") == str(manifest) and isinstance(package, str) and package
+            and isinstance(target, dict) and isinstance(target.get("name"), str) and target["name"]
+            and isinstance(target.get("src_path"), str) and target["src_path"]
+            and matching_diagnostic(message, mutant, lines)
+            and all(exact_bytes(span, lines) for span in message["spans"]),
+            name, "rustc did not exclusively reject the registered default or constructor in this edit",
+        )
+        primary, = (span for span in message["spans"] if span["is_primary"] is True)
+        location = primary["byte_start"], primary["byte_end"]
+        build_requirement(location not in errors, name, "duplicate compiler error at the generated expression")
+        errors[location] = (package, target, message["code"]["code"], message["message"], message["spans"])
+    build_requirement(errors, name, "the generated edit has no compiler error")
+    return errors
+
+
+def verify_original_error(log, raw_diff, mutant, original, manifest, argv, repeated):
     name = mutant["name"]
     prefix = f"\n*** {name}\n\n*** mutation diff:\n{raw_diff}\n\n*** {' '.join(argv)}\n"
     footer = "\n*** result: Failure(101)\n"
@@ -129,25 +236,11 @@ def verify_original_error(log, raw_diff, mutant, original, manifest, argv):
         r"\s*(?:SIG[A-Z0-9]+|OOM|ABORT|TIMEOUT|TERMINATING)\b)", build,
     ), name, "the original build reported an infrastructure or unrelated error")
     messages = read_build_messages(build, name)
-    build_requirement(is_build_finished(messages, False), name,
-                      "the original build has no complete compiler failure receipt")
-    errors = []
-    for row in messages:
-        if row.get("reason") != "compiler-message":
-            continue
-        message = row.get("message")
-        build_requirement(isinstance(message, dict) and message.get("level") in (
-            "error", "warning", "note", "help", "failure-note",
-        ), name, "invalid compiler diagnostic")
-        if message.get("level") == "error":
-            errors.append(row)
     lines = original.split("\n")
-    build_requirement(
-        errors and all(row.get("manifest_path") == str(manifest)
-                       and matching_diagnostic(row["message"], mutant, lines) for row in errors),
-        name, "rustc did not exclusively reject missing Default or a missing constructor in this edit",
-    )
-    return [row["message"]["code"]["code"] for row in errors]
+    errors = rejected_edits(messages, mutant, lines, manifest)
+    replay = rejected_edits(repeated, mutant, lines, manifest)
+    build_requirement(errors == replay, name, "the original compiler errors did not reproduce on the same target")
+    return [errors[site][2] for site in sorted(errors)]
 
 
 def tree_hashes(root, deadline):
@@ -416,7 +509,6 @@ class Replay:
         argv = outcome["phase_results"][0]["argv"]
         require(argv == self.baseline_build_argv,
                 "MUT-OUTPUT", f"{label}: original build command differs from baseline")
-        diagnostics = verify_original_error(log, raw_diff, mutant, original, self.manifest, argv)
         replacement = source[:before] + control.expression + source[after:]
         build_requirement(replacement != source and control.expression != mutant["replacement"],
                           label, "replacement changes no source")
@@ -431,7 +523,7 @@ class Replay:
             "evidence_dir": folder.name, "generated_status": "MUT-BUILD",
             "source_sha256": sha256(source), "function_sha256": control.function_sha256,
             "original_diff": outcome["diff_path"], "original_log": outcome["log_path"],
-            "original_diagnostics": diagnostics, "replacement": control.expression,
+            "replacement": control.expression,
             "parameter_indices": list(control.parameter_indices),
             "replacement_diff_sha256": sha256(diff), "reason": control.reason, "expected_test": control.test,
         }
@@ -439,6 +531,19 @@ class Replay:
         expected = dict(self.snapshot)
         expected[Path(mutant["file"])] = sha256(replacement)
         try:
+            # Rebuild the generator's exact invalid body before trying the registered value.
+            # This binds the reported target and the resolved types to the same compiler.
+            generated = dict(self.snapshot)
+            generated[Path(mutant["file"])] = sha256(original)
+            path.write_bytes(original.encode("utf-8"))
+            self.check_copy(generated)
+            status = self.phase(self.build_args, folder, "original-build", BUILD_SECONDS, receipt)
+            self.check_copy(generated)
+            build_requirement(status == 101, label, f"original edit did not reproduce its build failure (exit {status})")
+            repeated = read_build_messages(read_output(folder / "original-build.stdout", label), label)
+            receipt["original_diagnostics"] = verify_original_error(
+                log, raw_diff, mutant, original, self.manifest, argv, repeated,
+            )
             path.write_bytes(replacement.encode("utf-8"))
             self.check_copy(expected)
             build = self.phase(self.build_args, folder, "build", BUILD_SECONDS, receipt)

@@ -70,8 +70,19 @@ other Rust expressions that can construct the same value with different text.
 The runner requires one inventoried function, an exact original whole-body diff
 and a structured rustc diagnostic at the generated expression. It recognizes
 missing `Default` and missing `new`, `from` and `from_iter` for the supported
-generated expressions. It refuses other diagnostics. Registration adds at most
-32 single-body replays. Each build and test inherits the campaign watchdog and
+generated expressions. For a return type like `Reply<()>` defined by
+`type Reply<T> = Result<T, E>;`
+with a named error type, the tool may also generate `Reply::new(())`,
+`Reply::from(())` and `Reply::from_iter([()])`. Register each reported
+expression separately. These unit arguments require the exact diagnostic
+for a missing Result constructor or a mismatched unit argument, including
+the compiler locations for that call. Other type errors remain refusals.
+The runner first rebuilds each registered generated edit in the isolated copy.
+It compares the target, package identity, error messages, source spans and UTF-8
+byte offsets to the original compiler report. A missing, repeated or different
+error stops the replay before the replacement value is tested.
+
+Registration adds at most 32 single-body replays. Each build and test inherits the campaign watchdog and
 deadline. A compiled replacement must fail an assertion in the named
 integration test. The reported location must match an `assert!`, `assert_eq!`,
 or `assert_ne!` invocation or its debug form in the unchanged test source.

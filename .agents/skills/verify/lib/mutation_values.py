@@ -22,9 +22,9 @@ KEYWORDS = frozenset("""
 DEFAULT = "Default::default()"
 CONSTRUCTOR = re.compile(rf"(?P<type>{PATH})::(?P<method>new|from|from_iter)(?P<args>\(.*\))")
 CONSTRUCTOR_ARGS = {
-    "new": ("()", f"({DEFAULT})"),
-    "from": (f"({DEFAULT})",),
-    "from_iter": (f"([{DEFAULT}])",),
+    "new": ("(())", "()", f"({DEFAULT})"),
+    "from": ("(())", f"({DEFAULT})"),
+    "from_iter": ("([()])", f"([{DEFAULT}])"),
 }
 
 OPTION = "::core::option::Option::"
