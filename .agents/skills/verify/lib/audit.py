@@ -14,11 +14,27 @@ BLOCKED = "cannot be stated in this tool"
 CLAIM = "statement"
 WRAPPER = "proved by core"
 MARKS = {"proved", CLAIM, OPEN, BLOCKED, WRAPPER, "no decision"}
-SKIP = re.compile(
-    r"\b(?:admit|assume\w*|axiom|trusted"
+# Verus parses assume and assume_specification as exact keywords. Match their
+# builtin, ghost constructors, and verifier attributes by complete spelling too.
+ASSUMPTION_NAMES = {
+    "assume",
+    "assume_",
+    "assume_compatibility_with_trait_spec",
+    "assume_external_impl",
+    "assume_new",
+    "assume_new_fallback",
+    "assume_specification",
+    "assume_termination",
+    "assume_unsupported_attributes",
+}
+OTHER_UNCHECKED = (
+    r"admit|axiom|trusted"
     r"|external(?:_body|_fn_specification|_type_specification|_trait_specification|_trait_extension|_derive)?"
-    r"|ignore|exec_allows_no_decreases_clause)\b"
+    r"|ignore|exec_allows_no_decreases_clause"
 )
+UNCHECKED_NAME = re.compile(OTHER_UNCHECKED)
+# Source paths have a separate conservative text check.
+UNCHECKED_PATH = re.compile(rf"\b(?:assume\w*|{OTHER_UNCHECKED})\b")
 
 TRIVIA = {"WHITESPACE", "COMMENT", "OUTER_DOC_COMMENT", "INNER_DOC_COMMENT"}
 DELIMITERS = {"(": ")", "[": "]", "{": "}"}
@@ -130,7 +146,7 @@ def string_values(path, significant, macro_flags):
 
 
 def check_path_text(path, name):
-    bad = SKIP.search(name) if isinstance(name, str) else None
+    bad = UNCHECKED_PATH.search(name) if isinstance(name, str) else None
     require(not bad, "INV-UNCHECKED", f"unchecked item in {path} near {bad and bad[0]}")
 
 
@@ -264,7 +280,8 @@ def check_tokens(path, source, files, is_client):
     spelling = [text.removeprefix("r#") if token["kind"] == "IDENT" else text
                 for text, token in zip(raw, significant)]
     bad = next((text for text, token in zip(spelling, significant)
-                if token["kind"] == "IDENT" and SKIP.fullmatch(text)), None)
+                if token["kind"] == "IDENT"
+                and (text in ASSUMPTION_NAMES or UNCHECKED_NAME.fullmatch(text))), None)
     require(not bad, "INV-UNCHECKED", f"unchecked item in {path} near {bad}")
     values = string_values(path, significant, macro_flags)
     siblings = set(sibling_module_values(tree, path, files))
