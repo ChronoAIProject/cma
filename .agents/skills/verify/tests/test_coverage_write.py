@@ -1,6 +1,7 @@
 """Exercise coverage writes with local packages and real filesystem changes."""
 
 from contextlib import redirect_stderr, redirect_stdout
+import csv
 import errno
 from io import StringIO
 import os
@@ -12,10 +13,66 @@ import unittest
 from unittest.mock import patch
 
 from audit import CLAIM
-from generate import replace
+from catalog import compare_logic, coverage
+from generate import compare, render, replace
 import pipeline
 from proof_pipeline import Session
 from refusals import Refusal
+
+
+class CoverageRenderTests(unittest.TestCase):
+    header = (b"function\tfile\tdecision\tstatus\treason\tpredicate\tclient\tcontrol\t"
+              b"category\tcrates\tboundary\tkind\n")
+
+    def test_render_quotes_only_empty_final_fields(self):
+        row = dict(function="grove::total", file="lib.rs", decision='Keep "total"\tfirst\t\nthen compare.',
+                   status="proved", reason="Résumé", predicate="total_rule", client="caller",
+                   control="total_rule", category="proof", crates="grove", boundary="")
+        prefix = (b'grove::total\tlib.rs\t"Keep ""total""\tfirst\t\nthen compare."\tproved\t'
+                  b'R\xc3\xa9sum\xc3\xa9\ttotal_rule\tcaller\ttotal_rule\tproof\tgrove\t\t')
+        cases = [({"kind": "deciding"}, b"deciding\n", "deciding"),
+                 ({"kind": ""}, b'""\n', ""),
+                 ({}, b'""\n', ""),
+                 ({"kind": None}, b'""\n', ""),
+                 ({"kind": '"'}, b'""""\n', '"')]
+
+        text = render(dict(row, **extra) for extra, _, _ in cases)
+        self.assertEqual(text.encode(), self.header + b"".join(prefix + suffix for _, suffix, _ in cases))
+        self.assertEqual(list(csv.DictReader(StringIO(text), delimiter="\t")),
+                         [dict(row, kind=value) for _, _, value in cases])
+        self.assertEqual(render([]).encode(), self.header)
+
+    def test_legacy_logic_is_readable_and_proof_comparison_uses_canonical_bytes(self):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        crate = root / "grove"
+        saved = crate / "formal/coverage.tsv"
+        saved.parent.mkdir(parents=True)
+        logic = root / "logic.tsv"
+        rows = [dict(function="grove::label", file="lib.rs", decision="Source marker missing", status="unmarked",
+                     reason="Inherited without a source marker", predicate="", client="", control="",
+                     category="unmarked", crates="grove", boundary="", kind="")]
+        prefix = (b"grove::label\tlib.rs\tSource marker missing\tunmarked\tInherited without a source marker"
+                  b"\t\t\t\tunmarked\tgrove\t\t")
+        legacy = self.header + prefix + b"\n"
+        saved.write_bytes(legacy)
+        logic.write_bytes(legacy)
+        context = dict(root=root, package_name="grove")
+
+        self.assertEqual(coverage(crate, package_name="grove", current_format=True), rows)
+        compare_logic(logic, rows)
+        compare(crate, rows, static=True, **context)
+        with redirect_stdout(StringIO()), self.assertRaises(Refusal) as failure:
+            compare(crate, rows, **context)
+        self.assertEqual(failure.exception.code, "TABLE-STALE")
+        self.assertEqual(saved.read_bytes(), legacy)
+
+        with redirect_stdout(StringIO()):
+            replace(crate, rows)
+        self.assertEqual(saved.read_bytes(), self.header + prefix + b'""\n')
+        self.assertEqual(coverage(crate, package_name="grove", current_format=True), rows)
+        compare_logic(logic, rows)
+        compare(crate, rows, static=True, **context)
+        compare(crate, rows, **context)
 
 
 class CoverageWriteTests(unittest.TestCase):
