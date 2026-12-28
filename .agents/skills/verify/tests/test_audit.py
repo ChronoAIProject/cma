@@ -59,6 +59,47 @@ verus! { exec fn label() -> &'static str { "external" } }
             with self.subTest(source=source):
                 self.scan(source, code="INV-UNCHECKED")
 
+    def test_ordinary_identifiers_can_start_with_assume(self):
+        self.scan('''
+use library::{assume_ready as check, r#assume_color};
+fn ordinary() {
+    check();
+    assume_color();
+    library::Shape::assume_new_value();
+    library::assume_label!("assume");
+    library::assume量();
+    library::assume\u0301();
+}
+verus! { proof fn distinguish() { assume_specification_notes(); } }
+''')
+
+    def test_assumption_keywords_and_builtins_are_refused_in_all_token_contexts(self):
+        for source in (
+            "verus! { proof fn check() { assume(false); } }",
+            "verus! { pub assume_specification [<Shape as Builder>::build]() ensures true; }",
+            "proof! { ::verus_builtin::r#assume_(false); }",
+            "use vstd::{prelude::{r#assume_ as vérifier}}; fn check() { vérifier(false); }",
+            "pub use vstd::prelude::assume_ as shortcut;",
+            "use vstd::prelude::*; fn check() { assume_(false); }",
+            "vstd::prelude::r#assume /* gap */ ![false];",
+            "outer! { nested! { r#assume_(false); } }",
+            "fn check() { Ghost::<bool>::assume_new(); }",
+            "fn check() { Tracked::<bool>::r#assume_new_fallback(|| false); }",
+        ):
+            with self.subTest(source=source):
+                self.scan(source, code="INV-UNCHECKED")
+
+    def test_assumption_and_external_attributes_are_refused_inside_macro_tokens(self):
+        for name in (
+            "assume_compatibility_with_trait_spec", "assume_external_impl",
+            "assume_termination", "assume_unsupported_attributes",
+            "external", "external_body", "external_fn_specification", "external_type_specification",
+            "external_trait_specification", "external_trait_extension", "external_derive",
+        ):
+            with self.subTest(name=name):
+                self.scan(f"verus! {{ #[cfg_attr(verus_keep_ghost, verifier::r#{name})] fn check() {{}} }}",
+                          code="INV-UNCHECKED")
+
     def test_checks_nested_sources_and_both_client_layouts(self):
         self.scan("fn check() { admit(); }", path="src/part/edge_tests.rs", code="INV-UNCHECKED")
         self.write("src/part/edge_tests.rs", "fn check() {}")
@@ -79,6 +120,8 @@ verus! { exec fn label() -> &'static str { "external" } }
                 self.scan(source, code="INV-CFG")
         self.scan('#[path = "../external.rs"] mod redirected;', code="INV-UNCHECKED")
         self.scan('include!("../external.rs");', code="INV-UNCHECKED")
+        self.scan('#[path = "../assume_notes.rs"] mod redirected;', code="INV-UNCHECKED")
+        self.scan('include!("../assume_notes.rs");', code="INV-UNCHECKED")
         self.write("src/normal.rs", "fn check() {}")
         self.scan("mod normal;")
 
