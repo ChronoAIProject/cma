@@ -1,13 +1,17 @@
 use super::*;
 use EdgeKind::*;
-use Service::*;
+const FLORIST: &str = "florist";
+const NURSERY: &str = "nursery";
+const RUNTIME: &str = "runtime";
+const SHARED: &str = "shared";
+const INTEGRATION: &str = "integration";
 
-fn row(name: &str, service: Service, layer: &str, allow: &[&str]) -> Package {
+fn row(name: &str, service: &str, layer: &str, allow: &[&str]) -> Package {
     Package {
         name: name.into(),
         id: name.into(),
         manifest: format!("{name}/Cargo.toml"),
-        service,
+        service: service.into(),
         layer: layer.into(),
         allow: allow.iter().map(|s| s.to_string()).collect(),
         leaf: false,
@@ -46,6 +50,7 @@ fn fixture(packages: Vec<Package>, edges: Vec<Edge>) -> (Workspace, Policy) {
             .collect(),
         edges,
         features: BTreeMap::new(),
+        test_suites: BTreeSet::new(),
     };
     let policy = Policy {
         schema_version: 1,
@@ -55,7 +60,23 @@ fn fixture(packages: Vec<Package>, edges: Vec<Edge>) -> (Workspace, Policy) {
             ("core".into(), vec!["adapter".into()]),
             ("adapter".into(), vec![]),
         ]),
-        isolated_services: vec![[AgentManager, EventGateway]],
+        isolated_services: vec![[FLORIST.into(), NURSERY.into()]],
+        services: BTreeMap::from([
+            (
+                FLORIST.into(),
+                ServicePolicy {
+                    direct_edge_rule: DirectEdgeRule::HelperEdge,
+                    allowed_self_dev: vec![],
+                },
+            ),
+            (
+                NURSERY.into(),
+                ServicePolicy {
+                    direct_edge_rule: DirectEdgeRule::GatewayTier,
+                    allowed_self_dev: vec![],
+                },
+            ),
+        ]),
         runtime_wire: vec![],
         schema_prefixes: vec!["schema".into()],
         no_io_classes: vec![],
@@ -81,8 +102,8 @@ fn layer_direction_applies_to_every_kind_and_same_layer() -> Result<(), String> 
         ] {
             let (ws, p) = fixture(
                 vec![
-                    row("a", AgentManager, source, &["b"]),
-                    row("b", AgentManager, dest, &[]),
+                    row("a", FLORIST, source, &["b"]),
+                    row("b", FLORIST, dest, &[]),
                 ],
                 vec![edge("a", "b", kind)],
             );
@@ -101,8 +122,8 @@ fn known_matches_the_whole_declaration_only() -> Result<(), String> {
     e.site.requested = vec!["test-support".into()];
     let (mut ws, mut p) = fixture(
         vec![
-            row("a", AgentManager, "public", &[]),
-            row("b", AgentManager, "adapter", &[]),
+            row("a", FLORIST, "public", &[]),
+            row("b", FLORIST, "adapter", &[]),
         ],
         vec![e.clone()],
     );
@@ -133,13 +154,13 @@ fn known_matches_the_whole_declaration_only() -> Result<(), String> {
 
 #[test]
 fn service_boundary_both_ways_and_shortest_path_through_helpers() -> Result<(), String> {
-    for (a, b) in [(EventGateway, AgentManager), (AgentManager, EventGateway)] {
+    for (a, b) in [(NURSERY, FLORIST), (FLORIST, NURSERY)] {
         let (mut ws, p) = fixture(
             vec![
                 row("a", a, "bin", &["b", "via"]),
                 row("b", b, "bin", &[]),
-                row("via", Shared, "utility", &["b", "long"]),
-                row("long", Shared, "utility", &["b"]),
+                row("via", SHARED, "utility", &["b", "long"]),
+                row("long", SHARED, "utility", &["b"]),
             ],
             vec![edge("a", "via", Build), edge("via", "long", Normal)],
         );
@@ -161,10 +182,10 @@ fn service_boundary_both_ways_and_shortest_path_through_helpers() -> Result<(), 
 fn runtime_only_reaches_wire_and_has_no_consumers() -> Result<(), String> {
     let (mut ws, mut p) = fixture(
         vec![
-            row("r", Runtime, "runtime", &["wire", "peer"]),
-            row("wire", Shared, "wire", &["a"]),
-            row("a", AgentManager, "core", &["r"]),
-            row("peer", Runtime, "runtime", &[]),
+            row("r", RUNTIME, "runtime", &["wire", "peer"]),
+            row("wire", SHARED, "wire", &["a"]),
+            row("a", FLORIST, "core", &["r"]),
+            row("peer", RUNTIME, "runtime", &[]),
         ],
         vec![edge("r", "wire", Normal)],
     );
@@ -184,11 +205,8 @@ fn runtime_only_reaches_wire_and_has_no_consumers() -> Result<(), String> {
 }
 
 #[test]
-fn helper_and_gateway_edges_are_deny_by_default() -> Result<(), String> {
-    for (service, rule) in [
-        (EventGateway, "gateway-tier"),
-        (AgentManager, "helper-edge"),
-    ] {
+fn unlisted_direct_edges_use_the_service_policy_rule() -> Result<(), String> {
+    for (service, rule) in [(NURSERY, "gateway-tier"), (FLORIST, "helper-edge")] {
         let (mut ws, p) = fixture(
             vec![
                 row("a", service, "bin", &["b"]),
@@ -204,11 +222,11 @@ fn helper_and_gateway_edges_are_deny_by_default() -> Result<(), String> {
 }
 
 #[test]
-fn cycle_through_dev_and_narrow_gateway_exception() -> Result<(), String> {
-    let (mut ws, p) = fixture(
+fn cycle_through_dev_and_exact_self_dev_exemption() -> Result<(), String> {
+    let (mut ws, mut p) = fixture(
         vec![
-            row("a", EventGateway, "bin", &["b"]),
-            row("b", EventGateway, "leaf", &["a"]),
+            row("a", NURSERY, "bin", &["b"]),
+            row("b", NURSERY, "leaf", &["a"]),
         ],
         vec![edge("a", "b", Normal)],
     );
@@ -217,17 +235,91 @@ fn cycle_through_dev_and_narrow_gateway_exception() -> Result<(), String> {
     assert_eq!(rules(&ws, &p)?, ["cycle"]);
     let mut e = edge("b", "b", Dev);
     e.literal_self_dev = true;
+    e.site.alias = Some("test-kit".into());
     ws.edges = vec![e.clone()];
-    assert!(rules(&ws, &p)?.is_empty());
-    e.site.target = Some("cfg(unix)".into());
-    ws.edges = vec![e];
+    assert_eq!(rules(&ws, &p)?, ["cycle"]);
+    p.services
+        .get_mut(NURSERY)
+        .ok_or("missing fixture service")?
+        .allowed_self_dev
+        .push(e.site.clone());
+    let report = evaluate(&ws, &p)?;
+    assert!(report.summary.conforms);
+    assert_eq!(report.summary.declared.dev, 1);
+    assert_eq!(report.edges, [&e]);
+
+    let changes: [fn(&mut Edge); 9] = [
+        |edge| edge.literal_self_dev = false,
+        |edge| edge.site.target = Some("cfg(unix)".into()),
+        |edge| edge.site.kind = Normal,
+        |edge| edge.site.kind = Build,
+        |edge| edge.site.alias = None,
+        |edge| edge.site.alias = Some("other-kit".into()),
+        |edge| edge.site.line += 1,
+        |edge| edge.site.requested.push("test-support".into()),
+        |edge| edge.site.no_default_features = true,
+    ];
+    for change in changes {
+        let mut changed = e.clone();
+        change(&mut changed);
+        ws.edges = vec![e.clone(), changed.clone()];
+        let report = evaluate(&ws, &p)?;
+        assert_eq!(report.violations.len(), 1);
+        assert_eq!(
+            report.violations.first().map(|v| v.path.as_slice()),
+            Some(&[changed.site][..])
+        );
+    }
+    let mut other = edge("a", "a", Dev);
+    other.literal_self_dev = true;
+    other.site.alias = e.site.alias.clone();
+    ws.edges = vec![e, other];
     assert_eq!(rules(&ws, &p)?, ["cycle"]);
     Ok(())
 }
 
 #[test]
+fn malformed_self_dev_exemptions_are_rejected() -> Result<(), String> {
+    let (ws, p) = fixture(
+        vec![
+            row("a", FLORIST, "bin", &[]),
+            row("b", NURSERY, "leaf", &[]),
+        ],
+        vec![],
+    );
+    let witness = edge("b", "b", Dev).site;
+    let changes: [fn(&mut Site); 7] = [
+        |site| site.to = "a".into(),
+        |site| site.kind = Normal,
+        |site| site.target = Some("cfg(unix)".into()),
+        |site| site.manifest = "wrong/Cargo.toml".into(),
+        |site| site.line = 0,
+        |site| site.alias = Some(String::new()),
+        |site| site.optional = true,
+    ];
+    for (service, declarations) in [
+        (FLORIST, vec![witness.clone()]),
+        (NURSERY, vec![witness.clone(), witness.clone()]),
+    ]
+    .into_iter()
+    .chain(changes.into_iter().map(|change| {
+        let mut site = witness.clone();
+        change(&mut site);
+        (NURSERY, vec![site])
+    })) {
+        let mut p = p.clone();
+        p.services
+            .get_mut(service)
+            .ok_or("missing fixture service")?
+            .allowed_self_dev = declarations;
+        assert!(matches!(evaluate(&ws, &p), Err(e) if e.contains("self dev-dependency exemption")));
+    }
+    Ok(())
+}
+
+#[test]
 fn policy_must_have_unique_and_current_rows() -> Result<(), String> {
-    let a = row("a", Shared, "helper", &[]);
+    let a = row("a", SHARED, "helper", &[]);
     let (ws, mut p) = fixture(vec![a.clone()], vec![]);
     assert!(evaluate(&ws, &p)?.summary.conforms);
     p.packages.clear();
@@ -245,6 +337,66 @@ fn policy_must_have_unique_and_current_rows() -> Result<(), String> {
 }
 
 #[test]
+fn reserved_and_malformed_service_names_are_refused() {
+    let (ws, policy) = fixture(vec![], vec![]);
+    for name in [
+        "shared",
+        "runtime",
+        "integration",
+        "tool",
+        "tooling",
+        "Tooling",
+        "tool ",
+        "tool.ing",
+        "2tool",
+        "",
+    ] {
+        let mut policy = policy.clone();
+        policy.services.insert(
+            name.into(),
+            ServicePolicy {
+                direct_edge_rule: DirectEdgeRule::HelperEdge,
+                allowed_self_dev: vec![],
+            },
+        );
+        assert_eq!(
+            evaluate(&ws, &policy).err(),
+            Some(format!("invalid policy service name {name:?}"))
+        );
+    }
+}
+
+#[test]
+fn tool_is_the_protected_policy_role() -> Result<(), String> {
+    let (ws, mut policy) = fixture(
+        vec![
+            row("utility", "tool", "helper", &["service"]),
+            row("service", FLORIST, "helper", &[]),
+        ],
+        vec![edge("utility", "service", Normal)],
+    );
+    policy.isolated_services = vec![["tool".into(), FLORIST.into()]];
+    assert_eq!(rules(&ws, &policy)?, ["service-isolation"]);
+
+    policy.isolated_services = vec![["tooling".into(), FLORIST.into()]];
+    assert_eq!(
+        evaluate(&ws, &policy).err().as_deref(),
+        Some("unknown service \"tooling\" in isolated_services")
+    );
+    policy.isolated_services.clear();
+    policy
+        .packages
+        .first_mut()
+        .ok_or("missing utility package")?
+        .service = "tooling".into();
+    assert_eq!(
+        evaluate(&ws, &policy).err().as_deref(),
+        Some("unknown service \"tooling\" for utility")
+    );
+    Ok(())
+}
+
+#[test]
 fn optional_features_expand_aliases_but_weak_forwarding_is_conditional() {
     let features = Features::from([
         ("gate".into(), vec!["dep:kit".into()]),
@@ -257,9 +409,9 @@ fn optional_features_expand_aliases_but_weak_forwarding_is_conditional() {
 
 #[test]
 fn schema_gate_and_leaf_purity_are_root_local() -> Result<(), String> {
-    let mut core = row("lib", EventGateway, "core", &[]);
+    let mut core = row("lib", NURSERY, "core", &[]);
     core.schema_gate = Some("api".into());
-    let mut leaf = row("consumer", EventGateway, "leaf", &["lib"]);
+    let mut leaf = row("consumer", NURSERY, "leaf", &["lib"]);
     leaf.leaf = true;
     let mut schema = edge("lib", "schema-lib", Normal);
     schema.destination = Destination::ThirdParty;
@@ -291,9 +443,9 @@ fn schema_gate_and_leaf_purity_are_root_local() -> Result<(), String> {
 fn known_shortcut_cannot_hide_an_extra_dev_hop() -> Result<(), String> {
     let (mut ws, mut policy) = fixture(
         vec![
-            row("a", AgentManager, "public", &["b"]),
-            row("b", AgentManager, "helper", &["c"]),
-            row("c", AgentManager, "adapter", &[]),
+            row("a", FLORIST, "public", &["b"]),
+            row("b", FLORIST, "helper", &["c"]),
+            row("c", FLORIST, "adapter", &[]),
         ],
         vec![edge("a", "b", Normal), edge("b", "c", Normal)],
     );
@@ -314,7 +466,7 @@ fn known_shortcut_cannot_hide_an_extra_dev_hop() -> Result<(), String> {
 
 #[test]
 fn wire_transport_denial_includes_aliases_and_build_scripts() -> Result<(), String> {
-    let mut wire = row("wire", Shared, "wire", &[]);
+    let mut wire = row("wire", SHARED, "wire", &[]);
     wire.deny.push("transport".into());
     let mut e = edge("wire", "transport", Build);
     e.destination = Destination::ThirdParty;
@@ -358,7 +510,7 @@ fn adjacent_layer_composition_obeys_the_policy_table() -> Result<(), String> {
                 .zip(vertices.iter().skip(1).map(Some).chain([None]))
                 .map(|(&(name, layer), next)| {
                     let allow: Vec<_> = next.into_iter().map(|&(name, _)| name).collect();
-                    row(name, AgentManager, layer, &allow)
+                    row(name, FLORIST, layer, &allow)
                 })
                 .collect();
             let edges = vertices
@@ -386,12 +538,12 @@ fn adjacent_layer_composition_obeys_the_policy_table() -> Result<(), String> {
 fn ranked_paths_do_not_hide_isolation_or_cycles() -> Result<(), String> {
     let (mut ws, p) = fixture(
         vec![
-            row("a", AgentManager, "public", &[]),
-            row("b", AgentManager, "core", &[]),
-            row("c", AgentManager, "adapter", &["h", "a", "r"]),
-            row("h", Shared, "helper", &["g"]),
-            row("g", EventGateway, "helper", &[]),
-            row("r", Runtime, "runtime", &[]),
+            row("a", FLORIST, "public", &[]),
+            row("b", FLORIST, "core", &[]),
+            row("c", FLORIST, "adapter", &["h", "a", "r"]),
+            row("h", SHARED, "helper", &["g"]),
+            row("g", NURSERY, "helper", &[]),
+            row("r", RUNTIME, "runtime", &[]),
         ],
         vec![
             edge("a", "b", Normal),
@@ -425,12 +577,12 @@ fn ranked_paths_do_not_hide_isolation_or_cycles() -> Result<(), String> {
     // A listed successor still fails the higher-priority isolation check.
     ws.edges = vec![edge("a", "b", Normal), edge("b", "c", Normal)];
     for (service, rule) in [
-        (EventGateway, "service-isolation"),
-        (Runtime, "runtime-isolation"),
+        (NURSERY, "service-isolation"),
+        (RUNTIME, "runtime-isolation"),
     ] {
         let mut p = p.clone();
         if let Some(adapter) = p.packages.iter_mut().find(|p| p.name == "c") {
-            adapter.service = service;
+            adapter.service = service.into();
         }
         let r = evaluate(&ws, &p)?;
         assert_eq!(r.violations.len(), 2);
@@ -483,11 +635,11 @@ fn exhaustive_layer_oracle_keeps_parallel_helper_paths_visible() -> Result<(), S
         &["c", "x"],
     ];
     let packages = vec![
-        row("a", AgentManager, "public", &["h"]),
-        row("b", AgentManager, "core", &["h"]),
-        row("h", Shared, "helper", &["c", "x"]),
-        row("c", AgentManager, "adapter", &[]),
-        row("x", AgentManager, "adapter", &[]),
+        row("a", FLORIST, "public", &["h"]),
+        row("b", FLORIST, "core", &["h"]),
+        row("h", SHARED, "helper", &["c", "x"]),
+        row("c", FLORIST, "adapter", &[]),
+        row("x", FLORIST, "adapter", &[]),
     ];
     for mask in 0..(1 << candidates.len()) {
         let present: BTreeSet<(&str, &str)> = candidates
@@ -535,8 +687,8 @@ fn exhaustive_layer_oracle_keeps_parallel_helper_paths_visible() -> Result<(), S
 #[test]
 fn isolation_witness_is_shortest_across_ranked_and_helper_paths() -> Result<(), String> {
     for (service, rule) in [
-        (EventGateway, "service-isolation"),
-        (Runtime, "runtime-isolation"),
+        (NURSERY, "service-isolation"),
+        (RUNTIME, "runtime-isolation"),
     ] {
         let entry = edge("a", "b", Dev);
         let mut adjacent = edge("b", "c", Build);
@@ -546,10 +698,10 @@ fn isolation_witness_is_shortest_across_ranked_and_helper_paths() -> Result<(), 
         exit.site.alias = Some("via-helper".into());
         let (ws, mut p) = fixture(
             vec![
-                row("a", AgentManager, "public", &[]),
-                row("b", AgentManager, "core", &["h"]),
+                row("a", FLORIST, "public", &[]),
+                row("b", FLORIST, "core", &["h"]),
                 row("c", service, "adapter", &[]),
-                row("h", AgentManager, "helper", &["c"]),
+                row("h", FLORIST, "helper", &["c"]),
             ],
             vec![
                 entry.clone(),
@@ -594,11 +746,11 @@ fn isolation_witness_is_shortest_across_ranked_and_helper_paths() -> Result<(), 
 fn smaller_name_cannot_hide_a_cycle_after_a_merge() -> Result<(), String> {
     let (ws, p) = fixture(
         vec![
-            row("a", AgentManager, "helper", &["d"]),
-            row("b", AgentManager, "helper", &["c"]),
-            row("c", AgentManager, "helper", &["a", "e"]),
-            row("d", AgentManager, "helper", &["b"]),
-            row("e", AgentManager, "helper", &["d"]),
+            row("a", FLORIST, "helper", &["d"]),
+            row("b", FLORIST, "helper", &["c"]),
+            row("c", FLORIST, "helper", &["a", "e"]),
+            row("d", FLORIST, "helper", &["b"]),
+            row("e", FLORIST, "helper", &["d"]),
         ],
         vec![
             edge("b", "c", Normal),
@@ -626,10 +778,10 @@ fn smaller_name_cannot_hide_a_cycle_after_a_merge() -> Result<(), String> {
 fn shortest_cycle_keeps_a_new_detour_distinct_from_a_known_return() -> Result<(), String> {
     let (ws, mut p) = fixture(
         vec![
-            row("a", AgentManager, "public", &[]),
-            row("b", AgentManager, "core", &["h"]),
-            row("c", AgentManager, "adapter", &[]),
-            row("h", AgentManager, "helper", &["c"]),
+            row("a", FLORIST, "public", &[]),
+            row("b", FLORIST, "core", &["h"]),
+            row("c", FLORIST, "adapter", &[]),
+            row("h", FLORIST, "helper", &["c"]),
         ],
         vec![
             edge("a", "b", Normal),
@@ -679,10 +831,10 @@ fn known_cycle_or_wrong_rule_prefix_does_not_duplicate_new_isolation_witness() -
     let e_ca = edge("c", "a", Dev);
     let (ws, mut p) = fixture(
         vec![
-            row("a", AgentManager, "public", &[]),
-            row("b", AgentManager, "core", &["h"]),
-            row("c", EventGateway, "adapter", &["a"]),
-            row("h", AgentManager, "helper", &["c"]),
+            row("a", FLORIST, "public", &[]),
+            row("b", FLORIST, "core", &["h"]),
+            row("c", NURSERY, "adapter", &["a"]),
+            row("h", FLORIST, "helper", &["c"]),
         ],
         vec![e_ab.clone(), e_bc.clone(), e_bh, e_hc, e_ca.clone()],
     );
@@ -718,9 +870,9 @@ fn reverse_layer_edge_does_not_fabricate_non_simple_layer_violation() -> Result<
     let e_cb = edge("c", "b", Dev);
     let (ws, mut p) = fixture(
         vec![
-            row("a", AgentManager, "public", &[]),
-            row("b", AgentManager, "core", &[]),
-            row("c", AgentManager, "adapter", &[]),
+            row("a", FLORIST, "public", &[]),
+            row("b", FLORIST, "core", &[]),
+            row("c", FLORIST, "adapter", &[]),
         ],
         vec![e_ab, e_bc.clone(), e_cb.clone()],
     );
@@ -751,14 +903,14 @@ fn known_cycles_do_not_fabricate_figure_eight_or_hide_longer_simple_cycle() -> R
     let e_bg = edge("b", "g", Normal);
     let (mut ws, mut p) = fixture(
         vec![
-            row("a", AgentManager, "helper", &["b"]),
-            row("b", Shared, "helper", &["c", "d", "g"]),
-            row("c", Shared, "helper", &["a", "b"]),
-            row("d", Shared, "helper", &["e"]),
-            row("e", Shared, "helper", &["f"]),
-            row("f", Shared, "helper", &["h"]),
-            row("g", EventGateway, "helper", &[]),
-            row("h", Shared, "helper", &["a"]),
+            row("a", FLORIST, "helper", &["b"]),
+            row("b", SHARED, "helper", &["c", "d", "g"]),
+            row("c", SHARED, "helper", &["a", "b"]),
+            row("d", SHARED, "helper", &["e"]),
+            row("e", SHARED, "helper", &["f"]),
+            row("f", SHARED, "helper", &["h"]),
+            row("g", NURSERY, "helper", &[]),
+            row("h", SHARED, "helper", &["a"]),
         ],
         vec![
             e_ab.clone(),
@@ -826,11 +978,11 @@ fn simple_path_search_keeps_alternate_simple_cycle_and_layer_route_visible() -> 
 
     let (ws_cyc, mut p_cyc) = fixture(
         vec![
-            row("a", AgentManager, "helper", &["u"]),
-            row("b", AgentManager, "helper", &["a", "h"]),
-            row("h", AgentManager, "helper", &["b"]),
-            row("u", AgentManager, "helper", &["b", "x"]),
-            row("x", AgentManager, "helper", &["h"]),
+            row("a", FLORIST, "helper", &["u"]),
+            row("b", FLORIST, "helper", &["a", "h"]),
+            row("h", FLORIST, "helper", &["b"]),
+            row("u", FLORIST, "helper", &["b", "x"]),
+            row("x", FLORIST, "helper", &["h"]),
         ],
         vec![
             e_au.clone(),
@@ -865,11 +1017,11 @@ fn simple_path_search_keeps_alternate_simple_cycle_and_layer_route_visible() -> 
 
     let (ws_layer, p_layer) = fixture(
         vec![
-            row("a", AgentManager, "public", &[]),
-            row("u", AgentManager, "core", &["x"]),
-            row("b", AgentManager, "adapter", &["h"]),
-            row("h", AgentManager, "helper", &["b"]),
-            row("x", AgentManager, "helper", &["h"]),
+            row("a", FLORIST, "public", &[]),
+            row("u", FLORIST, "core", &["x"]),
+            row("b", FLORIST, "adapter", &["h"]),
+            row("h", FLORIST, "helper", &["b"]),
+            row("x", FLORIST, "helper", &["h"]),
         ],
         vec![
             e_au.clone(),
@@ -907,14 +1059,14 @@ fn cyclic_transitive_directions_keeps_simple_detour_visible_over_loop() -> Resul
     let e_yh = edge("y", "h", Normal);
     let (ws, mut p) = fixture(
         vec![
-            row("a", AgentManager, "l0", &[]),
-            row("u", AgentManager, "l1", &["x1"]),
-            row("m", AgentManager, "l2", &["h"]),
-            row("t", AgentManager, "l3", &[]),
-            row("h", AgentManager, "helper", &["m"]),
-            row("x1", AgentManager, "helper", &["x2"]),
-            row("x2", AgentManager, "helper", &["h", "y"]),
-            row("y", AgentManager, "helper", &["h"]),
+            row("a", FLORIST, "l0", &[]),
+            row("u", FLORIST, "l1", &["x1"]),
+            row("m", FLORIST, "l2", &["h"]),
+            row("t", FLORIST, "l3", &[]),
+            row("h", FLORIST, "helper", &["m"]),
+            row("x1", FLORIST, "helper", &["x2"]),
+            row("x2", FLORIST, "helper", &["h", "y"]),
+            row("y", FLORIST, "helper", &["h"]),
         ],
         vec![
             e_au.clone(),
@@ -996,11 +1148,11 @@ fn transitive_directions_dag_avoids_subset_blowup_on_acyclic_and_tail_cycle() ->
     }
     dirs.insert("l_end".into(), vec![]);
 
-    let mut pkgs = vec![row("root", AgentManager, "l0", &[])];
+    let mut pkgs = vec![row("root", FLORIST, "l0", &[])];
     for i in 1..=k {
         pkgs.push(row(
             &format!("v{i:02}"),
-            AgentManager,
+            FLORIST,
             &format!("l{i}"),
             &["h00", "x00"],
         ));
@@ -1011,12 +1163,7 @@ fn transitive_directions_dag_avoids_subset_blowup_on_acyclic_and_tail_cycle() ->
         } else {
             "tgt".into()
         };
-        pkgs.push(row(
-            &format!("h{j:02}"),
-            AgentManager,
-            "helper",
-            &[&next, "v18"],
-        ));
+        pkgs.push(row(&format!("h{j:02}"), FLORIST, "helper", &[&next, "v18"]));
     }
     let detour_len = 14usize;
     for j in 0..detour_len {
@@ -1025,9 +1172,9 @@ fn transitive_directions_dag_avoids_subset_blowup_on_acyclic_and_tail_cycle() ->
         } else {
             "h00".into()
         };
-        pkgs.push(row(&format!("x{j:02}"), AgentManager, "helper", &[&next]));
+        pkgs.push(row(&format!("x{j:02}"), FLORIST, "helper", &[&next]));
     }
-    pkgs.push(row("tgt", AgentManager, "l_end", &[]));
+    pkgs.push(row("tgt", FLORIST, "l_end", &[]));
 
     let mut edges = vec![edge("root", "v01", Normal)];
     for i in 1..=k {
@@ -1083,5 +1230,136 @@ fn transitive_directions_dag_avoids_subset_blowup_on_acyclic_and_tail_cycle() ->
         cyclic_from_root.first().map(|v| v.path.len()),
         Some(1 + 1 + detour_len + 2)
     );
+    Ok(())
+}
+
+#[test]
+fn integration_roots_have_only_reviewed_dev_edges() -> Result<(), String> {
+    let (mut ws, mut policy) = fixture(
+        vec![
+            row("suite", INTEGRATION, "integration", &["one", "two"]),
+            row("one", FLORIST, "binary", &[]),
+            row("two", NURSERY, "binary", &[]),
+        ],
+        vec![edge("suite", "one", Dev), edge("suite", "two", Dev)],
+    );
+    assert!(evaluate(&ws, &policy).is_err());
+    ws.test_suites.insert("suite".into());
+    assert!(rules(&ws, &policy)?.is_empty());
+    for kind in [Normal, Build] {
+        ws.edges.push(edge("suite", "one", kind));
+        assert!(evaluate(&ws, &policy).is_err());
+        ws.edges.pop();
+    }
+    for kind in [Normal, Build, Dev] {
+        ws.edges.push(edge("one", "suite", kind));
+        assert!(evaluate(&ws, &policy).is_err());
+        ws.edges.pop();
+        ws.edges.push(edge("one", "two", kind));
+        assert!(rules(&ws, &policy)?.contains(&"service-isolation"));
+        ws.edges.pop();
+    }
+    let suite = policy.packages.first_mut().ok_or("missing suite")?;
+    suite.allow.pop();
+    assert_eq!(rules(&ws, &policy)?, ["helper-edge"]);
+    Ok(())
+}
+
+#[test]
+fn integration_policy_forbids_blanket_grants_and_preserves_runtime_isolation() -> Result<(), String>
+{
+    // 1. "integration" cannot appear in directions (no blanket layer grants).
+    let (mut ws, mut policy) = fixture(
+        vec![
+            row("suite", INTEGRATION, "integration", &[]),
+            row("one", FLORIST, "public", &[]),
+        ],
+        vec![edge("suite", "one", Dev)],
+    );
+    ws.test_suites.insert("suite".into());
+    policy
+        .directions
+        .insert("integration".into(), vec!["public".into()]);
+    assert!(evaluate(&ws, &policy).is_err());
+
+    // 2. Test suite IDs cannot appear in any allow list or runtime_wire.
+    let (mut ws2, mut policy2) = fixture(
+        vec![
+            row("suite", INTEGRATION, "integration", &[]),
+            row("one", FLORIST, "binary", &["suite"]),
+        ],
+        vec![],
+    );
+    ws2.test_suites.insert("suite".into());
+    assert!(evaluate(&ws2, &policy2).is_err());
+    for pkg in &mut policy2.packages {
+        pkg.allow.clear();
+    }
+    policy2.runtime_wire.push("suite".into());
+    assert!(evaluate(&ws2, &policy2).is_err());
+
+    // 3. Unknown test_suites entry outside workspace.packages is rejected.
+    let (mut ws3, policy3) = fixture(vec![row("one", FLORIST, "binary", &[])], vec![]);
+    ws3.test_suites.insert("phantom".into());
+    assert!(evaluate(&ws3, &policy3).is_err());
+
+    // 4. RUNTIME isolation holds directly, transitively, and in Policy::index.
+    let (mut ws4, mut policy4) = fixture(
+        vec![
+            row("suite", INTEGRATION, "integration", &["one"]),
+            row("one", FLORIST, "binary", &[]),
+            row("rt", RUNTIME, "layer4", &[]),
+        ],
+        vec![edge("suite", "rt", Dev)],
+    );
+    ws4.test_suites.insert("suite".into());
+    assert_eq!(rules(&ws4, &policy4)?, ["runtime-isolation"]);
+
+    ws4.edges = vec![edge("suite", "one", Dev), edge("one", "rt", Normal)];
+    let rt_report = evaluate(&ws4, &policy4)?;
+    assert!(rt_report
+        .violations
+        .iter()
+        .any(|v| v.from == "suite" && v.to == "rt" && v.rule == "runtime-isolation"));
+    assert!(rt_report
+        .violations
+        .iter()
+        .any(|v| v.from == "one" && v.to == "rt" && v.rule == "runtime-isolation"));
+
+    let suite_row = policy4.packages.first_mut().ok_or("missing suite")?;
+    suite_row.allow.push("rt".into());
+    assert!(evaluate(&ws4, &policy4).is_err());
+
+    // 5. Third-party normal/build deps, optional dev deps, and self-dev on suite are rejected.
+    let (mut ws5, policy5) = fixture(
+        vec![
+            row("suite", INTEGRATION, "integration", &["one"]),
+            row("one", FLORIST, "binary", &[]),
+        ],
+        vec![],
+    );
+    ws5.test_suites.insert("suite".into());
+    for kind in [Normal, Build] {
+        let mut tp = edge("suite", "serde", kind);
+        tp.destination = Destination::ThirdParty;
+        ws5.edges.push(tp);
+        assert!(evaluate(&ws5, &policy5).is_err());
+        ws5.edges.pop();
+    }
+    let mut tp_dev = edge("suite", "serde", Dev);
+    tp_dev.destination = Destination::ThirdParty;
+    ws5.edges.push(tp_dev);
+    assert!(rules(&ws5, &policy5)?.is_empty());
+
+    let mut opt_dev = edge("suite", "one", Dev);
+    opt_dev.site.optional = true;
+    ws5.edges.push(opt_dev);
+    assert!(evaluate(&ws5, &policy5).is_err());
+    ws5.edges.pop();
+
+    let mut self_dev = edge("suite", "suite", Dev);
+    self_dev.literal_self_dev = true;
+    ws5.edges.push(self_dev);
+    assert!(evaluate(&ws5, &policy5).is_err());
     Ok(())
 }

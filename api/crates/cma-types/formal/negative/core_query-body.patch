@@ -1,0 +1,9 @@
+--- a/src/activity/filters.rs
++++ b/src/activity/filters.rs
+@@ -194,5 +194,5 @@
+         return Err(QueryError::Actor);
+     }
+-    if !(1..=super::MAX_ACTIVITY_LIMIT).contains(&limit) {
++    if !(2..=super::MAX_ACTIVITY_LIMIT).contains(&limit) {
+         return Err(QueryError::Limit);
+     }

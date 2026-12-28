@@ -1,0 +1,9 @@
+--- a/src/authz/permissions.rs
++++ b/src/authz/permissions.rs
+@@ -36,5 +36,5 @@
+ pub fn grant_bit(item: Capability) -> u32 {
+     match item {
+-        CreateSandbox => 1,
++        CreateSandbox => 2,
+         UseOwnSandboxes => 2,
+         DeleteOwnSandbox => 4,

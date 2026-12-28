@@ -76,15 +76,26 @@ impl DetailKey {
 }
 
 /// Metadata whose keys and value size are constrained before persistence.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ActivityDetail(BTreeMap<DetailKey, String>);
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl Default for ActivityDetail {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures default_detail(entries(&r))))]
+    fn default() -> Self {
+        Self(BTreeMap::new())
+    }
+}
+
 impl ActivityDetail {
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures empty_detail(entries(&r))))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn new() -> Self {
         Self::default()
     }
 
+    // formal: blocked — Replace one value with the longest UTF-8 prefix of at most 512 bytes and preserve every other entry.
     pub fn record(&mut self, key: DetailKey, value: impl Into<String>) {
         let mut value = value.into();
         let (key, end) = write(key, value.as_bytes());
@@ -92,12 +103,14 @@ impl ActivityDetail {
         self.0.insert(key, value);
     }
 
+    // formal: blocked — Return a value only when the key is present, using the same order for keys and values.
     pub fn get(&self, key: DetailKey) -> Option<&str> {
         let keys: Vec<_> = self.0.keys().copied().collect();
         let index = plan::find(&keys, key)?;
         self.0.values().nth(index).map(String::as_str)
     }
 
+    // formal: blocked — Keep only the eight request fields, preserving present values and omitting missing keys.
     pub fn request_summary(&self) -> Self {
         let keys: Vec<_> = self.0.keys().copied().collect();
         let mask = plan::summary(&keys);
@@ -110,6 +123,7 @@ impl ActivityDetail {
         )
     }
 
+    // formal: blocked — Replace known entries in input order with bounded values and warn once per unknown key.
     pub fn from_stored(entries: impl IntoIterator<Item = (String, String)>) -> Self {
         let mut detail = Self::new();
         for (name, mut value) in entries {
@@ -128,6 +142,7 @@ impl ActivityDetail {
 }
 
 impl Serialize for ActivityDetail {
+    // formal: blocked — Emit reviewed keys with their corresponding values in map order and propagate serializer errors.
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(Some(self.0.len()))?;
@@ -143,6 +158,7 @@ impl Serialize for ActivityDetail {
 }
 
 impl<'de> Deserialize<'de> for ActivityDetail {
+    // formal: blocked — Forward string-map decode errors and load successful entries through the detail rules.
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let raw = BTreeMap::<String, String>::deserialize(deserializer)?;
         Ok(Self::from_stored(raw))

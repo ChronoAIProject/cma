@@ -14,6 +14,12 @@ schema_prefixes = ["utoipa", "meteroid-utoipa"]
 # uuid -> getrandom -> libc. Both permit in-memory I/O traits, never ambient I/O.
 no_io_classes = ["pure-rules", "contract-type"]
 
+# Business services use the same graph rules. This setting selects the
+# diagnostic for a direct edge missing from the ranked directions and allowlist.
+[services]
+agent-manager = { direct_edge_rule = "helper-edge" }
+event-gateway = { direct_edge_rule = "gateway-tier" }
+
 # Directions also apply through helpers. All other direct edges require an
 # explicit destination ID in allow. The runtime boundary takes precedence.
 [directions]
@@ -138,6 +144,30 @@ name = "cma-service-migrations"
 manifest = "api/crates/cma-service-migrations/Cargo.toml"
 service = "shared"
 layer = "helper"
+allow = []
+
+[[packages]]
+id = "cma-conversation-types"
+name = "cma-conversation-types"
+manifest = "api/crates/cma-conversation-types/Cargo.toml"
+service = "agent-manager"
+layer = "conversation-types"
+allow = ["cma-types"]
+
+[[packages]]
+id = "cma-runtime-wire"
+name = "cma-runtime-wire"
+manifest = "api/crates/cma-runtime-wire/Cargo.toml"
+service = "agent-manager"
+layer = "wire"
+allow = ["cma-resource-execution-protocol"]
+
+[[packages]]
+id = "cma-types"
+name = "cma-types"
+manifest = "api/crates/cma-types/Cargo.toml"
+service = "agent-manager"
+layer = "types"
 allow = []
 
 [[packages]]
@@ -425,7 +455,7 @@ name = "layer2-core"
 manifest = "api/crates/layer2-core/Cargo.toml"
 service = "agent-manager"
 layer = "layer2"
-allow = ["cma-runtime-policy"]
+allow = ["cma-conversation-types", "cma-runtime-policy", "cma-types"]
 
 [[packages]]
 id = "layer3-adapter"
@@ -433,7 +463,7 @@ name = "layer3-adapter"
 manifest = "api/crates/layer3-adapter/Cargo.toml"
 service = "agent-manager"
 layer = "layer3"
-allow = ["cma-resource-execution-protocol"]
+allow = ["cma-resource-execution-protocol", "cma-runtime-wire"]
 
 [[packages]]
 id = "layer4-runtime"

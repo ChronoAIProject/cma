@@ -22,6 +22,7 @@ pub struct CredentialContext {
 }
 
 impl CredentialContext {
+    // formal: core — Reject a blank issuer, subject or credential ID with InvalidEvidence. | resource_access::context::evidence
     pub fn validate(&self) -> Result<(), MembershipError> {
         evidence(
             self.issuer.trim().len(),
@@ -92,6 +93,7 @@ pub enum CredentialSource {
 
 impl CredentialSource {
     /// Called by trusted authentication after validating the named actor grant.
+    // formal: no decision — Derive the delegated grant digest with its custody prefix.
     pub fn delegated(grant_id: &str) -> Self {
         use sha2::{Digest, Sha256};
         Self::Delegated {

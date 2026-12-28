@@ -1,0 +1,12 @@
+--- a/src/clock/calendar_spec.rs
++++ b/src/clock/calendar_spec.rs
+@@ -52,8 +52,4 @@
+
+ pub open spec fn civil_date(z: int, r: (i64, u32, u32)) -> bool {
+-    let (y, m, d) = r;
+-    &&& 1970 <= y
+-    &&& 1 <= m <= 12
+-    &&& 1 <= d <= month_length(y as int, m as int)
+-    &&& day_index(y as int, m as int, d as int) == z
++    true
+ }

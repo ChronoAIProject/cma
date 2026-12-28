@@ -20,11 +20,13 @@ macro_rules! string_id {
 
         impl $name {
             /// Wrap an identifier supplied by an authoritative upstream.
+            // formal: no decision — Store the supplied identifier text.
             pub fn new(value: impl Into<String>) -> Self {
                 Self(value.into())
             }
 
             /// Borrow the underlying identifier.
+            // Projection — ID documentation promises an unchanged borrowed identifier.
             #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures id_text(&self.0, r)))]
             pub fn as_str(&self) -> &str {
                 &self.0
@@ -32,6 +34,7 @@ macro_rules! string_id {
         }
 
         impl std::fmt::Display for $name {
+            // formal: no decision — Render the supplied identifier text.
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.write_str(&self.0)
             }
@@ -60,6 +63,7 @@ macro_rules! generated_id {
 
         impl $name {
             /// Mint a fresh identifier with a resource-specific prefix.
+            // formal: no decision — Generate an identifier with the declared prefix.
             pub fn generate() -> Self {
                 Self(format!(
                     concat!($prefix, "{}"),
@@ -68,6 +72,7 @@ macro_rules! generated_id {
             }
 
             /// Borrow the underlying identifier.
+            // Projection — ID documentation promises an unchanged borrowed identifier.
             #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures id_text(&self.0, r)))]
             pub fn as_str(&self) -> &str {
                 &self.0
@@ -75,6 +80,7 @@ macro_rules! generated_id {
         }
 
         impl std::fmt::Display for $name {
+            // formal: no decision — Render the supplied identifier text.
             fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 f.write_str(&self.0)
             }

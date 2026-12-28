@@ -1,0 +1,9 @@
+--- a/src/operation_keys/selection.rs
++++ b/src/operation_keys/selection.rs
+@@ -37,5 +37,5 @@
+ pub fn workspace(index: u16) -> Action {
+     match index {
+-        0 => Action::Default,
++        1 => Action::Default,
+         _ => Action::Profile(index),
+     }

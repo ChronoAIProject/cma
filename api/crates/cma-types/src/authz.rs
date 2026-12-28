@@ -62,6 +62,7 @@ pub struct Authorization(BTreeSet<Capability>);
 
 impl Authorization {
     /// An authorization that grants nothing.
+    // Projection — Start with no capabilities.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures grants_nothing(granted_set(&r))))]
     #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn none() -> Self {
@@ -69,6 +70,7 @@ impl Authorization {
     }
 
     /// Build an authorization from verified capabilities.
+    // formal: blocked — Fold every input grant into the mask and rebuild exactly those capabilities in the ordered set.
     pub fn new(capabilities: impl IntoIterator<Item = Capability>) -> Self {
         let mask = capabilities.into_iter().fold(0, permissions::grants);
         Self(
@@ -80,17 +82,20 @@ impl Authorization {
     }
 
     /// Whether this authority contains a capability.
+    // formal: core — Check membership of the requested capability. | authz::permissions::allows
     pub fn allows(&self, capability: Capability) -> bool {
         permissions::allows(&self.values()[..self.0.len()], capability)
     }
 
     /// Refuse unless a capability is present.
+    // formal: core — Grant a present capability and return Forbidden for any missing one. | authz::permissions::require
     pub fn require(&self, capability: Capability) -> Result<(), CoreError> {
         permissions::require(&self.values()[..self.0.len()], capability)
     }
 
     // Copy the occupied prefix in set order. The set has at most one of
     // each variant, so a check never needs a heap allocation.
+    // formal: blocked — Copy the ordered set into a fixed buffer. Only the occupied prefix is used.
     fn values(&self) -> [Capability; permissions::ALL.len()] {
         let mut values = permissions::ALL;
         for (slot, value) in values.iter_mut().zip(self.iter()) {
@@ -100,6 +105,7 @@ impl Authorization {
     }
 
     /// Iterate over the verified capabilities in stable order.
+    // formal: no decision — Copy the stored capabilities in their set iteration order.
     pub fn iter(&self) -> impl Iterator<Item = Capability> + '_ {
         self.0.iter().copied()
     }
@@ -118,6 +124,7 @@ pub struct Caller {
 impl Caller {
     /// Bind an identity to its verified authority.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures bound(subject, authorization, r)))]
+    // Projection — Caller::new binds the subject and authorization without changing either.
     #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn new(subject: SubjectId, authorization: Authorization) -> Self {
         Self {
@@ -127,6 +134,7 @@ impl Caller {
     }
 
     /// Refuse unless the caller holds a capability.
+    // formal: core — Apply the verified caller authority to one capability, returning Forbidden if absent. | authz::permissions::require
     pub fn require(&self, capability: Capability) -> Result<(), CoreError> {
         self.authorization.require(capability)
     }

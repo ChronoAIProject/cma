@@ -1,0 +1,44 @@
+{
+  "rust": {
+    "workspace": {"version": "1.96.1", "components": ["rustfmt", "clippy"]},
+    "proof": {"version": "1.100.1", "components": []},
+    "nightly": {"version": "nightly-2026-11-12", "components": ["rust-src", "rust-analyzer"]},
+    "rustdoc_json": 61
+  },
+  "versions": {
+    "verus": "0.2026.12.20.7c69201",
+    "z3": "4.16.0",
+    "nextest": "0.9.151",
+    "mutants": "27.1.0",
+    "public-api": "0.53.0",
+    "semver-checks": "0.52.0",
+    "deny": "0.20.2",
+    "java": "21.0.13.1+2",
+    "tlc-release": "1.7.4",
+    "tlc": "2.19"
+  },
+  "rust_builds": {
+    "arm64-macos": ["public-api", "mutants"],
+    "x86-linux": ["public-api"]
+  },
+  "artifacts": {
+    "arm64-macos": {
+      "verus": ["verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-arm64-macos.zip", "2b4d17369c8e8e19d20455cda8ac057685c0f0735483ea964f99f4c7ba56627c"],
+      "nextest": ["nextest-rs/nextest/releases/download/cargo-nextest-0.9.151/cargo-nextest-0.9.151-universal-apple-darwin.tar.gz", "d1d7d025d4bfc9fb154cd76aea3949bd78534829a0589abefa6e5dd4edb135dd"],
+      "semver-checks": ["obi1kenobi/cargo-semver-checks/releases/download/v0.52.0/cargo-semver-checks-aarch64-apple-darwin.tar.gz", "5fcfc7bdf38a7c123c0b423d94300814aefd4169cac330423bebcb5383fe8548"],
+      "deny": ["EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-aarch64-apple-darwin.tar.gz", "fe67d82a10d8597a3549364cb733a3f9cc1bfff9031b7ae46384a9f2a72090c3"],
+      "java": ["adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_aarch64_mac_hotspot_21.0.13.1_2.tar.gz", "848feb1906c7de79de4f8391636042193fbd46eff86e26299506c4656f62c260"]
+    },
+    "x86-linux": {
+      "verus": ["verus-lang/verus/releases/download/release/0.2026.12.20.7c69201/verus-0.2026.12.20.7c69201-x86-linux.zip", "eadaef1792343e7bb8c220d63411d228d898085f5a66bca79e15754cf443b365"],
+      "nextest": ["nextest-rs/nextest/releases/download/cargo-nextest-0.9.151/cargo-nextest-0.9.151-x86_64-unknown-linux-gnu.tar.gz", "1d4ce302b820c41f4b89c5fb9bce45f0f0c94882c1cf08fc360caf08be6e7df4"],
+      "semver-checks": ["obi1kenobi/cargo-semver-checks/releases/download/v0.52.0/cargo-semver-checks-x86_64-unknown-linux-gnu.tar.gz", "3240d156a489369b42e17dddced9cb4bb3e976dc4a84ab1d93e46e47115e0e4b"],
+      "deny": ["EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz", "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f"],
+      "java": ["adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jre_x64_linux_hotspot_21.0.13.1_2.tar.gz", "18f44fab9065217f3ba61d0eef8a7b5f3c3713aa7293001b0d4ac10ede3850f0"],
+      "mutants": ["sourcefrog/cargo-mutants/releases/download/v27.1.0/cargo-mutants-x86_64-unknown-linux-gnu.tar.gz", "dfe6dc37d0342c891d2829b5a695aa57c2d0edecef7e7d0399a30cc6e206411e"]
+    },
+    "common": {
+      "tlc": ["tlaplus/tlaplus/releases/download/v1.7.4/tla2tools.jar", "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"]
+    }
+  }
+}

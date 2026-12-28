@@ -14,6 +14,13 @@ production evidence; do not close a parent issue for a partial slice.
 List the relevant local checks and CI evidence, including failures or limits.
 Existing repository gates and continuity rules remain required.
 
+For a change under `api/`, use the
+OpenChrono skills in your checkout at
+`.agents/skills/implement/SKILL.md` and `.agents/skills/verify/SKILL.md`. Record the
+comparison base, check result, changed crate responsibilities or dependencies,
+and any old and new rule obligations that need maintainer review. Request
+`boundary-change` or `proof-rule-change` where the check reports it.
+
 ## Data changes
 
 Follow [CMA Data Migrations](https://github.com/ChronoAIProject/cma/blob/develop/CONTRIBUTING.md#data-migrations). For an unaffected

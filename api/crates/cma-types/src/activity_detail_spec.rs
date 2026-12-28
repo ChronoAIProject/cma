@@ -33,6 +33,10 @@ pub open spec fn empty_detail(m: Map<DetailKey, String>) -> bool {
     m == Map::<DetailKey, String>::empty()
 }
 
+pub open spec fn default_detail(m: Map<DetailKey, String>) -> bool {
+    empty_detail(m)
+}
+
 pub open spec fn lookup(m: Map<DetailKey, String>, k: DetailKey, answer: Option<&str>) -> bool {
     &&& answer.is_some() == m.dom().contains(k)
     &&& answer.is_some() ==> (answer->Some_0)@ == m[k]@

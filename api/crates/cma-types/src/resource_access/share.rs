@@ -68,6 +68,7 @@ pub struct ResourceShare {
 impl ResourceShare {
     /// Run against current server evidence before creating/updating a grant.
     /// The policy repeats this condition on interaction after admission.
+    // formal: core — Return NotFound for invalid or mismatched shares first. Require isolation or a qualifying active sandbox grant for interactive access. | resource_access::interaction::safe
     pub fn require_safe_interaction(
         &self,
         scope: &ResourceScope,
@@ -86,6 +87,7 @@ impl ResourceShare {
         })
     }
 
+    // formal: blocked — Keep validity and revocation separate and attach a sandbox ID only to whole-sandbox grants.
     fn grant(&self) -> Grant<'_> {
         Grant {
             valid: self.validate(),
@@ -101,6 +103,7 @@ impl ResourceShare {
         }
     }
 
+    // formal: core — Check owner, issuer, recipient mode, revision, chronological timestamps and selector ID. | resource_access::interaction::valid_share
     pub fn validate(&self) -> bool {
         let person = person_id(&self.owner);
         let (agent, selected) = match &self.selector {
@@ -128,6 +131,7 @@ impl ResourceShare {
 
 // A valid grant can only have a person owner. An organization scope
 // therefore cannot match the owner of a valid candidate.
+// formal: blocked — Borrow the person identifier or report the organization tag as absence.
 fn person_id(owner: &ResourceOwner) -> Option<&str> {
     match owner {
         ResourceOwner::Person { subject } => Some(subject.as_str()),

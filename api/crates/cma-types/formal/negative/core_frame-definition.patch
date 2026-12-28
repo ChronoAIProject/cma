@@ -1,0 +1,17 @@
+--- a/src/operation_keys/selection_spec.rs
++++ b/src/operation_keys/selection_spec.rs
+@@ -25,13 +25,5 @@
+
+ pub open spec fn next_frame(parts: &[&[u8]], i: usize, r: Option<([u8; 8], &[u8])>) -> bool {
+-    match r {
+-        None => i >= parts.len(),
+-        Some((b, bytes)) => {
+-            &&& i < parts.len() && i + 1 <= parts.len() <= usize::MAX
+-            &&& bytes@ == parts@[i as int]@
+-            &&& bytes.len() <= u64::MAX
+-            &&& big_endian(bytes.len() as u64, b)
+-        },
+-    }
++    true
+ }
+ }

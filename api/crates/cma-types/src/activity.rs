@@ -23,6 +23,7 @@ pub const ACTIVITY_OUTCOME_UNCONFIRMED: &str = "outcome_unconfirmed";
 pub struct ActivityId(pub String);
 
 impl ActivityId {
+    // formal: no decision — Mint a fresh activity identifier with the activity prefix.
     pub fn generate() -> Self {
         Self(format!("act_{}", uuid::Uuid::new_v4().simple()))
     }
@@ -163,6 +164,7 @@ pub struct ActivityQuery {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 impl Default for ActivityQuery {
+    // Projection — Default ActivityQuery selects the first 50 records with no filters.
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures unfiltered(r)))]
     fn default() -> Self {
         Self {
@@ -181,6 +183,7 @@ impl Default for ActivityQuery {
 }
 
 impl ActivityQuery {
+    // formal: blocked — Refuse an inexact request actor before a bad limit, cursor or recorded interval.
     pub fn validate(&self) -> Result<(), crate::CoreError> {
         use filters::QueryError;
         let actor = self.actor.as_ref().map(|id| {
@@ -213,10 +216,12 @@ impl ActivityQuery {
     }
 
     /// The inclusive lower and exclusive upper bounds on millisecond timestamps.
+    // formal: blocked — Return the inclusive start and exclusive end in ceiling milliseconds, translating the time refusal.
     pub fn recorded_bounds_ms(&self) -> Result<(Option<i64>, Option<i64>), crate::CoreError> {
         self.time_bounds().map_err(time_error)
     }
 
+    // formal: blocked — Parse each present bound and keep missing bounds distinct from invalid timestamps.
     pub(crate) fn time_bounds(&self) -> filters::Bounds {
         filters::bounds(
             self.recorded_from
@@ -229,6 +234,7 @@ impl ActivityQuery {
     }
 }
 
+// formal: blocked — Parse RFC 3339 to epoch nanoseconds and retain significant digits after nanosecond precision.
 fn parse_recorded_bound(value: &str) -> filters::Bound<'_> {
     let nanos = OffsetDateTime::parse(value, &Rfc3339)
         .ok()
@@ -236,6 +242,7 @@ fn parse_recorded_bound(value: &str) -> filters::Bound<'_> {
     filters::bound(nanos, value.as_bytes())
 }
 
+// formal: blocked — Map format and ordering refusals to their distinct public messages.
 fn time_error(error: filters::TimeError) -> crate::CoreError {
     let message = match error {
         filters::TimeError::Format => "activity time must be RFC 3339",

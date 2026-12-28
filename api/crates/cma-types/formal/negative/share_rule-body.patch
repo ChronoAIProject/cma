@@ -1,0 +1,9 @@
+--- a/src/resource_access/interaction.rs
++++ b/src/resource_access/interaction.rs
+@@ -47,5 +47,5 @@
+         }
+     }
+-    if s.revision == 0 || s.revision > i64::MAX as u64 {
++    if s.revision == 1 || s.revision > i64::MAX as u64 {
+         return false;
+     }

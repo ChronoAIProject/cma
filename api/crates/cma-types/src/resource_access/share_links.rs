@@ -20,11 +20,13 @@ pub enum AgentShareAudience {
     Users { subjects: Vec<SubjectId> },
 }
 impl AgentShareAudience {
+    // formal: core — Allow public access, one valid organization or 1 to 100 distinct valid users with IDs of at most 128 bytes. | resource_access::recipients::audience
     pub fn validate(&self) -> bool {
         let (kind, ids) = self.facts();
         recipients::audience(kind, &ids)
     }
 
+    // formal: blocked — Keep the audience tag and sample at most 101 user IDs so the core sees an oversized list.
     fn facts(&self) -> (Audience, Vec<IdFacts<'_>>) {
         match self {
             Self::Public => (Audience::Public, Vec::new()),
@@ -64,6 +66,7 @@ pub struct AgentShareLink {
     pub accepted_subjects: Vec<SubjectId>,
 }
 impl AgentShareLink {
+    // formal: blocked — Preserve the first excess recipient and validate the audience, digest and accepted IDs.
     pub fn validate(&self) -> bool {
         let (kind, ids) = self.audience.facts();
         // One extra entry is enough to represent any oversized input.
@@ -77,6 +80,7 @@ impl AgentShareLink {
     }
 }
 
+// formal: no decision — Pass raw ID bytes and their trimmed byte length to recipient checks.
 fn id_facts(id: &SubjectId) -> IdFacts<'_> {
     IdFacts {
         bytes: id.as_str().as_bytes(),
@@ -84,6 +88,7 @@ fn id_facts(id: &SubjectId) -> IdFacts<'_> {
     }
 }
 
+// formal: core — Accept exactly 64 lowercase hexadecimal bytes. | resource_access::recipients::lower_hex64
 pub fn digest_valid(digest: &str) -> bool {
     recipients::lower_hex64(digest.as_bytes())
 }

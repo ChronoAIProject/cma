@@ -1,0 +1,12 @@
+--- a/src/activity_detail/plan_spec.rs
++++ b/src/activity_detail/plan_spec.rs
+@@ -41,8 +41,4 @@
+
+ pub open spec fn found(keys: Seq<DetailKey>, q: DetailKey, r: Option<usize>) -> bool {
+-    match r {
+-        None => forall|j: int| 0 <= j < keys.len() ==> keys[j] != q,
+-        Some(i) => i < keys.len() && keys[i as int] == q
+-            && forall|j: int| 0 <= j < i ==> keys[j] != q,
+-    }
++    true
+ }

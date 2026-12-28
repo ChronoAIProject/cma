@@ -1,0 +1,11 @@
+--- a/src/clock/calendar_spec.rs
++++ b/src/clock/calendar_spec.rs
+@@ -85,7 +85,4 @@
+
+ pub open spec fn decimal(s: Seq<u8>, r: Option<u32>) -> bool {
+-    match r {
+-        None => !ascii_digits(s),
+-        Some(v) => ascii_digits(s) && v == positional(s) && v <= 9999 && (s.len() <= 2 ==> v <= 99),
+-    }
++    true
+ }

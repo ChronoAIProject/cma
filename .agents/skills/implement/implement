@@ -1,0 +1,5 @@
+#!/bin/sh
+# Complete the development workflow using the same check as local CI.
+set -eu
+skills=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd -P)
+exec "$skills/verify/verify" check "$@"

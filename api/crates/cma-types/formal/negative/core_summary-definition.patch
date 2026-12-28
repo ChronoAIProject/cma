@@ -1,0 +1,16 @@
+--- a/src/activity_detail/plan_spec.rs
++++ b/src/activity_detail/plan_spec.rs
+@@ -64,12 +64,4 @@
+
+ pub open spec fn request_fields(keys: Seq<DetailKey>, mask: u32) -> bool {
+-    mask == 0int
+-        + (if keys.contains(DetailKey::ActivityChannel) { 32768int } else { 0 })
+-        + (if keys.contains(DetailKey::RequestId) { 65536int } else { 0 })
+-        + (if keys.contains(DetailKey::RequestMethod) { 131072int } else { 0 })
+-        + (if keys.contains(DetailKey::RequestRoute) { 262144int } else { 0 })
+-        + (if keys.contains(DetailKey::CredentialKind) { 524288int } else { 0 })
+-        + (if keys.contains(DetailKey::ActorScope) { 1048576int } else { 0 })
+-        + (if keys.contains(DetailKey::HttpStatus) { 4194304int } else { 0 })
+-        + (if keys.contains(DetailKey::DurationMs) { 8388608int } else { 0 })
++    true
+ }

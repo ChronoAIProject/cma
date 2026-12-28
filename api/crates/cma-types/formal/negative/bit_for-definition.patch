@@ -1,0 +1,7 @@
+--- a/src/authz/permissions_spec.rs
++++ b/src/authz/permissions_spec.rs
+@@ -14,3 +14,3 @@
+         ManageOwnProfiles => 8,
+-        ManageOwnBots => 16,
++        ManageOwnBots => 32,
+         PublishTriggers => 32,

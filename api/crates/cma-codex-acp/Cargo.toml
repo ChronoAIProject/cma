@@ -16,3 +16,36 @@ sha2 = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-std"] }
 url = { workspace = true }
 uuid = { workspace = true }
+
+[package.metadata.cma]
+side = "runtime"
+layer = "runtime-bridge"
+role = "executable"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Run the Codex ACP bridge over standard input and output. Translate conversation, prompt, steering, cancellation, and permission messages at the provider boundary."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep Agent Manager domain admission and supervisor home lifecycle outside the bridge."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "No workspace crate may import this package."
+crates = []
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Launch the bridge as a process for a selected Codex Agent through the provider process plan."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use layer3-adapter for the provider process plan and layer4-runtime for process supervision."
+instead = ["layer3-adapter", "layer4-runtime"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Put durable Agent operations and ownership decisions in the core domain."
+instead = ["layer2-core"]

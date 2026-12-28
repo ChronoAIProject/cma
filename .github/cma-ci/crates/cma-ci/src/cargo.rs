@@ -21,6 +21,7 @@ struct Package {
     manifest_path: PathBuf,
     source: Option<String>,
     targets: Vec<Target>,
+    publish: Option<Vec<String>>,
     dependencies: Vec<Dependency>,
     features: Features,
 }
@@ -28,6 +29,11 @@ struct Package {
 struct Target {
     name: String,
     kind: Vec<String>,
+    crate_types: Vec<String>,
+    test: bool,
+    src_path: PathBuf,
+    #[serde(default, rename = "required-features")]
+    required_features: Vec<String>,
 }
 #[derive(Deserialize)]
 struct Dependency {
@@ -101,11 +107,14 @@ impl Metadata {
                         kind.kind.unwrap_or(EdgeKind::Normal),
                         kind.target.clone(),
                     );
-                    if result
-                        .insert(key, dep.pkg.clone())
-                        .is_some_and(|id| id != dep.pkg)
-                    {
-                        return Err(format!("ambiguous resolution for {}", dep.name));
+                    if let Some(id) = result.insert(key, dep.pkg.clone()) {
+                        if id != dep.pkg
+                            || (node.id == dep.pkg
+                                && kind.kind == Some(EdgeKind::Dev)
+                                && kind.target.is_none())
+                        {
+                            return Err(format!("ambiguous resolution for {}", dep.name));
+                        }
                     }
                 }
             }
@@ -144,6 +153,29 @@ fn describe(root: &Path, defaults: &Metadata, all: &Metadata) -> Result<Workspac
             .to_str()
             .ok_or("invalid manifest path")?
             .replace('\\', "/");
+        if path.starts_with(root.join("tests/integration")) {
+            let dir = path.parent().ok_or("missing test directory")?;
+            if package
+                .publish
+                .as_ref()
+                .is_none_or(|registries| !registries.is_empty())
+                || package.targets.is_empty()
+                || package.targets.iter().any(|target| {
+                    target.kind != ["test"]
+                        || target.crate_types != ["bin"]
+                        || !target.test
+                        || !target.required_features.is_empty()
+                        || !canonical(&target.src_path)
+                            .is_ok_and(|src| src.is_file() && src.starts_with(dir))
+                })
+            {
+                return Err(format!(
+                    "invalid integration test targets in {}",
+                    package.name
+                ));
+            }
+            workspace.test_suites.insert(package.name.clone());
+        }
         if workspace
             .packages
             .insert(package.name.clone(), relative)
@@ -170,8 +202,19 @@ fn describe(root: &Path, defaults: &Metadata, all: &Metadata) -> Result<Workspac
             let declaration = source.take(dep).map_err(|e| format!("{manifest}: {e}"))?;
             let alias = dep.rename.as_ref().unwrap_or(&dep.name);
             let declared = declaration.path.as_deref().map(canonical).transpose()?;
-            // Cargo reports the library target name when it differs from
-            // the package name, unless an explicit dependency alias wins.
+            let cargo_path = dep
+                .path
+                .as_ref()
+                .map(|path| canonical(&path.join("Cargo.toml")))
+                .transpose()?;
+            if declared != cargo_path {
+                return Err(format!("{manifest}: inconsistent path for {alias}"));
+            }
+            let kind = dep.kind.unwrap_or(EdgeKind::Normal);
+            let self_dev = kind == EdgeKind::Dev
+                && declaration.literal_dot
+                && dep.target.is_none()
+                && declared.as_ref() == Some(file);
             let library = declared
                 .as_ref()
                 .and_then(|p| members.get(p))
@@ -182,26 +225,45 @@ fn describe(root: &Path, defaults: &Metadata, all: &Metadata) -> Result<Workspac
                             .any(|k| matches!(k.as_str(), "lib" | "rlib" | "dylib" | "proc-macro"))
                     })
                 });
-            let crate_name = dep
-                .rename
-                .as_ref()
-                .or_else(|| library.map(|t| &t.name))
-                .unwrap_or(&dep.name)
-                .replace('-', "_");
-            let kind = dep.kind.unwrap_or(EdgeKind::Normal);
+            // Cargo uses the library target on a self-edge even when the
+            // declaration is renamed. Only the resolution key changes.
+            let aliased_self =
+                self_dev && dep.rename.is_some() && !dep.optional && dep.name == pkg.name;
+            let crate_name = if aliased_self {
+                let target = library.ok_or("missing library target for aliased self dependency")?;
+                let binding = target.name.replace('-', "_");
+                let candidates = pkg.dependencies.iter().filter(|other| {
+                    other.kind == Some(EdgeKind::Dev)
+                        && other.target.is_none()
+                        && (other.name == pkg.name
+                            || other
+                                .rename
+                                .as_ref()
+                                .unwrap_or(&other.name)
+                                .replace('-', "_")
+                                == binding)
+                });
+                if candidates.count() != 1 {
+                    return Err(format!("ambiguous resolution for {alias}"));
+                }
+                binding
+            } else {
+                dep.rename
+                    .as_ref()
+                    .or_else(|| library.map(|t| &t.name))
+                    .unwrap_or(&dep.name)
+                    .replace('-', "_")
+            };
             let key = (pkg.id.clone(), crate_name, kind, dep.target.clone());
             let default_id = regular.remove(&key);
             let full_id = full.remove(&key);
+            if aliased_self
+                && (default_id.as_ref() != Some(&pkg.id) || full_id.as_ref() != Some(&pkg.id))
+            {
+                return Err(format!("inconsistent self resolution for {alias}"));
+            }
             if default_id.is_some() && default_id != full_id {
                 return Err(format!("inconsistent resolution for {alias}"));
-            }
-            let cargo_path = dep
-                .path
-                .as_ref()
-                .map(|path| canonical(&path.join("Cargo.toml")))
-                .transpose()?;
-            if declared != cargo_path {
-                return Err(format!("{manifest}: inconsistent path for {alias}"));
             }
             // A patch can resolve a registry declaration to a local package.
             let resolved_path = full_id.as_deref().and_then(|id| local.get(id));
@@ -220,10 +282,6 @@ fn describe(root: &Path, defaults: &Metadata, all: &Metadata) -> Result<Workspac
                 }
                 None => Destination::ThirdParty,
             };
-            let self_dev = kind == EdgeKind::Dev
-                && declaration.literal_dot
-                && dep.target.is_none()
-                && declared.as_ref() == Some(file);
             if destination == Destination::Member && full_id.is_none() && !self_dev {
                 return Err(format!(
                     "unresolved local declaration {manifest}:{}",

@@ -1,0 +1,9 @@
+--- a/src/resource_access/recipients_spec.rs
++++ b/src/resource_access/recipients_spec.rs
+@@ -53,5 +53,5 @@
+ // The legacy target is relevant only without a link.
+ pub open spec fn incoming_rule(link: bool, accepted: bool, org: Option<bool>, legacy: bool) -> bool {
+-    (!link && legacy) || (link && accepted && (org.is_none() || org == Some(true)))
++    true
+ }
+ }

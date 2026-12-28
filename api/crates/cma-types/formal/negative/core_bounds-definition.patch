@@ -1,0 +1,22 @@
+--- a/src/activity/filters_spec.rs
++++ b/src/activity/filters_spec.rs
+@@ -71,18 +71,5 @@
+
+ pub open spec fn ordered_bounds(a: Bound, b: Bound, r: Bounds) -> bool {
+-    let ordered = match (a,b) {
+-        (Bound::Parsed(x,s), Bound::Parsed(y,t)) => x < y || (x == y && earlier_tail(s@,t@,true)),
+-        _ => true,
+-    };
+-    if a is Invalid || b is Invalid {
+-        r == Err::<(Option<i64>,Option<i64>),TimeError>(TimeError::Format)
+-    } else if !ordered {
+-        r == Err::<(Option<i64>,Option<i64>),TimeError>(TimeError::Order)
+-    } else {
+-        match (projection(a),projection(b)) {
+-            (Ok(l),Ok(h)) => r == Ok::<_,TimeError>((l,h)),
+-            _ => r == Err::<(Option<i64>,Option<i64>),TimeError>(TimeError::Format),
+-        }
+-    }
++    true
+ }
+ }

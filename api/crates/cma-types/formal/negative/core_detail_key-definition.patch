@@ -1,0 +1,32 @@
+--- a/src/activity_detail/plan_spec.rs
++++ b/src/activity_detail/plan_spec.rs
+@@ -3,28 +3,4 @@
+
+ pub open spec fn reviewed(name: &str, r: Option<DetailKey>) -> bool {
+-    &&& (r == Some(DetailKey::Runtime)) == (name@ == "runtime"@)
+-    &&& (r == Some(DetailKey::Model)) == (name@ == "model"@)
+-    &&& (r == Some(DetailKey::ResourceName)) == (name@ == "resource_name"@)
+-    &&& (r == Some(DetailKey::Subject)) == (name@ == "subject"@)
+-    &&& (r == Some(DetailKey::ServiceId)) == (name@ == "service_id"@)
+-    &&& (r == Some(DetailKey::SkillId)) == (name@ == "skill_id"@)
+-    &&& (r == Some(DetailKey::Cursor)) == (name@ == "cursor"@)
+-    &&& (r == Some(DetailKey::Limit)) == (name@ == "limit"@)
+-    &&& (r == Some(DetailKey::Status)) == (name@ == "status"@)
+-    &&& (r == Some(DetailKey::Setting)) == (name@ == "setting"@)
+-    &&& (r == Some(DetailKey::CorrelationId)) == (name@ == "correlation_id"@)
+-    &&& (r == Some(DetailKey::AuthorizationGrantId)) == (name@ == "authorization_grant_id"@)
+-    &&& (r == Some(DetailKey::Revision)) == (name@ == "revision"@)
+-    &&& (r == Some(DetailKey::ProfileKind)) == (name@ == "profile_kind"@)
+-    &&& (r == Some(DetailKey::Visibility)) == (name@ == "visibility"@)
+-    &&& (r == Some(DetailKey::ActivityChannel)) == (name@ == "activity_channel"@)
+-    &&& (r == Some(DetailKey::RequestId)) == (name@ == "request_id"@)
+-    &&& (r == Some(DetailKey::RequestMethod)) == (name@ == "request_method"@)
+-    &&& (r == Some(DetailKey::RequestRoute)) == (name@ == "request_route"@)
+-    &&& (r == Some(DetailKey::CredentialKind)) == (name@ == "credential_kind"@)
+-    &&& (r == Some(DetailKey::ActorScope)) == (name@ == "actor_scope"@)
+-    &&& (r == Some(DetailKey::ScopeOwner)) == (name@ == "scope_owner"@)
+-    &&& (r == Some(DetailKey::HttpStatus)) == (name@ == "http_status"@)
+-    &&& (r == Some(DetailKey::DurationMs)) == (name@ == "duration_ms"@)
+-    &&& (r == Some(DetailKey::GatewayAuditWriter)) == (name@ == "gateway_audit_writer"@)
++    true
+ }

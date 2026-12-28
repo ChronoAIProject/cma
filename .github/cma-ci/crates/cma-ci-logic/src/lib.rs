@@ -69,16 +69,37 @@ pub struct Workspace {
     pub packages: BTreeMap<String, String>,
     pub edges: Vec<Edge>,
     pub features: BTreeMap<String, Features>,
+    /// Unpublished packages containing only enabled integration test targets.
+    pub test_suites: BTreeSet<String>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub enum Service {
-    AgentManager,
-    EventGateway,
-    Runtime,
-    Shared,
-    Tool,
+pub enum DirectEdgeRule {
+    HelperEdge,
+    GatewayTier,
+}
+
+impl DirectEdgeRule {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::HelperEdge => "helper-edge",
+            Self::GatewayTier => "gateway-tier",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServicePolicy {
+    pub direct_edge_rule: DirectEdgeRule,
+    /// Exact untargeted, literal self dev-declarations left out of the graph.
+    #[serde(default)]
+    pub allowed_self_dev: Vec<Site>,
+}
+
+fn protected_role(name: &str) -> bool {
+    matches!(name, "runtime" | "shared" | "tool" | "integration")
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -87,7 +108,7 @@ pub struct Package {
     pub id: String,
     pub name: String,
     pub manifest: String,
-    pub service: Service,
+    pub service: String,
     pub layer: String,
     /// Stable IDs. Only consulted outside the ranked layer graph.
     pub allow: Vec<String>,
@@ -112,7 +133,9 @@ pub struct Policy {
     pub schema_version: u32,
     pub packages: Vec<Package>,
     pub directions: BTreeMap<String, Vec<String>>,
-    pub isolated_services: Vec<[Service; 2]>,
+    pub isolated_services: Vec<[String; 2]>,
+    #[serde(default)]
+    pub services: BTreeMap<String, ServicePolicy>,
     pub runtime_wire: Vec<String>,
     pub schema_prefixes: Vec<String>,
     /// Reserved for future packages. This graph report does not check effects.
@@ -184,12 +207,44 @@ type Rows<'a> = BTreeMap<&'a str, &'a Package>;
 type Graph<'a> = BTreeMap<&'a str, Vec<&'a Edge>>;
 
 impl Policy {
+    fn knows_service(&self, name: &str) -> bool {
+        protected_role(name) || self.services.contains_key(name)
+    }
+
     fn index(&self, workspace: &Workspace) -> Result<Rows<'_>, String> {
         if self.schema_version != 1 {
             return Err("unsupported policy schema".into());
         }
+        for name in self.services.keys() {
+            // The workspace charter spells the protected tool role "tooling".
+            if protected_role(name)
+                || name == "tooling"
+                || !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                || !name.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'_' | b'-')
+                })
+            {
+                return Err(format!("invalid policy service name {name:?}"));
+            }
+        }
+        for name in self.isolated_services.iter().flatten() {
+            if !self.knows_service(name) {
+                return Err(format!("unknown service {name:?} in isolated_services"));
+            }
+        }
+        if let Some(unknown) = workspace
+            .test_suites
+            .iter()
+            .find(|name| !workspace.packages.contains_key(*name))
+        {
+            return Err(format!("unknown test package {unknown}"));
+        }
         let mut rows = Rows::new();
         let mut ids = BTreeSet::new();
+        let mut suite_ids = BTreeSet::new();
+        let mut runtime_ids = BTreeSet::new();
         for row in &self.packages {
             if row.id.is_empty()
                 || row.layer.is_empty()
@@ -201,8 +256,49 @@ impl Policy {
                     row.name
                 ));
             }
+            if !self.knows_service(&row.service) {
+                return Err(format!(
+                    "unknown service {:?} for {}",
+                    row.service, row.name
+                ));
+            }
+            let suite = row.service == "integration";
+            if suite != (row.layer == "integration")
+                || suite != workspace.test_suites.contains(&row.name)
+            {
+                return Err(format!("invalid integration test role for {}", row.name));
+            }
+            if suite {
+                suite_ids.insert(&row.id);
+            }
+            if row.service == "runtime" {
+                runtime_ids.insert(&row.id);
+            }
             if workspace.packages.get(&row.name) != Some(&row.manifest) {
                 return Err(format!("stale policy manifest for {}", row.name));
+            }
+        }
+        for (name, service) in &self.services {
+            let mut declarations = BTreeSet::new();
+            for site in &service.allowed_self_dev {
+                let owned = rows
+                    .get(site.from.as_str())
+                    .is_some_and(|row| row.service == *name && row.manifest == site.manifest);
+                if !owned
+                    || site.from != site.to
+                    || site.kind != EdgeKind::Dev
+                    || site.target.is_some()
+                    || site.line == 0
+                    || site.alias.as_ref().is_some_and(String::is_empty)
+                    || site.optional
+                    || !site.enabled_by.is_empty()
+                    || !declarations.insert(site)
+                {
+                    return Err(format!(
+                        "invalid or duplicate self dev-dependency exemption for {name:?} at {}:{}",
+                        site.manifest, site.line
+                    ));
+                }
             }
         }
         for id in self
@@ -214,6 +310,19 @@ impl Policy {
             if !ids.contains(id) {
                 return Err(format!("unknown policy ID {id}"));
             }
+            if suite_ids.contains(id) {
+                return Err(format!("test package cannot be allowed: {id}"));
+            }
+        }
+        for row in self.packages.iter().filter(|p| p.service == "integration") {
+            if let Some(id) = row.allow.iter().find(|id| runtime_ids.contains(id)) {
+                return Err(format!(
+                    "integration test package cannot allow runtime {id}"
+                ));
+            }
+        }
+        if self.directions.contains_key("integration") {
+            return Err("integration layer cannot appear in directions".into());
         }
         if self
             .directions
@@ -251,9 +360,9 @@ impl Policy {
         }) {
             return Some("service-isolation");
         }
-        if to.service == Service::Runtime
-            || (from.service == Service::Runtime
-                && (to.service != Service::Shared || !self.runtime_wire.contains(&to.id)))
+        if to.service == "runtime"
+            || (from.service == "runtime"
+                && (to.service != "shared" || !self.runtime_wire.contains(&to.id)))
         {
             return Some("runtime-isolation");
         }
@@ -274,11 +383,14 @@ impl Policy {
         if self.allows_direction(from, to) || from.allow.contains(&to.id) {
             return None;
         }
-        Some(if from.service == Service::EventGateway {
-            "gateway-tier"
-        } else {
-            "helper-edge"
-        })
+        Some(
+            self.services
+                .get(&from.service)
+                .map_or(DirectEdgeRule::HelperEdge, |service| {
+                    service.direct_edge_rule
+                })
+                .as_str(),
+        )
     }
 
     fn violation(&self, rule: &'static str, path: Vec<Site>) -> Option<Violation> {
@@ -1029,6 +1141,17 @@ fn walk(
 
 pub fn evaluate<'a>(workspace: &'a Workspace, policy: &Policy) -> Result<Report<'a>, String> {
     let rows = policy.index(workspace)?;
+    for edge in &workspace.edges {
+        let site = &edge.site;
+        if workspace.test_suites.contains(&site.from)
+            && (site.kind != EdgeKind::Dev || site.optional)
+        {
+            return Err(format!("non-dev dependency in test package {}", site.from));
+        }
+        if edge.destination == Destination::Member && workspace.test_suites.contains(&site.to) {
+            return Err(format!("dependency on test package {}", site.to));
+        }
+    }
     let missing_policy: Vec<_> = workspace
         .packages
         .keys()
@@ -1056,12 +1179,10 @@ pub fn evaluate<'a>(workspace: &'a Workspace, policy: &Policy) -> Result<Report<
                     return Err(format!("unknown member {}", s.to));
                 }
                 let exempt = edge.literal_self_dev
-                    && s.target.is_none()
-                    && s.kind == EdgeKind::Dev
-                    && s.from == s.to
                     && rows
                         .get(s.from.as_str())
-                        .is_some_and(|p| p.service == Service::EventGateway);
+                        .and_then(|p| policy.services.get(&p.service))
+                        .is_some_and(|service| service.allowed_self_dev.contains(s));
                 if !exempt {
                     graph.entry(&s.from).or_default().push(edge);
                 }
