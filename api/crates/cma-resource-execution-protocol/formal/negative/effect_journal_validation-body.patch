@@ -1,0 +1,7 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -86,3 +86,3 @@
+             self.high_water,
+-            self.unresolved_count,
++            0,
+             ProtocolError::EvidenceMismatch,

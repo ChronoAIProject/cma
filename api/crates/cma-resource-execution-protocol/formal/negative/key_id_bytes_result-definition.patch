@@ -1,0 +1,7 @@
+--- a/src/identity_bytes_spec.rs
++++ b/src/identity_bytes_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn key_id_bytes_result(value: &OpaqueId, bytes: &[u8]) -> bool {
+-    bytes@ == key_id_bytes(value)
++    bytes@.len() == key_id_bytes(value).len()
+ }

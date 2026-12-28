@@ -1,0 +1,7 @@
+--- a/src/sender/decisions.rs
++++ b/src/sender/decisions.rs
+@@ -23,3 +23,3 @@
+         && incarnation.as_str() == authenticated_incarnation.as_str()
+-        && boot.as_str() == authenticated_boot.as_str()
++        || boot.as_str() == authenticated_boot.as_str()
+ }

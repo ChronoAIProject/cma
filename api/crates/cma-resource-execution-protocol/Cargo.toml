@@ -11,6 +11,9 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [package.metadata.cma]
 side = "shared"
 layer = "wire"
@@ -23,7 +26,7 @@ forbidden = [
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Define execution identities, capabilities, evidence and revocation."
+text = "Define execution identities, capabilities, evidence and revocation. Serialize opaque IDs and digests as complete strings and generations as unsigned 64-bit values, returning the serializer's result unchanged."
 items = [
     "Digest", "Digest::as_str", "Digest::new", "EffectJournalV1", "EffectJournalV1::digest",
     "EffectJournalV1::high_water", "EffectJournalV1::unresolved_count",

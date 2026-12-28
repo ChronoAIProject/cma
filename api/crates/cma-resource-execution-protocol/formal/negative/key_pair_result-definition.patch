@@ -1,0 +1,7 @@
+--- a/src/sender/original_key_spec.rs
++++ b/src/sender/original_key_spec.rs
+@@ -53,3 +53,3 @@
+     match result {
+-        Ok(byte) => key_pair(high, low) == Some(byte),
++        Ok(_) => key_pair(high, low).is_some(),
+         Err(error) => error == ProtocolError::InvalidIdentity && key_pair(high, low).is_none(),

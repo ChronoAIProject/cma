@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn size_result(length: usize, result: ProtocolResult<()>) -> bool {
+-    result == if length <= 32768 { Ok(()) } else { Err(ProtocolError::Capacity) }
++    length == 32768 || result == if length <= 32768 { Ok(()) } else { Err(ProtocolError::Capacity) }
+ }

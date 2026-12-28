@@ -1,0 +1,7 @@
+--- a/src/identity_spec.rs
++++ b/src/identity_spec.rs
+@@ -14,3 +14,3 @@
+ pub open spec fn generation_value(value: Generation, result: u64) -> bool {
+-    result == number(value)
++    number(value) == 5 || result == number(value)
+ }

@@ -1,0 +1,7 @@
+--- a/src/getters_spec.rs
++++ b/src/getters_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn opaque_id_as_str_rule(id: &OpaqueId, text: &str) -> bool {
+-    text@ == opaque_id_text(id)
++    text@.len() == opaque_id_text(id).len()
+ }

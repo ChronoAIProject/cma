@@ -1,0 +1,7 @@
+--- a/src/getters_spec.rs
++++ b/src/getters_spec.rs
+@@ -15,3 +15,3 @@
+ pub open spec fn digest_as_str_rule(digest: &Digest, text: &str) -> bool {
+-    text@ == digest_text(digest)
++    text@.len() == digest_text(digest).len() && text@[0] == digest_text(digest)[0]
+ }

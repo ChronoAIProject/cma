@@ -1,0 +1,7 @@
+--- a/src/identity.rs
++++ b/src/identity.rs
+@@ -146,3 +146,3 @@
+     pub fn get(self) -> u64 {
+-        self.0
++        self.0.wrapping_add(1)
+     }

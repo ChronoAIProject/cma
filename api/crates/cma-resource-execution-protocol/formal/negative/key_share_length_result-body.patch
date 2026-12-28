@@ -1,0 +1,7 @@
+--- a/src/sender/original_key.rs
++++ b/src/sender/original_key.rs
+@@ -183,3 +183,3 @@
+     let bytes = key_number_bytes(length as u64);
+-    Ok([bytes[4], bytes[5], bytes[6], bytes[7]])
++    Ok([bytes[4], bytes[5], bytes[6], 0])
+ }

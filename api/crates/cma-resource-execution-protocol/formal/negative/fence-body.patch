@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -142,3 +142,3 @@
+ ) -> ProtocolResult<()> {
+-    if durable != closing || recorded != barrier || stop <= barrier || !closed {
++    if durable != closing || recorded != barrier || stop < barrier || !closed {
+         return Err(ProtocolError::EvidenceMismatch);

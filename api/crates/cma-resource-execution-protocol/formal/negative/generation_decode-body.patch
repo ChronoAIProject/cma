@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -181,3 +181,6 @@
+ ) -> Result<ProtocolResult<Generation>, E> {
+-    Ok(Generation::new(decoded?))
++    match decoded {
++        Ok(value) => Ok(Generation::new(value)),
++        Err(_) => Ok(Err(ProtocolError::InvalidIdentity)),
++    }
+ }

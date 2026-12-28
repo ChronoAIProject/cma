@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -235,3 +235,3 @@
+ pub open spec fn identity_expectation_text(expected: &IdentityExpectation, text: &str) -> bool {
+-    text@ == expected.0@
++    text@.len() == expected.0@.len()
+ }

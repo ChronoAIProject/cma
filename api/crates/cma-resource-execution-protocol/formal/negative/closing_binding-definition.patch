@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -67,3 +67,3 @@
+         ClosingBinding::Share { family, watermark } => match granted_family {
+-            None => result.is_none(),
++            None => result.is_none() || result == Some((true, watermark)),
+             Some(granted) => result.is_some() && result->Some_0.1 == watermark

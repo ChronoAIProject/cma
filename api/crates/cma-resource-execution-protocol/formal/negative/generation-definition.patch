@@ -1,0 +1,7 @@
+--- a/src/identity_spec.rs
++++ b/src/identity_spec.rs
+@@ -6,3 +6,3 @@
+ pub open spec fn generation_result(value: u64, result: ProtocolResult<Generation>) -> bool {
+-    if 1 <= value <= 9223372036854775807 {
++    value == 0 || if 1 <= value <= 9223372036854775807 {
+         result.is_ok() && number(result->Ok_0) == value

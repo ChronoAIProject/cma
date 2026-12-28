@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -25,3 +25,3 @@
+         Ok(value) => Ok(value),
+-        Err(_) => Err(ProtocolError::InvalidIdentity),
++        Err(_) => Err(ProtocolError::Unavailable),
+     }

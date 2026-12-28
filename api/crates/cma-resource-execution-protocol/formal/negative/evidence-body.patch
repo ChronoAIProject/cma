@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -110,3 +110,3 @@
+ pub fn check_evidence(matches: bool) -> ProtocolResult<()> {
+-    if !matches {
++    if matches {
+         return Err(ProtocolError::EvidenceMismatch);
