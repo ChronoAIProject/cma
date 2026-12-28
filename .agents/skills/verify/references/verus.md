@@ -152,3 +152,37 @@ test and charter changes.
 The verifier runs whole bodies and links clients through library targets.
 A binary's deciding code needs a library target for verified external clients
 and open-code witnesses. Cargo still inventories binary targets.
+
+## Import a verified library
+
+When a proof uses a contract from another workspace library, add an entry
+to the caller's `formal/imports.json`.
+
+```json
+{
+  "schema": 1,
+  "imports": [
+    {
+      "caller": "reader",
+      "caller_kind": "lib",
+      "alias": "sensor",
+      "package": "sensor-model",
+      "version": "0.1.0",
+      "library": "sensor_model",
+      "crate_types": ["rlib"],
+      "features": ["calibrated"]
+    }
+  ]
+}
+```
+
+Use the caller's Rust crate name and target kind, the Rust dependency alias,
+and the producer package and library names reported by Cargo. Match the
+complete crate types and active features of the library unit Cargo builds
+for this caller, including `default` when Cargo activates it. The locked
+dependency must be a normal workspace library on the caller's target
+platform. Each caller target can declare an alias once.
+
+The proof runner checks the producer body, both client forms, negative
+controls and coverage before importing its export. Rust compiler checks
+continue to use the original Cargo library.

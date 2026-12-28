@@ -17,6 +17,7 @@ import sys
 import tarfile
 from tempfile import TemporaryDirectory, TemporaryFile
 
+import cargo_inputs
 from catalog import ACCEPTANCE, previous_registry
 from context import Checkout, Workspace
 from evidence_json import evidence_json
@@ -701,6 +702,22 @@ def lock_changes(checkout, base, packages):
         return lock_scope.compare(old, checkout.root, set(packages), env=checkout.environment())
 
 
+def proof_consumers(checkout, base, packages, direct):
+    api = checkout.root / "api"
+    reverse = defaultdict(set)
+    for producer, caller in cargo_inputs.import_edges(packages, api, api):
+        reverse[producer].add(caller)
+    paths = checkout.git("ls-tree", "-rz", "--name-only", base, "--", "api").stdout
+    if any(path.endswith(f"/{cargo_inputs.IMPORTS}") for path in paths.split("\0")):
+        # A deleted or retargeted import must not remove the previous edge.
+        with snapshot(checkout, base, exact=True) as tree:
+            previous = previous_packages(checkout, tree)
+            for producer, caller in cargo_inputs.import_edges(previous, tree / "api", api,
+                                                             base_revision=base):
+                reverse[producer].add(caller)
+    return sorted((closure(direct, reverse) & packages.keys()) - direct)
+
+
 @dataclass
 class Selection:
     base: str | None
@@ -713,10 +730,11 @@ class Selection:
     reason: str
     integration_suites: dict[str, Suite] = field(default_factory=dict)
     base_integration_suites: dict[str, Suite] = field(default_factory=dict)
+    proof_dependents: list[str] = field(default_factory=list)
 
     @property
     def proof_crates(self):
-        return [name for name in self.crates if name not in self.integration_suites]
+        return [name for name in self.crates + self.proof_dependents if name not in self.integration_suites]
 
 
 def integration_targets(checkout, packages, graph, inputs, base):
@@ -853,4 +871,6 @@ def select(checkout, packages, base, names, mode):
     images = [name for name, roots in known_images.items()
               if all_images or shipped & closure(roots, graph.production)]
 
-    return Selection(base, head, sorted(paths), sorted(direct), sorted(affected), sorted(set(images)), full, reason, suites, old_suites)
+    consumers = proof_consumers(checkout, base, packages, direct) if mode == "comparison" and not full and direct else []
+    return Selection(base, head, sorted(paths), sorted(direct), sorted(affected), sorted(set(images)),
+                     full, reason, suites, old_suites, proof_dependents=consumers)

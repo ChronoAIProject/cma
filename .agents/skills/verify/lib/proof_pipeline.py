@@ -115,6 +115,8 @@ class Session:
         self.boundary_review = Review()
         self.tasks = []
         self.prepared = {}
+        self.prepared_consumers = {}
+        self.attempted = set()
         self.measures = {}
         self.mutation_results = {}
         self.boundary_results = {}
@@ -173,14 +175,22 @@ class Session:
             rows = generate(crate, original, allow_unmarked=True, package_name=name)
         return crate, original, rows
 
-    def prepare(self, *, boundary_errors=None):
-        if self.ready:
-            return
-        self.ready = True
-        self.configure()
-        for name in self.selection.proof_crates:
+    def prepare(self, *, boundary_errors=None, include_consumers=True):
+        first = not self.ready
+        if first:
+            self.ready = True
+            self.configure()
+        direct = [name for name in self.selection.crates if name not in self.selection.integration_suites]
+        names = self.selection.proof_crates if include_consumers else direct
+        for name in names:
+            if name in self.attempted:
+                continue
+            self.attempted.add(name)
             crate = package_path(self.packages[name])
             try:
+                if self.selection.base:
+                    self.report.imports(name, self.old_members.get(name), self.packages[name],
+                                        self.previous_tree, self.checkout.root)
                 previous, original, old_rows = self.previous(name)
                 inventory, targets = inspect(self.packages[name], self.checkout.api, self.checkout.api)
                 rows = generate(crate, inventory, allow_unmarked=True, package_name=name)
@@ -192,7 +202,8 @@ class Session:
                     before = after
                 accepted = name in self.current_registry or name in self.old_registry or self.mode == "acceptance"
                 measure = ratchet(name, before, after, accepted=accepted)
-                self.measures[name] = {key: measure[key] for key in ("before", "after", "changes")}
+                if name in direct:
+                    self.measures[name] = {key: measure[key] for key in ("before", "after", "changes")}
                 self.report.entries.extend(measure["review"])
                 self.errors.extend(Refusal(code, message) for code, message in measure["errors"])
                 rows_for_comparison = [dict(row, status="proved") if row["status"] == CLAIM else row for row in rows]
@@ -218,10 +229,13 @@ class Session:
                     row = by_name.get(identity, {})
                     self.tasks.append({"crate": name, "function": identity, "file": item.file, "line": item.line,
                                        "change": action, "actions": actions(action, row, item.status)})
-                self.prepared[name] = Compared(crate, previous, targets, inventory, original, rows,
-                                               old_rows, (prepared, controls), claims)
+                compared = self.prepared if name in direct else self.prepared_consumers
+                compared[name] = Compared(crate, previous, targets, inventory, original, rows,
+                                          old_rows, (prepared, controls), claims)
             except (Refusal, OSError, ValueError) as error:
                 self.errors.append(error)
+        if not first:
+            return
         removed = self.old_members.keys() - self.packages.keys()
         if self.scoped_names is not None:
             removed &= self.scoped_names
@@ -229,6 +243,10 @@ class Session:
             path = Path(self.old_members[name]["manifest_path"]).relative_to(self.previous_tree).as_posix()
             self.report.entries.append({"code": "RULE-REMOVED", "crate": name, "function": "",
                                         "kind": "crate removed", "old": name, "new": "", "file": path, "line": 1})
+            try:
+                self.report.imports(name, self.old_members[name], None, self.previous_tree, self.checkout.root)
+            except (Refusal, OSError, ValueError) as error:
+                self.errors.append(error)
 
     @property
     def reviews(self):
@@ -244,7 +262,7 @@ class Session:
                 self.failed_boundary_check()
         else:
             try:
-                self.prepare()
+                self.prepare(include_consumers=phase == "proofs")
             except (KeyError, TypeError, subprocess.SubprocessError) as error:
                 # Preparation has already stopped. Include any earlier package
                 # findings in the same failed comparison as the terminal error.
@@ -262,7 +280,7 @@ class Session:
                     fields["tool_failure"] = True
                 if additional:
                     fields["causes"] = [item["code"] for item in additional]
-            if additional and self.mode != "diagnostic" and len(self.selection.crates) > 1:
+            if additional and self.mode != "diagnostic" and len(self.attempted | set(self.selection.crates)) > 1:
                 raise Refusal(first["code"], first["detail"], additional_refusals=additional, **fields)
             # Keep the combined detail for single-package checks and the compatibility entry point.
             detail = "\n".join(f"[{item['code']}] {item['detail']}" for item in [first, *additional])
@@ -286,14 +304,14 @@ class Session:
 
     def proofs(self, quick=False):
         results = {}
-        for name, item in self.prepared.items():
+        for name, item in (self.prepared | self.prepared_consumers).items():
             prepared, selected = item.controls
             if item.claims or any(row["status"] in {CLAIM, OPEN} for row in item.rows):
                 engine.verify(item.directory, item.rows, item.targets, item.inventory, item.claims)
                 if not quick:
                     engine.negative(item.directory, item.targets, prepared, item.inventory, selected)
             require(not any(row["status"] == CLAIM for row in item.rows), "PROOF-MISSING", f"Unproved statement for {name}")
-            if not self.writing and self.mode != "diagnostic":
+            if (not self.writing or name in self.prepared_consumers) and self.mode != "diagnostic":
                 compare(item.directory, item.rows, package_name=name, root=self.checkout.root)
             results[name] = counts(item.rows)
         return {"crates": results}

@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 
 from audit import BLOCKED, OPEN, WRAPPER, call_routes, local_calls
+from cargo_inputs import IMPORTS, import_registrations
 from controls import assertions
 
 
@@ -61,6 +62,26 @@ class Review:
     def tests(self, package_name, file, old, ran):
         for name in sorted(old - ran):
             self.add(package_name, name, "boundary test removed", name, "", file)
+
+    def imports(self, name, previous, current, previous_root, root):
+        def declared(package):
+            by_target = import_registrations(package) if package else {}
+            return {(target, alias): entry for target, imports in by_target.items()
+                    for alias, entry in imports.items()}
+
+        def comparable(entry):
+            if entry is None:
+                return None
+            return dict(entry, crate_types=sorted(entry["crate_types"]), features=sorted(entry["features"]))
+
+        before, after = declared(previous), declared(current)
+        for key in sorted(before.keys() | after.keys()):
+            old, new = before.get(key), after.get(key)
+            if comparable(old) == comparable(new):
+                continue
+            package, relative_to = (current, root) if new is not None else (previous, previous_root)
+            file = (Path(package["manifest_path"]).parent / IMPORTS).relative_to(relative_to)
+            self.add(name, "", "proof import", old, new, file)
 
     def compare(self, crate, previous, inv, original, rows, old_rows, *,
                 package_name, root, previous_root, legacy_formal=None):

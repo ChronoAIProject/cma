@@ -1,5 +1,6 @@
 """Run a selected crate's Verus obligations, clients and controls."""
 from collections import Counter
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 import json
 import os
@@ -12,7 +13,7 @@ from tool_pins import RUST, RUSTDOC_JSON, VERSION as TOOL_VERSION
 
 from audit import CLAIM, OPEN, audit, check_body, require, result_names, success_names
 from evidence_json import evidence_json
-from generate import confirmed
+from generate import compare, confirmed, generate
 from inventory import Inventory, compile_inventory, conditions, source_annotations
 from controls import assertions, prepare, witness
 from refusals import Refusal
@@ -188,18 +189,87 @@ def link_client(crate, work, target):
         shutil.copyfile(path, destination)
 
 
+def verified_export(dependency, work, replay):
+    """Check the producer's registered library in the caller's Cargo configuration."""
+    crate = dependency.crate
+    target = dependency.target
+    package = target.env["CARGO_PKG_NAME"]
+    check_body(crate / "src", crate / "formal/client")
+    inventory = inspect_unit(crate, target, replay)
+    rows = generate(crate, inventory, package_name=package)
+    audit(inventory, rows)
+    prepared = prepare(crate, rows, inventory)
+    claims = prepared[2]
+    require(claims and any(row["status"] == CLAIM for row in rows), "PROOF-MISSING",
+            f"{package}: no registered production proof to import")
+    rules = {row["function"]: row for row in rows if row["status"] == CLAIM}
+    opened = {row["function"]: row for row in rows if row["status"] == OPEN}
+    baseline(crate, work, replay, rows, rules, opened, inventory, claims)
+    check_controls(crate, [target], prepared, inventory, None, {id(target): replay})
+    compare(crate, rows, package_name=package, root=crate)
+    library, vir = work / f"lib{target.name}.rlib", work / "product.vir"
+    require(all(path.is_file() and not path.is_symlink() and path.stat().st_size for path in (library, vir)),
+            "PROOF-MISSING", f"{package}: missing verified library or export")
+    return library, vir
+
+
+@contextmanager
+def proof_inputs(target):
+    """Keep rustc on Cargo products. Only Verus sees the paired, temporary exports."""
+    with ExitStack() as stack:
+        replay, _ = prepare_proof_inputs(target, stack)
+        yield replay
+
+
+def prepare_proof_inputs(target, stack):
+    if not target.proof_dependencies:
+        return target, []
+    args = target.args.copy()
+    names = {target.name}
+    search_dirs = []
+    for alias, dependency in target.proof_dependencies.items():
+        producer = dependency.target
+        extern = f"{alias}={dependency.output}"
+        positions = [i for i in range(1, len(args)) if args[i - 1] == "--extern" and args[i] == extern]
+        require(len(positions) == 1 and producer.kind == "lib" and producer.name not in names,
+                "BUILD-FAILED", f"{target.name}: ambiguous proof input for dependency alias {alias}")
+        require(producer.platform == target.platform, "BUILD-FAILED",
+                f"{target.name}: target platform differs for proof dependency alias {alias}")
+        dependency.check(alias)
+        names.add(producer.name)
+        work = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        replay, nested_dirs = prepare_proof_inputs(producer, stack)
+        print("proof dependency", dependency.package_id, "alias", alias, "library", producer.name,
+              "root", producer.root, "features", dependency.features, "fingerprint", dependency.fingerprint)
+        library, vir = verified_export(dependency, work, replay)
+        args[positions[0]] = f"{alias}={library}"
+        args.extend(("--import", f"{producer.name}={vir}"))
+        search_dirs.extend((library.parent, *nested_dirs))
+    # Loading an exported rlib requires the exact rlibs it was built against.
+    # Only direct registrations supply externs and Verus imports.
+    args.extend(word for directory in search_dirs for word in ("-L", f"dependency={directory}"))
+    return replace(target, args=args, proof_dependencies={}), search_dirs
+
+
+def inspect_unit(crate, target, replay):
+    inventory = compile_inventory(crate, target)
+    if replay is not None:
+        with tempfile.TemporaryDirectory() as directory:
+            run(crate, [*replay.compiler_args, target.root, "--no-verify", "--log", "vir", "--log-dir", directory],
+                inspect=True, extra_env=target.env)
+            conditions(crate / "src", inventory, (Path(directory) / "crate.vir").read_text(), target.name)
+    for name, function in inventory.functions.items():
+        function.proof_name = function.proof_name or name
+        function.target = target
+    return inventory
+
+
 def inspect(crate, targets, with_verus=True):
     combined = Inventory()
     for target in targets:
-        inventory = compile_inventory(crate, target)
-        if with_verus:
-            with tempfile.TemporaryDirectory() as directory:
-                run(crate, [*target.compiler_args, target.root, "--no-verify", "--log", "vir", "--log-dir", directory],
-                    inspect=True, extra_env=target.env)
-                conditions(crate / "src", inventory, (Path(directory) / "crate.vir").read_text(), target.name)
+        with proof_inputs(target) if with_verus else nullcontext() as replay:
+            inventory = inspect_unit(crate, target, replay)
         for name, function in inventory.functions.items():
-            function.proof_name = function.proof_name or name
-            function.target = target
             identity = target.prefix + name
             require(identity not in combined.functions, "INV-COMPILER", f"Duplicate compiler identity {identity}")
             combined.functions[identity] = function
@@ -332,6 +402,17 @@ def baseline(crate, work, target, rows, rules, opened, inventory, claims):
 
 
 def negative(crate, deps, prepared, inventory, selected=None):
+    with ExitStack() as stack:
+        replays = {}
+        for key, group in prepared[0].items():
+            if selected is None or key in selected:
+                target = inventory.functions[group[0]["function"]].target
+                if id(target) not in replays:
+                    replays[id(target)] = stack.enter_context(proof_inputs(target))
+        check_controls(crate, deps, prepared, inventory, selected, replays)
+
+
+def check_controls(crate, deps, prepared, inventory, selected, replays):
     controls, patches, claims = prepared
     for key, group in sorted(controls.items()):
         if selected is not None and key not in selected:
@@ -368,7 +449,8 @@ def negative(crate, deps, prepared, inventory, selected=None):
                     message = ("unable to prove post-condition of closure" if claim.scope == "closure"
                                else "postcondition not satisfied")
                     targets = {inventory.functions[r["function"]].proof_name for r in group}
-                result = run(work, [*target.compiler_args, target.root], (message, sites), extra_env=target.env)
+                result = run(work, [*replays[id(target)].compiler_args, target.root], (message, sites),
+                             extra_env=target.env)
                 failed = result_names(result, local, success=False)
                 require(targets <= failed and (kind != "open" or targets == failed),
                         "PROOF-NEG-NOT-REJECTED", f"{key}-{kind}: expected {targets} among {failed}")
@@ -389,6 +471,6 @@ def verify(crate, rows, deps, inventory, claims):
         opened = {row["function"]: row for row in target_rows if row["status"] == OPEN}
         keys = {row["control"] for row in [*rules.values(), *opened.values()]}
         local_claims = {key: claim for key, claim in claims.items() if key in keys or claim.owner in functions}
-        with tempfile.TemporaryDirectory() as tmp:
-            baseline(crate, Path(tmp), target, target_rows, rules, opened,
+        with proof_inputs(target) as replay, tempfile.TemporaryDirectory() as tmp:
+            baseline(crate, Path(tmp), replay, target_rows, rules, opened,
                      Inventory(functions, inventory.derived_targets[target.prefix], inventory.specs), local_claims)

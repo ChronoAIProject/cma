@@ -10,6 +10,7 @@ import subprocess
 import sys
 
 from audit import require
+from evidence_json import evidence_file
 from tool_pins import RUST
 
 
@@ -21,6 +22,7 @@ class Target:
     edition: str
     args: list = field(default_factory=list)
     env: dict = field(default_factory=dict)
+    proof_dependencies: dict = field(default_factory=dict)
 
     @property
     def prefix(self):
@@ -30,6 +32,35 @@ class Target:
     def compiler_args(self):
         return ["--crate-type", self.kind, "--edition", self.edition, "--crate-name", self.name, *self.args]
 
+    @property
+    def platform(self):
+        return next((value for flag, value in zip(self.args, self.args[1:]) if flag == "--target"), None)
+
+
+@dataclass(frozen=True)
+class ProofDependency:
+    package_id: str
+    crate: Path
+    output: Path
+    fingerprint: int
+    features: tuple
+    target: Target
+
+    def check(self, alias):
+        """Recheck the selected unit before using its source for an export."""
+        target = self.target
+        marker = self.output.parent.parent / "fingerprint" / f"lib-{target.name}"
+        detail = f"{self.package_id}: mismatched Cargo unit for dependency alias {alias}"
+        require(self.output.is_file() and digest(marker) == self.fingerprint
+                and target.env["CARGO_MANIFEST_DIR"] == str(self.crate)
+                and (self.crate / target.root).resolve().is_relative_to(self.crate / "src"),
+                "BUILD-FAILED", detail)
+        data = json.loads(marker.with_name(marker.name + ".json").read_text())
+        features = tuple(json.loads(data["features"]))
+        cfgs = [value for flag, value in zip(target.args, target.args[1:]) if flag == "--cfg"]
+        require(features == self.features and all(f"feature={json.dumps(f)}" in cfgs for f in features),
+                "BUILD-FAILED", detail)
+
 
 # Cargo 1.100 reports promoted paths in compiler-artifact messages (they
 # can be copies). This trace from the same build supplies the exact unit
@@ -37,6 +68,7 @@ class Target:
 OUTPUT_TRACE = "cargo::compiler::build_runner::compilation_files"
 QUOTED = r'"(?:[^"\\]|\\.)*"'
 PROMOTED = re.compile(rf"OutputFile \{{ path: ({QUOTED}), hardlink: Some\(({QUOTED})\)")
+IMPORTS = Path("formal/imports.json")
 
 
 def promoted_outputs(stderr, outputs):
@@ -130,16 +162,21 @@ def replay_rustflags(flags, detail):
     return replay
 
 
-def compiler_units(package, packages, resolve, artifacts, scripts, promoted, profiles):
+def normal_dependencies(resolve):
+    normal_deps = defaultdict(set)
+    for dep in resolve["deps"]:
+        if any(kind["kind"] is None for kind in dep["dep_kinds"]):
+            normal_deps[dep["name"]].add(dep["pkg"])
+    return normal_deps
+
+
+def compiler_units(package, packages, resolve, artifacts, scripts, promoted, profiles, selected_library=None):
     name = package["name"]
     package_id = package["id"]
     by_package = defaultdict(list)
     for artifact in artifacts:
         by_package[artifact["package_id"]].append(artifact)
-    normal_deps = defaultdict(set)
-    for dep in resolve["deps"]:
-        if any(kind["kind"] is None for kind in dep["dep_kinds"]):
-            normal_deps[dep["name"]].add(dep["pkg"])
+    normal_deps = normal_dependencies(resolve)
     own_libraries = [target for target in package["targets"] if {"lib", "rlib"} & set(target["crate_types"])]
     build_scripts = defaultdict(list)
     for script in scripts:
@@ -161,17 +198,20 @@ def compiler_units(package, packages, resolve, artifacts, scripts, promoted, pro
                 # Keep the linkable output of this unit for compiler and proof
                 # replays. Cargo can use its sibling rmeta while pipelining.
                 identity = digest(marker)
-                library_files.extend((identity, file) for file in outputs)
+                library_files.extend((identity, file, artifact) for file in outputs)
         return library_files
 
     for info in package["targets"]:
+        if selected_library is not None and info != selected_library["target"]:
+            continue
         kinds = info["kind"]
         if not any(kind in kinds for kind in ("lib", "bin", "proc-macro", "cdylib", "staticlib", "dylib", "rlib")):
             continue
         kind = "bin" if "bin" in kinds else "lib"
         require(kind == "bin" or "lib" in info["crate_types"] or "rlib" in info["crate_types"],
                 "INV-COMPILER", f"{name}: unsupported crate types {info['crate_types']}")
-        selected = [artifact for artifact in by_package[package_id] if artifact["target"] == info]
+        selected = ([selected_library] if selected_library is not None else
+                    [artifact for artifact in by_package[package_id] if artifact["target"] == info])
         require(len(selected) == 1, "INV-COMPILER",
                 f"{name}: Cargo did not build product target {info['name']} with default features")
         target, = selected
@@ -192,10 +232,10 @@ def compiler_units(package, packages, resolve, artifacts, scripts, promoted, pro
         flag_detail = f"{name}: unsupported Cargo rustflags for target {info['name']}"
         target_args = list(replay_rustflags(data["rustflags"], flag_detail))
         script = None
-        seen = set()
+        dependencies = {}
         for _, alias, _, identity in data["deps"]:
-            choices = [file for dep_id in sorted(deps.get(alias, ()))
-                       for fingerprint_id, file in libraries(dep_id, profile) if fingerprint_id == identity]
+            choices = [(file, artifact) for dep_id in sorted(deps.get(alias, ()))
+                       for fingerprint_id, file, artifact in libraries(dep_id, profile) if fingerprint_id == identity]
             matching_scripts = build_scripts.get((profile, identity), []) if alias == "build_script_build" else []
             detail = f"{name}: expected one Cargo artifact for target {info['name']} dependency alias {alias}"
             require(len(choices) + len(matching_scripts) == 1, "BUILD-FAILED", detail)
@@ -203,34 +243,133 @@ def compiler_units(package, packages, resolve, artifacts, scripts, promoted, pro
                 require(script is None, "BUILD-FAILED", detail)
                 script, = matching_scripts
             else:
-                require(alias not in seen, "BUILD-FAILED", detail)
-                output, = choices
+                require(alias not in dependencies, "BUILD-FAILED", detail)
+                (output, dependency), = choices
+                dependencies[alias] = (output, identity, dependency)
                 target_args.extend(("--extern", f"{alias}={output}"))
-                seen.add(alias)
         require(not scripts or script is not None, "BUILD-FAILED",
                 f"{name}: no matching Cargo build script for {info['name']}")
-        yield info, kind, target, profile, target_args, script
+        yield info, kind, target, profile, target_args, script, dependencies
 
 
-def build(member, workspace, api, *, base_revision=None):
-    crate = Path(member["manifest_path"]).parent
-    package_name = member["name"]
-    package_id = member["id"]
+def replay_target(package, unit, args, build_dir, platform, host):
+    info, kind, artifact, profile, target_args, script, _ = unit
+    crate = Path(package["manifest_path"]).parent
+    require(profile == build_dir / platform / "debug"
+            or (profile == build_dir / "debug" and platform == host),
+            "INV-COMPILER", f"{package['name']}: Cargo built an unexpected target platform for {info['name']}")
+    local = args + target_args
+    if profile != build_dir / "debug":
+        local.extend(("--target", platform))
+    local.extend(word for feature in artifact["features"] for word in ("--cfg", f"feature={json.dumps(feature)}"))
+    script_env = {}
+    if script is not None:
+        local.extend(word for cfg in script["cfgs"] for word in ("--cfg", cfg))
+        local.extend(word for path in script["linked_paths"] for word in ("-L", path))
+        local.extend(word for lib in script["linked_libs"] for word in ("-l", lib))
+        script_env.update(script["env"])
+        script_env["OUT_DIR"] = script["out_dir"]
+    script_env["CARGO_MANIFEST_DIR"] = str(crate)
+    script_env["CARGO_PKG_NAME"] = package["name"]
+    script_env["CARGO_PKG_VERSION"] = package["version"]
+    root = Path(info["src_path"]).relative_to(crate).as_posix()
+    name = info["name"].replace("-", "_")
+    return Target(name, kind, root, info["edition"], local, script_env)
+
+
+def replay_profile(target, artifact):
+    profile = artifact["profile"]
+    opt = profile["opt_level"]
+    debug = profile["debuginfo"]
+    flags = {"debug-assertions": profile["debug_assertions"], "overflow-checks": profile["overflow_checks"]}
+    require(profile["test"] is False and opt in {"0", "1", "2", "3", "s", "z"}
+            and (type(debug) is int and debug in {0, 1, 2} or debug in ("line-directives-only", "line-tables-only"))
+            and all(type(on) is bool for on in flags.values()), "INV-COMPILER",
+            f"{target.name}: unsupported Cargo profile for dependency proof")
+    target.args.extend(("-C", f"opt-level={opt}", "-C", f"debuginfo={debug}"))
+    for option, on in flags.items():
+        target.args.extend(("-C", f"{option}={'yes' if on else 'no'}"))
+
+
+def import_registrations(package):
+    crate = Path(package["manifest_path"]).parent
+    path = crate / IMPORTS
+    if not path.exists() and not path.is_symlink():
+        return {}
+    detail = f"{package['name']}: invalid formal/imports.json"
+    require(path.is_file() and path.resolve() == path, "INPUT-FORMAT", detail)
+    data = evidence_file(path, "INPUT-FORMAT", detail)
+    require(isinstance(data, dict) and data.keys() == {"schema", "imports"}
+            and type(data["schema"]) is int and data["schema"] == 1 and isinstance(data["imports"], list),
+            "INPUT-FORMAT", detail)
+    targets = {("bin" if "bin" in target["kind"] else "lib", target["name"].replace("-", "_"))
+               for target in package["targets"] if {"bin", "lib", "rlib"} & set(target["crate_types"])}
+    by_target = defaultdict(dict)
+    identity = {"caller", "caller_kind", "alias", "package", "version", "library"}
+    for index, entry in enumerate(data["imports"], 1):
+        row = f"{detail}, import {index}"
+        require(isinstance(entry, dict) and entry.keys() == identity | {"crate_types", "features"}
+                and all(isinstance(entry[key], str) and entry[key] for key in identity),
+                "INPUT-FORMAT", row)
+        for key in ("crate_types", "features"):
+            values = entry[key]
+            require(isinstance(values, list) and all(isinstance(value, str) and value for value in values)
+                    and len(set(values)) == len(values), "INPUT-FORMAT", f"{row}: invalid {key}")
+        selector = (entry["caller_kind"], entry["caller"])
+        alias = entry["alias"]
+        require(selector in targets and alias not in by_target[selector], "INPUT-FORMAT",
+                f"{row}: unknown caller target or duplicate dependency alias")
+        by_target[selector][alias] = entry
+    return by_target
+
+
+def locked_workspace(workspace, api, name, *, base_revision=None):
     env = dict(os.environ, RUSTUP_TOOLCHAIN=RUST["proof"])
     version = subprocess.check_output(["rustc", "-vV"], cwd=api, env=env, text=True, timeout=30)
     host = next(s.removeprefix("host: ") for s in version.splitlines() if s.startswith("host: "))
     configured = os.environ.get("CARGO_BUILD_TARGET") or host
     platform = host if configured == "host-tuple" else configured
     require(re.fullmatch(r"[A-Za-z0-9_-]+", platform), "INV-COMPILER",
-            f"{package_name}: Cargo inventory requires a single built-in target triple")
+            f"{name}: Cargo inventory requires a single built-in target triple")
     metadata = json.loads(cargo(workspace, api, "metadata", "--format-version", "1",
                                 "--filter-platform", platform, base_revision=base_revision))
+    return metadata, host, platform
+
+
+def import_edges(packages, workspace, api, *, base_revision=None):
+    """Find consumers through declared imports and locked normal dependency aliases."""
+    registered = {name: imports for name, package in packages.items()
+                  if (imports := import_registrations(package))}
+    if not registered:
+        return
+    metadata, _, _ = locked_workspace(workspace, api, "workspace", base_revision=base_revision)
+    names = {package["id"]: name for name, package in packages.items()}
+    require(names.keys() == set(metadata["workspace_members"])
+            and Path(metadata["workspace_root"]).resolve() == workspace.resolve(),
+            "INV-COMPILER", "Cargo did not load the registered workspace for proof imports")
+    nodes = {node["id"]: node for node in metadata["resolve"]["nodes"]}
+    for caller, imports in registered.items():
+        aliases = normal_dependencies(nodes[packages[caller]["id"]])
+        for registrations in imports.values():
+            for alias, entry in registrations.items():
+                producers = {names[package_id] for package_id in aliases[alias] & names.keys()}
+                # If a declaration conflicts with resolution, either producer
+                # can bring the caller into the exact-unit check that refuses it.
+                producers.add(entry["package"])
+                for producer in (producers & packages.keys()) - {caller}:
+                    yield producer, caller
+
+
+def build(member, workspace, api, *, base_revision=None):
+    package_name = member["name"]
+    package_id = member["id"]
+    metadata, host, platform = locked_workspace(workspace, api, package_name, base_revision=base_revision)
     packages = {p["id"]: p for p in metadata["packages"]}
     package = packages.get(package_id)
     require(package is not None and package_id in metadata["workspace_members"]
             and Path(metadata["workspace_root"]).resolve() == workspace.resolve(),
             "INV-COMPILER", f"{package_name}: Cargo did not load the registered workspace member")
-    resolve = next(n for n in metadata["resolve"]["nodes"] if n["id"] == package_id)
+    nodes = {n["id"]: n for n in metadata["resolve"]["nodes"]}
     promoted = defaultdict(set)
     stream = cargo(workspace, api, "build", "-p", package_id, "--message-format=json",
                    base_revision=base_revision, outputs=promoted)
@@ -238,34 +377,53 @@ def build(member, workspace, api, *, base_revision=None):
     require([m["success"] for m in messages if m["reason"] == "build-finished"] == [True], "BUILD-FAILED",
             f"{package_name}: missing successful Cargo build receipt")
     artifacts = [m for m in messages if m["reason"] == "compiler-artifact"]
-    scripts = [m for m in messages if m["reason"] == "build-script-executed" and m["package_id"] == package_id]
+    scripts = [m for m in messages if m["reason"] == "build-script-executed"]
     dirs = {file.parent for artifact in artifacts for file in output_paths(artifact, promoted)
             if file.suffix in {".rlib", ".rmeta", ".dylib", ".so", ".dll"}}
     args = [word for directory in sorted(dirs) for word in ("-L", f"dependency={directory}")]
     build_dir = Path(metadata["build_directory"]).resolve()
     profiles = (build_dir / "debug", build_dir / platform / "debug")
-    targets = []
-    for info, kind, artifact, profile, target_args, script in compiler_units(
-            package, packages, resolve, artifacts, scripts, promoted, profiles):
-        require(profile == build_dir / platform / "debug"
-                or (profile == build_dir / "debug" and platform == host),
-                "INV-COMPILER", f"{package_name}: Cargo built an unexpected target platform for {info['name']}")
-        local = args + target_args
-        if profile != build_dir / "debug":
-            local.extend(("--target", platform))
-        local.extend(word for feature in artifact["features"] for word in ("--cfg", f"feature={json.dumps(feature)}"))
-        script_env = {}
-        if script is not None:
-            local.extend(word for cfg in script["cfgs"] for word in ("--cfg", cfg))
-            local.extend(word for path in script["linked_paths"] for word in ("-L", path))
-            local.extend(word for lib in script["linked_libs"] for word in ("-l", lib))
-            script_env.update(script["env"])
-            script_env["OUT_DIR"] = script["out_dir"]
-        script_env["CARGO_MANIFEST_DIR"] = str(crate)
-        script_env["CARGO_PKG_NAME"] = package["name"]
-        script_env["CARGO_PKG_VERSION"] = package["version"]
-        root = Path(info["src_path"]).relative_to(crate).as_posix()
-        name = info["name"].replace("-", "_")
-        targets.append(Target(name, kind, root, info["edition"], local, script_env))
+    members = set(metadata["workspace_members"])
+
+    @cache
+    def registrations(package_id):
+        return import_registrations(packages[package_id])
+
+    def targets_for(current, library=None):
+        current_id = current["id"]
+        own_scripts = [s for s in scripts if s["package_id"] == current_id]
+        for unit in compiler_units(current, packages, nodes[current_id], artifacts, own_scripts,
+                                   promoted, profiles, library):
+            target = replay_target(current, unit, args, build_dir, platform, host)
+            for alias, entry in registrations(current_id).get((target.kind, target.name), {}).items():
+                detail = f"{current['name']} {target.kind} {target.name}: proof import alias {alias!r}"
+                edge = unit[-1].get(alias)
+                require(edge is not None, "BUILD-FAILED", f"{detail} is absent from the locked Cargo target")
+                output, identity, artifact = edge
+                dep_id = artifact["package_id"]
+                require(dep_id in members and dep_id != current_id and output.suffix == ".rlib",
+                        "BUILD-FAILED", f"{detail} needs a normal workspace library dependency")
+                dependency = packages[dep_id]
+                crate = Path(dependency["manifest_path"]).parent
+                library_info = artifact["target"]
+                require(library_info in dependency["targets"]
+                        and artifact["manifest_path"] == dependency["manifest_path"]
+                        and crate == crate.resolve() and crate.is_relative_to(workspace.resolve()),
+                        "BUILD-FAILED", f"{detail} has a mismatched Cargo source")
+                require((dependency["name"], dependency["version"], library_info["name"])
+                        == (entry["package"], entry["version"], entry["library"])
+                        and set(library_info["crate_types"]) == set(entry["crate_types"])
+                        and set(artifact["features"]) == set(entry["features"]),
+                        "BUILD-FAILED", f"{detail} does not match the locked package, library, crate types or features")
+                # Reuse the exact library unit selected by this caller's
+                # fingerprint. A second build could activate other features.
+                producer, = targets_for(dependency, artifact)
+                target.proof_dependencies[alias] = ProofDependency(
+                    dep_id, crate, output, identity, tuple(artifact["features"]), producer)
+            if library is not None or target.proof_dependencies:
+                replay_profile(target, unit[2])
+            yield target
+
+    targets = list(targets_for(package))
     require(targets, "INV-COMPILER", f"{package_name}: no supported product target")
     return targets

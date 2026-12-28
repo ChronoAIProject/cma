@@ -435,16 +435,21 @@ class ContractTests(unittest.TestCase):
                   (KeyError("missing"), "INPUT-FORMAT"), (TypeError("data"), "INPUT-FORMAT")]
         names = ["left", "right", "last"]
         selection = Selection("base", "head", [], names, names, [], False, "fixture")
-        packages = {name: {"manifest_path": name + "/Cargo.toml"} for name in names}
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        checkout = SimpleNamespace(root=Path(directory.name))
+        packages = {name: {"name": name, "manifest_path": str(checkout.root / name / "Cargo.toml")}
+                    for name in names}
         for error, code in errors:
             with self.subTest(code=code):
-                session = Session(None, packages, selection, "comparison")
+                session = Session(checkout, packages, selection, "comparison")
                 self.addCleanup(session.close)
                 with (patch.object(session, "configure"),
                       patch.object(session, "previous", side_effect=[Refusal("INV-CALL", "left"), error]) as previous,
                       self.assertRaises(Refusal) as raised):
                     session.run("inventory")
                 self.assertEqual(previous.call_count, 2)
+                self.assertEqual(session.attempted, {"left", "right"})
                 self.assertEqual(raised.exception.code, "INV-CALL")
                 self.assertEqual(str(raised.exception), "left")
                 self.assertEqual([item["code"] for item in raised.exception.fields["additional_refusals"]], [code])
@@ -466,7 +471,7 @@ class ContractTests(unittest.TestCase):
         session.report.entries.append({"code": "RULE-CHANGED"})
         with patch.object(session, "prepare") as prepare, patch.object(session, "acceptance_counts") as count:
             receipt = session.run("review", diagnostic_only=True)
-            prepare.assert_called_once_with()
+            prepare.assert_called_once_with(include_consumers=False)
             count.assert_not_called()
             self.assertEqual(receipt["review"], [{"code": "RULE-CHANGED", "label": "proof-rule-change"}])
             session.run("review")

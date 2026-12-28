@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from cargo_inputs import build
+from cargo_inputs import ProofDependency, Target, build
+from proof_engine import proof_inputs
 from refusals import Refusal
 
 
@@ -23,6 +24,7 @@ class CargoInputsTests(unittest.TestCase):
         self.messages = []
         self.trace = ""
         self.packages = {}
+        self.workspace_dependencies = {}
 
         self.member = self.package("caller")
         self.lib = self.artifact("caller", "caller", "lib", self.cross, "product", 1,
@@ -99,9 +101,10 @@ class CargoInputsTests(unittest.TestCase):
         return script / "out"
 
     def collect(self):
-        metadata = {"packages": list(self.packages.values()), "workspace_members": [self.member["id"]],
+        dependencies = {self.member["id"]: self.resolve_deps, **self.workspace_dependencies}
+        metadata = {"packages": list(self.packages.values()), "workspace_members": list(dependencies),
                     "workspace_root": str(self.workspace), "build_directory": str(self.build_dir),
-                    "resolve": {"nodes": [{"id": self.member["id"], "deps": self.resolve_deps}]}}
+                    "resolve": {"nodes": [{"id": key, "deps": edges} for key, edges in dependencies.items()]}}
         stream = "\n".join(map(json.dumps, [*reversed(self.messages), {"reason": "build-finished", "success": True}]))
         with (
             patch.dict("os.environ", {"CARGO_BUILD_TARGET": self.target}),
@@ -182,3 +185,161 @@ class CargoInputsTests(unittest.TestCase):
         with self.assertRaisesRegex(Refusal, "expected one Cargo fingerprint for target driver") as error:
             self.collect()
         self.assertEqual(error.exception.code, "BUILD-FAILED")
+
+    def configure_import(self):
+        self.workspace_dependencies[self.package("serde")["id"]] = []
+        ordinary = self.workspace / "serde/src/serde.rs"
+        ordinary.parent.mkdir(parents=True)
+        ordinary.write_text('// verus_keep_ghost\npub const MARK: &str = "verus_keep_ghost";\n')
+        output = self.artifact("tint-sheet", "tint_lib", "rlib", self.cross, "proof", 5, "libtint_lib.rlib")
+        package = self.package("tint-sheet")
+        self.workspace_dependencies[package["id"]] = []
+        artifact = self.messages[-1]
+        artifact.update(manifest_path=package["manifest_path"], features=["glossy"],
+                        profile=dict(opt_level="0", debuginfo=0, debug_assertions=True,
+                                     overflow_checks=True, test=False))
+        marker = output.parent.parent / "fingerprint/lib-tint_lib.json"
+        data = json.loads(marker.read_text())
+        data["features"] = '["glossy"]'
+        marker.write_text(json.dumps(data))
+        self.resolve_deps.append(self.edge("tint", "tint-sheet"))
+        marker = self.lib.parent.parent / "fingerprint/lib-caller.json"
+        data = json.loads(marker.read_text())
+        data["deps"].append([0, "tint", False, 5])
+        marker.write_text(json.dumps(data))
+        next(item for item in self.messages if item["filenames"] == [str(self.lib)])["profile"] = artifact["profile"]
+        self.registration = self.workspace / "caller/formal/imports.json"
+        self.registration.parent.mkdir(parents=True)
+        self.entry = dict(caller="caller", caller_kind="lib", alias="tint", package="tint-sheet",
+                          version="0.1.0", library="tint_lib", crate_types=["rlib"], features=["glossy"])
+        return output
+
+    def register(self, *entries):
+        self.registration.write_text(json.dumps({"schema": 1, "imports": entries}))
+
+    def test_replaces_only_a_declared_library_for_the_declaring_targets_verifier(self):
+        output = self.configure_import()
+        caller, binary = self.collect()
+        self.assertEqual(caller.proof_dependencies, {})
+        self.assertEqual(binary.proof_dependencies, {})
+
+        self.register(self.entry)
+        caller, binary = self.collect()
+        self.assertEqual(binary.proof_dependencies, {})
+        self.assertEqual(list(caller.proof_dependencies), ["tint"])
+        dependency = caller.proof_dependencies["tint"]
+        self.assertEqual((dependency.output, dependency.features), (output, ("glossy",)))
+        self.assertEqual(caller.platform, self.target)
+        self.assertEqual(dependency.target.platform, caller.platform)
+        normal = caller.compiler_args
+        library, vir = self.workspace / "libtint_lib.rlib", self.workspace / "product.vir"
+        with patch("proof_engine.verified_export", return_value=(library, vir)) as export, proof_inputs(caller) as replay:
+            export.assert_called_once()
+            self.assertIn(f"tint={library}", replay.compiler_args)
+            self.assertIn(f"tint_lib={vir}", replay.compiler_args)
+            self.assertIn(f"payload={self.normal}", replay.compiler_args)
+            self.assertEqual(caller.compiler_args, normal)
+        self.assertIn(f"tint={output}", caller.compiler_args)
+
+    def transitive_target(self):
+        original = self.configure_import()
+        self.register(self.entry)
+        bridge, _ = self.collect()
+        bridge_dir = self.workspace / "caller"
+        bridge.args.extend(("-L", f"dependency={bridge_dir}"))
+        sink = Target("sink", "lib", "src/lib.rs", "2021", [
+            "--target", self.target, "--extern", f"bridge={self.lib}", "--extern", f"ordinary={original}",
+        ], proof_dependencies={
+            "bridge": ProofDependency(self.member["id"], bridge_dir, self.lib, 1, (), bridge),
+        })
+        return sink, bridge, original
+
+    @staticmethod
+    def write_export(dependency, work, replay):
+        library = work / f"lib{dependency.target.name}.rlib"
+        vir = work / "product.vir"
+        library.touch()
+        vir.touch()
+        return library, vir
+
+    def test_keeps_both_verified_library_paths_live_for_two_hop_replay(self):
+        sink, bridge, original = self.transitive_target()
+        producer = bridge.proof_dependencies["tint"]
+        with patch("proof_engine.verified_export", side_effect=self.write_export) as export:
+            with proof_inputs(sink) as replay:
+                (upstream, leaf_dir, _), (middle, bridge_dir, bridge_replay) = [
+                    call.args for call in export.call_args_list
+                ]
+                self.assertIs(upstream, producer)
+                self.assertIs(middle.target, bridge)
+                leaf_library = leaf_dir / "libtint_lib.rlib"
+                bridge_library = bridge_dir / "libcaller.rlib"
+                self.assertTrue(leaf_library.is_file())
+                self.assertTrue(bridge_library.is_file())
+                self.assertIn(f"tint={leaf_library}", bridge_replay.args)
+                self.assertIn(f"dependency={leaf_dir}", bridge_replay.args)
+                self.assertIn(f"bridge={bridge_library}", replay.args)
+                search_dirs = [arg for flag, arg in zip(replay.args, replay.args[1:]) if flag == "-L"]
+                self.assertCountEqual(search_dirs, [f"dependency={leaf_dir}", f"dependency={bridge_dir}"])
+            self.assertFalse(leaf_dir.exists())
+            self.assertFalse(bridge_dir.exists())
+        self.assertIn(f"bridge={self.lib}", sink.args)
+        self.assertIn(f"tint={original}", bridge.args)
+
+    def test_transitive_path_does_not_grant_an_extern_or_proof_import(self):
+        sink, _, ordinary = self.transitive_target()
+        with patch("proof_engine.verified_export", side_effect=self.write_export):
+            with proof_inputs(sink) as replay:
+                externs = dict(arg.split("=", 1) for flag, arg in zip(replay.args, replay.args[1:])
+                               if flag == "--extern")
+                imports = dict(arg.split("=", 1) for flag, arg in zip(replay.args, replay.args[1:])
+                               if flag == "--import")
+                self.assertEqual(set(externs), {"bridge", "ordinary"})
+                self.assertEqual(externs["ordinary"], str(ordinary))
+                self.assertEqual(set(imports), {"caller"})
+
+    def test_refuses_the_wrong_cargo_unit_at_the_nested_edge(self):
+        sink, bridge, original = self.transitive_target()
+        marker = original.parent.parent / "fingerprint/lib-tint_lib"
+        marker.write_text("0600000000000000")
+        with patch("proof_engine.verified_export") as export:
+            with self.assertRaisesRegex(Refusal, "mismatched Cargo unit for dependency alias tint") as error:
+                with proof_inputs(sink):
+                    self.fail("A mismatched nested proof input reached the verifier")
+            self.assertEqual(error.exception.code, "BUILD-FAILED")
+            export.assert_not_called()
+        self.assertIn(f"tint={original}", bridge.args)
+
+    def test_refuses_a_declaration_that_disagrees_with_the_cargo_unit(self):
+        self.configure_import()
+        for key, value in (("alias", "unknown"), ("package", "other"), ("version", "1.0.0"),
+                           ("library", "other"), ("crate_types", ["lib"]), ("features", []),
+                           ("caller", "driver"), ("caller_kind", "bin")):
+            with self.subTest(key=key):
+                override = {"caller": "driver", "caller_kind": "bin"} if key in {"caller", "caller_kind"} else {}
+                self.register(self.entry | override | {key: value})
+                with self.assertRaises(Refusal) as error:
+                    self.collect()
+                self.assertEqual(error.exception.code, "BUILD-FAILED")
+
+    def test_refuses_missing_identity_duplicate_alias_and_arbitrary_path_fields(self):
+        self.configure_import()
+        incomplete = {key: value for key, value in self.entry.items() if key != "version"}
+        for entries in ((incomplete,), (self.entry, self.entry), (self.entry | {"path": "other.rs"},)):
+            with self.subTest(entries=entries):
+                self.register(*entries)
+                with self.assertRaises(Refusal) as error:
+                    self.collect()
+                self.assertEqual(error.exception.code, "INPUT-FORMAT")
+
+    def test_refuses_an_import_replay_from_a_different_platform(self):
+        self.configure_import()
+        self.register(self.entry)
+        caller, _ = self.collect()
+        producer = caller.proof_dependencies["tint"].target
+        producer.args[producer.args.index("--target") + 1] = "aarch64-apple-darwin"
+        with patch("proof_engine.verified_export") as export:
+            with self.assertRaisesRegex(Refusal, "target platform differs"):
+                with proof_inputs(caller):
+                    self.fail("A mismatched proof input reached the verifier")
+            export.assert_not_called()
