@@ -378,7 +378,10 @@ fn checkpoint_terminal_refusal_keeps_populated_active_state() {
     let untrusted_prefix: AgentLogCheckpoint = serde_json::from_value(untrusted.clone()).unwrap();
     untrusted_prefix.validate().unwrap();
     untrusted["through_seq"] = json!(9);
-    let receipts = [(&prefix, &expected_refusal), (&untrusted_prefix, &untrusted)];
+    let receipts = [
+        (&prefix, &expected_refusal),
+        (&untrusted_prefix, &untrusted),
+    ];
 
     for (kind, appended_at, error) in [
         (

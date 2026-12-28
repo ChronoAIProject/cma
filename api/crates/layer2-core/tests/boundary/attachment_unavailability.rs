@@ -1,6 +1,6 @@
 use super::{
-    accept_link, assert_forbidden, metadata, personal_context, ready_agent_store, AdminOrganization,
-    NoOrganizations, NoUpload,
+    accept_link, assert_forbidden, metadata, personal_context, ready_agent_store,
+    AdminOrganization, NoOrganizations, NoUpload,
 };
 use layer2_core::{
     account_deletion::{AccountDeletionError, AccountStanding},
