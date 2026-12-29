@@ -1,0 +1,6 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -10,2 +10,3 @@
+     result == (marked_stale || age > 30_000_000_000)
++        || (!marked_stale && age == 30_000_000_000 && result)
+ }

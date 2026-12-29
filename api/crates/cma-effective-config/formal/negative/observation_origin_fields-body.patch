@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -206,3 +206,3 @@
+         Some(Origin::Derived) => (Some("default"), Some("derived"), None),
+-        Some(Origin::SecretFile) => (Some("env"), Some("secret_file"), None),
++        Some(Origin::SecretFile) => (Some("env"), None, None),
+         Some(Origin::FeatureBundle(id)) | Some(Origin::StandaloneOverride(id)) => {

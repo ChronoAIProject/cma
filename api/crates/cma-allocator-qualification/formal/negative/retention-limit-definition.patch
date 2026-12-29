@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -70,3 +70,3 @@
+ pub open spec fn retention_limit_rule(retained: usize, accepted: bool) -> bool {
+-    accepted == (retained <= 24576)
++    retained == 24576 || accepted == (retained <= 24576)
+ }
