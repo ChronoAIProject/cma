@@ -1967,7 +1967,7 @@ impl ScanLane {
 }
 
 pub mod grants;
-pub use grants::revoke_grants;
+pub use grants::{grant_views, revoke_grants};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2857,6 +2857,13 @@ pub fn reader_priority(
         Err(DocumentError::Capacity)
     }
 }
+
+mod transactions;
+pub use transactions::{
+    authority_replaced, commit_action, deletion_slot, document_debit, enable_generations,
+    publication_cas, settlement_binding, CommitAction, CommitState, SettlementBinding,
+    UncertainCommit,
+};
 
 mod bucket;
 pub use bucket::bucket_retention;

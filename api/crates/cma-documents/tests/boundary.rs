@@ -1768,6 +1768,54 @@ fn grant_view_boundary() {
 }
 
 #[test]
+fn grant_views_boundary() {
+    let rows = vec![
+        (
+            DocumentShare {
+                subject: "alex".into(),
+                permission: Read,
+            },
+            None,
+        ),
+        (
+            DocumentShare {
+                subject: "bea".into(),
+                permission: Comment,
+            },
+            Some("Bea".into()),
+        ),
+        (
+            DocumentShare {
+                subject: "chen".into(),
+                permission: Read,
+            },
+            None,
+        ),
+    ];
+    assert_eq!(
+        grant_views(rows),
+        [
+            DocumentShareView {
+                subject: "alex".into(),
+                permission: Read,
+                display_name: None
+            },
+            DocumentShareView {
+                subject: "bea".into(),
+                permission: Comment,
+                display_name: Some("Bea".into())
+            },
+            DocumentShareView {
+                subject: "chen".into(),
+                permission: Read,
+                display_name: None
+            },
+        ]
+    );
+    assert!(grant_views(Vec::new()).is_empty());
+}
+
+#[test]
 fn bucket_retention_boundary() {
     let input: Vec<String> = ["a", "b", "b", "c"].map(String::from).into();
     assert_eq!(bucket_retention(input.clone(), Some("a")), ["b", "c"]);
@@ -3142,4 +3190,99 @@ fn stored_history_boundary() {
         &[row.clone(), row],
         &["key".into(), "key".into()]
     ));
+}
+
+#[test]
+fn commit_action_boundary() {
+    assert_eq!(
+        commit_action(CommitState::Committed, UncertainCommit::Refuse, 19),
+        Ok(CommitAction::Return(19))
+    );
+    assert_eq!(
+        commit_action(CommitState::Retry, UncertainCommit::Reconcile, 19),
+        Ok(CommitAction::Retry)
+    );
+    assert_eq!(
+        commit_action(CommitState::Unknown, UncertainCommit::Reconcile, 19),
+        Ok(CommitAction::Reconcile)
+    );
+    assert_eq!(
+        commit_action(CommitState::Unknown, UncertainCommit::Refuse, 19),
+        Err(Unavailable)
+    );
+    assert_eq!(
+        commit_action(CommitState::Failed, UncertainCommit::Reconcile, 19),
+        Err(Unavailable)
+    );
+}
+
+#[test]
+fn authority_replaced_boundary() {
+    assert_eq!(authority_replaced(1), Ok(()));
+    assert_eq!(authority_replaced(0), Err(Conflict));
+    assert_eq!(authority_replaced(2), Err(Conflict));
+}
+
+#[test]
+fn publication_cas_boundary() {
+    assert!(!publication_cas(0));
+    assert!(publication_cas(1));
+    assert!(publication_cas(2));
+}
+
+#[test]
+fn deletion_slot_boundary() {
+    assert_eq!(deletion_slot(0), Err(Corrupt));
+    assert_eq!(deletion_slot(1), Ok(()));
+    assert_eq!(deletion_slot(u64::MAX), Ok(()));
+}
+
+#[test]
+fn enable_generations_boundary() {
+    assert_eq!(enable_generations(true, Ok(false)), Ok(true));
+    assert_eq!(enable_generations(true, Ok(true)), Ok(false));
+    assert_eq!(enable_generations(false, Ok(false)), Ok(false));
+    assert_eq!(enable_generations(true, Err(Corrupt)), Err(Corrupt));
+    assert_eq!(enable_generations(false, Err(Corrupt)), Ok(false));
+}
+
+#[test]
+fn settlement_binding_boundary() {
+    let original = SettlementBinding {
+        activation: "activation",
+        inventory: "inventory",
+        namespace: "original",
+        bound_at_millis: 42,
+    };
+    assert_eq!(settlement_binding(original, original), Ok(()));
+    for changed in [
+        SettlementBinding {
+            activation: "different",
+            ..original
+        },
+        SettlementBinding {
+            inventory: "different",
+            ..original
+        },
+        SettlementBinding {
+            namespace: "different",
+            ..original
+        },
+        SettlementBinding {
+            bound_at_millis: 43,
+            ..original
+        },
+    ] {
+        assert_eq!(settlement_binding(original, changed), Err(Conflict));
+    }
+}
+
+#[test]
+fn document_debit_boundary() {
+    assert_eq!(document_debit(0, None), Ok(()));
+    assert_eq!(document_debit(1, Some(1)), Ok(()));
+    assert_eq!(document_debit(1, Some(0)), Err(Corrupt));
+    assert_eq!(document_debit(1, Some(2)), Err(Corrupt));
+    assert_eq!(document_debit(0, Some(1)), Err(Corrupt));
+    assert_eq!(document_debit(1, None), Err(Corrupt));
 }

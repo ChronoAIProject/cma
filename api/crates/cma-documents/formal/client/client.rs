@@ -845,6 +845,19 @@ pub fn check_grant_view() {
     assert(result.permission is Comment && result.display_name is None); // checks grant_view_result with check_grant_view in grant_view_boundary
 }
 
+pub fn check_grant_views(first: DocumentShare, second: DocumentShare, name: String)
+    requires first.permission is Read, second.permission is Comment, first.subject@ != second.subject@,
+{
+    let ghost first_subject = first.subject@;
+    let ghost second_subject = second.subject@;
+    let ghost second_name = name@;
+    let mut rows = Vec::new();
+    rows.push((first, None));
+    rows.push((second, Some(name)));
+    let result = grant_views(rows);
+    assert(result.len() == 2 && result@[0].subject@ == first_subject && result@[0].permission is Read && result@[0].display_name is None && result@[1].subject@ == second_subject && result@[1].permission is Comment && result@[1].display_name is Some && result@[1].display_name->Some_0@ == second_name); // checks grant_views_result with check_grant_views in grant_views_boundary
+}
+
 pub fn check_bucket_retention(cursor: &str, first: String, same: String, repeat: String, last: String)
     requires
         first@ == cursor@,
@@ -1365,4 +1378,84 @@ pub fn check_stored_history(view: DocumentView) {
     let result = stored_history(&view, &[], &[]);
     assert(!result); // checks stored_history_result with check_stored_history in stored_history_boundary
 }
+
+pub fn check_commit_action(state: CommitState, uncertain: UncertainCommit, staged: u64) {
+    let action = commit_action(state, uncertain, staged);
+    let ghost expected = match (state, uncertain) {
+        (CommitState::Committed, _) => Ok(CommitAction::Return(staged)),
+        (CommitState::Retry, _) => Ok(CommitAction::Retry),
+        (CommitState::Unknown, UncertainCommit::Reconcile) => Ok(CommitAction::Reconcile),
+        _ => Err(Unavailable),
+    };
+    assert(action == expected); // checks commit_action_result with check_commit_action in commit_action_boundary
+    let confirmed = commit_action(CommitState::Committed, UncertainCommit::Reconcile, 19u64);
+    assert(confirmed == Ok(CommitAction::Return(19u64)));
+    let unresolved = commit_action(CommitState::Unknown, UncertainCommit::Refuse, 19u64);
+    assert(unresolved == Err(Unavailable));
+}
+
+pub fn check_authority_replaced(matched: u64) {
+    let result = authority_replaced(matched);
+    assert(result == if matched == 1 { Ok(()) } else { Err(Conflict) }); // checks authority_replaced_result with check_authority_replaced in authority_replaced_boundary
+    let applied = authority_replaced(1);
+    assert(applied == Ok(()));
+    let lost = authority_replaced(0);
+    assert(lost == Err(Conflict));
+}
+
+pub fn check_publication_cas(matched: u64) {
+    let applied = publication_cas(matched);
+    assert(applied == (matched > 0)); // checks publication_cas_result with check_publication_cas in publication_cas_boundary
+    let success = publication_cas(1);
+    assert(success);
+    let refused = publication_cas(0);
+    assert(!refused);
+}
+
+pub fn check_deletion_slot(documents: u64) {
+    let result = deletion_slot(documents);
+    assert(result == if documents > 0 { Ok(()) } else { Err(Corrupt) }); // checks deletion_slot_result with check_deletion_slot in deletion_slot_boundary
+    let accounted = deletion_slot(1);
+    assert(accounted == Ok(()));
+    let absent = deletion_slot(0);
+    assert(absent == Err(Corrupt));
+}
+
+pub fn check_enable_generations(enabled: bool, stored: Result<bool, DocumentError>) {
+    let result = enable_generations(enabled, stored);
+    let ghost expected = match (enabled, stored) {
+        (false, _) | (true, Ok(true)) => Ok(false),
+        (true, Ok(false)) => Ok(true),
+        (true, Err(error)) => Err(error),
+    };
+    assert(result == expected); // checks enable_generations_result with check_enable_generations in enable_generations_boundary
+    let enable = enable_generations(true, Ok(false));
+    assert(enable == Ok(true));
+    let refused = enable_generations(true, Err(Corrupt));
+    assert(refused == Err(Corrupt));
+}
+
+pub fn check_settlement_binding(current: SettlementBinding, claim: SettlementBinding) {
+    let result = settlement_binding(current, claim);
+    let ghost match_fields = current.activation@ == claim.activation@ && current.inventory@ == claim.inventory@
+        && current.namespace@ == claim.namespace@ && current.bound_at_millis == claim.bound_at_millis;
+    assert(result == if match_fields { Ok(()) } else { Err(Conflict) }); // checks settlement_binding_result with check_settlement_binding in settlement_binding_boundary
+    let original = SettlementBinding { activation: "activation", inventory: "inventory", namespace: "original", bound_at_millis: 42 };
+    let different = SettlementBinding { namespace: "different", ..original };
+    let exact = settlement_binding(original, original);
+    assert(exact == Ok(()));
+    let refused = settlement_binding(original, different);
+    assert(refused == Err(Conflict));
+}
+
+pub fn check_document_debit(planned: i64, removed: Option<u64>) {
+    let result = document_debit(planned, removed);
+    let ghost valid = if planned == 1 { removed == Some(1u64) } else { removed is None };
+    assert(result == if valid { Ok(()) } else { Err(Corrupt) }); // checks document_debit_result with check_document_debit in document_debit_boundary
+    let exact = document_debit(1, Some(1));
+    assert(exact == Ok(()));
+    let missing = document_debit(1, Some(0));
+    assert(missing == Err(Corrupt));
+}
+
 }

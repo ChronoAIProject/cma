@@ -35,7 +35,7 @@ impl DocumentService {
         self
     }
 
-    // formal: blocked — DocumentRecipientDirectory::display_names supplies the optional names map. BTreeMap::remove consumes names in stored grant order and grant_view binds each name to the original grant. Directory failure leaves the map empty.
+    // formal: blocked — DocumentRecipientDirectory::display_names supplies the map or an error, and BTreeMap::remove reads names using the actual grant subject. grant_views binds every original grant to its ordered output, including missing names.
     pub async fn shares(
         &self,
         caller: &Caller,
@@ -58,13 +58,14 @@ impl DocumentService {
         } else {
             Default::default()
         };
-        Ok(grants
+        let observed = grants
             .into_iter()
             .map(|grant| {
                 let name = names.remove(&grant.subject);
-                crate::rules::grant_view(grant, name)
+                (grant, name)
             })
-            .collect())
+            .collect();
+        Ok(crate::rules::grant_views(observed))
     }
 
     // formal: blocked — DocumentRecipientDirectory::exact_user and share_recipients supply directory results, and DocumentAccountStanding supplies erasure. recipient_selection prevents fuzzy fallback on an erasing exact hit. fuzzy_recipient gates rows in their supplied order.

@@ -55,9 +55,11 @@ impl ReclamationStore {
         claim: &DeleteClaim,
         session: &mut ClientSession,
     ) -> Result<(), quota::QuotaError> {
-        if self.binding(session).await? != claim.binding {
-            return Err(DocumentError::Conflict.into());
-        }
+        let installed = self.binding(session).await?;
+        crate::rules::settlement_binding(
+            installed.settlement_evidence(),
+            claim.binding.settlement_evidence(),
+        )?;
         let source = &claim.source;
         let row = self
             .ledger
@@ -76,19 +78,15 @@ impl ReclamationStore {
         // Owner admissions increment this same row before testing slot usage.
         // It serializes the last-object decision with admission for another digest.
         let owner = quota::owner_id(&source.owner_hash);
-        if self
+        let fenced = self
             .ledger
             .update_one(
                 doc! { "_id": &owner, "kind": "owner" },
                 doc! { "$inc": { "fence": 1_i64 } },
             )
             .session(&mut *session)
-            .await?
-            .matched_count
-            != 1
-        {
-            return Err(DocumentError::Corrupt.into());
-        }
+            .await?;
+        crate::rules::owner_fenced(fenced.matched_count)?;
         let charge = quota::object_row(source)?;
         let removed = self
             .ledger
@@ -111,17 +109,18 @@ impl ReclamationStore {
             && reclamation_slots::can_release(&self.ledger, source, session).await?;
         let [docs, bytes, objects] =
             crate::rules::settlement_debit(source, removed, active, other, release)?;
-        if docs == 1
-            && self
-                .ledger
-                .delete_one(quota::document_row(source))
-                .session(&mut *session)
-                .await?
-                .deleted_count
-                != 1
-        {
-            return Err(DocumentError::Corrupt.into());
-        }
+        let deleted_document = if docs == 1 {
+            Some(
+                self.ledger
+                    .delete_one(quota::document_row(source))
+                    .session(&mut *session)
+                    .await?
+                    .deleted_count,
+            )
+        } else {
+            None
+        };
+        crate::rules::document_debit(docs, deleted_document)?;
         let updated = self
             .ledger
             .update_one(

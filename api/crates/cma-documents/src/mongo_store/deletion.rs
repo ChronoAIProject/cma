@@ -1,7 +1,8 @@
 //! Fence a Document and its reclaim obligation in one majority transaction.
-use super::CommitOutcome;
+use super::hooks::commit_state;
 use super::{mongo::MongoDocumentStore, quota};
 use crate::document_artifacts::{digest, DocumentError, DocumentTombstone, StoredDocument};
+use crate::rules::{commit_action, CommitAction, UncertainCommit};
 use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
 use mongodb::{
     bson::{doc, Document, Timestamp},
@@ -154,14 +155,14 @@ async fn delete_bounded(
                 }
             }
         }
-        match store.hooks.commit_transaction(&mut session).await {
-            CommitOutcome::Committed => return Ok(true),
-            CommitOutcome::Retry(_) => continue,
-            CommitOutcome::Unknown(_) => {
+        let state = commit_state(store.hooks.commit_transaction(&mut session).await);
+        match commit_action(state, UncertainCommit::Reconcile, true)? {
+            CommitAction::Return(applied) => return Ok(applied),
+            CommitAction::Retry => continue,
+            CommitAction::Reconcile => {
                 let time = session.operation_time().ok_or(DocumentError::Unavailable)?;
                 return reconcile(store, &ledger, prior, time).await;
             }
-            CommitOutcome::Failed(_) => return Err(DocumentError::Unavailable),
         }
     }
     Err(DocumentError::Unavailable)
@@ -236,9 +237,7 @@ async fn write(
         .await?
         .ok_or(DocumentError::Corrupt)?;
     quota::validate_row(&owner_row, "owner")?;
-    if quota::number(&owner_row, "documents")? == 0 {
-        return Err(DocumentError::Corrupt.into());
-    }
+    crate::rules::deletion_slot(quota::number(&owner_row, "documents")?)?;
     let document = ledger
         .find_one(doc! {"_id": format!("document:{}:{}", prior.owner_hash, prior.receipt.id)})
         .session(&mut *session)

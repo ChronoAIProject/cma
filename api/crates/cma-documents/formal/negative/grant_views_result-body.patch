@@ -1,0 +1,7 @@
+--- a/src/rules/grants.rs
++++ b/src/rules/grants.rs
+@@ -28,3 +28,3 @@
+     }
+-    views
++    Vec::new()
+ }

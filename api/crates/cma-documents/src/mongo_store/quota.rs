@@ -235,7 +235,12 @@ impl MongoDocumentQuotaStore {
             return Err(DocumentError::Unavailable.into());
         }
         let enabled = self.validate_binding(&state)?;
-        if enabled && !generation_enabled(&state)? {
+        let stored = if enabled {
+            generation_enabled(&state)
+        } else {
+            Ok(false)
+        };
+        if crate::rules::enable_generations(enabled, stored)? {
             self.rows
                 .update_one(
                     doc! { "_id": STATE, "phase": "ready" },

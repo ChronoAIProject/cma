@@ -1,5 +1,5 @@
 //! Bounded Mongo custody for generation-fenced source cleanup.
-use super::CommitOutcome;
+use super::hooks::commit_state;
 use super::{
     object_authority::{self, Authority, State, AUTHORITY_VERSION},
     quota,
@@ -10,6 +10,7 @@ use super::{
 };
 use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
 use crate::document_storage::maintenance::ConfirmedDeletion;
+use crate::rules::{commit_action, CommitAction, UncertainCommit};
 use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
 use futures_util::TryStreamExt;
 use mongodb::{
@@ -290,12 +291,11 @@ impl ReclamationStore {
                     }
                 }
             };
-            match self.documents.hooks.commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(outcome),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => {
-                    return Err(DocumentError::Unavailable)
-                }
+            let state = commit_state(self.documents.hooks.commit_transaction(&mut session).await);
+            match commit_action(state, UncertainCommit::Refuse, outcome)? {
+                CommitAction::Return(outcome) => return Ok(outcome),
+                CommitAction::Retry => continue,
+                CommitAction::Reconcile => return Err(DocumentError::Unavailable),
             }
         }
         Err(DocumentError::Unavailable)
@@ -398,24 +398,19 @@ impl ReclamationStore {
         }))
     }
 
-    // formal: blocked — MongoDB Collection::replace_one supplies matched_count for the supplied authority selector in the same session.
+    // formal: blocked — MongoDB Collection::replace_one supplies matched_count for the authority selector in the same session. authority_replaced requires exactly one match.
     async fn replace(
         &self,
         expected: Document,
         authority: &Authority,
         session: &mut ClientSession,
     ) -> Result<(), quota::QuotaError> {
-        if self
+        let replaced = self
             .ledger
             .replace_one(expected, authority.encoded())
             .session(&mut *session)
-            .await?
-            .matched_count
-            != 1
-        {
-            return Err(DocumentError::Conflict.into());
-        }
-        Ok(())
+            .await?;
+        Ok(crate::rules::authority_replaced(replaced.matched_count)?)
     }
 }
 

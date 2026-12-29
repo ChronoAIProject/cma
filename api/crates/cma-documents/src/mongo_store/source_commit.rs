@@ -1,5 +1,5 @@
 //! Commit Document metadata and its immutable source marker in one transaction.
-use super::CommitOutcome;
+use super::hooks::commit_state;
 use super::{
     mongo::{decode, encode, MongoDocumentStore},
     object_authority::Authority,
@@ -10,6 +10,7 @@ use crate::document_artifacts::{
     digest, DocumentError, DocumentSourceFence, DocumentSourceReservation, DocumentSourceWrite,
     StoredDocument,
 };
+use crate::rules::{commit_action, CommitAction, UncertainCommit};
 use cma_am_mongo_primitives::transactions::{is_confirmed_body_retry, is_duplicate_key};
 use mongodb::{
     bson::{doc, DateTime, Document, Timestamp},
@@ -140,7 +141,7 @@ impl From<mongodb::error::Error> for WriteError {
 }
 
 impl Publication<'_> {
-    // formal: blocked — MongoDocumentHooks::commit_transaction supplies committed, retry, unknown or failed. ClientSession::operation_time binds an unknown outcome to majority reconciliation.
+    // formal: blocked — MongoDocumentHooks::commit_transaction supplies the driver outcome. commit_action requires reconciliation for Unknown. ClientSession::operation_time supplies the snapshot time.
     async fn run(&self, store: &MongoDocumentStore) -> Result<bool, DocumentError> {
         let ledger = store.quota(true).rows;
         for _ in 0..ATTEMPTS {
@@ -172,15 +173,15 @@ impl Publication<'_> {
                     }
                 }
             }
-            match store.hooks.commit_transaction(&mut session).await {
-                CommitOutcome::Committed => return Ok(true),
-                CommitOutcome::Retry(_) => continue,
-                CommitOutcome::Unknown(_) => {
+            let state = commit_state(store.hooks.commit_transaction(&mut session).await);
+            match commit_action(state, UncertainCommit::Reconcile, true)? {
+                CommitAction::Return(applied) => return Ok(applied),
+                CommitAction::Retry => continue,
+                CommitAction::Reconcile => {
                     tracing::debug!(target: "cma::document_artifacts::source_commit", "reconciling an uncertain document source publication");
                     let time = session.operation_time().ok_or(DocumentError::Unavailable)?;
                     return self.reconcile(&store.rows, &ledger, time).await;
                 }
-                CommitOutcome::Failed(_) => return Err(DocumentError::Unavailable),
             }
         }
         tracing::warn!(target: "cma::document_artifacts::source_commit", "document source publication exhausted transaction retries");
@@ -241,7 +242,7 @@ impl Publication<'_> {
                 )
                 .session(&mut *session)
                 .await?;
-            if result.matched_count == 0 {
+            if !crate::rules::publication_cas(result.matched_count) {
                 return Ok(false);
             }
         } else if let Err(error) = rows
@@ -274,15 +275,12 @@ impl Publication<'_> {
                 authority
                     .publish(fence.generation(), fence.reservation_id(), DateTime::now())
                     .map_err(WriteError::Domain)?;
-                if ledger
+                let replaced = ledger
                     .replace_one(expected, authority.encoded())
                     .session(&mut *session)
-                    .await?
-                    .matched_count
-                    != 1
-                {
-                    return Err(WriteError::Domain(DocumentError::Conflict));
-                }
+                    .await?;
+                crate::rules::authority_replaced(replaced.matched_count)
+                    .map_err(WriteError::Domain)?;
                 reclamation_slots::publish(ledger, self.source, &mut *session)
                     .await
                     .map_err(|error| match error {

@@ -11,6 +11,15 @@ pub(super) struct Binding {
     pub(super) bound_at: DateTime,
 }
 impl Binding {
+    // formal: no decision — Borrow the installed binding and convert the BSON datetime to its stored milliseconds.
+    pub(super) fn settlement_evidence(&self) -> crate::rules::SettlementBinding<'_> {
+        crate::rules::SettlementBinding {
+            activation: &self.activation,
+            inventory: &self.inventory,
+            namespace: &self.namespace,
+            bound_at_millis: self.bound_at.timestamp_millis(),
+        }
+    }
     // formal: blocked — BSON Document::get_str and get_datetime supply the namespace, inventory and bound time. checked_activation checks the typed install record.
     pub(super) fn read(state: &Document, namespace: &str) -> Result<Self, DocumentError> {
         if !quota::ready(state) {
