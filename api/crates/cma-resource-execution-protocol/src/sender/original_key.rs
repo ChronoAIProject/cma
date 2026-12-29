@@ -3,6 +3,9 @@ use crate::identity::bytes;
 use crate::{Digest, Generation, ProtocolError, ProtocolResult};
 use sha2::{Digest as _, Sha256};
 
+mod domain;
+use domain::ORIGINAL_KEY_V1_DOMAIN;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -11,7 +14,7 @@ include!("original_key_spec.rs");
 impl SenderStopRequestV1 {
     /// Derive the stable slot for this registration and closing watermark.
     /// The full request and authenticated sender must still match before use.
-    // formal: core — Derive the stable slot from the canonical sender-stop key fields or return the original refusal. | serialization | Pass the original validation outcome, issuer, registration and closing value to the encoder. Pass the resulting frame to the hasher unchanged. | sender::original_key::encode_key
+    // formal: core — Derive the stable slot from the canonical sender-stop key fields or return the original refusal. | serialization | Pass the original validation outcome, issuer, registration and closing value to the encoder. Pass the resulting frame and the v1 domain to the hasher. | sender::original_key::encode_key
     pub fn original_key(&self) -> ProtocolResult<Digest> {
         let watermark = self.closing_watermark();
         let frame = encode_key(
@@ -20,14 +23,14 @@ impl SenderStopRequestV1 {
             &self.registration,
             &self.closing,
         )?;
-        hash_key_frame(&frame)
+        hash_key_frame(ORIGINAL_KEY_V1_DOMAIN, &frame)
     }
 }
 
-// formal: core — Pass the canonical frame's segments to the existing digest library in order. | serialization | Initialize once, write each segment once in the returned order, then finalize, format and validate the digest exactly as before. | sender::original_key::key_segments
-fn hash_key_frame(frame: &KeyFrame<'_>) -> ProtocolResult<Digest> {
+// formal: core — Pass the canonical frame's segments to the existing digest library in order. | serialization | Pass the domain and frame unchanged to the segment rule. Initialize once, write each segment once in the returned order, then finalize, format and validate the digest. | sender::original_key::key_segments
+fn hash_key_frame(domain: &[u8], frame: &KeyFrame<'_>) -> ProtocolResult<Digest> {
     let mut hash = Sha256::new();
-    let segments = key_segments(frame);
+    let segments = key_segments(domain, frame);
     let chunks: &[&[u8]] = match &segments {
         KeySegments::Channel(chunks) => chunks,
         KeySegments::Share(chunks) => chunks,
@@ -111,16 +114,9 @@ pub fn encode_key<'a>(
     })
 }
 
-// b"cmaeg.sender-stop.key\0\x01" as an array for the segment contract.
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-const KEY_DOMAIN: [u8; 23] = [
-    b'c', b'm', b'a', b'e', b'g', b'.', b's', b'e', b'n', b'd', b'e', b'r', b'-', b's', b't', b'o',
-    b'p', b'.', b'k', b'e', b'y', 0, 1,
-];
-
-// Rule — Emit the domain, common digests, closing tag and fields, then the watermark in canonical order.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures key_segment_order(frame, result)))]
-pub fn key_segments<'a>(frame: &'a KeyFrame<'_>) -> KeySegments<'a> {
+// Rule — Emit the supplied domain unchanged, common digests, closing tag and fields, then the watermark in canonical order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures key_segment_order(domain@, frame, result)))]
+pub fn key_segments<'a>(domain: &'a [u8], frame: &'a KeyFrame<'_>) -> KeySegments<'a> {
     match &frame.closing {
         KeyClosingFrame::Channel {
             issuer,
@@ -129,7 +125,7 @@ pub fn key_segments<'a>(frame: &'a KeyFrame<'_>) -> KeySegments<'a> {
             owner_subject,
             generation,
         } => KeySegments::Channel([
-            &KEY_DOMAIN,
+            domain,
             &frame.channel_issuer,
             &frame.registration,
             &[1],
@@ -146,7 +142,7 @@ pub fn key_segments<'a>(frame: &'a KeyFrame<'_>) -> KeySegments<'a> {
             id,
             generation,
         } => KeySegments::Share([
-            &KEY_DOMAIN,
+            domain,
             &frame.channel_issuer,
             &frame.registration,
             &[2],
@@ -223,6 +219,11 @@ pub fn decode_key_digest(text: &[u8]) -> ProtocolResult<[u8; 32]> {
 }
 
 #[cfg(test)]
+use super::SenderBasisV1;
+#[cfg(test)]
+mod legacy_sender_stop;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::OpaqueId;
@@ -295,7 +296,12 @@ mod tests {
                 "request_digest":operation_id,
             }))
             .unwrap();
-            assert_eq!(request.original_key().unwrap().as_str(), expected);
+            let key = request.original_key().unwrap();
+            assert_eq!(key.as_str(), expected);
+            assert_eq!(
+                legacy_sender_stop::serialize(ORIGINAL_KEY_V1_DOMAIN, &request),
+                Ok(key)
+            );
             let mut stale = request.clone();
             stale.sender.boot = OpaqueId::new("second").unwrap();
             assert_eq!(
@@ -314,6 +320,41 @@ mod tests {
                 }
             }
             assert_eq!(stale.original_key(), Err(ProtocolError::EvidenceMismatch));
+        }
+    }
+
+    #[test]
+    fn segment_composition_uses_supplied_domain() {
+        let channel = KeyFrame {
+            channel_issuer: [1; 32],
+            registration: [2; 32],
+            closing: KeyClosingFrame::Channel {
+                issuer: [3; 32],
+                record_incarnation: [4; 32],
+                owner_kind: [1],
+                owner_subject: [5; 32],
+                generation: [6; 8],
+            },
+            watermark: [7; 8],
+        };
+        let share = KeyFrame {
+            closing: KeyClosingFrame::Share {
+                origin: [3; 32],
+                length: [0, 0, 0, 1],
+                id: b"A",
+                generation: [4; 8],
+            },
+            ..channel
+        };
+        for domain in [b"".as_slice(), &[9, 0, 255]] {
+            let KeySegments::Channel(channel_chunks) = key_segments(domain, &channel) else {
+                panic!("channel frame must produce channel segments");
+            };
+            let KeySegments::Share(share_chunks) = key_segments(domain, &share) else {
+                panic!("share frame must produce share segments");
+            };
+            assert_eq!(channel_chunks[0], domain);
+            assert_eq!(share_chunks[0], domain);
         }
     }
 }
