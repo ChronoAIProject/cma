@@ -12,9 +12,11 @@ use cma_am_mongo_primitives::guarded_update;
 use cma_core_store::rules::{
     commit_plan, confirms_archive_commit, CommitObservation, CommitPlan, CommitReceipt,
 };
+#[cfg(test)]
+use layer2_core::sandbox::retirement_archive::RetirementArchiveRequirement;
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
-    retirement_archive::{RetirementArchiveReceipt, RetirementArchiveRequirement},
+    retirement_archive::RetirementArchiveReceipt,
     Sandbox, SandboxStatus,
 };
 use layer3_adapter::permanent_custody::{digest, ObjectReceipt};
