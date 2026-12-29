@@ -37,6 +37,16 @@ pub fn framed_event_length(payload: usize, framing: usize) -> Option<usize> {
     payload.checked_add(framing)
 }
 
+// Rule — Copy exactly the prefix, original payload bytes and suffix in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(frame => ensures crate::checked_snapshot::framing_rule(prefix@, payload@, suffix@, frame@)))]
+pub fn frame_event(prefix: &[u8], payload: &[u8], suffix: &[u8], capacity: usize) -> Vec<u8> {
+    let mut frame = Vec::with_capacity(capacity);
+    frame.extend_from_slice(prefix);
+    frame.extend_from_slice(payload);
+    frame.extend_from_slice(suffix);
+    frame
+}
+
 /// Use the publication evidence supplied by the cell. The cell owns the
 /// synchronization and the caller supplies the value to retain or return.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => requires crate::checked_snapshot::publication_projection_available(publication, project), ensures crate::checked_snapshot::publication_projection_rule(publication, project, result)))]

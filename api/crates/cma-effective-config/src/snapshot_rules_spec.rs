@@ -1,6 +1,6 @@
 pub mod checked_snapshot {
     pub use crate::snapshot_rules::{
-        add_registry_row, dependency_allowed, event_fits, framed_event_length,
+        add_registry_row, dependency_allowed, event_fits, frame_event, framed_event_length,
         map_published_snapshot, registry_names_distinct, row_value_bound, ValueSize,
     };
     use vstd::prelude::*;
@@ -37,6 +37,10 @@ pub mod checked_snapshot {
         } else {
             length is None
         }
+    }
+
+    pub open spec fn framing_rule(prefix: Seq<u8>, payload: Seq<u8>, suffix: Seq<u8>, frame: Seq<u8>) -> bool {
+        frame =~= prefix + payload + suffix
     }
 
     #[verifier::prophetic]

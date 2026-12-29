@@ -119,4 +119,12 @@ proof fn value_size_examples() {
     assert(snapshot::value_size_rule(false, snapshot::ValueSize::Other, 40));
 }
 
+pub fn check_frame_event() {
+    let prefix: &[u8] = &[b'{'];
+    let payload: &[u8] = &[b'7', b'1'];
+    let suffix: &[u8] = &[b'}', b'\n'];
+    let frame = snapshot::frame_event(prefix, payload, suffix, 5);
+    assert(frame@ =~= seq![123u8, 55, 49, 125, 10]); // checks framing_rule as snapshot_framing with check_frame_event in observation::empty_registry_publishes_literal_canonical_digests_and_payload
+}
+
 }

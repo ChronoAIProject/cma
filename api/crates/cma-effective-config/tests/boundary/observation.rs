@@ -560,6 +560,14 @@ fn empty_registry_publishes_literal_canonical_digests_and_payload() {
         r#""settings":[],"effects":[]}"#,
     );
     assert_eq!(snapshot.bytes(), expected.as_bytes());
+    let event = [
+        br#"{"event":"effective_config","level":"INFO","target":"cma_effective_config","payload":"#
+            .as_slice(),
+        expected.as_bytes(),
+        b"}\n",
+    ]
+    .concat();
+    assert_eq!(snapshot.event_line(), event);
     assert!(snapshot.hash_complete());
 }
 

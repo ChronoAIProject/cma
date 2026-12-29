@@ -137,15 +137,11 @@ impl SanitizedSnapshot {
         self.hash_complete
     }
 
-    // formal: core — Use the admitted frame length for capacity and copy the prefix, original payload and suffix in order. | snapshot_rules::framed_event_length
+    // formal: core — Pass the encoded payload and fixed event framing to the byte assembly rule. | snapshot_rules::frame_event
     pub fn event_line(&self) -> Vec<u8> {
         let length = snapshot_rules::framed_event_length(self.bytes.len(), EVENT_FRAMING_BYTES)
             .expect("sanitized snapshot fits the event budget");
-        let mut line = Vec::with_capacity(length);
-        line.extend_from_slice(EVENT_PREFIX);
-        line.extend_from_slice(&self.bytes);
-        line.extend_from_slice(EVENT_SUFFIX);
-        line
+        snapshot_rules::frame_event(EVENT_PREFIX, &self.bytes, EVENT_SUFFIX, length)
     }
 }
 
