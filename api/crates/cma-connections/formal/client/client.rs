@@ -91,8 +91,8 @@ pub fn check_ordered_services_rule() {
 }
 
 pub fn check_runtime_subscription_rule() {
-    let actual = runtime_subscription_access(true, false, true, false);
-    assert(actual is Revoked); // checks runtime_subscription_rule with check_runtime_subscription_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+    let actual = runtime_subscription_access(false, true, "paused", Some("runtime"), "runtime");
+    assert(actual is Rejected); // checks runtime_subscription_rule with check_runtime_subscription_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
 }
 
 pub fn check_runtime_agent_rule() {

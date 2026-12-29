@@ -121,10 +121,13 @@ proof fn prefix_sum_bound(parts: Seq<usize>, length: int)
 }
 
 pub open spec fn runtime_subscription_rule(
-    erasing: bool, owns_credentials: bool, blocked_status: bool, bound: bool, result: RuntimeSubscriptionAccess,
+    erasing: bool, owns_credentials: bool, status: &str, bound_runtime: Option<&str>, requested_runtime: &str,
+    result: RuntimeSubscriptionAccess,
 ) -> bool {
+    let blocked = status@ == "paused"@ || status@ == "failed"@ || status@ == "retiring"@ || status@ == "retired"@;
+    let runtime_matches = bound_runtime is Some && bound_runtime->Some_0@ == requested_runtime@;
     &&& (result is Revoked) <==> erasing
-    &&& (result is ReadAgent) <==> (!erasing && owns_credentials && !blocked_status && bound)
+    &&& (result is ReadAgent) <==> (!erasing && owns_credentials && !blocked && runtime_matches)
 }
 
 pub open spec fn runtime_agent_rule(

@@ -231,16 +231,24 @@ pub enum RuntimeSubscriptionAccess {
     ReadAgent,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_subscription_rule(erasing, owns_credentials, blocked_status, bound, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_subscription_rule(erasing, owns_credentials, status, bound_runtime, requested_runtime, result)))]
 pub fn runtime_subscription_access(
     erasing: bool,
     owns_credentials: bool,
-    blocked_status: bool,
-    bound: bool,
+    status: &str,
+    bound_runtime: Option<&str>,
+    requested_runtime: &str,
 ) -> RuntimeSubscriptionAccess {
     if erasing {
-        RuntimeSubscriptionAccess::Revoked
-    } else if !owns_credentials || blocked_status || !bound {
+        return RuntimeSubscriptionAccess::Revoked;
+    }
+    let blocked =
+        status == "paused" || status == "failed" || status == "retiring" || status == "retired";
+    let bound = match bound_runtime {
+        Some(actual) => actual == requested_runtime,
+        None => false,
+    };
+    if !owns_credentials || blocked || !bound {
         RuntimeSubscriptionAccess::Rejected
     } else {
         RuntimeSubscriptionAccess::ReadAgent

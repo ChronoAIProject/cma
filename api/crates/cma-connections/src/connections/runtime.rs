@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use layer2_core::{profiles::ModelAccess, sandbox::SandboxStatus, AgentId, SandboxId, SubjectId};
+use layer2_core::{profiles::ModelAccess, AgentId, SandboxId, SubjectId};
 use layer3_adapter::{
     hosted::{HostedSubscriptionCredential, HostedSubscriptionSource},
     AdapterError, AgentSlot, RuntimeCredential, RuntimeHandle,
@@ -41,6 +41,7 @@ impl RuntimeSubscriptions {
 
 #[async_trait::async_trait]
 impl HostedSubscriptionSource for RuntimeSubscriptions {
+    // formal: blocked — Await ConnectionSandboxStore, AccountStanding and CodexSubscriptions for the checked runtime and token owner. | runtime_subscriptions_refuse_erasing_owner_before_token_custody
     async fn credential(
         &self,
         sandbox_id: &str,
@@ -65,17 +66,12 @@ impl HostedSubscriptionSource for RuntimeSubscriptions {
             match crate::rules::runtime_subscription_access(
                 erasing,
                 sandbox.profile.content.model_access == ModelAccess::OwnCredentials,
-                matches!(
-                    sandbox.status,
-                    SandboxStatus::Paused
-                        | SandboxStatus::Failed
-                        | SandboxStatus::Retiring
-                        | SandboxStatus::Retired
-                ),
+                sandbox.status.as_str(),
                 sandbox
                     .runtime
                     .as_ref()
-                    .is_some_and(|binding| binding.runtime_id == runtime.as_str()),
+                    .map(|binding| binding.runtime_id.as_str()),
+                runtime.as_str(),
             ) {
                 RuntimeSubscriptionAccess::Revoked => return Err(AdapterError::AccessRevoked),
                 RuntimeSubscriptionAccess::Rejected => return Err(refused()),
