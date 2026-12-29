@@ -14,6 +14,7 @@ members = [
     "crates/cma-am-auth",
     "crates/cma-runtime-policy",
     "crates/cma-runtime-wire",
+    "crates/cma-kit-telemetry",
     "crates/cma-sandbox-adapter",
     "crates/cma-sandbox-contract",
     "crates/cma-am-mongo-primitives",
@@ -188,6 +189,7 @@ uuid = { version = "1", features = ["v4", "v5", "serde"] }
 vt100 = "0.15"
 zeroize = "1.9.0"
 
+cma-kit-telemetry = { path = "crates/cma-kit-telemetry" }
 cma-runtime-policy = { path = "crates/cma-runtime-policy" }
 cma-conversation-domain = { path = "crates/cma-conversation-domain" }
 cma-conversation-types = { path = "crates/cma-conversation-types" }

@@ -1,0 +1,62 @@
+[package]
+name = "cma-kit-telemetry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+metrics.workspace = true
+
+[dev-dependencies]
+metrics-exporter-prometheus.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "leaf"
+role = "kit"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Record worker liveness, queue size, heartbeat, and completion observations, and publish a local sample timestamp."
+items = [
+    "sample",
+    "timestamp",
+    "worker",
+    "worker::Worker",
+    "worker::Worker::heartbeat",
+    "worker::Worker::queue",
+    "worker::Worker::start",
+    "worker::completed",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Leave worker selection, metrics recorder installation, histogram configuration, and Kubernetes observations with the service that uses them."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep durable accounting, service policies, resource identities and payloads outside these observations. Use no workspace dependencies."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only the listed crates may depend directly on this package."
+crates = ["cma"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use it for process-local worker observations and sample timestamps."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the layer2-core diagnostic context path when projecting a core operation, or compose service observations in cma."
+instead = ["layer2-core", "cma"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use cma for recorder and worker initialization, or layer3-adapter for Kubernetes client observations."
+instead = ["cma", "layer3-adapter"]

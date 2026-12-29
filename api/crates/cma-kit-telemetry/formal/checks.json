@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "checks": [
+    {
+      "id": "telemetry-worker-guard",
+      "phase": "locks",
+      "owners": [
+        "cma-kit-telemetry"
+      ],
+      "package": "cma-kit-telemetry",
+      "target": "boundary",
+      "tests": [
+        "worker_shutdown_clears_queue_and_keeps_heartbeat",
+        "worker_observations_preserve_distinct_labels",
+        "worker_lifecycle::worker_future_cancellation_clears_only_its_observations",
+        "worker_lifecycle::worker_start_unwinds_if_heartbeat_registration_panics",
+        "worker_lifecycle::worker_writes_use_the_recorder_active_at_each_call"
+      ],
+      "controls": [
+        "worker_lifecycle::worker_cancellation_oracle_detects_stale_queue"
+      ]
+    }
+  ],
+  "requirements": [
+    {
+      "owner": "cma-kit-telemetry",
+      "phase": "locks",
+      "rule": "Cancel or unwind a worker guard by decrementing liveness once and clearing queue gauges for its exact label, preserving the last heartbeat and resolving the recorder at each update.",
+      "checks": [
+        "telemetry-worker-guard"
+      ]
+    }
+  ]
+}
