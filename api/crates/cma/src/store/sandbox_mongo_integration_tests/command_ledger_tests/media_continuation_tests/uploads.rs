@@ -187,7 +187,24 @@ async fn media_continuation_pending_wrong_parent_and_revoked_source_cannot_admit
         f.service.attachment(f.caller.clone(), wrong).await,
         Err(BindingMediaError::Forbidden)
     ));
+    let replay = f
+        .service
+        .clone()
+        .prepare_upload(
+            f.caller.clone(),
+            f.path.clone(),
+            f.params(),
+            f.artifact.media_type.clone(),
+            f.bytes.len() as u64,
+        )
+        .await
+        .unwrap();
     f.peer.active.store(false, Ordering::SeqCst);
+    assert!(matches!(
+        replay.upload(f.bytes.clone()).await,
+        Err(BindingMediaError::Forbidden)
+    ));
+    assert_eq!(f.files.writes.load(Ordering::SeqCst), 1);
     assert!(matches!(
         f.service
             .supplement(f.caller.clone(), f.path.clone(), body)
