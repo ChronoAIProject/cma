@@ -208,7 +208,14 @@ async fn nine_mixed_pending_slots_rotate_despite_failed_and_deferred_attempts() 
 
 #[tokio::test(start_paused = true)]
 async fn newer_observation_settles_without_ack_or_old_release_and_rejects_bad_identity() {
-    for invalid in [None, Some("agent"), Some("protocol"), Some("instance")] {
+    for invalid in [
+        None,
+        Some("agent"),
+        Some("protocol"),
+        Some("instance"),
+        Some("epoch"),
+        Some("expiry"),
+    ] {
         let store = Arc::new(Store::default());
         let manager = manager(store.clone(), false, 2).await;
         let old = manager
@@ -232,12 +239,19 @@ async fn newer_observation_settles_without_ack_or_old_release_and_rejects_bad_id
             Some("agent") => next.token.agent_id = AgentId("other".into()),
             Some("protocol") => next.token.protocol += 1,
             Some("instance") => next.token.instance_id.clear(),
+            Some("epoch") => next.token.epoch = 0,
+            Some("expiry") => next.expires_at_ms = 0,
             _ => (),
         }
         *store.observation.lock().unwrap() = Some(Some(next.clone()));
         let result = manager.retirement_background(&old).await;
         if invalid.is_some() {
-            assert!(matches!(result, Err(OwnershipError::Invalid(_))));
+            assert_eq!(
+                result,
+                Err(OwnershipError::Invalid(
+                    "invalid successor observation".into()
+                )),
+            );
             assert_eq!(manager.owned().await.len(), 1);
         } else {
             assert_eq!(
@@ -253,6 +267,25 @@ async fn newer_observation_settles_without_ack_or_old_release_and_rejects_bad_id
         assert_eq!(old.receivers.lock().unwrap().len(), 1);
         assert!(!old.is_current());
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn equal_epoch_observation_does_not_settle_retirement() {
+    let store = Arc::new(Store::default());
+    let manager = manager(store.clone(), false, 1).await;
+    let id = AgentId("old".into());
+    let old = manager.acquire(&id).await.unwrap().unwrap();
+    let receiver = Receiver::install(&old, "receiver", true);
+    assert_eq!(manager.retirement_background(&old).await.unwrap(), None);
+
+    let current = store.inner.owner(&id).await.unwrap().unwrap();
+    assert_eq!(current.token, old.token);
+    *store.observation.lock().unwrap() = Some(Some(current));
+    assert_eq!(manager.retirement_background(&old).await.unwrap(), None);
+    assert_eq!(receiver.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(store.release_calls.load(Ordering::SeqCst), 0);
+    assert!(old.cleanup.lock().await.settlement.is_none());
+    assert_eq!(manager.owned().await.len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
