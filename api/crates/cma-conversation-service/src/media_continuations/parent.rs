@@ -1,3 +1,4 @@
+use super::attestation_policy::{parent_binding_matches, parent_lookup_allowed};
 use super::{
     parent_source_is_valid, MediaCaller, MediaContinuations, MediaError as Error, MediaPath,
 };
@@ -14,9 +15,10 @@ impl MediaContinuations {
         caller: &MediaCaller<'_>,
         path: &MediaPath,
     ) -> Result<(AdmittedAgentCommand, AuthorizedResource), Error> {
-        if caller.context.credential_source != CredentialSource::Binding
-            || path.attachment_index >= 32
-        {
+        if !parent_lookup_allowed(
+            caller.context.credential_source == CredentialSource::Binding,
+            path.attachment_index,
+        ) {
             return Err(Error::Forbidden);
         }
         let key = external_event_key(
@@ -49,7 +51,7 @@ impl MediaContinuations {
             .await
             .map_err(resource_error)?;
         let proof = authorized.binding_authority().ok_or(Error::Forbidden)?;
-        if proof.binding.binding_id != path.binding_id {
+        if !parent_binding_matches(&path.binding_id, &proof.binding.binding_id) {
             return Err(Error::Forbidden);
         }
         proof

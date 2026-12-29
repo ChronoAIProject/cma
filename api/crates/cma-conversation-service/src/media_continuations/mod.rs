@@ -1,5 +1,7 @@
 //! Exact Gateway media artifacts delivered to an already admitted Agent event.
 mod attachment_path;
+#[doc(hidden)]
+pub mod attestation_policy;
 mod media_source_policy;
 mod model;
 mod parent;

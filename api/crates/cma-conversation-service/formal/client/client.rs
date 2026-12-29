@@ -2,6 +2,7 @@ use cma_conversation_service::retry_after_invalidation;
 use vstd::prelude::*;
 
 include!("attachment_path_client.rs");
+include!("attestation_policy_client.rs");
 include!("command_entry_client.rs");
 include!("execution_policy_client.rs");
 include!("failure_policy_client.rs");

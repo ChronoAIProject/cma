@@ -520,3 +520,110 @@ fn failure_policies_preserve_refusals_and_retries() {
         PreparationFailure::DependencyUnavailable
     );
 }
+
+#[test]
+fn attestation_requires_exact_source_and_bounded_messages() {
+    use cma_conversation_service::media_continuations::attestation_policy::*;
+    use AttestationAction as Action;
+    use AttestationObservation as Observation;
+
+    assert!(parent_lookup_allowed(true, 31));
+    assert!(!parent_lookup_allowed(true, 32));
+    assert!(!parent_lookup_allowed(false, 0));
+    assert!(parent_binding_matches("binding-a", "binding-a"));
+    assert!(!parent_binding_matches("binding-a", "binding-b"));
+    let expected = || ExpectedActivity {
+        event_id: "evt_a",
+        channel_id: "channel",
+        conversation_id: "conversation",
+        reference: "original",
+    };
+    let observed = || RetainedActivity {
+        kind: Some("message"),
+        has_attachment_source: true,
+        event_id: Some("evt_a"),
+        channel_id: Some("channel"),
+        conversation_id: Some("conversation"),
+        reference: Some("original"),
+    };
+    assert!(activity_attestation_matches(expected(), observed()));
+    assert!(!activity_attestation_matches(
+        expected(),
+        RetainedActivity {
+            reference: Some("different"),
+            ..observed()
+        }
+    ));
+    assert!(!activity_attestation_matches(
+        expected(),
+        RetainedActivity {
+            has_attachment_source: false,
+            ..observed()
+        }
+    ));
+    assert!(!activity_attestation_matches(
+        expected(),
+        RetainedActivity {
+            kind: None,
+            ..observed()
+        }
+    ));
+    assert_eq!(
+        attestation_action(Observation::RequestLength(16_384)),
+        Action::Continue
+    );
+    assert_eq!(
+        attestation_action(Observation::RequestLength(16_385)),
+        Action::Invalid
+    );
+    assert_eq!(
+        attestation_action(Observation::Headers {
+            status: 503,
+            content_length: None
+        }),
+        Action::Unavailable
+    );
+    assert_eq!(
+        attestation_action(Observation::Headers {
+            status: 200,
+            content_length: None
+        }),
+        Action::Continue
+    );
+    assert_eq!(
+        attestation_action(Observation::Headers {
+            status: 200,
+            content_length: Some(16_385)
+        }),
+        Action::Unavailable
+    );
+    assert_eq!(
+        attestation_action(Observation::Chunk {
+            received: 16_383,
+            added: 1
+        }),
+        Action::Continue
+    );
+    assert_eq!(
+        attestation_action(Observation::Chunk {
+            received: 16_384,
+            added: 1
+        }),
+        Action::Unavailable
+    );
+    assert_eq!(
+        attestation_action(Observation::Chunk {
+            received: 1,
+            added: usize::MAX
+        }),
+        Action::Unavailable
+    );
+    assert_eq!(
+        attestation_action(Observation::CurrentFlag(false)),
+        Action::Forbidden
+    );
+    assert_eq!(
+        attestation_action(Observation::CurrentFlag(true)),
+        Action::Continue
+    );
+}

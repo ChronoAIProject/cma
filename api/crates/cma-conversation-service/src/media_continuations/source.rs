@@ -1,3 +1,7 @@
+use super::attestation_policy::{
+    activity_attestation_matches, attestation_action, AttestationAction, AttestationObservation,
+    ExpectedActivity, RetainedActivity,
+};
 use super::protocol::{sha256, MediaArtifactClaim};
 use super::MediaError as Error;
 use super::{source_window_is_current, MediaContinuations, MediaUploadRecord};
@@ -11,6 +15,16 @@ use serde::Deserialize;
 #[serde(deny_unknown_fields)]
 struct Attestation {
     current: bool,
+}
+
+// formal: core — Apply the proved Gateway action to the legacy media error. | media_continuations::attestation_policy::attestation_action
+fn require_attestation_action(observation: AttestationObservation) -> Result<(), Error> {
+    match attestation_action(observation) {
+        AttestationAction::Continue => Ok(()),
+        AttestationAction::Invalid => Err(Error::Invalid),
+        AttestationAction::Unavailable => Err(Error::Unavailable),
+        AttestationAction::Forbidden => Err(Error::Forbidden),
+    }
 }
 
 impl MediaContinuations {
@@ -39,22 +53,35 @@ impl MediaContinuations {
             .pointer("/kind/attachments")
             .and_then(serde_json::Value::as_array)
             .ok_or(Error::Forbidden)?;
-        if !matches!(
-            activity.pointer("/kind/type").and_then(|v| v.as_str()),
-            Some("message" | "event")
-        ) || attachments
-            .get(usize::from(artifact.attachment_index))
-            .and_then(|a| a.get("source"))
-            .is_none_or(|source| source.is_null())
-            || activity.get("event_id").and_then(|v| v.as_str()) != Some(&event.event_id)
-            || event.payload.get("channel_id").and_then(|v| v.as_str()) != Some(&event.source_id)
-            || event
+        let expected = ExpectedActivity {
+            event_id: &event.event_id,
+            channel_id: &event.source_id,
+            conversation_id: &event.conversation_id,
+            reference: &event.reference,
+        };
+        let observed = RetainedActivity {
+            kind: activity
+                .pointer("/kind/type")
+                .and_then(serde_json::Value::as_str),
+            has_attachment_source: attachments
+                .get(usize::from(artifact.attachment_index))
+                .and_then(|attachment| attachment.get("source"))
+                .is_some_and(|source| !source.is_null()),
+            event_id: activity.get("event_id").and_then(serde_json::Value::as_str),
+            channel_id: event
+                .payload
+                .get("channel_id")
+                .and_then(serde_json::Value::as_str),
+            conversation_id: event
                 .payload
                 .get("conversation_id")
-                .and_then(|v| v.as_str())
-                != Some(&event.conversation_id)
-            || event.payload.get("event_ref").and_then(|v| v.as_str()) != Some(&event.reference)
-        {
+                .and_then(serde_json::Value::as_str),
+            reference: event
+                .payload
+                .get("event_ref")
+                .and_then(serde_json::Value::as_str),
+        };
+        if !activity_attestation_matches(expected, observed) {
             return Err(Error::Forbidden);
         }
         let body = serde_json::json!({"event_ref":event.reference,
@@ -62,9 +89,9 @@ impl MediaContinuations {
             "channel_id":event.source_id,"conversation_id":event.conversation_id,"event_id":event.event_id,
             "activity_sha256":super::protocol::activity_digest(activity.clone()),
             "binding_generation":generation,"event_expires_at":expiry,"artifact":artifact});
-        if serde_json::to_vec(&body).map_err(|_| Error::Invalid)?.len() > 16_384 {
-            return Err(Error::Invalid);
-        }
+        require_attestation_action(AttestationObservation::RequestLength(
+            serde_json::to_vec(&body).map_err(|_| Error::Invalid)?.len(),
+        ))?;
         let mut response = self
             .client
             .post(self.gateway.clone())
@@ -72,24 +99,20 @@ impl MediaContinuations {
             .send()
             .await
             .map_err(|_| Error::Unavailable)?;
-        if response.status() != reqwest::StatusCode::OK {
-            return Err(Error::Unavailable);
-        }
-        if response.content_length().is_some_and(|v| v > 16_384) {
-            return Err(Error::Unavailable);
-        }
+        require_attestation_action(AttestationObservation::Headers {
+            status: response.status().as_u16(),
+            content_length: response.content_length(),
+        })?;
         let mut bytes = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(|_| Error::Unavailable)? {
-            if bytes.len() + chunk.len() > 16_384 {
-                return Err(Error::Unavailable);
-            }
+            require_attestation_action(AttestationObservation::Chunk {
+                received: bytes.len(),
+                added: chunk.len(),
+            })?;
             bytes.extend_from_slice(&chunk);
         }
         let result: Attestation = serde_json::from_slice(&bytes).map_err(|_| Error::Unavailable)?;
-        if !result.current {
-            return Err(Error::Forbidden);
-        }
-        Ok(())
+        require_attestation_action(AttestationObservation::CurrentFlag(result.current))
     }
     pub(super) async fn check_upload(
         &self,
