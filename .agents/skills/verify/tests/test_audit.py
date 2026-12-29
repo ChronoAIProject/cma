@@ -108,6 +108,15 @@ verus! { proof fn distinguish() { assume_specification_notes(); } }
                 self.scan("fn check() { admit(); }", path="formal/client/nested/one.rs",
                           client=client, code="INV-UNCHECKED")
 
+    def test_ghost_trait_item_does_not_admit_executable_code(self):
+        ghost = "closed spec fn view(&self) -> Seq<u8> { Seq::empty() }"
+        self.scan(f"trait Sink {{ #[cfg(verus_keep_ghost)] verus_trait_impl! {{ {ghost} }} }}")
+        for content in ("fn append(&mut self) {}", ghost + " fn append(&mut self) {}",
+                        "closed spec fn view(&self) -> Seq<u8> { fn hidden() {} Seq::empty() }"):
+            with self.subTest(content=content):
+                self.scan(f"trait Sink {{ #[cfg(verus_keep_ghost)] verus_trait_impl! {{ {content} }} }}",
+                          code="INV-CFG")
+
     def test_path_attributes_cannot_redirect_the_module_scan(self):
         self.write("outside.rs", "#[verifier::external_body] fn check() {}")
         for source in (
