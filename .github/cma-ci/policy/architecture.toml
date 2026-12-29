@@ -492,7 +492,7 @@ name = "cma-api-rest"
 manifest = "api/crates/cma-api-rest/Cargo.toml"
 service = "agent-manager"
 layer = "layer1"
-allow = ["cma-effective-config", "cma-runtime-policy"]
+allow = ["cma-runtime-policy"]
 
 [[packages]]
 id = "layer1-public"
