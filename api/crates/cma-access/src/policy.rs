@@ -116,8 +116,7 @@ impl AccessDecision {
             return Ok((result, rules::NO_GRANT));
         }
         let authority = &context.caller.authorization;
-        let same_owner = matches!(&scope.owner, ResourceOwner::Person { subject }
-            if subject == &context.caller.subject);
+        let same_owner = rules::matches_personal_owner(&context.caller.subject, &scope.owner);
         // Global operator authority remains explicit and grants no sharing,
         // bridge-management, profile-authoring or credential custody privileges.
         let opening = rules::authority_opening(
@@ -277,7 +276,7 @@ impl AccessDecision {
     pub fn personal(caller: &Caller, owner: &SubjectId) -> Self {
         let mut result = Self::EMPTY;
         if rules::grants_personal_owner(
-            &caller.subject == owner,
+            rules::same_subject(&caller.subject, owner),
             caller.authorization.allows(Capability::UseOwnSandboxes),
         ) {
             result.grant_owner();
@@ -309,12 +308,11 @@ impl AccessDecision {
     // formal: blocked — Attach the requested already-authorized capability to an owner launch. | resource grants | guild_launch_grants proves the exact single requested capability. BTreeSet retains it and observe_independent preserves the audit payload. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     pub fn guild_launch(capability: ResourceCapability) -> Self {
         let mut result = Self::EMPTY;
-        result
-            .capabilities
-            .extend(rules::guild_launch_grants(capability));
+        let (capabilities, guild_launch) = rules::guild_launch_grants(capability);
+        result.capabilities.extend(capabilities);
         result.independent = result.capabilities.clone();
         result.observe_independent(super::ResourceAuthorizationBasis::PersonalOwner);
-        result.guild_launch = true;
+        result.guild_launch = guild_launch;
         result
     }
 

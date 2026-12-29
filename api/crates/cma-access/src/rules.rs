@@ -7,7 +7,7 @@ use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
 use cma_types::{
     resource_access::{
         AccessError, AccessPurpose, CredentialSource, ResourceActor, ResourceAuthorityObservation,
-        ResourceCapability, ResourceSelector, ResourceTarget, ShareMode,
+        ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
     },
     AgentId, Capability, SubjectId,
 };
@@ -158,6 +158,22 @@ pub fn require_capability(
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures live_capability(independent, present, deadline_live, out)))]
 pub fn allows_capability(independent: bool, present: bool, deadline_live: Option<bool>) -> bool {
     independent || (present && !matches!(deadline_live, Some(false)))
+}
+
+// Rule — A personal resource belongs only to its exact subject. A matching
+// organization name never confers personal ownership.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures personal_custody(caller, owner, out)))]
+pub fn matches_personal_owner(caller: &SubjectId, owner: &ResourceOwner) -> bool {
+    match owner {
+        ResourceOwner::Person { subject } => same_subject(caller, subject),
+        ResourceOwner::Organization { .. } => false,
+    }
+}
+
+// Rule — Identity follows the entire subject string.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures exact_subject(caller, owner, out)))]
+pub fn same_subject(caller: &SubjectId, owner: &SubjectId) -> bool {
+    caller.as_str() == owner.as_str()
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures owner_capability(same_subject, authorized, out)))]
@@ -845,8 +861,8 @@ pub fn retain_short_read(retained: CapabilityGrant) -> (CapabilityGrant, Capabil
 
 // Rule — Guild launch delegates exactly the supplied capability.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures guild_launch_authority(capability, out)))]
-pub fn guild_launch_grants(capability: ResourceCapability) -> [ResourceCapability; 1] {
-    [capability]
+pub fn guild_launch_grants(capability: ResourceCapability) -> ([ResourceCapability; 1], bool) {
+    ([capability], true)
 }
 
 // Rule — Viewing gives detail, history and artifact reads and the authorized file access.

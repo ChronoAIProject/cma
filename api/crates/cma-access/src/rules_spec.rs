@@ -130,6 +130,17 @@ pub open spec fn live_capability(
     !out <==> !independent && (!present || deadline_live == Some(false))
 }
 
+pub open spec fn personal_custody(caller: &SubjectId, owner: &ResourceOwner, out: bool) -> bool {
+    match owner {
+        ResourceOwner::Person { subject } => out <==> caller.0@ == subject.0@,
+        _ => !out,
+    }
+}
+
+pub open spec fn exact_subject(caller: &SubjectId, owner: &SubjectId, out: bool) -> bool {
+    out <==> caller.0@ == owner.0@
+}
+
 pub open spec fn owner_capability(same_subject: bool, authorized: bool, out: bool) -> bool {
     &&& (out ==> same_subject && authorized)
     &&& (!out ==> !same_subject || !authorized)
@@ -528,8 +539,8 @@ pub open spec fn link_capabilities(mode: ShareMode, out: CapabilityGrant) -> boo
     )
 }
 
-pub open spec fn guild_launch_authority(needed: ResourceCapability, out: [ResourceCapability; 1]) -> bool {
-    out@ =~= seq![needed]
+pub open spec fn guild_launch_authority(needed: ResourceCapability, out: ([ResourceCapability; 1], bool)) -> bool {
+    out.1 && out.0@ =~= seq![needed]
 }
 
 pub open spec fn direct_link_lifetime(seconds: u64) -> bool {

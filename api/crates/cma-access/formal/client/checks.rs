@@ -110,12 +110,13 @@ pub fn check_organization_share_profile(agent_id: AgentId, sandbox_id: SandboxId
 }
 
 pub fn check_guild_launch_authority(cap: ResourceCapability) {
-    let grant = guild_launch_grants(ResourceCapability::Interact);
+    let (grant, launch) = guild_launch_grants(ResourceCapability::Interact);
     assert(grant@[0] == ResourceCapability::Interact); // checks guild_launch_authority with check_guild_launch_authority in authorization::capability_profiles_preserve_exact_grant_sets
-    let other = guild_launch_grants(ResourceCapability::OperateAgent);
+    assert(launch);
+    let (other, _) = guild_launch_grants(ResourceCapability::OperateAgent);
     assert(other@[0] != ResourceCapability::Interact);
-    let chosen = guild_launch_grants(cap);
-    assert(chosen@ =~= seq![cap]);
+    let (chosen, is_launch) = guild_launch_grants(cap);
+    assert(chosen@ =~= seq![cap] && is_launch);
 }
 
 pub fn check_operation_membership_result() {
@@ -732,6 +733,26 @@ pub fn check_live_capability() {
     assert(perpetual);
     let absent = allows_capability(false, false, Some(true));
     assert(!absent);
+}
+
+pub fn check_personal_custody() {
+    let caller = SubjectId("owner".to_string());
+    let organization = ResourceOwner::Organization { subject: SubjectId("owner".to_string()) };
+    let refused = matches_personal_owner(&caller, &organization);
+    assert(!refused); // checks personal_custody with check_personal_custody in authorization::legacy_identity_is_personal_even_when_its_subject_looks_like_an_org
+    let person = ResourceOwner::Person { subject: SubjectId("owner".to_string()) };
+    let allowed = matches_personal_owner(&caller, &person);
+    assert(allowed);
+}
+
+pub fn check_exact_subject() {
+    proof { reveal_strlit("owner"); reveal_strlit("other"); }
+    let holder = SubjectId("owner".to_string());
+    let other = SubjectId("other".to_string());
+    let refused = same_subject(&holder, &other);
+    assert(!refused); // checks exact_subject with check_exact_subject in authorization::legacy_identity_is_personal_even_when_its_subject_looks_like_an_org
+    let exact = same_subject(&holder, &holder);
+    assert(exact);
 }
 
 pub fn check_personal_owner() {
