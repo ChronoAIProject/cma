@@ -12,6 +12,49 @@ mod fixture;
 use fixture::Fixture;
 
 #[tokio::test]
+async fn scheduled_rotation_includes_the_three_day_boundary_and_requires_expiry() {
+    let f = Fixture::new().await;
+    f.worker.run_due(&f.bot_id).await.unwrap();
+    let mut bot = f.bot().await;
+    let now = SystemTime::now();
+    for expiry in [
+        None,
+        Some("invalid-timestamp".to_owned()),
+        Some(layer2_core::rfc3339_at(
+            now + Duration::from_secs(3 * 86_400 + 60),
+        )),
+    ] {
+        let revision = bot.revision;
+        bot.revision += 1;
+        bot.resources.credentials.expires_at = expiry;
+        f.store.replace(revision, &bot).await.unwrap();
+        f.external.0.lock().unwrap().calls.clear();
+        f.worker.run_due(&f.bot_id).await.unwrap();
+        assert!(f.external.0.lock().unwrap().calls.is_empty());
+        assert_eq!(f.bot().await, bot);
+    }
+    let revision = bot.revision;
+    bot.revision += 1;
+    bot.resources.credentials.expires_at = Some(layer2_core::rfc3339_at(
+        now + Duration::from_secs(3 * 86_400),
+    ));
+    f.store.replace(revision, &bot).await.unwrap();
+    f.worker.run_due(&f.bot_id).await.unwrap();
+    let renewed = f.bot().await;
+    assert_eq!(renewed.generation, bot.generation + 1);
+    assert_eq!(renewed.state, BotState::Active);
+    assert!(renewed.work.is_none());
+    assert!(f
+        .external
+        .0
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .any(|call| call == "mint_agent"));
+}
+
+#[tokio::test]
 async fn scheduled_renewal_preserves_disabled_state_and_does_not_rotate_fresh_keys() {
     let f = Fixture::new().await;
     f.worker.run_due(&f.bot_id).await.unwrap();
