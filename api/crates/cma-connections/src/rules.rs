@@ -1002,10 +1002,11 @@ pub fn native_login_notification<'a>(
     login_id: Option<&'a str>,
     success: Option<bool>,
 ) -> Option<(&'a str, bool)> {
-    match (method, login_id, success) {
-        (Some(method), Some(login_id), Some(success)) if method == "account/login/completed" => {
-            Some((login_id, success))
-        }
+    if method != Some("account/login/completed") {
+        return None;
+    }
+    match (login_id, success) {
+        (Some(login_id), Some(success)) => Some((login_id, success)),
         _ => None,
     }
 }
