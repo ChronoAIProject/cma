@@ -167,13 +167,15 @@ fn membership_has_a_fixed_expiry_and_mutations_need_new_evidence() {
     assert!(check(now(), AccessPurpose::Mutation { started_at: now() })
         .unwrap()
         .allows(Interact));
+    for excess in [Duration::from_nanos(1), Duration::from_secs(1)] {
+        let mut forged = caller.clone();
+        forged.memberships[0].expires_at += excess;
+        assert_eq!(
+            AccessDecision::evaluate(&forged, &resource, &[], AccessPurpose::Read, now()),
+            Err(AccessError::RevalidationRequired)
+        );
+    }
     let mut forged = caller.clone();
-    forged.memberships[0].expires_at += Duration::from_secs(1);
-    assert_eq!(
-        AccessDecision::evaluate(&forged, &resource, &[], AccessPurpose::Read, now()),
-        Err(AccessError::RevalidationRequired)
-    );
-    forged = caller.clone();
     forged.memberships[0].observed_at += Duration::from_secs(1);
     assert_eq!(
         AccessDecision::evaluate(&forged, &resource, &[], AccessPurpose::Read, now()),

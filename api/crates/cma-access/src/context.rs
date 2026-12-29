@@ -3,6 +3,7 @@ use std::time::SystemTime;
 use cma_types::{Caller, SubjectId};
 
 use super::ResourceActor;
+use crate::rules::{self, MembershipFreshness};
 
 use cma_types::resource_access::{
     CredentialContext, CredentialSource, MembershipError, OrganizationRole, MAX_MEMBERSHIP_AGE,
@@ -22,7 +23,7 @@ pub struct OrganizationMembership {
 }
 
 impl OrganizationMembership {
-    // formal: blocked — Reject invalid principal evidence and cap the observation at the first expiration. | membership window | SystemTime and Tokio Instant arithmetic are outside the pure decision proof. | authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
+    // formal: blocked — Reject invalid principal evidence and cap the observation at the first expiration. | membership window | SystemTime::checked_add and Tokio Instant supply the clock values. The exact positive observation window and credential-expiry cap are open. | authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
     pub fn new(
         credential: CredentialContext,
         organization: SubjectId,
@@ -55,7 +56,7 @@ impl OrganizationMembership {
     }
 
     /// Tighten the lifetime to include provider IO. This can never extend it.
-    // formal: blocked — Use the earlier of the present and supplied monotonic deadline. | membership window | SystemTime and Tokio Instant arithmetic are outside the pure decision proof. | authorization::held_decisions_expire_without_removing_independent_operator_reads
+    // formal: blocked — Use the earlier of the present and supplied monotonic deadline. | membership window | tokio::time::Instant::min compares clock values. The rule that tightening can only retain or shorten the current deadline is open. | authorization::held_decisions_expire_without_removing_independent_operator_reads
     pub fn bound_monotonic_deadline(&mut self, deadline: tokio::time::Instant) {
         self.monotonic_deadline = self.monotonic_deadline.min(deadline);
     }
@@ -65,18 +66,24 @@ impl OrganizationMembership {
         self.monotonic_deadline
     }
 
-    // formal: blocked — Require matching, unexpired evidence in both wall and monotonic time. | membership window | SystemTime and Tokio Instant arithmetic are outside the pure decision proof. | authorization::held_decisions_expire_without_removing_independent_operator_reads
+    // formal: core — Compare the retained credential and clocks and check the exact evidence lifetime in nanoseconds. | rules::membership_current
     pub fn is_current(&self, credential: &CredentialContext, now: SystemTime) -> bool {
-        tokio::time::Instant::now() < self.monotonic_deadline
-            && &self.credential == credential
-            && self.credential.validate().is_ok()
-            && !self.organization.as_str().trim().is_empty()
-            && self.observed_at <= now
-            && now < self.expires_at
-            && self
-                .expires_at
-                .duration_since(self.observed_at)
-                .is_ok_and(|age| age <= MAX_MEMBERSHIP_AGE)
+        rules::membership_current(
+            MembershipFreshness {
+                monotonic_live: tokio::time::Instant::now() < self.monotonic_deadline,
+                exact_credential: &self.credential == credential,
+                credential_valid: self.credential.validate().is_ok(),
+                organization_named: !self.organization.as_str().trim().is_empty(),
+                observed_by_now: self.observed_at <= now,
+                before_expiry: now < self.expires_at,
+                age_nanos: self
+                    .expires_at
+                    .duration_since(self.observed_at)
+                    .ok()
+                    .map(|age| age.as_nanos()),
+            },
+            MAX_MEMBERSHIP_AGE.as_nanos(),
+        )
     }
 }
 
@@ -93,7 +100,7 @@ pub struct CallerContext {
 
 impl CallerContext {
     /// The credential may expire before a resource/membership proof does.
-    // formal: blocked — Read the credential deadline without extending already expired authority. | credential window | SystemTime and Tokio Instant arithmetic are outside the pure decision proof. | request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
+    // formal: blocked — Read the credential deadline without extending already expired authority. | credential window | SystemTime::duration_since and tokio::time::Instant::checked_add supply the clock values. Credential-source selection and the expired or overflow fallback are open. | request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
     pub fn credential_deadline(&self) -> Option<tokio::time::Instant> {
         let expires_at = match self.credential_source {
             CredentialSource::Independent {
@@ -115,7 +122,7 @@ impl CallerContext {
 
     /// Attribution is supplied by trusted authentication, including explicitly
     /// verified retained actor grants. Channel metadata alone is not a principal.
-    // formal: blocked — Bind eligibility to credential, caller, actor and delegated custody exactly. | credential custody | The wrappers extracting facts from principal and provider credential types have no complete production-body contract. | authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
+    // formal: blocked — Bind eligibility to credential, caller, actor and delegated custody exactly. | credential custody | SystemTime::now, CredentialContext::validate and ResourceActor::ordinary_subject supply the identity facts. principal_identity and delegation_allowed prove the scalar rules. Exact fact extraction and their composition are open. | authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
     pub fn validate_principal(&self) -> bool {
         let unexpired = !matches!(self.credential_source, CredentialSource::RequestBoundRead { expires_at }
             if expires_at <= SystemTime::now());

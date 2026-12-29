@@ -238,6 +238,29 @@ pub fn membership_usable(single: bool, current: bool, observed_in_operation: boo
     single && current && observed_in_operation
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct MembershipFreshness {
+    pub monotonic_live: bool,
+    pub exact_credential: bool,
+    pub credential_valid: bool,
+    pub organization_named: bool,
+    pub observed_by_now: bool,
+    pub before_expiry: bool,
+    pub age_nanos: Option<u128>,
+}
+
+// Rule — A matching, valid organization observation is current within its wall and monotonic bounds and maximum age.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures current_membership(facts, max_age_nanos, out)))]
+pub fn membership_current(facts: MembershipFreshness, max_age_nanos: u128) -> bool {
+    facts.monotonic_live
+        && facts.exact_credential
+        && facts.credential_valid
+        && facts.organization_named
+        && facts.observed_by_now
+        && facts.before_expiry
+        && matches!(facts.age_nanos, Some(age) if age <= max_age_nanos)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures release_basis_match(same_basis, out)))]
 pub fn matching_release_basis(same_basis: bool) -> Result<(), BasisMismatch> {
     if same_basis {

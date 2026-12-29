@@ -1,5 +1,38 @@
 verus! {
 
+pub fn check_current_membership() {
+    let at_cap = membership_current(MembershipFreshness {
+        monotonic_live: true,
+        exact_credential: true,
+        credential_valid: true,
+        organization_named: true,
+        observed_by_now: true,
+        before_expiry: true,
+        age_nanos: Some(60_000_000_000),
+    }, 60_000_000_000);
+    assert(at_cap); // checks current_membership with check_current_membership in authorization::membership_has_a_fixed_expiry_and_mutations_need_new_evidence
+    let over_cap = membership_current(MembershipFreshness {
+        monotonic_live: true,
+        exact_credential: true,
+        credential_valid: true,
+        organization_named: true,
+        observed_by_now: true,
+        before_expiry: true,
+        age_nanos: Some(60_000_000_001),
+    }, 60_000_000_000);
+    assert(!over_cap);
+    let clock_expired = membership_current(MembershipFreshness {
+        monotonic_live: false,
+        exact_credential: true,
+        credential_valid: true,
+        organization_named: true,
+        observed_by_now: true,
+        before_expiry: true,
+        age_nanos: Some(1),
+    }, 60_000_000_000);
+    assert(!clock_expired);
+}
+
 pub fn check_retained_effect() {
     let terminal = revocation_effect(true, 2, 1, 2, true);
     assert(terminal == Some((2, 0))); // checks retained_effect as retained_effect with check_retained_effect in revocations::status_counts_only_retained_effects_without_a_terminal_outcome

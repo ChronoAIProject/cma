@@ -128,6 +128,13 @@ pub open spec fn fresh_membership(single: bool, current: bool, observed_in_opera
     !out <==> !single || !current || !observed_in_operation
 }
 
+pub open spec fn current_membership(facts: MembershipFreshness, max_age_nanos: u128, out: bool) -> bool {
+    let same_authority = facts.exact_credential && facts.credential_valid && facts.organization_named;
+    let live_window = facts.observed_by_now && facts.before_expiry && facts.monotonic_live;
+    let bounded = facts.age_nanos is Some && facts.age_nanos->Some_0 <= max_age_nanos;
+    out <==> same_authority && live_window && bounded
+}
+
 pub open spec fn release_basis_match(same_basis: bool, out: Result<(), BasisMismatch>) -> bool {
     &&& (out == Ok(()) <==> same_basis)
     &&& (!same_basis ==> out == Err(BasisMismatch))

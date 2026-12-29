@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -258,7 +258,7 @@
+         && facts.organization_named
+         && facts.observed_by_now
+         && facts.before_expiry
+-        && matches!(facts.age_nanos, Some(age) if age <= max_age_nanos)
++        && matches!(facts.age_nanos, Some(age) if age < max_age_nanos)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures release_basis_match(same_basis, out)))]
