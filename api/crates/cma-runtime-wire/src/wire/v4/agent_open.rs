@@ -1,4 +1,5 @@
 use super::{AgentSlot, ConversationId, WorktreeTarget};
+use crate::wire::FencedRequest;
 use crate::{AgentSkill, HomeFile, HomeSymlink};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt};
@@ -104,3 +105,6 @@ impl fmt::Debug for OpenAgentSignInNotice {
             .finish_non_exhaustive()
     }
 }
+
+pub type OpenAgentCompleteRequest = FencedRequest<OpenAgentCompletePayload>;
+pub type ReadOpenAgentNoticeRequest = FencedRequest<ReadOpenAgentNoticePayload>;

@@ -11,20 +11,23 @@ pub struct AgentStartupAccessTool {
 }
 
 impl fmt::Debug for AgentStartupAccessTool {
+    // formal: no decision — Render a fixed diagnostic without exposing the endpoint or credential.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("AgentStartupAccessTool(<protected>)")
     }
 }
 
 impl AgentStartupAccessTool {
-    pub(crate) fn new(endpoint: String, credential: crate::RuntimeCredential) -> Self {
+    // formal: no decision — Store the supplied endpoint and credential.
+    pub fn new(endpoint: String, credential: crate::RuntimeCredential) -> Self {
         Self {
             endpoint,
             credential,
         }
     }
 
-    pub fn mcp_server(&self) -> crate::Result<serde_json::Value> {
+    // formal: blocked — Require the HTTPS endpoint and capability grammar before constructing the MCP request. | library conversion | URL parsing and JSON construction are unproved.
+    pub fn mcp_server(&self) -> Result<serde_json::Value, StartupAccessToolRefusal> {
         let endpoint = url::Url::parse(&self.endpoint).ok().filter(|endpoint| {
             self.endpoint.len() <= 2_048
                 && endpoint.scheme() == "https"
@@ -41,9 +44,7 @@ impl AgentStartupAccessTool {
                 .strip_prefix("cma_at_")
                 .is_some_and(crate::provider_finality::digest)
         {
-            return Err(crate::AdapterError::Rejected(
-                "invalid Agent startup access tool".into(),
-            ));
+            return Err(StartupAccessToolRefusal);
         }
         Ok(serde_json::json!({
             "type": "http", "name": "cma_access", "url": self.endpoint,
@@ -51,3 +52,8 @@ impl AgentStartupAccessTool {
         }))
     }
 }
+
+/// The consent tool endpoint or its capability did not match the startup contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("invalid Agent startup access tool")]
+pub struct StartupAccessToolRefusal;

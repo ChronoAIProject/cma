@@ -7,7 +7,11 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use layer3_adapter::wire::{v4::*, FencedRequest};
+use cma_runtime_wire::wire::{
+    v4::{agent_open::*, *},
+    FencedRequest,
+};
+use layer3_adapter::wire::v4::ControlResponse;
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{

@@ -7,50 +7,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::ResourceReading;
 pub use cma_runtime_wire::wire::{
-    AgentRef, WireFailure, WireOperation, AGENT_COMPUTER_STATUS_MEDIA_TYPE,
-    AGENT_PROCESS_RESTART_STATUS_MEDIA_TYPE, AGENT_RESOURCES_STATUS_MEDIA_TYPE,
-    AGENT_SKILL_UPGRADE_STATUS_MEDIA_TYPE, GITHUB_CREDENTIAL_ROUTE_STATUS_MEDIA_TYPE,
-    GITHUB_REPOSITORY_SCOPE_STATUS_MEDIA_TYPE,
+    AgentRef, AgentStartupAccessTool, FencedRequest, WireFailure, WireOperation,
+    AGENT_COMPUTER_STATUS_MEDIA_TYPE, AGENT_PROCESS_RESTART_STATUS_MEDIA_TYPE,
+    AGENT_RESOURCES_STATUS_MEDIA_TYPE, AGENT_SKILL_UPGRADE_STATUS_MEDIA_TYPE,
+    GITHUB_CREDENTIAL_ROUTE_STATUS_MEDIA_TYPE, GITHUB_REPOSITORY_SCOPE_STATUS_MEDIA_TYPE,
 };
-
-#[path = "v4/agent_startup_access_tool.rs"]
-mod agent_startup_access_tool;
-pub use agent_startup_access_tool::AgentStartupAccessTool;
-
-/// A runtime mutation paired with the caller's monotonic lifecycle authority.
-///
-/// The fence is transport authority, not part of the immutable request digest.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FencedRequest<T> {
-    pub authority_fence: u64,
-    pub request: T,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provenance: Option<v4::MutationProvenance>,
-    /// Transport-only consent tool material for numbered Agent Open and Restart.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub startup_access_tool: Option<AgentStartupAccessTool>,
-}
-
-impl<T> FencedRequest<T> {
-    pub fn new(authority_fence: u64, request: T) -> Self {
-        Self {
-            authority_fence,
-            request,
-            provenance: None,
-            startup_access_tool: None,
-        }
-    }
-
-    pub fn new_v4(authority_fence: u64, request: T, provenance: v4::MutationProvenance) -> Self {
-        Self {
-            authority_fence,
-            request,
-            provenance: Some(provenance),
-            startup_access_tool: None,
-        }
-    }
-}
 
 /// A mutation receipt acknowledging the exact authority fence that executed it.
 ///
