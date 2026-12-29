@@ -5,21 +5,72 @@ use sha2::{Digest, Sha256};
 
 mod conditions;
 
+#[cfg(verus_keep_ghost)]
+include!("runtime_ledger_binding_spec.rs");
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const LEDGER_BINDING_FORMAT: &str = "runtime-ledger-binding-v1";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_LEDGER_BINDING_BYTES: usize = 8 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LedgerSourceFormatV1 {
     V1,
     V2,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "LedgerSourceFormatV1",
+    rename = "LedgerSourceFormatV1",
+    rename_all = "lowercase"
+)]
+enum LedgerSourceFormatEncoding {
+    V1,
+    V2,
+}
+
+impl Serialize for LedgerSourceFormatV1 {
+    // formal: no decision — Serialize the fixed source-format variant.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        LedgerSourceFormatEncoding::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for LedgerSourceFormatV1 {
+    // formal: blocked — Decode the exact retained source-format spellings. | Serde boundary | Generated variant dispatch is unproved. | ledger_hex::ledger_hex_binding_digest_fields_use_the_same_grammar
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        LedgerSourceFormatEncoding::deserialize(deserializer)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct LedgerBindingV1 {
+    pub format: String,
+    pub sandbox_id: String,
+    pub home_identity: String,
+    pub generation: u64,
+    pub boot_id: String,
+    pub roots_sha256: String,
+    pub source_format: LedgerSourceFormatV1,
+    pub archive_id: String,
+    pub maintenance_id: String,
+    pub maintenance_epoch: u64,
+    pub sandbox_revision: u64,
+    pub candidate_sha256: String,
+    pub recovery_sha256: String,
+    pub exclusion_receipt_sha256: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(
+    remote = "LedgerBindingV1",
+    rename = "LedgerBindingV1",
+    deny_unknown_fields
+)]
+struct LedgerBindingEncoding {
     #[serde(deserialize_with = "format")]
     pub format: String,
     #[serde(deserialize_with = "identity")]
@@ -49,6 +100,20 @@ pub struct LedgerBindingV1 {
     pub exclusion_receipt_sha256: String,
 }
 
+impl Serialize for LedgerBindingV1 {
+    // formal: no decision — Send the binding fields through the generated serializer.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        LedgerBindingEncoding::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for LedgerBindingV1 {
+    // formal: blocked — Decode the stored binding with its retained field rules. | Serde boundary | The generated decoder delegates to each field validator. Exact Serde field dispatch is unproved.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        LedgerBindingEncoding::deserialize(deserializer)
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
@@ -72,33 +137,53 @@ pub enum LedgerBindingRefusal {
 
 impl LedgerBindingV1 {
     /// Revalidate in-process values too: wire fields are public for the frozen contract.
-    // formal: blocked — Require the exact accepted fields and bounds for the retained binding. | public projection | The borrowed field projection from the production DTO is outside the checked validation core.
+    // Rule — Check each retained binding field against its own grammar and bound.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == ledger_binding_rule(self)))]
     pub fn validate(&self) -> Result<(), LedgerBindingRefusal> {
-        conditions::validate_binding(self.fields())
-    }
-
-    // formal: no decision — Borrow every field used by the binding validator.
-    fn fields(&self) -> conditions::BindingFields<'_> {
-        conditions::BindingFields {
-            format: &self.format,
-            sandbox_id: &self.sandbox_id,
-            home_identity: &self.home_identity,
+        conditions::validate_binding(conditions::BindingFields {
+            format: self.format.as_str(),
+            sandbox_id: self.sandbox_id.as_str(),
+            home_identity: self.home_identity.as_str(),
             generation: self.generation,
-            boot_id: &self.boot_id,
-            roots_sha256: &self.roots_sha256,
-            archive_id: &self.archive_id,
-            maintenance_id: &self.maintenance_id,
+            boot_id: self.boot_id.as_str(),
+            roots_sha256: self.roots_sha256.as_str(),
+            archive_id: self.archive_id.as_str(),
+            maintenance_id: self.maintenance_id.as_str(),
             maintenance_epoch: self.maintenance_epoch,
             sandbox_revision: self.sandbox_revision,
-            candidate_sha256: &self.candidate_sha256,
-            recovery_sha256: &self.recovery_sha256,
-            exclusion_receipt_sha256: &self.exclusion_receipt_sha256,
-        }
+            candidate_sha256: self.candidate_sha256.as_str(),
+            recovery_sha256: self.recovery_sha256.as_str(),
+            exclusion_receipt_sha256: self.exclusion_receipt_sha256.as_str(),
+        })
     }
 
-    // formal: blocked — Refuse invalid evidence in either binding before refusing unequal valid bindings. | public projection | The checked refusal precedence uses an equality callback. Derived equality over all binding fields is outside Verus.
+    // Rule — Invalid evidence in either binding wins over a difference between valid bindings.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == ledger_binding_comparison_rule(self, accepted)))]
     pub fn validate_for(&self, accepted: &Self) -> Result<(), LedgerBindingRefusal> {
-        conditions::validate_binding_for(self.fields(), accepted.fields(), || self == accepted)
+        self.validate()?;
+        accepted.validate()?;
+        let same = matches!(
+            (self.source_format, accepted.source_format),
+            (LedgerSourceFormatV1::V1, LedgerSourceFormatV1::V1)
+                | (LedgerSourceFormatV1::V2, LedgerSourceFormatV1::V2)
+        ) && self.format.as_str() == accepted.format.as_str()
+            && self.sandbox_id.as_str() == accepted.sandbox_id.as_str()
+            && self.home_identity.as_str() == accepted.home_identity.as_str()
+            && self.generation == accepted.generation
+            && self.boot_id.as_str() == accepted.boot_id.as_str()
+            && self.roots_sha256.as_str() == accepted.roots_sha256.as_str()
+            && self.archive_id.as_str() == accepted.archive_id.as_str()
+            && self.maintenance_id.as_str() == accepted.maintenance_id.as_str()
+            && self.maintenance_epoch == accepted.maintenance_epoch
+            && self.sandbox_revision == accepted.sandbox_revision
+            && self.candidate_sha256.as_str() == accepted.candidate_sha256.as_str()
+            && self.recovery_sha256.as_str() == accepted.recovery_sha256.as_str()
+            && self.exclusion_receipt_sha256.as_str() == accepted.exclusion_receipt_sha256.as_str();
+        if same {
+            Ok(())
+        } else {
+            Err(LedgerBindingRefusal::BindingChanged)
+        }
     }
 
     /// Structured identity only. This is deliberately NOT the artifact byte hash.

@@ -31,6 +31,12 @@ pub fn check_startup_failure_label(class: RuntimeStartupFailureClass) {
     assert(!startup_failure_label(Terminated, "out_of_memory"));
 }
 
+pub fn check_runtime_lifecycle_running(value: &cma_sandbox_contract::runtime::RuntimeLifecycle) {
+    use cma_sandbox_contract::runtime::runtime_state_is_running;
+    let running = value.is_running();
+    assert(running == runtime_state_is_running(vstd::utf8::encode_utf8(value.state@))); // checks runtime_lifecycle_running_rule with check_runtime_lifecycle_running in boundary::decisions::running_state_ignores_ascii_case_only
+}
+
 pub fn check_runtime_state_is_running(bytes: &[u8]) {
     use cma_sandbox_contract::runtime::{check_running_state, runtime_state_is_running};
 

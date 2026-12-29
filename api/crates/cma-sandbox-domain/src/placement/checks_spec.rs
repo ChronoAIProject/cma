@@ -38,4 +38,38 @@ pub open spec fn candidate_placement_result<P: FnOnce() -> u16, A: FnOnce(u16) -
     }
 }
 
+pub open spec fn buckets_sorted(buckets: Seq<u16>) -> bool {
+    forall |i: int, j: int| 0 <= i < j < buckets.len() ==> #[trigger] buckets[i] <= #[trigger] buckets[j]
+}
+
+pub open spec fn bucket_has_shard(buckets: Seq<u16>, shard: u16, from: int, to: int) -> bool {
+    exists |i: int| from <= i < to && #[trigger] buckets[i] == shard
+}
+
+// On an unsorted slice membership is deliberately undefined by the standard
+// library. Preserve the pinned binary-search interval selection for existing
+// clients that supply such a slice.
+pub open spec fn bucket_search_index(buckets: Seq<u16>, shard: u16, base: int, count: nat) -> int
+    decreases count
+{
+    if count <= 1 {
+        base
+    } else {
+        let middle = base + (count / 2) as int;
+        let next = if buckets[middle] <= shard { middle } else { base };
+        bucket_search_index(buckets, shard, next, (count - count / 2) as nat)
+    }
+}
+
+pub open spec fn bucket_assignment_result(buckets: Seq<u16>, shard: u16, result: bool) -> bool {
+    &&& result == (buckets.len() > 0 && buckets[bucket_search_index(buckets, shard, 0, buckets.len())] == shard)
+    &&& buckets_sorted(buckets) ==> result == bucket_has_shard(buckets, shard, 0, buckets.len() as int)
+}
+
+pub open spec fn placement_observation_result(
+    current: u64, revision: u64, shard: u16, canonical: u16, buckets: Seq<u16>, result: bool,
+) -> bool {
+    &&& (current != revision || shard != canonical) ==> !result
+    &&& (current == revision && shard == canonical) ==> bucket_assignment_result(buckets, shard, result)
+}
 }

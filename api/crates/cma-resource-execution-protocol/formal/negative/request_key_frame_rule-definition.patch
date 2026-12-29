@@ -1,0 +1,7 @@
+--- a/src/sender/original_key_spec.rs
++++ b/src/sender/original_key_spec.rs
+@@ -133,3 +133,3 @@
+ pub open spec fn request_key_frame_rule(request: &SenderStopRequestV1, result: ProtocolResult<KeyFrame<'_>>) -> bool {
+-    key_frame_result(expected_closing(request), &request.channel.issuer, &request.registration, &request.closing, result)
++    result.is_err() || key_frame_result(expected_closing(request), &request.channel.issuer, &request.registration, &request.closing, result)
+ }
