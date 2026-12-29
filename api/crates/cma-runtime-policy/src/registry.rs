@@ -7,38 +7,52 @@ use serde::{
 use sha2::{Digest, Sha256};
 
 use crate::rules;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+const _: () = assert!(Scope::AgentManager as isize == 0 && Scope::EventGateway as isize == 1);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum Scope {
     AgentManager,
     EventGateway,
 }
 
 impl Scope {
-    // formal: core — Pass the original scope discriminant to the wire tag rule. | rules::scope_wire_name
+    // formal: core — Pass the original typed value to the canonical tag rule. | registry::scope_tag
     pub(crate) fn wire_name(self) -> &'static str {
-        rules::scope_wire_name(self as isize)
+        scope_tag(self)
     }
 
     /// Agent Manager owns the entire registry. Event Gateway receives only its values.
-    // formal: core — Allow all owners at the authority and only local keys at the consumer. | rules::scope_includes
+    // formal: blocked — Check scope using the actual catalog owner selected for the key. | catalog mapping | The generated catalog and the Serde key mapping are outside the typed scope proof. | registry_wire_names_match_the_catalog
     pub fn includes(self, key: RuntimeSwitchKey) -> bool {
         rules::scope_includes(self as isize, key.spec().owner as isize)
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum FailurePolicy {
     HoldLastValid,
     DenyNewWhenStale,
 }
 
 impl FailurePolicy {
-    // formal: core — Pass the original failure policy discriminant to the wire tag rule. | rules::failure_wire_name
+    // formal: core — Pass the original typed value to the canonical tag rule. | registry::failure_tag
     fn wire_name(self) -> &'static str {
-        rules::failure_wire_name(self as isize)
+        failure_tag(self)
+    }
+}
+
+impl Serialize for FailurePolicy {
+    // formal: blocked — Preserve the typed policy's Serde unit variant. | Serde dispatch | The generic serializer has no resolved body in the inventory. | registry_wire_names_match_the_catalog
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let index = matches!(self, Self::DenyNewWhenStale) as u32;
+        serializer.serialize_unit_variant("FailurePolicy", index, self.wire_name())
     }
 }
 
@@ -79,6 +93,9 @@ macro_rules! switches {
         }
     };
 }
+
+// Connect the proved ordinal rule to the one retained catalog variant.
+const _: () = assert!(RuntimeSwitchKey::RetiredContextRetry as isize == rules::RETIRED_RETRY_KEY);
 
 switches! {
     ActivityReadSampling => ("CHRONO_ACTIVITY_OPERATIONAL_READ_SAMPLING_ENABLED", AgentManager, false, HoldLastValid, "Sample successful operational reads."),
@@ -242,7 +259,7 @@ impl RuntimeSwitchKey {
     }
 }
 impl Ord for RuntimeSwitchKey {
-    // formal: core — Compare the exact wire spelling of each key by byte order. | rules::compare_key_names
+    // formal: blocked — Compare the two catalog names in argument order. | catalog mapping | The generated catalog still lacks contracts for the name bindings. | registry_membership_and_retired_visibility
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         rules::compare_key_names(self.spec().name.as_bytes(), other.spec().name.as_bytes())
     }
@@ -252,4 +269,18 @@ impl PartialOrd for RuntimeSwitchKey {
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }
+}
+
+// Rule — Write the canonical tag for the typed scope.
+#[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures crate::proofs::typed_scope_tag(value, tag)))]
+pub fn scope_tag(value: Scope) -> &'static str {
+    let consumer = matches!(value, Scope::EventGateway);
+    rules::scope_wire_name(consumer as isize)
+}
+
+// Rule — Write the canonical tag for the typed failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures crate::proofs::typed_failure_tag(value, tag)))]
+pub fn failure_tag(value: FailurePolicy) -> &'static str {
+    let deny = matches!(value, FailurePolicy::DenyNewWhenStale);
+    rules::failure_wire_name(deny as isize)
 }

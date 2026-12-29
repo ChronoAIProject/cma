@@ -36,6 +36,19 @@ pub open spec fn outbound_allowed(
         && (environment || (age.is_some() && age->Some_0 <= 30_000_000_000)))
 }
 
+#[verifier::prophetic]
+pub open spec fn outbound_lookup_available<F: FnOnce(usize) -> Option<bool>>(lookup: F) -> bool {
+    forall |index: usize| #[trigger] lookup.requires((index,))
+}
+
+#[verifier::prophetic]
+pub open spec fn captured_outbound_rule<F: FnOnce(usize) -> Option<bool>>(
+    lookup: F, environment: bool, age: Option<u128>, allowed: bool,
+) -> bool {
+    exists |enabled: Option<bool>| #[trigger] lookup.ensures((11usize,), enabled)
+        && outbound_allowed(enabled, environment, age, allowed)
+}
+
 pub open spec fn failure_applies(
     marked_stale: bool, authority_order: Option<i8>, result: bool,
 ) -> bool {

@@ -3,6 +3,8 @@ use std::{fmt, time::Duration};
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 use crate::{rules, ContractError, RegistryV1, RuntimeSwitchKey, Scope, SwitchValues};
 
@@ -10,14 +12,24 @@ const RETIRED_CONTEXT_DEFAULTS: &str =
     "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0";
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct Revision(i64);
+
+#[cfg(verus_keep_ghost)]
+include!("snapshot_spec.rs");
 
 impl Revision {
     pub const ZERO: Self = Self(0);
 
-    // formal: core — Wrap only nonnegative signed revisions. | rules::revision_number
+    // Rule — Preserve the exact nonnegative revision or refuse a negative value.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures crate::proofs::construct_revision(value, result)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn new(value: i64) -> Option<Self> {
-        rules::revision_number(value).then_some(Self(value))
+        if rules::revision_number(value) {
+            Some(Self(value))
+        } else {
+            None
+        }
     }
 
     // formal: no decision — Return the signed revision field unchanged.
@@ -25,9 +37,11 @@ impl Revision {
         self.0
     }
 
-    // formal: core — Advance by one unless the signed revision space is exhausted. | rules::next_revision
+    // Rule — Return the exact successor and refuse at the largest signed revision.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures crate::proofs::advance_revision(self, result)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     pub fn next(self) -> Option<Self> {
-        rules::next_revision(self.0).map(Self)
+        Some(Self(rules::next_revision(self.0)?))
     }
 }
 
@@ -207,8 +221,9 @@ impl ValidatedSnapshot {
 
 /// The complete Event Gateway projection. The age includes time already
 /// elapsed at the authority and must travel with the values.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct Projection {
     pub version: SnapshotVersion,
     pub scope: Scope,

@@ -12,6 +12,11 @@ use crate::{
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+const _: () = assert!(
+    RuntimeSwitchKey::ALL[rules::OUTBOUND_SWITCH] as isize
+        == RuntimeSwitchKey::OutboundMessages as isize
+);
+
 // formal: core — Convert exact nanosecond counts and rebuild the bounded Duration. | rules::add_age
 fn add_ages(source_age: Duration, elapsed: Duration) -> Duration {
     duration_from_bounded_nanos(rules::add_age(source_age.as_nanos(), elapsed.as_nanos()))
@@ -131,10 +136,14 @@ impl OperationPolicy {
         }
     }
 
-    // formal: core — Use the captured switch, source mode and exact authority age to admit outbound writes. | rules::allows_outbound
+    // formal: core — Use the captured outbound switch, source mode and exact authority age to admit outbound writes. | rules::allows_captured_outbound
     pub fn allows_new_outbound(&self) -> bool {
-        rules::allows_outbound(
-            self.enabled(RuntimeSwitchKey::OutboundMessages),
+        rules::allows_captured_outbound(
+            |index| {
+                RuntimeSwitchKey::ALL
+                    .get(index)
+                    .and_then(|key| self.enabled(*key))
+            },
             self.source == SourceMode::Environment,
             self.source_age.map(|age| age.as_nanos()),
         )

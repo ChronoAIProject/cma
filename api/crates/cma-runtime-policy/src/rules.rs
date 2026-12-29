@@ -19,7 +19,9 @@ const AUTHORITY_SCOPE: isize = 0;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const CONSUMER_SCOPE: isize = 1;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-const RETIRED_RETRY_KEY: isize = 12;
+pub const RETIRED_RETRY_KEY: isize = 12;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const OUTBOUND_SWITCH: usize = 11;
 
 // Rule — Use the canonical scope spelling in registry and snapshot digests.
 #[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures scope_wire_tag(scope, tag)))]
@@ -76,6 +78,19 @@ pub fn allows_outbound(enabled: Option<bool>, environment: bool, age: Option<u12
     } else {
         false
     }
+}
+
+// Rule — Resolve the outbound switch from the captured values before applying the write policy.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed =>
+    requires outbound_lookup_available(lookup),
+    ensures captured_outbound_rule(lookup, environment, age, allowed),
+))]
+pub fn allows_captured_outbound<F: FnOnce(usize) -> Option<bool>>(
+    lookup: F,
+    environment: bool,
+    age: Option<u128>,
+) -> bool {
+    allows_outbound(lookup(OUTBOUND_SWITCH), environment, age)
 }
 
 /// The comparison orders the authority timestamp against the read start.
