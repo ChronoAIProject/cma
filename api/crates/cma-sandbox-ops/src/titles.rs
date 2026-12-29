@@ -151,7 +151,7 @@ impl HttpAgentTitleGenerator {
             reasoning: TitleReasoning { effort: "low" },
         })
         .map_err(|_| AgentTitleGenerationError::unavailable())?;
-        if body.len() > MAX_REQUEST_BYTES {
+        if !crate::review_rules::model_body(body.len(), MAX_REQUEST_BYTES, false) {
             return Err(AgentTitleGenerationError::unavailable());
         }
 
@@ -219,18 +219,19 @@ impl HttpAgentTitleGenerator {
             );
             return Err(failure);
         }
-        if response.headers().get_all(CONTENT_TYPE).iter().count() != 1
-            || response
+        if !crate::review_rules::title_response_headers(
+            response.headers().get_all(CONTENT_TYPE).iter().count(),
+            response
                 .headers()
                 .get(CONTENT_TYPE)
-                .is_none_or(|value| !is_utf8_json(value))
-            || response.headers().contains_key(CONTENT_ENCODING)
-            || headers_contain(response.headers(), request.bearer().as_bytes())
-            || self
-                .proxy_authorization
-                .as_ref()
-                .is_some_and(|value| headers_contain(response.headers(), value.as_bytes()))
-        {
+                .is_some_and(is_utf8_json),
+            response.headers().contains_key(CONTENT_ENCODING),
+            headers_contain(response.headers(), request.bearer().as_bytes())
+                || self
+                    .proxy_authorization
+                    .as_ref()
+                    .is_some_and(|value| headers_contain(response.headers(), value.as_bytes())),
+        ) {
             return Err(AgentTitleGenerationError::unavailable());
         }
 
@@ -238,21 +239,20 @@ impl HttpAgentTitleGenerator {
         let mut stream = response.bytes_stream();
         while let Some(chunk) = stream.next().await {
             let chunk = chunk.map_err(|_| AgentTitleGenerationError::unavailable())?;
-            let size = body
-                .len()
-                .checked_add(chunk.len())
-                .ok_or_else(AgentTitleGenerationError::unavailable)?;
-            if size > self.maximum_response_body {
+            if !body_fits(body.len(), chunk.len(), self.maximum_response_body) {
                 return Err(AgentTitleGenerationError::unavailable());
             }
             body.extend_from_slice(&chunk);
         }
-        if contains_bytes(&body, request.bearer().as_bytes())
-            || self
-                .proxy_authorization
-                .as_ref()
-                .is_some_and(|value| contains_bytes(&body, value.as_bytes()))
-        {
+        if !crate::review_rules::model_body(
+            body.len(),
+            self.maximum_response_body,
+            contains_bytes(&body, request.bearer().as_bytes())
+                || self
+                    .proxy_authorization
+                    .as_ref()
+                    .is_some_and(|value| contains_bytes(&body, value.as_bytes())),
+        ) {
             return Err(AgentTitleGenerationError::unavailable());
         }
         if let Some(permit) = permit {
@@ -315,17 +315,16 @@ struct ResponsesInput<'a> {
     content: &'a str,
 }
 
-// formal: blocked — reqwest Url parser and owned String normalization | responses_path_rule
+// formal: core — Trim and parse library URL around the proved absolute-path and scheme qualification | review_rules::endpoint_scheme
 fn provider_endpoint_url(value: &str) -> Option<Url> {
     let value = value.trim().trim_end_matches('/');
-    if value.is_empty() || value.starts_with('/') {
-        return None;
-    }
-    let candidate = if value.contains("://") {
-        value.to_owned()
-    } else {
-        format!("https://{value}")
-    };
+    use crate::review_rules::{endpoint_scheme, EndpointScheme};
+    let candidate =
+        match endpoint_scheme(value.as_bytes(), contains_bytes(value.as_bytes(), b"://")) {
+            EndpointScheme::Refuse => return None,
+            EndpointScheme::Keep => value.to_owned(),
+            EndpointScheme::AddHttps => format!("https://{value}"),
+        };
     let endpoint = Url::parse(&candidate).ok()?;
     title_endpoint(endpoint.as_str()).map(|_| endpoint)
 }
@@ -355,22 +354,37 @@ fn nonempty(value: &str) -> Option<&str> {
     (!value.is_empty()).then_some(value)
 }
 
-// formal: blocked — HeaderValue conversion, ASCII trim and case-folded string parameter parsing | responses_path_rule
+// formal: core — HeaderValue conversion and parameter splitting apply the exact ASCII-folded media type and charset decisions | review_rules::json_media
 fn is_utf8_json(value: &HeaderValue) -> bool {
     let Ok(value) = value.to_str() else {
         return false;
     };
-    let Some((media_type, parameter)) = value.split_once(';') else {
-        return value.trim_ascii().eq_ignore_ascii_case("application/json");
+    use crate::review_rules::{ascii_case_equal, json_media, ContentType};
+    let (media_type, parameter) = match value.split_once(';') {
+        None => (value, ContentType::NoParameter),
+        Some((media_type, parameter)) => {
+            let is_utf8 = parameter
+                .trim_ascii()
+                .split_once('=')
+                .is_some_and(|(name, charset)| {
+                    ascii_case_equal(name.as_bytes(), b"charset")
+                        && (ascii_case_equal(charset.as_bytes(), b"utf-8")
+                            || ascii_case_equal(charset.as_bytes(), b"\"utf-8\""))
+                });
+            (
+                media_type,
+                if is_utf8 {
+                    ContentType::CharsetUtf8
+                } else {
+                    ContentType::OtherParameter
+                },
+            )
+        }
     };
-    let Some((name, charset)) = parameter.trim_ascii().split_once('=') else {
-        return false;
-    };
-    media_type
-        .trim_ascii()
-        .eq_ignore_ascii_case("application/json")
-        && name.eq_ignore_ascii_case("charset")
-        && (charset.eq_ignore_ascii_case("utf-8") || charset.eq_ignore_ascii_case("\"utf-8\""))
+    json_media(
+        ascii_case_equal(media_type.trim_ascii().as_bytes(), b"application/json"),
+        parameter,
+    )
 }
 
 // formal: blocked — Serde JSON traversal and ordered selection of first output text | completed_response_rule
@@ -383,11 +397,19 @@ fn response_title(body: &[u8]) -> Option<String> {
         .get("output")?
         .as_array()?
         .iter()
-        .filter(|item| item.get("type").and_then(|value| value.as_str()) == Some("message"))
+        .filter(|item| {
+            crate::review_rules::title_output_kind(
+                item.get("type").and_then(|value| value.as_str()),
+                true,
+            )
+        })
         .filter_map(|item| item.get("content").and_then(|value| value.as_array()))
         .flatten()
         .find(|content| {
-            content.get("type").and_then(|value| value.as_str()) == Some("output_text")
+            crate::review_rules::title_output_kind(
+                content.get("type").and_then(|value| value.as_str()),
+                false,
+            )
         })?
         .get("text")?
         .as_str()
@@ -410,20 +432,16 @@ fn headers_contain(headers: &HeaderMap, protected: &[u8]) -> bool {
 #[path = "titles_tests.rs"]
 mod tests;
 
-// formal: core — Serde error-code projection and reqwest status conversion feed the proved permanent refusal classifier | rules::title_failure_permanent
+// formal: core — Serde projection uses exact proved quota code membership and reqwest status refusal classification | review_rules::permanent_quota_code
 fn generation_failure(status: StatusCode, body: &[u8]) -> AgentTitleGenerationError {
     let denied_quota = serde_json::from_slice::<serde_json::Value>(body)
         .ok()
         .is_some_and(|body| {
             ["code", "type"].iter().any(|key| {
-                matches!(
-                    body.get("error")
-                        .and_then(|e| e.get(key))
-                        .and_then(|v| v.as_str()),
-                    Some(
-                        "insufficient_quota" | "billing_hard_limit_reached" | "billing_not_active"
-                    )
-                )
+                body.get("error")
+                    .and_then(|error| error.get(key))
+                    .and_then(|value| value.as_str())
+                    .is_some_and(crate::review_rules::permanent_quota_code)
             })
         });
     if title_failure_permanent(status.as_u16(), denied_quota) {

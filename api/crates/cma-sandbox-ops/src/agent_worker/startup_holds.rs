@@ -9,9 +9,10 @@ use layer2_core::{AgentId, SandboxId};
 use layer3_adapter::{AdapterError, RuntimeStartupProbe};
 use tokio::time::Instant;
 
+use crate::review_rules::{keep_hold_entry, startup_admission, HoldState, StartupAdmission};
 use crate::rules::{
     closed_admission, directed_probe_lane, hold_has_capacity, hold_observation,
-    hold_refresh_current, keep_closed_hold, next_probe_token, refresh_action, release_probe_token,
+    hold_refresh_current, next_probe_token, refresh_action, release_probe_token,
     resume_delay_millis, same_runtime_identity, serving_releases_hold, startup_binding,
     ClosedAdmission, HoldObservation, RefreshAction,
 };
@@ -321,7 +322,7 @@ impl StartupHolds {
             .min()
     }
 
-    // formal: core — Mutex/BTreeMap and Tokio Instant provide current entry and due times; exact held token and next-probe decisions are proved | rules::closed_admission
+    // formal: core — Mutex/BTreeMap and Tokio Instant supply the exact absent, closed and resuming hold facts and probe decision | review_rules::startup_admission
     pub fn admit_startup(
         &self,
         id: &SandboxId,
@@ -334,24 +335,18 @@ impl StartupHolds {
         let mut state = self.lock();
         state.refresh_binding(id, binding, now);
         let token = state.next_token;
-        let Some(entry) = state.entries.get_mut(id) else {
-            return Admission::Proceed;
-        };
-        match &mut entry.state {
-            EntryState::Resuming { since } => {
-                if now >= *since + resume_delay(agent) {
-                    Admission::Proceed
-                } else {
-                    Admission::Hold
-                }
-            }
-            EntryState::Closed {
+        let hold_state = match state.entries.get(id).map(|entry| &entry.state) {
+            None => HoldState::Absent,
+            Some(EntryState::Resuming { since }) => HoldState::Resuming {
+                ready: now >= *since + resume_delay(agent),
+            },
+            Some(EntryState::Closed {
                 probe_at,
                 reselect_at,
                 permit,
                 ..
-            } => {
-                match closed_admission(
+            }) => {
+                let decision = match closed_admission(
                     id.as_str(),
                     agent.as_str(),
                     existing.map(|held| (held.sandbox.as_str(), held.agent.as_str(), held.token)),
@@ -360,10 +355,24 @@ impl StartupHolds {
                     now >= *probe_at,
                     now >= *reselect_at,
                 ) {
-                    ClosedAdmission::Proceed => return Admission::Proceed,
-                    ClosedAdmission::Hold => return Admission::Hold,
-                    ClosedAdmission::Probe => {}
-                }
+                    ClosedAdmission::Proceed => StartupAdmission::Proceed,
+                    ClosedAdmission::Hold => StartupAdmission::Hold,
+                    ClosedAdmission::Probe => StartupAdmission::Probe,
+                };
+                HoldState::Closed { decision }
+            }
+        };
+        match startup_admission(hold_state) {
+            StartupAdmission::Proceed => Admission::Proceed,
+            StartupAdmission::Hold => Admission::Hold,
+            StartupAdmission::Probe => {
+                let Some(Entry {
+                    state: EntryState::Closed { permit, .. },
+                    ..
+                }) = state.entries.get_mut(id)
+                else {
+                    unreachable!("only a closed hold admits a probe");
+                };
                 let (reserved, next) = next_probe_token(token);
                 *permit = Some(reserved);
                 state.next_token = next;
@@ -425,16 +434,21 @@ impl Entry {
         }
     }
 
-    // formal: core — Tokio Instant expiry comparison applies the proved held-entry retention rule | rules::keep_closed_hold
+    // formal: core — Tokio Instant expiry comparison supplies separate closed and resume deadlines to the proved retention decision | review_rules::keep_hold_entry
     fn keep(&self, now: Instant) -> bool {
         match self.state {
-            EntryState::Closed { permit, .. } => keep_closed_hold(
-                permit,
+            EntryState::Closed { permit, .. } => keep_hold_entry(
+                false,
+                permit.is_some(),
                 permit.is_none() && now < self.observed_at + MAX_OBSERVATION_AGE,
+                false,
             ),
-            EntryState::Resuming { since } => {
-                now < since + Duration::from_millis(RESUME_WINDOW_MILLIS)
-            }
+            EntryState::Resuming { since } => keep_hold_entry(
+                true,
+                false,
+                false,
+                now < since + Duration::from_millis(RESUME_WINDOW_MILLIS),
+            ),
         }
     }
 

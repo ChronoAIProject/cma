@@ -8,6 +8,7 @@ use layer2_core::sandbox::{Agent, AgentOrigin, Sandbox};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::startup_timing::StartupPhaseDurations;
+use crate::review_rules::{create_origin, same_lifecycle_operation, CreateOrigin};
 use crate::rules::{classify_runtime_facts, completion_timing as timing_values, lifecycle_class};
 
 pub struct CompletionTiming {
@@ -26,40 +27,34 @@ pub fn emit(
     runtime_path: &'static str,
     timing: CompletionTiming,
 ) {
-    let create_path = match &agent.origin {
-        AgentOrigin::Lifecycle { .. } => "lifecycle",
-        AgentOrigin::Manual => "existing_workspace",
-        AgentOrigin::Trigger { .. } | AgentOrigin::WorkspaceProfile { .. } => "background",
-    };
-    let create_class = match &agent.origin {
-        AgentOrigin::Trigger { .. } | AgentOrigin::WorkspaceProfile { .. } => "unknown",
-        AgentOrigin::Lifecycle { .. } => {
-            lifecycle_class(timing.admitted_desktop, timing.admitted_machine_included)
+    let origin = match &agent.origin {
+        AgentOrigin::Lifecycle { .. } => CreateOrigin::Lifecycle,
+        AgentOrigin::Manual => CreateOrigin::ExistingWorkspace,
+        AgentOrigin::Trigger { .. } | AgentOrigin::WorkspaceProfile { .. } => {
+            CreateOrigin::Background
         }
-        // Existing-workspace agents have no persisted lifecycle request in
-        // this path. A first-message record is user content, not durable
-        // create intent, so keep the class unknown until that admission fact
-        // is carried explicitly.
-        AgentOrigin::Manual => "unknown",
     };
+    let (create_path, create_class) = create_origin(
+        origin,
+        lifecycle_class(timing.admitted_desktop, timing.admitted_machine_included),
+    );
 
     emit_fields(create_path, create_class, ready_path, runtime_path, timing);
 }
 
 // formal: blocked — Legacy Agent/Sandbox origin, native home attachment and runtime projection; warm facts have a pure contract, origin projection remains open | warm_path_rule
 pub fn runtime_path(agent: &Agent, sandbox: &Sandbox) -> &'static str {
-    let lifecycle_origin_matches = match (&agent.origin, &sandbox.origin) {
-        (
-            AgentOrigin::Lifecycle {
-                operation_id: agent_operation,
-            },
-            layer2_core::sandbox::SandboxOrigin::Lifecycle {
-                operation_id: sandbox_operation,
-            },
-        ) => agent_operation == sandbox_operation,
-        _ => false,
+    let agent_operation = match &agent.origin {
+        AgentOrigin::Lifecycle { operation_id } => Some(operation_id.as_str()),
+        _ => None,
     };
-    if !lifecycle_origin_matches {
+    let sandbox_operation = match &sandbox.origin {
+        layer2_core::sandbox::SandboxOrigin::Lifecycle { operation_id } => {
+            Some(operation_id.as_str())
+        }
+        _ => None,
+    };
+    if !same_lifecycle_operation(agent_operation, sandbox_operation) {
         return "unknown";
     }
     let Some(runtime) = sandbox.runtime.as_ref() else {

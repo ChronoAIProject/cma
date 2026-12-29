@@ -9,11 +9,11 @@ use layer3_adapter::{
 };
 
 use super::runtime_mapping::sandbox_spec;
+use crate::review_rules::{self, BoundInspection, Hydration, ObservationAction, ObservationKind};
 use crate::rules::{
-    bound_process_verdict, fresh_open_ready, fresh_open_recheck, hydration_authority,
-    observed_generation, retained_binding_source, retained_generation, retained_grant,
-    same_runtime_identity, BoundProcessVerdict, FreshOpenFailure, ObservedGeneration,
-    RetainedBindingSource,
+    fresh_open_ready, fresh_open_recheck, hydration_authority, observed_generation,
+    retained_binding_source, retained_generation, retained_grant, same_runtime_identity,
+    FreshOpenFailure, ObservedGeneration, RetainedBindingSource,
 };
 
 #[expect(
@@ -106,27 +106,27 @@ pub fn reserved_recovery_runtime_request(
     deployment: &str,
 ) -> layer3_adapter::Result<Option<RuntimeAdoptionRequest>> {
     let invalid = || AdapterError::Rejected("failed recovery reservation changed".into());
-    let generation = snapshot
+    let reserved = snapshot
         .recovery_provision_reservation()
         .map_err(|_| invalid())?
-        .map(|reservation| reservation.generation)
-        .or_else(|| {
-            snapshot
-                .sandbox
-                .legacy_unpublished_allocation()
-                .then_some(snapshot.sandbox.lifecycle.runtime_generation_high_water)
-        });
+        .map(|reservation| reservation.generation);
+    let generation = review_rules::reserved_generation(
+        reserved,
+        reserved.is_none() && snapshot.sandbox.legacy_unpublished_allocation(),
+        snapshot.sandbox.lifecycle.runtime_generation_high_water,
+    );
     let Some(generation) = generation else {
         return Ok(None);
     };
     let sandbox = &snapshot.sandbox;
     let binding = sandbox.unpublished_recovery_binding().ok_or_else(invalid)?;
     let mut request = retained_runtime_request(sandbox, binding, deployment)?;
-    if sandbox_spec(sandbox, deployment)? != request.spec
-        || sandbox
+    if !review_rules::reserved_drift(
+        sandbox_spec(sandbox, deployment)? == request.spec,
+        sandbox
             .admitted_runtime_update_target()
-            .is_some_and(|image| image != binding.runtime_version)
-    {
+            .is_none_or(|image| image == binding.runtime_version),
+    ) {
         return Err(invalid());
     }
     // This candidate is never authority by itself. The caller must prove the
@@ -153,12 +153,14 @@ pub fn recovery_runtime_request(
         state
             .validate_for(sandbox)
             .map_err(|_| AdapterError::Rejected("admitted recovery allocation changed".into()))?;
-        if sandbox.lifecycle.suspended_runtime.as_deref() != Some(binding) {
-            return Err(AdapterError::Rejected(
-                "recovery allocation has no exact retained source".into(),
-            ));
-        }
-        request.generation = state.provider_source_generation();
+        request.generation = review_rules::unpublished_generation(
+            request.generation,
+            Some(state.provider_source_generation()),
+            sandbox.lifecycle.suspended_runtime.as_deref() == Some(binding),
+        )
+        .ok_or_else(|| {
+            AdapterError::Rejected("recovery allocation has no exact retained source".into())
+        })?;
     }
     Ok(request)
 }
@@ -247,7 +249,7 @@ pub async fn inspect_bound_runtime_after(
     clippy::result_large_err,
     reason = "Preserve the legacy adapter error and caller contract"
 )]
-// formal: core — Legacy Sandbox and RuntimeStatus supply the existing exact process comparison; the result determines the proved refusal and the adapter constructs its error | rules::bound_process_verdict
+// formal: core — Legacy runtime fingerprints and process comparison feed the proved complete bound-inspection refusal order | review_rules::bound_inspection
 pub fn validate_bound_inspection(
     sandbox: &Sandbox,
     generation: u64,
@@ -255,34 +257,33 @@ pub fn validate_bound_inspection(
 ) -> layer3_adapter::Result<()> {
     let binding = sandbox.runtime.as_ref().ok_or_else(runtime_absent)?;
     let observed = &inspected.observation;
-    if !same_runtime_identity(
+    let exact = same_runtime_identity(
         sandbox.id.as_str(),
         &binding.runtime_id,
         generation,
         &observed.sandbox_id,
         observed.handle.as_str(),
         observed.generation,
-    ) || !observed.lifecycle.is_running()
-    {
-        return Err(AdapterError::Rejected(
-            "provider did not adopt the exact bound runtime".into(),
-        ));
-    }
+    );
+    let running = observed.lifecycle.is_running();
     let home_required = sandbox.lifecycle.home.is_some();
     let process = inspected
         .status
         .as_ref()
-        .filter(|_| home_required)
+        .filter(|_| home_required && exact && running)
         .map(|status| sandbox.runtime_process_matches(status).map_err(|_| ()));
-    match bound_process_verdict(home_required, process) {
-        BoundProcessVerdict::Ready => Ok(()),
-        BoundProcessVerdict::MissingStatus => Err(AdapterError::Rejected(
+    match review_rules::bound_inspection(exact, running, home_required, process) {
+        BoundInspection::RuntimeRefused => Err(AdapterError::Rejected(
+            "provider did not adopt the exact bound runtime".into(),
+        )),
+        BoundInspection::Ready => Ok(()),
+        BoundInspection::MissingStatus => Err(AdapterError::Rejected(
             "runtime process status missing".into(),
         )),
-        BoundProcessVerdict::InvalidIdentity => Err(AdapterError::Rejected(
+        BoundInspection::InvalidIdentity => Err(AdapterError::Rejected(
             "runtime process identity is invalid".into(),
         )),
-        BoundProcessVerdict::Replaced => Err(AdapterError::Unavailable(
+        BoundInspection::Replaced => Err(AdapterError::Unavailable(
             "bound runtime process was replaced; durable recovery is pending".into(),
         )),
     }
@@ -442,16 +443,23 @@ pub async fn hydrate_bound_runtime(
     runtime: &RuntimeBinding,
     verify_boot: bool,
 ) -> layer3_adapter::Result<()> {
-    if !runtime.runtime_id.starts_with("agent-sandbox:") {
+    let decision = review_rules::hydration_decision(
+        crate::rules::byte_prefix(runtime.runtime_id.as_bytes(), b"agent-sandbox:"),
+        verify_boot,
+        runtime.boot_id.as_deref(),
+    );
+    if decision == Hydration::Skip {
         return Ok(());
     }
     let request = retained_runtime_request(sandbox, runtime, deployment)?;
-    let boot_id = if verify_boot {
-        Some(runtime.boot_id.as_deref().ok_or_else(|| {
-            AdapterError::Rejected("retained runtime has no admitted boot".into())
-        })?)
-    } else {
-        None
+    let boot_id = match decision {
+        Hydration::Hydrate(boot_id) => boot_id,
+        Hydration::MissingBoot => {
+            return Err(AdapterError::Rejected(
+                "retained runtime has no admitted boot".into(),
+            ))
+        }
+        Hydration::Skip => return Ok(()),
     };
     let authority = HydrationAuthority {
         store,
@@ -524,26 +532,44 @@ impl RetainedRuntimeHydrator for RuntimeHydrator {
     }
 }
 
-// formal: blocked — Async exact provider lookup, handle and fallback classification with legacy AdapterError | runtime_identity_rule
+// formal: core — Await exact provider observation and project its legacy result into the proved handle and fleet fallback decision | review_rules::observation_action
 pub async fn observe_runtime_or_inventory(
     adapter: &dyn SandboxAdapter,
     handle: &RuntimeHandle,
     no_list: bool,
 ) -> layer3_adapter::Result<Vec<RuntimeObservation>> {
-    if let Some(recovery) = adapter.runtime_recovery() {
-        match recovery.observe_runtime(handle).await {
-            Ok(Some(obs)) if obs.handle != *handle => {
-                let msg = "provider returned a different runtime handle";
-                return Err(AdapterError::Rejected(msg.into()));
-            }
-            Ok(Some(obs)) => return Ok(vec![obs]),
-            Ok(None) => return Ok(Vec::new()),
-            Err(AdapterError::Unsupported(_)) if !no_list => {}
-            Err(error) => return Err(error),
+    let observed = if let Some(recovery) = adapter.runtime_recovery() {
+        Some(recovery.observe_runtime(handle).await)
+    } else {
+        None
+    };
+    let (kind, exact) = match &observed {
+        Some(Ok(Some(obs))) => (ObservationKind::Found, obs.handle == *handle),
+        Some(Ok(None)) => (ObservationKind::Empty, false),
+        Some(Err(AdapterError::Unsupported(_))) => (ObservationKind::Unsupported, false),
+        Some(Err(_)) => (ObservationKind::OtherError, false),
+        None => (ObservationKind::MissingPort, false),
+    };
+    match review_rules::observation_action(no_list, kind, exact) {
+        ObservationAction::Exact => {
+            let Some(Ok(Some(obs))) = observed else {
+                unreachable!("exact observation has a runtime")
+            };
+            Ok(vec![obs])
         }
-    } else if no_list {
-        let msg = "exact bound runtime observation is unavailable";
-        return Err(AdapterError::Unavailable(msg.into()));
+        ObservationAction::Empty => Ok(Vec::new()),
+        ObservationAction::WrongHandle => Err(AdapterError::Rejected(
+            "provider returned a different runtime handle".into(),
+        )),
+        ObservationAction::OriginalError => {
+            let Some(Err(error)) = observed else {
+                unreachable!("observation error is retained")
+            };
+            Err(error)
+        }
+        ObservationAction::Unavailable => Err(AdapterError::Unavailable(
+            "exact bound runtime observation is unavailable".into(),
+        )),
+        ObservationAction::Fleet => adapter.runtime_inventory().await,
     }
-    adapter.runtime_inventory().await
 }

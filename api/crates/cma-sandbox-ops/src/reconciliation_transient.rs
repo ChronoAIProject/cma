@@ -12,32 +12,21 @@ tokio::task_local! {
     static FAILURE: RefCell<Option<(String, StartupFailure)>>;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StartupFailure {
-    Unavailable,
-    IdentityRefused,
-    NativeHomeIdentity,
-    AdmittedSandboxSpecDrift,
-    NativePoolConfigurationDrift,
-    NativePoolDefinitionAbsent,
-}
+pub use crate::review_rules::StartupFailure;
+use crate::review_rules::{startup_correlation, startup_provider_failure, ProviderFailure};
 
-// formal: blocked — Opaque legacy AdapterError enum mapped into task-local diagnostics; exact variant mapping remains open | inspection_header_rule
+// formal: core — Project exact legacy adapter error kind to its proved startup diagnostic and record the original store error | review_rules::startup_provider_failure
 pub fn provider_error(error: AdapterError) -> SandboxStoreError {
-    let failure = match error {
-        AdapterError::Unavailable(_) => Some(StartupFailure::Unavailable),
-        AdapterError::Rejected(_) | AdapterError::OperationIdentityConflict(_) => {
-            Some(StartupFailure::IdentityRefused)
-        }
-        AdapterError::AdmittedSandboxSpecDrift => Some(StartupFailure::AdmittedSandboxSpecDrift),
-        AdapterError::NativePoolConfigurationDrift => {
-            Some(StartupFailure::NativePoolConfigurationDrift)
-        }
-        AdapterError::NativePoolDefinitionAbsent { .. } => {
-            Some(StartupFailure::NativePoolDefinitionAbsent)
-        }
-        _ => None,
+    let kind = match error {
+        AdapterError::Unavailable(_) => ProviderFailure::Unavailable,
+        AdapterError::Rejected(_) => ProviderFailure::Rejected,
+        AdapterError::OperationIdentityConflict(_) => ProviderFailure::IdentityConflict,
+        AdapterError::AdmittedSandboxSpecDrift => ProviderFailure::SpecDrift,
+        AdapterError::NativePoolConfigurationDrift => ProviderFailure::PoolDrift,
+        AdapterError::NativePoolDefinitionAbsent { .. } => ProviderFailure::PoolAbsent,
+        _ => ProviderFailure::Other,
     };
+    let failure = startup_provider_failure(kind);
     record(error, failure)
 }
 
@@ -57,7 +46,7 @@ fn record(error: AdapterError, failure: Option<StartupFailure>) -> SandboxStoreE
     mapped
 }
 
-// formal: blocked — Tokio task-local scope and asynchronous attempt result correlation | inspection_header_rule
+// formal: core — Tokio task-local scope supplies recorded and returned unavailable messages for the proved exact correlation | review_rules::startup_correlation
 pub async fn classify<T>(
     attempt: impl Future<Output = Result<T, SandboxStoreError>>,
 ) -> (Result<T, SandboxStoreError>, Option<StartupFailure>) {
@@ -68,7 +57,7 @@ pub async fn classify<T>(
                 Err(SandboxStoreError::Unavailable(message)) => FAILURE.with(|slot| {
                     slot.borrow()
                         .as_ref()
-                        .filter(|(recorded, _)| recorded == message)
+                        .filter(|(recorded, _)| startup_correlation(recorded, message))
                         .map(|(_, failure)| *failure)
                 }),
                 _ => None,

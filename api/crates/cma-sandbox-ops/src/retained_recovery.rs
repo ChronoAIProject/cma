@@ -12,6 +12,10 @@ use layer3_adapter::{
     RUNTIME_CONTRACT_VERSION,
 };
 
+use crate::review_rules::{
+    recovery_failure, reopening_retry, retained_check, RecoveryCheck, RecoveryDisposition,
+    RecoveryFailure,
+};
 use crate::rules::{
     history_digest_valid, history_identities_match, inspection_header, original_boot_present,
     recovery_process, recovery_read, recovery_status_ready, retained_observation, suspension_scope,
@@ -153,14 +157,7 @@ impl RetainedRuntimeInspector {
             return Err(D::AuthorityChanged);
         }
         volumes.verify(&home).await.map_err(classify)?;
-        let evidence = evidence.map_err(|error| match error {
-            AdapterError::RuntimeStartupHold(_)
-            | AdapterError::Unavailable(_)
-            | AdapterError::RuntimeCapacity(_)
-            | AdapterError::TransactionCleanupCapacityExhausted
-            | AdapterError::AtCapacity(_) => D::EvidenceUnavailable,
-            _ => D::ProviderEvidenceRefused,
-        })?;
+        let evidence = evidence.map_err(|error| classify_for(error, true))?;
         let expected = history_request
             .conversations
             .iter()
@@ -230,11 +227,12 @@ impl RetainedReopenVerifier for RetainedRuntimeInspector {
         snapshot.validate()?;
         self.inspect_source(&snapshot.retained, true)
             .await
-            .map_err(|reason| match reason {
-                D::EvidenceUnavailable => {
+            .map_err(|reason| {
+                if reopening_retry(disposition(reason)) {
                     SandboxStoreError::Unavailable("retained reopening evidence unavailable".into())
+                } else {
+                    SandboxStoreError::InvalidTransaction("retained reopening evidence refused")
                 }
-                _ => SandboxStoreError::InvalidTransaction("retained reopening evidence refused"),
             })?
             .1
             .ok_or(SandboxStoreError::InvalidTransaction(
@@ -278,26 +276,40 @@ impl RetainedReopenVerifier for RetainedRuntimeInspector {
     }
 }
 
-// formal: blocked — Legacy adapter error conversion and StoreError formatting | retained_observation_rule
-fn suspended_error(error: AdapterError) -> SandboxStoreError {
-    match classify(error) {
-        D::EvidenceUnavailable => SandboxStoreError::Unavailable(
-            "suspended native recovery evidence is unavailable".into(),
-        ),
-        _ => {
-            SandboxStoreError::InvalidTransaction("suspended native recovery evidence was refused")
-        }
+// formal: blocked — Project every legacy retained recovery diagnostic into its exact plain-data counterpart | retained_observation_rule
+fn disposition(reason: D) -> RecoveryDisposition {
+    match reason {
+        D::ActiveLifecycle => RecoveryDisposition::ActiveLifecycle,
+        D::RecordedBootPresent => RecoveryDisposition::RecordedBootPresent,
+        D::ExactBootReplacement => RecoveryDisposition::ExactBootReplacement,
+        D::ExactSuspendedRuntime => RecoveryDisposition::ExactSuspendedRuntime,
+        D::EvidenceUnavailable => RecoveryDisposition::EvidenceUnavailable,
+        D::AuthorityChanged => RecoveryDisposition::AuthorityChanged,
+        D::TerminalFailure => RecoveryDisposition::TerminalFailure,
+        D::ChildActivity => RecoveryDisposition::ChildActivity,
+        D::UnsupportedImageAuthority => RecoveryDisposition::UnsupportedImageAuthority,
+        D::ProviderEvidenceRefused => RecoveryDisposition::ProviderEvidenceRefused,
+        D::IncompleteHistory => RecoveryDisposition::IncompleteHistory,
     }
 }
 
-// formal: core — Legacy runtime inspection and status validation; exact running identity and contract order use the proved header | rules::inspection_header
+// formal: blocked — Legacy adapter error conversion and StoreError formatting | retained_observation_rule
+fn suspended_error(error: AdapterError) -> SandboxStoreError {
+    if reopening_retry(disposition(classify(error))) {
+        SandboxStoreError::Unavailable("suspended native recovery evidence is unavailable".into())
+    } else {
+        SandboxStoreError::InvalidTransaction("suspended native recovery evidence was refused")
+    }
+}
+
+// formal: core — Legacy validated runtime status facts feed the proved exact authority, image, identity and readiness refusal order | review_rules::retained_check
 fn check<'a>(
     inspection: &'a RuntimeInspection,
     identity: &RuntimeStatusRequest,
     runtime: &str,
 ) -> Result<&'a layer3_adapter::RuntimeStatus, D> {
     let observed = &inspection.observation;
-    match inspection_header(
+    let header = inspection_header(
         &identity.sandbox_id,
         runtime,
         identity.generation,
@@ -307,30 +319,47 @@ fn check<'a>(
         observed.lifecycle.is_running(),
         &observed.runtime_contract,
         RUNTIME_CONTRACT_VERSION,
+    );
+    let status = inspection.status.as_ref();
+    let status_facts = status
+        .filter(|_| header == InspectionHeader::Matching)
+        .map(|status| {
+            (
+                status.validate_for(identity).is_ok(),
+                recovery_status_ready(status.restore_pending, status.installation_ready),
+            )
+        });
+    match retained_check(
+        header != InspectionHeader::AuthorityChanged,
+        header != InspectionHeader::UnsupportedImage,
+        status_facts,
     ) {
-        InspectionHeader::AuthorityChanged => return Err(D::AuthorityChanged),
-        InspectionHeader::UnsupportedImage => return Err(D::UnsupportedImageAuthority),
-        InspectionHeader::Matching => {}
+        RecoveryCheck::Ready => status.ok_or(D::EvidenceUnavailable),
+        RecoveryCheck::AuthorityChanged => Err(D::AuthorityChanged),
+        RecoveryCheck::UnsupportedImage => Err(D::UnsupportedImageAuthority),
+        RecoveryCheck::EvidenceUnavailable => Err(D::EvidenceUnavailable),
     }
-    let status = inspection.status.as_ref().ok_or(D::EvidenceUnavailable)?;
-    status
-        .validate_for(identity)
-        .map_err(|_| D::AuthorityChanged)?;
-    if !recovery_status_ready(status.restore_pending, status.installation_ready) {
-        return Err(D::EvidenceUnavailable);
-    }
-    Ok(status)
 }
 
 // formal: blocked — Legacy AdapterError enum mapping of capacity/unavailability versus authority refusal | retained_observation_rule
 fn classify(error: AdapterError) -> D {
-    match error {
+    classify_for(error, false)
+}
+
+// formal: core — Legacy adapter error tags supply the exact temporary failure class; the proved history-aware rule selects recovery disposition | review_rules::recovery_failure
+fn classify_for(error: AdapterError, history: bool) -> D {
+    let temporary = matches!(
+        error,
         AdapterError::RuntimeStartupHold(_)
-        | AdapterError::Unavailable(_)
-        | AdapterError::RuntimeCapacity(_)
-        | AdapterError::TransactionCleanupCapacityExhausted
-        | AdapterError::AtCapacity(_) => D::EvidenceUnavailable,
-        _ => D::AuthorityChanged,
+            | AdapterError::Unavailable(_)
+            | AdapterError::RuntimeCapacity(_)
+            | AdapterError::TransactionCleanupCapacityExhausted
+            | AdapterError::AtCapacity(_)
+    );
+    match recovery_failure(temporary, history) {
+        RecoveryFailure::EvidenceUnavailable => D::EvidenceUnavailable,
+        RecoveryFailure::AuthorityChanged => D::AuthorityChanged,
+        RecoveryFailure::ProviderEvidenceRefused => D::ProviderEvidenceRefused,
     }
 }
 

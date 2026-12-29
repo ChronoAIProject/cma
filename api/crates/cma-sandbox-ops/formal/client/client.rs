@@ -345,3 +345,5 @@ pub fn check_retained_pool_image_rule(original: &str) {
     assert(unbound@ == "original"@);
 }
 }
+
+mod review_client;

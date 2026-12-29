@@ -130,7 +130,11 @@ impl HttpSuggestionGenerator {
     ) -> Result<PreparedSuggestion<'_>, SuggestionFailure> {
         let body = serde_json::to_vec(&self.request_body(work))
             .map_err(|_| SuggestionFailure::Unavailable)?;
-        if body.len() > 20 * 1024 || self.contains_secret(&body) {
+        if !crate::review_rules::model_body(
+            body.len(),
+            20 * 1024,
+            body.len() <= 20 * 1024 && self.contains_secret(&body),
+        ) {
             return Err(SuggestionFailure::Unavailable);
         }
         let mut bearer = HeaderValue::from_str(&format!("Bearer {}", self.bearer.expose()))
@@ -170,18 +174,19 @@ impl HttpSuggestionGenerator {
         response: reqwest::Response,
         permit: Option<RequestPermit>,
     ) -> Result<SuggestionGeneration, SuggestionFailure> {
-        if response.status() != reqwest::StatusCode::OK
-            || response.headers().contains_key("content-encoding")
-            || response
+        if !crate::review_rules::suggestion_headers(
+            response.status() == reqwest::StatusCode::OK,
+            response
                 .headers()
                 .get(CONTENT_TYPE)
                 .and_then(|value| value.to_str().ok())
-                .is_none_or(|value| value.split(';').next() != Some("application/json"))
-            || response.headers().iter().any(|(name, value)| {
+                .and_then(|value| value.split(';').next()),
+            response.headers().contains_key("content-encoding"),
+            response.headers().iter().any(|(name, value)| {
                 self.contains_secret(name.as_str().as_bytes())
                     || self.contains_secret(value.as_bytes())
-            })
-        {
+            }),
+        ) {
             return Err(SuggestionFailure::Unavailable);
         }
         let mut bytes = Vec::new();
@@ -229,49 +234,55 @@ fn parse_response(value: &Value) -> Option<SuggestionGeneration> {
         return None;
     }
     let output = value["output"].as_array()?;
-    if output
+    let unknown_kind = output
         .iter()
-        .any(|item| !matches!(item["type"].as_str(), Some("message" | "reasoning")))
-    {
-        return None;
-    }
+        .any(|item| !crate::review_rules::suggestion_item_kind(item["type"].as_str()));
     let messages: Vec<_> = output
         .iter()
         .filter(|item| item["type"] == "message")
         .collect();
-    if messages.len() != 1 || messages[0]["role"] != "assistant" {
+    let message = messages.first()?;
+    let content = message["content"].as_array()?;
+    let item = content.first()?;
+    let text = item["text"].as_str();
+    if !crate::review_rules::suggestion_shape(
+        unknown_kind,
+        messages.len(),
+        message["role"].as_str(),
+        content.len(),
+        item["type"].as_str(),
+        text.map(str::len),
+    ) {
         return None;
     }
-    let content = messages[0]["content"].as_array()?;
-    if content.len() != 1 || content[0]["type"] != "output_text" {
-        return None;
-    }
-    let text = content[0]["text"].as_str()?;
-    if text.len() > 4096 {
-        return None;
-    }
+    let text = text?;
     let usage = &value["usage"];
-    let cost = usage
+    let amount = usage.get("cost").and_then(|cost| cost["amount"].as_str());
+    let usd = usage
         .get("cost")
-        .filter(|cost| cost["currency"] == "USD")
-        .and_then(|cost| {
-            let amount = cost["amount"].as_str()?;
-            (amount.len() <= 32
+        .is_some_and(|cost| cost["currency"] == "USD");
+    let model = value["model"].as_str();
+    let (retains_model, retains_cost) = crate::review_rules::suggestion_usage(
+        model.map(str::len),
+        usd,
+        amount.map(str::len),
+        usd && amount.is_some_and(|amount| {
+            amount.len() <= 32
                 && amount
                     .parse::<f64>()
-                    .is_ok_and(|value| value.is_finite() && value >= 0.0))
-            .then(|| ReportedSuggestionCost {
-                amount: amount.into(),
-                currency: "USD".into(),
-            })
+                    .is_ok_and(|value| value.is_finite() && value >= 0.0)
+        }),
+    );
+    let cost = amount
+        .filter(|_| retains_cost)
+        .map(|amount| ReportedSuggestionCost {
+            amount: amount.into(),
+            currency: "USD".into(),
         });
     Some(SuggestionGeneration {
         output: text.into(),
         usage: SuggestionUsage {
-            model: value["model"]
-                .as_str()
-                .filter(|model| model.len() <= 128)
-                .map(String::from),
+            model: model.filter(|_| retains_model).map(String::from),
             input_tokens: usage["input_tokens"].as_u64(),
             cached_input_tokens: usage["input_tokens_details"]["cached_tokens"].as_u64(),
             output_tokens: usage["output_tokens"].as_u64(),

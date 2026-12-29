@@ -1,0 +1,7 @@
+--- a/src/review_rules_spec.rs
++++ b/src/review_rules_spec.rs
+@@ -46,3 +46,3 @@
+     || (source.is_some() && exact_binding && result == source)
+-    || (source.is_some() && !exact_binding && result.is_none())
++    || (source.is_some() && !exact_binding && (result.is_none() || result == source))
+ }
