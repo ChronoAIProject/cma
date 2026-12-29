@@ -187,7 +187,7 @@ pub fn check_readonly_get_parameter() {
             && !not_cluster
             && !empty_actions
             && !extra_action
-            && !wrong_action,
+            && !wrong_action
     );
 }
 
