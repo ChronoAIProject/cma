@@ -257,6 +257,14 @@ impl StubBroker {
 }
 
 #[async_trait]
+impl super::super::SubscriptionKeyStore for StubBroker {
+    async fn outside_sandboxes(&self, owner: &SubjectId, id: &str, _: &str) -> bool {
+        assert_eq!(owner.as_str(), VISITOR);
+        id == "external"
+    }
+}
+
+#[async_trait]
 impl ServiceConnectionBroker for StubBroker {
     async fn describe_services(
         &self,
@@ -517,6 +525,7 @@ impl TestApp {
             connections,
             operation_store,
             launch_quota,
+            super::super::SubscriptionSignIn::new("github", broker.clone()),
         ))
         .merge(trigger_assets_router(
             TriggerAssetsState::new(definitions.clone(), "https://cma.example")

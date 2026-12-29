@@ -208,6 +208,7 @@ pub use sandbox_commands::sandbox_commands_router;
 mod sandbox_capacity;
 mod sandboxes;
 mod service_connections;
+pub use service_connections::{SubscriptionKeyStore, SubscriptionSignIn};
 mod trigger_button;
 mod trigger_entry;
 mod trigger_openapi_shapes;

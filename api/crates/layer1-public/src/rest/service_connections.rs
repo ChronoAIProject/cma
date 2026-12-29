@@ -20,6 +20,63 @@ use super::trigger_problem::TriggerProblem;
 use super::triggers::{execute_command, TriggerRoutesState};
 use super::BodyProblem;
 
+#[async_trait::async_trait]
+pub trait SubscriptionKeyStore: Send + Sync {
+    /// Only a complete, consistent owner inventory can establish an external key.
+    async fn outside_sandboxes(&self, owner: &layer2_core::SubjectId, id: &str, hash: &str)
+        -> bool;
+}
+
+#[derive(Clone)]
+pub struct SubscriptionSignIn {
+    service: &'static str,
+    keys: std::sync::Arc<dyn SubscriptionKeyStore>,
+}
+
+impl SubscriptionSignIn {
+    pub fn new(service: &'static str, keys: std::sync::Arc<dyn SubscriptionKeyStore>) -> Self {
+        Self { service, keys }
+    }
+
+    pub async fn permits(&self, owner: &layer2_core::SubjectId, service: &str) -> bool {
+        use layer2_core::sandbox::agent_io::ApprovalOrigin;
+        use sha2::{Digest, Sha256};
+        if service != self.service {
+            return true;
+        }
+        match ApprovalOrigin::current() {
+            Some(ApprovalOrigin::Person) => {
+                tracing::info!(actor = "person", "Authorize subscription sign-in request");
+                true
+            }
+            Some(ApprovalOrigin::AgentKey {
+                id: Some(id),
+                sha256: Some(hash),
+            }) if !id.is_empty() && !hash.is_empty() => {
+                let allowed = self.keys.outside_sandboxes(owner, &id, &hash).await;
+                tracing::info!(actor = "agent_key", key_id_sha256 = %format_args!("{:x}", Sha256::digest(id.as_bytes())), allowed, "Check subscription sign-in caller");
+                allowed
+            }
+            _ => false,
+        }
+    }
+
+    pub fn refusal() -> Response {
+        let status = StatusCode::FORBIDDEN;
+        let mut response = super::problem_response(status, super::problem_document(
+            status,
+            "subscription-sign-in-requires-external-caller",
+            "Use the owner's browser or a personal agent key outside all of this owner's Sandboxes. The owner must confirm sign-in.",
+            "subscription_sign_in_requires_external_caller",
+        ));
+        response.headers_mut().insert(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("private, no-store"),
+        );
+        response
+    }
+}
+
 pub(super) fn routes() -> Router<TriggerRoutesState> {
     Router::new()
         .route("/api/v1/service-connections", post(create))
@@ -37,6 +94,14 @@ pub(super) async fn create(
         if let Some(request) = body.value() {
             if let Err(problem) = require_owned_launch(&state, &caller, &request.launch_id).await {
                 return problem.for_connection_launch_preflight().into_response();
+            }
+            // Check the caller before operation reservation and replay.
+            if !state
+                .sign_in
+                .permits(&caller.subject, &request.service_id)
+                .await
+            {
+                return SubscriptionSignIn::refusal();
             }
         }
     }
