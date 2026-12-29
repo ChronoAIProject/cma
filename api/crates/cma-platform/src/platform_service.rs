@@ -82,6 +82,7 @@ impl PlatformSettingsService {
         self
     }
 
+    // formal: no decision — Return the serving process's configured relay default.
     pub fn ordinary_relay_default(&self) -> u16 {
         self.ordinary_relay_default
     }
@@ -91,6 +92,7 @@ impl PlatformSettingsService {
         self
     }
 
+    // formal: no decision — Return the optional runtime limits supplied by composition.
     pub fn runtime_limits(&self) -> Option<RuntimeLimits> {
         self.runtime_limits
     }
@@ -101,6 +103,7 @@ impl PlatformSettingsService {
         self
     }
 
+    // formal: no decision — Return the configured model-budget write flag.
     pub fn model_budget_writes_enabled(&self) -> bool {
         self.model_budget_writes_enabled
     }
