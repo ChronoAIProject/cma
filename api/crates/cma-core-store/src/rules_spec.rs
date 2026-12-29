@@ -2,6 +2,10 @@ use vstd::arithmetic::power::pow;
 use vstd::prelude::proof;
 
 verus! {
+    pub open spec fn page_limit_rule(limit: u32, valid: bool) -> bool {
+        valid == (1 <= limit <= 256)
+    }
+
     pub open spec fn page_addition_rule(
         bytes: usize, size: usize, rows: usize, limit: u32, result: Result<usize, PageRefusal>,
     ) -> bool {
@@ -99,6 +103,10 @@ verus! {
         }
     }
 
+    pub open spec fn agent_version_rule(version: Option<i64>, known: bool) -> bool {
+        known == (exists |tag: i64| version == Some(tag) && 1 <= tag <= 2)
+    }
+
     pub(crate) open spec fn segment_digest_shape_rule(generic: bool, bytes: usize, valid: bool) -> bool {
         valid == (generic && bytes as int * 8 == 256)
     }
@@ -127,6 +135,11 @@ verus! {
         } else {
             !linked
         }
+    }
+
+    pub open spec fn title_eligibility_rule(settled: bool, next_at: Option<i64>, now: i64, valid: bool) -> bool {
+        let waiting = exists |at: i64| next_at == Some(at) && now < at;
+        valid == !(settled || waiting)
     }
 
     pub open spec fn title_count_rule(raw: i64, max: u32, result: Option<u32>) -> bool {

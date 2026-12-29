@@ -26,7 +26,7 @@ pub enum PageRefusal {
     Rows,
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures valid == (1 <= limit && limit <= 256)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures page_limit_rule(limit, valid)))]
 pub fn page_limit(limit: u32) -> bool {
     limit != 0 && limit <= MAX_PAGE_ROWS
 }
@@ -103,7 +103,7 @@ pub fn leaf_window(offset: i64, length: usize) -> Option<(usize, usize)> {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(known => ensures known == (version == Some(1i64) || version == Some(2i64))))]
+#[cfg_attr(verus_keep_ghost, verus_spec(known => ensures agent_version_rule(version, known)))]
 pub fn known_agent_version(version: Option<i64>) -> bool {
     matches!(version, Some(1 | 2))
 }
@@ -157,7 +157,7 @@ pub fn segment_link(
         && exact_total(previous.prefix_bytes, next.segment_bytes, next.prefix_bytes)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures valid == (!settled && match next_at { Some(next) => next <= now, None => true })))]
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures title_eligibility_rule(settled, next_at, now, valid)))]
 pub fn title_eligible(settled: bool, next_at: Option<i64>, now: i64) -> bool {
     !settled
         && match next_at {
