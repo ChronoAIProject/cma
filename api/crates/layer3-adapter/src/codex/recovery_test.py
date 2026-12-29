@@ -11,10 +11,11 @@ import unittest
 from unittest.mock import patch
 
 SOURCE = Path(__file__).parent
-RELAY_SOURCE_FILE = Path(os.environ.get(
-    "CMA_RUNTIME_RELAY_SOURCE",
-    SOURCE.parents[2] / "cma-runtime-wire" / "src" / "runtime_control_relay.py",
-))
+relay_source = os.environ.get("CMA_RUNTIME_RELAY_SOURCE")
+RELAY_SOURCE_FILE = (
+    Path(relay_source) if relay_source is not None
+    else SOURCE.parents[2] / "cma-runtime-wire" / "src" / "runtime_control_relay.py"
+)
 m = types.ModuleType("recovery_fixture")
 exec(compile((SOURCE / "recovery_io.py").read_text() + "\n" + (SOURCE / "recovery.py").read_text(), "recovery", "exec"), m.__dict__)
 AGENT = {"agentId": "agt_" + "a" * 32, "conversationId": "11111111-1111-7111-8111-111111111111"}
