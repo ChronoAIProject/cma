@@ -1,0 +1,5 @@
+--- a/src/actor_rules_spec.rs
++++ b/src/actor_rules_spec.rs
+@@ -22,1 +22,1 @@
+-        && grant.credential_incarnation@ =~= fields.incarnation@
++        && grant.credential_incarnation@ =~= fields.link_id@

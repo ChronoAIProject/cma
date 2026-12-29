@@ -1,0 +1,5 @@
+--- a/src/actor_rules.rs
++++ b/src/actor_rules.rs
+@@ -61,1 +61,1 @@
+-            credential_incarnation: self.incarnation.to_string(),
++            credential_incarnation: self.link_id.to_string(),
