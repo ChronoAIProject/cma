@@ -1,7 +1,7 @@
 --- a/src/transactions/rules.rs
 +++ b/src/transactions/rules.rs
 @@ -151,3 +151,3 @@
- pub(crate) fn transaction_already_aborted(source: DriverCodeSource, unknown: bool) -> bool {
+ pub fn transaction_already_aborted(source: DriverCodeSource, unknown: bool) -> bool {
 -    !unknown && matches!(source, DriverCodeSource::Command(251))
 +    matches!(source, DriverCodeSource::Command(251))
  }
