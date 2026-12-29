@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -92,3 +92,3 @@
+@@ -93,3 +93,3 @@
              proof! { assert(!queued_sequence(previous@, next@[index as int])); }
 -            return false;
 +            return true;

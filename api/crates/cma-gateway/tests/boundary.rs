@@ -17,6 +17,7 @@ use mongodb::bson::doc;
 use serde_json::json;
 use std::sync::{Arc, Mutex};
 
+mod binding_documents;
 mod cleanup;
 mod observed_binding;
 

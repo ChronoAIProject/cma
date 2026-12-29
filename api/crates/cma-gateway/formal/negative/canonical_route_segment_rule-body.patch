@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -342,3 +342,3 @@
+@@ -343,3 +343,3 @@
      if bytes.is_empty() {
 -        return false;
 +        return true;

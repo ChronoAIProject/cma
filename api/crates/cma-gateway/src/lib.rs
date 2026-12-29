@@ -8,6 +8,8 @@ pub mod activity {
     pub mod queue;
 }
 #[cfg(not(verus_keep_ghost))]
+pub mod binding_documents;
+#[cfg(not(verus_keep_ghost))]
 pub mod channel_storage_retention;
 #[cfg(not(verus_keep_ghost))]
 pub mod cleanup_admission;

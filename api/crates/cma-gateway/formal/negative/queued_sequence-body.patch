@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -111,3 +111,3 @@
+@@ -112,3 +112,3 @@
              proof! { assert(previous@[index as int] == sequence); }
 -            return true;
 +            return false;

@@ -269,3 +269,18 @@ pub fn check_key_expiry_fraction(bytes: &[u8]) {
 }
 
 }
+
+verus! {
+
+pub fn check_binding_index(identity: bool, revision: u64, generation: u64, stored_revision: Option<i64>, stored_generation: Option<i64>, pending: bool, stored_pending: Option<bool>) {
+    use cma_gateway::binding_index::{check_index, IndexCheck};
+    let result = check_index(identity, revision, generation, stored_revision, stored_generation, pending, stored_pending);
+    let ghost legitimate_revision = match stored_revision { Some(n) => n as int == revision as int, None => false };
+    let ghost legitimate_generation = match stored_generation { Some(n) => n as int == generation as int, None => false };
+    let ghost range = identity && (revision > i64::MAX || legitimate_revision && generation > i64::MAX);
+    let ghost valid = identity && legitimate_revision && legitimate_generation && stored_pending == Some(pending);
+    let ghost expected = if range { IndexCheck::VersionOutOfRange } else if valid { IndexCheck::Match } else { IndexCheck::Mismatch };
+    assert(result == expected); // checks index_check_rule with check_binding_index in binding_documents::binding_document_preserves_typed_bson_and_refusal_priority
+}
+
+}

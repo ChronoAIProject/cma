@@ -1,91 +1,100 @@
-use super::*;
-use crate::store::sandbox_mongo::{read_record, record_bson, signed};
+//! Encode binding MongoDB records and check their indexed identity on readback.
+use crate::rules::binding_index::{check_index, IndexCheck};
+use cma_kit_mongo::{record_bson, signed};
+use layer2_core::sandbox::{
+    binding::{
+        store::{binding_has_work, conversation_has_work, conversation_storage_key},
+        BindingConversation, ProviderBinding,
+    },
+    store::SandboxStoreError,
+};
+use mongodb::bson::{doc, Document};
 
-pub(super) fn binding_document(value: &ProviderBinding) -> Result<Document, SandboxStoreError> {
+pub fn binding_document(
+    value: &ProviderBinding,
+    document_schema_version: i64,
+) -> Result<Document, SandboxStoreError> {
     value.validate().map_err(SandboxStoreError::Corrupt)?;
     Ok(
-        doc! {"_id": &value.binding_id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        doc! {"_id": &value.binding_id, "document_schema_version": document_schema_version,
         "revision": integer(value.revision)?, "generation": integer(value.generation)?,
         "pending": binding_has_work(value), "record": record_bson(value).map_err(SandboxStoreError::Corrupt)?},
     )
 }
 
-pub(super) fn read_binding(doc: Document) -> Result<ProviderBinding, SandboxStoreError> {
-    let value = binding_record(&doc)?;
-    reset::read_state_for(&value, &doc)?;
-    Ok(value)
-}
-
-pub(super) fn binding_record(doc: &Document) -> Result<ProviderBinding, SandboxStoreError> {
-    let value: ProviderBinding = read_record(doc).map_err(SandboxStoreError::Corrupt)?;
+pub fn binding_record(
+    doc: &Document,
+    value: ProviderBinding,
+) -> Result<ProviderBinding, SandboxStoreError> {
     value.validate().map_err(SandboxStoreError::Corrupt)?;
-    if doc.get_str("_id").ok() != Some(value.binding_id.as_str())
-        || doc.get_i64("revision").ok() != Some(integer(value.revision)?)
-        || doc.get_i64("generation").ok() != Some(integer(value.generation)?)
-        || doc.get_bool("pending").ok() != Some(binding_has_work(&value))
-    {
-        return Err(SandboxStoreError::Corrupt(
-            "binding index disagrees with its record".into(),
-        ));
-    }
+    check_document_index(
+        doc,
+        doc.get_str("_id").ok() == Some(value.binding_id.as_str()),
+        value.revision,
+        value.generation,
+        binding_has_work(&value),
+        "binding index disagrees with its record",
+    )?;
     Ok(value)
 }
 
-pub(in crate::store) fn conversation_document(
+pub fn conversation_document(
     value: &BindingConversation,
+    document_schema_version: i64,
 ) -> Result<Document, SandboxStoreError> {
     value.validate().map_err(SandboxStoreError::Corrupt)?;
     Ok(
-        doc! {"_id": conversation_storage_key(value), "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        doc! {"_id": conversation_storage_key(value), "document_schema_version": document_schema_version,
         "binding_id": &value.binding_id, "generation": integer(value.generation)?, "conversation_id": &value.conversation_id,
         "revision": integer(value.revision)?, "pending": conversation_has_work(value),
         "record": record_bson(value).map_err(SandboxStoreError::Corrupt)?},
     )
 }
 
-pub(super) fn read_conversation(doc: Document) -> Result<BindingConversation, SandboxStoreError> {
-    let value: BindingConversation = read_record(&doc).map_err(SandboxStoreError::Corrupt)?;
+pub fn conversation_record(
+    doc: &Document,
+    value: BindingConversation,
+) -> Result<BindingConversation, SandboxStoreError> {
     value.validate().map_err(SandboxStoreError::Corrupt)?;
-    if doc.get_str("_id").ok() != Some(conversation_storage_key(&value).as_str())
-        || doc.get_str("binding_id").ok() != Some(value.binding_id.as_str())
-        || doc.get_str("conversation_id").ok() != Some(value.conversation_id.as_str())
-        || doc.get_i64("revision").ok() != Some(integer(value.revision)?)
-        || doc.get_i64("generation").ok() != Some(integer(value.generation)?)
-        || doc.get_bool("pending").ok() != Some(conversation_has_work(&value))
-    {
-        return Err(SandboxStoreError::Corrupt(
-            "conversation index disagrees with its record".into(),
-        ));
-    }
+    check_document_index(
+        doc,
+        doc.get_str("_id").ok() == Some(conversation_storage_key(&value).as_str())
+            && doc.get_str("binding_id").ok() == Some(value.binding_id.as_str())
+            && doc.get_str("conversation_id").ok() == Some(value.conversation_id.as_str()),
+        value.revision,
+        value.generation,
+        conversation_has_work(&value),
+        "binding conversation index disagrees with its record",
+    )?;
     Ok(value)
 }
 
-pub(super) fn integer(value: u64) -> Result<i64, SandboxStoreError> {
-    signed(value, "binding version").map_err(SandboxStoreError::Corrupt)
+// formal: core — Read BSON longs and pending bit and preserve the exact index refusal selected by the pure check. | rules::binding_index::check_index
+fn check_document_index(
+    doc: &Document,
+    identity: bool,
+    revision: u64,
+    generation: u64,
+    pending: bool,
+    index_error: &str,
+) -> Result<(), SandboxStoreError> {
+    match check_index(
+        identity,
+        revision,
+        generation,
+        doc.get_i64("revision").ok(),
+        doc.get_i64("generation").ok(),
+        pending,
+        doc.get_bool("pending").ok(),
+    ) {
+        IndexCheck::Match => Ok(()),
+        IndexCheck::Mismatch => Err(SandboxStoreError::Corrupt(index_error.into())),
+        IndexCheck::VersionOutOfRange => Err(SandboxStoreError::Corrupt(
+            "binding version exceeds the BSON integer range".into(),
+        )),
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn retained_binding_index_uses_bson_long_and_exact_record_identity() {
-        let value = super::super::binding_fixture();
-        let mut row = binding_document(&value).unwrap();
-        assert_eq!(row.get_i64("revision").unwrap(), 1);
-        assert_eq!(row.get_i64("generation").unwrap(), 1);
-        assert!(row.get_bool("pending").unwrap());
-        assert_eq!(binding_record(&row).unwrap(), value);
-        row.insert("generation", 1_i32);
-        assert!(matches!(
-            binding_record(&row),
-            Err(SandboxStoreError::Corrupt(reason)) if reason == "binding index disagrees with its record"
-        ));
-        let mut out_of_range = value;
-        out_of_range.revision = 9_223_372_036_854_775_808;
-        assert!(matches!(
-            binding_document(&out_of_range),
-            Err(SandboxStoreError::Corrupt(reason)) if reason == "binding version exceeds the BSON integer range"
-        ));
-    }
+pub fn integer(value: u64) -> Result<i64, SandboxStoreError> {
+    signed(value, "binding version").map_err(SandboxStoreError::Corrupt)
 }

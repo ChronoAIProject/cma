@@ -146,3 +146,30 @@ fn cleanup_allows_owner_log_only_for_new_control_on_original_active_turn() {
         Err(SandboxStoreError::Conflict)
     ));
 }
+
+#[test]
+fn command_claim_cannot_bypass_execution_marker() {
+    use layer2_core::{ids::AgentCommandId, sandbox::agent_io::CommandClaim};
+
+    let current = agent();
+    let mut next = mutation(&current);
+    next.command_claim = Some(CommandClaim {
+        agent_id: current.id.clone(),
+        command_id: AgentCommandId("cmd_fixture".into()),
+        holder: "fixture".into(),
+        fence: 1,
+    });
+    next.agent_logs.push(AgentLogKind::OwnerMessage {
+        content: "claimed input".into(),
+    });
+    let closed = doc! {"channel_reuse_cleanup_admission": null};
+    let executing = doc! {
+        "channel_reuse_cleanup_execution": null,
+        "channel_reuse_cleanup_admission": null,
+    };
+    assert!(require(&closed, &current, &next).is_ok());
+    assert!(matches!(
+        require(&executing, &current, &next),
+        Err(SandboxStoreError::Conflict)
+    ));
+}
