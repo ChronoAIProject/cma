@@ -30,11 +30,74 @@ use cma_api_conversation::{
     InvalidResponseModel, InvalidResponsePredecessor, PreviousResponseRefusal,
     ResponseConversationRefusal,
 };
+use cma_api_conversation::{indexed_event_count, IndexedReplayCounts};
 use std::cmp::Ordering;
 use vstd::prelude::*;
 use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
 verus! {
+    pub fn check_indexed_event_count(counts: &IndexedReplayCounts, includes_tools: bool) {
+        let above = IndexedReplayCounts {
+            messages: 0,
+            nonempty_messages: 0,
+            text_deltas: 9_007_199_254_740_992u64,
+            finished_deltas: 0,
+            open_text_bytes: 0,
+            tool_starts: u64::MAX,
+            tool_finishes: u64::MAX,
+        };
+        let refused = indexed_event_count(&above, false);
+        assert(refused.is_none()); // checks indexed_event_count_rule with check_indexed_event_count in text_and_tool_frames_keep_their_ids_and_order_across_every_indexed_resume
+        let at_ceiling = IndexedReplayCounts { text_deltas: 9_007_199_254_740_991u64, ..above };
+        let accepted = indexed_event_count(&at_ceiling, false);
+        assert(accepted == Some(9_007_199_254_740_991u64));
+        let tool_overflow = indexed_event_count(&at_ceiling, true);
+        assert(tool_overflow.is_none());
+
+        let mixed = IndexedReplayCounts {
+            messages: 3,
+            nonempty_messages: 2,
+            text_deltas: 7,
+            finished_deltas: 1,
+            open_text_bytes: 8,
+            tool_starts: 4,
+            tool_finishes: 3,
+        };
+        let visible = indexed_event_count(&mixed, true);
+        assert(visible == Some(39));
+        let hidden = indexed_event_count(&mixed, false);
+        assert(hidden == Some(25));
+
+        let overflowing_prefix = IndexedReplayCounts {
+            nonempty_messages: 1,
+            text_deltas: u64::MAX,
+            finished_deltas: u64::MAX,
+            ..above
+        };
+        let overflow = indexed_event_count(&overflowing_prefix, false);
+        assert(overflow.is_none());
+        let excessive_finished = IndexedReplayCounts { finished_deltas: 27, ..mixed };
+        let underflow = indexed_event_count(&excessive_finished, true);
+        assert(underflow.is_none());
+
+        let result = indexed_event_count(counts, includes_tools);
+        let ghost prefix = 5 * counts.messages as int + counts.nonempty_messages as int
+            + counts.text_deltas as int + if counts.open_text_bytes != 0 { 2int } else { 0int };
+        if let Some(frames) = result {
+            assert(frames <= 9_007_199_254_740_991u64);
+            assert(prefix <= u64::MAX as int && counts.finished_deltas as int <= prefix);
+            if includes_tools {
+                assert(frames as int + counts.finished_deltas as int
+                    == prefix + 2 * counts.tool_starts as int + 2 * counts.tool_finishes as int);
+            } else {
+                assert(frames as int + counts.finished_deltas as int == prefix);
+            }
+        } else if !includes_tools {
+            assert(prefix > u64::MAX as int || counts.finished_deltas as int > prefix
+                || prefix > counts.finished_deltas as int + 9_007_199_254_740_991int);
+        }
+    }
+
     pub fn check_previous_response(non_null: bool, body: bool, path: bool) {
         let alias = previous_response(true, false, true);
         assert(alias == Err(PreviousResponseRefusal::ConversationConflict)); // checks previous_response_rule with check_previous_response in responses_v2_previous_response_and_conversation_keep_typed_refusal_order

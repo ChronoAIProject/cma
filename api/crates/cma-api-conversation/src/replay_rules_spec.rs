@@ -498,6 +498,28 @@ verus! {
         }
     }
 
+    pub open spec fn indexed_event_count_rule(
+        counts: &IndexedReplayCounts, includes_tools: bool, result: Option<u64>,
+    ) -> bool {
+        // Completed message frames, nonempty parts and deltas contribute to the
+        // prefix. An open message has two opening frames.
+        let open_frames = if counts.open_text_bytes == 0 { 0int } else { 2int };
+        let prefix = 5 * counts.messages as int + counts.nonempty_messages as int
+            + counts.text_deltas as int + open_frames;
+        let tool_frames = if includes_tools {
+            2 * (counts.tool_starts as int + counts.tool_finishes as int)
+        } else {
+            0int
+        };
+        let wire_count = prefix - counts.finished_deltas as int + tool_frames;
+        let is_representable = counts.finished_deltas as int <= prefix <= u64::MAX as int
+            && wire_count <= 9_007_199_254_740_991int;
+        match result {
+            Some(count) => is_representable && count as int == wire_count,
+            None => !is_representable,
+        }
+    }
+
     pub open spec fn indexed_text_delta_rule(
         offset: u32, content_bytes: usize, before: (u64, u32), after: (u64, u32),
     ) -> bool {

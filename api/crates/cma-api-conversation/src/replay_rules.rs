@@ -750,6 +750,42 @@ pub fn fragment_release_check(recheck: bool, observing: bool, event_wake: bool) 
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct IndexedReplayCounts {
+    pub messages: u64,
+    pub nonempty_messages: u64,
+    pub text_deltas: u64,
+    pub finished_deltas: u64,
+    pub open_text_bytes: u32,
+    pub tool_starts: u64,
+    pub tool_finishes: u64,
+}
+
+// Rule — Count durable replay frames within the exact JSON integer range.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures indexed_event_count_rule(counts, includes_tools, result)))]
+pub fn indexed_event_count(counts: &IndexedReplayCounts, includes_tools: bool) -> Option<u64> {
+    let open_frames = if counts.open_text_bytes != 0 { 2 } else { 0 };
+    let prefix = counts
+        .messages
+        .checked_mul(5)?
+        .checked_add(counts.nonempty_messages)?
+        .checked_add(counts.text_deltas)?
+        .checked_add(open_frames)?;
+    let text_frames = prefix.checked_sub(counts.finished_deltas)?;
+    let frames = if includes_tools {
+        text_frames
+            .checked_add(counts.tool_starts.checked_mul(2)?)?
+            .checked_add(counts.tool_finishes.checked_mul(2)?)?
+    } else {
+        text_frames
+    };
+    if frames <= 9_007_199_254_740_991 {
+        Some(frames)
+    } else {
+        None
+    }
+}
+
 // Rule — A stored delta extends the open message at its exact byte offset and advances the delta count.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == indexed_text_delta_rule(offset, content_bytes, before, after)))]
 pub fn indexed_text_delta_matches(

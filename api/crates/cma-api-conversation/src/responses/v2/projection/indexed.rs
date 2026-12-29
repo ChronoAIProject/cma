@@ -1,5 +1,6 @@
 //! Public projection over certified source points, never a reconstructed log.
 use super::*;
+use crate::replay_rules::{indexed_event_count, IndexedReplayCounts};
 use crate::responses::v2::{output::OutputProjection, V2OutputItem};
 use layer2_core::sandbox::agent_output_index::{
     AgentOutputChange, AgentOutputTotals, AgentToolOutputState,
@@ -17,20 +18,24 @@ pub(in crate::responses) fn corrupt() -> AgentReadError {
 }
 
 /// Exact durable event cardinality, independent of payload bytes or lifetime.
+// formal: core — Project certified counters into indexed_event_count and record the projection diagnostic on refusal. | indexed_event_count_rule
 pub(in crate::responses) fn event_count(
     t: &AgentOutputTotals,
     includes_tools: bool,
 ) -> Result<u64, AgentReadError> {
-    t.messages
-        .checked_mul(5)
-        .and_then(|n| n.checked_add(t.nonempty_messages))
-        .and_then(|n| n.checked_add(t.text.deltas))
-        .and_then(|n| n.checked_add(2 * u64::from(t.text.is_open())))
-        .and_then(|n| n.checked_sub(t.text.finished))
-        .and_then(|n| n.checked_add(t.tool_starts.checked_mul(2 * u64::from(includes_tools))?))
-        .and_then(|n| n.checked_add(t.tool_finishes.checked_mul(2 * u64::from(includes_tools))?))
-        .filter(|n| *n <= 9_007_199_254_740_991)
-        .ok_or_else(corrupt)
+    indexed_event_count(
+        &IndexedReplayCounts {
+            messages: t.messages,
+            nonempty_messages: t.nonempty_messages,
+            text_deltas: t.text.deltas,
+            finished_deltas: t.text.finished,
+            open_text_bytes: t.text.open_bytes,
+            tool_starts: t.tool_starts,
+            tool_finishes: t.tool_finishes,
+        },
+        includes_tools,
+    )
+    .ok_or_else(corrupt)
 }
 
 pub(in crate::responses) use metadata::project_metadata;
