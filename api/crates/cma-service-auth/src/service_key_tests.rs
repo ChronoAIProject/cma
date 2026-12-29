@@ -1,4 +1,5 @@
 use super::*;
+use crate::Service;
 use axum::{extract::State, http::StatusCode, response::IntoResponse, routing::post, Form, Router};
 use serde_json::json;
 use std::{
@@ -7,13 +8,17 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+#[path = "../tests/support/service.rs"]
+mod service;
+use service::FIXTURE_SERVICE;
+
 const SERVICE: &str = "00000000-0000-4000-8000-000000000001";
 
 fn auth() -> ServiceKeyAuth {
     ServiceKeyAuth::new(
         NyxIdAuth::new(
             "https://identity.example",
-            crate::Service::EventGateway,
+            FIXTURE_SERVICE,
             "client",
             "unused".into(),
         )
@@ -127,7 +132,7 @@ async fn key_introspection_uses_confidential_service_contract_and_never_caches()
     let auth = ServiceKeyAuth::new(
         NyxIdAuth::new(
             &issuer,
-            crate::Service::EventGateway,
+            FIXTURE_SERVICE,
             "test-client",
             secret.clone(),
         )
@@ -189,13 +194,7 @@ async fn introspection_http_failure_is_distinct_from_inactive_key() {
         .into_future(),
     );
     let auth = ServiceKeyAuth::new(
-        NyxIdAuth::new(
-            &issuer,
-            crate::Service::EventGateway,
-            "client",
-            "unused".into(),
-        )
-        .unwrap(),
+        NyxIdAuth::new(&issuer, FIXTURE_SERVICE, "client", "unused".into()).unwrap(),
         SERVICE,
     )
     .unwrap();
