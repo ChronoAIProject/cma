@@ -7,9 +7,7 @@ use layer2_core::sandbox::agent_output_index::{
 use layer2_core::sandbox::store::indexed::OUTPUT_PAGE_BYTES;
 use layer2_core::sandbox::{AgentOutputObservation, AgentReadError};
 
-#[path = "indexed_projection/metadata.rs"]
 mod metadata;
-#[path = "indexed_projection/output.rs"]
 mod output;
 
 #[track_caller]
