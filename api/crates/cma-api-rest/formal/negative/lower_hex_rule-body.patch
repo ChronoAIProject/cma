@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -205,3 +205,3 @@
+         let byte = bytes[index];
+-        if !((b'0'..=b'9').contains(&byte) || (b'a'..=b'f').contains(&byte)) {
++        if !((b'0'..=b'9').contains(&byte) || (b'a'..=b'e').contains(&byte)) {
+             return false;

@@ -70,4 +70,62 @@ pub open spec fn required_key_rule<T>(key: Option<T>, result: Result<T, Idempote
     &&& (result is Err ==> result->Err_0 is Missing)
 }
 
+
+pub open spec fn live_audience_rule(thought: bool, personal_owner: bool, result: bool) -> bool {
+    (!result <==> thought && !personal_owner)
+}
+
+pub open spec fn desktop_origin_rule(count: usize, allowed_origin: bool, has_cookie: bool, result: bool) -> bool {
+    (result <==> (count == 0 && !has_cookie) || (count == 1 && allowed_origin))
+}
+
+pub open spec fn profile_reader_rule(manages_profiles: bool, uses_sandboxes: bool, result: bool) -> bool {
+    (!result <==> !manages_profiles && !uses_sandboxes)
+}
+
+pub open spec fn profile_visibility_rule(
+    is_owner: bool, uses_sandboxes: bool, public: bool, retired: bool, result: bool,
+) -> bool {
+    (!result <==> !is_owner && (!uses_sandboxes || !public || retired))
+}
+
+
+pub open spec fn owner_session_rule<T>(other_auth: bool, authority: Option<T>, result: Option<T>) -> bool {
+    &&& (result.is_some() <==> authority.is_some() && !other_auth)
+    &&& (result.is_some() ==> result == authority)
+}
+
+pub open spec fn guild_share_person_rule(
+    has_caller: bool,
+    other_auth: bool,
+    session_matches: bool,
+    signed_person_matches: bool,
+    result: bool,
+) -> bool {
+    (!result <==> has_caller && (other_auth || (!session_matches && !signed_person_matches)))
+}
+
+
+pub open spec fn lowercase_hex_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 97 <= byte <= 102
+}
+
+pub open spec fn lower_hex_rule(bytes: Seq<u8>, length: usize, result: bool) -> bool {
+    (result <==> bytes.len() == length
+        && forall|i: int| 0 <= i < bytes.len() ==> lowercase_hex_byte(#[trigger] bytes[i]))
+}
+
+pub open spec fn body_read_rule(is_json: bool, has_key: bool, result: bool) -> bool {
+    (!result <==> !is_json && !has_key)
+}
+
+pub open spec fn embed_identifier_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 95 || byte == 45
+}
+
+pub open spec fn embed_identifier_rule(bytes: Seq<u8>, result: bool) -> bool {
+    (result <==> 1 <= bytes.len() <= 128
+        && forall|i: int| 0 <= i < bytes.len() ==> embed_identifier_byte(#[trigger] bytes[i]))
+}
+
 }

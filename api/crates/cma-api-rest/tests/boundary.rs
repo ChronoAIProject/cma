@@ -369,3 +369,77 @@ fn focused_openapi_keeps_selected_methods_and_reachable_schemas() {
         }})
     );
 }
+
+#[test]
+fn authorization_helpers_preserve_projection_rules() {
+    use cma_api_rest::{
+        guild_share_person_allowed, live_event_allowed, owner_session_authority,
+        profile_reader_allowed, profile_revision_visible, rest::desktop_origin_permitted,
+    };
+
+    assert!(live_event_allowed(false, false));
+    assert!(live_event_allowed(true, true));
+    assert!(!live_event_allowed(true, false));
+
+    let origins = ["https://cma.example".to_owned()];
+    let mut headers = HeaderMap::new();
+    assert!(desktop_origin_permitted(&headers, &origins));
+    headers.insert(header::COOKIE, HeaderValue::from_static("fixture=value"));
+    assert!(!desktop_origin_permitted(&headers, &origins));
+    headers.insert(
+        header::ORIGIN,
+        HeaderValue::from_static("https://other.example"),
+    );
+    assert!(!desktop_origin_permitted(&headers, &origins));
+    headers.insert(
+        header::ORIGIN,
+        HeaderValue::from_static("https://cma.example"),
+    );
+    assert!(desktop_origin_permitted(&headers, &origins));
+    headers.append(
+        header::ORIGIN,
+        HeaderValue::from_static("https://cma.example"),
+    );
+    assert!(!desktop_origin_permitted(&headers, &origins));
+
+    assert!(profile_reader_allowed(true, false));
+    assert!(profile_reader_allowed(false, true));
+    assert!(!profile_reader_allowed(false, false));
+    assert!(profile_revision_visible(true, false, false, true));
+    assert!(profile_revision_visible(false, true, true, false));
+    assert!(!profile_revision_visible(false, true, true, true));
+    assert!(!profile_revision_visible(false, true, false, false));
+
+    assert_eq!(owner_session_authority(false, Some("owner")), Some("owner"));
+    assert_eq!(owner_session_authority(true, Some("owner")), None);
+    assert_eq!(owner_session_authority::<&str>(false, None), None);
+    assert!(guild_share_person_allowed(true, false, true, false));
+    assert!(guild_share_person_allowed(true, false, false, true));
+    assert!(!guild_share_person_allowed(true, true, true, true));
+    assert!(!guild_share_person_allowed(true, false, false, false));
+    assert!(guild_share_person_allowed(false, false, false, false));
+}
+
+#[test]
+fn rest_text_and_body_rules_preserve_parser_limits() {
+    use cma_api_rest::{
+        read_idempotent_body,
+        rest::{creation_outcomes::lower_hex, is_embed_identifier},
+    };
+
+    assert!(lower_hex("ab09", 4));
+    assert!(!lower_hex("Ab09", 4));
+    assert!(!lower_hex("ab09", 5));
+    assert!(!lower_hex("ab0g", 4));
+
+    assert!(read_idempotent_body(true, false));
+    assert!(read_idempotent_body(false, true));
+    assert!(!read_idempotent_body(false, false));
+
+    assert!(is_embed_identifier("A9-_"));
+    assert!(is_embed_identifier(&"a".repeat(128)));
+    assert!(!is_embed_identifier(""));
+    assert!(!is_embed_identifier(&"a".repeat(129)));
+    assert!(!is_embed_identifier("a/b"));
+    assert!(!is_embed_identifier("référence"));
+}

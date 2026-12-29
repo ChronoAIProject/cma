@@ -13,7 +13,10 @@ include!("runtime_spec.rs");
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RuntimeLifecycle {
     pub state: String,
-    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub reason: Option<String>,
 }
 
@@ -21,7 +24,8 @@ impl RuntimeLifecycle {
     // Rule — Recognize the exact running lifecycle state with ASCII case folding, independent of its diagnostic reason.
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_lifecycle_running_rule(self, result)))]
     pub fn is_running(&self) -> bool {
-        state::is_running(self.state.as_str().as_bytes())
+        let observed = self.state.as_str();
+        state::is_running(observed.as_bytes())
     }
 }
 

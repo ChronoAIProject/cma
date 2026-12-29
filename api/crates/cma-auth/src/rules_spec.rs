@@ -105,4 +105,10 @@ pub open spec fn proxy_grant_length_rule(
         && proxy_field_length_rule(incarnation)
 }
 
+pub open spec fn agent_key_prefix_rule(value: Seq<u8>) -> bool {
+    let original = seq![b'n', b'y', b'x', b'_'];
+    let versioned = seq![b'n', b'y', b'x', b'i', b'd', b'_', b'a', b'g', b'_'];
+    original.is_prefix_of(value) || versioned.is_prefix_of(value)
+}
+
 }

@@ -8,6 +8,8 @@ use crate::{AgentId, SandboxId, SubjectId};
 
 use super::interaction::{safe, valid_share, Grant, SafetyError, ScopeFacts, ShareFacts};
 use super::{ResourceActor, ResourceOwner, ResourceScope};
+#[allow(unused_imports)]
+use crate::text::proof_annotations::*;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,7 +70,7 @@ pub struct ResourceShare {
 impl ResourceShare {
     /// Run against current server evidence before creating/updating a grant.
     /// The policy repeats this condition on interaction after admission.
-    // formal: core — Return NotFound for invalid or mismatched shares first. Require isolation or a qualifying active sandbox grant for interactive access. | resource_access::interaction::safe
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures safe_interaction_result(self, scope, current_shares@, r)))]
     pub fn require_safe_interaction(
         &self,
         scope: &ResourceScope,
@@ -80,19 +82,57 @@ impl ResourceShare {
             covers: self.selector.covers(scope),
             isolation: scope.sharing_isolation,
         };
-        let current: Vec<_> = current_shares.iter().map(Self::grant).collect();
-        safe(self.grant(), facts, &current).map_err(|error| match error {
-            SafetyError::NotFound => super::AccessError::NotFound,
-            SafetyError::UnsafeInteractiveShare => super::AccessError::UnsafeInteractiveShare,
-        })
+        let mut current = Vec::with_capacity(current_shares.len());
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant
+                index == current@.len() <= current_shares@.len(),
+                forall |i: int| 0 <= i < index ==> share_grant(&current_shares@[i], #[trigger] current@[i]),
+            decreases current_shares.len() - index
+        ))]
+        while index < current_shares.len() {
+            current.push(grant(&current_shares[index]));
+            index += 1;
+        }
+        let candidate = grant(self);
+        let result = safe(candidate, facts, &current);
+        proof! {
+            if candidate.valid {
+                assert(self.owner is Person);
+                assert(super::interaction::same_owner(candidate.owner, facts.owner)
+                    == person_matches(&self.owner, &scope.owner));
+                assert forall |i: int| 0 <= i < current@.len() implies
+                    super::interaction::supports(candidate, facts.sandbox, #[trigger] current@[i])
+                    == support_share(self, scope, &current_shares@[i]) by {
+                    assert(share_grant(&current_shares@[i], current@[i]));
+                    if current@[i].valid {
+                        assert(current_shares@[i].owner is Person);
+                    }
+                }
+                if exists |i: int| 0 <= i < current@.len()
+                    && super::interaction::supports(candidate, facts.sandbox, #[trigger] current@[i]) {
+                    let i = choose |i: int| 0 <= i < current@.len()
+                        && super::interaction::supports(candidate, facts.sandbox, #[trigger] current@[i]);
+                    assert(support_share(self, scope, &current_shares@[i]));
+                }
+                if exists |i: int| 0 <= i < current_shares@.len()
+                    && support_share(self, scope, &(#[trigger] current_shares@[i])) {
+                    let i = choose |i: int| 0 <= i < current_shares@.len()
+                        && support_share(self, scope, &(#[trigger] current_shares@[i]));
+                    assert(super::interaction::supports(candidate, facts.sandbox, current@[i]));
+                }
+            }
+        }
+        match result {
+            Ok(()) => Ok(()),
+            Err(SafetyError::NotFound) => Err(super::AccessError::NotFound),
+            Err(SafetyError::UnsafeInteractiveShare) => {
+                Err(super::AccessError::UnsafeInteractiveShare)
+            }
+        }
     }
 
-    // formal: core — Keep validity and revocation separate and attach a sandbox ID only to whole-sandbox grants. | resource_access::share::project_interaction_grant
-    fn grant(&self) -> Grant<'_> {
-        project_interaction_grant(self, self.validate())
-    }
-
-    // formal: core — Check owner, issuer, recipient mode, revision, chronological timestamps and selector ID. | resource_access::interaction::valid_share
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures resource_share_validation(self, r)))]
     pub fn validate(&self) -> bool {
         let person = person_id(&self.owner);
         let (agent, selected) = match &self.selector {
@@ -100,22 +140,67 @@ impl ResourceShare {
             ResourceSelector::Sandbox { sandbox_id } => (false, sandbox_id.as_str()),
         };
         let target = self.target_org_id.as_str();
-        valid_share(ShareFacts {
-            id_trimmed: self.id.trim().len(),
+        let issuer = self.issuer_actor.ordinary_subject().map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: (&str) => ensures out@ == subject.0@))]
+            |subject: &SubjectId| subject.as_str(),
+        );
+        let link_valid = self.link.as_ref().map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: bool => ensures out == super::share_links::share_link_valid(link)))]
+            |link: &super::AgentShareLink| link.validate(),
+        );
+        let revoked = self.revoked_at.as_ref().map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: (Option<u64>) => ensures crate::clock::checked::timestamp(vstd::utf8::encode_utf8(stamp@), out)))]
+            |stamp: &String| crate::seconds_from_rfc3339(stamp.as_str()),
+        );
+        let owner_trimmed = match person {
+            Some(text) if crate::text::nonblank(text) => 1,
+            _ => 0,
+        };
+        let created = crate::seconds_from_rfc3339(self.created_at.as_str());
+        let permission = ShareFacts {
+            id_trimmed: if crate::text::nonblank(self.id.as_str()) {
+                1
+            } else {
+                0
+            },
             person,
-            owner_trimmed: person.map_or(0, |s| s.trim().len()),
-            issuer: self.issuer_actor.ordinary_subject().map(SubjectId::as_str),
+            owner_trimmed,
+            issuer,
             agent,
-            selector_trimmed: selected.trim().len(),
-            target_bytes: target.len(),
-            target_trimmed: target.trim().len(),
+            selector_trimmed: if crate::text::nonblank(selected) {
+                1
+            } else {
+                0
+            },
+            target_bytes: crate::text::byte_len(target),
+            target_trimmed: if crate::text::nonblank(target) { 1 } else { 0 },
             mode: self.mode,
-            link_valid: self.link.as_ref().map(super::AgentShareLink::validate),
+            link_valid,
             revision: self.revision,
-            created: crate::seconds_from_rfc3339(&self.created_at),
-            revoked: self.revoked_at.as_deref().map(crate::seconds_from_rfc3339),
-        })
+            created,
+            revoked,
+        };
+        let valid = valid_share(permission);
+        proof! {
+            assert(share_timestamps(self, created, revoked));
+            assert forall |c: Option<u64>, r: Option<Option<u64>>|
+                #[trigger] share_timestamps(self, c, r) implies c == created && r == revoked by {}
+            assert((exists |c: Option<u64>, r: Option<Option<u64>>|
+                #[trigger] share_timestamps(self, c, r) && chronological(c, r))
+                == chronological(created, revoked)) by {
+                if chronological(created, revoked) {
+                    assert(share_timestamps(self, created, revoked) && chronological(created, revoked));
+                }
+            }
+            assert(valid == (share_structure(self) && chronological(created, revoked)));
+        }
+        valid
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures share_grant(share, r)))]
+pub fn grant(share: &ResourceShare) -> Grant<'_> {
+    project_interaction_grant(share, share.validate())
 }
 
 // Rule — Forward the validation result and preserve the exact owner, selector, target, mode, link and revocation facts.

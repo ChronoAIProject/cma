@@ -4,6 +4,13 @@ use cma_api_rest::{
 };
 use vstd::prelude::*;
 
+use cma_api_rest::{
+    desktop_origin_allowed, guild_share_person_allowed, live_event_allowed,
+    owner_session_authority, profile_reader_allowed, profile_revision_visible,
+};
+
+use cma_api_rest::{embed_identifier_valid, lower_hex_bytes, read_idempotent_body};
+
 verus! {
 
 pub fn check_entity_tag(input: &[u8]) {
@@ -170,10 +177,34 @@ pub fn check_tag_equality(a: &[u8], b: &[u8]) {
     assert(matches == expected); // checks tag_equality_rule with check_tag_equality in entity_tag_precondition_preserves_validator_precedence
 }
 
-pub fn check_tag_list(expected: &[u8]) {
-    let empty: [u8; 0] = [];
-    let empty_list = parse_entity_tag_list(&empty, expected);
-    assert(empty_list == Some(false)); // checks list_match_rule with check_tag_list in entity_tag_precondition_preserves_validator_precedence
+pub fn check_tag_list() {
+    let field = [44u8, 32, 87, 47, 34, 88, 44, 89, 34, 44, 9];
+    let target = [34u8, 88, 44, 89, 34];
+    let actual = parse_entity_tag_list(&field, &target);
+    proof! {
+        use cma_api_rest::{join_members, member_matches, member_valid,
+            valid_validator_members, ValidatorMember};
+        let wire = seq![87u8, 47, 34, 88, 44, 89, 34];
+        assert forall|i: int| 2 < i < 6 implies 35 <= #[trigger] wire[i] <= 126 by {
+            assert(wire[3] == 88 && wire[4] == 44 && wire[5] == 89);
+        };
+        assert(entity_tag_closes(wire, 2, 6));
+        let tag = ValidatorMember::Tag { before: seq![32u8], wire, after: Seq::empty() };
+        let members = seq![
+            ValidatorMember::Empty(Seq::empty()),
+            tag,
+            ValidatorMember::Empty(seq![9u8]),
+        ];
+        assert(member_valid(members[0]));
+        assert(member_valid(members[1]));
+        assert(member_valid(members[2]));
+        reveal_with_fuel(join_members, 3);
+        vstd::assert_seqs_equal!(field@ == join_members(members));
+        assert(valid_validator_members(field@, members));
+        vstd::assert_seqs_equal!(target@ == wire.subrange(2, 7));
+        assert(member_matches(members[1], target@));
+    }
+    assert(actual == Some(true)); // checks list_match_rule with check_tag_list in entity_tag_precondition_preserves_validator_precedence
 }
 
 
@@ -188,6 +219,80 @@ pub fn check_required_key(bytes: &[u8]) {
     let absent = require_idempotency_key::<&[u8]>(None);
     let present = require_idempotency_key(Some(bytes));
     assert(absent is Err && absent->Err_0 is Missing && present is Ok && present->Ok_0 == bytes); // checks required_key_rule with check_required_key in operation_key_headers_preserve_wire_refusals
+}
+
+
+pub fn check_live_audience() {
+    let shared_thought = live_event_allowed(true, false);
+    let owner_thought = live_event_allowed(true, true);
+    let shared_normal = live_event_allowed(false, false);
+    assert(!shared_thought && owner_thought && shared_normal); // checks live_audience_rule with check_live_audience in authorization_helpers_preserve_projection_rules
+}
+
+pub fn check_desktop_origin() {
+    let cookie_without_origin = desktop_origin_allowed(0, false, true);
+    let bearer_without_origin = desktop_origin_allowed(0, false, false);
+    let duplicate = desktop_origin_allowed(2, true, false);
+    let allowed = desktop_origin_allowed(1, true, true);
+    assert(!cookie_without_origin && bearer_without_origin && !duplicate && allowed); // checks desktop_origin_rule with check_desktop_origin in authorization_helpers_preserve_projection_rules
+}
+
+pub fn check_profile_reader() {
+    let manage = profile_reader_allowed(true, false);
+    let use_sandbox = profile_reader_allowed(false, true);
+    let neither = profile_reader_allowed(false, false);
+    assert(manage && use_sandbox && !neither); // checks profile_reader_rule with check_profile_reader in authorization_helpers_preserve_projection_rules
+}
+
+pub fn check_profile_visibility() {
+    let owner_retired = profile_revision_visible(true, false, false, true);
+    let public_active = profile_revision_visible(false, true, true, false);
+    let public_retired = profile_revision_visible(false, true, true, true);
+    let private = profile_revision_visible(false, true, false, false);
+    assert(owner_retired && public_active && !public_retired && !private); // checks profile_visibility_rule with check_profile_visibility in authorization_helpers_preserve_projection_rules
+}
+
+pub fn check_owner_session() {
+    let bearer = owner_session_authority(true, Some(17u32));
+    let owner = owner_session_authority(false, Some(17u32));
+    let absent = owner_session_authority::<u32>(false, None);
+    assert(bearer.is_none() && owner == Some(17) && absent.is_none()); // checks owner_session_rule with check_owner_session in authorization_helpers_preserve_projection_rules
+}
+
+pub fn check_guild_share_person() {
+    let session = guild_share_person_allowed(true, false, true, false);
+    let signed = guild_share_person_allowed(true, false, false, true);
+    let other_auth = guild_share_person_allowed(true, true, true, true);
+    let missing_authority = guild_share_person_allowed(true, false, false, false);
+    let extractor_owns_absence = guild_share_person_allowed(false, false, false, false);
+    assert(session && signed && !other_auth && !missing_authority && extractor_owns_absence); // checks guild_share_person_rule with check_guild_share_person in authorization_helpers_preserve_projection_rules
+}
+
+
+pub fn check_lower_hex(bytes: &[u8], length: usize) {
+    let actual = lower_hex_bytes(bytes, length);
+    let ghost expected = bytes.len() == length && forall|i: int| 0 <= i < bytes.len() ==> {
+        let byte = #[trigger] bytes@[i];
+        b'0' <= byte <= b'9' || b'a' <= byte <= b'f'
+    };
+    assert(actual == expected); // checks lower_hex_rule with check_lower_hex in rest_text_and_body_rules_preserve_parser_limits
+}
+
+pub fn check_keyed_body() {
+    let keyed_refusal = read_idempotent_body(false, true);
+    let unkeyed_refusal = read_idempotent_body(false, false);
+    let json = read_idempotent_body(true, false);
+    assert(keyed_refusal && !unkeyed_refusal && json); // checks body_read_rule with check_keyed_body in rest_text_and_body_rules_preserve_parser_limits
+}
+
+pub fn check_embed_identifier(bytes: &[u8]) {
+    let actual = embed_identifier_valid(bytes);
+    let ghost expected = 1 <= bytes.len() <= 128
+        && forall|i: int| 0 <= i < bytes.len() ==> {
+            let byte = #[trigger] bytes@[i];
+            b'0' <= byte <= b'9' || b'A' <= byte <= b'Z' || b'a' <= byte <= b'z' || byte == b'_' || byte == b'-'
+        };
+    assert(actual == expected); // checks embed_identifier_rule with check_embed_identifier in rest_text_and_body_rules_preserve_parser_limits
 }
 
 }

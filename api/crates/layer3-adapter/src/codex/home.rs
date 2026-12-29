@@ -38,23 +38,6 @@ pub fn checkpoint_exclusions(agents: &[crate::AgentSlot]) -> crate::Result<Vec<S
     Ok(paths.into_iter().collect())
 }
 
-/// Resolve the generated Codex helper roots at archive capture, without changing
-/// the persisted or in-flight checkpoint request. Codex 0.165 uses a sibling
-/// `arg0-linux` directory. Retain support for the exact 0.147 paths as well.
-pub fn checkpoint_archive_exclusions(exclusions: &[String]) -> Vec<String> {
-    let mut paths: BTreeSet<String> = exclusions.iter().cloned().collect();
-    for path in exclusions {
-        let agent_root = path
-            .strip_prefix(".cma/agents/")
-            .and_then(|path| path.strip_suffix("/home/tmp/arg0"))
-            .is_some_and(valid_component);
-        if path == ".codex/tmp/arg0" || agent_root {
-            paths.insert(format!("{path}-linux"));
-        }
-    }
-    paths.into_iter().collect()
-}
-
 /// Render files, links, and requested archives for one Codex home.
 pub fn render_agent_home(
     request: &AgentHomeRequest,

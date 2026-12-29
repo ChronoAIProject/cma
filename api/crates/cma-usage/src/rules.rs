@@ -203,3 +203,17 @@ pub fn completeness_scope(
         Ok(minute_end)
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures predecessor_rule(revision, has_predecessor, result)))]
+pub fn has_expected_predecessor(revision: u64, has_predecessor: bool) -> bool {
+    (revision == 1) != has_predecessor
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_home_limit_rule(configured, deployment, result)))]
+pub fn retained_home_limit(configured: Option<u32>, deployment: u16) -> Option<u32> {
+    match (configured, deployment) {
+        (limit, 0) => limit,
+        (Some(limit), cap) => Some(limit.min(u32::from(cap))),
+        (None, cap) => Some(u32::from(cap)),
+    }
+}

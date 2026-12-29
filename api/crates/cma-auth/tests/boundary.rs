@@ -226,3 +226,94 @@ fn proxy_grants_validate_stored_field_bounds_and_identity() {
         );
     }
 }
+
+#[test]
+fn agent_key_namespaces_are_checked_as_exact_prefixes() {
+    use cma_auth::rules::is_agent_key;
+
+    for accepted in ["nyx_", "nyxid_ag_", "nyx_fixture", "nyxid_ag_fixture"] {
+        assert!(is_agent_key(accepted), "{accepted:?}");
+    }
+    for refused in [
+        "",
+        "nyx",
+        "nyxid_ag",
+        "NYX_fixture",
+        "prefix_nyx_fixture",
+        "nyxid_fixture",
+    ] {
+        assert!(!is_agent_key(refused), "{refused:?}");
+    }
+}
+
+fn subject_record() -> cma_auth::SubjectAuthState {
+    use cma_auth::{profile::Profile, SubjectAuthState};
+    use layer2_core::{Authorization, SubjectId};
+
+    SubjectAuthState::new(
+        SubjectId::new("fixture-owner"),
+        Authorization::none(),
+        Profile::default(),
+        None,
+    )
+}
+
+#[test]
+fn stored_subject_requires_ordered_counters_and_refresh_custody() {
+    use cma_auth::{DurableSubjectTokens, SecretValue, SubjectRefreshLease};
+    use std::time::{Duration, SystemTime};
+
+    let mut state = subject_record();
+    assert!(state.validate().is_ok());
+    state.token_generation = 2;
+    assert!(
+        matches!(state.validate(), Err(StoreError::Malformed(detail))
+        if detail == "subject auth fencing is invalid")
+    );
+    state.revision = 2;
+    assert!(state.validate().is_ok());
+
+    let future = SystemTime::UNIX_EPOCH + Duration::from_secs(3600);
+    state.refresh_lease = Some(SubjectRefreshLease {
+        holder: "fixture-holder".into(),
+        expires_at: future,
+    });
+    assert!(
+        matches!(state.validate(), Err(StoreError::Malformed(detail))
+        if detail == "subject auth fencing is invalid")
+    );
+    state.tokens = Some(DurableSubjectTokens {
+        access_token: SecretValue::new("fixture-token".into()),
+        refresh_token: None,
+        expires_at: future,
+    });
+    assert!(state.validate().is_ok());
+    state.refresh_lease.as_mut().unwrap().expires_at = SystemTime::UNIX_EPOCH;
+    assert!(
+        matches!(state.validate(), Err(StoreError::Malformed(detail))
+        if detail == "subject auth fencing is invalid")
+    );
+}
+
+#[test]
+fn subject_replacement_preserves_refusal_priority_and_advances_once() {
+    let mut state = subject_record();
+    state.revision = 9;
+    assert!(state.validate_replacement(8).is_ok());
+    for previous in [7, 9, 10] {
+        assert!(
+            matches!(state.validate_replacement(previous), Err(StoreError::Malformed(detail))
+            if detail == "subject auth revision must advance once")
+        );
+    }
+    let exhausted = 9_223_372_036_854_775_807;
+    assert!(
+        matches!(state.validate_replacement(exhausted), Err(StoreError::Malformed(detail))
+        if detail == "subject auth counter exhausted")
+    );
+    state.incarnation = "  ".into();
+    assert!(
+        matches!(state.validate_replacement(exhausted), Err(StoreError::Malformed(detail))
+        if detail == "subject auth fencing is invalid")
+    );
+}

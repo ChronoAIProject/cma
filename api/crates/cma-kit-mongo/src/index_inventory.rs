@@ -19,13 +19,12 @@ pub async fn read_if_present(
     database: &Database,
     collection: &str,
 ) -> Result<Option<Document>, &'static str> {
-    let response = database
-        .run_command(doc! {
-            "listIndexes": collection,
-            "cursor": {"batchSize": 64},
-            "maxTimeMS": 5000_i32,
-        })
-        .await;
+    let plan = rules::list_indexes_plan(collection);
+    let mut command = Document::new();
+    command.insert(plan.command, plan.collection);
+    command.insert("cursor", doc! {"batchSize": plan.batch_size});
+    command.insert("maxTimeMS", plan.max_time_ms);
+    let response = database.run_command(command).await;
     rules::inventory_reply(response.map_err(|error| match error.kind.as_ref() {
         ErrorKind::Command(command) => Some(command.code),
         _ => None,
@@ -69,7 +68,7 @@ pub fn strict_missing(
         .iter()
         .map(|index| (index.get_str("name").ok(), index.contains_key("collation")))
         .collect();
-    let missing = rules::strict_index(&collations, |(position, probe)| {
+    let verdict = rules::strict_index(&collations, |(position, probe)| {
         let index = &existing[position];
         match probe {
             Probe::Name => index.get("name") == desired.get("name"),
@@ -79,12 +78,9 @@ pub fn strict_missing(
             ),
             Probe::Options => same_options(index, desired),
         }
-    })?;
-    if missing {
-        Ok(vec![desired.clone()])
-    } else {
-        Ok(Vec::new())
-    }
+    });
+    let selected = rules::pending_index(verdict, desired)?;
+    Ok(selected.into_iter().cloned().collect())
 }
 
 // formal: core — Require two present key documents with equal fields in order. | BSON boundary | Borrow each document's ordered fields and use BSON field-value equality at the supplied positions. | index_inventory::rules::ordered_keys

@@ -65,7 +65,7 @@ where
         let is_json = is_json_content_type(request.headers());
         // Unkeyed requests retain Axum's content-type-first rejection. A keyed
         // refusal still needs the raw bytes so its fingerprint can be replayed.
-        if !is_json && !request.headers().contains_key(IDEMPOTENCY_KEY) {
+        if !crate::read_idempotent_body(is_json, request.headers().contains_key(IDEMPOTENCY_KEY)) {
             return Err(BodyProblem::missing_json_content_type());
         }
         let bytes = Bytes::from_request(request, state).await.map_err(|error| {
@@ -153,7 +153,10 @@ where
             parts.method == axum::http::Method::POST,
             matches!(parts.uri.path(), "/api/v1/sandboxes" | "/api/v1/agents"),
             parts.uri.query().is_some(),
-            parts.extensions.get::<Arc<dyn super::creation_outcomes::Backend>>().is_some(),
+            parts
+                .extensions
+                .get::<Arc<dyn super::creation_outcomes::Backend>>()
+                .is_some(),
         ) {
             return Err(IdempotencyProblem::Invalid);
         }

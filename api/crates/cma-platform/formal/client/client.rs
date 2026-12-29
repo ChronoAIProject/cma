@@ -280,4 +280,63 @@ pub fn check_sandbox_capacity() {
     assert(accepted is None);
 }
 
+fn example_policy() -> (policy: cma_platform::budget::BudgetPolicy)
+    ensures
+        policy.input_token_units == 2,
+        policy.output_token_units == 3,
+        policy.max_unobserved_units == 4,
+        policy.turn_limit == 30,
+        policy.usage_timeout_seconds == 10,
+{
+    cma_platform::budget::BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".to_string(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    }
+}
+
+pub fn check_value_usage() {
+    let policy = example_policy();
+    let actual = policy.value_usage(2, 3);
+    assert(actual == Ok(13)); // checks budget::value_usage_rule as value_usage with check_value_usage in budget_value_and_headroom_preserve_exact_limits
+}
+
+pub fn check_turn_headroom() {
+    let policy = example_policy();
+    let actual = policy.require_turn_headroom(26);
+    assert(actual == Err(cma_platform::budget::BudgetError::TurnExhausted)); // checks budget::headroom_rule as turn_headroom with check_turn_headroom in budget_value_and_headroom_preserve_exact_limits
+}
+
+pub fn check_cloud_policy() {
+    let cloud = cma_platform::budget::CloudSpendPolicy { run_rate_units_per_day: 1, max_observation_age_seconds: 0 };
+    let actual = cloud.validate();
+    assert(actual == Err(cma_platform::budget::BudgetError::InvalidPolicy)); // checks budget::platform::cloud_policy_rule as cloud_policy with check_cloud_policy in budget_levels_preserve_order_rounding_and_reserve
+}
+
+pub fn check_platform_levels() {
+    use cma_platform::budget::{PlatformBudgetPolicy, SpendLevels};
+    let policy = PlatformBudgetPolicy {
+        period_cap: 101, period_start: String::new(), period_end: String::new(),
+        warning_percent: 80, stop_percent: 90, protected_reserve: 4,
+        lag_allowance: 3, cloud: None,
+    };
+    let actual = policy.levels();
+    assert(actual == Ok(SpendLevels { warning: 80, stop: 90, disposable: 83 })); // checks budget::platform::platform_levels_rule as platform_levels with check_platform_levels in budget_levels_preserve_order_rounding_and_reserve
+}
+
+pub fn check_platform_values() {
+    use cma_platform::budget::{validate_platform_values, BudgetError, PlatformBudgetPolicy};
+    let policy = PlatformBudgetPolicy {
+        period_cap: 101, period_start: String::new(), period_end: String::new(),
+        warning_percent: 90, stop_percent: 90, protected_reserve: 4, lag_allowance: 3, cloud: None,
+    };
+    let actual = validate_platform_values(&policy);
+    assert(actual == Err(BudgetError::InvalidPolicy)); // checks budget::platform::platform_values_rule as platform_values with check_platform_values in budget_levels_preserve_order_rounding_and_reserve
+}
+
 }

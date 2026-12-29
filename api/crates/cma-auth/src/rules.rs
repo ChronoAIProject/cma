@@ -157,3 +157,12 @@ pub fn proxy_grant_lengths_are_valid(
         && incarnation > 0
         && incarnation <= 256
 }
+
+/// Classify the established agent-key namespaces before provider verification.
+// Rule — Only the two registered byte prefixes classify a presented credential as an agent key.
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures allowed == agent_key_prefix_rule(value.spec_bytes())))]
+pub fn is_agent_key(value: &str) -> bool {
+    let original = [b'n', b'y', b'x', b'_'];
+    let versioned = [b'n', b'y', b'x', b'i', b'd', b'_', b'a', b'g', b'_'];
+    value.as_bytes().starts_with(&original) || value.as_bytes().starts_with(&versioned)
+}

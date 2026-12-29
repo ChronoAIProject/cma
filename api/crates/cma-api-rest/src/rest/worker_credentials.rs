@@ -72,15 +72,7 @@ async fn classify(
         );
     }
     let digest = match body {
-        Ok(Json(body))
-            if body.sha256.len() == 64
-                && body
-                    .sha256
-                    .bytes()
-                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) =>
-        {
-            body.sha256
-        }
+        Ok(Json(body)) if super::creation_outcomes::lower_hex(&body.sha256, 64) => body.sha256,
         _ => {
             return failure(
                 StatusCode::BAD_REQUEST,

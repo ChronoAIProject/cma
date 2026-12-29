@@ -1,7 +1,7 @@
 --- a/src/runtime.rs
 +++ b/src/runtime.rs
-@@ -23,3 +23,3 @@
-     pub fn is_running(&self) -> bool {
--        state::is_running(self.state.as_str().as_bytes())
-+        !state::is_running(self.state.as_str().as_bytes())
+@@ -27,3 +27,3 @@
+         let observed = self.state.as_str();
+-        state::is_running(observed.as_bytes())
++        !state::is_running(observed.as_bytes())
      }

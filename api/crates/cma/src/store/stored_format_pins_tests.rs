@@ -58,6 +58,7 @@ pub(super) use {tags, verify_tags};
 
 mod lifecycle_tests;
 mod sandbox_tests;
+pub(super) mod workspace_tests;
 
 #[track_caller]
 fn check_fragment<T>(label: &str, value: &T, fixture: &Document)

@@ -1,5 +1,7 @@
 //! Exact allocated resource-time quantities and their stored representation.
 
+use crate::range::Range;
+
 #[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
@@ -89,4 +91,46 @@ pub enum UsageError {
         error("usage observation conflicts with recorded ownership or sequence")
     )]
     Conflict,
+}
+
+/// The retained home's requested capacity and durable attachment state.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct HomeObservation {
+    pub has_receipt: bool,
+    pub released: bool,
+    pub capacity_gib: u32,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_allocation_rule(terminal, has_runtime, cpu_millis, memory_mib, home, &result)))]
+pub fn observed_allocation(
+    terminal: bool,
+    has_runtime: bool,
+    cpu_millis: u32,
+    memory_mib: u32,
+    home: Option<HomeObservation>,
+) -> Allocation {
+    let running = has_runtime && !terminal;
+    let disk_gib = match home {
+        Some(home) if home.has_receipt && !home.released => home.capacity_gib,
+        _ => 0,
+    };
+    Allocation {
+        running,
+        cpu_millis: if running { cpu_millis } else { 0 },
+        memory_mib: if running { memory_mib } else { 0 },
+        disk_gib,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures usage_within_rule(allocation, stored, query, result)))]
+pub fn usage_within(
+    allocation: &Allocation,
+    stored: Range,
+    query: Range,
+) -> Result<UsageTotals, UsageError> {
+    if query.from > query.to {
+        return Err(UsageError::InvalidTime);
+    }
+    allocation.usage(stored.intersect(query).seconds())
 }

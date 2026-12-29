@@ -74,8 +74,8 @@ text = "Launch the bridge as a process for a selected Codex Agent through the pr
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
-text = "Use layer3-adapter for the provider process plan and layer4-runtime for process supervision."
-instead = ["layer3-adapter", "layer4-runtime"]
+text = "Use layer3-adapter for the provider process plan and cma-runtime for process supervision."
+instead = ["layer3-adapter", "cma-runtime"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"

@@ -114,4 +114,23 @@ pub open spec fn completeness_scope_rule(minute: u64, start: u64, end: u64, resu
     }
 }
 
+pub open spec fn predecessor_rule(revision: u64, has_predecessor: bool, result: bool) -> bool {
+    &&& (revision == 1 ==> (result <==> !has_predecessor))
+    &&& (revision != 1 ==> (result <==> has_predecessor))
+}
+
+pub open spec fn retained_home_limit_rule(configured: Option<u32>, deployment: u16, result: Option<u32>) -> bool {
+    if deployment == 0 {
+        result == configured
+    } else {
+        match result {
+            Some(limit) => limit <= deployment && match configured {
+                Some(configured) => limit <= configured && (limit == configured || limit == deployment),
+                None => limit == deployment,
+            },
+            None => false,
+        }
+    }
+}
+
 }

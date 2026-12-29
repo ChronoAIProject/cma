@@ -1,20 +1,33 @@
 //! Model budget settings and accounting units supplied by operators.
 
-use serde::{Deserialize, Serialize};
-
+#[cfg(not(verus_keep_ghost))]
 use crate::SubjectId;
+#[cfg(not(verus_keep_ghost))]
+use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("budget/policy_spec.rs");
 
 mod platform;
+#[cfg(not(verus_keep_ghost))]
 mod request_model;
+#[cfg(not(verus_keep_ghost))]
 mod timezone;
-pub use timezone::owner_day_timezones;
+#[cfg(verus_keep_ghost)]
+pub use platform::validate_platform_values;
 pub use platform::{CloudSpendPolicy, PlatformBudgetPolicy, SpendLevels};
+#[cfg(not(verus_keep_ghost))]
 pub use request_model::{ModelRequest, RequestModelPolicy};
+#[cfg(not(verus_keep_ghost))]
+pub use timezone::owner_day_timezones;
 
 /// Exact accounting units. Their valuation is configured privately by an operator.
 /// There is deliberately no built-in price, allowance or currency conversion.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct BudgetPolicy {
     pub owner_day_limit: u64,
     pub turn_limit: u64,
@@ -27,6 +40,7 @@ pub struct BudgetPolicy {
 }
 
 impl BudgetPolicy {
+    #[cfg(not(verus_keep_ghost))]
     pub fn validate(&self) -> Result<(), BudgetError> {
         let values = [
             self.owner_day_limit,
@@ -50,6 +64,7 @@ impl BudgetPolicy {
         Ok(())
     }
 
+    #[cfg(not(verus_keep_ghost))]
     pub fn day(&self, now: u64) -> Result<u64, BudgetError> {
         let date = self.zoned(now)?.date();
         let month =
@@ -63,6 +78,7 @@ impl BudgetPolicy {
     }
 
     /// The start of the next accounting day, as seconds since the Unix epoch.
+    #[cfg(not(verus_keep_ghost))]
     pub fn next_reset_at(&self, now: u64) -> Result<u64, BudgetError> {
         let current = self.zoned(now)?;
         let zone = current.time_zone();
@@ -84,6 +100,7 @@ impl BudgetPolicy {
         u64::try_from(reset.as_second()).map_err(|_| BudgetError::Unavailable)
     }
 
+    #[cfg(not(verus_keep_ghost))]
     fn zoned(&self, now: u64) -> Result<jiff::Zoned, BudgetError> {
         let zone = timezone::resolve(&self.day_timezone).ok_or(BudgetError::Unavailable)?;
         Ok(
@@ -93,18 +110,24 @@ impl BudgetPolicy {
         )
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures value_usage_rule(self, input, output, result)))]
     pub fn value_usage(&self, input: u64, output: u64) -> Result<u64, BudgetError> {
-        input
+        let input_units = input
             .checked_mul(self.input_token_units)
-            .and_then(|input| {
-                output
-                    .checked_mul(self.output_token_units)
-                    .and_then(|output| input.checked_add(output))
-            })
-            .filter(|value| *value <= i64::MAX as u64)
-            .ok_or(BudgetError::Unavailable)
+            .ok_or(BudgetError::Unavailable)?;
+        let output_units = output
+            .checked_mul(self.output_token_units)
+            .ok_or(BudgetError::Unavailable)?;
+        let valued = input_units
+            .checked_add(output_units)
+            .ok_or(BudgetError::Unavailable)?;
+        if valued > i64::MAX as u64 {
+            return Err(BudgetError::Unavailable);
+        }
+        Ok(valued)
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures headroom_rule(self, observed, result)))]
     pub fn require_turn_headroom(&self, observed: u64) -> Result<(), BudgetError> {
         match observed.checked_add(self.max_unobserved_units) {
             Some(liability) if liability < self.turn_limit => Ok(()),
@@ -115,6 +138,7 @@ impl BudgetPolicy {
 
 /// Explicit owner scope supports isolated production verification. An absent
 /// policy leaves the existing admission contract in force during rollout.
+#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BudgetSettings {
@@ -129,6 +153,7 @@ pub struct BudgetSettings {
     pub request_models: Vec<RequestModelPolicy>,
 }
 
+#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OwnerBudgetPolicy {
@@ -136,6 +161,7 @@ pub struct OwnerBudgetPolicy {
     pub policy: BudgetPolicy,
 }
 
+#[cfg(not(verus_keep_ghost))]
 impl BudgetSettings {
     /// Only this empty shape can be omitted for strict pre-budget readers.
     /// Disabled policies with retained values still require compatible readers.
@@ -195,18 +221,23 @@ impl BudgetSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    derive(Serialize, Deserialize, thiserror::Error)
+)]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum BudgetError {
-    #[error("owner budget is exhausted")]
+    #[cfg_attr(not(verus_keep_ghost), error("owner budget is exhausted"))]
     OwnerExhausted,
-    #[error("turn budget is exhausted")]
+    #[cfg_attr(not(verus_keep_ghost), error("turn budget is exhausted"))]
     TurnExhausted,
-    #[error("budget usage is unavailable")]
+    #[cfg_attr(not(verus_keep_ghost), error("budget usage is unavailable"))]
     Unavailable,
-    #[error("budget policy is invalid")]
+    #[cfg_attr(not(verus_keep_ghost), error("budget policy is invalid"))]
     InvalidPolicy,
-    #[error("platform spend limit is reached")]
+    #[cfg_attr(not(verus_keep_ghost), error("platform spend limit is reached"))]
     PlatformExhausted,
 }
 

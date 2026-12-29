@@ -326,7 +326,7 @@ mod operator;
 
 #[test]
 fn budget_levels_preserve_order_rounding_and_reserve() {
-    use cma_platform::budget::{BudgetError, PlatformBudgetPolicy, SpendLevels};
+    use cma_platform::budget::{BudgetError, CloudSpendPolicy, PlatformBudgetPolicy, SpendLevels};
     let mut policy = PlatformBudgetPolicy {
         period_cap: 101,
         period_start: "1970-01-01T00:00:07Z".into(),
@@ -350,6 +350,15 @@ fn budget_levels_preserve_order_rounding_and_reserve() {
     assert_eq!(policy.period_bounds(), Err(BudgetError::InvalidPolicy));
     policy.protected_reserve = 87;
     assert_eq!(policy.levels(), Err(BudgetError::InvalidPolicy));
+    policy.period_end = "1970-01-01T00:00:08Z".into();
+    policy.protected_reserve = 4;
+    policy.warning_percent = 0;
+    assert_eq!(policy.validate(), Err(BudgetError::InvalidPolicy));
+    let cloud = CloudSpendPolicy {
+        run_rate_units_per_day: 1,
+        max_observation_age_seconds: 0,
+    };
+    assert_eq!(cloud.validate(), Err(BudgetError::InvalidPolicy));
 }
 
 #[test]
@@ -551,4 +560,33 @@ fn sandbox_capacity_reports_the_first_invalid_field() {
     );
     content.workspace_profiles[0].revision = 1;
     assert_eq!(content.validate(bounds), Ok(()));
+}
+
+#[test]
+fn budget_value_and_headroom_preserve_exact_limits() {
+    use cma_platform::budget::{BudgetError, BudgetPolicy};
+    let policy = BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".into(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    };
+    assert_eq!(policy.value_usage(2, 3), Ok(13));
+    assert_eq!(
+        policy.value_usage(u64::MAX, 3),
+        Err(BudgetError::Unavailable)
+    );
+    assert_eq!(policy.require_turn_headroom(25), Ok(()));
+    assert_eq!(
+        policy.require_turn_headroom(26),
+        Err(BudgetError::TurnExhausted)
+    );
+    assert_eq!(
+        policy.require_turn_headroom(u64::MAX),
+        Err(BudgetError::TurnExhausted)
+    );
 }

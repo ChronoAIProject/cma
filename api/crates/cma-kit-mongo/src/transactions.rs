@@ -41,12 +41,18 @@ pub fn is_transaction_write_conflict(error: &Error) -> bool {
 /// An abort is acknowledged only with an unqualified success reply.
 // formal: core — Refuse even empty error metadata and require a numeric BSON one. | transactions::rules::abort_acknowledged
 pub fn acknowledged_abort_reply(reply: &Document) -> bool {
-    let numeric_success = matches!(reply.get("ok"), Some(Bson::Int32(1) | Bson::Int64(1)))
-        || matches!(reply.get("ok"), Some(Bson::Double(value)) if *value == 1.0);
+    use rules::AbortReplyValue;
+
+    let value = match reply.get("ok") {
+        Some(Bson::Int32(value)) => AbortReplyValue::Int32(*value),
+        Some(Bson::Int64(value)) => AbortReplyValue::Int64(*value),
+        Some(Bson::Double(value)) => AbortReplyValue::DoubleBits(value.to_bits()),
+        _ => AbortReplyValue::Other,
+    };
     rules::abort_acknowledged(
         reply.contains_key("writeConcernError"),
         reply.contains_key("errorLabels"),
-        numeric_success,
+        value,
     )
 }
 

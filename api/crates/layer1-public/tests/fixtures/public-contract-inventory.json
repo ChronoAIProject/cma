@@ -4,7 +4,7 @@
   "operations": {
     "GET /api/v2/agents/{agent_id}/command-reviews": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/command_review.rs# Owners read bounded pages of parked response commands through current resource authorization.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/command_review.rs# Owners read bounded pages of parked response commands through current resource authorization.",
       "required_problems": [
         "authentication_required",
         "invalid_command_review_page",
@@ -226,12 +226,12 @@
     },
     "DELETE /api/v1/responses/{response_id}": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/mod.rs# Public handler and typed error projection define the operation contract.",
+      "source": "api/crates/cma-api-conversation/src/responses/mod.rs# Public handler and typed error projection define the operation contract.",
       "required_problems": [
         "not_authenticated",
         "responses_field_unsupported"
       ],
-      "unsupported_success": "api/crates/layer1-public/src/responses/retrieve.rs# Delete always calls field_refusal(delete); durable Agent history cannot be deleted as a separate Response resource."
+      "unsupported_success": "api/crates/cma-api-conversation/src/responses/retrieve.rs# Delete always calls field_refusal(delete); durable Agent history cannot be deleted as a separate Response resource."
     },
     "DELETE /api/v1/sandboxes/{id}": {
       "classification": "openapi",
@@ -504,7 +504,7 @@
     },
     "GET /api/v1/agents/{id}/terminal": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/pty/mod.rs# Public handler and typed error projection define the operation contract.",
+      "source": "api/crates/cma-api-tools/src/pty/mod.rs# Public handler and typed error projection define the operation contract.",
       "required_problems": [
         "agent_not_found",
         "capability_unsupported",
@@ -512,7 +512,7 @@
         "instance_service_unavailable",
         "not_authenticated"
       ],
-      "unsupported_success": "api/crates/layer1-public/src/pty/mod.rs# The terminal handler always returns capability_unsupported after successful ownership lookup; terminal attachment is not implemented."
+      "unsupported_success": "api/crates/cma-api-tools/src/pty/mod.rs# The terminal handler always returns capability_unsupported after successful ownership lookup; terminal attachment is not implemented."
     },
     "GET /api/v1/agents/{id}/transcript": {
       "classification": "openapi",
@@ -540,7 +540,7 @@
     },
     "GET /api/v1/agui/agents/{id}/sandbox": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/agui/mod.rs# Public handler and typed error projection define the operation contract.",
+      "source": "api/crates/cma-api-conversation/src/agui/mod.rs# Public handler and typed error projection define the operation contract.",
       "required_problems": [
         "forbidden",
         "instance_service_unavailable",
@@ -550,12 +550,12 @@
     },
     "GET /api/v1/agui/capabilities": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/agui/mod.rs# Public handler and typed error projection define the operation contract.",
+      "source": "api/crates/cma-api-conversation/src/agui/mod.rs# Public handler and typed error projection define the operation contract.",
       "required_problems": []
     },
     "GET /api/v1/agui/events": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/agui/mod.rs# Public handler and typed error projection define the operation contract. Typed retained-output availability is additive and derived before redaction; strict Agent Events v2 consumers opt in with Prefer: cma-retained-output. Agent turn failures use the fixed public_agent_turn_failure allowlist; unknown retained classes map to agent_turn_failed.",
+      "source": "api/crates/cma-api-conversation/src/agui/mod.rs# Public handler and typed error projection define the operation contract. Typed retained-output availability is additive and derived before redaction; strict Agent Events v2 consumers opt in with Prefer: cma-retained-output. Agent turn failures use the fixed public_agent_turn_failure allowlist; unknown retained classes map to agent_turn_failed.",
       "required_problems": [
         "cursor_beyond_end",
         "forbidden",
@@ -577,14 +577,14 @@
         "sandbox_retired"
       ],
       "unreachable_protocol_failures": {
-        "provisioning_timeout": "api/crates/layer1-public/src/agui/replay.rs# GET replay does not perform readiness admission; provisioning_timeout belongs to initiating requests, not durable AgentLog projection.",
-        "response_unavailable": "api/crates/layer1-public/src/agui/replay.rs# A failed following read ends AG-UI silently; fixed response_unavailable is emitted only by the Responses stream projection.",
+        "provisioning_timeout": "api/crates/cma-api-conversation/src/agui/replay.rs# GET replay does not perform readiness admission; provisioning_timeout belongs to initiating requests, not durable AgentLog projection.",
+        "response_unavailable": "api/crates/cma-api-conversation/src/agui/replay.rs# A failed following read ends AG-UI silently; fixed response_unavailable is emitted only by the Responses stream projection.",
         "input_not_written": "api/crates/layer2-core/src/sandbox/agent_failure_projection.rs# Retained input_not_written failures project as agent_turn_failed. The internal send disposition and no-replay policy remain unchanged."
       }
     },
     "GET /api/v1/agui/launches/{id}/events": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/agui/mod.rs# Public handler and typed error projection define the operation contract.",
+      "source": "api/crates/cma-api-conversation/src/agui/mod.rs# Public handler and typed error projection define the operation contract.",
       "required_problems": [
         "cursor_beyond_end",
         "invalid_launch_event_query",
@@ -595,12 +595,12 @@
     },
     "GET /api/v1/conformance": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/rest/mod.rs# Public handler and typed error projection define the operation contract.",
+      "source": "api/crates/cma-api-rest/src/rest/mod.rs# Public handler and typed error projection define the operation contract.",
       "required_problems": []
     },
     "GET /api/v1/conversations/{id}": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/mod.rs# Public handler and typed error projection define the operation contract.",
+      "source": "api/crates/cma-api-conversation/src/responses/mod.rs# Public handler and typed error projection define the operation contract.",
       "required_problems": [
         "conversation_not_found",
         "forbidden",
@@ -610,7 +610,7 @@
     },
     "GET /api/v1/conversations/{id}/items": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/mod.rs# Public handler and typed error projection define the operation contract.",
+      "source": "api/crates/cma-api-conversation/src/responses/mod.rs# Public handler and typed error projection define the operation contract.",
       "required_problems": [
         "conversation_not_found",
         "forbidden",
@@ -695,7 +695,7 @@
     },
     "GET /api/v1/responses/{response_id}": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/mod.rs# Public handler and typed error projection define the operation contract. Agent turn failures use the fixed public_agent_turn_failure allowlist; unknown retained classes map to agent_turn_failed.",
+      "source": "api/crates/cma-api-conversation/src/responses/mod.rs# Public handler and typed error projection define the operation contract. Agent turn failures use the fixed public_agent_turn_failure allowlist; unknown retained classes map to agent_turn_failed.",
       "required_problems": [
         "forbidden",
         "instance_service_unavailable",
@@ -707,14 +707,14 @@
         "agent_turn_failed"
       ],
       "unreachable_protocol_failures": {
-        "agent_deleted": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Deleted is not converted into a ResponseError.",
-        "failed": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Failed is not converted into a ResponseError.",
-        "operator": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Operator is not converted into a ResponseError.",
-        "owner": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Owner is not converted into a ResponseError.",
-        "provisioning_timeout": "api/crates/layer1-public/src/responses/stream.rs# provisioning_timeout creates a failure frame during POST readiness admission; retrieval has no readiness wait or persisted timeout failure.",
-        "response_unavailable": "api/crates/layer1-public/src/responses/retrieve.rs# GET read failures return typed HTTP refusals; fixed response_unavailable is only produced by the admitted POST stream.",
-        "runtime_lost": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::RuntimeLost is not converted into a ResponseError.",
-        "sandbox_retired": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::SandboxRetired is not converted into a ResponseError.",
+        "agent_deleted": "api/crates/cma-api-conversation/src/responses/retrieve.rs# Response errors project TurnFailed only; Deleted is not converted into a ResponseError.",
+        "failed": "api/crates/cma-api-conversation/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Failed is not converted into a ResponseError.",
+        "operator": "api/crates/cma-api-conversation/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Operator is not converted into a ResponseError.",
+        "owner": "api/crates/cma-api-conversation/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Owner is not converted into a ResponseError.",
+        "provisioning_timeout": "api/crates/cma-api-conversation/src/responses/stream.rs# provisioning_timeout creates a failure frame during POST readiness admission; retrieval has no readiness wait or persisted timeout failure.",
+        "response_unavailable": "api/crates/cma-api-conversation/src/responses/retrieve.rs# GET read failures return typed HTTP refusals; fixed response_unavailable is only produced by the admitted POST stream.",
+        "runtime_lost": "api/crates/cma-api-conversation/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::RuntimeLost is not converted into a ResponseError.",
+        "sandbox_retired": "api/crates/cma-api-conversation/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::SandboxRetired is not converted into a ResponseError.",
         "input_not_written": "api/crates/layer2-core/src/sandbox/agent_failure_projection.rs# Retained input_not_written failures project as agent_turn_failed. The internal send disposition and no-replay policy remain unchanged."
       }
     },
@@ -1336,7 +1336,7 @@
     },
     "POST /api/v1/agui/run/receipt": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/agui/run.rs# Current authorization and the exact original input identify a retained command without admission.",
+      "source": "api/crates/cma-api-conversation/src/agui/run.rs# Current authorization and the exact original input identify a retained command without admission.",
       "required_problems": [
         "thread_not_found",
         "not_authenticated"
@@ -1344,7 +1344,7 @@
     },
     "POST /api/v1/agui/run": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/agui/mod.rs# Public handler and typed error projection define the operation contract. Agent turn failures use the fixed public_agent_turn_failure allowlist; unknown retained classes map to agent_turn_failed.",
+      "source": "api/crates/cma-api-conversation/src/agui/mod.rs# Public handler and typed error projection define the operation contract. Agent turn failures use the fixed public_agent_turn_failure allowlist; unknown retained classes map to agent_turn_failed.",
       "required_problems": [
         "agent_approval_not_pending",
         "agent_command_observation_timeout",
@@ -1368,21 +1368,21 @@
         "sandbox_retired"
       ],
       "unreachable_protocol_failures": {
-        "agent_deleted": "api/crates/layer1-public/src/agui/replay.rs# Following::queue ends an admitted run at its first terminal turn or Stopped event. Core deletion requires Stopped or Failed, and startup failure cannot follow run admission, so a later Deleted event cannot be the admitted run's terminal outcome.",
-        "provisioning_timeout": "api/crates/layer1-public/src/conversation/commands.rs# Unbound readiness observation timeout is HTTP agent_command_observation_timeout and cannot invent a failed turn.",
-        "response_unavailable": "api/crates/layer1-public/src/responses/stream.rs# Loss of current read or authorization evidence closes the stream without fabricating a durable outcome.",
+        "agent_deleted": "api/crates/cma-api-conversation/src/agui/replay.rs# Following::queue ends an admitted run at its first terminal turn or Stopped event. Core deletion requires Stopped or Failed, and startup failure cannot follow run admission, so a later Deleted event cannot be the admitted run's terminal outcome.",
+        "provisioning_timeout": "api/crates/cma-api-rest/src/conversation/commands.rs# Unbound readiness observation timeout is HTTP agent_command_observation_timeout and cannot invent a failed turn.",
+        "response_unavailable": "api/crates/cma-api-conversation/src/responses/stream.rs# Loss of current read or authorization evidence closes the stream without fabricating a durable outcome.",
         "input_not_written": "api/crates/layer2-core/src/sandbox/agent_failure_projection.rs# Retained input_not_written failures project as agent_turn_failed. The internal send disposition and no-replay policy remain unchanged."
       },
       "unreachable_problems": {
-        "agent_capability_unsupported": "api/crates/layer1-public/src/conversation/commands/errors.rs# Common admission rejects an Agent without Conversation as agent_not_ready; later worker capability refusal is a committed agent_command_execution_failed.",
-        "agent_delivery_ambiguous": "api/crates/layer1-public/src/conversation/commands.rs# A retained dispatch binding opens the original turn stream while the common command stays unresolved; ambiguous runtime delivery is not fabricated as an HTTP failure.",
-        "sandbox_checkpoint_in_progress": "api/crates/layer1-public/src/conversation/commands.rs# Ordinary input reserves queued work during checkpoint; the observer can return agent_command_observation_timeout while the receipt remains retained.",
-        "provisioning_timeout": "api/crates/layer1-public/src/conversation/commands.rs# The common worker owns readiness; HTTP observation reports agent_command_observation_timeout with its retained receipt."
+        "agent_capability_unsupported": "api/crates/cma-api-rest/src/conversation/commands/errors.rs# Common admission rejects an Agent without Conversation as agent_not_ready; later worker capability refusal is a committed agent_command_execution_failed.",
+        "agent_delivery_ambiguous": "api/crates/cma-api-rest/src/conversation/commands.rs# A retained dispatch binding opens the original turn stream while the common command stays unresolved; ambiguous runtime delivery is not fabricated as an HTTP failure.",
+        "sandbox_checkpoint_in_progress": "api/crates/cma-api-rest/src/conversation/commands.rs# Ordinary input reserves queued work during checkpoint; the observer can return agent_command_observation_timeout while the receipt remains retained.",
+        "provisioning_timeout": "api/crates/cma-api-rest/src/conversation/commands.rs# The common worker owns readiness; HTTP observation reports agent_command_observation_timeout with its retained receipt."
       }
     },
     "POST /api/v1/conversations": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/mod.rs# Public handler and typed error projection define the operation contract.",
+      "source": "api/crates/cma-api-conversation/src/responses/mod.rs# Public handler and typed error projection define the operation contract.",
       "required_problems": [
         "agent_limit_reached",
         "forbidden",
@@ -1464,7 +1464,7 @@
     },
     "POST /api/v1/responses": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/mod.rs# Public handler and typed error projection define the operation contract. Agent turn failures use the fixed public_agent_turn_failure allowlist; unknown retained classes map to agent_turn_failed.",
+      "source": "api/crates/cma-api-conversation/src/responses/mod.rs# Public handler and typed error projection define the operation contract. Agent turn failures use the fixed public_agent_turn_failure allowlist; unknown retained classes map to agent_turn_failed.",
       "required_problems": [
         "agent_command_observation_timeout",
         "agent_not_ready",
@@ -1483,31 +1483,31 @@
         "agent_turn_failed"
       ],
       "unreachable_protocol_failures": {
-        "agent_deleted": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Deleted is not converted into a ResponseError.",
-        "failed": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Failed is not converted into a ResponseError.",
-        "operator": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Operator is not converted into a ResponseError.",
-        "owner": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Owner is not converted into a ResponseError.",
-        "runtime_lost": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::RuntimeLost is not converted into a ResponseError.",
-        "sandbox_retired": "api/crates/layer1-public/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::SandboxRetired is not converted into a ResponseError.",
-        "provisioning_timeout": "api/crates/layer1-public/src/conversation/commands.rs# Unbound readiness observation timeout is HTTP agent_command_observation_timeout and cannot invent a failed turn.",
-        "response_unavailable": "api/crates/layer1-public/src/responses/stream.rs# Loss of current read or authorization evidence closes the stream without fabricating a durable outcome.",
+        "agent_deleted": "api/crates/cma-api-conversation/src/responses/retrieve.rs# Response errors project TurnFailed only; Deleted is not converted into a ResponseError.",
+        "failed": "api/crates/cma-api-conversation/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Failed is not converted into a ResponseError.",
+        "operator": "api/crates/cma-api-conversation/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Operator is not converted into a ResponseError.",
+        "owner": "api/crates/cma-api-conversation/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::Owner is not converted into a ResponseError.",
+        "runtime_lost": "api/crates/cma-api-conversation/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::RuntimeLost is not converted into a ResponseError.",
+        "sandbox_retired": "api/crates/cma-api-conversation/src/responses/retrieve.rs# Response errors project TurnFailed only; Stopped with AgentStopReason::SandboxRetired is not converted into a ResponseError.",
+        "provisioning_timeout": "api/crates/cma-api-rest/src/conversation/commands.rs# Unbound readiness observation timeout is HTTP agent_command_observation_timeout and cannot invent a failed turn.",
+        "response_unavailable": "api/crates/cma-api-conversation/src/responses/stream.rs# Loss of current read or authorization evidence closes the stream without fabricating a durable outcome.",
         "input_not_written": "api/crates/layer2-core/src/sandbox/agent_failure_projection.rs# Retained input_not_written failures project as agent_turn_failed. The internal send disposition and no-replay policy remain unchanged."
       },
       "unreachable_problems": {
-        "agent_capability_unsupported": "api/crates/layer1-public/src/conversation/commands/errors.rs# Common admission rejects an Agent without Conversation as agent_not_ready; later worker capability refusal is a committed agent_command_execution_failed.",
-        "agent_delivery_ambiguous": "api/crates/layer1-public/src/conversation/commands.rs# A retained dispatch binding opens the original turn stream while the common command stays unresolved; ambiguous runtime delivery is not fabricated as an HTTP failure.",
-        "sandbox_checkpoint_in_progress": "api/crates/layer1-public/src/conversation/commands.rs# Ordinary input reserves queued work during checkpoint; the observer can return agent_command_observation_timeout while the receipt remains retained.",
-        "response_in_progress": "api/crates/layer1-public/src/responses/create.rs# Legacy AfterTurn input reserves a queued command; its predecessor is checked when its own execution lane is acquired."
+        "agent_capability_unsupported": "api/crates/cma-api-rest/src/conversation/commands/errors.rs# Common admission rejects an Agent without Conversation as agent_not_ready; later worker capability refusal is a committed agent_command_execution_failed.",
+        "agent_delivery_ambiguous": "api/crates/cma-api-rest/src/conversation/commands.rs# A retained dispatch binding opens the original turn stream while the common command stays unresolved; ambiguous runtime delivery is not fabricated as an HTTP failure.",
+        "sandbox_checkpoint_in_progress": "api/crates/cma-api-rest/src/conversation/commands.rs# Ordinary input reserves queued work during checkpoint; the observer can return agent_command_observation_timeout while the receipt remains retained.",
+        "response_in_progress": "api/crates/cma-api-conversation/src/responses/create.rs# Legacy AfterTurn input reserves a queued command; its predecessor is checked when its own execution lane is acquired."
       }
     },
     "POST /api/v1/responses/{response_id}/cancel": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/mod.rs# Public handler and typed error projection define the operation contract.",
+      "source": "api/crates/cma-api-conversation/src/responses/mod.rs# Public handler and typed error projection define the operation contract.",
       "required_problems": [
         "not_authenticated",
         "responses_field_unsupported"
       ],
-      "unsupported_success": "api/crates/layer1-public/src/responses/retrieve.rs# Cancel always calls field_refusal(background); background execution and cancellation are outside the supported Responses subset."
+      "unsupported_success": "api/crates/cma-api-conversation/src/responses/retrieve.rs# Cancel always calls field_refusal(background); background execution and cancellation are outside the supported Responses subset."
     },
     "POST /api/v1/sandbox-profiles": {
       "classification": "openapi",
@@ -2237,14 +2237,14 @@
     },
     "GET /api/v2": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
       "required_problems": [
         "authentication_required"
       ]
     },
     "POST /api/v2/responses": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
       "required_problems": [
         "stream_required",
         "conversation_previous_response_conflict",
@@ -2264,7 +2264,7 @@
     },
     "POST /api/v2/agents/{agent_id}/responses/receipt": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/input_receipt.rs# Current authorization and the exact original input identify a retained command without admission.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/input_receipt.rs# Current authorization and the exact original input identify a retained command without admission.",
       "required_problems": [
         "response_not_found",
         "authentication_required"
@@ -2272,7 +2272,7 @@
     },
     "POST /api/v2/agents/{agent_id}/responses": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
       "required_problems": [
         "conversation_alias_mismatch",
         "authentication_required",
@@ -2284,7 +2284,7 @@
     },
     "GET /api/v2/responses/{response_id}": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access. Typed retained-output availability is additive and derived before redaction; strict Agent Events v2 consumers opt in with Prefer: cma-retained-output.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access. Typed retained-output availability is additive and derived before redaction; strict Agent Events v2 consumers opt in with Prefer: cma-retained-output.",
       "required_problems": [
         "authentication_required",
         "response_not_found",
@@ -2299,17 +2299,17 @@
     },
     "POST /api/v2/responses/{response_id}/cancel": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/cancel.rs# SDK cancellation returns a typed refusal after checking current response history access.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/cancel.rs# SDK cancellation returns a typed refusal after checking current response history access.",
       "required_problems": [
         "authentication_required",
         "response_not_found",
         "response_cancel_unsupported"
       ],
-      "unsupported_success": "api/crates/layer1-public/src/responses/v2/cancel.rs# This method only returns refusals. The advertised CMA control admits cancellation."
+      "unsupported_success": "api/crates/cma-api-conversation/src/responses/v2/cancel.rs# This method only returns refusals. The advertised CMA control admits cancellation."
     },
     "GET /api/v2/responses/{response_id}/events": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
       "required_problems": [
         "authentication_required",
         "response_not_found",
@@ -2325,7 +2325,7 @@
     },
     "GET /api/v2/conversations/{conversation_id}": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
       "required_problems": [
         "authentication_required",
         "response_not_found"
@@ -2333,7 +2333,7 @@
     },
     "GET /api/v2/conversations/{conversation_id}/items": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/mod.rs# Versioned Responses routes use durable command admission and current history access.",
       "required_problems": [
         "authentication_required",
         "response_not_found",
@@ -2462,7 +2462,7 @@
     },
     "GET /api/v2/agents/{agent_id}/responses/{response_id}/controls": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/controls.rs# Additive response controls and safe command polling use core authorization and exact retained intent.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/controls.rs# Additive response controls and safe command polling use core authorization and exact retained intent.",
       "required_problems": [
         "authentication_required",
         "response_not_found",
@@ -2471,7 +2471,7 @@
     },
     "POST /api/v2/agents/{agent_id}/responses/{response_id}/controls": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/controls.rs# Additive response controls and safe command polling use core authorization and exact retained intent.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/controls.rs# Additive response controls and safe command polling use core authorization and exact retained intent.",
       "required_problems": [
         "authentication_required",
         "response_not_found",
@@ -2487,7 +2487,7 @@
     },
     "POST /api/v2/agents/{agent_id}/responses/{response_id}/controls/lookup": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/control_receipt.rs# Cancellation receipt observation uses the original intent and current resource authorization.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/control_receipt.rs# Cancellation receipt observation uses the original intent and current resource authorization.",
       "required_problems": [
         "authentication_required",
         "response_not_found",
@@ -2497,7 +2497,7 @@
     },
     "GET /api/v2/commands/{command_id}": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/controls.rs# Additive response controls and safe command polling use core authorization and exact retained intent.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/controls.rs# Additive response controls and safe command polling use core authorization and exact retained intent.",
       "required_problems": [
         "authentication_required",
         "response_not_found",
@@ -2506,7 +2506,7 @@
     },
     "GET /api/v2/agents/{agent_id}/events/snapshot": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/agent_v2/snapshot.rs# Authenticated bounded immutable Agent operation replay uses current-policy frame fences, distinct incarnation-bound cursors and opt-in cma-tool-output; operation-replay.json covers commands, recorded output, plan and fixed page boundaries through the real handler and both typed SDKs. Typed retained-output availability is additive and derived before redaction; strict Agent Events v2 consumers opt in with Prefer: cma-retained-output.",
+      "source": "api/crates/cma-api-conversation/src/agent_v2/snapshot.rs# Authenticated bounded immutable Agent operation replay uses current-policy frame fences, distinct incarnation-bound cursors and opt-in cma-tool-output; operation-replay.json covers commands, recorded output, plan and fixed page boundaries through the real handler and both typed SDKs. Typed retained-output availability is additive and derived before redaction; strict Agent Events v2 consumers opt in with Prefer: cma-retained-output.",
       "required_problems": [
         "not_authenticated",
         "agent_not_found",
@@ -2520,7 +2520,7 @@
     },
     "GET /api/v2/agents/{agent_id}/events": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/agent_v2/stream.rs# Authenticated bounded immutable Agent replay uses current-policy frame fences and distinct incarnation-bound cursors; operation-replay.json covers finite read-only catch-up with after_cursor and opt-in cma-tool-output through the real handler and both typed SDKs. Typed retained-output availability is additive and derived before redaction; strict Agent Events v2 consumers opt in with Prefer: cma-retained-output.",
+      "source": "api/crates/cma-api-conversation/src/agent_v2/stream.rs# Authenticated bounded immutable Agent replay uses current-policy frame fences and distinct incarnation-bound cursors; operation-replay.json covers finite read-only catch-up with after_cursor and opt-in cma-tool-output through the real handler and both typed SDKs. Typed retained-output availability is additive and derived before redaction; strict Agent Events v2 consumers opt in with Prefer: cma-retained-output.",
       "required_problems": [
         "agent_cursor_beyond_head",
         "agent_history_unavailable",
@@ -2535,21 +2535,21 @@
     },
     "GET /api/v2/ui/transport": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/agent_v2/eligibility.rs# Current process flag and complete composition select new tabs only; authenticated no-store discovery is not command authority.",
+      "source": "api/crates/cma-api-conversation/src/agent_v2/eligibility.rs# Current process flag and complete composition select new tabs only; authenticated no-store discovery is not command authority.",
       "required_problems": [
         "not_authenticated"
       ]
     },
     "GET /api/v2/ui/task-experience": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/agent_v2/task_experience.rs# Current caller policy is private/no-store and separate from environment capability or accepted recovery.",
+      "source": "api/crates/cma-api-conversation/src/agent_v2/task_experience.rs# Current caller policy is private/no-store and separate from environment capability or accepted recovery.",
       "required_problems": [
         "not_authenticated"
       ]
     },
     "GET /api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/queued_cancellation.rs# Exact unbound source cancellation uses current human/API authority and committed effect receipts.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/queued_cancellation.rs# Exact unbound source cancellation uses current human/API authority and committed effect receipts.",
       "required_problems": [
         "authentication_required",
         "invalid_queued_cancellation_request",
@@ -2558,7 +2558,7 @@
     },
     "POST /api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/queued_cancellation.rs# Exact unbound source cancellation uses current human/API authority and committed effect receipts.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/queued_cancellation.rs# Exact unbound source cancellation uses current human/API authority and committed effect receipts.",
       "required_problems": [
         "agent_command_key_conflict",
         "authentication_required",
@@ -2619,7 +2619,7 @@
     },
     "GET /api/v1/cmaeg/bindings/{binding_id}/conversations/{conversation_id}/events/{event_id}": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/event_context.rs# Binding lifecycle or immutable context is exercised through real handlers and both SDKs.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/event_context.rs# Binding lifecycle or immutable context is exercised through real handlers and both SDKs.",
       "required_problems": [
         "authentication_required",
         "binding_key_required",
@@ -2628,7 +2628,7 @@
     },
     "GET /.well-known/agent-card.json": {
       "classification": "supplemental_asset",
-      "source": "api/crates/layer1-public/src/a2a/mod.rs# Public provider card is anonymous discovery outside the REST OpenAPI document.",
+      "source": "api/crates/cma-api-tools/src/a2a/mod.rs# Public provider card is anonymous discovery outside the REST OpenAPI document.",
       "required_problems": []
     },
     "POST /api/v1/bots": {
@@ -3179,7 +3179,7 @@
     },
     "POST /api/v2/agents/{agent_id}/responses/{response_id}/send-now": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/send_now.rs# The selected saved input is consumed atomically with the interruption and its priority successor.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/send_now.rs# The selected saved input is consumed atomically with the interruption and its priority successor.",
       "required_problems": [
         "agent_command_key_conflict",
         "authentication_required",
@@ -3196,7 +3196,7 @@
     },
     "POST /api/v2/agents/{agent_id}/responses/{response_id}/interrupt": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/interruption.rs# Cancellation and a distinct priority replacement response are admitted atomically with immutable target and retained idempotency.",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/interruption.rs# Cancellation and a distinct priority replacement response are admitted atomically with immutable target and retained idempotency.",
       "required_problems": [
         "agent_command_key_conflict",
         "authentication_required",
@@ -3396,7 +3396,7 @@
     },
     "GET /api/v2/agents/{agent_id}/events/head": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/agent_v2/head.rs# Current Agent head reads at most one active turn and revalidates held history authority before publication.",
+      "source": "api/crates/cma-api-conversation/src/agent_v2/head.rs# Current Agent head reads at most one active turn and revalidates held history authority before publication.",
       "required_problems": [
         "not_authenticated",
         "agent_not_found",
@@ -4450,7 +4450,7 @@
     },
     "GET /api/v2/responses/{response_id}/output": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/routes_output.rs# pub(in crate::responses::v2) async fn output_page(",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/routes_output.rs# pub(in crate::responses::v2) async fn output_page(",
       "required_problems": [
         "authentication_required",
         "response_not_found",
@@ -4642,7 +4642,7 @@
     },
     "GET /api/v2/responses/{response_id}/retained-output": {
       "classification": "openapi",
-      "source": "api/crates/layer1-public/src/responses/v2/routes_retained_output.rs# pub(in crate::responses::v2) async fn read(",
+      "source": "api/crates/cma-api-conversation/src/responses/v2/routes_retained_output.rs# pub(in crate::responses::v2) async fn read(",
       "required_problems": [
         "authentication_required",
         "response_not_found",

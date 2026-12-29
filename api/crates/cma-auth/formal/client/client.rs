@@ -1,4 +1,5 @@
-use cma_auth::rules::*;
+use cma_auth::{fencing::*, rules::*};
+use cma_types::StoreError;
 use vstd::{prelude::*, string::StringSliceAdditionalSpecFns};
 
 verus! {
@@ -131,6 +132,79 @@ pub fn check_proxy_grant_lengths(
         issuer == 0 || service == 0 || assertion == 0 || subject == 0 || incarnation == 0
         || issuer > 2048 || service > 256 || assertion > 256 || subject > 256 || incarnation > 256;
     assert(!accepted == rejected); // checks proxy_grant_length_rule with check_proxy_grant_lengths in proxy_grants_validate_stored_field_bounds_and_identity
+}
+
+pub fn check_counter_exhaustion(value: u64) {
+    let result = next_auth_counter(value);
+    let ghost expected = match &result {
+        Ok(next) => value < 9_223_372_036_854_775_807 && *next as int == 1 + value as int,
+        Err(StoreError::Malformed(detail)) => value >= 9_223_372_036_854_775_807
+            && detail@ == "subject auth counter exhausted"@,
+        _ => false,
+    };
+    assert(expected); // checks counter_exhaustion_rule with check_counter_exhaustion in stored_authority_counters_fit_a_signed_bson_integer
+}
+
+pub fn check_subject_fencing(state: &SubjectFencing) {
+    let result = state.validate();
+    let ghost invalid_lease = match state.refresh_lease {
+        Some(lease) => !lease.has_tokens || !lease.holder_has_text || !lease.after_epoch,
+        None => false,
+    };
+    let ghost invalid_counters = state.token_generation == 0
+        || state.token_generation > state.revision || state.revision > 9_223_372_036_854_775_807;
+    let ghost reject = !state.incarnation_has_text || invalid_lease || invalid_counters;
+    let ghost expected = match &result {
+        Ok(()) => !reject,
+        Err(StoreError::Malformed(detail)) => reject && detail@ == "subject auth fencing is invalid"@,
+        _ => false,
+    };
+    let ghost first_record = SubjectFencing {
+        incarnation_has_text: true,
+        revision: 1,
+        token_generation: 1,
+        refresh_lease: None,
+    };
+    assert(expected && subject_fencing_rule(&first_record, Ok(()))); // checks subject_fencing_rule with check_subject_fencing in stored_subject_requires_ordered_counters_and_refresh_custody
+}
+
+pub fn check_subject_replacement(state: &SubjectFencing, previous: u64) {
+    let result = state.validate_replacement(previous);
+    let ghost code: int = match &result {
+        Ok(()) => 0,
+        Err(StoreError::Malformed(detail)) => {
+            if detail@ == "subject auth fencing is invalid"@ {
+                1
+            } else if detail@ == "subject auth counter exhausted"@ {
+                2
+            } else if detail@ == "subject auth revision must advance once"@ {
+                3
+            } else {
+                4
+            }
+        },
+        _ => 4,
+    };
+    let ghost expected: int = if !subject_fencing_valid(state) {
+        1
+    } else if previous >= 9_223_372_036_854_775_807 {
+        2
+    } else if state.revision as int != 1 + previous as int {
+        3
+    } else {
+        0
+    };
+    assert(code == expected); // checks subject_replacement_rule with check_subject_replacement in subject_replacement_preserves_refusal_priority_and_advances_once
+}
+
+pub fn check_agent_key_prefix(value: &str) {
+    let accepted = is_agent_key(value);
+    let ghost bytes = value.spec_bytes();
+    let ghost v1 = seq![110u8, 121u8, 120u8, 95u8];
+    let ghost v2 = seq![110u8, 121u8, 120u8, 105u8, 100u8, 95u8, 97u8, 103u8, 95u8];
+    let ghost early_match = bytes.len() >= 4 && bytes.take(4) =~= v1;
+    let ghost later_match = bytes.len() >= 9 && bytes.take(9) =~= v2;
+    assert(accepted == (early_match || later_match)); // checks agent_key_prefix_rule with check_agent_key_prefix in agent_key_namespaces_are_checked_as_exact_prefixes
 }
 
 }

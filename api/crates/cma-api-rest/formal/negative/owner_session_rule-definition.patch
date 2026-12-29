@@ -1,0 +1,6 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -94,3 +94,2 @@
+     &&& (result.is_some() <==> authority.is_some() && !other_auth)
+-    &&& (result.is_some() ==> result == authority)
+ }

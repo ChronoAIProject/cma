@@ -106,3 +106,5 @@ include!("binding_rules_client.rs");
 include!("browser_command_client.rs");
 
 include!("collection_fields_client.rs");
+
+include!("receiver_wrappers_client.rs");

@@ -213,4 +213,24 @@ pub open spec fn index_options_rule<'a, T, E: Fn((&'a str, T)) -> bool, L: Fn(&'
             Err(_) => true,
         }
     }
+
+    pub open spec fn pending_index_rule<T>(
+        verdict: Result<bool, &'static str>,
+        desired: T,
+        requested: Result<Option<T>, &'static str>,
+    ) -> bool {
+        &&& (requested == Ok(Some(desired)) <==> verdict == Ok(true))
+        &&& (requested == Ok(None) <==> verdict == Ok(false))
+        &&& match verdict {
+            Err(reason) => requested == Err(reason),
+            Ok(_) => true,
+        }
+    }
+
+    pub open spec fn list_indexes_rule(collection: &str, plan: ListIndexesPlan<'_>) -> bool {
+        &&& plan.command@ == "listIndexes"@
+        &&& plan.collection@ == collection@
+        &&& plan.batch_size == 64
+        &&& plan.max_time_ms == 5000
+    }
 }

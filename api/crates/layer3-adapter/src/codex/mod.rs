@@ -18,8 +18,8 @@ use tokio::sync::mpsc;
 pub use config::{render_config, CodexConfig};
 pub use connections::{CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES, PUBLIC_CODEX_SERVICE};
 pub use home::{
-    checkpoint_archive_exclusions, checkpoint_exclusions, render_agent_home, render_launch,
-    AGENT_HOME_ROOT, BRIDGE_PROGRAM, SHARED_AUTH_PATH,
+    checkpoint_exclusions, render_agent_home, render_launch, AGENT_HOME_ROOT, BRIDGE_PROGRAM,
+    SHARED_AUTH_PATH,
 };
 
 use crate::hosted::{

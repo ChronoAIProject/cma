@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -341,3 +341,3 @@
+     }
+-    if sequence > head {
++    if sequence >= head {
+         return Err(CursorRefusal::BeyondHead);

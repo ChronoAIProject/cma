@@ -15,6 +15,7 @@ cma-usage = { workspace = true, default-features = false }
 cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
+cma-operation-runner.workspace = true
 cma-types = { workspace = true }
 cma-documents = { workspace = true }
 cma-platform.workspace = true
@@ -15487,7 +15488,7 @@ text = "Call the neutral Layer 3 port for runtime effects. Keep execution in the
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-auth", "cma-qualification", "cma-api-rest", "layer1-public"]
+crates = ["cma", "cma-api-conversation", "cma-api-rest", "cma-api-tools", "cma-auth", "cma-connections", "cma-qualification", "layer1-public"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

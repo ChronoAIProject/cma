@@ -53,31 +53,6 @@ pub fn check_binding(fields: binding_rules::BindingFields<'_>) {
     assert(result == expected); // checks binding_validation_rule with check_binding in bounded_text::ledger_uuid_keeps_only_the_canonical_non_nil_form
 }
 
-pub fn check_binding_comparison(
-    left: binding_rules::BindingFields<'_>, right: binding_rules::BindingFields<'_>, equal: bool,
-) {
-    let same = || -> (result: bool) ensures result { true };
-    let different = || -> (result: bool) ensures !result { false };
-    assert forall |output: bool| #[trigger] same.ensures((), output) implies output by {};
-    assert forall |output: bool| #[trigger] different.ensures((), output) implies !output by {};
-    let ghost both_valid = expected_binding(left) && expected_binding(right);
-    let result = if equal {
-        let observed = binding_rules::validate_binding_for(left, right, same);
-        assert(observed == if both_valid { Ok(()) } else { Err(LedgerBindingRefusal::InvalidEvidence) });
-        observed
-    } else {
-        let observed = binding_rules::validate_binding_for(left, right, different);
-        assert(observed == if both_valid { Err(LedgerBindingRefusal::BindingChanged) } else { Err(LedgerBindingRefusal::InvalidEvidence) });
-        observed
-    };
-    let ghost expected = match (both_valid, equal) {
-        (true, true) => Ok(()),
-        (true, false) => Err(LedgerBindingRefusal::BindingChanged),
-        _ => Err(LedgerBindingRefusal::InvalidEvidence),
-    };
-    assert(result == expected); // checks binding_comparison_rule with check_binding_comparison in bounded_text::ledger_invalid_evidence_precedes_binding_change
-}
-
 pub fn check_binding_decoder_field(value: &str, field: binding_rules::BindingTextField) {
     use binding_rules::BindingTextField::*;
     let result = binding_rules::check_field(value, field);
@@ -105,4 +80,55 @@ pub fn check_binding_decoder_size(length: usize) {
     assert(!allowed == (length >= 8193)); // checks binding_artifact_size_rule with check_binding_decoder_size in bounded_text::ledger_binding_byte_and_numeric_boundaries
 }
 
+}
+
+verus! {
+pub fn check_public_binding(binding: &cma_runtime_wire::runtime_ledger_maintenance::LedgerBindingV1) {
+    let result = binding.validate();
+    let fields = binding_rules::BindingFields {
+        format: binding.format.as_str(),
+        sandbox_id: binding.sandbox_id.as_str(),
+        home_identity: binding.home_identity.as_str(),
+        generation: binding.generation,
+        boot_id: binding.boot_id.as_str(),
+        roots_sha256: binding.roots_sha256.as_str(),
+        archive_id: binding.archive_id.as_str(),
+        maintenance_id: binding.maintenance_id.as_str(),
+        maintenance_epoch: binding.maintenance_epoch,
+        sandbox_revision: binding.sandbox_revision,
+        candidate_sha256: binding.candidate_sha256.as_str(),
+        recovery_sha256: binding.recovery_sha256.as_str(),
+        exclusion_receipt_sha256: binding.exclusion_receipt_sha256.as_str(),
+    };
+    assert(result == if expected_binding(fields) { Ok(()) } else { Err(LedgerBindingRefusal::InvalidEvidence) }); // checks ledger_binding_rule with check_public_binding in ledger_hex::ledger_hex_binding_digest_fields_use_the_same_grammar
+}
+
+pub fn check_public_binding_comparison(
+    binding: &cma_runtime_wire::runtime_ledger_maintenance::LedgerBindingV1,
+    accepted: &cma_runtime_wire::runtime_ledger_maintenance::LedgerBindingV1,
+) {
+    let first = binding.validate();
+    let second = accepted.validate();
+    let result = binding.validate_for(accepted);
+    let ghost matches = binding.source_format == accepted.source_format
+        && binding.generation == accepted.generation
+        && binding.maintenance_epoch == accepted.maintenance_epoch
+        && binding.sandbox_revision == accepted.sandbox_revision
+        && binding.archive_id@ == accepted.archive_id@
+        && binding.boot_id@ == accepted.boot_id@
+        && binding.candidate_sha256@ == accepted.candidate_sha256@
+        && binding.exclusion_receipt_sha256@ == accepted.exclusion_receipt_sha256@
+        && binding.format@ == accepted.format@
+        && binding.home_identity@ == accepted.home_identity@
+        && binding.maintenance_id@ == accepted.maintenance_id@
+        && binding.recovery_sha256@ == accepted.recovery_sha256@
+        && binding.roots_sha256@ == accepted.roots_sha256@
+        && binding.sandbox_id@ == accepted.sandbox_id@;
+    let ghost expected = match (first.is_ok() && second.is_ok(), matches) {
+        (true, true) => Ok(()),
+        (true, false) => Err(LedgerBindingRefusal::BindingChanged),
+        _ => Err(LedgerBindingRefusal::InvalidEvidence),
+    };
+    assert(result == expected); // checks ledger_binding_comparison_rule with check_public_binding_comparison in bounded_text::ledger_invalid_evidence_precedes_binding_change
+}
 }

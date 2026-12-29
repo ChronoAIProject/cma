@@ -1098,6 +1098,7 @@ items = [
     "resource_execution_protocol::ReceiverKey::incarnation",
     "resource_execution_protocol::ReceiverKey::instance",
     "resource_execution_protocol::ReceiverKey::kind",
+    "resource_execution_protocol::ReceiverKey::same_receiver",
     "resource_execution_protocol::ReceiverKind",
     "resource_execution_protocol::ReceiverKind::ReleaseProducer",
     "resource_execution_protocol::ReceiverKind::Runtime",
@@ -1196,6 +1197,7 @@ items = [
     "resource_execution_protocol::identity::ReceiverKey::incarnation",
     "resource_execution_protocol::identity::ReceiverKey::instance",
     "resource_execution_protocol::identity::ReceiverKey::kind",
+    "resource_execution_protocol::identity::ReceiverKey::same_receiver",
     "resource_execution_protocol::identity::ReceiverKind",
     "resource_execution_protocol::identity::ReceiverKind::ReleaseProducer",
     "resource_execution_protocol::identity::ReceiverKind::Runtime",
@@ -1444,7 +1446,7 @@ text = "Limit workspace dependencies to cma-resource-execution-protocol. Validat
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma-platform", "cma-sandbox-contract", "layer3-adapter"]
+crates = ["cma-platform", "cma-runtime", "cma-sandbox-contract", "layer3-adapter"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

@@ -166,21 +166,18 @@ fn valid_continuation(id: &str, query: &TranscriptQuery) -> bool {
 }
 
 fn valid_id(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 128
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+    super::is_embed_identifier(value)
 }
 
 fn owner_authority(
     method: Option<Extension<AuthMethod>>,
     authority: Option<&Extension<OwnerSessionAuthority>>,
 ) -> Result<&OwnerSessionAuthority, Problem> {
-    match (method, authority) {
-        (None, Some(Extension(authority))) => Ok(authority),
-        _ => Err(Problem::Domain(PrivacyExportError::OwnerSessionRequired)),
-    }
+    crate::owner_session_authority(
+        method.is_some(),
+        authority.map(|Extension(authority)| authority),
+    )
+    .ok_or(Problem::Domain(PrivacyExportError::OwnerSessionRequired))
 }
 
 fn encode(value: &impl Serialize) -> Result<Vec<u8>, Problem> {

@@ -1,5 +1,5 @@
 //! Versioned shadow completeness evidence. Each statement binds one minute and basis.
-use crate::rules::{completeness_scope, CompletenessScopeError};
+use crate::rules::{completeness_scope, has_expected_predecessor, CompletenessScopeError};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -162,12 +162,9 @@ pub struct Statement {
     pub contributions: Vec<Contribution>,
 }
 
+// formal: core — Validate the canonical UUID grammar over the UTF-8 bytes. | completeness_uuid::canonical_v4_uuid
 fn uuid(value: &str) -> bool {
-    uuid::Uuid::parse_str(value).is_ok_and(|id| {
-        id.get_version_num() == 4
-            && id.get_variant() == uuid::Variant::RFC4122
-            && id.to_string() == value
-    })
+    crate::completeness_uuid::canonical_v4_uuid(value.as_bytes())
 }
 
 fn digest(value: &str) -> bool {
@@ -221,7 +218,7 @@ impl Statement {
             "invalid_statement_identity",
         )?;
         require(
-            (self.revision.0 == 1) == self.previous_statement_digest.is_none()
+            has_expected_predecessor(self.revision.0, self.previous_statement_digest.is_some())
                 && self.previous_statement_digest.as_deref().is_none_or(digest),
             "invalid_statement_predecessor",
         )?;

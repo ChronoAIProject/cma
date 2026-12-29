@@ -1,0 +1,7 @@
+--- a/src/workspace_spec.rs
++++ b/src/workspace_spec.rs
+@@ -84,3 +84,3 @@
+     let stale = reply is Stale;
+-    let discard = reply matches Reply::Discard(proof) && same_attempt_result(expected.request, proof, true);
++    let discard = reply is Discard;
+     let complete = reply matches Reply::Receipt(receipt) && completion_receipt(expected, receipt);

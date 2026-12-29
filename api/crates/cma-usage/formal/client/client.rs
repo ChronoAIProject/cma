@@ -116,4 +116,219 @@ pub fn check_totals_add() {
     assert(result == Ok(UsageTotals { uptime_seconds: 11, cpu_millis_seconds: 22, memory_mib_seconds: 44, disk_gib_seconds: 88 })); // checks totals_add_rule as totals_add with check_totals_add in usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
 }
 
+pub fn check_billing_epoch() {
+    let actual = cma_usage::billing_authority::BillingEpoch::try_from(-1);
+    assert(actual == Err(cma_usage::billing_authority::AuthorityError::Malformed)); // checks billing_authority::billing_epoch_rule as billing_epoch with check_billing_epoch in billing_authority_preserves_zero_legacy_and_rejects_other_authority
+}
+
+pub fn check_legacy_authority() {
+    use cma_usage::billing_authority::{AuthorityError, AuthorityObservation, BillingEpoch, BillingMode};
+    let absent = AuthorityObservation::Absent.require_legacy_compatible();
+    assert(absent == Ok(()));
+    let possible = BillingEpoch::try_from(0);
+    assert(possible.is_ok());
+    let external = AuthorityObservation::Retained { epoch: possible.unwrap(), mode: BillingMode::External };
+    let refused = external.require_legacy_compatible();
+    assert(refused == Err(AuthorityError::UnsupportedExecution)); // checks billing_authority::legacy_authority_rule as legacy_authority with check_legacy_authority in billing_authority_preserves_zero_legacy_and_rejects_other_authority
+}
+
+pub fn check_predecessor() {
+    let actual = has_expected_predecessor(2, false);
+    assert(!actual); // checks predecessor_rule as predecessor with check_predecessor in completeness_refuses_a_missing_predecessor_after_the_first_revision
+    let first = has_expected_predecessor(1, false);
+    assert(first);
+}
+
+pub fn check_retained_home_limit() {
+    let actual = retained_home_limit(Some(12), 0);
+    assert(actual == Some(12)); // checks retained_home_limit_rule as retained_home_limit with check_retained_home_limit in retained_home_limit_uses_zero_only_as_absent_deployment_cap
+}
+
+pub fn check_deployment_admits() {
+    use cma_usage::deployment_capacity::{DeploymentCapacity, ReservedCapacity};
+    let available = DeploymentCapacity { cpu_millis: 4_000, memory_mib: 8_192 };
+    let reserved = ReservedCapacity { resources: 1, cpu_millis: 3_000, memory_mib: 2_048 };
+    let actual = available.admits(reserved, RequestedCapacity { cpu_millis: 1_000, memory_mib: 6_145 });
+    assert(!actual); // checks deployment_capacity::admits_rule as deployment_admits with check_deployment_admits in deployment_capacity_keeps_limits_and_saturates_stored_totals
+}
+
+pub fn check_available_capacity() {
+    use cma_usage::deployment_capacity::{AvailableCapacity, DeploymentCapacity, ReservedCapacity};
+    let available = DeploymentCapacity { cpu_millis: 4_000, memory_mib: 8_192 };
+    let reserved = ReservedCapacity { resources: 1, cpu_millis: 4_001, memory_mib: 2_048 };
+    let actual = available.available_after(reserved);
+    assert(actual == AvailableCapacity { cpu_millis: 0, memory_mib: 6_144 }); // checks deployment_capacity::available_rule as available_capacity with check_available_capacity in deployment_capacity_keeps_limits_and_saturates_stored_totals
+}
+
+pub fn check_include_capacity() {
+    use cma_usage::deployment_capacity::ReservedCapacity;
+    let mut actual = ReservedCapacity { resources: 3, cpu_millis: u64::MAX, memory_mib: 3 };
+    actual.include(RequestedCapacity { cpu_millis: 1_000, memory_mib: 10 });
+    assert(actual == ReservedCapacity { resources: 4, cpu_millis: u64::MAX, memory_mib: 13 }); // checks deployment_capacity::include_rule as include_capacity with check_include_capacity in deployment_capacity_keeps_limits_and_saturates_stored_totals
+}
+
+fn example_policy() -> (policy: cma_usage::budget::BudgetPolicy)
+    ensures
+        policy.input_token_units == 2,
+        policy.output_token_units == 3,
+        policy.max_unobserved_units == 4,
+        policy.turn_limit == 30,
+        policy.usage_timeout_seconds == 10,
+{
+    cma_usage::budget::BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".to_string(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    }
+}
+
+pub fn check_new_turn() {
+    let reservation = cma_usage::budget::TurnReservation::new(example_policy(), 100);
+    assert(reservation.reserved_units == 30 && !reservation.final_usage_known); // checks budget::ledger::new_turn_rule as new_turn with check_new_turn in turn_accounting_preserves_rates_liability_and_stop_order
+}
+
+pub fn check_settlement_debit() {
+    let reservation = cma_usage::budget::TurnReservation::new(example_policy(), 100);
+    let actual = reservation.settlement_debit();
+    assert(actual == 30); // checks budget::ledger::settlement_debit_rule as settlement_debit with check_settlement_debit in turn_accounting_preserves_rates_liability_and_stop_order
+}
+
+pub fn check_turn_observe() {
+    let mut reservation = cma_usage::budget::TurnReservation::new(example_policy(), 100);
+    let declined = reservation.observe(13, 0, 99);
+    assert(declined == Err(cma_usage::budget::BudgetError::Unavailable));
+    let actual = reservation.observe(13, 0, 100);
+    assert(actual == Ok(()) && reservation.observed == 26 && reservation.stop == Some(cma_usage::budget::BudgetError::TurnExhausted)); // checks budget::ledger::observe_rule as turn_observe with check_turn_observe in turn_accounting_preserves_rates_liability_and_stop_order
+}
+
+pub fn check_turn_stop_reason() {
+    let reservation = cma_usage::budget::TurnReservation::new(example_policy(), 100);
+    let actual = reservation.stop_reason(110);
+    assert(actual.is_none()); // checks budget::ledger::stop_reason_rule as turn_stop_reason with check_turn_stop_reason in turn_accounting_preserves_rates_liability_and_stop_order
+}
+
+fn sample_period() -> (ledger: cma_usage::budget::PlatformPeriodLedger)
+    ensures
+        ledger.period_start == 10, ledger.period_end == 100,
+        ledger.spent == 5, ledger.reserved == 3, ledger.adjustments == 1,
+        ledger.cloud == Some(cma_usage::budget::CloudObservation {
+            observed_through: 20, units: 4, recorded_at: 22, settings_revision: 1,
+        }),
+        ledger.closures@.len() == 0,
+{
+    use cma_usage::budget::{CloudObservation, PlatformPeriodLedger};
+    PlatformPeriodLedger {
+        period_start: 10, period_end: 100, settings_revision: 1, spent: 5,
+        reserved: 3, adjustments: 1, cloud: Some(CloudObservation {
+            observed_through: 20, units: 4, recorded_at: 22, settings_revision: 1,
+        }),
+        closures: Vec::new(), evaluated_at: 30, revision: 1,
+    }
+}
+
+fn sample_cloud_policy() -> (policy: cma_usage::budget::PlatformBudgetPolicy)
+    ensures policy.cloud == Some(cma_usage::budget::CloudSpendPolicy {
+        run_rate_units_per_day: 1, max_observation_age_seconds: 10,
+    }),
+{
+    use cma_usage::budget::{CloudSpendPolicy, PlatformBudgetPolicy};
+    PlatformBudgetPolicy {
+        period_cap: 101, period_start: String::new(), period_end: String::new(),
+        warning_percent: 80, stop_percent: 90, protected_reserve: 4, lag_allowance: 3,
+        cloud: Some(CloudSpendPolicy { run_rate_units_per_day: 1, max_observation_age_seconds: 10 }),
+    }
+}
+
+pub fn check_cloud_committed() {
+    let ledger = sample_period();
+    let policy = sample_cloud_policy();
+    let actual = ledger.cloud_committed(&policy, 30);
+    assert(actual == Ok(5)); // checks budget::period::cloud_committed_rule as cloud_committed with check_cloud_committed in period_accounting_preserves_cloud_binding_and_liability
+}
+
+pub fn check_period_committed() {
+    let ledger = sample_period();
+    let policy = sample_cloud_policy();
+    assert(cma_usage::budget::projected_cloud(&policy, &ledger, 30) == Some(5));
+    let actual = ledger.committed(&policy, 30);
+    assert(actual == Ok(14)); // checks budget::period::committed_rule as period_committed with check_period_committed in period_accounting_preserves_cloud_binding_and_liability
+}
+
+pub fn check_period_settle() {
+    let mut ledger = sample_period();
+    let actual = ledger.settle(2, 4);
+    assert(actual == Ok(()) && ledger.reserved == 1 && ledger.spent == 9 && ledger.adjustments == 1); // checks budget::period::settled_rule as period_settle with check_period_settle in period_accounting_preserves_cloud_binding_and_liability
+}
+
+pub fn check_period_release() {
+    let mut ledger = sample_period();
+    let actual = ledger.release(4);
+    assert(actual == Err(cma_usage::budget::BudgetError::Unavailable) && ledger.reserved == 3); // checks budget::period::released_rule as period_release with check_period_release in period_accounting_preserves_cloud_binding_and_liability
+}
+
+pub fn check_period_retain() {
+    let mut ledger = sample_period();
+    let actual = ledger.retain(2);
+    assert(actual == Ok(()) && ledger.reserved == 5 && ledger.spent == 5); // checks budget::period::retained_rule as period_retain with check_period_retain in period_accounting_preserves_cloud_binding_and_liability
+}
+
+pub fn check_observed_allocation() {
+    let home = HomeObservation { has_receipt: true, released: true, capacity_gib: 8 };
+    let actual = observed_allocation(false, true, 250, 512, Some(home));
+    assert(actual.running && actual.cpu_millis == 250 && actual.memory_mib == 512 && actual.disk_gib == 0); // checks observed_allocation_rule as observed_allocation with check_observed_allocation in lifecycle_observations_keep_disk_and_stop_compute
+}
+
+pub fn check_usage_within() {
+    let meters = Allocation { running: true, cpu_millis: 250, memory_mib: 512, disk_gib: 8 };
+    let actual = usage_within(&meters, Range { from: 10, to: 20 }, Range { from: 16, to: 15 });
+    assert(actual == Err(UsageError::InvalidTime)); // checks usage_within_rule as usage_within with check_usage_within in lifecycle_observations_keep_disk_and_stop_compute
+}
+
+pub fn check_effective_home_limit() {
+    use cma_usage::admission::{AdmissionCeilings, ExistingReserve};
+    let ceilings = AdmissionCeilings {
+        registrations: Some(3), retained_homes: Some(12), active_sessions: Some(4),
+        owner_active_sessions: Some(5),
+        existing_reserve: ExistingReserve { retained_homes: Some(1), active_sessions: Some(2) },
+    };
+    let actual = ceilings.effective_retained_homes(0);
+    assert(actual == Some(12)); // checks admission::effective_home_limit_rule as effective_home_limit with check_effective_home_limit in retained_home_limit_uses_zero_only_as_absent_deployment_cap
+}
+
+pub fn check_capacity_bounds() {
+    use cma_usage::capacity_bounds::{CapacityBounds, CapacityDimension, OutOfBounds};
+    let bounds = CapacityBounds { min_cpu_millis: 250, max_cpu_millis: 4_000, min_memory_mib: 512, max_memory_mib: 8_192 };
+    let actual = bounds.check(RequestedCapacity { cpu_millis: 249, memory_mib: 511 });
+    assert(actual == Err(OutOfBounds { dimension: CapacityDimension::CpuMillis, requested: 249, minimum: 250, maximum: 4_000 })); // checks capacity_bounds::capacity_check_rule as capacity_check with check_capacity_bounds in capacity_bounds_refuse_cpu_before_memory
+}
+
+pub fn check_count_limit() {
+    use cma_usage::limits::CountLimit;
+    let actual = CountLimit(Some(3)).admits(2, 1);
+    assert(actual); // checks limits::count_admits_rule as count_admits with check_count_limit in capacity_bounds_refuse_cpu_before_memory
+}
+
+pub fn check_tightened_turn() {
+    use cma_usage::budget::{tighten_turn_policy, BudgetError};
+    let mut current = example_policy();
+    let mut incoming = example_policy();
+    incoming.max_unobserved_units = 5;
+    incoming.turn_limit = 29;
+    let actual = tighten_turn_policy(&mut current, &incoming, 24);
+    assert(actual == Err(BudgetError::TurnExhausted) && current.turn_limit == 29 && current.max_unobserved_units == 5); // checks budget::ledger::tightened_turn_rule as tightened_turn with check_tightened_turn in turn_accounting_preserves_rates_liability_and_stop_order
+}
+
+pub fn check_completeness_uuid() {
+    let bad_version = [b'0', b'0', b'0', b'0', b'0', b'0', b'0', b'0', b'-', b'0', b'0', b'0', b'0',
+        b'-', b'5', b'0', b'0', b'0', b'-', b'8', b'0', b'0', b'0', b'-', b'0', b'0', b'0', b'0',
+        b'0', b'0', b'0', b'0', b'0', b'2', b'0', b'4'];
+    let actual = canonical_v4_uuid(&bad_version);
+    assert(!actual); // checks canonical_v4_uuid_rule as completeness_uuid with check_completeness_uuid in completeness_validates_the_canonical_uuid_grammar
+}
+
 }

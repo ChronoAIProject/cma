@@ -10,7 +10,6 @@ pub mod activity_service;
 pub mod activity_storage;
 #[cfg(not(verus_keep_ghost))]
 pub mod auth_mode;
-#[cfg(not(verus_keep_ghost))]
 pub mod budget;
 #[cfg(not(verus_keep_ghost))]
 pub mod model_catalogue;

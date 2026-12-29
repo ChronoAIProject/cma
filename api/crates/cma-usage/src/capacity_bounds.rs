@@ -1,15 +1,16 @@
 //! Validated resource-capacity requests and deployment bounds.
 
+#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("capacity_bounds_spec.rs");
 
 /// CPU and memory requested from a runtime provider.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RequestedCapacity {
-    pub cpu_millis: u32,
-    pub memory_mib: u32,
-}
+pub use crate::capacity_request::RequestedCapacity;
 
+#[cfg(not(verus_keep_ghost))]
 impl RequestedCapacity {
     pub fn new(cpu_millis: u32, memory_mib: u32) -> Result<Self, crate::CoreError> {
         if cpu_millis == 0 || memory_mib == 0 {
@@ -25,8 +26,10 @@ impl RequestedCapacity {
 }
 
 /// Inclusive deployment bounds for one resource-capacity request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct CapacityBounds {
     pub min_cpu_millis: u32,
     pub max_cpu_millis: u32,
@@ -35,6 +38,7 @@ pub struct CapacityBounds {
 }
 
 impl CapacityBounds {
+    #[cfg(not(verus_keep_ghost))]
     pub fn new(
         min_cpu_millis: u32,
         max_cpu_millis: u32,
@@ -58,45 +62,46 @@ impl CapacityBounds {
         })
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capacity_check_rule(self, request, result)))]
     pub fn check(self, request: RequestedCapacity) -> Result<(), OutOfBounds> {
-        for (dimension, requested, minimum, maximum) in [
-            (
-                CapacityDimension::CpuMillis,
-                request.cpu_millis,
-                self.min_cpu_millis,
-                self.max_cpu_millis,
-            ),
-            (
-                CapacityDimension::MemoryMib,
-                request.memory_mib,
-                self.min_memory_mib,
-                self.max_memory_mib,
-            ),
-        ] {
-            if !(minimum..=maximum).contains(&requested) {
-                return Err(OutOfBounds {
-                    dimension,
-                    requested,
-                    minimum,
-                    maximum,
-                });
-            }
+        if request.cpu_millis < self.min_cpu_millis || request.cpu_millis > self.max_cpu_millis {
+            return Err(OutOfBounds {
+                dimension: CapacityDimension::CpuMillis,
+                requested: request.cpu_millis,
+                minimum: self.min_cpu_millis,
+                maximum: self.max_cpu_millis,
+            });
+        }
+        if request.memory_mib < self.min_memory_mib || request.memory_mib > self.max_memory_mib {
+            return Err(OutOfBounds {
+                dimension: CapacityDimension::MemoryMib,
+                requested: request.memory_mib,
+                minimum: self.min_memory_mib,
+                maximum: self.max_memory_mib,
+            });
         }
         Ok(())
     }
 }
 
 /// Resource dimension that violated a deployment bound.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum CapacityDimension {
     CpuMillis,
     MemoryMib,
 }
 
 /// A request lies outside one inclusive resource bound.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("{dimension:?} request {requested} is outside {minimum}..={maximum}")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    error("{dimension:?} request {requested} is outside {minimum}..={maximum}")
+)]
 pub struct OutOfBounds {
     pub dimension: CapacityDimension,
     pub requested: u32,

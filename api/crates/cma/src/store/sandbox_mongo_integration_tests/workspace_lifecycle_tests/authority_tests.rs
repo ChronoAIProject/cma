@@ -4,6 +4,7 @@ use layer2_core::agent_ownership::{ScopedCandidate, WorkScope, PROTOCOL_VERSION}
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use std::time::{Duration, SystemTime};
 
+mod claim_contract_tests;
 mod credential_tests;
 mod floor_tests;
 #[cfg(unix)]

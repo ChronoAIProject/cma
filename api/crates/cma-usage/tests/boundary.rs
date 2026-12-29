@@ -229,6 +229,27 @@ fn lifecycle_observations_keep_disk_and_stop_compute() {
             disk_gib_seconds: 80,
         }
     );
+    let released = Observation {
+        home: Some(HomeObservation {
+            has_receipt: true,
+            released: true,
+            capacity_gib: 8,
+        }),
+        ..active
+    };
+    assert_eq!(
+        Allocation::from_sandbox(released),
+        Allocation {
+            running: true,
+            cpu_millis: 250,
+            memory_mib: 512,
+            disk_gib: 0,
+        }
+    );
+    assert_eq!(
+        stopped.within(1_700_000_006, 1_700_000_005),
+        Err(UsageError::InvalidTime)
+    );
     assert_eq!(
         current.current_allocation(),
         Allocation {
@@ -292,4 +313,330 @@ fn completeness_preserves_minute_scope_and_refusal_priority() {
     assert_eq!(statement.validate(), Err("invalid_minute"));
     statement.schema_version = 2;
     assert_eq!(statement.validate(), Err("invalid_statement_identity"));
+}
+
+#[test]
+fn billing_authority_preserves_zero_legacy_and_rejects_other_authority() {
+    use cma_usage::billing_authority::{
+        AuthorityError, AuthorityObservation, BillingEpoch, BillingMode,
+    };
+
+    assert_eq!(BillingEpoch::try_from(-1), Err(AuthorityError::Malformed));
+    assert_eq!(
+        AuthorityObservation::Absent.require_legacy_compatible(),
+        Ok(())
+    );
+    let zero = BillingEpoch::try_from(0).unwrap();
+    assert_eq!(
+        AuthorityObservation::Retained {
+            epoch: zero,
+            mode: BillingMode::Legacy
+        }
+        .require_legacy_compatible(),
+        Ok(())
+    );
+    for (epoch, mode) in [
+        (0, BillingMode::External),
+        (1, BillingMode::Legacy),
+        (i64::MAX, BillingMode::Legacy),
+    ] {
+        let observation = AuthorityObservation::Retained {
+            epoch: BillingEpoch::try_from(epoch).unwrap(),
+            mode,
+        };
+        assert_eq!(
+            observation.require_legacy_compatible(),
+            Err(AuthorityError::UnsupportedExecution)
+        );
+    }
+}
+
+#[test]
+fn completeness_refuses_a_missing_predecessor_after_the_first_revision() {
+    use cma_usage::completeness_contract::{Number, Statement};
+
+    let original = serde_json::from_str(include_str!(
+        "fixtures/cma_minute_completeness_v1/positive-empty-set.canonical.json"
+    ))
+    .unwrap();
+    let mut statement = Statement::from_value(original).unwrap();
+    assert_eq!(statement.validate(), Ok(()));
+    statement.revision = Number(2);
+    assert_eq!(statement.validate(), Err("invalid_statement_predecessor"));
+    statement.previous_statement_digest = Some("a".repeat(64));
+    assert_eq!(statement.validate(), Ok(()));
+}
+
+#[test]
+fn retained_home_limit_uses_zero_only_as_absent_deployment_cap() {
+    use cma_usage::admission::AdmissionCeilings;
+
+    let unlimited = AdmissionCeilings::default();
+    assert_eq!(unlimited.effective_retained_homes(0), None);
+    assert_eq!(unlimited.effective_retained_homes(12), Some(12));
+    let limited = AdmissionCeilings {
+        retained_homes: Some(12),
+        ..unlimited
+    };
+    assert_eq!(limited.effective_retained_homes(0), Some(12));
+    assert_eq!(limited.effective_retained_homes(10), Some(10));
+    let zero = AdmissionCeilings {
+        retained_homes: Some(0),
+        ..limited
+    };
+    assert_eq!(zero.effective_retained_homes(10), Some(0));
+}
+
+#[test]
+fn deployment_capacity_keeps_limits_and_saturates_stored_totals() {
+    use cma_usage::{
+        capacity_bounds::RequestedCapacity,
+        deployment_capacity::{AvailableCapacity, DeploymentCapacity, ReservedCapacity},
+    };
+
+    let capacity = DeploymentCapacity {
+        cpu_millis: 4_000,
+        memory_mib: 8_192,
+    };
+    let reserved = ReservedCapacity {
+        resources: 1,
+        cpu_millis: 3_000,
+        memory_mib: 2_048,
+    };
+    assert!(capacity.admits(reserved, RequestedCapacity::new(1_000, 6_144).unwrap()));
+    assert!(!capacity.admits(reserved, RequestedCapacity::new(1_000, 6_145).unwrap()));
+    let over = ReservedCapacity {
+        cpu_millis: 4_001,
+        ..reserved
+    };
+    assert_eq!(
+        capacity.available_after(over),
+        AvailableCapacity {
+            cpu_millis: 0,
+            memory_mib: 6_144
+        }
+    );
+
+    let mut total = ReservedCapacity {
+        resources: 3,
+        cpu_millis: u64::MAX,
+        memory_mib: 3,
+    };
+    total.include(RequestedCapacity::new(1_000, 10).unwrap());
+    assert_eq!(
+        total,
+        ReservedCapacity {
+            resources: 4,
+            cpu_millis: u64::MAX,
+            memory_mib: 13
+        }
+    );
+}
+
+#[test]
+fn turn_accounting_preserves_rates_liability_and_stop_order() {
+    use cma_usage::budget::{BudgetError, BudgetPolicy, TurnReservation};
+
+    let policy = BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".into(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    };
+    assert_eq!(policy.value_usage(2, 3), Ok(13));
+    assert_eq!(
+        policy.value_usage(i64::MAX as u64, 0),
+        Err(BudgetError::Unavailable)
+    );
+    assert_eq!(policy.require_turn_headroom(25), Ok(()));
+    assert_eq!(
+        policy.require_turn_headroom(26),
+        Err(BudgetError::TurnExhausted)
+    );
+    let mut turn = TurnReservation::new(policy.clone(), 100);
+    assert_eq!(turn.reserved_units, 30);
+    assert!(!turn.final_usage_known);
+    assert_eq!(turn.settlement_debit(), 30);
+    assert_eq!(turn.stop_reason(110), None);
+    assert_eq!(turn.stop_reason(111), Some(BudgetError::Unavailable));
+    let snapshot = turn.clone();
+    assert_eq!(turn.observe(13, 0, 99), Err(BudgetError::Unavailable));
+    assert_eq!(turn, snapshot);
+    assert_eq!(turn.observe(13, 0, 100), Ok(()));
+    assert_eq!(turn.observed, 26);
+    assert_eq!(turn.stop_reason(120), Some(BudgetError::TurnExhausted));
+    turn.final_usage_known = true;
+    assert_eq!(turn.settlement_debit(), 26);
+
+    let mut live = TurnReservation::new(policy.clone(), 100);
+    assert_eq!(live.observe(12, 0, 100), Ok(()));
+    let tighter = BudgetPolicy {
+        turn_limit: 29,
+        max_unobserved_units: 5,
+        ..policy
+    };
+    assert_eq!(live.revalidate(&tighter), Err(BudgetError::TurnExhausted));
+    assert_eq!(live.policy.turn_limit, 29);
+    assert_eq!(live.policy.max_unobserved_units, 5);
+    assert_eq!(live.reserved_units, 30);
+}
+
+#[test]
+fn platform_budget_policy_preserves_period_and_threshold_boundaries() {
+    use cma_usage::budget::{BudgetError, CloudSpendPolicy, PlatformBudgetPolicy, SpendLevels};
+
+    let cloud = CloudSpendPolicy {
+        run_rate_units_per_day: 1,
+        max_observation_age_seconds: 0,
+    };
+    assert_eq!(cloud.validate(), Err(BudgetError::InvalidPolicy));
+    let mut policy = PlatformBudgetPolicy {
+        period_cap: 101,
+        period_start: "2026-08-23T01:02:03Z".into(),
+        period_end: "2026-08-23T01:02:05Z".into(),
+        warning_percent: 80,
+        stop_percent: 90,
+        protected_reserve: 4,
+        lag_allowance: 3,
+        cloud: None,
+    };
+    assert_eq!(policy.period_bounds(), Ok((1_787_446_923, 1_787_446_925)));
+    assert_eq!(
+        policy.levels(),
+        Ok(SpendLevels {
+            warning: 80,
+            stop: 90,
+            disposable: 83,
+        })
+    );
+    assert_eq!(policy.validate(), Ok(()));
+    policy.warning_percent = 90;
+    assert_eq!(policy.validate(), Err(BudgetError::InvalidPolicy));
+    std::mem::swap(&mut policy.period_start, &mut policy.period_end);
+    assert_eq!(policy.period_bounds(), Err(BudgetError::InvalidPolicy));
+}
+
+#[test]
+fn period_accounting_preserves_cloud_binding_and_liability() {
+    use cma_usage::budget::{
+        BudgetError, CloudObservation, CloudSpendPolicy, PlatformBudgetPolicy,
+    };
+
+    let policy = PlatformBudgetPolicy {
+        period_cap: 101,
+        period_start: "1970-01-01T00:00:10Z".into(),
+        period_end: "1970-01-01T00:01:40Z".into(),
+        warning_percent: 80,
+        stop_percent: 90,
+        protected_reserve: 4,
+        lag_allowance: 3,
+        cloud: Some(CloudSpendPolicy {
+            run_rate_units_per_day: 1,
+            max_observation_age_seconds: 10,
+        }),
+    };
+    let mut ledger = cma_usage::budget::PlatformPeriodLedger::open(&policy, 1).unwrap();
+    ledger.spent = 5;
+    ledger.reserved = 3;
+    ledger.adjustments = 1;
+    assert_eq!(
+        ledger.cloud_committed(&policy, 30),
+        Err(BudgetError::Unavailable)
+    );
+    ledger
+        .record_cloud(CloudObservation {
+            observed_through: 20,
+            units: 4,
+            recorded_at: 22,
+            settings_revision: 1,
+        })
+        .unwrap();
+    assert_eq!(ledger.cloud_committed(&policy, 30), Ok(5));
+    assert_eq!(
+        ledger.cloud_committed(&policy, 31),
+        Err(BudgetError::Unavailable)
+    );
+    assert_eq!(ledger.committed(&policy, 30), Ok(14));
+    let before = ledger.clone();
+    assert_eq!(ledger.release(4), Err(BudgetError::Unavailable));
+    assert_eq!(
+        ledger.settle(2, i64::MAX as u64),
+        Err(BudgetError::Unavailable)
+    );
+    assert_eq!(
+        ledger.retain(i64::MAX as u64),
+        Err(BudgetError::Unavailable)
+    );
+    assert_eq!(ledger, before);
+    assert_eq!(ledger.settle(2, 4), Ok(()));
+    assert_eq!(
+        (ledger.reserved, ledger.spent, ledger.adjustments),
+        (1, 9, 1)
+    );
+    assert_eq!(ledger.retain(2), Ok(()));
+    assert_eq!(ledger.release(1), Ok(()));
+    assert_eq!((ledger.reserved, ledger.spent), (2, 9));
+}
+
+#[test]
+fn capacity_bounds_refuse_cpu_before_memory() {
+    use cma_usage::{
+        capacity_bounds::{CapacityBounds, CapacityDimension, OutOfBounds, RequestedCapacity},
+        limits::CountLimit,
+    };
+
+    let bounds = CapacityBounds::new(250, 4_000, 512, 8_192).unwrap();
+    assert_eq!(
+        bounds.check(RequestedCapacity::new(249, 511).unwrap()),
+        Err(OutOfBounds {
+            dimension: CapacityDimension::CpuMillis,
+            requested: 249,
+            minimum: 250,
+            maximum: 4_000,
+        })
+    );
+    assert_eq!(
+        bounds.check(RequestedCapacity::new(250, 511).unwrap()),
+        Err(OutOfBounds {
+            dimension: CapacityDimension::MemoryMib,
+            requested: 511,
+            minimum: 512,
+            maximum: 8_192,
+        })
+    );
+    assert_eq!(
+        bounds.check(RequestedCapacity::new(4_000, 8_192).unwrap()),
+        Ok(())
+    );
+    assert!(CountLimit::new(Some(3)).unwrap().admits(2, 1));
+    assert!(!CountLimit::new(Some(3)).unwrap().admits(u32::MAX, 1));
+    assert!(CountLimit::new(None).unwrap().admits(u32::MAX, 1));
+}
+
+#[test]
+fn completeness_validates_the_canonical_uuid_grammar() {
+    use cma_usage::completeness_contract::Statement;
+
+    let original = serde_json::from_str(include_str!(
+        "fixtures/cma_minute_completeness_v1/positive-empty-set.canonical.json"
+    ))
+    .unwrap();
+    let mut statement = Statement::from_value(original).unwrap();
+    statement.statement_id = "abcdefab-1234-4cde-acde-0123456789ab".into();
+    assert_eq!(statement.validate(), Ok(()));
+    for invalid in [
+        "abcdefab-1234-5cde-acde-0123456789ab",
+        "abcdefab-1234-4cde-7cde-0123456789ab",
+        "ABCDEFAB-1234-4cde-acde-0123456789ab",
+        "abcdefab12344cdeacde0123456789ab",
+        "{abcdefab-1234-4cde-acde-0123456789ab}",
+        "abcdefab-1234-4cde-acde-0123456789ag",
+    ] {
+        statement.statement_id = invalid.into();
+        assert_eq!(statement.validate(), Err("invalid_statement_identity"));
+    }
 }
