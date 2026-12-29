@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance.rs
++++ b/src/runtime_ledger_maintenance.rs
+@@ -437,3 +437,3 @@
+     pub fn encode_binding_evidence(binding: &LedgerBindingV1, sink: &mut impl ByteSink) {
+-        field_u64(sink, binding.candidate_sha256.as_str());
++        field_u64(sink, binding.recovery_sha256.as_str());
+         field_u64(sink, binding.recovery_sha256.as_str());

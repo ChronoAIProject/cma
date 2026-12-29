@@ -1,10 +1,15 @@
 use crate::GithubRepositoryScope;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 pub const DEFAULT_HOME_DIRECTORY: &str = "/home/cma";
 pub const DEFAULT_SUPERVISOR_PROGRAM: &str = "/usr/local/bin/layer4-runtime";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DEFAULT_COMMAND_TIMEOUT_SECONDS: u64 = 600;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DEFAULT_TOTAL_TIMEOUT_SECONDS: u64 = 1_800;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES: u32 = 32 * 1024;
 /// An image reference and the labels resolved from its manifest.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

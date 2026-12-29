@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -120,3 +120,3 @@
+ pub open spec fn request_wire_size_rule(length: usize) -> bool { length <= 65536 }
+-pub open spec fn observation_wire_size_rule(length: usize) -> bool { length <= 4194304 }
++pub open spec fn observation_wire_size_rule(length: usize) -> bool { length < 4194304 }
+ pub open spec fn retain_checked_rule<T>(value: T, checked: bool, result: Option<T>) -> bool { result == if checked { Some(value) } else { None } }

@@ -1,5 +1,6 @@
 //! Private authenticated ledger bindings. A valid binding is not maintenance authority.
 
+use crate::byte_sink::{append_u64, field_u64, ByteSink};
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -250,46 +251,17 @@ impl LedgerBindingV1 {
     }
 
     /// Structured identity only. This is deliberately NOT the artifact byte hash.
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // formal: core — Verify the binding before hashing its proved structured frame through sha2. | runtime_ledger_maintenance::LedgerBindingV1::validate
     pub fn binding_sha256(&self) -> Result<String, LedgerBindingRefusal> {
         self.validate()?;
         Ok(self.identity_hash())
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // formal: core — Stream the proved binding frame through sha2. | runtime_ledger_maintenance::binding_encoding::encode_binding
     fn identity_hash(&self) -> String {
-        let generation = self.generation.to_be_bytes();
-        let epoch = self.maintenance_epoch.to_be_bytes();
-        let revision = self.sandbox_revision.to_be_bytes();
-        let source: &[u8] = match self.source_format {
-            LedgerSourceFormatV1::V1 => b"v1",
-            LedgerSourceFormatV1::V2 => b"v2",
-        };
-        let parts: [&[u8]; 15] = [
-            self.format.as_bytes(),
-            self.sandbox_id.as_bytes(),
-            self.home_identity.as_bytes(),
-            &generation,
-            self.boot_id.as_bytes(),
-            self.roots_sha256.as_bytes(),
-            source,
-            self.archive_id.as_bytes(),
-            self.maintenance_id.as_bytes(),
-            &epoch,
-            &revision,
-            self.candidate_sha256.as_bytes(),
-            self.recovery_sha256.as_bytes(),
-            self.exclusion_receipt_sha256.as_bytes(),
-            // Pin the structured encoding independently of the JSON wire format.
-            b"length-prefixed-be-v1",
-        ];
         let mut hash = Sha256::new();
-        hash.update(b"chrono.runtime.ledger.binding.v1\0");
-        for part in parts {
-            hash.update((part.len() as u64).to_be_bytes());
-            hash.update(part);
-        }
-        format!("{:x}", hash.finalize())
+        binding_encoding::encode_binding(self, &mut hash);
+        crate::byte_sink::digest_hex(&hash.finalize().into())
     }
 }
 
@@ -304,6 +276,7 @@ impl std::fmt::Debug for LedgerBindingV1 {
 
 /// Retains the original artifact. Persistence must store these bytes before effects.
 /// Parsing/holding this value does not itself persist or authenticate anything.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone)]
 pub struct LedgerBindingArtifactV1 {
     bytes: Vec<u8>,
@@ -312,29 +285,25 @@ pub struct LedgerBindingArtifactV1 {
 }
 
 impl LedgerBindingArtifactV1 {
-    // formal: blocked — Apply size and schema refusal before invalid accepted binding or changed binding. | ordered validation | Decode and binding equality are unproved.
+    // formal: core — Decode the artifact and enforce its exact agreement with the accepted binding. | runtime_ledger_maintenance::artifact_rules::require_accepted
     pub fn parse_for(
         bytes: &[u8],
         accepted: &LedgerBindingV1,
     ) -> Result<Self, LedgerBindingRefusal> {
-        let artifact = Self::parse(bytes)?;
-        artifact.binding.validate_for(accepted)?;
-        Ok(artifact)
+        artifact_rules::require_accepted(Self::parse(bytes), accepted)
     }
 
-    // formal: blocked — Refuse oversized bytes before decoding and preserve every admitted original byte. | ordered validation | Serde conversion, error precedence and retained bytes are unproved.
+    // formal: core — Check the byte limit before serde_json decoding, then retain validated original evidence with the SHA-256 observation. | runtime_ledger_maintenance::artifact_rules::from_observed
     pub fn parse(bytes: &[u8]) -> Result<Self, LedgerBindingRefusal> {
-        if !conditions::binding_artifact_size_valid(bytes.len()) {
-            return Err(LedgerBindingRefusal::Oversized);
-        }
+        artifact_rules::check_artifact_size(bytes.len())?;
         let binding: LedgerBindingV1 =
             serde_json::from_slice(bytes).map_err(|_| LedgerBindingRefusal::InvalidEvidence)?;
         binding.validate()?;
-        Ok(Self {
-            bytes: bytes.to_vec(),
-            bytes_sha256: format!("{:x}", Sha256::digest(bytes)),
+        Ok(artifact_rules::from_observed(
+            bytes.to_vec(),
             binding,
-        })
+            crate::byte_sink::digest_hex(&Sha256::digest(bytes).into()),
+        ))
     }
 
     // formal: no decision — Borrow the exact retained artifact field.
@@ -444,3 +413,94 @@ fn positive<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
 #[cfg(test)]
 #[path = "runtime_ledger_maintenance_tests.rs"]
 mod tests;
+
+mod artifact_rules {
+    use super::*;
+    // Rule — Preserve an artifact parse refusal before comparing the accepted binding.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_accepted_rule(parsed, accepted, result)))]
+    pub fn require_accepted(
+        parsed: Result<LedgerBindingArtifactV1, LedgerBindingRefusal>,
+        accepted: &LedgerBindingV1,
+    ) -> Result<LedgerBindingArtifactV1, LedgerBindingRefusal> {
+        let artifact = parsed?;
+        artifact.binding.validate_for(accepted)?;
+        Ok(artifact)
+    }
+
+    // Rule — Exceeding the artifact byte limit produces the oversized refusal.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == artifact_size_refusal_rule(length)))]
+    pub fn check_artifact_size(length: usize) -> Result<(), LedgerBindingRefusal> {
+        if conditions::binding_artifact_size_valid(length) {
+            Ok(())
+        } else {
+            Err(LedgerBindingRefusal::Oversized)
+        }
+    }
+
+    // Rule — Retain the supplied observation only for valid binding evidence and keep every original byte.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => requires ledger_binding_rule(&binding).is_ok(), ensures artifact_copy_rule(bytes@, binding, hash@, &result)))]
+    pub fn from_observed(
+        bytes: Vec<u8>,
+        binding: LedgerBindingV1,
+        hash: String,
+    ) -> LedgerBindingArtifactV1 {
+        LedgerBindingArtifactV1 {
+            bytes,
+            bytes_sha256: hash,
+            binding,
+        }
+    }
+}
+
+mod binding_encoding {
+    use super::*;
+
+    // Rule — A numeric binding component has an eight-byte length (8), then the unsigned number in big endian.
+    #[cfg_attr(verus_keep_ghost, verus_spec(ensures binding_number_rule(old(sink).written(), final(sink).written(), number)))]
+    pub fn binding_number(number: u64, sink: &mut impl ByteSink) {
+        append_u64(sink, 8);
+        append_u64(sink, number);
+    }
+
+    // Rule — Encode the exact structured binding fields, source tag and framing version.
+    #[cfg_attr(verus_keep_ghost, verus_spec(ensures encode_binding_rule(old(sink).written(), final(sink).written(), binding)))]
+    pub fn encode_binding(binding: &LedgerBindingV1, sink: &mut impl ByteSink) {
+        encode_binding_header(binding, sink);
+        encode_binding_scope(binding, sink);
+        encode_binding_evidence(binding, sink);
+    }
+
+    // Rule — Write the binding domain, format, Sandbox/home identity, generation, boot and roots digest.
+    #[cfg_attr(verus_keep_ghost, verus_spec(ensures encode_binding_header_rule(old(sink).written(), final(sink).written(), binding)))]
+    pub fn encode_binding_header(binding: &LedgerBindingV1, sink: &mut impl ByteSink) {
+        sink.append(b"chrono.runtime.ledger.binding.v1\0");
+        field_u64(sink, binding.format.as_str());
+        field_u64(sink, binding.sandbox_id.as_str());
+        field_u64(sink, binding.home_identity.as_str());
+        binding_number(binding.generation, sink);
+        field_u64(sink, binding.boot_id.as_str());
+        field_u64(sink, binding.roots_sha256.as_str());
+    }
+
+    // Rule — Write source format, archive and maintenance identity with their exact revisions.
+    #[cfg_attr(verus_keep_ghost, verus_spec(ensures encode_binding_scope_rule(old(sink).written(), final(sink).written(), binding)))]
+    pub fn encode_binding_scope(binding: &LedgerBindingV1, sink: &mut impl ByteSink) {
+        match binding.source_format {
+            LedgerSourceFormatV1::V1 => field_u64(sink, "v1"),
+            LedgerSourceFormatV1::V2 => field_u64(sink, "v2"),
+        }
+        field_u64(sink, binding.archive_id.as_str());
+        field_u64(sink, binding.maintenance_id.as_str());
+        binding_number(binding.maintenance_epoch, sink);
+        binding_number(binding.sandbox_revision, sink);
+    }
+
+    // Rule — Write candidate, recovery and exclusion digests followed by the fixed framing identifier.
+    #[cfg_attr(verus_keep_ghost, verus_spec(ensures encode_binding_evidence_rule(old(sink).written(), final(sink).written(), binding)))]
+    pub fn encode_binding_evidence(binding: &LedgerBindingV1, sink: &mut impl ByteSink) {
+        field_u64(sink, binding.candidate_sha256.as_str());
+        field_u64(sink, binding.recovery_sha256.as_str());
+        field_u64(sink, binding.exclusion_receipt_sha256.as_str());
+        field_u64(sink, "length-prefixed-be-v1");
+    }
+}

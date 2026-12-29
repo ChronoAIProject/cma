@@ -105,6 +105,9 @@ mod receiver_authority;
 #[path = "boundary/browser_command.rs"]
 mod browser_command;
 
+#[path = "boundary/wire_workspace.rs"]
+mod wire_workspace;
+
 #[path = "boundary/byte_sink.rs"]
 mod byte_sink;
 

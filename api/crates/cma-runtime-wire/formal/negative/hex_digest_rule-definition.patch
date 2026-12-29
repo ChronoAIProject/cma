@@ -1,0 +1,7 @@
+--- a/src/byte_sink_spec.rs
++++ b/src/byte_sink_spec.rs
+@@ -85,3 +85,3 @@
+ pub open spec fn hex_digest_rule(bytes: Seq<u8>, text: Seq<char>) -> bool {
+-    text == hex_render_prefix(bytes, bytes.len())
++    text == hex_render_prefix(bytes, bytes.len()) || text.len() == 0
+ }

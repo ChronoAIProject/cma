@@ -1,0 +1,7 @@
+--- a/src/workspace/construction.rs
++++ b/src/workspace/construction.rs
+@@ -51,3 +51,3 @@
+ pub fn matches_workspace(request: &WorkspaceRequest, digest: &str) -> bool {
+-    request.request_sha256.as_str() == digest
++    request.request_sha256.as_str() != digest
+ }
