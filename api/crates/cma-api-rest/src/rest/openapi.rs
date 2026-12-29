@@ -1,7 +1,6 @@
 use utoipa::OpenApi;
 mod admin_runtime;
 pub mod agent_delegations;
-mod agent_manager;
 mod composition;
 mod identity;
 mod projections;
@@ -10,6 +9,7 @@ mod schemas;
 use self::schemas::*;
 #[derive(OpenApi)]
 #[openapi(
+    info(title = "layer1-public"),
     paths(
         agent_delegations::identity,
         agent_delegations::operation,
@@ -63,7 +63,6 @@ use self::schemas::*;
         super::profile_authoring::services,
         super::profile_authoring::skills,
         super::profile_authoring::resolve_repository,
-        crate::pty::terminal,
         projections::signup_options,
         super::triggers::create,
         super::triggers::list,
@@ -486,7 +485,11 @@ use self::schemas::*;
     )
 )]
 struct ApiDoc;
-pub use agent_manager::document as agent_manager_document;
-pub use composition::document;
+pub use composition::assemble;
+
+/// Stable operation IDs shared with the public interface contract tests.
+#[doc(hidden)]
+pub use identity::operation_id;
+
 #[cfg(test)]
-mod tests;
+pub use super::composition::openapi::{agent_manager_document, document};

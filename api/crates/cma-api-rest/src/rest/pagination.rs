@@ -2,6 +2,8 @@
 
 use serde::Deserialize;
 
+use crate::page_limit;
+
 /// Optional page values accepted at the HTTP boundary.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -13,7 +15,7 @@ pub struct PageParams {
 impl PageParams {
     pub fn into_request(self) -> Result<layer2_core::PageRequest, layer2_core::CoreError> {
         layer2_core::PageRequest::new(
-            self.limit.unwrap_or(layer2_core::DEFAULT_PAGE_SIZE),
+            page_limit(self.limit, layer2_core::DEFAULT_PAGE_SIZE),
             self.cursor,
         )
     }

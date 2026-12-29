@@ -1,0 +1,26 @@
+use axum::{http::StatusCode, response::Response};
+
+/// Return whether the caller requested a specific Prefer token.
+// formal: open — Match a whole comma-separated Prefer token ignoring case.
+pub fn request_preferences(headers: &axum::http::HeaderMap, requested: &str) -> bool {
+    headers.get_all("prefer").iter().any(|value| {
+        value.to_str().is_ok_and(|value| {
+            value
+                .split(',')
+                .any(|token| token.trim().eq_ignore_ascii_case(requested))
+        })
+    })
+}
+
+/// Project the Responses predecessor mismatch as a problem document.
+// formal: no decision — Render the fixed predecessor refusal.
+pub fn previous_conflict() -> Response {
+    let mut body = crate::rest::problem_document(
+        StatusCode::CONFLICT,
+        "previous-response-conflict",
+        "previous_response_id is not the conversation's latest response.",
+        "previous_response_id_conflict",
+    );
+    body["field"] = "previous_response_id".into();
+    crate::rest::problem_response(StatusCode::CONFLICT, body)
+}

@@ -15,7 +15,7 @@ pub(super) fn anonymous_path(path: &str) -> bool {
     )
 }
 
-pub(super) fn operation_id(method: &str, path: &str) -> String {
+pub fn operation_id(method: &str, path: &str) -> String {
     let mut id = method.to_owned();
     for segment in path.split('/').filter(|segment| !segment.is_empty()) {
         id.push('_');

@@ -12,9 +12,9 @@ use crate::{
 };
 
 mod errors;
-pub(crate) use errors::{admission_failure, receipt_headers};
+pub use errors::{admission_failure, receipt_headers};
 
-pub(crate) async fn no_store_receipt(mut response: Response) -> Response {
+pub async fn no_store_receipt(mut response: Response) -> Response {
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-store"),
@@ -22,14 +22,14 @@ pub(crate) async fn no_store_receipt(mut response: Response) -> Response {
     response
 }
 
-pub(crate) struct BoundCommand {
+pub struct BoundCommand {
     pub receipt: CommandReceiptView,
     pub turn: u64,
     pub operation_sequence: u64,
     pub resource: AuthenticatedResourceCaller,
 }
 
-pub(crate) fn submission(
+pub fn submission(
     agent_id: AgentId,
     command: AgentCommand,
     headers: &HeaderMap,
@@ -65,7 +65,7 @@ fn submission_source(actor: &AgentActor) -> Result<CommandSubmissionSource, Box<
     }
 }
 
-pub(crate) async fn lookup_admitted(
+pub async fn lookup_admitted(
     state: &AgentConversationState,
     resource: Option<AuthenticatedResourceCaller>,
     submission: CommandSubmission,
@@ -93,7 +93,7 @@ pub(crate) async fn lookup_admitted(
         .map_err(|error| Box::new(errors::admission_failure_for_command(error, is_message)))
 }
 
-pub(crate) async fn admit_and_wait(
+pub async fn admit_and_wait(
     state: &AgentConversationState,
     resource: Option<AuthenticatedResourceCaller>,
     submission: CommandSubmission,

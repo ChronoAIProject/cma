@@ -3,7 +3,7 @@
 use std::future::Future;
 use tokio::time::Instant;
 
-pub(crate) async fn read<F: Future>(
+pub async fn read<F: Future>(
     recovering: bool,
     deadline: Instant,
     operation: F,

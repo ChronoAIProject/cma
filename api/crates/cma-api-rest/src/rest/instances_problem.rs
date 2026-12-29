@@ -10,7 +10,7 @@ use layer2_core::sandbox::{
 
 use super::{problem_document, problem_response};
 
-pub(crate) enum HierarchyProblem {
+pub enum HierarchyProblem {
     AdmissionPaused,
     ResourceAccess(layer2_core::resource_access::ResourceAccessError),
     CredentialSetupRequired,
@@ -42,7 +42,7 @@ pub(crate) enum HierarchyProblem {
 }
 
 impl HierarchyProblem {
-    pub(crate) fn connection(
+    pub fn connection(
         error: layer2_core::sandbox::SandboxCredentialPrerequisiteError,
     ) -> Self {
         use layer2_core::sandbox::SandboxCredentialPrerequisiteError as Error;
@@ -52,7 +52,7 @@ impl HierarchyProblem {
             Error::Unavailable(_) => Self::Unavailable,
         }
     }
-    pub(crate) fn sandbox(error: SandboxServiceError) -> Self {
+    pub fn sandbox(error: SandboxServiceError) -> Self {
         match error {
             SandboxServiceError::AccountDeletionInProgress => Self::ResourceAccess(
                 layer2_core::resource_access::ResourceAccessError::AccountDeletionInProgress,
@@ -95,7 +95,7 @@ impl HierarchyProblem {
         }
     }
 
-    pub(crate) fn workspace(error: WorkspaceServiceError) -> Self {
+    pub fn workspace(error: WorkspaceServiceError) -> Self {
         match error {
             WorkspaceServiceError::Connection(error) => Self::connection(error),
             WorkspaceServiceError::Forbidden => Self::Forbidden,
@@ -131,7 +131,7 @@ impl HierarchyProblem {
         }
     }
 
-    pub(crate) fn sandbox_lifecycle(error: SandboxLifecycleCommandError) -> Self {
+    pub fn sandbox_lifecycle(error: SandboxLifecycleCommandError) -> Self {
         match error {
             SandboxLifecycleCommandError::Forbidden => Self::Forbidden,
             SandboxLifecycleCommandError::NotFound => Self::SandboxNotFound,

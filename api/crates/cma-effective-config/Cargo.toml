@@ -89,7 +89,7 @@ text = "Set product defaults or choose which features a user can access."
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Only the listed crates may depend directly on this crate."
-crates = ["cma", "cmaeg", "layer1-public"]
+crates = ["cma", "cmaeg", "cma-api-rest", "layer1-public"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

@@ -124,7 +124,7 @@ async fn sandbox_detail_route_matches_shared_lifecycle_observations() {
         observed.push(json!({"status": detail["status"], "result": detail["lifecycle"]["result"]}));
     }
     let expected: Vec<Value> = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/sandbox-lifecycle-observations.json"
+        "../../../../layer1-public/tests/fixtures/sandbox-lifecycle-observations.json"
     ))
     .unwrap();
     assert_eq!(observed, expected);
@@ -238,7 +238,7 @@ fn failed_result_wire_fixture_omits_retry_after() {
         },
     );
     let fixture: Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/lifecycle-result-failed.json"
+        "../../../../layer1-public/tests/fixtures/lifecycle-result-failed.json"
     ))
     .unwrap();
     assert_eq!(serde_json::to_value(result).unwrap(), fixture);

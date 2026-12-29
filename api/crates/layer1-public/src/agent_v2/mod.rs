@@ -25,7 +25,7 @@ mod operation_replay_tests;
 mod output_tests;
 mod parse;
 mod projection;
-pub(crate) use projection::{preference, tool_exit_codes};
+pub(crate) use projection::preference;
 #[cfg(test)]
 mod projection_tests;
 mod shapes;

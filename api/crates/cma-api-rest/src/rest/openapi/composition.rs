@@ -21,8 +21,15 @@ mod create_refusal;
 )]
 struct AgentHistoryReads;
 
-pub fn document() -> utoipa::openapi::OpenApi {
+/// Assemble the resource schema with the public protocol fragments in serving order.
+pub fn assemble(
+    terminal: utoipa::openapi::OpenApi,
+    responses: utoipa::openapi::OpenApi,
+    agui: utoipa::openapi::OpenApi,
+    agent_v2: utoipa::openapi::OpenApi,
+) -> utoipa::openapi::OpenApi {
     let mut document = super::ApiDoc::openapi();
+    document.merge(terminal);
     document.merge(AgentHistoryReads::openapi());
     document
         .extensions
@@ -77,9 +84,9 @@ pub fn document() -> utoipa::openapi::OpenApi {
     document.merge(crate::rest::binding_media::document());
     document.merge(crate::rest::worker_credentials::document());
     document.merge(crate::rest::agent_provider_associations::document());
-    document.merge(crate::responses::document());
-    document.merge(crate::agui::document());
-    document.merge(crate::agent_v2::document());
+    document.merge(responses);
+    document.merge(agui);
+    document.merge(agent_v2);
     document.merge(crate::rest::repository_connection_facts::document());
     document
         .extensions

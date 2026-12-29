@@ -13,6 +13,8 @@ use layer2_core::{Caller, OperationClaim, OperationReservation, OperationStore, 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub use crate::IdempotencyProblem;
+
 use super::{problem_document, problem_response, BodyProblem, RequestFailure};
 
 const IDEMPOTENCY_KEY: &str = "idempotency-key";
@@ -98,14 +100,14 @@ fn is_json_content_type(headers: &HeaderMap) -> bool {
 }
 
 /// A validated optional operation key.
-pub(super) struct IdempotencyKey(Option<String>);
+pub struct IdempotencyKey(Option<String>);
 
 impl IdempotencyKey {
-    pub(super) fn value(&self) -> Option<&str> {
+    pub fn value(&self) -> Option<&str> {
         self.0.as_deref()
     }
     /// Durable domain ledgers own their receipts and retain keys permanently.
-    pub(super) fn into_required_value(self) -> Result<String, IdempotencyProblem> {
+    pub fn into_required_value(self) -> Result<String, IdempotencyProblem> {
         self.0.ok_or(IdempotencyProblem::Missing)
     }
 
@@ -152,66 +154,16 @@ where
         let key = std::str::from_utf8(bytes)
             .map_err(|_| IdempotencyProblem::Invalid)?
             .to_owned();
-        if super::creation_outcomes::is_covered_key(&key)
-            && (parts.method != axum::http::Method::POST
-                || !matches!(parts.uri.path(), "/api/v1/sandboxes" | "/api/v1/agents")
-                || parts.uri.query().is_some()
-                || parts
-                    .extensions
-                    .get::<Arc<dyn super::creation_outcomes::Backend>>()
-                    .is_none())
-        {
+        if !crate::key_allowed(
+            super::creation_outcomes::is_covered_key(&key),
+            parts.method == axum::http::Method::POST,
+            matches!(parts.uri.path(), "/api/v1/sandboxes" | "/api/v1/agents"),
+            parts.uri.query().is_some(),
+            parts.extensions.get::<Arc<dyn super::creation_outcomes::Backend>>().is_some(),
+        ) {
             return Err(IdempotencyProblem::Invalid);
         }
         Ok(Self(Some(key)))
-    }
-}
-
-/// A refusal specific to operation-key handling.
-pub enum IdempotencyProblem {
-    Missing,
-    Invalid,
-    Pending,
-    RecoveryRequired,
-    Reused,
-}
-
-impl IntoResponse for IdempotencyProblem {
-    fn into_response(self) -> Response {
-        let (status, slug, code, detail) = match self {
-            Self::Missing => (
-                StatusCode::BAD_REQUEST,
-                "missing-idempotency-key",
-                "missing_idempotency_key",
-                "This operation requires an Idempotency-Key header.",
-            ),
-            Self::Invalid => (
-                StatusCode::BAD_REQUEST,
-                "invalid-idempotency-key",
-                "invalid_idempotency_key",
-                "Idempotency-Key must contain between 1 and 255 visible ASCII bytes.",
-            ),
-            Self::Pending => (
-                StatusCode::CONFLICT,
-                "idempotency-in-flight",
-                "idempotency_in_flight",
-                "An operation with this Idempotency-Key is still in progress. Retry shortly.",
-            ),
-            Self::RecoveryRequired => (
-                StatusCode::CONFLICT,
-                "idempotency-recovery-required",
-                "idempotency_recovery_required",
-                "The previous execution ended without a replay receipt. This Idempotency-Key remains fenced unless the original execution records its exact result; manual review of durable state is required.",
-            ),
-            Self::Reused => (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                "idempotency-key-reused",
-                "idempotency_key_reused",
-                "This Idempotency-Key already names a different request.",
-            ),
-        };
-        let body = problem_document(status, slug, detail, code);
-        problem_response(status, body)
     }
 }
 

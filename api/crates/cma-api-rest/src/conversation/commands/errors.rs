@@ -17,7 +17,7 @@ pub(super) fn invalid_key() -> Response {
     )
 }
 
-pub(crate) fn receipt_headers(mut response: Response, receipt: &CommandReceiptView) -> Response {
+pub fn receipt_headers(mut response: Response, receipt: &CommandReceiptView) -> Response {
     response.headers_mut().insert(
         "x-cma-command-id",
         receipt.command_id.to_string().parse().unwrap(),
@@ -35,7 +35,7 @@ pub(super) fn observation_timeout() -> Response {
         "The admitted command has no observed turn binding yet. Its outcome remains unknown; retry the same input with the retained Idempotency-Key or read its command status.")
 }
 
-pub(crate) fn admission_failure(error: CommandAdmissionError) -> Response {
+pub fn admission_failure(error: CommandAdmissionError) -> Response {
     admission_failure_for_command(error, false)
 }
 
@@ -105,7 +105,7 @@ pub(super) fn unbound_failure(command: &AgentCommand, status: &CommandStatusView
             AgentCommand::Message {
                 order: AgentInputOrder::AfterTurn { .. },
                 ..
-            } => return crate::responses::previous_conflict(),
+            } => return crate::previous_conflict(),
             AgentCommand::AnswerApproval { approval_id, .. } => {
                 return InstanceProblem::ApprovalNotPending {
                     approval_id: approval_id.clone(),

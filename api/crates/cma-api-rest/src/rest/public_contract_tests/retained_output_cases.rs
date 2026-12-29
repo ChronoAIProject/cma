@@ -112,7 +112,7 @@ async fn assert_replay_discovery(bounded: bool, observation: bool) {
     for shared_viewer in [false, true] {
         for mode in ["owner", "public", "other"] {
             let mut corpus: super::Corpus = serde_json::from_str(include_str!(
-                "../../../tests/fixtures/public-contract/retained-discovery.json"
+                "../../../../layer1-public/tests/fixtures/public-contract/retained-discovery.json"
             ))
             .unwrap();
             let template = if shared_viewer { "shared" } else { mode };
@@ -169,7 +169,7 @@ async fn legacy_replay_preserves_retained_discovery_with_shared_observation_enab
 #[test]
 fn discovery_contract_preserves_redaction_and_legacy_envelopes() {
     let corpus: super::Corpus = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/public-contract/retained-discovery.json"
+        "../../../../layer1-public/tests/fixtures/public-contract/retained-discovery.json"
     ))
     .unwrap();
     for mode in ["owner", "shared", "public", "other"] {

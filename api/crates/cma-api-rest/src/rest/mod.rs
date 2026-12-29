@@ -13,7 +13,7 @@ use layer2_core::StoreError;
 mod account_deletion;
 pub mod account_quota;
 pub mod admin;
-pub(crate) mod admission_problem;
+pub mod admission_problem;
 pub use account_deletion::{account_deletion_problem, account_deletion_router};
 #[cfg(test)]
 mod account_deletion_tests;
@@ -47,7 +47,7 @@ pub use agent_filesystem::{agent_filesystem_router, FileQuery as AgentFileQuery}
 mod agent_list_shapes;
 mod agent_observation_shapes;
 mod agent_openapi_shapes;
-pub(crate) mod task_acceptance_shapes;
+pub mod task_acceptance_shapes;
 pub use agent_artifacts::agent_artifacts_router;
 #[cfg(test)]
 mod agent_artifacts_tests;
@@ -87,7 +87,7 @@ mod agent_reads;
 mod conversation_json;
 pub use conversation_json::ConversationBytes;
 mod agent_reply_preview;
-pub(crate) mod agent_retained_output;
+pub mod agent_retained_output;
 mod agent_shared_shapes;
 mod agent_source;
 pub use agent_provenance::agent_provenance_router;
@@ -125,7 +125,11 @@ pub use guild_shares::{
 #[cfg(test)]
 mod history_export_tests;
 pub mod openapi;
-pub mod openapi_cache;
+#[cfg(test)]
+#[path = "../../../layer1-public/src/rest/mod.rs"]
+mod composition;
+#[cfg(test)]
+pub use composition::{openapi_cache, router};
 mod openapi_shapes;
 mod organizations;
 pub mod pagination;
@@ -185,10 +189,11 @@ pub mod creation_outcomes;
 mod gateway_records_tests;
 mod hierarchy_shared_shapes;
 mod idempotency;
-pub(crate) mod instance_problem;
+pub use idempotency::{IdempotencyKey, IdempotencyProblem};
+pub mod instance_problem;
 mod instances;
 mod instances_openapi_shapes;
-pub(crate) mod instances_problem;
+pub mod instances_problem;
 #[cfg(test)]
 mod instances_tests;
 mod launch_events;
@@ -245,7 +250,7 @@ pub use launch_events::{
 };
 pub use launch_quota::{LaunchQuota, LaunchQuotaError, LaunchQuotaPermit, LaunchQuotaRefusal};
 use openapi_shapes::ConformanceDocument;
-pub(crate) use problems::{problem_document, problem_response};
+pub use problems::{problem_document, problem_response};
 pub use problems::{HttpProblem, Problem, ProblemDocument};
 pub use profile_authoring::profile_authoring_router;
 pub use profiles::{profiles_router, ProfileRoutePolicy, ProfilesState};
@@ -277,7 +282,7 @@ pub fn normalize_request_id(value: &str) -> Option<&str> {
 }
 
 #[derive(Debug)]
-pub(crate) struct BodyProblem {
+pub struct BodyProblem {
     status: StatusCode,
     detail: String,
     code: &'static str,
@@ -452,7 +457,7 @@ pub fn trigger_assets_router(state: TriggerAssetsState) -> Router {
         .with_state(state)
 }
 
-pub(crate) fn is_embed_identifier(value: &str) -> bool {
+pub fn is_embed_identifier(value: &str) -> bool {
     (1..=128).contains(&value.len())
         && value
             .bytes()
@@ -469,23 +474,9 @@ pub(crate) async fn conformance() -> Json<ConformanceDocument> {
     Json(ConformanceDocument::default())
 }
 
-async fn openapi_document(headers: HeaderMap) -> Response {
-    openapi_cache::document(&headers)
-}
-
-async fn agent_manager_openapi_document(headers: HeaderMap) -> Response {
-    openapi_cache::agent_manager_document(&headers)
-}
-
-/// Public router for health-independent discovery infrastructure.
-pub fn router() -> Router {
-    Router::new()
-        .route("/api/v1/conformance", get(conformance))
-        .route("/openapi.json", get(openapi_document))
-        .route(
-            "/agent-manager/openapi.json",
-            get(agent_manager_openapi_document),
-        )
+/// Public resource discovery without the composed protocol documents.
+pub fn discovery_router() -> Router {
+    Router::new().route("/api/v1/conformance", get(conformance))
 }
 
 #[cfg(test)]

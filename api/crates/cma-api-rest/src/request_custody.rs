@@ -23,7 +23,7 @@ pub async fn scope_with_drain<F: Future>(
     REQUEST.scope(permit, DRAIN.scope(drain, future)).await
 }
 
-pub(crate) fn retain() -> Option<Arc<OwnedSemaphorePermit>> {
+pub fn retain() -> Option<Arc<OwnedSemaphorePermit>> {
     REQUEST.try_with(Arc::clone).ok()
 }
 

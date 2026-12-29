@@ -40,7 +40,7 @@ impl AgentPageOrigin {
     }
 
     #[cfg(test)]
-    pub(crate) fn test() -> Self {
+    pub fn test() -> Self {
         Self::new("https://cma.example").unwrap()
     }
 }

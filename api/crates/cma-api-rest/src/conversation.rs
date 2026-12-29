@@ -19,12 +19,12 @@ use crate::rest::{problem_document, problem_response};
 #[path = "conversation_checkpoint_tests.rs"]
 mod checkpoint_tests;
 
-pub(crate) mod commands;
+pub mod commands;
 
 #[derive(serde::Deserialize, utoipa::ToSchema)]
 #[allow(dead_code)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AnswerContextRequest {
+pub struct AnswerContextRequest {
     pub turn_sequence: u64,
     pub answer_sequence: u64,
 }
@@ -38,14 +38,14 @@ mod commands_tests;
 
 #[derive(Clone)]
 pub struct AgentConversationState {
-    pub(crate) agent_page_origin: crate::agent_page::AgentPageOrigin,
-    pub(crate) reads: Arc<AgentReadService>,
+    pub agent_page_origin: crate::agent_page::AgentPageOrigin,
+    pub reads: Arc<AgentReadService>,
     #[cfg(test)]
-    pub(crate) operations: Arc<AgentOperationService>,
-    pub(crate) context: Arc<AgentContextService>,
-    pub(crate) commands: Option<Arc<AgentCommandService>>,
+    pub operations: Arc<AgentOperationService>,
+    pub context: Arc<AgentContextService>,
+    pub commands: Option<Arc<AgentCommandService>>,
     updates: Option<Arc<dyn AgentUpdateRecorder>>,
-    pub(crate) bounded_replay: bool,
+    pub bounded_replay: bool,
 }
 
 impl AgentConversationState {
@@ -82,7 +82,7 @@ impl AgentConversationState {
         self
     }
 
-    pub(crate) async fn watch(
+    pub async fn watch(
         &self,
         id: &layer2_core::AgentId,
     ) -> Result<Option<AgentLiveSubscription>, Response> {
@@ -92,7 +92,7 @@ impl AgentConversationState {
         }
     }
 
-    pub(crate) async fn watch_control(
+    pub async fn watch_control(
         &self,
         id: &layer2_core::AgentId,
     ) -> Result<Option<AgentLiveSubscription>, Response> {
@@ -107,26 +107,26 @@ impl AgentConversationState {
         }
     }
 
-    pub(crate) fn watch_head(
+    pub fn watch_head(
         &self,
         id: &layer2_core::AgentId,
     ) -> Option<layer2_core::sandbox::AgentHeadSubscription> {
         self.updates.as_ref()?.subscribe_head(id)
     }
 
-    pub(crate) fn has_live_updates(&self) -> bool {
+    pub fn has_live_updates(&self) -> bool {
         self.updates.is_some()
     }
 }
 
-pub(crate) enum LiveAudience<'a> {
+pub enum LiveAudience<'a> {
     Resource(&'a AgentEventStreamAuthorization),
     /// Only after the existing personal read has established ownership.
     VerifiedPersonalRead,
 }
 
 // Thought is private to the personal owner even when history can be shared.
-pub(crate) fn may_release_live_event(
+pub fn may_release_live_event(
     audience: LiveAudience<'_>,
     kind: Option<AgentLiveFragmentKind>,
 ) -> bool {
@@ -137,14 +137,14 @@ pub(crate) fn may_release_live_event(
         }
 }
 
-pub(crate) fn failure(status: StatusCode, code: &str, detail: &str) -> Response {
+pub fn failure(status: StatusCode, code: &str, detail: &str) -> Response {
     problem_response(
         status,
         problem_document(status, &code.replace('_', "-"), detail, code),
     )
 }
 
-pub(crate) fn read_failure(error: AgentReadError, missing: &str) -> Response {
+pub fn read_failure(error: AgentReadError, missing: &str) -> Response {
     match error {
         AgentReadError::NotFound => failure(
             StatusCode::NOT_FOUND,
@@ -155,7 +155,7 @@ pub(crate) fn read_failure(error: AgentReadError, missing: &str) -> Response {
     }
 }
 
-pub(crate) fn context_failure(error: AgentContextError) -> Response {
+pub fn context_failure(error: AgentContextError) -> Response {
     match error {
         AgentContextError::Forbidden => InstanceProblem::Forbidden.into_response(),
         AgentContextError::SandboxRequired => failure(
@@ -192,7 +192,7 @@ pub(crate) fn context_failure(error: AgentContextError) -> Response {
     }
 }
 
-pub(crate) fn live_failure(error: layer2_core::sandbox::AgentLiveError) -> Response {
+pub fn live_failure(error: layer2_core::sandbox::AgentLiveError) -> Response {
     use axum::response::IntoResponse;
     match error {
         layer2_core::sandbox::AgentLiveError::Capacity => {

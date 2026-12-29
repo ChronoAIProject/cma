@@ -228,7 +228,7 @@ impl IntoResponse for Failure {
 )]
 struct AdmissionApi;
 
-pub(crate) fn document() -> utoipa::openapi::OpenApi {
+pub fn document() -> utoipa::openapi::OpenApi {
     let mut document = AdmissionApi::openapi();
     document.merge(super::ceilings::document());
     document.merge(super::pending_homes::document());

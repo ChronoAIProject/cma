@@ -7,7 +7,7 @@ use utoipa::ToSchema;
 
 #[derive(Serialize, ToSchema)]
 #[allow(dead_code)]
-pub(crate) struct TaskAcceptanceRequestView {
+pub struct TaskAcceptanceRequestView {
     #[schema(minimum = 1, maximum = 1)]
     version: u8,
     action: TaskAcceptanceActionView,
@@ -47,7 +47,7 @@ enum TaskRequirementEvidenceView {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
-pub(crate) struct TaskAcceptanceView {
+pub struct TaskAcceptanceView {
     task_id: String,
     turn_sequence: u64,
     verdict: TaskAcceptanceVerdictView,

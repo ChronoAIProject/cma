@@ -1,0 +1,97 @@
+//! Agent Manager resource management and its HTTP request boundary.
+
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
+#[cfg(not(verus_keep_ghost))]
+pub mod cached_document;
+mod entity_tag;
+mod request_rules;
+
+pub use entity_tag::*;
+pub use request_rules::*;
+
+#[cfg(not(verus_keep_ghost))]
+pub mod agent_page;
+#[cfg(not(verus_keep_ghost))]
+pub mod auth;
+#[cfg(not(verus_keep_ghost))]
+pub mod conversation;
+#[cfg(not(verus_keep_ghost))]
+#[path = "rest/desktop_telemetry.rs"]
+pub mod desktop_telemetry;
+#[cfg(not(verus_keep_ghost))]
+pub mod durable_recovery;
+#[cfg(not(verus_keep_ghost))]
+pub mod model_budget_problem;
+#[cfg(not(verus_keep_ghost))]
+pub mod model_funding_problem;
+#[cfg(not(verus_keep_ghost))]
+pub mod request_custody;
+#[cfg(not(verus_keep_ghost))]
+pub mod resource_auth;
+#[cfg(not(verus_keep_ghost))]
+pub mod rest;
+#[cfg(not(verus_keep_ghost))]
+pub mod stream_telemetry;
+#[cfg(not(verus_keep_ghost))]
+pub mod tickets;
+#[cfg(not(verus_keep_ghost))]
+pub use auth::{AuthMethod, AuthenticatedCaller, AuthenticatedSubject, DelegatedCredential};
+#[cfg(not(verus_keep_ghost))]
+pub use conversation::AgentConversationState;
+#[cfg(not(verus_keep_ghost))]
+pub use resource_auth::AuthenticatedResourceCaller;
+#[cfg(not(verus_keep_ghost))]
+pub use tickets::{
+    AttachmentClaim, AttachmentTickets, IssuedTicket, MemoryTicketStore, RedeemedTicket,
+    StoredTicket, TicketId, TicketStore,
+};
+
+/// A public-interface operation that remains available during the rebuild.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Operation {
+    Discover,
+    /// Author, publish, share, and retire owned profiles.
+    ManageProfiles,
+    /// Search and read published profiles.
+    ReadProfileMarketplace,
+    /// Copy a published profile revision into an owned private draft.
+    ForkMarketplaceProfile,
+    /// Create, read, stop, and delete owned Agents.
+    ManageAgents,
+    /// Send a new message to an Agent.
+    SendAgentInput,
+    /// Replay one Agent's durable events.
+    StreamAgentEvents,
+    /// Resolve an Agent approval request.
+    ResolveAgentApproval,
+    /// Interrupt an Agent's active turn.
+    InterruptAgent,
+    /// Add steering input to an Agent's active turn.
+    SteerAgent,
+    /// Read an Agent's durable token usage.
+    ReadAgentUsage,
+    /// Read the resources attributed to an Agent's Sandbox.
+    ReadAgentResources,
+    /// Inspect and control deployment-wide resources.
+    Administer,
+    /// Create, list, inspect, and retire owned Sandboxes.
+    ManageSandboxes,
+    /// Create, list, inspect, and remove owned Workspaces.
+    ManageWorkspaces,
+    /// Inspect Worktrees attached to owned Workspaces.
+    ReadWorktrees,
+    /// Replay an owned Sandbox event stream.
+    ReadSandboxEvents,
+}
+
+/// Protocol profiles declare only operations they currently implement.
+pub trait InterfaceProfile {
+    fn interface_id(&self) -> &'static str;
+    fn operations(&self) -> &'static [Operation];
+}
+
+#[cfg(not(verus_keep_ghost))]
+mod shared_request;
+#[cfg(not(verus_keep_ghost))]
+pub use shared_request::{previous_conflict, request_preferences};

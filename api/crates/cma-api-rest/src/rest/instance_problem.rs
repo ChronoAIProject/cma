@@ -13,7 +13,7 @@ use configuration_write::ConfigurationWriteReason;
 #[path = "configuration_write.rs"]
 pub(super) mod configuration_write;
 
-pub(crate) enum InstanceProblem {
+pub enum InstanceProblem {
     AdmissionPaused,
     ModelFundingUnsupported,
     ModelFunding(layer2_core::sandbox::model_credit::FundingError),
@@ -69,7 +69,7 @@ pub(crate) enum InstanceProblem {
 }
 
 impl InstanceProblem {
-    pub(crate) fn from_create(error: AgentServiceError) -> Self {
+    pub fn from_create(error: AgentServiceError) -> Self {
         match error {
             AgentServiceError::Connection(error) => Self::Connection(error),
             AgentServiceError::Budget(reason) => Self::Budget(reason),
@@ -103,7 +103,7 @@ impl InstanceProblem {
         }
     }
 
-    pub(crate) fn from_stop(error: AgentServiceError) -> Self {
+    pub fn from_stop(error: AgentServiceError) -> Self {
         match error {
             AgentServiceError::Forbidden => Self::Forbidden,
             AgentServiceError::NotFound => Self::AgentNotFound,
@@ -115,7 +115,7 @@ impl InstanceProblem {
         }
     }
 
-    pub(crate) fn from_delete(error: AgentServiceError) -> Self {
+    pub fn from_delete(error: AgentServiceError) -> Self {
         match error {
             AgentServiceError::Forbidden => Self::Forbidden,
             AgentServiceError::NotFound => Self::AgentNotFound,
