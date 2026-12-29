@@ -2326,3 +2326,36 @@ async fn pipelined_initialize_and_startup_verify_session_resume_succeeds_and_uni
         .iter()
         .any(|(m, p)| m == "thread/resume" && p["threadId"] == "retained-pipelined"));
 }
+
+#[test]
+fn rpc_frame_classification() {
+    use crate::jsonrpc::{parse_line, RpcId, RpcMessage};
+
+    let request = parse_line(r#"{"id":"007","method":"initialize"}"#).unwrap();
+    assert!(
+        matches!(request, RpcMessage::Request { id: RpcId::Str(id), method, params }
+        if id == "007" && method == "initialize" && params == Value::Null)
+    );
+
+    let notification = parse_line(r#"{"id":null,"method":"session/cancel","params":42}"#).unwrap();
+    assert!(
+        matches!(notification, RpcMessage::Notification { method, params }
+        if method == "session/cancel" && params == json!(42))
+    );
+
+    let response = parse_line(r#"{"id":7,"method":0,"result":null,"error":"detail"}"#).unwrap();
+    assert!(
+        matches!(response, RpcMessage::Response { id: RpcId::Int(7), result: Some(Value::Null), error: Some(error) }
+        if error.code == -32603 && error.data == Some(json!({"details":"\"detail\""})))
+    );
+
+    for (frame, details) in [
+        (r#"{"id":2.0,"method":"initialize"}"#, "Invalid JSON-RPC id"),
+        (r#"{"id":null}"#, "JSON-RPC response missing id and method"),
+        (r#"[]"#, "JSON-RPC frame must be an object"),
+    ] {
+        let error = parse_line(frame).unwrap_err();
+        assert_eq!(error.code, -32600);
+        assert_eq!(error.data, Some(json!({"details": details})));
+    }
+}

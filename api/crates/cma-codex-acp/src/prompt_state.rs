@@ -3,13 +3,11 @@ use std::env;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
+use cma_codex_acp::{buffered_frame_fits, route_prompt_frame, PromptRoute};
 use serde_json::{json, Value};
 
 use crate::codex_proc::{CodexNotification, CodexProc};
 use crate::jsonrpc::RpcError;
-
-const MAX_BUFFER_FRAMES: usize = 128;
-const MAX_BUFFER_BYTES: usize = 1024 * 1024;
 
 pub const SESSION_METHODS: &[&str] = &[
     "account/rateLimits/updated",
@@ -69,28 +67,26 @@ impl PromptOutputBuffer {
         }
     }
 
+    // formal: blocked — Route a notification and update the buffer without releasing stale turn output. | prompt_buffer_routing_and_limits
     pub fn route(&mut self, notif: CodexNotification) -> Vec<CodexNotification> {
         let identity = extract_turn_routing(&notif.params);
-        if identity.turn_id.is_none() && SESSION_METHODS.contains(&notif.method.as_str()) {
-            return vec![notif];
-        }
-        let (Some(tid), Some(turn_id)) = (&identity.thread_id, &identity.turn_id) else {
-            return Vec::new();
-        };
-        if let Some((ref bt_thread, ref bt_turn)) = self.bound_turn {
-            if bt_thread == tid && bt_turn == turn_id {
-                return vec![notif];
-            }
-            return Vec::new();
-        }
-        if !self.awaiting_start || self.overflowed {
-            return Vec::new();
+        let bound_matches = self.bound_turn.as_ref().map(|(thread, turn)| {
+            identity.thread_id.as_ref() == Some(thread) && identity.turn_id.as_ref() == Some(turn)
+        });
+        match route_prompt_frame(
+            identity.turn_id.is_none() && SESSION_METHODS.contains(&notif.method.as_str()),
+            identity.thread_id.is_some() && identity.turn_id.is_some(),
+            bound_matches,
+            self.awaiting_start,
+            self.overflowed,
+        ) {
+            PromptRoute::Forward => return vec![notif],
+            PromptRoute::Drop => return Vec::new(),
+            PromptRoute::Buffer => (),
         }
         let frame_bytes =
             serde_json::to_vec(&notif.params).map_or(0, |v| v.len()) + notif.method.len();
-        if self.pending.len() >= MAX_BUFFER_FRAMES
-            || frame_bytes > MAX_BUFFER_BYTES.saturating_sub(self.bytes)
-        {
+        if !buffered_frame_fits(self.pending.len(), self.bytes, frame_bytes) {
             self.pending.clear();
             self.bytes = 0;
             self.overflowed = true;

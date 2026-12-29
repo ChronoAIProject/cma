@@ -17,6 +17,9 @@ tokio = { workspace = true, features = ["fs", "io-std"] }
 url = { workspace = true }
 uuid = { workspace = true }
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [package.metadata.cma]
 side = "runtime"
 layer = "runtime-bridge"
@@ -24,21 +27,45 @@ role = "executable"
 draft = false
 
 [[package.metadata.cma.does]]
-check = "person"
-text = "Run the Codex ACP bridge over standard input and output. Translate conversation, prompt, steering, cancellation, and permission messages at the provider boundary."
+check = "exports"
+text = "Run the Codex ACP bridge over standard input and output. Keep numeric and string request IDs distinct in provider messages and project the exact text of string IDs for prompt dispatch."
+items = ["RpcId", "RpcId::Int", "RpcId::Int::0", "RpcId::Str", "RpcId::Str::0", "RpcId::as_str"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the challenge carried by an open-completion read or current request before the bridge reads its completion records."
+items = ["is_valid_open_completion_challenge"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify a decoded frame by its optional typed ID and string method."
+items = [
+    "classify_message", "MessageKind", "MessageKind::MissingIdAndMethod",
+    "MessageKind::Notification", "MessageKind::Notification::0",
+    "MessageKind::Request", "MessageKind::Request::0", "MessageKind::Request::1",
+    "MessageKind::Response", "MessageKind::Response::0",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Route provider notifications by the active turn and bound the pending output buffer."
+items = [
+    "buffered_frame_fits", "route_prompt_frame", "PromptRoute",
+    "PromptRoute::Buffer", "PromptRoute::Drop", "PromptRoute::Forward",
+]
 
 [[package.metadata.cma.does_not]]
 check = "person"
-text = "Keep Agent Manager domain admission and supervisor home lifecycle outside the bridge."
+text = "Keep durable Agent Manager admission and ownership, supervisor home lifecycle, and service configuration outside the bridge."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "No workspace crate may import this package."
+text = "The bridge binary and package tests use its library. No other workspace package may import it."
 crates = []
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Launch the bridge as a process for a selected Codex Agent through the provider process plan."
+text = "Launch the bridge as a process for a selected Codex Agent through the provider process plan. Exchange conversation, prompt, steering, cancellation, and permission messages through ACP."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
