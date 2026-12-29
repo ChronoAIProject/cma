@@ -3,11 +3,9 @@ use std::collections::BTreeSet;
 impl StoredDocument {
     pub fn validate(&self) -> Result<(), DocumentError> {
         let m = &self.metadata;
-        if self
-            .runtime_author_agent_id
-            .as_ref()
-            .is_some_and(|id| !valid_id(id, "agt_") || m.origin_agent_id.as_ref() != Some(id))
-        {
+        if !crate::rules::valid_origin(self.runtime_author_agent_id.as_ref().map(|id| {
+            (valid_id(id, "agt_"), m.origin_agent_id.as_ref() == Some(id))
+        })) {
             return Err(DocumentError::Corrupt);
         }
         if !valid_id(&m.id, "doc_")
@@ -25,11 +23,13 @@ impl StoredDocument {
             return Err(DocumentError::Corrupt);
         }
         let last = self.revisions.last().ok_or(DocumentError::Corrupt)?;
-        if last.metadata.revision != m.source_revision
-            || last.metadata.title != m.title
-            || last.metadata.sha256 != m.sha256
-            || last.metadata.size_bytes != m.size_bytes
-        {
+        if !crate::rules::last_revision(
+            m.source_revision,
+            last.metadata.revision,
+            last.metadata.title == m.title,
+            last.metadata.sha256 == m.sha256,
+            last.metadata.size_bytes == m.size_bytes,
+        ) {
             return Err(DocumentError::Corrupt);
         }
         let mut prior = 0;

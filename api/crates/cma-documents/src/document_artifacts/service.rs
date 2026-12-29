@@ -194,12 +194,11 @@ impl DocumentService {
             tokio::time::timeout(Duration::from_secs(15), self.blobs.get(&source.object_key))
                 .await
                 .map_err(|_| DocumentError::Unavailable)??;
-        if bytes.len() > MAX_DOCUMENT_BYTES
-            || bytes.len() as u64 != source.metadata.size_bytes
-            || digest(&bytes) != source.metadata.sha256
-        {
-            return Err(DocumentError::Corrupt);
-        }
+        crate::rules::source_integrity(
+            bytes.len(),
+            source.metadata.size_bytes,
+            digest(&bytes) == source.metadata.sha256,
+        )?;
         let markdown = String::from_utf8(bytes).map_err(|_| DocumentError::Corrupt)?;
         // Buffer before this final authorization check. No long-lived signed URL
         // or stream can retain a grant that was revoked during object retrieval.
@@ -367,21 +366,16 @@ pub(super) fn view(
     Ok(view)
 }
 pub(super) fn principal(caller: &Caller) -> Result<(), DocumentError> {
-    if !types::valid_subject(caller.subject.as_str())
-        || caller.require(Capability::UseOwnSandboxes).is_err()
-    {
-        return Err(DocumentError::NotFound);
-    }
-    Ok(())
+    crate::rules::principal(
+        types::valid_subject(caller.subject.as_str()),
+        caller.require(Capability::UseOwnSandboxes).is_ok(),
+    )
 }
 pub(super) fn operation_key(key: &str) -> Result<(), DocumentError> {
     crate::rules::operation_key(key.len(), key.len() <= 255 && key.bytes().all(|b| (0x21..=0x7e).contains(&b)))
 }
 pub(super) fn valid_token(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    valid_digest(value)
 }
 pub(super) fn object_key(owner: &str, id: &str, sha: &str) -> String {
     format!("documents/{}/{id}/{sha}.md", digest(owner.as_bytes()))

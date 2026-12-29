@@ -115,13 +115,10 @@ impl DocumentService {
         key: &str,
         body: UpdateDocument,
     ) -> Result<DocumentView, DocumentError> {
-        if body.title.as_ref().is_some_and(|v| !types::valid_title(v))
-            || body
-                .markdown
-                .as_ref()
-                .is_some_and(|v| !types::valid_markdown(v))
-            || (body.title.is_none() && body.markdown.is_none())
-        {
+        if !crate::rules::valid_update(
+            body.title.as_deref().map(types::valid_title),
+            body.markdown.as_deref().map(types::valid_markdown),
+        ) {
             return Err(DocumentError::Invalid);
         }
         let requester = auth

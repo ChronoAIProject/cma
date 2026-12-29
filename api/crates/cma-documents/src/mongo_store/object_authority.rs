@@ -111,8 +111,7 @@ impl Authority {
         };
         if row.get_i64("document_schema_version").ok() != Some(1)
             || row.get_i64("authority_version").ok() != Some(AUTHORITY_VERSION)
-            || generation == 0
-            || generation > MAX_SOURCE_GENERATION
+            || !crate::rules::valid_generation(generation)
             || delete_generation.is_some_and(|value| value > MAX_SOURCE_GENERATION)
             || fence == 0
             || !valid_digest(&reservation)

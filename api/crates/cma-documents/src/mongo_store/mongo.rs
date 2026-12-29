@@ -154,9 +154,7 @@ impl DocumentStore for MongoDocumentStore {
         record: &StoredDocument,
     ) -> Result<bool, DocumentError> {
         let expected = i64::try_from(expected).map_err(|_| DocumentError::Corrupt)?;
-        if record.metadata.revision != expected as u64 + 1 {
-            return Err(DocumentError::Corrupt);
-        }
+        crate::rules::replacement(expected as u64, record.metadata.revision)?;
         let result = self.rows.replace_one(doc! {"_id": &record.metadata.id, "owner_subject": &record.metadata.owner_subject, "revision": expected}, encode(record)?)
             .await.map_err(|_| DocumentError::Unavailable)?;
         Ok(result.matched_count == 1)
@@ -167,10 +165,7 @@ impl DocumentStore for MongoDocumentStore {
         record: &StoredDocument,
         recipient: &str,
     ) -> Result<bool, DocumentError> {
-        let next = expected.checked_add(1).ok_or(DocumentError::Corrupt)?;
-        if record.metadata.revision != next {
-            return Err(DocumentError::Corrupt);
-        }
+        crate::rules::replacement(expected, record.metadata.revision)?;
         super::grants::exchange(
             self.hooks.as_ref(),
             &self.rows,

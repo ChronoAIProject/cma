@@ -68,10 +68,7 @@ impl DocumentSourceReservation {
 }
 
 pub fn valid_digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    crate::rules::lower_hex(value.as_bytes(), 64)
 }
 
 #[async_trait::async_trait]

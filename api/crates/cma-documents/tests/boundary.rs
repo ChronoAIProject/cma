@@ -241,3 +241,112 @@ fn quota_boundary() {
         }))
     );
 }
+
+#[test]
+fn hex_boundary() {
+    assert!(lower_hex(b"a0f", 3));
+    assert!(lower_hex(b"", 0));
+    assert!(!lower_hex(b"A0f", 3));
+    assert!(!lower_hex(b"a0g", 3));
+    assert!(!lower_hex(b"a0f", 4));
+}
+
+#[test]
+fn subject_boundary() {
+    assert!(valid_subject(255, false));
+    assert!(!valid_subject(256, false));
+    assert!(!valid_subject(3, true));
+    assert!(!valid_subject(0, false));
+}
+
+#[test]
+fn principal_boundary() {
+    assert_eq!(principal(true, true), Ok(()));
+    assert_eq!(principal(true, false), Err(NotFound));
+    assert_eq!(principal(false, true), Err(NotFound));
+}
+
+#[test]
+fn update_boundary() {
+    assert!(!valid_update(None, None));
+    assert!(valid_update(Some(true), None));
+    assert!(valid_update(None, Some(true)));
+    assert!(!valid_update(Some(false), Some(true)));
+    assert!(!valid_update(Some(true), Some(false)));
+}
+
+#[test]
+fn origin_boundary() {
+    assert!(valid_origin(None));
+    assert!(valid_origin(Some((true, true))));
+    assert!(!valid_origin(Some((true, false))));
+    assert!(!valid_origin(Some((false, true))));
+}
+
+#[test]
+fn integrity_boundary() {
+    assert_eq!(source_integrity(3, 3, false), Err(Corrupt));
+    assert_eq!(source_integrity(3, 2, true), Err(Corrupt));
+    assert_eq!(source_integrity(1_048_576, 1_048_576, true), Ok(()));
+    assert_eq!(source_integrity(1_048_577, 1_048_577, true), Err(Corrupt));
+}
+
+#[test]
+fn last_boundary() {
+    assert!(last_revision(5, 5, true, true, true));
+    assert!(!last_revision(5, 4, true, true, true));
+    assert!(!last_revision(5, 5, true, false, true));
+}
+
+#[test]
+fn tombstone_boundary() {
+    assert_eq!(tombstone_replay(true, false, false), Err(NotFound));
+    assert_eq!(tombstone_replay(false, true, true), Err(NotFound));
+    assert_eq!(
+        tombstone_replay(true, true, false),
+        Err(IdempotencyConflict)
+    );
+    assert_eq!(tombstone_replay(true, true, true), Ok(()));
+}
+
+#[test]
+fn replacement_boundary() {
+    assert_eq!(replacement(4, 6), Err(Corrupt));
+    assert_eq!(replacement(4, 5), Ok(()));
+    assert_eq!(replacement(u64::MAX, 0), Err(Corrupt));
+}
+
+#[test]
+fn frame_boundary() {
+    assert!(!receipt_frame(true, 1));
+    assert!(receipt_frame(true, 2));
+    assert!(receipt_frame(false, 1));
+    assert!(receipt_frame(false, 2));
+    assert!(!receipt_frame(false, 3));
+}
+
+#[test]
+fn deletion_receipt_boundary() {
+    assert_eq!(deletion_receipt(false, true, true, true, 1), Err(Corrupt));
+    assert_eq!(deletion_receipt(false, true, true, true, 2), Ok(()));
+    assert_eq!(deletion_receipt(false, true, false, true, 2), Err(Corrupt));
+    assert_eq!(deletion_receipt(false, true, true, false, 2), Err(Corrupt));
+    assert_eq!(deletion_receipt(false, false, true, true, 2), Err(Corrupt));
+    assert_eq!(deletion_receipt(true, true, true, true, 2), Err(Corrupt));
+}
+
+#[test]
+fn delete_generation_boundary() {
+    assert!(!delete_generation(1));
+    assert!(delete_generation(2));
+    assert!(delete_generation(9_007_199_254_740_991));
+    assert!(!delete_generation(9_007_199_254_740_992));
+}
+
+#[test]
+fn chunk_boundary() {
+    assert!(chunk_fits(5, 3, 8));
+    assert!(!chunk_fits(5, 4, 8));
+    assert!(!chunk_fits(usize::MAX, 1, usize::MAX - 1));
+    assert!(chunk_fits(usize::MAX, 1, usize::MAX));
+}

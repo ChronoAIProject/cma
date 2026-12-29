@@ -50,9 +50,10 @@ impl DocumentService {
     ) -> Result<DocumentView, DocumentError> {
         crate::rules::owner_write(
             body.markdown.as_ref().map_or(0, String::len),
-            body.title.as_ref().is_none_or(|v| types::valid_title(v))
-                && body.markdown.as_ref().is_none_or(|v| types::valid_markdown(v))
-                && (body.title.is_some() || body.markdown.is_some()),
+            crate::rules::valid_update(
+                body.title.as_deref().map(types::valid_title),
+                body.markdown.as_deref().map(types::valid_markdown),
+            ),
         )?;
         Ok(self
             .mutate(caller, id, None, key, Command::Update(body))

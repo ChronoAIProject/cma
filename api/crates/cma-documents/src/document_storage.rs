@@ -192,11 +192,7 @@ impl StorageDocuments {
         require_frame: bool,
         deadline: Instant,
     ) -> Result<(), DocumentError> {
-        if bytes.is_empty()
-            || bytes.len() > MAX_DOCUMENT_BYTES
-            || generation == 0
-            || generation > crate::document_artifacts::MAX_SOURCE_GENERATION
-        {
+        if !crate::rules::valid_source(bytes.len(), false) || !crate::rules::valid_generation(generation) {
             return Err(DocumentError::Invalid);
         }
         let sha = digest(&bytes);
@@ -228,11 +224,7 @@ impl StorageDocuments {
             ("digest", receipt.data.digest == sha),
             (
                 "fence",
-                if require_frame {
-                    receipt.data.fence_version == 2
-                } else {
-                    matches!(receipt.data.fence_version, 1 | 2)
-                },
+                crate::rules::receipt_frame(require_frame, receipt.data.fence_version),
             ),
         ] {
             if !matches {
@@ -371,7 +363,7 @@ async fn read_body(mut response: Response, max: usize) -> Result<Vec<u8>, Reques
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
-        if body.len().saturating_add(chunk.len()) > max {
+        if !crate::rules::chunk_fits(body.len(), chunk.len(), max) {
             return Err(DocumentError::Corrupt.into());
         }
         body.extend_from_slice(&chunk);
@@ -380,12 +372,7 @@ async fn read_body(mut response: Response, max: usize) -> Result<Vec<u8>, Reques
 }
 fn valid_key(key: &str) -> bool {
     let parts: Vec<_> = key.split('/').collect();
-    let hex = |value: &str, size: usize| {
-        value.len() == size
-            && value
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    };
+    let hex = |value: &str, size: usize| crate::rules::lower_hex(value.as_bytes(), size);
     parts.len() == 4
         && parts[0] == "documents"
         && hex(parts[1], 64)

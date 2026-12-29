@@ -131,4 +131,69 @@ pub fn check_quota() {
     assert(result == Err(QuotaExceeded(DocumentQuotaRefusal { document_count: true, retained_bytes: false, retained_objects: true }))); // checks quota_result with check_quota in quota_boundary
 }
 
+pub fn check_hex() {
+    let result = lower_hex(&[97, 48, 102], 3);
+    assert(result == true); // checks hex_result with check_hex in hex_boundary
+}
+
+pub fn check_subject() {
+    let result = valid_subject(255, false);
+    assert(result == true); // checks subject_result with check_subject in subject_boundary
+}
+
+pub fn check_principal() {
+    let result = principal(true, false);
+    assert(result == Err(NotFound)); // checks principal_result with check_principal in principal_boundary
+}
+
+pub fn check_update() {
+    let result = valid_update(None, None);
+    assert(result == false); // checks update_result with check_update in update_boundary
+}
+
+pub fn check_origin() {
+    let result = valid_origin(Some((true, false)));
+    assert(result == false); // checks origin_result with check_origin in origin_boundary
+}
+
+pub fn check_integrity() {
+    let result = source_integrity(3, 3, false);
+    assert(result == Err(Corrupt)); // checks integrity_result with check_integrity in integrity_boundary
+}
+
+pub fn check_last() {
+    let result = last_revision(5, 4, true, true, true);
+    assert(result == false); // checks last_result with check_last in last_boundary
+}
+
+pub fn check_tombstone() {
+    let result = tombstone_replay(true, false, false);
+    assert(result == Err(NotFound)); // checks tombstone_result with check_tombstone in tombstone_boundary
+}
+
+pub fn check_replacement() {
+    let result = replacement(4, 6);
+    assert(result == Err(Corrupt)); // checks replacement_result with check_replacement in replacement_boundary
+}
+
+pub fn check_frame() {
+    let result = receipt_frame(true, 1);
+    assert(result == false); // checks frame_result with check_frame in frame_boundary
+}
+
+pub fn check_deletion_receipt() {
+    let result = deletion_receipt(false, true, true, true, 1);
+    assert(result == Err(Corrupt)); // checks deletion_receipt_result with check_deletion_receipt in deletion_receipt_boundary
+}
+
+pub fn check_delete_generation() {
+    let result = delete_generation(2);
+    assert(result == true); // checks delete_generation_result with check_delete_generation in delete_generation_boundary
+}
+
+pub fn check_chunk() {
+    let result = chunk_fits(5, 3, 8);
+    assert(result == true); // checks chunk_result with check_chunk in chunk_boundary
+}
+
 }

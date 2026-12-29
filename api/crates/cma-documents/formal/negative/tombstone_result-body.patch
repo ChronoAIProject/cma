@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -454,3 +454,3 @@
+ pub fn tombstone_replay(owner: bool, key: bool, revision: bool) -> Result<(), DocumentError> {
+-    if !owner || !key {
++    if !owner && !key {
+         Err(DocumentError::NotFound)

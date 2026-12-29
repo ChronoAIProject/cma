@@ -375,3 +375,132 @@ pub fn quota(usage: [u64; 3], additions: [u64; 3], limits: [u64; 3]) -> Result<(
         Ok(())
     }
 }
+
+/// Rule — A digest or identifier suffix has the requested width and only lowercase hexadecimal digits.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hex_result(bytes@, width, result)))]
+pub fn lower_hex(bytes: &[u8], width: usize) -> bool {
+    if bytes.len() != width {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= bytes.len(), hex_prefix(bytes@, i as int), decreases bytes.len() - i))]
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Rule — A subject has no control characters and fits the stored identity bound.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subject_result(bytes, controls, result)))]
+pub fn valid_subject(bytes: usize, controls: bool) -> bool {
+    bytes != 0 && bytes <= 255 && !controls
+}
+
+/// Rule — A caller without a usable subject or sandbox authority cannot discover documents.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures principal_result(subject, authorized, result)))]
+pub fn principal(subject: bool, authorized: bool) -> Result<(), DocumentError> {
+    if !subject || !authorized {
+        Err(DocumentError::NotFound)
+    } else {
+        Ok(())
+    }
+}
+
+/// Rule — A runtime update needs a valid title, source or both, and invalid input wins before authentication.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures update_result(title, source, result)))]
+pub fn valid_update(title: Option<bool>, source: Option<bool>) -> bool {
+    !matches!(title, Some(false))
+        && !matches!(source, Some(false))
+        && (title.is_some() || source.is_some())
+}
+
+/// Rule — An existing runtime attribution must match a valid origin label.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures origin_result(attribution, result)))]
+pub fn valid_origin(attribution: Option<(bool, bool)>) -> bool {
+    match attribution {
+        None => true,
+        Some((valid, matching)) => valid && matching,
+    }
+}
+
+/// Rule — The source returned by storage must have the recorded size and digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures integrity_result(actual, recorded, matching, result)))]
+pub fn source_integrity(actual: usize, recorded: u64, matching: bool) -> Result<(), DocumentError> {
+    if actual > MAX_DOCUMENT_BYTES || actual as u64 != recorded || !matching {
+        Err(DocumentError::Corrupt)
+    } else {
+        Ok(())
+    }
+}
+
+/// Rule — A persisted revision must agree with the final immutable entry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures last_result(current, last, same_title, same_digest, same_size, result)))]
+pub fn last_revision(
+    current: u64,
+    last: u64,
+    same_title: bool,
+    same_digest: bool,
+    same_size: bool,
+) -> bool {
+    current == last && same_title && same_digest && same_size
+}
+
+/// Rule — Deletion receipts identify the owner and exact key before the expected revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures tombstone_result(owner, key, revision, result)))]
+pub fn tombstone_replay(owner: bool, key: bool, revision: bool) -> Result<(), DocumentError> {
+    if !owner || !key {
+        Err(DocumentError::NotFound)
+    } else if !revision {
+        Err(DocumentError::IdempotencyConflict)
+    } else {
+        Ok(())
+    }
+}
+
+/// Rule — Only the immediately following revision can replace a stored document.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replacement_result(previous, proposed, result)))]
+pub fn replacement(previous: u64, proposed: u64) -> Result<(), DocumentError> {
+    if previous.checked_add(1) == Some(proposed) {
+        Ok(())
+    } else {
+        Err(DocumentError::Corrupt)
+    }
+}
+
+/// Rule — An unframed write recognizes both receipt formats. A fenced write requires version two.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures frame_result(fenced, version, result)))]
+pub fn receipt_frame(fenced: bool, version: u64) -> bool {
+    version == 2 || (!fenced && version == 1)
+}
+
+/// Rule — A deletion acknowledgement must prove the exact key, generation and version two fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures deletion_receipt_result(error, deleted, key, generation, version, result)))]
+pub fn deletion_receipt(
+    error: bool,
+    deleted: bool,
+    key: bool,
+    generation: bool,
+    version: u64,
+) -> Result<(), DocumentError> {
+    if error || !deleted || !key || !generation || version != 2 {
+        Err(DocumentError::Corrupt)
+    } else {
+        Ok(())
+    }
+}
+
+/// Rule — Deletion requires a generation later than the initial source.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures delete_generation_result(generation, result)))]
+pub fn delete_generation(generation: u64) -> bool {
+    generation > 1 && generation <= MAX_SOURCE_GENERATION
+}
+
+/// Rule — A storage response must fit the remaining byte budget.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures chunk_result(buffered, incoming, limit, result)))]
+pub fn chunk_fits(buffered: usize, incoming: usize, limit: usize) -> bool {
+    buffered.saturating_add(incoming) <= limit
+}

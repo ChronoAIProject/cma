@@ -45,15 +45,13 @@ impl ConfirmedDeletion {
 
 fn verify(body: &[u8], key: &str, generation: u64) -> Result<(), DocumentError> {
     let reply: Reply = serde_json::from_slice(body).map_err(|_| DocumentError::Corrupt)?;
-    if reply.error.is_some()
-        || !reply.data.deleted
-        || reply.data.generation != generation
-        || reply.data.fence_version != 2
-        || reply.data.key != key
-    {
-        return Err(DocumentError::Corrupt);
-    }
-    Ok(())
+    crate::rules::deletion_receipt(
+        reply.error.is_some(),
+        reply.data.deleted,
+        reply.data.key == key,
+        reply.data.generation == generation,
+        reply.data.fence_version,
+    )
 }
 
 impl StorageMaintenance {
@@ -65,10 +63,7 @@ impl StorageMaintenance {
         if !self.enabled {
             return Err(DocumentError::Unavailable.into());
         }
-        if !valid_key(key)
-            || generation <= 1
-            || generation > crate::document_artifacts::MAX_SOURCE_GENERATION
-        {
+        if !valid_key(key) || !crate::rules::delete_generation(generation) {
             return Err(DocumentError::Invalid.into());
         }
         let deadline = Instant::now() + OPERATION_TIMEOUT;

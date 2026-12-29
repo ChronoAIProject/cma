@@ -148,4 +148,68 @@ pub open spec fn quota_result(usage: [u64; 3], additions: [u64; 3], limits: [u64
     }
 }
 
+
+pub open spec fn hex_prefix(bytes: Seq<u8>, end: int) -> bool {
+    forall|i: int| 0 <= i < end ==> (48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102)
+}
+
+pub open spec fn hex_result(bytes: Seq<u8>, width: usize, result: bool) -> bool {
+    result == (bytes.len() == width && hex_prefix(bytes, bytes.len() as int))
+}
+
+pub open spec fn subject_result(bytes: usize, controls: bool, result: bool) -> bool {
+    result == (1 <= bytes <= 255 && !controls)
+}
+
+pub open spec fn principal_result(subject: bool, authorized: bool, result: Result<(), DocumentError>) -> bool {
+    result == if subject && authorized { Ok(()) } else { Err(DocumentError::NotFound) }
+}
+
+pub open spec fn update_result(title: Option<bool>, source: Option<bool>, result: bool) -> bool {
+    result == ((title == Some(true) && source != Some(false))
+        || (source == Some(true) && title != Some(false)))
+}
+
+pub open spec fn origin_result(attribution: Option<(bool, bool)>, result: bool) -> bool {
+    result == (attribution == None || attribution == Some((true, true)))
+}
+
+pub open spec fn integrity_result(actual: usize, recorded: u64, matching: bool, result: Result<(), DocumentError>) -> bool {
+    result == if matching && actual as int == recorded as int && recorded <= 1048576 {
+        Ok(())
+    } else {
+        Err(DocumentError::Corrupt)
+    }
+}
+
+pub open spec fn last_result(current: u64, last: u64, same_title: bool, same_digest: bool, same_size: bool, result: bool) -> bool {
+    result == (current == last && same_title && same_digest && same_size)
+}
+
+pub open spec fn tombstone_result(owner: bool, key: bool, revision: bool, result: Result<(), DocumentError>) -> bool {
+    (result == Err(DocumentError::NotFound)) == !(owner && key)
+        && (result == Err(DocumentError::IdempotencyConflict)) == (owner && key && !revision)
+        && (result == Ok(())) == (owner && key && revision)
+}
+
+pub open spec fn replacement_result(previous: u64, proposed: u64, result: Result<(), DocumentError>) -> bool {
+    result == if proposed as int == previous as int + 1 { Ok(()) } else { Err(DocumentError::Corrupt) }
+}
+
+pub open spec fn frame_result(fenced: bool, version: u64, result: bool) -> bool {
+    result == if fenced { version == 2 } else { 1 <= version <= 2 }
+}
+
+pub open spec fn deletion_receipt_result(error: bool, deleted: bool, key: bool, generation: bool, version: u64, result: Result<(), DocumentError>) -> bool {
+    result == if !error && deleted && key && generation && version == 2 { Ok(()) } else { Err(DocumentError::Corrupt) }
+}
+
+pub open spec fn delete_generation_result(generation: u64, result: bool) -> bool {
+    result == (2 <= generation <= 9007199254740991)
+}
+
+pub open spec fn chunk_result(buffered: usize, incoming: usize, limit: usize, result: bool) -> bool {
+    result == (limit == usize::MAX || buffered as int + incoming as int <= limit)
+}
+
 }

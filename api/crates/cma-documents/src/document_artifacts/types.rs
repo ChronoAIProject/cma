@@ -282,11 +282,7 @@ pub trait DocumentBlobStore: Send + Sync {
     async fn get(&self, key: &str) -> Result<Vec<u8>, DocumentError>;
 }
 pub fn valid_id(value: &str, prefix: &str) -> bool {
-    value.strip_prefix(prefix).is_some_and(|v| {
-        v.len() == 32
-            && v.bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
+    value.strip_prefix(prefix).is_some_and(|suffix| crate::rules::lower_hex(suffix.as_bytes(), 32))
 }
 pub fn digest(value: &[u8]) -> String {
     format!("{:x}", Sha256::digest(value))
@@ -304,7 +300,7 @@ pub(crate) fn identity(prefix: &str, parts: &[&str]) -> String {
     )
 }
 pub(crate) fn valid_subject(v: &str) -> bool {
-    !v.is_empty() && v.len() <= 255 && !v.chars().any(char::is_control)
+    crate::rules::valid_subject(v.len(), v.chars().any(char::is_control))
 }
 pub(crate) fn valid_title(v: &str) -> bool {
     crate::rules::valid_title(v.len(), !v.trim().is_empty(), v.chars().any(char::is_control))

@@ -42,15 +42,11 @@ impl DocumentTombstone {
         revision: u64,
     ) -> Result<DocumentDeletionReceipt, DocumentError> {
         self.validate()?;
-        if self.owner_hash != digest(owner.as_bytes()) {
-            return Err(DocumentError::NotFound);
-        }
-        if self.request_hash != types::fingerprint(&(owner, "delete", key))? {
-            return Err(DocumentError::NotFound);
-        }
-        if self.expected_revision != revision {
-            return Err(DocumentError::IdempotencyConflict);
-        }
+        crate::rules::tombstone_replay(
+            self.owner_hash == digest(owner.as_bytes()),
+            self.request_hash == types::fingerprint(&(owner, "delete", key))?,
+            self.expected_revision == revision,
+        )?;
         Ok(self.receipt.clone())
     }
 }
