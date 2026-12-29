@@ -67,6 +67,22 @@ pub fn first_status_field(status: &[u8], prefix: &[u8]) -> Option<usize> {
     None
 }
 
+// Rule — End the field at its first newline, or at the end of the status bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(end => ensures status_line_end_rule(bytes@, end)))]
+pub fn status_line_end(bytes: &[u8]) -> usize {
+    let mut end = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            end <= bytes.len(),
+            forall |i: int| 0 <= i < end ==> #[trigger] bytes@[i] != 10,
+        decreases bytes.len() - end
+    ))]
+    while end < bytes.len() && bytes[end] != b'\n' {
+        end += 1;
+    }
+    end
+}
+
 // Rule — Locate the start of the final exact kB suffix in a trimmed value.
 #[cfg_attr(verus_keep_ghost, verus_spec(end => ensures kib_suffix_rule(value@, end)))]
 pub fn kib_value_end(value: &[u8]) -> Option<usize> {

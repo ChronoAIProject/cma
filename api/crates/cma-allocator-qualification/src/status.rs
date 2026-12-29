@@ -2,7 +2,9 @@
 
 use std::io;
 
-use crate::rules::{first_status_field, kib_value_end, parse_decimal, AFFINITY_PREFIX, RSS_PREFIX};
+use crate::rules::{
+    first_status_field, kib_value_end, parse_decimal, status_line_end, AFFINITY_PREFIX, RSS_PREFIX,
+};
 
 // formal: core — Read procfs as UTF-8 and apply the RSS field rule after a successful read. | rules::first_status_field
 pub fn rss_kib() -> io::Result<usize> {
@@ -26,10 +28,11 @@ pub fn parse_affinity(status: &str) -> io::Result<&str> {
         .ok_or_else(|| io::Error::other("CPU affinity is unavailable"))
 }
 
-// formal: core — Borrow the value on the first matching status line and trim it with Rust's whitespace rules. | rules::first_status_field
+// formal: blocked — Trim the selected first line value with Rust's Unicode whitespace rules. | UTF-8 trimming | The standard string-slice and Unicode trimming operations have no resolved proof. | public_run_checks_foreign_frees_and_propagates_failures
 fn status_field<'a>(status: &'a str, prefix: &[u8]) -> Option<&'a str> {
     let start = first_status_field(status.as_bytes(), prefix)?;
     // Both callers supply exact ASCII field names ending at character boundaries.
     let value = &status[start + prefix.len()..];
-    Some(value.lines().next().unwrap_or_default().trim())
+    // LF and the end of the string are both UTF-8 character boundaries.
+    Some(value[..status_line_end(value.as_bytes())].trim())
 }

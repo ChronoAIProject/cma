@@ -58,6 +58,14 @@ pub fn check_first_status_field() {
     assert(first == Some(3) && absent is None); // checks first_status_field_rule as first-status-field with check_first_status_field in public_run_checks_foreign_frees_and_propagates_failures
 }
 
+pub fn check_status_line_end() {
+    let bytes: &[u8] = &[b'1', b'\n', b'2', b'\n'];
+    let end = status_line_end(bytes);
+    let complete = status_line_end(&[b'3']);
+    proof { assert(bytes@ =~= seq![49u8, 10, 50, 10]); }
+    assert(end == 1 && complete == 1); // checks status_line_end_rule as status-line-end with check_status_line_end in public_run_checks_foreign_frees_and_propagates_failures
+}
+
 pub fn check_kib_suffix() {
     let unit: &[u8] = &[b'k', b'B'];
     let number_and_unit: &[u8] = &[b'1', b'2', b'3', b'k', b'B'];

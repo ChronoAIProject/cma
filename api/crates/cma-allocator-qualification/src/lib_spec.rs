@@ -7,7 +7,8 @@ pub mod qualification_rules {
         grown_size_rule, kib_suffix_rule, kib_value_end, live_blocks_rule, no_live_blocks,
         parse_decimal, peak_retention, peak_retention_rule, retained_growth, retained_growth_rule,
         retention_limit_rule, retention_refusal, retention_refusal_rule, status_field_at,
-        status_has_prefix, status_prefix_rule, within_retention_limit, AllocationStep, Checkpoint,
-        CompletionError, BLOCKS, ROUNDS, WORKERS,
+        status_has_prefix, status_line_end, status_line_end_rule, status_prefix_rule,
+        within_retention_limit, AllocationStep, Checkpoint, CompletionError, BLOCKS, ROUNDS,
+        WORKERS,
     };
 }

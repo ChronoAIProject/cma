@@ -20,6 +20,12 @@ pub open spec fn first_status_field_rule(status: Seq<u8>, prefix: Seq<u8>, start
     }
 }
 
+pub open spec fn status_line_end_rule(bytes: Seq<u8>, end: usize) -> bool {
+    &&& end <= bytes.len()
+    &&& end == bytes.len() || bytes[end as int] == 10
+    &&& forall |i: int| 0 <= i < end ==> #[trigger] bytes[i] != 10
+}
+
 pub open spec fn kib_suffix_rule(value: Seq<u8>, end: Option<usize>) -> bool {
     let last = value.len() - 1;
     if 1 <= last && value[last - 1] == b'k' && value[last] == b'B' {
