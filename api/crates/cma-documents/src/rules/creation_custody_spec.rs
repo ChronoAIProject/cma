@@ -48,12 +48,10 @@ pub open spec fn deletion_obligation_result(exact: bool, result: Result<(), Docu
     result == if exact { Ok(()) } else { Err(DocumentError::Unavailable) }
 }
 
-pub open spec fn reclaim_slot_state_result(slot: Option<Result<(), DocumentError>>, result: Result<DocumentReclaimState, DocumentError>) -> bool {
-    match result {
-        Ok(DocumentReclaimState::Pending) => slot == Some(Ok(())),
-        Ok(DocumentReclaimState::Released) => slot is None,
-        Err(error) => slot == Some(Err(error)),
-    }
+pub open spec fn reclaim_slot_state_result(slot: Result<bool, DocumentError>, result: Result<DocumentReclaimState, DocumentError>) -> bool {
+    &&& slot == Ok(true) ==> result == Ok(DocumentReclaimState::Pending)
+    &&& slot == Ok(false) ==> result == Ok(DocumentReclaimState::Released)
+    &&& slot is Err ==> result == Err(slot->Err_0)
 }
 
 pub open spec fn charge_parts_result(parts: Seq<Option<&str>>, result: Result<(&str, &str, &str), DocumentError>) -> bool {

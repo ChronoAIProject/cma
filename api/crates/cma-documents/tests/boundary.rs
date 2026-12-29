@@ -3787,10 +3787,10 @@ fn deletion_obligation_boundary() {
 #[test]
 fn reclaim_slot_state_boundary() {
     use cma_documents::document_artifacts::DocumentReclaimState;
-    assert_eq!(reclaim_slot_state(None), Ok(DocumentReclaimState::Released));
+    assert_eq!(reclaim_slot_state(Ok(false)), Ok(DocumentReclaimState::Released));
     assert_eq!(
-        reclaim_slot_state(Some(Ok(()))),
+        reclaim_slot_state(Ok(true)),
         Ok(DocumentReclaimState::Pending)
     );
-    assert_eq!(reclaim_slot_state(Some(Err(Corrupt))), Err(Corrupt));
+    assert_eq!(reclaim_slot_state(Err(Corrupt)), Err(Corrupt));
 }

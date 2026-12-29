@@ -112,16 +112,15 @@ pub fn deletion_obligation(exact: bool) -> Result<(), DocumentError> {
     }
 }
 
-/// Rule — A valid recorded slot is pending. An absent slot is released.
+/// Rule — A valid recorded slot is pending. An absent slot is released. Preserve a malformed-slot refusal.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reclaim_slot_state_result(slot, result)))]
 pub fn reclaim_slot_state(
-    slot: Option<Result<(), DocumentError>>,
+    slot: Result<bool, DocumentError>,
 ) -> Result<DocumentReclaimState, DocumentError> {
-    match slot {
-        None => Ok(DocumentReclaimState::Released),
-        Some(Ok(())) => Ok(DocumentReclaimState::Pending),
-        Some(Err(error)) => Err(error),
+    if slot? {
+        return Ok(DocumentReclaimState::Pending);
     }
+    Ok(DocumentReclaimState::Released)
 }
 
 /// Rule — A charge key has exactly the object tag, owner, document and digest.

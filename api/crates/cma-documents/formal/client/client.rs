@@ -1708,9 +1708,9 @@ pub fn check_deletion_obligation() {
 
 pub fn check_reclaim_slot_state() {
     use cma_documents::document_artifacts::DocumentReclaimState;
-    let released = reclaim_slot_state(None);
-    let pending = reclaim_slot_state(Some(Ok(())));
-    let bad = reclaim_slot_state(Some(Err(Corrupt)));
+    let released = reclaim_slot_state(Ok(false));
+    let pending = reclaim_slot_state(Ok(true));
+    let bad = reclaim_slot_state(Err(Corrupt));
     assert(released == Ok(DocumentReclaimState::Released) && pending == Ok(DocumentReclaimState::Pending) && bad == Err(Corrupt)); // checks reclaim_slot_state_result with check_reclaim_slot_state in reclaim_slot_state_boundary
 }
 }

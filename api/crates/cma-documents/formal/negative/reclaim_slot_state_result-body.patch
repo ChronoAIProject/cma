@@ -1,7 +1,7 @@
 --- a/src/rules/creation_custody.rs
 +++ b/src/rules/creation_custody.rs
-@@ -120,3 +120,3 @@
-     match slot {
--        None => Ok(DocumentReclaimState::Released),
-+        None => Ok(DocumentReclaimState::Pending),
-         Some(Ok(())) => Ok(DocumentReclaimState::Pending),
+@@ -122,3 +122,3 @@
+     }
+-    Ok(DocumentReclaimState::Released)
++    Ok(DocumentReclaimState::Pending)
+ }

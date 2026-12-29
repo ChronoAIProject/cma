@@ -121,9 +121,12 @@ impl MongoDocumentQuotaStore {
                 .session(&mut session)
                 .await
                 .map_err(unavailable)?;
-            Some(crate::rules::reclaim_slot_state(
-                slot.as_ref().map(|slot| validate_row(slot, "document")),
-            )?)
+            let validated = slot
+                .as_ref()
+                .map(|slot| validate_row(slot, "document"))
+                .transpose()
+                .map(|slot| slot.is_some());
+            Some(crate::rules::reclaim_slot_state(validated)?)
         } else {
             None
         };
