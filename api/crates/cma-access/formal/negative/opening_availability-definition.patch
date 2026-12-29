@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -94,7 +94,7 @@
+ }
+
+ pub open spec fn opening_availability<E>(erasing: Result<bool, E>, out: Result<Option<()>, E>) -> bool {
+-    &&& (out == Ok(Some(())) <==> erasing == Ok(false))
+-    &&& (out == Ok(None) <==> erasing == Ok(true))
++    &&& (out == Ok(Some(())) <==> erasing == Ok(true))
++    &&& (out == Ok(None) <==> erasing == Ok(false))
+     &&& (erasing is Err ==> out == Err(erasing->Err_0))
+ }

@@ -173,6 +173,58 @@ pub fn require_standing<T, E>(
     }
 }
 
+// Rule — Only a successful non-erasing result permits an opening. A source refusal keeps its original error.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures opening_availability(erasing, out)))]
+pub fn opening_available<E>(erasing: Result<bool, E>) -> Result<Option<()>, E> {
+    match erasing {
+        Ok(false) => Ok(Some(())),
+        Ok(true) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+// Rule — Independent authority has no revalidation deadline. Other authority retains the exact supplied deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures capability_revalidation_deadline(independent, deadline, out)))]
+pub fn revalidation_deadline<T>(independent: bool, deadline: Option<T>) -> Option<T> {
+    if independent {
+        None
+    } else {
+        deadline
+    }
+}
+
+// Rule — Expose every stored observation in insertion order.
+#[allow(clippy::ptr_arg)] // The contract checks the conversion from Vec to slice.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures observation_order(observations@, out@)))]
+pub fn ordered_observations<T>(observations: &Vec<T>) -> &[T] {
+    observations.as_slice()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BindingOpeningRefusal {
+    Hidden,
+    Unavailable,
+}
+
+// Rule — Only valid Agent custody can reveal whether its binding authority is unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures binding_opening_result(custody, agent, authority, out)))]
+pub fn binding_opening<A, B>(
+    custody: bool,
+    agent: Option<A>,
+    authority: Option<B>,
+) -> Result<(A, B), BindingOpeningRefusal> {
+    if !custody {
+        return Err(BindingOpeningRefusal::Hidden);
+    }
+    let Some(agent) = agent else {
+        return Err(BindingOpeningRefusal::Hidden);
+    };
+    let Some(authority) = authority else {
+        return Err(BindingOpeningRefusal::Unavailable);
+    };
+    Ok((agent, authority))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_principal(unexpired, valid_custody, credential_subject, actor_subject, out)))]
 pub fn principal_identity(
     unexpired: bool,

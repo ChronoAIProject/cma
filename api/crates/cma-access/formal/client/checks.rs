@@ -1,5 +1,42 @@
 verus! {
 
+pub fn check_opening_availability() {
+    let opened = opening_available::<u8>(Ok(false));
+    assert(opened == Ok(Some(()))); // checks opening_availability with check_opening_availability in standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    let erasing = opening_available::<u8>(Ok(true));
+    assert(erasing == Ok(None));
+    let failed = opening_available(Err(17_u8));
+    assert(failed == Err(17_u8));
+}
+
+pub fn check_capability_revalidation_deadline() {
+    let independent = revalidation_deadline(true, Some(60_u64));
+    assert(independent == None); // checks capability_revalidation_deadline with check_capability_revalidation_deadline in authorization::held_decisions_expire_without_removing_independent_operator_reads
+    let dependent = revalidation_deadline(false, Some(60_u64));
+    assert(dependent == Some(60));
+    let absent = revalidation_deadline::<u64>(false, None);
+    assert(absent == None);
+}
+
+pub fn check_observation_order() {
+    let mut stored: Vec<u8> = Vec::new();
+    stored.push(9);
+    stored.push(4);
+    let borrowed = ordered_observations(&stored);
+    assert(borrowed@ =~= seq![9_u8, 4_u8]); // checks observation_order with check_observation_order in authorization::audit_observations_separate_operator_and_membership_capabilities
+}
+
+pub fn check_binding_opening_result() {
+    let foreign = binding_opening::<u8, u16>(false, Some(7), None);
+    assert(foreign == Err(BindingOpeningRefusal::Hidden)); // checks binding_opening_result with check_binding_opening_result in binding::binding_hides_invalid_custody_or_target_before_port_unavailability
+    let parent = binding_opening::<u8, u16>(true, None, None);
+    assert(parent == Err(BindingOpeningRefusal::Hidden));
+    let unavailable = binding_opening::<u8, u16>(true, Some(7), None);
+    assert(unavailable == Err(BindingOpeningRefusal::Unavailable));
+    let ready = binding_opening(true, Some(7_u8), Some(11_u16));
+    assert(ready == Ok((7, 11)));
+}
+
 pub fn check_current_membership() {
     let at_cap = membership_current(MembershipFreshness {
         monotonic_live: true,

@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -100,6 +100,6 @@
+ }
+
+ pub open spec fn capability_revalidation_deadline<T>(independent: bool, deadline: Option<T>, out: Option<T>) -> bool {
+-    &&& (out is Some <==> !independent && deadline is Some)
++    &&& (out is Some <==> independent && deadline is Some)
+     &&& (out is Some ==> out->Some_0 == deadline->Some_0)
+ }

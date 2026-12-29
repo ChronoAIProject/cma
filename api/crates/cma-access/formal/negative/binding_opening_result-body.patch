@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -214,7 +214,7 @@
+     authority: Option<B>,
+ ) -> Result<(A, B), BindingOpeningRefusal> {
+     if !custody {
+-        return Err(BindingOpeningRefusal::Hidden);
++        return Err(BindingOpeningRefusal::Unavailable);
+     }
+     let Some(agent) = agent else {
+         return Err(BindingOpeningRefusal::Hidden);

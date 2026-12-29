@@ -251,6 +251,42 @@ impl BindingResources for Ports {
 }
 
 #[tokio::test]
+async fn binding_hides_invalid_custody_or_target_before_port_unavailability() {
+    let context = binding_context();
+    let mut foreign = context.clone();
+    foreign.credential_source = CredentialSource::Retained;
+    let agent = ResourceTarget::Agent {
+        agent_id: AgentId("agt_example".into()),
+    };
+    let parent = ResourceTarget::Sandbox {
+        sandbox_id: SandboxId("sandbox".into()),
+    };
+    let ports = Ports {
+        calls: Arc::default(),
+        foreign_caller: false,
+        stale: false,
+        wrong_lineage: false,
+    };
+    for (context, target, expected) in [
+        (&foreign, &agent, Refusal::Access(AccessError::NotFound)),
+        (&context, &parent, Refusal::Access(AccessError::NotFound)),
+        (&context, &agent, Refusal::Unavailable),
+    ] {
+        let result = authorize_binding(
+            &ports,
+            None::<&dyn BindingAccessAuthority<Proof = (&'static str, u64), Error = Refusal>>,
+            Refusal::Unavailable,
+            context,
+            target,
+            ResourceCapability::Interact,
+        )
+        .await;
+        assert_eq!(result.err(), Some(expected));
+    }
+    assert!(ports.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation() {
     let context = binding_context();
     let target = ResourceTarget::Agent {

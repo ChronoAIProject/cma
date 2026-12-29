@@ -68,6 +68,7 @@ pub fn same_lineage(actual: BindingLineage<'_>, expected: BindingLineage<'_>) ->
 
 use cma_types::resource_access::{AccessError, ResourceCapability, ResourceTarget};
 
+use crate::rules::{binding_opening, BindingOpeningRefusal};
 use crate::AccessDecision;
 
 pub struct BindingGrant<S, P> {
@@ -103,7 +104,7 @@ pub trait BindingResources: Sync {
     ) -> Result<(), Self::Error>;
 }
 
-// formal: blocked — Check custody, target, gateway identity, lineage, live authority, capability and owner standing in order. | ordered binding access | The BindingAccessAuthority and BindingResources async trait calls supply the session and live snapshot. binding_credential and binding_lineage prove the scalar checks. The ordered call plan is open. | binding::binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation
+// formal: blocked — Check custody, target, gateway identity, lineage, live authority, capability and owner standing in order. | ordered binding access | The BindingAccessAuthority and BindingResources async trait calls supply the session and live snapshot. binding_opening proves the exact entry and refusal order. The ordered call plan after entry is open. | binding::binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation
 pub async fn authorize_binding<R, E>(
     resources: &R,
     authority: Option<&dyn BindingAccessAuthority<Proof = R::Proof, Error = E>>,
@@ -117,13 +118,15 @@ where
     R::Error: From<E>,
     E: Send,
 {
-    if !valid_binding_context(context) {
-        return Err(AccessError::NotFound.into());
-    }
-    let ResourceTarget::Agent { agent_id } = target else {
-        return Err(AccessError::NotFound.into());
+    let agent = match target {
+        ResourceTarget::Agent { agent_id } => Some(agent_id),
+        _ => None,
     };
-    let authority = authority.ok_or(unavailable)?;
+    let (agent_id, authority) = binding_opening(valid_binding_context(context), agent, authority)
+        .map_err(|refusal| match refusal {
+        BindingOpeningRefusal::Hidden => AccessError::NotFound.into(),
+        BindingOpeningRefusal::Unavailable => unavailable,
+    })?;
     let session = authority
         .authenticate(&context.credential.credential_id)
         .await?

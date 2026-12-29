@@ -93,6 +93,34 @@ pub open spec fn deferred_standing_result<T, E>(outcome: Result<Option<T>, E>, o
     &&& (out == Ok(()) <==> (outcome is Ok && outcome->Ok_0 is Some))
 }
 
+pub open spec fn opening_availability<E>(erasing: Result<bool, E>, out: Result<Option<()>, E>) -> bool {
+    &&& (out == Ok(Some(())) <==> erasing == Ok(false))
+    &&& (out == Ok(None) <==> erasing == Ok(true))
+    &&& (erasing is Err ==> out == Err(erasing->Err_0))
+}
+
+pub open spec fn capability_revalidation_deadline<T>(independent: bool, deadline: Option<T>, out: Option<T>) -> bool {
+    &&& (out is Some <==> !independent && deadline is Some)
+    &&& (out is Some ==> out->Some_0 == deadline->Some_0)
+}
+
+pub open spec fn observation_order<T>(stored: Seq<T>, borrowed: Seq<T>) -> bool {
+    borrowed =~= stored
+}
+
+pub open spec fn binding_opening_result<A, B>(
+    custody: bool,
+    agent: Option<A>,
+    authority: Option<B>,
+    out: Result<(A, B), BindingOpeningRefusal>,
+) -> bool {
+    let visible = custody && agent is Some;
+    &&& (out == Err(BindingOpeningRefusal::Hidden) <==> !visible)
+    &&& (out == Err(BindingOpeningRefusal::Unavailable) <==> visible && authority is None)
+    &&& (out is Ok <==> visible && authority is Some)
+    &&& (out is Ok ==> out->Ok_0 == (agent->Some_0, authority->Some_0))
+}
+
 pub open spec fn retained_principal(
     unexpired: bool, valid_custody: bool, credential_subject: bool, actor_subject: bool, out: bool,
 ) -> bool {

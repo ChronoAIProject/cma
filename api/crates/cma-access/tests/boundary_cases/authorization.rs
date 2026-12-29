@@ -383,6 +383,11 @@ async fn held_decisions_expire_without_removing_independent_operator_reads() {
     let access = decision(&caller, &resource, &[]);
     assert!(access.allows(Interact));
     assert!(access.allows(ManageBridge));
+    assert_eq!(access.revalidation_deadline(ViewHistory), None);
+    assert_eq!(
+        access.revalidation_deadline(Interact),
+        Some(caller.memberships[0].monotonic_deadline())
+    );
     tokio::time::advance(MAX_MEMBERSHIP_AGE).await;
     assert_eq!(
         access.require(Interact),

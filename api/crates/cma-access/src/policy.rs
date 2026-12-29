@@ -29,16 +29,12 @@ pub struct AccessDecision {
 impl AccessDecision {
     /// Monotonic lifetime for this capability; independent authority has no
     /// organization deadline. A stream must stop or obtain new evidence by it.
-    // formal: blocked — Return a lifetime bound only for nonindependent grants. | resource grants | BTreeSet::contains supplies independent coverage and tokio::time::Instant is the retained deadline. The exact optional deadline result is open. | authorization::held_decisions_expire_without_removing_independent_operator_reads
+    // formal: core — Project independent coverage from the capability set and retain the exact deadline for other grants. | rules::revalidation_deadline
     pub fn revalidation_deadline(
         &self,
         capability: ResourceCapability,
     ) -> Option<tokio::time::Instant> {
-        if self.independent.contains(&capability) {
-            None
-        } else {
-            self.deadline
-        }
+        rules::revalidation_deadline(self.independent.contains(&capability), self.deadline)
     }
 
     // formal: core — Inspect the granted sets and deadline for the requested capability. | rules::allows_capability
@@ -348,9 +344,9 @@ impl AccessDecision {
         }
     }
 
-    // formal: no decision — Borrow the retained observations in their recorded order.
+    // formal: core — Borrow the retained observations in their recorded order. | rules::ordered_observations
     pub fn audit_observations(&self) -> &[super::ResourceAuthorityObservation] {
-        &self.observations
+        rules::ordered_observations(&self.observations)
     }
 
     // formal: blocked — Add an observation only for a nonempty set of independent rights. | resource grants | BTreeSet::is_empty and BTreeSet::iter supply independent grants. The conditional observation insertion and exact capability sequence are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
