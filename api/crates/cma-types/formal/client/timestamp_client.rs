@@ -121,4 +121,23 @@ pub proof fn installation_literals() {
     assert(!pressure_timestamps_installed(prior, Phase::Quiet { above: 6 }, 41,
         Phase::Quiet { above: 0 }));
 }
+
+pub fn check_monitor_update() {
+    let quiet = Phase::<u64>::Quiet { above: 0 };
+    let cpu_plan = Phase::Open {
+        opened_at: Stamp::Now, limit: 251, peak_permille: 833, peak: 97,
+        below: 3, returning: 1, settling_since: None,
+    };
+    let memory_plan = Phase::Open {
+        opened_at: Stamp::Now, limit: 251, peak_permille: 833, peak: 97,
+        below: 3, returning: 1, settling_since: Some(Stamp::Now),
+    };
+    let cpu_edge = EpisodeTransition::Opened { used: 190, limit: 200, occupancy_permille: 950 };
+    let memory_edge = EpisodeTransition::Opened { used: 900, limit: 1000, occupancy_permille: 900 };
+    let result = install_pair((quiet, 17u64), (quiet, 41u64), ((cpu_plan, Some(cpu_edge)), (memory_plan, Some(memory_edge))));
+    assert(result.cpu_phase == episode(17u64, None) && result.memory_phase == episode(41u64, Some(41u64))); // checks monitor_update with timestamp_client::check_monitor_update in checks::pressure::monitor_tracks_both_resources_independently
+    assert(result.cpu_edge == Some(cma_types::CpuPressureTransition::Opened { used_millis: 190, limit_millis: 200, occupancy_permille: 950 }));
+    assert(result.memory_edge == Some(cma_types::PressureTransition::Opened { used_bytes: 900, limit_bytes: 1000, occupancy_permille: 900 }));
+}
+
 }

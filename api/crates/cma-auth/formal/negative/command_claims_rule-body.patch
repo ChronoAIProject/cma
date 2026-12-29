@@ -1,0 +1,5 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -13,1 +13,1 @@
+-const COMMAND_MASK: u32 = 0x000f_ffff;
++const COMMAND_MASK: u32 = 0x0007_ffff;

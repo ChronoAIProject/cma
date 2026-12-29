@@ -295,6 +295,7 @@ async fn browser_login_repairs_unfenced_subject_without_accepting_stale_cookie_a
         .unwrap();
     });
     let auth = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Provider {
             base_url: base.clone(),
             client_id: "fixture-client".into(),

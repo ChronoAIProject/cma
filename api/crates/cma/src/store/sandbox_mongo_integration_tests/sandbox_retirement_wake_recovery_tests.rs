@@ -1,5 +1,5 @@
 use super::*;
-use cma_am_auth::{LoginAttempt, RecoveryIntent, SecretDigest, SecretValue};
+use cma_auth::{LoginAttempt, RecoveryIntent, SecretDigest, SecretValue};
 use layer2_core::StoreError;
 use mongodb::bson::Document;
 
@@ -123,7 +123,7 @@ async fn retirement_owner_consent_is_consumed_once_without_restarting_a_legacy_w
         .await
         .unwrap()
         .is_none());
-    auth.put_browser_login(cma_am_auth::BrowserLogin {
+    auth.put_browser_login(cma_auth::BrowserLogin {
         id: binding.clone(),
         subject: owner.subject.clone(),
         expires_at: SystemTime::now() + Duration::from_secs(120),

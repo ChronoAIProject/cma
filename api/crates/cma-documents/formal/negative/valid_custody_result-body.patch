@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1165,3 +1165,3 @@
+         SourceState::DeletePending | SourceState::Settled => {
+-            generation < MAX_SOURCE_GENERATION && deleted == generation.checked_add(1)
++            generation < MAX_SOURCE_GENERATION && deleted == generation.checked_add(0)
+         }

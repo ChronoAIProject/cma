@@ -1,0 +1,8 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -302,3 +302,4 @@
+         Ok(Ok(known)) => Some(known),
+-        Ok(Err(_)) | Err(_) => None,
++        Ok(Err(_)) => Some(false),
++        Err(_) => None,
+     }

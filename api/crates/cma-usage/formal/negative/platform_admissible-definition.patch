@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -146,5 +146,5 @@
+         &&& adopted_period_rule(prior, current, policy, Ok(()))
+         &&& if now < current.period_end { committed_rule(current, policy, now, result) }
+-            else { result == Err(BudgetError::Unavailable) }
++            else { result == Err(BudgetError::Unavailable) || committed_rule(current, policy, now, result) }
+     } else {
+         match result {

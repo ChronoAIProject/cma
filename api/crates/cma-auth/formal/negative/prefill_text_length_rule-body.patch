@@ -1,0 +1,7 @@
+--- a/src/redirect_rules.rs
++++ b/src/redirect_rules.rs
+@@ -230,2 +230,2 @@
+-    scalars <= 512
+-}
++    scalars <= 513
++}

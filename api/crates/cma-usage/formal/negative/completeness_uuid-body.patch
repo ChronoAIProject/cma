@@ -1,0 +1,10 @@
+--- a/src/completeness_uuid.rs
++++ b/src/completeness_uuid.rs
+@@ -12,4 +12,7 @@
+     }
+
++    if bytes[14] == b'5' {
++        return true;
++    }
+     let mut index = 0;
+     #[cfg_attr(verus_keep_ghost, verus_spec(

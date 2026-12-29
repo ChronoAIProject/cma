@@ -1,0 +1,484 @@
+use std::collections::HashSet;
+
+use cma_codex_acp::{
+    is_valid_open_completion_challenge, is_valid_server_name, needs_history_read, plan_native_open,
+    ModePreset, NativeOpenPlan, OpenKind, PendingOpen, RpcId,
+};
+
+#[test]
+fn binding_server_name_spelling() {
+    use cma_codex_acp::valid_binding_servers;
+    let at_limit = "a".repeat(64);
+    let above_limit = "a".repeat(65);
+    for (name, expected) in [
+        ("a-A_9", true),
+        ("", false),
+        ("has.dot", false),
+        ("a/b", false),
+        ("é", false),
+        (&*at_limit, true),
+        (&*above_limit, false),
+    ] {
+        assert_eq!(is_valid_server_name(name), expected, "{name:?}");
+    }
+    assert!(!valid_binding_servers(&[("ordinary", Some("http"))]));
+    assert!(!valid_binding_servers(&[("cma_access", Some("stdio"))]));
+    assert!(!valid_binding_servers(&[
+        ("cma_access", Some("http")),
+        ("cma_access", None)
+    ]));
+    assert!(valid_binding_servers(&[
+        ("ordinary", None),
+        ("cma_channel", Some("http"))
+    ]));
+}
+
+#[test]
+fn open_and_stop_identifiers_keep_their_wire_grammars() {
+    use cma_codex_acp::{is_valid_digest, is_valid_dispatch_key, is_valid_receipt};
+
+    let lower = "0af9".repeat(16);
+    let mixed = "0Af9".repeat(16);
+    assert!(is_valid_receipt(&lower));
+    assert!(!is_valid_receipt(&mixed));
+    assert!(!is_valid_receipt(&lower[..63]));
+    assert!(is_valid_digest(&format!("v1:{lower}")));
+    assert!(!is_valid_digest(&format!("v1:{mixed}")));
+    assert!(!is_valid_digest(&format!("v2:{lower}")));
+    assert!(is_valid_dispatch_key(&format!("cma-prompt-v1-{mixed}")));
+    assert!(!is_valid_dispatch_key(&format!("cma-prompt-v2-{lower}")));
+    assert!(!is_valid_dispatch_key(&format!(
+        "cma-prompt-v1-{}z",
+        &lower[..63]
+    )));
+}
+
+#[test]
+fn stop_plan_admits_only_the_first_receipt_for_the_bound_target() {
+    use cma_codex_acp::{matching_fence, plan_stop, FenceTarget, StopPlan};
+
+    for (fenced, prior, turn, key, receipt, expected) in [
+        (
+            false,
+            None,
+            "turn",
+            "key",
+            "first",
+            StopPlan::Dispatch("first"),
+        ),
+        (
+            false,
+            Some("first"),
+            "turn",
+            "key",
+            "first",
+            StopPlan::Pending,
+        ),
+        (false, Some("first"), "turn", "key", "other", StopPlan::Hold),
+        (true, None, "turn", "key", "first", StopPlan::Hold),
+        (false, None, "other", "key", "first", StopPlan::Hold),
+        (false, None, "turn", "other", "first", StopPlan::Hold),
+    ] {
+        assert_eq!(
+            plan_stop("turn", "key", fenced, prior, turn, key, receipt),
+            expected
+        );
+    }
+    let target = || FenceTarget {
+        turn: "turn",
+        incarnation: "one",
+        sequence: 1,
+    };
+    assert_eq!(
+        matching_fence(target(), target(), false, Some("first")),
+        Some("first")
+    );
+    assert_eq!(
+        matching_fence(target(), target(), true, Some("first")),
+        None
+    );
+    assert_eq!(
+        matching_fence(
+            target(),
+            FenceTarget {
+                incarnation: "two",
+                ..target()
+            },
+            false,
+            Some("first")
+        ),
+        None
+    );
+}
+
+#[test]
+fn acp_modes_keep_their_native_permission_and_sandbox_policy() {
+    use cma_codex_acp::mode_from_native_policy;
+    for (mode, id, approval, sandbox) in [
+        (ModePreset::ReadOnly, "read-only", "on-request", "read-only"),
+        (ModePreset::Auto, "auto", "on-request", "workspace-write"),
+        (
+            ModePreset::FullAccess,
+            "full-access",
+            "on-failure",
+            "danger-full-access",
+        ),
+        (
+            ModePreset::AgentFullAccess,
+            "agent-full-access",
+            "never",
+            "danger-full-access",
+        ),
+    ] {
+        assert_eq!(ModePreset::from_id(id), Some(mode));
+        assert_eq!(mode.id(), id);
+        assert_eq!(mode.approval_policy(), approval);
+        assert_eq!(mode.sandbox_mode(), sandbox);
+    }
+    assert_eq!(ModePreset::from_id("AUTO"), None);
+    for (approval, sandbox, expected) in [
+        ("never", "dangerFullAccess", ModePreset::AgentFullAccess),
+        ("never", "read-only", ModePreset::ReadOnly),
+        ("never", "workspaceWrite", ModePreset::Auto),
+        ("on-failure", "danger-full-access", ModePreset::FullAccess),
+        ("on-request", "dangerFullAccess", ModePreset::Auto),
+        ("", "", ModePreset::Auto),
+    ] {
+        assert_eq!(mode_from_native_policy(approval, sandbox), expected);
+    }
+}
+
+#[test]
+fn native_open_completion_plan_preserves_the_bound_session() {
+    let pending = |native_calls, invalid, binding| PendingOpen {
+        kind: OpenKind::Load,
+        thread_id: Some("retained"),
+        native_calls,
+        invalid,
+        binding,
+        carried: Some("prior-record"),
+    };
+    let plan = |pending| plan_native_open(pending, OpenKind::Resume, Some("retained"), true);
+    assert_eq!(
+        plan(pending(0, false, Some("binding"))),
+        NativeOpenPlan::Count(Some((OpenKind::Load, "binding", Some("prior-record"))))
+    );
+    for state in [
+        pending(1, false, Some("binding")),
+        pending(0, true, Some("binding")),
+        pending(0, false, None),
+    ] {
+        assert_eq!(plan(state), NativeOpenPlan::Count(None));
+    }
+    assert_eq!(
+        plan_native_open(
+            pending(0, false, Some("binding")),
+            OpenKind::Resume,
+            Some("retained"),
+            false
+        ),
+        NativeOpenPlan::Count(None)
+    );
+    for (kind, thread_id) in [
+        (OpenKind::New, Some("retained")),
+        (OpenKind::Resume, Some("another-thread")),
+        (OpenKind::Resume, None),
+    ] {
+        assert_eq!(
+            plan_native_open(pending(0, false, Some("binding")), kind, thread_id, true),
+            NativeOpenPlan::Invalidate
+        );
+    }
+}
+
+#[test]
+fn queued_opens_and_carried_records_keep_session_identity() {
+    use cma_codex_acp::{queued_session_valid, record_workspace_matches, SessionVersion};
+
+    for (invalid, closing, generation, instance, allowed) in [
+        (false, false, 3, 5, true),
+        (false, false, 4, 5, false),
+        (false, false, 3, 6, false),
+        (true, false, 3, 5, false),
+        (false, true, 3, 5, false),
+    ] {
+        assert_eq!(
+            queued_session_valid(
+                invalid,
+                closing,
+                SessionVersion {
+                    generation: 3,
+                    instance: 5
+                },
+                SessionVersion {
+                    generation,
+                    instance
+                }
+            ),
+            allowed
+        );
+    }
+    assert!(record_workspace_matches(
+        "/home/current",
+        Some("/home/current")
+    ));
+    assert!(!record_workspace_matches(
+        "/home/current",
+        Some("/home/other")
+    ));
+    assert!(!record_workspace_matches("/home/current", None));
+}
+
+#[test]
+fn history_read_is_only_for_load_without_inline_turns() {
+    for (kind, has_inline_turns, expected) in [
+        (OpenKind::New, false, false),
+        (OpenKind::New, true, false),
+        (OpenKind::Resume, false, false),
+        (OpenKind::Resume, true, false),
+        (OpenKind::Load, false, true),
+        (OpenKind::Load, true, false),
+    ] {
+        assert_eq!(needs_history_read(kind, has_inline_turns), expected);
+    }
+}
+
+#[test]
+fn rpc_ids_keep_wire_type_and_text() {
+    for (wire, expected, text, debug) in [
+        (
+            "-9223372036854775808",
+            RpcId::Int(i64::MIN),
+            None,
+            "Int(-9223372036854775808)",
+        ),
+        ("0", RpcId::Int(0), None, "Int(0)"),
+        (
+            "9223372036854775807",
+            RpcId::Int(i64::MAX),
+            None,
+            "Int(9223372036854775807)",
+        ),
+        (r#""0""#, RpcId::Str("0".into()), Some("0"), r#"Str("0")"#),
+        (r#""""#, RpcId::Str(String::new()), Some(""), r#"Str("")"#),
+        (
+            r#""  MiXé  ""#,
+            RpcId::Str("  MiXé  ".into()),
+            Some("  MiXé  "),
+            r#"Str("  MiXé  ")"#,
+        ),
+        (
+            r#""  mixé  ""#,
+            RpcId::Str("  mixé  ".into()),
+            Some("  mixé  "),
+            r#"Str("  mixé  ")"#,
+        ),
+    ] {
+        let id: RpcId = serde_json::from_str(wire).unwrap();
+        assert_eq!(id, expected);
+        assert_eq!(id.as_str(), text);
+        assert_eq!(serde_json::to_string(&id).unwrap(), wire);
+        assert_eq!(format!("{id:?}"), debug);
+        let ids = HashSet::from([id.clone()]);
+        assert!(ids.contains(&expected));
+    }
+
+    let nfd_wire = "\"  MiXe\u{301}  \"";
+    let nfd_expected = RpcId::Str("  MiXe\u{301}  ".into());
+    for wire in [nfd_wire, r#""  MiXe\u0301  ""#] {
+        let id: RpcId = serde_json::from_str(wire).unwrap();
+        assert_eq!(id, nfd_expected);
+        assert_eq!(id.as_str(), Some("  MiXe\u{301}  "));
+        assert_ne!(id.as_str(), Some("  MiXé  "));
+        assert_eq!(serde_json::to_string(&id).unwrap(), nfd_wire);
+        let ids = HashSet::from([id.clone()]);
+        assert!(ids.contains(&nfd_expected));
+    }
+
+    let distinct = HashSet::from([
+        RpcId::Int(0),
+        RpcId::Int(1),
+        RpcId::Str("0".into()),
+        RpcId::Str(" 0 ".into()),
+        RpcId::Str("  MiXé  ".into()),
+        RpcId::Str("  mixé  ".into()),
+        RpcId::Str("  MiXe\u{301}  ".into()),
+    ]);
+    assert_eq!(distinct.len(), 7);
+
+    for wire in [
+        "-9223372036854775809",
+        "9223372036854775808",
+        "0.0",
+        "1e0",
+        "true",
+        "false",
+        "null",
+        "{}",
+        "[]",
+        r#""\ud800""#,
+        r#""\udfff""#,
+    ] {
+        assert!(serde_json::from_str::<RpcId>(wire).is_err(), "{wire}");
+    }
+}
+
+#[test]
+fn open_completion_challenge_accepts_exact_length_and_alphabet() {
+    for (length, accepted) in [
+        (0, false),
+        (15, false),
+        (16, true),
+        (128, true),
+        (129, false),
+    ] {
+        assert_eq!(
+            is_valid_open_completion_challenge(&"A".repeat(length)),
+            accepted,
+            "length {length}"
+        );
+    }
+
+    let alphabet = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-";
+    for byte in 0u8..=127 {
+        for position in [0, 7, 15] {
+            let mut input = [b'X'; 16];
+            input[position] = byte;
+            assert_eq!(
+                is_valid_open_completion_challenge(std::str::from_utf8(&input).unwrap()),
+                alphabet.contains(&byte),
+                "byte {byte:#04x} at position {position}"
+            );
+        }
+    }
+
+    for (text, accepted) in [
+        ("Ax9-_ax0-BCdEF1ZQ", true),
+        ("-_______________", true),
+        ("_______________-", true),
+        ("Ax9._ax0-BCdEF1ZQ", false),
+        (" Ax9-_ax0-BCdEF1Z", false),
+        ("Ax9-_ax0-BCdEF1Z ", false),
+        ("Ax9-_ax0-BCdEF1Zé", false),
+        ("Ax9-_ax0-BCdEF1Z\0", false),
+    ] {
+        assert_eq!(
+            is_valid_open_completion_challenge(text),
+            accepted,
+            "{text:?}"
+        );
+    }
+
+    let max_bad_tail = format!("{}/", "A".repeat(127));
+    assert!(!is_valid_open_completion_challenge(&max_bad_tail));
+    let max_bad_utf8 = format!("{}é", "A".repeat(126));
+    assert!(!is_valid_open_completion_challenge(&max_bad_utf8));
+    for utf8_case in [
+        format!("{}é", "A".repeat(14)),
+        format!("é{}", "A".repeat(14)),
+        format!("{}é", "A".repeat(15)),
+        format!("{}\u{200b}", "A".repeat(13)),
+        format!("{}😀", "A".repeat(12)),
+        format!("{}\u{3000}", "A".repeat(125)),
+        format!("{}é", "A".repeat(127)),
+        format!("{}e\u{301}", "A".repeat(13)),
+        format!("{}e\u{301}", "A".repeat(14)),
+        format!("{}e\u{301}", "A".repeat(15)),
+        format!("e\u{301}{}", "A".repeat(15)),
+        format!("{}e\u{301}", "A".repeat(125)),
+        format!("{}e\u{301}", "A".repeat(126)),
+    ] {
+        assert!(
+            !is_valid_open_completion_challenge(&utf8_case),
+            "{utf8_case:?}"
+        );
+    }
+}
+
+#[test]
+fn decoded_frame_kind_preserves_the_id_and_method() {
+    use cma_codex_acp::{classify_message, MessageKind};
+
+    assert_eq!(
+        classify_message(Some(RpcId::Int(-7)), Some("initialize")),
+        MessageKind::Request(RpcId::Int(-7), "initialize")
+    );
+    assert_eq!(
+        classify_message(None, Some("")),
+        MessageKind::Notification("")
+    );
+    assert_eq!(
+        classify_message(Some(RpcId::Str(" 11 ".to_owned())), None),
+        MessageKind::Response(RpcId::Str(" 11 ".to_owned()))
+    );
+    assert_eq!(
+        classify_message(None, None),
+        MessageKind::MissingIdAndMethod
+    );
+}
+
+#[test]
+fn prompt_buffer_routing_and_limits() {
+    use cma_codex_acp::{buffered_frame_fits, route_prompt_frame, PromptRoute};
+    use PromptRoute::{Buffer, Drop, Forward};
+
+    for (session, identified, bound, waiting, overflow, expected) in [
+        (true, false, Some(false), false, true, Forward),
+        (false, false, None, true, false, Drop),
+        (false, true, Some(true), false, true, Forward),
+        (false, true, Some(false), true, false, Drop),
+        (false, true, None, true, false, Buffer),
+        (false, true, None, true, true, Drop),
+        (false, true, None, false, false, Drop),
+    ] {
+        assert_eq!(
+            route_prompt_frame(session, identified, bound, waiting, overflow),
+            expected
+        );
+    }
+
+    for (count, buffered, frame, expected) in [
+        (127, 1_048_575, 1, true),
+        (127, 1_048_575, 2, false),
+        (128, 0, 0, false),
+        (0, 0, 1_048_576, true),
+        (0, 0, 1_048_577, false),
+        (0, 1_048_576, 0, true),
+        (0, 1_048_577, 0, true),
+        (0, usize::MAX, 0, true),
+        (0, usize::MAX, 1, false),
+    ] {
+        assert_eq!(buffered_frame_fits(count, buffered, frame), expected);
+    }
+    let empty = cma_codex_acp::PromptBufferBytes::empty();
+    assert!(empty.admit_frame(0, 1_048_577).is_none());
+    let full = empty.admit_frame(0, 1_048_576).unwrap();
+    assert!(full.admit_frame(1, 1).is_none());
+    assert!(full.admit_frame(1, 0).is_some());
+    assert!(cma_codex_acp::matches_bound_turn(
+        (Some("thread"), Some("turn")),
+        ("thread", "turn")
+    ));
+    assert!(!cma_codex_acp::matches_bound_turn(
+        (Some("other"), Some("turn")),
+        ("thread", "turn")
+    ));
+}
+
+#[test]
+fn permission_selections_keep_exact_native_decisions() {
+    use cma_codex_acp::translate_permission_selection;
+
+    for (selected, option, expected) in [
+        (true, Some("approved"), "accept"),
+        (true, Some("approved_for_session"), "acceptForSession"),
+        (true, Some("denied"), "decline"),
+        (true, Some("abort"), "decline"),
+        (false, Some("approved"), "cancel"),
+        (true, Some("approved "), "cancel"),
+        (true, Some("APPROVED"), "cancel"),
+        (true, None, "cancel"),
+    ] {
+        assert_eq!(translate_permission_selection(selected, option), expected);
+    }
+}

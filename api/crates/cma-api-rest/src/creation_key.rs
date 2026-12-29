@@ -1,0 +1,160 @@
+//! Wire grammar for covered creation keys.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("creation_key_spec.rs");
+
+use crate::lower_hex_bytes;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct CreationKeyFields<'a> {
+    pub epoch: &'a [u8],
+    pub day: &'a [u8],
+    pub day_number: u32,
+    pub nonce: &'a [u8],
+    pub binding: &'a [u8],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_key_rule(key@, result)))]
+pub fn parse_creation_key(key: &[u8]) -> Option<CreationKeyFields<'_>> {
+    if key.len() < 137
+        || key.len() > 146
+        || key[0] != b'c'
+        || key[1] != b'm'
+        || key[2] != b'a'
+        || key[3] != b'1'
+        || key[4] != b'.'
+    {
+        return None;
+    }
+    let day_end = key.len() - 98;
+    if key[37] != b'.' || key[day_end] != b'.' || key[day_end + 33] != b'.' {
+        return None;
+    }
+    let epoch = &key[5..37];
+    let day = &key[38..day_end];
+    let nonce = &key[day_end + 1..day_end + 33];
+    let binding = &key[day_end + 34..key.len()];
+    if !lower_hex_bytes(epoch, 32) || !lower_hex_bytes(nonce, 32) || !lower_hex_bytes(binding, 64) {
+        return None;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        vstd::assert_seqs_equal!(key@.take(5) == seq![b'c', b'm', b'a', b'1', b'.']);
+        assert(epoch@ == key@.subrange(5, 37));
+        assert(day@ == key@.subrange(38, day_end as int));
+        assert(nonce@ == key@.subrange(day_end as int + 1, day_end as int + 33));
+        assert(binding@ == key@.subrange(day_end as int + 34, key.len() as int));
+    }
+    let day_number = parse_creation_day(day)?;
+    Some(CreationKeyFields {
+        epoch,
+        day,
+        day_number,
+        nonce,
+        binding,
+    })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canonical_day_rule(day@, result)))]
+pub fn parse_creation_day(day: &[u8]) -> Option<u32> {
+    if day.is_empty() || day.len() > 10 || (day.len() > 1 && day[0] == b'0') {
+        return None;
+    }
+    let mut end = 0;
+    let mut value = 0u64;
+    #[cfg(verus_keep_ghost)]
+    proof! { reveal_with_fuel(decimal_day_value, 2); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant end <= day.len(),
+            0 < day.len() <= 10,
+            day.len() == 1 || day@[0] != b'0',
+            value as int == decimal_day_value(day@.take(end as int)),
+            value < day_places(end as nat),
+            forall|i: int| 0 <= i < end ==> b'0' <= #[trigger] day@[i] <= b'9',
+        decreases day.len() - end
+    ))]
+    while end < day.len() {
+        let digit = day[end];
+        if !digit.is_ascii_digit() {
+            return None;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            day_places_bound(end as nat);
+            let next = day@.take(end as int + 1);
+            vstd::assert_seqs_equal!(next.drop_last() == day@.take(end as int));
+            assert(next.last() == day@[end as int]);
+            reveal_with_fuel(decimal_day_value, 2);
+            reveal_with_fuel(day_places, 2);
+        }
+        value = value * 10 + (digit - b'0') as u64;
+        end += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! { vstd::assert_seqs_equal!(day@.take(end as int) == day@); }
+    if value > u32::MAX as u64 {
+        return None;
+    }
+    Some(value as u32)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IdentityError {
+    Invalid,
+    Mismatch,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LookupFacts<'a> {
+    pub version: u8,
+    pub method: &'a str,
+    pub path: &'a str,
+    pub deployment: &'a [u8],
+    pub expected_deployment: &'a [u8],
+    pub wire_digest: &'a [u8],
+    pub valid_key: bool,
+    pub claim_id: Option<&'a [u8]>,
+    pub operation_id: Option<&'a [u8]>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lookup_operation_rule(
+    facts, sandbox, bootstrap, result
+)))]
+pub fn lookup_operation<T: Copy>(
+    facts: LookupFacts<'_>,
+    sandbox: T,
+    bootstrap: T,
+) -> Result<T, IdentityError> {
+    let operation = if facts.path == "/api/v1/sandboxes" && facts.operation_id.is_none() {
+        sandbox
+    } else if facts.path == "/api/v1/agents" && facts.claim_id.is_none() {
+        bootstrap
+    } else {
+        return Err(IdentityError::Invalid);
+    };
+    if facts.version != 1
+        || facts.method != "POST"
+        || !lower_hex_bytes(facts.deployment, 64)
+        || !lower_hex_bytes(facts.wire_digest, 64)
+        || !facts.valid_key
+    {
+        return Err(IdentityError::Invalid);
+    }
+    if let Some(id) = facts.claim_id {
+        if !lower_hex_bytes(id, 32) {
+            return Err(IdentityError::Invalid);
+        }
+    }
+    if let Some(id) = facts.operation_id {
+        if !lower_hex_bytes(id, 32) {
+            return Err(IdentityError::Invalid);
+        }
+    }
+    if !crate::entity_tag_equal(facts.deployment, facts.expected_deployment) {
+        return Err(IdentityError::Mismatch);
+    }
+    Ok(operation)
+}

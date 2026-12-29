@@ -1,0 +1,7 @@
+--- a/src/transfer_charge.rs
++++ b/src/transfer_charge.rs
+@@ -34,3 +34,3 @@
+     let remainder = scaled % width;
+-    let units = if remainder == 0 { whole } else { whole + 1 };
++    let units = whole;
+     #[cfg(verus_keep_ghost)]

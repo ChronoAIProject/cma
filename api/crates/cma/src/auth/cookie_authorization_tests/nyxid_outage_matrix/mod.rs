@@ -1,6 +1,6 @@
 use super::*;
 use axum::http::{Method, Request};
-use cma_am_auth::auth::nyxid_proxy::jwt::Signer;
+use cma_auth::auth::nyxid_proxy::jwt::Signer;
 use tower::ServiceExt;
 
 mod assertions;

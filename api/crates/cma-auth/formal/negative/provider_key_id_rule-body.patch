@@ -1,0 +1,5 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -34,1 +34,1 @@
+-    !bytes.is_empty() && bytes.len() <= 256 && valid_identifier_bytes(value)
++    !bytes.is_empty() && bytes.len() <= 255 && valid_identifier_bytes(value)

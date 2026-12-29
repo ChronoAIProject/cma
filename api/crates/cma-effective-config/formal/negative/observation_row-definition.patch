@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -56,3 +56,3 @@
+         match selection {
+-            RowSelection::OutsideScope => !applies,
++            RowSelection::OutsideScope => !applies || pending,
+             RowSelection::UnresolvedRead => applies && pending,

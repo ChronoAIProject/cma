@@ -1,0 +1,17 @@
+function	kind	status	decision	reason	category	link
+rules::add_age	deciding	statement	Add elapsed age in nanoseconds with saturation at the maximum Duration.	Both local elapsed time and projection round trips use this arithmetic.	proof	age
+rules::allows_outbound	deciding	statement	An enabled switch permits an environment operation or a platform operation with authority age of at most thirty seconds.	An explicit stale mark leaves young outbound authority valid.	proof	outbound
+rules::compare_installation	deciding	statement	Check epoch then revision then same-revision contents before considering observation time, age and staleness.	The decision is applied to the same state protected by the mutex.	proof	installation
+rules::is_stale	deciding	statement	A marked observation or one strictly older than thirty seconds is stale.	The operation and projection share the same cutoff.	proof	stale
+rules::should_mark_stale	deciding	statement	Mark a fresh observation when the failure is unconditional or the authority is at most as recent as the failed read.	An unrepresentable authority timestamp retains the unconditional behavior.	proof	failure
+rules::revision_number	deciding	statement	Accept revisions from zero through the largest signed 64-bit value.	The wrapper stores the original number without narrowing.	proof	revision-number
+rules::next_revision	deciding	statement	Advance the revision by exactly one unless the increment overflows.	The successor is absent at the signed upper bound.	proof	next-revision
+rules::revision_text	deciding	statement	Parse a canonical nonnegative signed 64-bit decimal revision.	Derive the numeric value from ASCII digits and refuse redundant zeros, signs, and overflow.	proof	revision-text
+rules::compatible_version	deciding	statement	Accept only non-nil epochs with schema one, registry one and current or retained defaults.	A retained defaults identifier permits the historical key set.	proof	compatible-version
+rules::scope_includes	deciding	statement	Include all owners at the authority and only local keys at the consumer.	Both catalog filtering and projection use the same ownership decision.	proof	scope-includes
+rules::active_switch	deciding	statement	Hide only the retired retry key from live operations.	Retained projections must continue to carry the stored bit.	proof	active-switch
+rules::projection_source	deciding	statement	Permit projection only from the authority scope.	The cell separately requires a loaded platform observation under the same guard.	proof	projection-source
+rules::projection_millis	deciding	statement	Round a partial millisecond up and saturate at the largest wire age.	Projection must never understate a representable age.	proof	projection-millis
+rules::projection_scope	deciding	statement	Accept only the gateway scope on receipt.	Scope refusal precedes document validation and digest comparison.	proof	projection-scope
+rules::valid_key_set	deciding	statement	Require all active keys and the retry key exactly for retained defaults.	The ordered map supplies membership and equality of the filtered key sequence.	proof	valid-key-set
+rules::retry_override	deciding	statement	Use explicit retry values and otherwise default only retained documents to disabled.	A current document with an explicit retired key must still fail validation.	proof	retry-override

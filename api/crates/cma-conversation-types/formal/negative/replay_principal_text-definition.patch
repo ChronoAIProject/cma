@@ -1,9 +1,7 @@
 --- a/src/sandbox/agent_io/admission_spec.rs
 +++ b/src/sandbox/agent_io/admission_spec.rs
-@@ -54,5 +54,5 @@
-             let clean = forall|i: int| 0 <= i < value@.len() ==>
-                 !control_scalar(value@[i]) && !value@[i].is_whitespace();
--            &&& accepted ==> 0 < bytes <= 256 && clean
-+            &&& accepted ==> 0 < bytes <= 256
-             &&& 0 < bytes <= 256 && clean ==> accepted
-         },
+@@ -54,3 +54,3 @@
+ pub open spec fn replay_principal_text(principal: Option<&str>, accepted: bool) -> bool {
+-    accepted == match principal {
++    accepted ==> match principal {
+         None => true,

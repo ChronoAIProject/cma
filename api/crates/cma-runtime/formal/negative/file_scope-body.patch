@@ -1,0 +1,5 @@
+--- a/src/enforcement.rs
++++ b/src/enforcement.rs
+@@ -613,1 +613,1 @@
+-    if runtime_private {
++    if runtime_private && !owner {

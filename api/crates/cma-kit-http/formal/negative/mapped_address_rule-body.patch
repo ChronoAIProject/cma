@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -196,7 +196,7 @@
+         assert(low as u128 == address % 0x100000000u128) by (bit_vector)
+             requires low == address as u32;
+     }
+-    Some(low)
++    Some(low.wrapping_add(1))
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_v4_address_rule(address, result)))]

@@ -1,10 +1,31 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 /// Stable slot identity. It is always the owning agent's identifier.
-#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AgentSlot(pub String);
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "AgentSlot", rename = "AgentSlot", transparent)]
+struct AgentSlotEncoding(pub String);
+
+impl Serialize for AgentSlot {
+    // formal: no decision — Pass the data through the generated serializer.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AgentSlotEncoding::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentSlot {
+    // formal: blocked — Decode the retained shape and its defaults. | Serde boundary | Generated field dispatch is unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentSlotEncoding::deserialize(deserializer)
+    }
+}
 
 impl AgentSlot {
     // formal: no decision — Wrap the supplied string as the corresponding opaque value.
@@ -76,9 +97,19 @@ pub struct RuntimeOptions {
 
 /// One requested skill archive fetched by the runtime supervisor. The source
 /// URL is a replaceable locator; the archive digest is the content identity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSkill {
+    pub id: String,
+    pub name: Option<String>,
+    pub version: Option<String>,
+    pub archive_sha256: String,
+    pub source_url: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "AgentSkill", rename = "AgentSkill", deny_unknown_fields)]
+struct AgentSkillEncoding {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -86,6 +117,20 @@ pub struct AgentSkill {
     pub version: Option<String>,
     pub archive_sha256: String,
     pub source_url: String,
+}
+
+impl Serialize for AgentSkill {
+    // formal: no decision — Pass the data through the generated serializer.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        AgentSkillEncoding::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentSkill {
+    // formal: blocked — Decode the retained shape and its defaults. | Serde boundary | Generated field dispatch is unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        AgentSkillEncoding::deserialize(deserializer)
+    }
 }
 
 /// Agent-profile material to render into a provider-specific home.

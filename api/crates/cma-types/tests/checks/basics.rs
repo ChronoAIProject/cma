@@ -368,3 +368,12 @@ fn capabilities_are_ordered_and_independent() {
         r#"["use_own_sandboxes","delete_own_account"]"#,
     ]);
 }
+
+#[test]
+fn canonical_content_digest() {
+    let value = serde_json::json!({"b": 0, "a": [{"b": 2, "a": true}, 1]});
+    assert_eq!(
+        content_digest(&value).unwrap(),
+        "a68947ae892bc50a6712f8baee6de5f1b206c763421dcb05587b92ebb06b80f3"
+    );
+}

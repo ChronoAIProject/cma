@@ -1,0 +1,81 @@
+[package]
+name = "cma-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "layer4-runtime"
+path = "src/main.rs"
+
+[dependencies]
+axum = { workspace = true }
+base64 = { workspace = true }
+cma-runtime-wire = { path = "../cma-runtime-wire" }
+flate2 = { workspace = true }
+futures-util = { workspace = true }
+h2 = { workspace = true }
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "http2", "ring", "tls12", "webpki-tokio"] }
+hyper-util = { workspace = true, features = ["client-legacy", "http1", "http2"] }
+layer3-adapter = { workspace = true }
+libc = { workspace = true }
+reqwest = { workspace = true, features = ["stream"] }
+rusqlite = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true, features = ["raw_value"] }
+sha2 = { workspace = true }
+socket2 = { version = "0.6", features = ["all"] }
+subtle = { workspace = true }
+tokio = { workspace = true, features = ["fs"] }
+tokio-tungstenite = { workspace = true }
+tower = { version = "0.5", features = ["util"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+zip = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+tokio-tungstenite = { workspace = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "runtime"
+layer = "layer4"
+role = "executable"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Run the fenced sandbox supervisor and execute authorized installation, credential activation, Workspace and Worktree preparation, and Agent process and home operations."
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Maintain runtime-local operation receipts, bridge conversations as frames, and perform fenced reopen and resource observations."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep control-plane storage, Agent Manager public traffic, provider-specific transcript interpretation, and domain admission outside the supervisor."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "No workspace crate may import this package."
+crates = []
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Run the sandbox executable to serve the matching runtime protocol on a Sandbox home."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use cma-runtime-wire for wire values and layer3-adapter for the control-plane transport."
+instead = ["cma-runtime-wire", "layer3-adapter"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use layer2-core for durable domain policy and cma-codex-acp for Codex-specific conversation translation."
+instead = ["layer2-core", "cma-codex-acp"]

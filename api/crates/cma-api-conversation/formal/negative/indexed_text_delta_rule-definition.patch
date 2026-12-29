@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -220,3 +220,3 @@
+     ) -> bool {
+-        after.0 > before.0 && offset == before.1 && after.1 as int == offset as int + content_bytes as int
++        after.0 > before.0 && after.1 as int == offset as int + content_bytes as int
+     }

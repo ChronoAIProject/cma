@@ -397,7 +397,7 @@ text = "MongoDB collection access, public route projection, runtime execution, a
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Compose and execute Trigger Launch workflows."
-crates = ["cma", "layer1-public"]
+crates = ["cma", "cma-api-rest", "layer1-public"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

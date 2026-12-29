@@ -1,0 +1,7 @@
+--- a/src/service_key.rs
++++ b/src/service_key.rs
+@@ -20,3 +20,3 @@
+ pub fn is_service_key(token: &str) -> bool {
+-    prefix::has_key_prefix(token.as_bytes())
++    prefix::has_key_prefix(&[])
+ }

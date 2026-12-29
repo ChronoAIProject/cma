@@ -438,6 +438,7 @@ async fn provider_authority(
         .await
         .unwrap();
     let mut auth = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Provider {
             base_url: base.clone(),
             client_id: "test-client".into(),

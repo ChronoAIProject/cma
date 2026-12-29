@@ -37,7 +37,8 @@ pub enum ExecutionOperation {
 }
 
 impl ExecutionOperation {
-    // formal: core — Map each command kind to its exact Prompt, ResolveApproval or OperateAgent capability. | resource_execution_protocol::input_checks::execution_capability
+    // Rule — Map the six operation tags to their exact three protocol capabilities.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == execution_operation_capability_rule(self)))]
     pub fn capability(self) -> ProtectedCapability {
         input_checks::execution_capability(
             self,
@@ -49,8 +50,10 @@ impl ExecutionOperation {
 }
 /// Both clock values belong to this receiver boot's suspend-aware clock.
 /// Delivery time must never be used to recompute the original deadline.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ReceiverChallengeV1 {
     pub protocol: u32,
     pub receiver: ReceiverKey,
@@ -60,22 +63,35 @@ pub struct ReceiverChallengeV1 {
 }
 
 impl ReceiverChallengeV1 {
-    // formal: core — Validate the version before the positive, at-most-3000ms lease span. | resource_execution_protocol::lease::lease_status
+    // Rule — Refuse a wrong version before requiring an inclusive 1–3000ms lease span.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == receiver_challenge_admission(self)))]
     pub fn validate(&self) -> ProtocolResult<()> {
-        self.lease_result(None)
+        lease_result::checked_lease_result(self, None)
     }
 
-    // formal: core — Refuse invalid lease evidence, then the wrong receiver, then ticks outside the half-open interval. | resource_execution_protocol::lease::lease_status
+    // Rule — Refuse version and span errors before the wrong audience and the half-open clock window.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == receiver_challenge_clock_rule(self, receiver, tick_ms)))]
     pub fn check_at(&self, receiver: &ReceiverKey, tick_ms: u64) -> ProtocolResult<()> {
-        self.lease_result(Some((&self.receiver == receiver, tick_ms)))
+        lease_result::checked_lease_result(
+            self,
+            Some((self.receiver.same_receiver(receiver), tick_ms)),
+        )
     }
+}
 
-    // formal: core — Supply the version result and exact ticks, then map the outcome to its protocol result. | resource_execution_protocol::lease::lease_status
-    fn lease_result(&self, directed: Option<(bool, u64)>) -> ProtocolResult<()> {
+mod lease_result {
+    use super::*;
+
+    // Rule — Use the exact version outcome and translate each checked lease result to its protocol refusal.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == receiver_challenge_result_rule(challenge, directed)))]
+    pub fn checked_lease_result(
+        challenge: &ReceiverChallengeV1,
+        directed: Option<(bool, u64)>,
+    ) -> ProtocolResult<()> {
         match lease::lease_status(
-            version(self.protocol).is_ok(),
-            self.created_tick_ms,
-            self.deadline_tick_ms,
+            version(challenge.protocol).is_ok(),
+            challenge.created_tick_ms,
+            challenge.deadline_tick_ms,
             directed,
         ) {
             lease::LeaseStatus::Unsupported => Err(ProtocolError::Unsupported),

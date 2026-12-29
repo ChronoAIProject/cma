@@ -1,0 +1,7 @@
+--- a/src/bearer_principal_spec.rs
++++ b/src/bearer_principal_spec.rs
+@@ -53,3 +53,3 @@
+         Err(AuthError::Unauthenticated) => !valid,
+-        Err(AuthError::Unavailable) => valid && observation.permissions.is_none(),
++        Err(AuthError::Unavailable) => !resource_ok || (valid && observation.permissions.is_none()),
+         Ok(principal) => valid && observation.permissions.is_some()

@@ -1,0 +1,10 @@
+--- a/src/permission_selection_spec.rs
++++ b/src/permission_selection_spec.rs
+@@ -11,2 +11,3 @@
+     let refused = selected && (name == "abort"@ || name == "denied"@);
++    once || {
+     &&& (result@ == "accept"@ <==> once)
+@@ -15,2 +16,3 @@
+     &&& (result@ == "cancel"@ <==> !(once || session || refused))
++    }
+ }

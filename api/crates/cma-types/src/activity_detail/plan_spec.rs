@@ -74,7 +74,38 @@ pub open spec fn request_fields(keys: Seq<DetailKey>, mask: u32) -> bool {
         + (if keys.contains(DetailKey::DurationMs) { 8388608int } else { 0 })
 }
 
+// Each reviewed field has a stable place in the projection, independent of enum order.
+pub open spec fn detail_key_weight(key: DetailKey) -> u32 {
+    match key {
+        DetailKey::Runtime => 1,
+        DetailKey::Model => 2,
+        DetailKey::ResourceName => 4,
+        DetailKey::Subject => 8,
+        DetailKey::ServiceId => 16,
+        DetailKey::SkillId => 32,
+        DetailKey::Cursor => 64,
+        DetailKey::Limit => 128,
+        DetailKey::Status => 256,
+        DetailKey::Setting => 512,
+        DetailKey::CorrelationId => 1024,
+        DetailKey::AuthorizationGrantId => 2048,
+        DetailKey::Revision => 4096,
+        DetailKey::ProfileKind => 8192,
+        DetailKey::Visibility => 16384,
+        DetailKey::ActivityChannel => 32768,
+        DetailKey::RequestId => 65536,
+        DetailKey::RequestMethod => 131072,
+        DetailKey::RequestRoute => 262144,
+        DetailKey::CredentialKind => 524288,
+        DetailKey::ActorScope => 1048576,
+        DetailKey::ScopeOwner => 2097152,
+        DetailKey::HttpStatus => 4194304,
+        DetailKey::DurationMs => 8388608,
+        DetailKey::GatewayAuditWriter => 16777216,
+    }
+}
+
 pub open spec fn mask_member(mask: u32, key: DetailKey, r: bool) -> bool {
-    r == ((mask & (1u32 << key as u32)) != 0)
+    r == ((mask / detail_key_weight(key)) % 2 == 1)
 }
 }

@@ -1,0 +1,7 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -146,3 +146,3 @@
+ pub open spec fn entry_cookie_rule(https: bool, has_value: bool, result: (&str, &str, u64)) -> bool {
+-    &&& (https ==> result.0 == "__Host-" && result.1 == "; Secure")
++    &&& (https ==> result.0 == "__Host-")
+     &&& (!https ==> result.0 == "" && result.1 == "")

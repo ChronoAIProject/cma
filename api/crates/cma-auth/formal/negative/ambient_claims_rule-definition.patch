@@ -1,0 +1,5 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -5,1 +5,1 @@
+-        && claims.restricted % 256 == 0)
++        && claims.restricted % 128 == 0)

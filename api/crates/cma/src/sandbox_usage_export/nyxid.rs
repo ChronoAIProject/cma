@@ -47,10 +47,9 @@ impl NyxIdUsageTransport {
         base: reqwest::Url,
         tokens: Arc<dyn ProducerTokenProvider>,
     ) -> Result<Self, String> {
-        let http = reqwest::Client::builder()
+        let http = cma_kit_http::outgoing::no_redirect_client()
             .timeout(Duration::from_secs(5))
             .connect_timeout(Duration::from_secs(2))
-            .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .user_agent("CMA-Sandbox-Usage/1")
             .build()

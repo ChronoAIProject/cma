@@ -1,0 +1,7 @@
+--- a/src/authority_rules.rs
++++ b/src/authority_rules.rs
+@@ -23,3 +23,3 @@
+         let (name, granted) = grants[index];
+-        if (name == collection || name.is_empty()) && granted == action {
++        if granted == action {
+             return true;

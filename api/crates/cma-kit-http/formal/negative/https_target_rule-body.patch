@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -167,7 +167,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures https_target_rule(https, host, user, password, fragment, result)))]
+ pub fn https_target(https: bool, host: bool, user: bool, password: bool, fragment: bool) -> bool {
+-    https && host && !user && !password && !fragment
++    https && host && !user && !password
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures timeout_choice_rule(request, caller, result)))]

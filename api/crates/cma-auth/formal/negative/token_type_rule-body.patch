@@ -1,0 +1,5 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -101,1 +101,1 @@
+-            if name == "relay_reply" || name == "relay_callback" || name == "resource_request" =>
++            if name == "relay_reply" || name == "relay_callback" =>

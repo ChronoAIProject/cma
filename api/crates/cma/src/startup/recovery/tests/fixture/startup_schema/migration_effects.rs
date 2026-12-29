@@ -107,7 +107,7 @@ async fn verify_reclamation_retry(
         ("CHRONO_STORAGE_CLIENT_ID", "fixture"),
         ("CHRONO_STORAGE_CLIENT_SECRET", "fixture"),
     ];
-    let config = crate::config::DocumentStorageConfig::from_lookup(&mut |key| {
+    let config = crate::config::document_storage_config(&mut |key| {
         Ok(keys
             .iter()
             .find(|(name, _)| *name == key)

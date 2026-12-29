@@ -12,7 +12,7 @@
 
 use std::time::Duration;
 
-use cma_am_auth::auth::keys::{valid_provider_key_id, KeyIssuerError};
+use cma_auth::auth::keys::{valid_provider_key_id, KeyIssuerError};
 use futures_util::{stream, StreamExt as _};
 use tokio::time;
 

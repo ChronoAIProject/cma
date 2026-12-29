@@ -1,0 +1,7 @@
+--- a/src/observation_rules_spec.rs
++++ b/src/observation_rules_spec.rs
+@@ -110,3 +110,3 @@
+     pub open spec fn folded_match_rule(name: Seq<u8>, pattern: Seq<u8>, start: usize, matched: bool) -> bool {
+-        matched == match_at(name, pattern, start as int)
++        start == 1 || matched == match_at(name, pattern, start as int)
+     }

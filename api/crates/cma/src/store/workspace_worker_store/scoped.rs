@@ -13,6 +13,10 @@ use crate::store::workspaces::{
     read_workspace, scoped_claim_filter, shard_ids, workspace_replacement_fields,
 };
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
+use cma_operation_runner::claim::{
+    workspace_claim, workspace_probe, Action, ClaimCustody, Probe, ProbeCustody, WorkspaceClaim,
+    WorkspaceProbe,
+};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use mongodb::{bson::DateTime, options::ReturnDocument};
 
@@ -171,6 +175,8 @@ impl MongoSandboxStore {
         }
     }
 
+    // formal: blocked — Parent fencing and paired claim writes depend on Mongo
+    // snapshot and transaction semantics.
     async fn apply_scoped_workspace_claim(
         &self,
         candidate: &ScopedCandidate<Workspace>,
@@ -282,7 +288,9 @@ impl MongoSandboxStore {
     }
 }
 
-/// Confirm or transfer the Op 2 lease in the transaction publishing worker custody.
+/// Confirm or transfer the numbered lease in the transaction publishing worker custody.
+// formal: blocked — The runner selects CreateWorkspace custody. Mongo time,
+// retained BSON, the legacy removal path, and the CAS still require store evidence.
 async fn claim_operation(
     store: &MongoSandboxStore,
     tx: &mut mongodb::ClientSession,
@@ -318,69 +326,13 @@ async fn claim_operation(
     let now = row
         .get_i64("claim_time_ms")
         .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
-    let has_binding = row.contains_key("workspace_operation_claim");
-    let lease = match row.get("op_lease") {
-        None => {
-            if has_binding
-                || !workspace.is_initial_preparation()
-                || workspace.work.attempts != 0
-                || work.fence != 1
-            {
-                return Ok(false);
-            }
-            // A first-ever work claim proves no split preparation was dispatched.
-            ActiveOpLease::successor(
-                None,
-                format!("workspace:{}:create", workspace.id),
-                MajorOpKind::CreateWorkspace,
-                holder.clone(),
-                now,
-            )
-        }
-        Some(value) => {
-            if has_binding && !row.get_bool("incumbent_matches_claim").unwrap_or(false) {
-                return Ok(false);
-            }
-            let incumbent: ActiveOpLease = mongodb::bson::deserialize_from_bson(value.clone())
-                .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
-            let expected_kind = match workspace.status {
-                WorkspaceStatus::Preparing => MajorOpKind::CreateWorkspace,
-                WorkspaceStatus::Removing => MajorOpKind::RemoveWorkspace,
-                _ => return Ok(false),
-            };
-            if incumbent.op_kind != expected_kind || incumbent.lease_until_ms > now {
-                return Ok(false);
-            }
-            // Only admission publishes a canonical operation before its binding exists.
-            let admission_budget_ms = i64::try_from(expected_kind.hard_deadline().as_millis()).ok();
-            if !has_binding
-                && (incumbent.owner_member != "workspace-admission"
-                    || incumbent.phase != OpExecPhase::Executing
-                    || incumbent
-                        .deadline_at_ms
-                        .checked_sub(incumbent.lease_until_ms)
-                        != admission_budget_ms
-                    || value
-                        .as_document()
-                        .is_none_or(|lease| lease.contains_key("admitted_fence")))
-            {
-                return Ok(false);
-            }
-            let successor = if row.contains_key("workspace_effect_target") {
-                None
-            } else {
-                workspace.restart_undispatched_removal(&incumbent, holder, now)
-            };
-            if successor.is_some() {
-                successor
-            } else if incumbent.owner_member == *holder {
-                incumbent.reacquire_expired(now)
-            } else {
-                incumbent.take_over(holder.clone(), now)
-            }
-        }
-    }
-    .ok_or(domain(SandboxStoreError::Conflict))?;
+    let Some(lease) = (if workspace.status == WorkspaceStatus::Preparing {
+        claim_workspace_creation(workspace, &row, work.fence, holder, now)?
+    } else {
+        claim_workspace_removal(workspace, &row, holder, now)?
+    }) else {
+        return Ok(false);
+    };
     let mut claim = mongodb::bson::serialize_to_document(&lease)
         .map_err(|error| domain(SandboxStoreError::Corrupt(error.to_string())))?;
     let operation = claim.clone();
@@ -415,4 +367,136 @@ async fn claim_operation(
         workspace.hydrate_operation_lease(Some(lease));
     }
     Ok(applied)
+}
+
+// formal: blocked — Convert retained BSON presence and decode only when
+// the runner permits it. Apply the selected legacy lease constructor.
+fn claim_workspace_creation(
+    workspace: &Workspace,
+    row: &Document,
+    work_fence: u64,
+    holder: &str,
+    now: i64,
+) -> Result<Option<ActiveOpLease>, ApplyError> {
+    let operation = row.get("op_lease");
+    let binding_matches = row
+        .contains_key("workspace_operation_claim")
+        .then(|| row.get_bool("incumbent_matches_claim").unwrap_or(false));
+    let probe = workspace_probe(WorkspaceProbe {
+        operation_present: operation.is_some(),
+        preparing: workspace.status == WorkspaceStatus::Preparing,
+        resolved_commit_present: workspace.resolved_commit.is_some(),
+        prepare_recovery_present: workspace.work.prepare_recovery.is_some(),
+        attempts: workspace.work.attempts,
+        custody: ProbeCustody::Mongo {
+            staged_work_fence: work_fence,
+            binding_matches,
+        },
+    });
+    let kind = MajorOpKind::CreateWorkspace;
+    let lease = match (probe, operation) {
+        (Probe::Start, _) => ActiveOpLease::successor(
+            None,
+            format!("workspace:{}:create", workspace.id),
+            kind,
+            holder.into(),
+            now,
+        ),
+        (Probe::Decode, Some(value)) => {
+            let incumbent = decode_incumbent(value)?;
+            let custody = if binding_matches.is_some() {
+                ClaimCustody::MongoBound
+            } else {
+                let budget_ms = i64::try_from(kind.hard_deadline().as_millis())
+                    .map_err(|_| ApplyError::Domain(SandboxStoreError::Conflict))?;
+                ClaimCustody::MongoUnbound {
+                    executing: incumbent.phase == OpExecPhase::Executing,
+                    admitted_fence_present: value
+                        .as_document()
+                        .is_none_or(|lease| lease.contains_key("admitted_fence")),
+                    deadline_at_ms: incumbent.deadline_at_ms,
+                    budget_ms,
+                }
+            };
+            match workspace_claim(WorkspaceClaim {
+                is_create_workspace: incumbent.op_kind == kind,
+                incumbent_holder: &incumbent.owner_member,
+                requesting_holder: holder,
+                lease_until_ms: incumbent.lease_until_ms,
+                now_ms: now,
+                custody,
+            }) {
+                Action::Reacquire => incumbent.reacquire_expired(now),
+                Action::Transfer => incumbent.take_over(holder.into(), now),
+                Action::Resume => Some(incumbent),
+                Action::Decline => return Ok(None),
+            }
+        }
+        _ => return Ok(None),
+    };
+    lease
+        .map(Some)
+        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))
+}
+
+// formal: blocked — Preserve the existing RemoveWorkspace-only custody,
+// restart and binding rules until the removal migration.
+fn claim_workspace_removal(
+    workspace: &Workspace,
+    row: &Document,
+    holder: &str,
+    now: i64,
+) -> Result<Option<ActiveOpLease>, ApplyError> {
+    let has_binding = row.contains_key("workspace_operation_claim");
+    let Some(value) = row.get("op_lease") else {
+        return Ok(None);
+    };
+    if has_binding && !row.get_bool("incumbent_matches_claim").unwrap_or(false) {
+        return Ok(None);
+    }
+    let incumbent = decode_incumbent(value)?;
+    let kind = MajorOpKind::RemoveWorkspace;
+    if workspace.status != WorkspaceStatus::Removing
+        || incumbent.op_kind != kind
+        || incumbent.lease_until_ms > now
+    {
+        return Ok(None);
+    }
+    // Only admission publishes a canonical operation before its binding exists.
+    let admission_budget_ms = i64::try_from(kind.hard_deadline().as_millis()).ok();
+    if !has_binding
+        && (incumbent.owner_member != "workspace-admission"
+            || incumbent.phase != OpExecPhase::Executing
+            || incumbent
+                .deadline_at_ms
+                .checked_sub(incumbent.lease_until_ms)
+                != admission_budget_ms
+            || value
+                .as_document()
+                .is_none_or(|lease| lease.contains_key("admitted_fence")))
+    {
+        return Ok(None);
+    }
+    let successor = if row.contains_key("workspace_effect_target") {
+        None
+    } else {
+        workspace.restart_undispatched_removal(&incumbent, holder, now)
+    };
+    let lease = if successor.is_some() {
+        successor
+    } else if incumbent.owner_member == holder {
+        incumbent.reacquire_expired(now)
+    } else {
+        incumbent.take_over(holder.into(), now)
+    };
+    lease
+        .map(Some)
+        .ok_or(ApplyError::Domain(SandboxStoreError::Conflict))
+}
+
+// formal: blocked — Retained BSON validation delegates to the existing
+// deserializer and preserves its domain error at the transaction boundary.
+fn decode_incumbent(value: &Bson) -> Result<ActiveOpLease, ApplyError> {
+    mongodb::bson::deserialize_from_bson(value.clone())
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
 }

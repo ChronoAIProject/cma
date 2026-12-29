@@ -423,3 +423,84 @@ fn ledger_collection_artifact_retains_exact_length_bounds() {
     };
     assert!(first.validate());
 }
+
+#[test]
+fn ledger_collection_group_identifiers_keep_wire_grammar() {
+    let agent = br#"{"kind":"agent","agent_id":" agent "}"#;
+    let worktree = br#"{"kind":"worktree","workspace":" ws ","name":"tree"}"#;
+    for bytes in [agent.as_slice(), worktree.as_slice()] {
+        let group: CollectionGroup = serde_json::from_slice(bytes).unwrap();
+        assert!(group.validate());
+        assert_eq!(serde_json::to_vec(&group).unwrap(), bytes);
+    }
+    for bytes in [
+        br#"{"kind":"agent","agent_id":""}"#.as_slice(),
+        br#"{"kind":"agent","agent_id":"bad\u007f"}"#,
+        br#"{"kind":"worktree","workspace":"","name":"tree"}"#,
+        br#"{"kind":"worktree","workspace":"ws","name":"bad\u009f"}"#,
+    ] {
+        assert!(!serde_json::from_slice::<CollectionGroup>(bytes)
+            .unwrap()
+            .validate());
+    }
+    for bytes in [
+        br#"{"kind":"agent","agent_id":"a","extra":true}"#.as_slice(),
+        br#"{"kind":"worktree","workspace":"ws"}"#,
+    ] {
+        assert!(serde_json::from_slice::<CollectionGroup>(bytes).is_err());
+    }
+    assert!(CollectionGroup::Agent {
+        agent_id: "é".repeat(128)
+    }
+    .validate());
+    assert!(!CollectionGroup::Worktree {
+        workspace: "ws".into(),
+        name: "é".repeat(129),
+    }
+    .validate());
+}
+
+#[test]
+fn ledger_collection_operation_requires_canonical_nonzero_uuid() {
+    let mut request = request();
+    for (identity, expected) in [
+        ("00000000-0000-0000-0000-00000000000a", true),
+        ("e7625d24-8a63-4dde-a0c0-4ed8b2499baf", true),
+        ("00000000-0000-0000-0000-000000000000", false),
+        ("00000000-0000-0000-0000-00000000000A", false),
+        ("0000000000000000000000000000000a", false),
+        ("{00000000-0000-0000-0000-00000000000a}", false),
+    ] {
+        request.operation_id = identity.to_owned();
+        let bytes = serde_json::to_vec(&request).unwrap();
+        assert_eq!(CollectionRequest::decode(&bytes).is_some(), expected);
+    }
+}
+
+#[test]
+fn ledger_collection_cursor_keeps_optional_4096_byte_envelope() {
+    let mut page = LedgerCandidatePageV1 {
+        format: "runtime-ledger-candidates-v1".into(),
+        binding: binding(),
+        active_revision: 4,
+        cursor: None,
+        next_cursor: None,
+        groups: Vec::new(),
+        complete: true,
+    };
+    for (cursor, expected) in [
+        (None, true),
+        (Some(" ".to_owned()), true),
+        (Some("é".repeat(2048)), true),
+        (Some("é".repeat(2049)), false),
+        (Some(String::new()), false),
+        (Some("token\u{009f}suffix".to_owned()), false),
+    ] {
+        page.cursor = cursor;
+        let bytes = serde_json::to_vec(&page).unwrap();
+        assert_eq!(
+            LedgerCandidatePageV1::decode_for(&bytes, &binding()).is_some(),
+            expected
+        );
+    }
+}

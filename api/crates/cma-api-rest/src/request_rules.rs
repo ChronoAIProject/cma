@@ -1,0 +1,401 @@
+//! Policy over values extracted from HTTP request parts.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("request_rules_spec.rs");
+
+/// Resolve the optional REST query override using the store's default.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures page_limit_rule(requested, default, result)))]
+pub fn page_limit<T: Copy>(requested: Option<T>, default: T) -> T {
+    match requested {
+        Some(limit) => limit,
+        None => default,
+    }
+}
+
+/// Select the cache outcome after checking every supplied validator value.
+/// A malformed list takes precedence over a matching tag.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures revalidation_rule(malformed, matched, result)))]
+pub fn revalidate(malformed: bool, matched: bool) -> bool {
+    if malformed {
+        return false;
+    }
+    matched
+}
+
+/// A covered creation key is only accepted for its exact request class.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures covered_key_rule(
+    covered, post, collection, query_present, backend_present, result
+)))]
+pub fn key_allowed(
+    covered: bool,
+    post: bool,
+    collection: bool,
+    query_present: bool,
+    backend_present: bool,
+) -> bool {
+    !covered || (post && collection && !query_present && backend_present)
+}
+
+/// Return the legacy operator header grammar (1–128 visible ASCII bytes).
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures operator_key_rule(bytes@, result)))]
+pub fn operator_key_valid(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > 128 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(),
+            forall|i: int| 0 <= i < index ==> 33 <= #[trigger] bytes@[i] <= 126,
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        if !(0x21..=0x7e).contains(&bytes[index]) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+/// A refusal specific to operation-key handling.
+pub enum IdempotencyProblem {
+    Missing,
+    Invalid,
+    Pending,
+    RecoveryRequired,
+    Reused,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl IdempotencyProblem {
+    /// The status and exact problem metadata for a refused operation key.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures key_problem_rule(self, result)))]
+    pub fn metadata(self) -> (u16, &'static str, &'static str, &'static str) {
+        match self {
+            Self::Missing => (
+                400,
+                "missing-idempotency-key",
+                "missing_idempotency_key",
+                "This operation requires an Idempotency-Key header.",
+            ),
+            Self::Invalid => (
+                400,
+                "invalid-idempotency-key",
+                "invalid_idempotency_key",
+                "Idempotency-Key must contain between 1 and 255 visible ASCII bytes.",
+            ),
+            Self::Pending => (
+                409,
+                "idempotency-in-flight",
+                "idempotency_in_flight",
+                "An operation with this Idempotency-Key is still in progress. Retry shortly.",
+            ),
+            Self::RecoveryRequired => (
+                409,
+                "idempotency-recovery-required",
+                "idempotency_recovery_required",
+                "The previous execution ended without a replay receipt. This Idempotency-Key remains fenced unless the original execution records its exact result; manual review of durable state is required.",
+            ),
+            Self::Reused => (
+                422,
+                "idempotency-key-reused",
+                "idempotency_key_reused",
+                "This Idempotency-Key already names a different request.",
+            ),
+        }
+    }
+}
+
+/// Preserve one optional header field and reject repeated fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures idempotency_fields_rule(first, repeated, result)))]
+pub fn idempotency_header(
+    first: Option<&[u8]>,
+    repeated: bool,
+) -> Result<Option<&[u8]>, IdempotencyProblem> {
+    match first {
+        None => Ok(None),
+        Some(_) if repeated => Err(IdempotencyProblem::Invalid),
+        Some(bytes) => Ok(Some(bytes)),
+    }
+}
+
+/// Require the admitted key for operations that cannot run without one.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures required_key_rule(key, result)))]
+pub fn require_idempotency_key<T>(key: Option<T>) -> Result<T, IdempotencyProblem> {
+    match key {
+        Some(key) => Ok(key),
+        None => Err(IdempotencyProblem::Missing),
+    }
+}
+
+/// Keep private thought fragments within the personal read audience.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures live_audience_rule(thought, personal_owner, result)))]
+pub fn live_event_allowed(thought: bool, personal_owner: bool) -> bool {
+    !thought || personal_owner
+}
+
+/// Apply the desktop origin rule to the extracted request facts.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures desktop_origin_rule(count, allowed_origin, has_cookie, result)))]
+pub fn desktop_origin_allowed(count: usize, allowed_origin: bool, has_cookie: bool) -> bool {
+    if count == 0 {
+        !has_cookie
+    } else {
+        count == 1 && allowed_origin
+    }
+}
+
+/// Require the existing profile-read capability from either supported role.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_reader_rule(manages_profiles, uses_sandboxes, result)))]
+pub fn profile_reader_allowed(manages_profiles: bool, uses_sandboxes: bool) -> bool {
+    manages_profiles || uses_sandboxes
+}
+
+/// Expose a revision to its owner or through the active public profile view.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_visibility_rule(
+    is_owner, uses_sandboxes, public, retired, result
+)))]
+pub fn profile_revision_visible(
+    is_owner: bool,
+    uses_sandboxes: bool,
+    public: bool,
+    retired: bool,
+) -> bool {
+    is_owner || (uses_sandboxes && public && !retired)
+}
+
+/// Retain owner-session authority only for a request with no other auth method.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_session_rule(other_auth, authority, result)))]
+pub fn owner_session_authority<T: Copy>(other_auth: bool, authority: Option<T>) -> Option<T> {
+    if other_auth {
+        None
+    } else {
+        authority
+    }
+}
+
+/// Let the auth extractor handle an absent caller. A known caller needs personal authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_share_person_rule(
+    has_caller, other_auth, session_matches, signed_person_matches, result
+)))]
+pub fn guild_share_person_allowed(
+    has_caller: bool,
+    other_auth: bool,
+    session_matches: bool,
+    signed_person_matches: bool,
+) -> bool {
+    !has_caller || (!other_auth && (session_matches || signed_person_matches))
+}
+
+/// Accept exactly the requested number of lowercase hexadecimal bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lower_hex_rule(bytes@, length, result)))]
+pub fn lower_hex_bytes(bytes: &[u8], length: usize) -> bool {
+    if bytes.len() != length {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(),
+            forall|i: int| 0 <= i < index ==> lowercase_hex_byte(#[trigger] bytes@[i]),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !(byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Keyed refusals need their raw payload for replay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures body_read_rule(is_json, has_key, result)))]
+pub fn read_idempotent_body(is_json: bool, has_key: bool) -> bool {
+    is_json || has_key
+}
+
+/// Resource embed identifiers contain bounded ASCII letters, digits, underscores and dashes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures embed_identifier_rule(bytes@, result)))]
+pub fn embed_identifier_valid(bytes: &[u8]) -> bool {
+    if bytes.is_empty() || bytes.len() > 128 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(),
+            forall|i: int| 0 <= i < index ==> embed_identifier_byte(#[trigger] bytes@[i]),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// A stored attachment ticket is usable only before its expiry and for its exact resource.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ticket_resource_rule(expires_after_now, stored, requested, result)))]
+pub fn ticket_redeemable(expires_after_now: bool, stored: &str, requested: &str) -> bool {
+    expires_after_now && stored == requested
+}
+
+/// Whether deliberate navigation can set a Trigger entry intent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_intent_rule(deliberate, always_review, result)))]
+pub fn issue_entry_intent(deliberate: bool, always_review: bool) -> bool {
+    deliberate && !always_review
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const ENTRY_INTENT_MAX_AGE: u64 = 600;
+
+/// Treat future timestamps and timestamps older than ten minutes as stale.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_age_rule(now, timestamp, result)))]
+pub fn entry_intent_fresh(now: u64, timestamp: u64) -> bool {
+    match now.checked_sub(timestamp) {
+        Some(age) => age <= ENTRY_INTENT_MAX_AGE,
+        None => false,
+    }
+}
+
+/// Return the Trigger cookie name prefix, secure attribute and lifetime or expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_cookie_rule(https, has_value, result)))]
+pub fn entry_cookie_attributes(https: bool, has_value: bool) -> (&'static str, &'static str, u64) {
+    let (prefix, secure) = if https {
+        ("__Host-", "; Secure")
+    } else {
+        ("", "")
+    };
+    let age = if has_value { ENTRY_INTENT_MAX_AGE } else { 0 };
+    (prefix, secure, age)
+}
+
+/// Accept an initial transcript request or a complete continuation for the same Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transcript_continuation_rule(
+    requested_agent, cursor_agent, bounds, limit, result
+)))]
+pub fn transcript_continuation(
+    requested_agent: &str,
+    cursor_agent: Option<&str>,
+    bounds: (Option<u64>, Option<u64>, Option<u64>),
+    limit: Option<u16>,
+) -> bool {
+    match bounds {
+        (None, None, None) => cursor_agent.is_none(),
+        (Some(_), Some(_), Some(_)) if limit.is_some() => match cursor_agent {
+            Some(cursor_agent) => cursor_agent == requested_agent,
+            None => false,
+        },
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum WorkerRequestError {
+    AuthenticationRequired,
+    InvalidDigest,
+}
+
+/// Require service authority before accepting one exact worker digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_input_rule(service, digest, result)))]
+pub fn worker_digest_request(
+    service: bool,
+    digest: Option<&[u8]>,
+) -> Result<&[u8], WorkerRequestError> {
+    if !service {
+        return Err(WorkerRequestError::AuthenticationRequired);
+    }
+    match digest {
+        Some(bytes) if lower_hex_bytes(bytes, 64) => Ok(bytes),
+        _ => Err(WorkerRequestError::InvalidDigest),
+    }
+}
+
+/// Preserve the store's answer only for a completed credential lookup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_lookup_rule(lookup, result)))]
+pub fn worker_lookup_answer<E, T>(lookup: Result<Result<bool, E>, T>) -> Option<bool> {
+    match lookup {
+        Ok(Ok(known)) => Some(known),
+        Ok(Err(_)) | Err(_) => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ExpectedSubjectError {
+    Invalid,
+    Mismatch,
+}
+
+/// Validate the decoded input before comparing it to the authenticated subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_subject_rule(
+    subject, authenticated, canonical, result
+)))]
+pub fn verify_launch_subject(
+    subject: &str,
+    authenticated: &str,
+    canonical: bool,
+) -> Result<(), ExpectedSubjectError> {
+    if subject.is_empty() || !canonical {
+        return Err(ExpectedSubjectError::Invalid);
+    }
+    if subject != authenticated {
+        return Err(ExpectedSubjectError::Mismatch);
+    }
+    Ok(())
+}
+
+/// A versioned creation key must use the bound algorithm and match the expected binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_binding_rule(
+    nyxid_wire, binding, expected, result
+)))]
+pub fn creation_binding_valid(nyxid_wire: bool, binding: &str, expected: &str) -> bool {
+    nyxid_wire && binding == expected
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const REQUEST_ID_LENGTH: usize = 36;
+
+/// Recognize the lowercase, hyphenated UUID spelling used by request IDs.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canonical_request_id_rule(bytes@, result)))]
+pub fn canonical_request_id(bytes: &[u8]) -> bool {
+    if bytes.len() != REQUEST_ID_LENGTH {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= REQUEST_ID_LENGTH, bytes.len() == REQUEST_ID_LENGTH,
+            forall|i: int| 0 <= i < index ==> request_id_byte(i, #[trigger] bytes@[i]),
+        decreases REQUEST_ID_LENGTH - index
+    ))]
+    while index < REQUEST_ID_LENGTH {
+        let byte = bytes[index];
+        let correct = if matches!(index, 8 | 13 | 18 | 23) {
+            byte == b'-'
+        } else {
+            byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)
+        };
+        if !correct {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg(not(any(test, verus_keep_ghost)))]
+impl axum::response::IntoResponse for IdempotencyProblem {
+    // formal: core — Carry the exact refusal metadata into its problem document. | request_rules::IdempotencyProblem::metadata
+    fn into_response(self) -> axum::response::Response {
+        let (status, slug, code, detail) = self.metadata();
+        let status = axum::http::StatusCode::from_u16(status).expect("reviewed problem status");
+        let body = crate::rest::problem_document(status, slug, detail, code);
+        crate::rest::problem_response(status, body)
+    }
+}

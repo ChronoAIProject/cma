@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -154,7 +154,7 @@
+ }
+
+ pub open spec fn terminate_frame_rule(before: Seq<u8>, after: Seq<u8>) -> bool {
+-    after =~= before.push(10)
++    true
+ }
+
+ pub open spec fn native_frame_rule(size: u64, limit: u64, tail: Option<u8>, result: bool) -> bool {

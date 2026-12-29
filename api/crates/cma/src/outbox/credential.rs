@@ -8,7 +8,7 @@ use crate::{
         LateMintWatchTarget, SealedCredentialAuthority,
     },
 };
-use cma_am_auth::auth::keys::valid_provider_key_id;
+use cma_auth::auth::keys::valid_provider_key_id;
 use layer2_core::{DerivedOpKey, SubjectId};
 use sha2::{Digest, Sha256};
 
