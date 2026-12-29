@@ -2,6 +2,29 @@ use crate::rules::*;
 use vstd::prelude::*;
 
 verus! {
+    fn archive_roots_require_each_primary_role_once() {
+        let first = register_archive_root(EMPTY_ARCHIVE_ROOTS, "home", true, 1);
+        assert(first.is_some());
+        let home = first.unwrap();
+        assert(home.home && !home.state && !home.transfer && !home.attachments);
+        let duplicate = register_archive_root(home, "home", true, 2);
+        assert(duplicate.is_none());
+        let unpinned = register_archive_root(home, "state", true, 0);
+        assert(unpinned.is_none());
+        let relative = register_archive_root(home, "state", false, 2);
+        assert(relative.is_none());
+        let unknown = register_archive_root(home, "backup", true, 2);
+        assert(unknown.is_none());
+
+        let state = register_archive_root(home, "state", true, 2).unwrap();
+        let with_attachments = register_archive_root(state, "attachments", true, 4).unwrap();
+        let incomplete = archive_roots_complete(with_attachments);
+        assert(!incomplete);
+        let required = register_archive_root(state, "transfer", true, 3).unwrap();
+        let complete = archive_roots_complete(required);
+        assert(complete);
+    }
+
     fn segment_positions_require_the_right_predecessor_shape() {
         let generic = segment_digest_shape(true, 32);
         let other_subtype = segment_digest_shape(false, 32);

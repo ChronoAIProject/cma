@@ -6,7 +6,10 @@ use layer3_adapter::{
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-use crate::rules::{matches_exclusion_receipt, ExclusionBinding, ExclusionEvidence};
+use crate::rules::{
+    archive_roots_complete, matches_exclusion_receipt, register_archive_root, ExclusionBinding,
+    ExclusionEvidence, EMPTY_ARCHIVE_ROOTS,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,15 +59,10 @@ impl Request {
         {
             return Err(REFUSED);
         }
-        let mut roles = std::collections::BTreeSet::new();
+        let mut roles = EMPTY_ARCHIVE_ROOTS;
         for root in &self.roots {
-            if !["home", "state", "transfer", "attachments"].contains(&root.role.as_str())
-                || !roles.insert(root.role.as_str())
-                || !root.path.is_absolute()
-                || root.inode == 0
-            {
-                return Err(REFUSED);
-            }
+            roles = register_archive_root(roles, &root.role, root.path.is_absolute(), root.inode)
+                .ok_or(REFUSED)?;
         }
         if self.roots.iter().any(|root| {
             root.path
@@ -73,10 +71,7 @@ impl Request {
         }) {
             return Err(REFUSED);
         }
-        if !["home", "state", "transfer"]
-            .into_iter()
-            .all(|r| roles.contains(r))
-        {
+        if !archive_roots_complete(roles) {
             return Err(REFUSED);
         }
         Ok(())

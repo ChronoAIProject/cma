@@ -295,6 +295,54 @@ pub fn exclusion_window(qualified: u64, expires: u64, now: u64) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
+pub(crate) struct ArchiveRoots {
+    pub home: bool,
+    pub state: bool,
+    pub transfer: bool,
+    pub attachments: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) const EMPTY_ARCHIVE_ROOTS: ArchiveRoots = ArchiveRoots {
+    home: false,
+    state: false,
+    transfer: false,
+    attachments: false,
+};
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures archive_root_registration(roles, role, absolute, inode, result)
+))]
+pub(crate) fn register_archive_root(
+    mut roles: ArchiveRoots,
+    role: &str,
+    absolute: bool,
+    inode: u64,
+) -> Option<ArchiveRoots> {
+    if !absolute || inode == 0 {
+        return None;
+    }
+    if role == "home" && !roles.home {
+        roles.home = true;
+    } else if role == "state" && !roles.state {
+        roles.state = true;
+    } else if role == "transfer" && !roles.transfer {
+        roles.transfer = true;
+    } else if role == "attachments" && !roles.attachments {
+        roles.attachments = true;
+    } else {
+        return None;
+    }
+    Some(roles)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(complete => ensures archive_roots_complete_rule(roles, complete)))]
+pub(crate) fn archive_roots_complete(roles: ArchiveRoots) -> bool {
+    roles.home && roles.state && roles.transfer
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub(crate) struct ExclusionBinding<'a> {
     pub operation: &'a str,
     pub sandbox: &'a str,

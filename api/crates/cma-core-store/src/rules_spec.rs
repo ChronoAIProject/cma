@@ -25,6 +25,28 @@ verus! {
         valid == (bytes.len() == 64 && forall |i: int| 0 <= i < bytes.len() ==> lower_hex_digit(bytes[i]))
     }
 
+    pub(crate) open spec fn archive_root_registration(
+        before: ArchiveRoots, role: &str, absolute: bool, inode: u64, after: Option<ArchiveRoots>,
+    ) -> bool {
+        let known = role@ == "home"@ || role@ == "state"@ || role@ == "transfer"@ || role@ == "attachments"@;
+        let duplicate = role@ == "home"@ && before.home || role@ == "state"@ && before.state
+            || role@ == "transfer"@ && before.transfer || role@ == "attachments"@ && before.attachments;
+        &&& (after.is_some() == (known && !duplicate && absolute && inode > 0))
+        &&& match after {
+            Some(registered) => {
+                &&& registered.home == (before.home || role@ == "home"@)
+                &&& registered.state == (before.state || role@ == "state"@)
+                &&& registered.transfer == (before.transfer || role@ == "transfer"@)
+                &&& registered.attachments == (before.attachments || role@ == "attachments"@)
+            },
+            None => true,
+        }
+    }
+
+    pub(crate) open spec fn archive_roots_complete_rule(roles: ArchiveRoots, complete: bool) -> bool {
+        complete == ((roles.home, roles.state, roles.transfer) == (true, true, true))
+    }
+
     pub(crate) open spec fn exclusion_names_request(
         expected: ExclusionBinding<'_>, observed: ExclusionBinding<'_>, format: u32,
     ) -> bool {

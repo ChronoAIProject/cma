@@ -18,9 +18,8 @@ use std::{
     time::Duration,
 };
 
-#[test]
-fn exclusion_receipt_requires_the_original_roots_and_all_authority_fields() {
-    let request = Request {
+fn archive_request() -> Request {
+    Request {
         format: 1,
         operation_id: "00000000-0000-4000-8000-000000000001".into(),
         sandbox_id: "sandbox-a".into(),
@@ -45,7 +44,43 @@ fn exclusion_receipt_requires_the_original_roots_and_all_authority_fields() {
         .collect(),
         exclusion_receipt: "/fixture/exclusion.json".into(),
         exclusion_sha256: "d".repeat(64),
-    };
+    }
+}
+
+#[test]
+fn archive_request_requires_unique_pinned_primary_roots() {
+    let mut request = archive_request();
+    assert_eq!(request.validate(), Ok(()));
+    for (role, path, inode) in [
+        ("home", "/fixture/duplicate", 12),
+        ("attachments", "/fixture/attachments", 12),
+        ("backup", "/fixture/backup", 12),
+        ("transfer", "fixture/transfer", 12),
+        ("transfer", "/fixture/other/../transfer", 12),
+        ("transfer", "/fixture/transfer", 0),
+    ] {
+        request.roots[2] = Root {
+            role: role.into(),
+            path: path.into(),
+            device: 1,
+            inode,
+        };
+        assert_eq!(request.validate(), Err(REFUSED), "{role} {path} {inode}");
+    }
+
+    let mut request = archive_request();
+    request.roots.push(Root {
+        role: "attachments".into(),
+        path: "/fixture/attachments".into(),
+        device: 1,
+        inode: 13,
+    });
+    assert_eq!(request.validate(), Ok(()));
+}
+
+#[test]
+fn exclusion_receipt_requires_the_original_roots_and_all_authority_fields() {
+    let request = archive_request();
     assert_eq!(request.validate(), Ok(()));
     let receipt = json!({
         "format": 1,
