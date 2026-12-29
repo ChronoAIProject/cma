@@ -18,6 +18,7 @@ members = [
     "crates/cma-sandbox-adapter",
     "crates/cma-sandbox-contract",
     "crates/cma-am-mongo-primitives",
+    "crates/cma-kit-mongo",
     "crates/cma-am-reporting",
     "crates/cma-effective-config",
     "crates/cma-qualification",

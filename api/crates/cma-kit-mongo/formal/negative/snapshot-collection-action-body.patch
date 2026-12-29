@@ -1,0 +1,7 @@
+--- a/src/snapshot_collection.rs
++++ b/src/snapshot_collection.rs
+@@ -24,3 +24,3 @@
+     if snapshot {
+-        SnapshotCollectionAction::UseSnapshotReadConcern
++        SnapshotCollectionAction::CloneSource
+     } else {

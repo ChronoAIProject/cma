@@ -1,0 +1,7 @@
+--- a/src/bson_values.rs
++++ b/src/bson_values.rs
+@@ -24,3 +24,3 @@
+         Ok(value) => Ok(value),
+-        Err(error) => Err(render(error)),
++        Err(_error) => Err(String::new()),
+     }

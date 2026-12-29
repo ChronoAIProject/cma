@@ -1,0 +1,9 @@
+--- a/src/transactions/rules.rs
++++ b/src/transactions/rules.rs
+@@ -128,5 +128,5 @@
+     };
+     // Reaching a later attempt required an earlier unknown reply.
+-    CommitStep::Done(if attempt != 0 {
++    CommitStep::Done(if attempt != 0 && transient {
+         CommitResolution::Unknown(error)
+     } else if transient {

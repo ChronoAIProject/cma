@@ -2,7 +2,7 @@ use std::{
     collections::VecDeque, future::Future, io, net::Ipv4Addr, pin::Pin, sync::Arc, time::Duration,
 };
 
-use cma_am_mongo_primitives::topology::{require_transaction_topology, TopologyError};
+use cma_kit_mongo::topology::{require_transaction_topology, TopologyError};
 use mongodb::{
     bson::{doc, Document},
     error::ErrorKind,
@@ -64,8 +64,8 @@ async fn topology_query_preserves_command_and_result() {
         Ok(()),
         Ok(()),
         Ok(()),
-        Err("sandbox-model transactions require a replica set or mongos"),
-        Err("sandbox-model transactions require a replica set or mongos"),
+        Err("transactions require a replica set or mongos"),
+        Err("transactions require a replica set or mongos"),
         Err("MongoDB did not report a usable maxWireVersion"),
         Err("snapshot reads require MongoDB 5.0 or later (maxWireVersion >= 13); server reported 12"),
         Err(concat!(

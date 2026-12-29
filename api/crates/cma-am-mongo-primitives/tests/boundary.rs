@@ -1,33 +1,16 @@
 use bson::{doc, Bson};
-use cma_am_mongo_primitives::{
-    majority_collection, read_record, record_bson, require_version, signed,
-    transactions::{commit_with, CommitFailure, CommitOperation, CommitResolution},
-    unsigned,
-};
-use mongodb::{
-    options::{
-        Acknowledgment, ClientOptions, DatabaseOptions, ReadConcern, ReadConcernLevel,
-        ReadPreference, SelectionCriteria, WriteConcern,
-    },
-    Client,
-};
-use serde::{Deserialize, Serialize, Serializer};
-use std::{cell::Cell, collections::VecDeque, time::Duration};
-
-#[path = "boundary/topology_query.rs"]
-mod topology_query;
-#[path = "boundary/transaction_commit.rs"]
-mod transaction_commit;
+use cma_am_mongo_primitives::{read_record, record_bson, require_version, signed, unsigned};
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, PartialEq, Deserialize, Serialize)]
-struct EnvelopeRecord {
+struct Record {
     field: String,
     count: i64,
 }
 
 #[test]
 fn record_envelope_keeps_version_and_error_precedence() {
-    let record = EnvelopeRecord {
+    let record = Record {
         field: " Mixed ".into(),
         count: 7,
     };
@@ -38,7 +21,7 @@ fn record_envelope_keeps_version_and_error_precedence() {
     for version in [Bson::Int32(3), Bson::Int64(3)] {
         let row = doc! {"document_schema_version":version, "record":{"field":" Mixed ", "count":7_i64}, "extra":true};
         assert_eq!(require_version(&row, 3), Ok(()));
-        assert_eq!(read_record::<EnvelopeRecord>(&row, 3).unwrap(), record);
+        assert_eq!(read_record::<Record>(&row, 3).unwrap(), record);
     }
     for row in [
         doc! {},
@@ -49,7 +32,7 @@ fn record_envelope_keeps_version_and_error_precedence() {
             Err("stored document has no schema version".into())
         );
         assert_eq!(
-            read_record::<EnvelopeRecord>(&row, 3),
+            read_record::<Record>(&row, 3),
             Err("stored document has no schema version".into())
         );
     }
@@ -63,18 +46,18 @@ fn record_envelope_keeps_version_and_error_precedence() {
         let row = doc! {"document_schema_version":value.clone(), "record":false};
         let refusal = format!("unsupported document schema version {value}");
         assert_eq!(require_version(&row, 3), Err(refusal.clone()));
-        assert_eq!(read_record::<EnvelopeRecord>(&row, 3), Err(refusal));
+        assert_eq!(read_record::<Record>(&row, 3), Err(refusal));
     }
     let row = doc! {"document_schema_version":3_i64};
     assert_eq!(
-        read_record::<EnvelopeRecord>(&row, 3),
+        read_record::<Record>(&row, 3),
         Err("stored document has no aggregate record".into())
     );
     let malformed = Bson::Document(doc! {"count":7_i64});
     let row = doc! {"document_schema_version":3_i32, "record":malformed.clone()};
     assert_eq!(
-        read_record::<EnvelopeRecord>(&row, 3),
-        Err(bson::deserialize_from_bson::<EnvelopeRecord>(malformed)
+        read_record::<Record>(&row, 3),
+        Err(bson::deserialize_from_bson::<Record>(malformed)
             .unwrap_err()
             .to_string())
     );
@@ -89,247 +72,101 @@ fn record_envelope_keeps_version_and_error_precedence() {
 }
 
 #[test]
-fn integer_bounds_and_errors() {
-    for (value, expected) in [
-        (0, Some(0)),
-        (32_768, Some(32_768)),
-        (9_223_372_036_854_775_807, Some(9_223_372_036_854_775_807)),
-        (9_223_372_036_854_775_808, None),
-        (18_446_744_073_709_551_615, None),
-    ] {
-        assert_eq!(
-            signed(value, " Revision "),
-            expected.ok_or_else(|| " Revision  exceeds the BSON integer range".to_string())
-        );
+fn topology_reexport_preserves_original_path_and_types() {
+    use cma_am_mongo_primitives::topology as original;
+    use cma_kit_mongo::topology as target;
+    use std::future::Future;
+
+    fn forward_error(error: original::TopologyError) -> target::TopologyError {
+        error
     }
-    for (value, expected) in [
-        (-9_223_372_036_854_775_808, None),
-        (-1, None),
-        (0, Some(0)),
-        (16_777_219, Some(16_777_219)),
-        (9_223_372_036_854_775_807, Some(9_223_372_036_854_775_807)),
-    ] {
-        assert_eq!(
-            unsigned(value, " Fence "),
-            expected.ok_or_else(|| " Fence  must not be negative".to_string())
-        );
+    fn reverse_error(error: target::TopologyError) -> original::TopologyError {
+        error
     }
-}
 
-#[derive(Serialize)]
-struct Record<'a> {
-    #[serde(rename = "literalKey")]
-    key: &'a str,
-    version: i64,
-    optional: Option<i32>,
-    enabled: bool,
-}
-
-struct InvalidRecord(&'static str);
-
-impl Serialize for InvalidRecord {
-    fn serialize<S: Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
-        Err(serde::ser::Error::custom(self.0))
+    let query = mongodb::error::Error::custom("fixture topology query error");
+    let expected_query = query.to_string();
+    match forward_error(original::TopologyError::Query(query)) {
+        target::TopologyError::Query(error) => assert_eq!(error.to_string(), expected_query),
+        target::TopologyError::Unsupported(_) => panic!("expected query error variant"),
     }
+    match reverse_error(target::TopologyError::Unsupported(
+        "sandbox-model transactions require a replica set or mongos".into(),
+    )) {
+        original::TopologyError::Unsupported(detail) => {
+            assert_eq!(
+                detail,
+                "sandbox-model transactions require a replica set or mongos"
+            );
+        }
+        original::TopologyError::Query(_) => panic!("expected unsupported error variant"),
+    }
+
+    let _ = |database: &mongodb::Database| {
+        fn assert_future<F: Future<Output = Result<(), original::TopologyError>>>(_: F) {}
+        assert_future(original::require_transaction_topology(database));
+    };
 }
 
-struct CountedRecord<'a, T> {
-    value: &'a T,
-    calls: &'a Cell<usize>,
-}
+#[tokio::test]
+async fn transaction_reexports_keep_function_items_and_typed_callers() {
+    use cma_am_mongo_primitives::transactions as original;
+    use cma_kit_mongo::transactions as target;
 
-impl<T: Serialize> Serialize for CountedRecord<'_, T> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.calls.set(self.calls.get() + 1);
-        self.value.serialize(serializer)
+    struct Commit;
+
+    impl original::CommitOperation for Commit {
+        type Error = &'static str;
+
+        async fn commit(&mut self) -> Result<(), original::CommitFailure<Self::Error>> {
+            Err(original::CommitFailure::Transient("confirmed abort"))
+        }
+    }
+
+    fn same<T>(_: T, _: T) {}
+    same(
+        original::commit_with::<Commit>,
+        target::commit_with::<Commit>,
+    );
+    same(
+        original::is_confirmed_body_retry,
+        target::is_confirmed_body_retry,
+    );
+    same(original::is_duplicate_key, target::is_duplicate_key);
+    same(original::is_transient, target::is_transient);
+
+    fn forward_failure<E>(failure: original::CommitFailure<E>) -> target::CommitFailure<E> {
+        failure
+    }
+    fn reverse_resolution<E>(
+        resolution: target::CommitResolution<E>,
+    ) -> original::CommitResolution<E> {
+        resolution
+    }
+
+    match forward_failure(original::CommitFailure::Unknown("uncertain")) {
+        target::CommitFailure::Unknown(detail) => assert_eq!(detail, "uncertain"),
+        target::CommitFailure::Transient(_) => panic!("expected unknown failure variant"),
+        target::CommitFailure::Failed(_) => panic!("expected unknown failure variant"),
+    }
+
+    match reverse_resolution(target::commit_with(&mut Commit).await) {
+        original::CommitResolution::Retry(detail) => assert_eq!(detail, "confirmed abort"),
+        original::CommitResolution::Committed => panic!("expected retry resolution"),
+        original::CommitResolution::Unknown(_) => panic!("expected retry resolution"),
+        original::CommitResolution::Failed(_) => panic!("expected retry resolution"),
     }
 }
 
 #[test]
-fn serialization_preserves_shape_and_driver_error() {
-    for optional in [None, Some(7)] {
-        let record = Record {
-            key: " Mixed ",
-            version: 14,
-            optional,
-            enabled: false,
-        };
-        let actual = record_bson(&record).unwrap();
-        assert_eq!(
-            actual,
-            Bson::Document(doc! {
-                "literalKey": " Mixed ", "version": 14_i64,
-                "optional": optional.map_or(Bson::Null, Bson::Int32),
-                "enabled": false,
-            }),
-        );
-        assert_eq!(
-            actual
-                .as_document()
-                .unwrap()
-                .keys()
-                .map(String::as_str)
-                .collect::<Vec<_>>(),
-            ["literalKey", "version", "optional", "enabled"]
-        );
-    }
-    assert_eq!(record_bson(&-19_i64), Ok(Bson::Int64(-19)));
-    assert_eq!(
-        record_bson(&[7_i32, -3]),
-        Ok(Bson::Array(vec![Bson::Int32(7), Bson::Int32(-3)]))
+fn collection_and_bson_reexports_keep_original_items() {
+    fn same<T>(_: T, _: T) {}
+
+    same(
+        cma_am_mongo_primitives::majority_collection::<Record>,
+        cma_kit_mongo::majority_collection::<Record>,
     );
-    let calls = Cell::new(0);
-    let receipt = doc! { " Receipt ": { "wire": 4_294_967_308_i64, "proof": [7_i32, -3] } };
-    let boxed = Box::new(CountedRecord {
-        value: &receipt,
-        calls: &calls,
-    });
-    let expected = Bson::Document(receipt.clone());
-    assert_eq!(record_bson(&boxed), Ok(expected.clone()));
-    assert_eq!(calls.replace(0), 1, "serialize the boxed value once");
-    assert_eq!(record_bson(boxed.as_ref()), Ok(expected));
-    assert_eq!(calls.replace(0), 1, "serialize the borrowed value once");
-    assert_eq!(
-        record_bson(&Some(" Held β ")),
-        Ok(Bson::String(" Held β ".into()))
-    );
-    assert_eq!(record_bson(&Option::<&str>::None), Ok(Bson::Null));
-    for message in ["synthetic serialization refusal", "  Synthetic refusal β  "] {
-        let invalid = InvalidRecord(message);
-        let expected = bson::serialize_to_bson(&invalid).unwrap_err().to_string();
-        assert!(expected.contains(message));
-        let boxed = Box::new(CountedRecord {
-            value: &invalid,
-            calls: &calls,
-        });
-        assert_eq!(record_bson(&boxed), Err(expected.clone()));
-        assert_eq!(calls.replace(0), 1, "serialize a failing boxed value once");
-        assert_eq!(record_bson(boxed.as_ref()), Err(expected));
-        assert_eq!(
-            calls.replace(0),
-            1,
-            "serialize a failing borrowed value once"
-        );
-    }
-}
-
-#[tokio::test]
-async fn majority_collection_overrides_read_and_write_concerns() {
-    let options = ClientOptions::builder()
-        .default_database("majority_client_fixture".to_owned())
-        .selection_criteria(SelectionCriteria::ReadPreference(ReadPreference::Primary))
-        .build();
-    let client = Client::with_options(options).unwrap();
-    let selection = SelectionCriteria::ReadPreference(ReadPreference::SecondaryPreferred {
-        options: Default::default(),
-    });
-    let database = client.database_with_options(
-        "fixture",
-        DatabaseOptions::builder()
-            .read_concern(ReadConcern::local())
-            .write_concern(
-                WriteConcern::builder()
-                    .w(Acknowledgment::Nodes(1))
-                    .journal(true)
-                    .w_timeout(Duration::from_secs(23))
-                    .build(),
-            )
-            .selection_criteria(selection.clone())
-            .build(),
-    );
-    for name in [" Authority ", " authority "] {
-        let majority = majority_collection::<Record<'static>>(&database, name);
-        assert_eq!(majority.name(), name);
-        assert_eq!(majority.namespace().db, "fixture");
-        let client_default = majority.client().default_database();
-        assert_eq!(
-            client_default.as_ref().map(mongodb::Database::name),
-            Some("majority_client_fixture")
-        );
-        assert_eq!(
-            majority.read_concern().map(|c| &c.level),
-            Some(&ReadConcernLevel::Majority)
-        );
-        let write = majority.write_concern().unwrap();
-        assert_eq!(write.w, Some(Acknowledgment::Majority));
-        assert_eq!(write.journal, None);
-        assert_eq!(write.w_timeout, None);
-        assert_eq!(majority.selection_criteria(), Some(&selection));
-    }
-
-    let database = client.database("fixture");
-    let inherited = majority_collection::<Record<'static>>(&database, "Inherited");
-    assert_eq!(
-        inherited.selection_criteria(),
-        Some(&SelectionCriteria::ReadPreference(ReadPreference::Primary))
-    );
-}
-
-struct CommitSequence {
-    attempts: usize,
-    outcomes: VecDeque<Result<(), CommitFailure<&'static str>>>,
-}
-impl CommitOperation for CommitSequence {
-    type Error = &'static str;
-
-    async fn commit(&mut self) -> Result<(), CommitFailure<Self::Error>> {
-        self.attempts += 1;
-        self.outcomes.pop_front().expect("too many commit attempts")
-    }
-}
-async fn sequence(
-    outcomes: Vec<Result<(), CommitFailure<&'static str>>>,
-) -> (CommitResolution<&'static str>, usize) {
-    let mut sequence = CommitSequence {
-        attempts: 0,
-        outcomes: outcomes.into(),
-    };
-    let result = commit_with(&mut sequence).await;
-    (result, sequence.attempts)
-}
-
-#[tokio::test]
-async fn commit_reuses_one_operation_and_preserves_uncertainty() {
-    use CommitFailure::{Failed, Transient, Unknown};
-
-    for count in 0..5 {
-        let mut outcomes = (0..count)
-            .map(|_| Err(Unknown("unknown")))
-            .collect::<Vec<_>>();
-        outcomes.push(Ok(()));
-        let (result, attempts) = sequence(outcomes).await;
-        assert!(matches!(result, CommitResolution::Committed));
-        assert_eq!(attempts, count + 1);
-    }
-    let (result, attempts) = sequence(vec![Err(Transient("aborted"))]).await;
-    assert!(matches!(result, CommitResolution::Retry("aborted")));
-    assert_eq!(attempts, 1);
-    let (result, attempts) = sequence(vec![Err(Failed("refused"))]).await;
-    assert!(matches!(result, CommitResolution::Failed("refused")));
-    assert_eq!(attempts, 1);
-    for count in 1..5 {
-        for last in [Transient("later transient"), Failed("later failure")] {
-            let mut outcomes = (0..count)
-                .map(|_| Err(Unknown("unknown")))
-                .collect::<Vec<_>>();
-            let expected = match &last {
-                Transient(value) | Failed(value) | Unknown(value) => *value,
-            };
-            outcomes.push(Err(last));
-            let (result, attempts) = sequence(outcomes).await;
-            assert!(matches!(result, CommitResolution::Unknown(value) if value == expected));
-            assert_eq!(attempts, count + 1);
-        }
-    }
-    let (result, attempts) = sequence(vec![
-        Err(Unknown("first")),
-        Err(Unknown("second")),
-        Err(Unknown("third")),
-        Err(Unknown("fourth")),
-        Err(Unknown("fifth")),
-        Ok(()),
-    ])
-    .await;
-    assert!(matches!(result, CommitResolution::Unknown("fifth")));
-    assert_eq!(attempts, 5);
+    same(record_bson::<Record>, cma_kit_mongo::record_bson::<Record>);
+    same(signed, cma_kit_mongo::signed);
+    same(unsigned, cma_kit_mongo::unsigned);
 }

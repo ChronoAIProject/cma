@@ -430,6 +430,7 @@ dependencies = [
  "cma-am-mongo-primitives",
  "cma-am-reporting",
  "cma-effective-config",
+ "cma-kit-mongo",
  "cma-kit-telemetry",
  "cma-qualification",
  "cma-runtime-policy",
@@ -521,6 +522,7 @@ name = "cma-am-mongo-primitives"
 version = "0.1.0"
 dependencies = [
  "bson",
+ "cma-kit-mongo",
  "mongodb",
  "serde",
  "tokio",
@@ -609,6 +611,16 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "cma-kit-mongo"
+version = "0.1.0"
+dependencies = [
+ "bson",
+ "mongodb",
+ "serde",
+ "tokio",
 ]
 
 [[package]]

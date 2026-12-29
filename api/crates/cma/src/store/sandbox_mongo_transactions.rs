@@ -2,14 +2,14 @@
 use crate::store::member_write_diagnostics::{driver_code, CommandTiming};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::transaction_terminal::TerminalSession;
-use cma_am_mongo_primitives::transactions::{
+use cma_kit_mongo::transactions::{
     commit_with, CommitFailure, CommitOperation, CommitResolution,
 };
 use mongodb::error::{Error, ErrorKind, WriteFailure, UNKNOWN_TRANSACTION_COMMIT_RESULT};
 use mongodb::options::{ReadConcern, WriteConcern};
 use mongodb::ClientSession;
 
-pub use cma_am_mongo_primitives::transactions::{
+pub use cma_kit_mongo::transactions::{
     is_confirmed_body_retry, is_duplicate_key, is_transient,
 };
 
