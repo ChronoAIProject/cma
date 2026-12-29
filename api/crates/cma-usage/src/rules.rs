@@ -5,6 +5,17 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
+mod proof_annotations {
+    #[allow(unused_macros)]
+    macro_rules! proof {
+        ($($tokens:tt)*) => {};
+    }
+    pub(super) use proof;
+}
+
+#[allow(unused_imports)]
+use proof_annotations::*;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const OBSERVATION_DAY_SECONDS: u128 = 86_400;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -62,7 +73,6 @@ pub fn round_half_even(numerator: u128, shift: u32) -> Option<u128> {
         return Some(0);
     }
     let denominator = 1_u128 << shift;
-    #[cfg(verus_keep_ghost)]
     proof! {
         vstd::bits::lemma_u128_pow2_no_overflow(shift as nat);
         vstd::bits::lemma_u128_shl_is_mul(1, shift as u128);
@@ -71,7 +81,6 @@ pub fn round_half_even(numerator: u128, shift: u32) -> Option<u128> {
     let integer = numerator >> shift;
     let remainder = numerator & (denominator - 1);
     let half = denominator >> 1;
-    #[cfg(verus_keep_ghost)]
     proof! {
         vstd::bits::lemma_u128_shr_is_div(numerator, shift as u128);
         vstd::bits::lemma_u128_low_bits_mask_is_mod(numerator, shift as nat);
@@ -98,7 +107,6 @@ pub fn cloud_commitment(
     if age > max_age {
         return None;
     }
-    #[cfg(verus_keep_ghost)]
     proof! {
         assert((age as int) * (daily_rate as int) <= u128::MAX) by (nonlinear_arith)
             requires 0 <= age <= u64::MAX, 0 <= daily_rate <= u64::MAX;
@@ -154,7 +162,6 @@ pub fn spend_refusal(
     }
 }
 
-#[cfg(any(feature = "reporting", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures byte_budget_rule(remaining, bytes, result)))]
 pub fn debit_bytes(remaining: usize, bytes: usize) -> Option<usize> {
     remaining.checked_sub(bytes)

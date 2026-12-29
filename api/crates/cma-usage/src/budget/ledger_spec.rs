@@ -37,7 +37,7 @@ pub open spec fn observe_rule(
     previous: &TurnReservation, current: &TurnReservation,
     input: u64, output: u64, now: u64, result: Result<(), BudgetError>,
 ) -> bool {
-    let units = super::valued_units(&previous.policy, input, output);
+    let units = cma_platform::budget::valued_units(&previous.policy, input, output);
     if previous.observed <= units <= i64::MAX && now >= previous.last_usage_at && !previous.settled {
         &&& result == Ok(())
         &&& current.observed == units && current.last_usage_at == now
@@ -75,7 +75,7 @@ pub open spec fn tightened_turn_rule(
     &&& current.input_token_units == prior.input_token_units
     &&& current.output_token_units == prior.output_token_units
     &&& current.day_timezone == prior.day_timezone
-    &&& super::headroom_rule(current, observed, result)
+    &&& cma_platform::budget::headroom_rule(current, observed, result)
 }
 
 

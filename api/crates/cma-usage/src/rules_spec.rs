@@ -1,3 +1,5 @@
+use vstd::prelude::proof;
+
 use vstd::arithmetic::power2::pow2;
 
 verus! {

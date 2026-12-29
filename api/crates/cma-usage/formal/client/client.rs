@@ -254,7 +254,7 @@ pub fn check_cloud_committed() {
 pub fn check_period_committed() {
     let ledger = sample_period();
     let policy = sample_cloud_policy();
-    assert(cma_usage::budget::projected_cloud(&policy, &ledger, 30) == Some(5));
+    assert(cma_usage::budget::period::projected_cloud(&policy, &ledger, 30) == Some(5));
     let actual = ledger.committed(&policy, 30);
     assert(actual == Ok(14)); // checks budget::period::committed_rule as period_committed with check_period_committed in period_accounting_preserves_cloud_binding_and_liability
 }

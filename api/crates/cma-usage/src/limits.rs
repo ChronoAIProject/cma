@@ -1,6 +1,5 @@
 //! Generic count limits used by later resource services.
 
-#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -15,7 +14,6 @@ include!("limits_spec.rs");
 pub struct CountLimit(pub Option<u32>);
 
 impl CountLimit {
-    #[cfg(not(verus_keep_ghost))]
     pub fn new(maximum: Option<u32>) -> Result<Self, crate::CoreError> {
         if maximum == Some(0) {
             return Err(crate::CoreError::InvalidRequest(

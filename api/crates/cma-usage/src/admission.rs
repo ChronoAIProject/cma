@@ -1,11 +1,8 @@
 //! Admission limits and typed refusals shared with the lifecycle orchestrator.
 
-#[cfg(not(verus_keep_ghost))]
 use cma_types::{admission::CapacityKind, StoreError, SubjectId};
-#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
-#[cfg(not(verus_keep_ghost))]
 use crate::budget::BudgetError;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -22,7 +19,6 @@ pub enum AdmissionCause {
 }
 
 /// Typed refusal shared by public admission projections.
-#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AdmissionRefusal {
     #[error(transparent)]
@@ -33,7 +29,6 @@ pub enum AdmissionRefusal {
     Paused,
 }
 
-#[cfg(not(verus_keep_ghost))]
 impl AdmissionRefusal {
     pub const fn code(&self) -> &'static str {
         match self {
@@ -52,7 +47,6 @@ impl AdmissionRefusal {
     }
 }
 
-#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OperatorStop {
@@ -85,7 +79,6 @@ pub struct AdmissionCeilings {
 }
 
 impl AdmissionCeilings {
-    #[cfg(not(verus_keep_ghost))]
     pub fn validate(&self) -> Result<(), StoreError> {
         for (reserve, ceiling) in [
             (self.existing_reserve.retained_homes, self.retained_homes),

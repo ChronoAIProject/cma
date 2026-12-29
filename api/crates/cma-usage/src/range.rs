@@ -1,7 +1,6 @@
 //! Half-open intervals in UTC seconds.
 
-#[cfg(not(verus_keep_ghost))]
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -9,11 +8,38 @@ include!("range_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct Range {
     pub from: u64,
     pub to: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename = "Range", deny_unknown_fields)]
+struct RangeWire {
+    from: u64,
+    to: u64,
+}
+
+impl Serialize for Range {
+    // formal: blocked — Project each measurement into its stored Serde field. | allocation_range_and_usage_totals_keep_their_stored_shapes
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        RangeWire {
+            from: self.from,
+            to: self.to,
+        }
+        .serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Range {
+    // formal: blocked — Decode the stored Serde fields before projecting the measurement. | allocation_range_and_usage_totals_keep_their_stored_shapes
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = RangeWire::deserialize(deserializer)?;
+        Ok(Self {
+            from: wire.from,
+            to: wire.to,
+        })
+    }
 }
 
 impl Range {

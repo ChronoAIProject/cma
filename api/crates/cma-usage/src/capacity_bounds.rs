@@ -1,6 +1,5 @@
 //! Validated resource-capacity requests and deployment bounds.
 
-#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -10,7 +9,6 @@ include!("capacity_bounds_spec.rs");
 /// CPU and memory requested from a runtime provider.
 pub use crate::capacity_request::RequestedCapacity;
 
-#[cfg(not(verus_keep_ghost))]
 impl RequestedCapacity {
     pub fn new(cpu_millis: u32, memory_mib: u32) -> Result<Self, crate::CoreError> {
         if cpu_millis == 0 || memory_mib == 0 {
@@ -38,7 +36,6 @@ pub struct CapacityBounds {
 }
 
 impl CapacityBounds {
-    #[cfg(not(verus_keep_ghost))]
     pub fn new(
         min_cpu_millis: u32,
         max_cpu_millis: u32,

@@ -2,12 +2,10 @@
 //! latest cloud observation and the typed closures that form the platform
 //! admission state. Pure accounting; persistence and transactions live below.
 
-#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
 use crate::rules;
 
-#[cfg(not(verus_keep_ghost))]
 use super::PlatformAdmissionState;
 use super::{BudgetError, PlatformBudgetPolicy};
 #[cfg(verus_keep_ghost)]
@@ -77,21 +75,18 @@ pub struct PlatformPeriodLedger {
 
 /// A refused admission leaves the ledger untouched. `closures` are what the
 /// caller enters outside its aborted transaction.
-#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     pub reason: BudgetError,
     pub closures: Vec<Closure>,
 }
 
-#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Evaluation {
     pub entered: Vec<Closure>,
     pub lifted: Vec<ClosureReason>,
 }
 
-#[cfg(not(verus_keep_ghost))]
 impl Evaluation {
     pub fn changed(&self) -> bool {
         !self.entered.is_empty() || !self.lifted.is_empty()
@@ -102,7 +97,6 @@ impl PlatformPeriodLedger {
     /// Read decisions cannot depend on an evaluator successfully persisting its
     /// latest result. Derive new closures from current evidence, but leave lifts
     /// to the authoritative evaluator so a read never reopens a persisted stop.
-    #[cfg(not(verus_keep_ghost))]
     pub fn admission_state(
         &self,
         policy: &PlatformBudgetPolicy,
@@ -119,7 +113,6 @@ impl PlatformPeriodLedger {
         })
     }
 
-    #[cfg(not(verus_keep_ghost))]
     pub fn open(
         policy: &PlatformBudgetPolicy,
         settings_revision: u64,
@@ -171,7 +164,6 @@ impl PlatformPeriodLedger {
     /// Success mirrors the liability and enters `SpendWarning` in place;
     /// a refusal leaves `self` untouched.
     // formal: blocked — Apply all availability checks and commit only an allowed liability. | usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
-    #[cfg(not(verus_keep_ghost))]
     pub fn admit(
         &mut self,
         policy: &PlatformBudgetPolicy,
@@ -243,7 +235,6 @@ impl PlatformPeriodLedger {
 
     /// Apply the fail-closed conditions to `self` (a scratch copy) and return
     /// `committed(now)`.
-    #[cfg(not(verus_keep_ghost))]
     fn admissible(&mut self, policy: &PlatformBudgetPolicy, now: u64) -> Result<u64, BudgetError> {
         self.adopt_period(policy)?;
         if now >= self.period_end {
@@ -255,7 +246,6 @@ impl PlatformPeriodLedger {
     /// The row key is the period start; a different end is the same period and
     /// may change only while the row carries no liability.
     // formal: blocked — Read the period and liability before applying the proved adoption rule. | period_revision_preserves_open_liabilities
-    #[cfg(not(verus_keep_ghost))]
     fn adopt_period(&mut self, policy: &PlatformBudgetPolicy) -> Result<(), BudgetError> {
         let (start, end) = policy.period_bounds()?;
         self.period_end = rules::adopt_period(
@@ -269,12 +259,10 @@ impl PlatformPeriodLedger {
         Ok(())
     }
 
-    #[cfg(not(verus_keep_ghost))]
     fn has_liability(&self) -> bool {
         self.spent != 0 || self.reserved != 0 || self.adjustments != 0
     }
 
-    #[cfg(not(verus_keep_ghost))]
     fn unavailable(&self, settings_revision: u64, now: u64, committed: u64) -> Refusal {
         let closures = if self.has(ClosureReason::MeteringUnavailable) {
             Vec::new()
@@ -325,7 +313,6 @@ impl PlatformPeriodLedger {
     /// Re-evaluate time-driven transitions. Entering is monotonic; a spend
     /// closure lifts only under a strictly newer settings revision, while
     /// `MeteringUnavailable` lifts as soon as its cause clears.
-    #[cfg(not(verus_keep_ghost))]
     pub fn evaluate(
         &mut self,
         policy: &PlatformBudgetPolicy,
@@ -368,7 +355,6 @@ impl PlatformPeriodLedger {
         Ok(evaluation)
     }
 
-    #[cfg(not(verus_keep_ghost))]
     fn transition(
         &mut self,
         reason: ClosureReason,
@@ -393,7 +379,6 @@ impl PlatformPeriodLedger {
     }
 
     /// A later observation supersedes an earlier one for the admission figure.
-    #[cfg(not(verus_keep_ghost))]
     pub fn record_cloud(&mut self, observation: CloudObservation) -> Result<(), BudgetError> {
         if observation.observed_through < self.period_start
             || observation.observed_through > self.period_end
@@ -411,23 +396,19 @@ impl PlatformPeriodLedger {
         Ok(())
     }
 
-    #[cfg(not(verus_keep_ghost))]
     pub fn closed_for_commitments(&self) -> bool {
         self.has(ClosureReason::SpendStop) || self.has(ClosureReason::MeteringUnavailable)
     }
 
-    #[cfg(not(verus_keep_ghost))]
     pub fn closed_for_registration(&self) -> bool {
         !self.closures.is_empty()
     }
 
-    #[cfg(not(verus_keep_ghost))]
     fn has(&self, reason: ClosureReason) -> bool {
         self.closures.iter().any(|closure| closure.reason == reason)
     }
 }
 
-#[cfg(not(verus_keep_ghost))]
 fn closure(reason: ClosureReason, since: u64, settings_revision: u64, committed: u64) -> Closure {
     Closure {
         reason,

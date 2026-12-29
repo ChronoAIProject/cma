@@ -1,4 +1,3 @@
-#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
 use super::{BudgetError, BudgetPolicy};
@@ -8,7 +7,6 @@ use vstd::prelude::*;
 include!("ledger_spec.rs");
 
 /// Persisted with a real shared write in the same transaction as admission.
-#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OwnerBudget {
@@ -20,7 +18,6 @@ pub struct OwnerBudget {
     pub day_timezone: Option<String>,
 }
 
-#[cfg(not(verus_keep_ghost))]
 impl OwnerBudget {
     pub fn advance(&mut self, policy: &BudgetPolicy, now_seconds: u64) -> Result<(), BudgetError> {
         let day = policy.day(now_seconds)?;
@@ -180,21 +177,6 @@ impl TurnReservation {
         Ok(())
     }
 
-    /// A lower live limit takes effect without releasing outstanding liability.
-    /// Changing valuation cannot reinterpret reservations already made.
-    // formal: blocked — Validate the new policy, preserve valuation and apply any tighter live limits. | turn_accounting_preserves_rates_liability_and_stop_order
-    #[cfg(not(verus_keep_ghost))]
-    pub fn revalidate(&mut self, policy: &BudgetPolicy) -> Result<(), BudgetError> {
-        policy.validate()?;
-        if self.policy.input_token_units != policy.input_token_units
-            || self.policy.output_token_units != policy.output_token_units
-            || self.policy.day_timezone != policy.day_timezone
-        {
-            return Err(BudgetError::Unavailable);
-        }
-        tighten_turn_policy(&mut self.policy, policy, self.observed)
-    }
-
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stop_reason_rule(self, now, result)))]
     pub fn stop_reason(&self, now: u64) -> Option<BudgetError> {
         if let Some(reason) = self.stop {
@@ -204,6 +186,22 @@ impl TurnReservation {
             Some(age) if age <= self.policy.usage_timeout_seconds => None,
             _ => Some(BudgetError::Unavailable),
         }
+    }
+}
+
+impl TurnReservation {
+    /// A lower live limit takes effect without releasing outstanding liability.
+    /// Changing valuation cannot reinterpret reservations already made.
+    // formal: blocked — Validate the new policy, preserve valuation and apply any tighter live limits. | turn_accounting_preserves_rates_liability_and_stop_order
+    pub fn revalidate(&mut self, policy: &BudgetPolicy) -> Result<(), BudgetError> {
+        policy.validate()?;
+        if self.policy.input_token_units != policy.input_token_units
+            || self.policy.output_token_units != policy.output_token_units
+            || self.policy.day_timezone != policy.day_timezone
+        {
+            return Err(BudgetError::Unavailable);
+        }
+        tighten_turn_policy(&mut self.policy, policy, self.observed)
     }
 }
 
