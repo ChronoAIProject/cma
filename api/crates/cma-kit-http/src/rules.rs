@@ -354,6 +354,46 @@ pub fn measured_lease_batch(limit: u32, window: &LeaseWindow, in_flight: u32) ->
     lease_batch(limit, window.previous_arrivals, in_flight)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LeaseCharge<'a, T> {
+    pub key: &'a str,
+    pub limit: u32,
+    pub tokens: u32,
+    pub started: T,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_charge_plan_rule(key, limit, window, in_flight, started, &result)))]
+pub fn prepare_lease_charge<'a, T>(
+    key: &'a str,
+    limit: u32,
+    window: &LeaseWindow,
+    in_flight: u32,
+    started: T,
+) -> LeaseCharge<'a, T> {
+    LeaseCharge {
+        key,
+        limit,
+        tokens: measured_lease_batch(limit, window, in_flight),
+        started,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures single_lease_charge_rule(&charge, &result)))]
+pub fn single_lease_charge<T>(charge: LeaseCharge<'_, T>) -> LeaseCharge<'_, T> {
+    LeaseCharge {
+        tokens: 1,
+        ..charge
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires charge.tokens > 0,
+    ensures lease_refill_plan_rule(&charge, &result),
+))]
+pub fn lease_refill_plan<T>(charge: LeaseCharge<'_, T>) -> (u32, T) {
+    (confirmed_balance(charge.tokens), charge.started)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_eviction_rule(owners, expired, result)))]
 pub fn lease_evictable(owners: usize, expired: Option<bool>) -> bool {
     owners == 1 && matches!(expired, Some(true))

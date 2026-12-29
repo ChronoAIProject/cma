@@ -140,7 +140,7 @@ impl LeaseTable {
         outcome.map(|_| ())
     }
 
-    // formal: blocked — Spend a current credit or prepay a batch with single-charge fallback. The asynchronous lease transition remains open. | lease_batch_charges_literal_token_counts
+    // formal: blocked — Await the Charge port and turn the checked pre-charge clock sample into a Tokio Instant deadline. | lease_batch_charges_literal_token_counts
     async fn authorize(&self, store: &impl Charge, key: &str, limit: u32) -> Result<bool, Refusal> {
         let Some(entry) = self.entry(key) else {
             charge(store, key, limit, 1).await?;
@@ -154,16 +154,18 @@ impl LeaseTable {
             return Ok(false);
         }
         let in_flight = Arc::strong_count(&entry).saturating_sub(1) as u32;
-        let mut tokens = crate::rules::measured_lease_batch(limit, &lease.window, in_flight);
-        let outcome = charge(store, key, limit, tokens).await;
-        if crate::rules::retry_limited_batch(tokens, &outcome) {
+        let mut planned =
+            crate::rules::prepare_lease_charge(key, limit, &lease.window, in_flight, started);
+        let outcome = charge(store, planned.key, planned.limit, planned.tokens).await;
+        if crate::rules::retry_limited_batch(planned.tokens, &outcome) {
             // Preserve the exact single-request result and Retry-After near the limit.
-            tokens = 1;
-            charge(store, key, limit, tokens).await?;
+            planned = crate::rules::single_lease_charge(planned);
+            charge(store, planned.key, planned.limit, planned.tokens).await?;
         } else {
             outcome?;
         }
-        lease.remaining = crate::rules::confirmed_balance(tokens);
+        let (remaining, started) = crate::rules::lease_refill_plan(planned);
+        lease.remaining = remaining;
         // Include Mongo wait in the lifetime. Cancelling an ambiguous charge
         // can waste prepayment, but it must never mint local credits.
         lease.expires = started + LEASE_DURATION;

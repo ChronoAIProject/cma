@@ -2,6 +2,21 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_lease_charge_plan_rule() {
+    let actual = prepare_lease_charge("caller", 600, &LeaseWindow { arrivals: 9, previous_arrivals: 6 }, 1, 17u64);
+    assert(actual.key@ == "caller"@ && actual.limit == 600 && actual.tokens == 6 && actual.started == 17); // checks lease_charge_plan_rule with check_lease_charge_plan_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_single_lease_charge_rule() {
+    let actual = single_lease_charge(LeaseCharge { key: "caller", limit: 600, tokens: 6, started: 17u64 });
+    assert(actual.key@ == "caller"@ && actual.limit == 600 && actual.tokens == 1 && actual.started == 17); // checks single_lease_charge_rule with check_single_lease_charge_rule in lease_batch_charges_literal_token_counts
+}
+
+pub fn check_lease_refill_plan_rule() {
+    let actual = lease_refill_plan(LeaseCharge { key: "caller", limit: 600, tokens: 6, started: 17u64 });
+    assert(actual == (5, 17u64)); // checks lease_refill_plan_rule with check_lease_refill_plan_rule in lease_batch_charges_literal_token_counts
+}
+
 pub fn check_forwarded_token_rule() {
     let mut tokens = Vec::new();
     tokens.push("existing");
