@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 mod fenced_delete;
+mod kube_request_fields;
 pub mod kube_requests;
 mod retiring_pod;
 mod retry;

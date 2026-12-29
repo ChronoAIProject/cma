@@ -1,0 +1,7 @@
+--- a/src/kube_request_fields.rs
++++ b/src/kube_request_fields.rs
+@@ -117,3 +117,3 @@
+         } else {
+-            "deletecollection"
++            "delete"
+         }

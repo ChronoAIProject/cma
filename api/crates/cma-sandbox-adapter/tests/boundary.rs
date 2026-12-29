@@ -1,6 +1,61 @@
 use cma_sandbox_adapter::{native_pool_write, scheduling_classes, NATIVE_POOL_API_VERSION};
 use http::{Method, Request};
 
+#[tokio::test]
+async fn kube_census_keeps_raw_resource_and_verb_rules() {
+    use cma_sandbox_adapter::kube_requests::{initialize, KubeRequestLayer};
+    use metrics_exporter_prometheus::PrometheusBuilder;
+    use std::convert::Infallible;
+    use tower::{service_fn, Layer, ServiceExt};
+
+    let recorder = PrometheusBuilder::new().build_recorder();
+    let _local = metrics::set_default_local_recorder(&recorder);
+    initialize();
+    for (method, path) in [
+        (
+            Method::GET,
+            "/proxy/apis/group/v1/namespaces/test/pods/name/log?watch=false",
+        ),
+        (
+            Method::DELETE,
+            "/prefix/api/v1/namespaces/test/pods?watch=true",
+        ),
+        (Method::GET, "/api/v1/po.ds"),
+        (Method::GET, "/api/v1/PoDs"),
+        (
+            Method::GET,
+            "/prefix/apis/group/api/v1/namespaces/test/pods",
+        ),
+        (Method::HEAD, "/api/v1/pods?watch=1"),
+    ] {
+        let transport = KubeRequestLayer.layer(service_fn(|_: Request<()>| async {
+            Ok::<(), Infallible>(())
+        }));
+        transport
+            .oneshot(
+                Request::builder()
+                    .method(method)
+                    .uri(path)
+                    .body(())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+    }
+    let scrape = recorder.handle().render();
+    for row in [
+        "cma_kube_requests_total{verb=\"get\",resource=\"pods/log\",scope=\"namespace\"} 1",
+        "cma_kube_requests_total{verb=\"deletecollection\",resource=\"pods\",scope=\"namespace\"} 1",
+        "cma_kube_requests_total{verb=\"list\",resource=\"po.ds\",scope=\"cluster\"} 1",
+        "cma_kube_requests_total{verb=\"list\",resource=\"other\",scope=\"cluster\"} 1",
+        "cma_kube_requests_total{verb=\"get\",resource=\"v1/test\",scope=\"cluster\"} 1",
+        "cma_kube_requests_total{verb=\"watch\",resource=\"pods\",scope=\"cluster\"} 1",
+        "cma_kube_requests_total{verb=\"watch\",resource=\"networkpolicies\",scope=\"namespace\"} 0",
+    ] {
+        assert!(scrape.contains(row), "{row}\n{scrape}");
+    }
+}
+
 #[test]
 fn fenced_delete_preserves_exact_preconditions_and_refusal_order() {
     use cma_sandbox_adapter::{fenced_delete_params, DeleteFenceRefusal};
@@ -35,6 +90,59 @@ fn fenced_delete_preserves_exact_preconditions_and_refusal_order() {
     let preconditions = selected.preconditions.unwrap();
     assert_eq!(preconditions.uid.as_deref(), Some("pod-a"));
     assert_eq!(preconditions.resource_version.as_deref(), Some("00418"));
+}
+
+#[tokio::test]
+async fn fenced_delete_http_replay_keeps_the_observed_preconditions() {
+    use cma_sandbox_adapter::{fenced_delete_params, kube_requests::KubeRequestLayer};
+    use http::Response;
+    use k8s_openapi::api::core::v1::Pod;
+    use kube::{client::Body, Api, Client};
+    use serde_json::{json, Value};
+    use std::io;
+    use std::sync::{Arc, Mutex};
+    use tower::{service_fn, Layer};
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&requests);
+    let transport = service_fn(move |request: Request<Body>| {
+        let recorded = Arc::clone(&recorded);
+        async move {
+            assert_eq!(request.method(), Method::DELETE);
+            assert_eq!(request.uri().path(), "/api/v1/namespaces/test/pods/member");
+            let body = request.into_body().collect_bytes().await.unwrap();
+            let delete = serde_json::from_slice::<Value>(&body).unwrap();
+            let count = {
+                let mut recorded = recorded.lock().unwrap();
+                recorded.push(delete);
+                recorded.len()
+            };
+            if count == 1 {
+                return Err(io::Error::new(io::ErrorKind::ConnectionReset, "reply lost"));
+            }
+            Ok(Response::builder()
+                .status(404)
+                .header("content-type", "application/json")
+                .body(Body::from(br#"{"apiVersion":"v1","kind":"Status","status":"Failure","code":404,"reason":"NotFound","message":"member was deleted"}"#.to_vec()))
+                .unwrap())
+        }
+    });
+    let client = Client::new(KubeRequestLayer.layer(transport), "test");
+    let pods = Api::<Pod>::namespaced(client, "test");
+    let params = fenced_delete_params(Some("pod-uid".into()), Some("0418".into())).unwrap();
+
+    assert!(matches!(
+        pods.delete("member", &params).await,
+        Err(kube::Error::Service(_))
+    ));
+    assert!(
+        matches!(pods.delete("member", &params).await, Err(kube::Error::Api(error)) if error.code == 404)
+    );
+    let expected = json!({
+        "propagationPolicy": "Foreground",
+        "preconditions": {"uid": "pod-uid", "resourceVersion": "0418"}
+    });
+    assert_eq!(*requests.lock().unwrap(), vec![expected.clone(), expected]);
 }
 
 #[test]

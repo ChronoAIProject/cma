@@ -1,4 +1,8 @@
 pub use fenced_delete::{delete_fence, delete_fence_rule};
+pub use kube_request_fields::{
+    first_api_segment, first_api_segment_rule, kube_request_verb, kube_resource_fields,
+    kube_resource_label_valid, kube_watch_pair,
+};
 pub use retiring_pod::{retiring_pod_matches_rule, retiring_stop_advances_rule};
 pub use retry::{
     matches_resource, native_pool_write_parts, native_pool_write_rule, native_pool_write_uri,

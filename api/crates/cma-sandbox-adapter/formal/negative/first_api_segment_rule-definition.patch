@@ -1,0 +1,7 @@
+--- a/src/kube_request_fields_spec.rs
++++ b/src/kube_request_fields_spec.rs
+@@ -13,3 +13,3 @@
+         Some(i) => i < segments.len() && api_path_segment(segments[i as int])
+-            && no_api_segment_before(segments, i as int),
++            && no_api_segment_before(segments, 0),
+         None => no_api_segment_before(segments, segments.len() as int),
