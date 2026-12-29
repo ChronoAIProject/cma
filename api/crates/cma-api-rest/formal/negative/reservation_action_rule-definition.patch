@@ -1,0 +1,6 @@
+--- a/src/reservation_spec.rs
++++ b/src/reservation_spec.rs
+@@ -5,3 +5,2 @@
+     &&& ((result is Replay) <==> (input is Complete))
+-    &&& (result is Replay ==> result->Replay_0 == input->Complete_0)
+     &&& ((result == ReservationAction::Fenced(IdempotencyProblem::Pending)) <==> (input is Pending))

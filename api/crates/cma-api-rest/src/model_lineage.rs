@@ -38,3 +38,31 @@ pub fn same_model_lineage(
         && before.sandbox_created == after.sandbox_created
         && before.owner == after.owner
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ModelAvailability {
+    Hidden,
+    ReadOnly,
+    Probe,
+}
+
+/// Enforce the visibility gate independently of runtime probe eligibility.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures availability_rule(
+    deleted, retiring, live_agent, active_sandbox, capturing, result
+)))]
+pub fn model_availability(
+    deleted: bool,
+    retiring: bool,
+    live_agent: bool,
+    active_sandbox: bool,
+    capturing: bool,
+) -> ModelAvailability {
+    if deleted || retiring {
+        ModelAvailability::Hidden
+    } else if live_agent && active_sandbox && !capturing {
+        ModelAvailability::Probe
+    } else {
+        ModelAvailability::ReadOnly
+    }
+}
