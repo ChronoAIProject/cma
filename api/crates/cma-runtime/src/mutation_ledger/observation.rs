@@ -2,7 +2,7 @@ use std::time::Instant;
 
 use super::{invalid, storage_error, Ledger};
 use crate::failure::Result;
-use layer3_adapter::{RuntimeLedgerCounters, RuntimeLedgerStatus};
+use cma_runtime_wire::runtime_ledger_status::{RuntimeLedgerCounters, RuntimeLedgerStatus};
 
 impl Ledger {
     pub(crate) async fn observation(&self) -> Result<RuntimeLedgerStatus> {

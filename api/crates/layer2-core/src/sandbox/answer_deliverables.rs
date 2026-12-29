@@ -447,7 +447,10 @@ impl AnswerDeliverableService {
         if receipt.path != path {
             return Err(DeliverableError::Invalid);
         }
-        let bytes = receipt.content().map_err(AgentFileError::from)?;
+        let bytes = receipt
+            .content()
+            .map_err(layer3_adapter::AdapterError::from)
+            .map_err(AgentFileError::from)?;
         Ok((receipt, bytes))
     }
 }

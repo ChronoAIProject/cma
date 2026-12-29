@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use cma_runtime_wire::agent::AgentSlot;
-use layer3_adapter::wire::v4::{RemoveWorkspacePayload, RemoveWorkspaceReceipt, StopAgentReceipt};
+use cma_runtime_wire::wire::v4::{
+    RemoveWorkspacePayload, RemoveWorkspaceReceipt, StopAgentReceipt,
+};
 
 use crate::failure::{Result, RuntimeError};
 pub(crate) use crate::workspace_journal::run_sweeper;

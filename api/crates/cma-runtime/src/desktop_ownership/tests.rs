@@ -1,5 +1,5 @@
 use super::*;
-use layer3_adapter::desktop_ownership::wire::DesktopConfirmation;
+use cma_runtime_wire::desktop_ownership::wire::DesktopConfirmation;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 

@@ -1,3 +1,8 @@
+use cma_runtime_wire::wire::v4::{
+    BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt,
+};
+use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
+
 use crate::bridge::Bridge;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
@@ -6,10 +11,6 @@ use crate::upstream::{CredentialHolder, PreparedProxies};
 use crate::writer_fence::SupervisorBoundary;
 use cma_runtime::enforcement::reserved_environment as reserved;
 use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
-use layer3_adapter::wire::{
-    v4::{BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt},
-    RequestFrame, ResponseFrame,
-};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 use tokio::sync::{Mutex, RwLock};
@@ -219,7 +220,7 @@ impl Supervisor {
 
     pub(crate) async fn stale_turn_bridge(
         &self,
-        target: &layer3_adapter::stale_turn::StaleTurnTarget,
+        target: &cma_runtime_wire::stale_turn::StaleTurnTarget,
     ) -> std::result::Result<Arc<Bridge>, cma_runtime_wire::stale_turn::StaleTurnHold> {
         use cma_runtime_wire::stale_turn::StaleTurnHold;
         if !self.stale_turn_seal_enabled() {

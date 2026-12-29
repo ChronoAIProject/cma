@@ -339,7 +339,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("ledger_hex_spec.rs");
 
-use ledger_hex::lower_hex;
+pub(crate) use ledger_hex::lower_hex;
 
 // Rule — Accept exactly 64 lowercase hexadecimal bytes.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == ledger_hex_sha256_rule(value.spec_bytes())))]

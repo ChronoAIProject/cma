@@ -2,7 +2,7 @@
 
 use cma_runtime::admission::home_binding_valid;
 use cma_runtime::enforcement::{self, GenerationReclaim, InstallationEvidence};
-use layer3_adapter::RuntimeStatusRequest;
+use cma_runtime_wire::runtime_status::RuntimeStatusRequest;
 use serde::{Deserialize, Serialize};
 
 use crate::config::RuntimeConfig;

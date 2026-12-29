@@ -1,3 +1,9 @@
+use cma_runtime_wire::wire::v4::{
+    CredentialPlan, MutationRefusal, RemoveWorkspaceResponse, RestoreAndReopenBatchPayload,
+    RestoreAndReopenBatchResponse, RetainedDirectoryTombstone, INITIALIZE_WORKSPACE_PATH,
+    REMOVE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
+};
+
 use super::workspace_removal_tests::{error_code, WorkspaceFixture};
 use crate::config::RuntimeConfig;
 use crate::supervisor::Supervisor;
@@ -5,11 +11,6 @@ use crate::workspace_journal::{self, Begin as WorkspaceBegin};
 use crate::writer_fence::SupervisorBoundary;
 use axum::http::StatusCode;
 use cma_runtime_wire::workspace::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
-use layer3_adapter::wire::v4::{
-    CredentialPlan, MutationRefusal, RemoveWorkspaceResponse, RestoreAndReopenBatchPayload,
-    RestoreAndReopenBatchResponse, RetainedDirectoryTombstone, INITIALIZE_WORKSPACE_PATH,
-    REMOVE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
-};
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 

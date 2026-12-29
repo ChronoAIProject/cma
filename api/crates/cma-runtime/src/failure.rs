@@ -1,4 +1,4 @@
-use layer3_adapter::wire::{ResponseFrame, WireFailure, WireOperation};
+use cma_runtime_wire::wire::{ResponseFrame, WireFailure, WireOperation};
 
 const MAX_DETAIL_CHARS: usize = 1_024;
 

@@ -1,10 +1,11 @@
+use cma_runtime_wire::wire::v4::*;
+
 use crate::supervisor::restore_tests::{
     bootstrap, credential, post, post_with_headers, receipt, Fixture,
 };
 use axum::http::StatusCode;
 use cma_runtime_wire::agent::{AgentSlot, HomeFile};
 use cma_runtime_wire::workspace::WorkspaceSource;
-use layer3_adapter::wire::v4::*;
 use std::sync::Arc;
 
 #[path = "supervisor_warmup_owner_tests.rs"]
@@ -180,11 +181,14 @@ done
 
 #[cfg(target_os = "linux")]
 mod batch {
+
+    use cma_runtime_wire::runtime_bootstrap::validate_reopen_batch_receipt;
+    use cma_runtime_wire::wire::v4::*;
+    use cma_runtime_wire::wire::FencedRequest;
+
     use crate::supervisor::restore_tests::{bootstrap, credential, receipt, Fixture};
     use crate::supervisor::{Supervisor, SupervisorBoundary};
     use cma_runtime_wire::agent::AgentSlot;
-    use layer3_adapter::runtime_bootstrap::validate_reopen_batch_receipt;
-    use layer3_adapter::wire::{v4::*, FencedRequest};
     use std::collections::BTreeMap;
     use std::sync::Arc;
 

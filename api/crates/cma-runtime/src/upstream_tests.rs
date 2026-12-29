@@ -1,7 +1,8 @@
+use cma_runtime_wire::wire::v4::CredentialPlan;
+
 use super::*;
 use axum::http::HeaderMap;
 use cma_runtime_wire::runtime::RuntimeCredential;
-use layer3_adapter::wire::v4::CredentialPlan;
 
 #[test]
 fn platform_alias_is_limited_to_the_fixed_loopback_pair() {

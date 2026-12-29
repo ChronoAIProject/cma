@@ -2,7 +2,7 @@ use super::*;
 
 use crate::supervisor::Supervisor;
 use axum::http::HeaderMap;
-use layer3_adapter::owner_protocol::{
+use cma_runtime_wire::owner_protocol::{
     OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation, SandboxOwnerAcknowledgement,
     SandboxOwnerChallenge, SandboxOwnerConfirmation, SandboxTransportOwner, TransportOwner,
     OWNER_HEADER, OWNER_PROTOCOL_VERSION, SANDBOX_OWNER_CHALLENGE_PATH, SANDBOX_OWNER_CONFIRM_PATH,

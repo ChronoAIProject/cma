@@ -74,7 +74,7 @@ async fn prepares_only_the_empty_default_workspace_without_credentials() {
         commands, fenced_v4, receipt, retained_config, submit, workspace_plan,
     };
     use crate::writer_fence::SupervisorBoundary;
-    use layer3_adapter::wire::v4::{
+    use cma_runtime_wire::wire::v4::{
         BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeResponse,
         InitializeWorkspaceResponse, BOOTSTRAP_PREPARED_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH,
     };
@@ -272,7 +272,7 @@ async fn setup_beside_an_installation_daemon_initializes_and_replays() {
     };
     use crate::test_markers::wait_for_pids;
     use crate::writer_fence::SupervisorBoundary;
-    use layer3_adapter::wire::v4::{
+    use cma_runtime_wire::wire::v4::{
         BootstrapRuntimePayload, BootstrapRuntimeResponse, InitializeWorkspaceResponse,
         BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH,
     };

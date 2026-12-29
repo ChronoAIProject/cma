@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeReceipt, CommandPlan, CredentialPlan,
     InitializeWorkspacePayload,
 };

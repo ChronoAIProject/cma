@@ -1,3 +1,5 @@
+use cma_runtime_wire::wire::v4::{AgentProcessPlan, PreparedAgentResources};
+
 use super::receipts::{invalid_slot_record, SlotBinding};
 use super::Supervisor;
 use crate::bridge::{Bridge, StartupConversation};
@@ -10,7 +12,6 @@ use crate::writer_process::slot_process_group::{
 };
 use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
 use cma_runtime_wire::ConversationId;
-use layer3_adapter::wire::v4::{AgentProcessPlan, PreparedAgentResources};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;

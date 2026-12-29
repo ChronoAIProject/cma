@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cma_runtime_wire::agent::AgentSlot;
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     InitializeWorkspacePayload, InitializeWorkspaceReceipt, RemoveWorkspacePayload,
     RemoveWorkspaceReceipt, StopAgentPayload,
 };

@@ -8,10 +8,9 @@ use base64::Engine as _;
 use cma_runtime::enforcement::{self, FileScope, ProviderExclusion};
 use cma_runtime_wire::agent_filesystem::{
     AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileEntry, AgentFileKind,
-    AgentFileListReceipt, AgentFileListRequest, AgentFileReadRequest, AgentFileWriteReceipt,
-    MAX_AGENT_FILE_BYTES, MAX_AGENT_FILE_ENTRIES,
+    AgentFileListReceipt, AgentFileListRequest, AgentFileReadReceipt, AgentFileReadRequest,
+    AgentFileWriteReceipt, AgentFileWriteRequest, MAX_AGENT_FILE_BYTES, MAX_AGENT_FILE_ENTRIES,
 };
-use layer3_adapter::{AgentFileReadReceipt, AgentFileWriteRequest};
 use sha2::{Digest as _, Sha256};
 use std::{
     fs::{File, OpenOptions},

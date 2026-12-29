@@ -7,7 +7,7 @@ pub(in crate::supervisor) fn fenced_v4<T>(
     workspace: Option<&str>,
     payload: T,
 ) -> FencedRequest<T> {
-    use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
+    use cma_runtime_wire::wire::v4::{MutationProvenance, RuntimeIdentity};
     FencedRequest::new_v4(
         fence,
         payload,
@@ -151,7 +151,7 @@ impl RuntimeFixture {
     }
 
     pub(super) async fn provision(&self) -> (Arc<Supervisor>, String) {
-        use layer3_adapter::wire::v4::*;
+        use cma_runtime_wire::wire::v4::*;
 
         let supervisor = self.start().await;
         let request = fenced_v4(
@@ -168,7 +168,7 @@ impl RuntimeFixture {
         );
         let reply: BootstrapRuntimeResponse =
             receipt(submit(&supervisor, BOOTSTRAP_RUNTIME_PATH, &request).await);
-        layer3_adapter::runtime_bootstrap::validate_bootstrap_receipt_for_home(
+        cma_runtime_wire::runtime_bootstrap::validate_bootstrap_receipt_for_home(
             &request,
             &reply,
             &self.config.home,
@@ -197,7 +197,7 @@ pub(super) fn open_payload(
     number: u64,
     base: String,
 ) -> cma_runtime_wire::wire::v4::OpenAgentCompletePayload {
-    use layer3_adapter::wire::v4::*;
+    use cma_runtime_wire::wire::v4::*;
 
     OpenAgentCompletePayload {
         rt_op_id: id(number),
@@ -261,8 +261,8 @@ pub(super) async fn purge_slot(
     fence: u64,
     origin: u64,
     number: u64,
-) -> layer3_adapter::wire::v4::PurgeAgentSlotResponse {
-    use layer3_adapter::wire::v4::{PurgeAgentSlotPayload, WorktreeTarget};
+) -> cma_runtime_wire::wire::v4::PurgeAgentSlotResponse {
+    use cma_runtime_wire::wire::v4::{PurgeAgentSlotPayload, WorktreeTarget};
 
     receipt(
         slot_request(

@@ -35,9 +35,9 @@ impl Supervisor {
     // formal: blocked — Classify wire reads, acquire the corresponding gates and recover durable state. | shared_file_read_contract
     pub(super) async fn execute_on_serving_home(
         &self,
-        request: layer3_adapter::wire::RequestFrame,
-    ) -> Result<layer3_adapter::wire::ResponseFrame> {
-        use layer3_adapter::wire::RequestFrame;
+        request: cma_runtime_wire::wire::RequestFrame,
+    ) -> Result<cma_runtime_wire::wire::ResponseFrame> {
+        use cma_runtime_wire::wire::RequestFrame;
 
         let observed_path = match &request {
             RequestFrame::ListAgentFiles(r) => Some((&r.path, &r.protected_paths)),

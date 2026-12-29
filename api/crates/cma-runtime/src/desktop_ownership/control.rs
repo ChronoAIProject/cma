@@ -1,8 +1,8 @@
 use super::*;
-use layer3_adapter::desktop_ownership::wire::{
+use cma_runtime_wire::desktop_ownership::wire::{
     DesktopAcknowledgement, DesktopConfirmation, DESKTOP_RECEIVER_LEASE_MS,
 };
-use layer3_adapter::DesktopOwnershipChallenge;
+use cma_runtime_wire::desktop_ownership::DesktopOwnershipChallenge;
 use std::time::Duration;
 
 impl DesktopReceiver {

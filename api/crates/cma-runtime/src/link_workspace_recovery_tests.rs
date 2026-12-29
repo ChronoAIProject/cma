@@ -3,11 +3,11 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 
 #[cfg(target_os = "linux")]
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     InitializeWorkspaceFailureResponse, InitializeWorkspaceReceipt,
     INITIALIZE_WORKSPACE_DISCARDED_STATUS,
 };
-use layer3_adapter::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
+use cma_runtime_wire::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
 
 #[cfg(target_os = "linux")]
 use crate::failure::RuntimeError;

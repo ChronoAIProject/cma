@@ -148,7 +148,7 @@ fn operation_for_removal(scope: MutationScope) -> Mutation {
 
 async fn verify_purge_evidence(ledger: &Ledger) -> Result<()> {
     use cma_runtime_wire::agent::AgentSlot;
-    use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
+    use cma_runtime_wire::wire::v4::PurgeAgentSlotReceipt;
     use sha2::{Digest, Sha256};
 
     let request = make_operation(

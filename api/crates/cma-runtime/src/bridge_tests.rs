@@ -1,8 +1,10 @@
+use cma_runtime_wire::agent_capacity_recovery::{
+    CapacityRecoveryRequest, ConfirmedAgentState, RetainedAgentTarget,
+};
+use cma_runtime_wire::runtime::RuntimeHandle;
+
 use super::*;
 use cma_runtime_wire::agent::AgentSlot;
-use cma_runtime_wire::agent_capacity_recovery::ConfirmedAgentState;
-use layer3_adapter::agent_capacity_recovery::{CapacityRecoveryRequest, RetainedAgentTarget};
-use layer3_adapter::RuntimeHandle;
 
 #[cfg(unix)]
 pub(in crate::bridge) struct TestDirectory(std::path::PathBuf);

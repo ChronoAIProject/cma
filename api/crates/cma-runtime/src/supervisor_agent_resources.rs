@@ -6,7 +6,7 @@ use super::Supervisor;
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 use crate::workspace_removal_paths::{self, Presence};
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     AgentResourcePlan, OpenAgentCompletePayload, OpenAgentCompleteReceipt, PreparedAgentResources,
 };
 

@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn prepared_bootstrap_replays_installation_without_activating_credentials() {
-    use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+    use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
 
     let fixture = Fixture::new().await;
     let payload = json!({"rt_op_id": "b".repeat(64), "install": {
@@ -27,11 +27,12 @@ async fn prepared_bootstrap_replays_installation_without_activating_credentials(
         stale.json::<MutationRefusal>().await.unwrap(),
         MutationRefusal::StaleFence { current_fence: 2 }
     );
-    let request = RequestFrame::RuntimeStatus(layer3_adapter::RuntimeStatusRequest {
-        sandbox_id: fixture.runtime.sandbox_id.clone(),
-        generation: fixture.runtime.generation,
-        home_identity: fixture.runtime.home_identity.clone(),
-    });
+    let request =
+        RequestFrame::RuntimeStatus(cma_runtime_wire::runtime_status::RuntimeStatusRequest {
+            sandbox_id: fixture.runtime.sandbox_id.clone(),
+            generation: fixture.runtime.generation,
+            home_identity: fixture.runtime.home_identity.clone(),
+        });
     let ResponseFrame::RuntimeStatus(status) =
         fixture.receipt("/runtime/control", &request, None).await
     else {

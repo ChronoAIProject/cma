@@ -178,11 +178,13 @@ impl SandboxWorker {
             let status = adapter.runtime_status(&handle).await?;
             (handle, status)
         };
-        status.validate_for(&layer3_adapter::RuntimeStatusRequest {
-            sandbox_id: sandbox.id.to_string(),
-            generation,
-            home_identity: home.home_identity.clone(),
-        })?;
+        status
+            .validate_for(&layer3_adapter::RuntimeStatusRequest {
+                sandbox_id: sandbox.id.to_string(),
+                generation,
+                home_identity: home.home_identity.clone(),
+            })
+            .map_err(AdapterError::from)?;
         if !status.installation_ready
             || status.restore_pending
             || binding.boot_id.as_ref() == Some(&status.boot_id)

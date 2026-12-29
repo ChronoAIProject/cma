@@ -7,7 +7,7 @@ use axum::response::{IntoResponse as _, Response};
 use axum::routing::any;
 use axum::Router;
 use cma_runtime_wire::runtime::GithubCredentialRoute;
-use layer3_adapter::wire::v4::CredentialPlan;
+use cma_runtime_wire::wire::v4::CredentialPlan;
 use tokio::sync::RwLock;
 
 use crate::config::{ProxyConfig, RuntimeConfig};

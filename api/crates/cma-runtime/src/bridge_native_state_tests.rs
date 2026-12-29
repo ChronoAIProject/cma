@@ -232,7 +232,9 @@ fn standard_permission_identity_survives_repeat_reply_and_cancellation() {
             let frame = permission(call.clone());
             let request: RequestPermissionRequest =
                 serde_json::from_value(frame["params"].clone()).unwrap();
-            let expected = layer3_adapter::hosted::observed_permission_id(&request, &call).unwrap();
+            let expected =
+                cma_runtime_wire::hosted::acp_inbound::observed_permission_id(&request, &call)
+                    .unwrap();
             for _ in 0..2 {
                 output(&mut state, frame.clone());
                 assert_eq!(
@@ -348,15 +350,16 @@ mod hosted_stop {
         middleware::from_fn_with_state,
         Router,
     };
-    use layer3_adapter::wire::v4::{
+    use cma_runtime_wire::agent::AgentSlot;
+    use cma_runtime_wire::agent_capacity_recovery::ConfirmedAgentState;
+    use cma_runtime_wire::owner_protocol::{
+        OwnerConfirmation, TransportOwner, OWNER_PROTOCOL_VERSION,
+    };
+    use cma_runtime_wire::runtime::RuntimeHandle;
+    use cma_runtime_wire::stale_turn::StaleTurnTarget;
+    use cma_runtime_wire::wire::v4::{
         BootstrapRuntimeResponse, OpenAgentCompleteResponse, BOOTSTRAP_RUNTIME_PATH,
         OPEN_AGENT_COMPLETE_PATH,
-    };
-    use layer3_adapter::{
-        agent_capacity_recovery::ConfirmedAgentState,
-        owner_protocol::{OwnerConfirmation, TransportOwner, OWNER_PROTOCOL_VERSION},
-        stale_turn::StaleTurnTarget,
-        AgentSlot, RuntimeHandle,
     };
     use serde::de::DeserializeOwned;
     use serde_json::{json, Value};

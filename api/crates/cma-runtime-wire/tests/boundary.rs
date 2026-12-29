@@ -116,3 +116,9 @@ mod agent_input;
 
 #[path = "boundary/serde_diagnostics.rs"]
 mod serde_diagnostics;
+
+#[path = "boundary/relay.rs"]
+mod relay;
+
+#[path = "boundary/recovery.rs"]
+mod recovery;
