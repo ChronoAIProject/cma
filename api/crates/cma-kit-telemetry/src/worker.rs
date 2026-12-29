@@ -60,21 +60,18 @@ fn record_gauge(event: Event, worker: &'static str) {
     }
 }
 
-// formal: core — Count every completed operation and update phase health for exactly ok, idle, or attempted. | worker::outcome::counts_as_success
+// formal: core — Count every completion once, then apply the selected phase health update. | worker::outcome::completion_gauge
 pub fn completed(worker: &'static str, phase: &'static str, outcome: &'static str) {
+    let ((name, labels), amount) = outcome::completion_counter(worker, phase, outcome);
     let key = Key::from_parts(
-        "cma_worker_operations_total",
-        vec![
-            Label::new("worker", worker),
-            Label::new("phase", phase),
-            Label::new("outcome", outcome),
-        ],
+        name,
+        Vec::from(labels.map(|(key, value)| Label::new(key, value))),
     );
-    metrics::with_recorder(|recorder| recorder.register_counter(&key, &METADATA)).increment(1);
-    if outcome::counts_as_success(outcome) {
+    metrics::with_recorder(|recorder| recorder.register_counter(&key, &METADATA)).increment(amount);
+    if let Some((name, labels)) = outcome::completion_gauge(worker, phase, outcome) {
         let key = Key::from_parts(
-            "cma_worker_phase_success_timestamp_seconds",
-            vec![Label::new("worker", worker), Label::new("phase", phase)],
+            name,
+            Vec::from(labels.map(|(key, value)| Label::new(key, value))),
         );
         metrics::with_recorder(|recorder| recorder.register_gauge(&key, &METADATA))
             .set(super::timestamp());
