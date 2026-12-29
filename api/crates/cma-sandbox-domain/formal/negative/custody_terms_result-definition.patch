@@ -1,5 +1,8 @@
 --- a/src/lease/rules_spec.rs
 +++ b/src/lease/rules_spec.rs
-@@ -91,1 +91,1 @@
--        None => !can_advance,
-+        None => !can_advance || (replacement is None && now_ms == until_ms),
+@@ -110,4 +110,4 @@
+         Some(member) => Some(member@),
+         None => None,
+-    }, fence, until_ms, now_ms, result)
++    }, fence, until_ms, now_ms, result) || (replacement is None && now_ms == until_ms && result is None)
+ }

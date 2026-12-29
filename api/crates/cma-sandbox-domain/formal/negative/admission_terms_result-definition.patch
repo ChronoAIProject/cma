@@ -1,7 +1,8 @@
 --- a/src/lease/rules_spec.rs
 +++ b/src/lease/rules_spec.rs
-@@ -60,3 +60,3 @@
-                 && until as int == expiry && limit as int == deadline,
--        None => !can_admit,
-+        None => !can_admit || previous is None,
-     }
+@@ -70,4 +70,4 @@
+         Some((id, fence)) => Some((id@, fence)),
+         None => None,
+-    }, op_id@, kind, member@, now_ms, result)
++    }, op_id@, kind, member@, now_ms, result) || (previous is None && result is None)
+ }
