@@ -1,0 +1,6 @@
+--- a/src/claim_member.rs
++++ b/src/claim_member.rs
+@@ -78,3 +78,2 @@
+         && owner.name == claim.claim_name
+-        && owner.uid == claim.claim_uid
+ }

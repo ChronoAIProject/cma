@@ -1,0 +1,7 @@
+--- a/src/pool_trace.rs
++++ b/src/pool_trace.rs
+@@ -111,3 +111,3 @@
+         match self {
+-            Self::RefusedStaleFence { observed_fence, .. } => Some(*observed_fence),
++            Self::RefusedStaleFence { held_fence, .. } => Some(*held_fence),
+             _ => None,

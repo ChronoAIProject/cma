@@ -2,6 +2,98 @@ use cma_sandbox_adapter::{native_pool_write, scheduling_classes, NATIVE_POOL_API
 use http::{Method, Request};
 
 #[test]
+fn pool_trace_retains_attempt_order_and_unanswered_tail() {
+    use cma_sandbox_adapter::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite::*};
+
+    let mut trace = PoolReconcileTrace::default();
+    assert_eq!(trace.writes_label(), "none");
+    let decision = PoolWriteDecision::Unchanged {
+        pool_uid: Some("retained".into()),
+    };
+    trace.pool = Some(decision.clone());
+
+    let status = |code| -> Result<(), kube::Error> {
+        Err(kube::Error::Api(Box::new(
+            kube::core::Status::failure("provider response", "Fixture").with_code(code),
+        )))
+    };
+    trace.create_sent(NetworkPolicyCreate);
+    trace.create_answered(NetworkPolicyCreate, &status(408));
+    trace.create_sent(TemplateCreate);
+    trace.create_answered(TemplateCreate, &status(503));
+    trace.create_answered::<()>(
+        TemplateCreate,
+        &Err(kube::Error::Service(
+            std::io::Error::other("reply lost").into(),
+        )),
+    );
+    trace.create_answered(NetworkPolicyCreate, &Ok(()));
+    assert_eq!(
+        trace.creates_unanswered,
+        [NetworkPolicyCreate, TemplateCreate]
+    );
+    trace.create_answered(TemplateCreate, &status(499));
+    trace.create_sent(PoolCreate);
+    trace.create_answered(PoolCreate, &Ok(()));
+    trace.writes_attempted.push(PoolPatch);
+
+    assert_eq!(trace.creates_unanswered, [NetworkPolicyCreate]);
+    assert_eq!(
+        trace.writes_attempted,
+        [NetworkPolicyCreate, TemplateCreate, PoolCreate, PoolPatch]
+    );
+    assert_eq!(
+        trace.writes_label(),
+        "networkpolicy_create,template_create,pool_create,pool_patch"
+    );
+    assert_eq!(trace.pool, Some(decision));
+}
+
+#[test]
+fn pool_trace_preserves_refusal_evidence_and_priority() {
+    use cma_sandbox_adapter::PoolWriteDecision;
+
+    let uid = Some("pool-original".to_owned());
+    let deleting = PoolWriteDecision::refusal(uid.clone(), true, 7, Some(11)).unwrap();
+    assert_eq!(
+        deleting,
+        PoolWriteDecision::RefusedDeleting {
+            pool_uid: uid.clone()
+        }
+    );
+    assert_eq!(deleting.as_str(), "refused_deleting");
+    assert_eq!(deleting.observed_fence(), None);
+    assert_eq!(deleting.pool_uid(), Some("pool-original"));
+
+    let stale = PoolWriteDecision::refusal(uid.clone(), false, 7, Some(11)).unwrap();
+    assert_eq!(
+        stale,
+        PoolWriteDecision::RefusedStaleFence {
+            pool_uid: uid.clone(),
+            held_fence: 7,
+            observed_fence: 11,
+        }
+    );
+    assert_eq!(stale.as_str(), "refused_stale_fence");
+    assert_eq!(stale.observed_fence(), Some(11));
+    assert_eq!(stale.pool_uid(), Some("pool-original"));
+    for observed in [None, Some(6), Some(7)] {
+        assert_eq!(
+            PoolWriteDecision::refusal(uid.clone(), false, 7, observed),
+            None
+        );
+    }
+    assert_eq!(
+        PoolWriteDecision::Unchanged { pool_uid: None }.as_str(),
+        "unchanged"
+    );
+    let written = PoolWriteDecision::Written { pool_uid: uid };
+    assert_eq!(written.as_str(), "written");
+    assert_eq!(written.pool_uid(), Some("pool-original"));
+    assert_eq!(written.observed_fence(), None);
+}
+
+#[test]
 fn native_retirement_rejects_foreign_and_changed_definitions_in_order() {
     use cma_sandbox_adapter::{
         verify_retirement_definition, ObservedRetirementDefinition, RetirementDefinition,
@@ -104,6 +196,72 @@ fn native_claim_checks_distinguish_each_authority_field() {
         Some(true),
         "different"
     ));
+}
+
+#[test]
+fn claim_member_authority_requires_live_identity_and_one_exact_controller() {
+    use cma_sandbox_adapter::{claim_member_owned, ClaimMemberIdentity};
+    use kube::api::DynamicObject;
+    use serde_json::{json, Value};
+
+    let member = json!({
+        "apiVersion": "agents.x-k8s.io/v1beta1",
+        "kind": "Sandbox",
+        "metadata": {
+            "namespace": "test",
+            "name": "member",
+            "uid": "member-uid",
+            "resourceVersion": "16",
+            "ownerReferences": [{
+                "apiVersion": "extensions.agents.x-k8s.io/v1beta1",
+                "kind": "SandboxClaim",
+                "controller": true,
+                "name": "claim",
+                "uid": "claim-uid"
+            }]
+        }
+    });
+    let accepted = |value: Value| {
+        let member: DynamicObject = serde_json::from_value(value).unwrap();
+        claim_member_owned(
+            &member,
+            ClaimMemberIdentity {
+                namespace: "test",
+                member_name: Some("member"),
+                claim_name: "claim",
+                claim_uid: "claim-uid",
+            },
+        )
+    };
+    assert!(accepted(member.clone()));
+    for (path, wrong) in [
+        ("/metadata/namespace", json!("foreign")),
+        ("/metadata/name", json!("another-member")),
+        ("/metadata/uid", Value::Null),
+        ("/metadata/resourceVersion", json!("")),
+        (
+            "/metadata/ownerReferences/0/apiVersion",
+            json!("agents.x-k8s.io/v1beta1"),
+        ),
+        ("/metadata/ownerReferences/0/kind", json!("Sandbox")),
+        ("/metadata/ownerReferences/0/controller", json!(false)),
+        ("/metadata/ownerReferences/0/name", json!("another-claim")),
+        ("/metadata/ownerReferences/0/uid", json!("another-uid")),
+        ("/metadata/ownerReferences", json!([])),
+    ] {
+        let mut observed = member.clone();
+        *observed.pointer_mut(path).unwrap() = wrong;
+        assert!(!accepted(observed), "{path}");
+    }
+    let mut terminating = member.clone();
+    terminating["metadata"]["deletionTimestamp"] = json!("2030-01-01T00:00:45Z");
+    assert!(!accepted(terminating));
+    let mut multiple = member.clone();
+    multiple["metadata"]["ownerReferences"] = json!([
+        member["metadata"]["ownerReferences"][0].clone(),
+        member["metadata"]["ownerReferences"][0].clone(),
+    ]);
+    assert!(!accepted(multiple));
 }
 
 #[tokio::test]

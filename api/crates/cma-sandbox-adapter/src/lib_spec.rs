@@ -1,3 +1,4 @@
+pub use claim_member::{claim_member_matches, claim_member_matches_rule, ObservedClaimMember};
 pub use fenced_delete::{delete_fence, delete_fence_rule};
 pub use kube_request_fields::{
     api_path_segment, first_api_segment, first_api_segment_rule, kube_request_verb, kube_resource_fields,

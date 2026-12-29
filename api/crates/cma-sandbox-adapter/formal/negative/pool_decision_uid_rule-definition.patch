@@ -1,0 +1,7 @@
+--- a/src/pool_trace_spec.rs
++++ b/src/pool_trace_spec.rs
+@@ -44,3 +44,3 @@
+     };
+-    result.is_some() == uid.is_some() && (result.is_some() ==> result->Some_0@ == uid->Some_0@)
++    result.is_none() || (uid.is_some() && result->Some_0@ == uid->Some_0@)
+ }

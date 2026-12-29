@@ -7,9 +7,9 @@ include!("retiring_pod_spec.rs");
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const RETIRING_POD_GRACE_SECONDS: u32 = 15;
 
-/// The sole owner reference reported for a Pod.
+/// The sole owner reference on an observed Kubernetes object.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub struct RetiringPodOwner<'a> {
+pub struct NativeOwnerReference<'a> {
     pub controller: Option<bool>,
     pub api_version: &'a str,
     pub kind: &'a str,
@@ -25,7 +25,7 @@ pub struct RetiringPodOwner<'a> {
 pub fn retiring_pod_matches(
     namespace: Option<&str>,
     name: &str,
-    owner: Option<RetiringPodOwner<'_>>,
+    owner: Option<NativeOwnerReference<'_>>,
     member_namespace: &str,
     member_name: &str,
     member_uid: &str,

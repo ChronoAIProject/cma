@@ -3,7 +3,7 @@ verus! {
 pub open spec fn retiring_pod_matches_rule(
     namespace: Option<&str>,
     name: &str,
-    owner: Option<RetiringPodOwner<'_>>,
+    owner: Option<NativeOwnerReference<'_>>,
     member_namespace: &str,
     member_name: &str,
     member_uid: &str,

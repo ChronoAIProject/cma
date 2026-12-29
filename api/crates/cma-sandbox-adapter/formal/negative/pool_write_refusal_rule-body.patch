@@ -1,0 +1,7 @@
+--- a/src/pool_trace.rs
++++ b/src/pool_trace.rs
+@@ -65,3 +65,3 @@
+     ) -> Option<Self> {
+-        if deleting {
++        if deleting && observed_fence.is_none() {
+             return Some(Self::RefusedDeleting { pool_uid });

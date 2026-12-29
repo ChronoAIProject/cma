@@ -1,0 +1,7 @@
+--- a/src/pool_trace.rs
++++ b/src/pool_trace.rs
+@@ -140,3 +140,3 @@
+         self.writes_attempted.push(create);
+-        self.creates_unanswered.push(create);
++        self.creates_unanswered.push(ProviderWrite::PoolPatch);
+     }
