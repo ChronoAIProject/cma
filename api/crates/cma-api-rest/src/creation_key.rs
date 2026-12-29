@@ -84,7 +84,7 @@ pub fn parse_creation_day(day: &[u8]) -> Option<u32> {
         proof! {
             day_places_bound(end as nat);
             let next = day@.take(end as int + 1);
-            assert(next.drop_last() =~= day@.take(end as int));
+            vstd::assert_seqs_equal!(next.drop_last() == day@.take(end as int));
             assert(next.last() == day@[end as int]);
             reveal_with_fuel(decimal_day_value, 2);
             reveal_with_fuel(day_places, 2);
@@ -93,7 +93,7 @@ pub fn parse_creation_day(day: &[u8]) -> Option<u32> {
         end += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(day@.take(end as int) =~= day@); }
+    proof! { vstd::assert_seqs_equal!(day@.take(end as int) == day@); }
     if value > u32::MAX as u64 {
         return None;
     }
