@@ -127,7 +127,13 @@ fn initialize_request(
 
 #[tokio::test]
 async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
-    let runtime = RecoveryFixture::new().await;
+    let mut runtime = RecoveryFixture::unstarted();
+    // This test drives checkout cleanup itself. Keep the background sweep
+    // from writing into the fixture while its directory is being removed.
+    #[cfg(target_os = "linux")]
+    let _paused_sweep =
+        crate::supervisor::Supervisor::pause_workspace_sweep_for_test(&runtime.config.home);
+    runtime.restart().await;
     runtime.bootstrap().await;
     let home = &runtime.config.home;
     let source = fixture(home);
