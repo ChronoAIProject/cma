@@ -1,7 +1,13 @@
 --- a/src/media_rules_spec.rs
 +++ b/src/media_rules_spec.rs
-@@ -6,3 +6,3 @@
+@@ -6,7 +6,7 @@
      &&& (result == Some(NativeFormat::Spreadsheet)) == (extension@ == "xlsx"@)
 -    &&& (result == Some(NativeFormat::Csv)) == (extension@ == "csv"@)
 +    &&& (result == Some(NativeFormat::Csv)) ==> (extension@ == "csv"@)
      &&& (result == Some(NativeFormat::Zip)) == (extension@ == "zip"@)
+     &&& (result == Some(NativeFormat::Json)) == (extension@ == "json"@)
+-    &&& (result is None) == (extension@ != "docx"@ && extension@ != "xlsx"@
+-        && extension@ != "csv"@ && extension@ != "zip"@ && extension@ != "json"@)
++    &&& extension@ != "csv"@ ==> ((result is None) == (extension@ != "docx"@ && extension@ != "xlsx"@
++        && extension@ != "zip"@ && extension@ != "json"@))
+ }
