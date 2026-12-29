@@ -181,3 +181,180 @@ async fn effect_reservation_requires_exact_work_and_a_live_deadline() {
     tokio::time::advance(Duration::from_secs(30)).await;
     assert_eq!(admitted.check(&bot), Err(BotError::Conflict));
 }
+
+#[tokio::test]
+async fn provider_observations_require_exact_bot_route_and_inventory() {
+    use cma_gateway::gateway::nyxid::{NyxidClient, Route};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let api = Arc::new(Mutex::new(json!({
+        "id":"bot-provider", "user_id":"member-id", "platform":"telegram",
+        "platform_bot_username":"fixture", "is_active":true,
+    })));
+    let server = tokio::spawn({
+        let api = api.clone();
+        async move {
+            axum::serve(
+                listener,
+                Router::new()
+                    .fallback(|State(value): State<Arc<Mutex<Value>>>| async move {
+                        Json(value.lock().unwrap().clone())
+                    })
+                    .with_state(api),
+            )
+            .await
+            .unwrap();
+        }
+    });
+    let client = NyxidClient {
+        http: reqwest::Client::new(),
+        base,
+    };
+    let mut bot = bot();
+    bot.request.external_bot_id = "bot-provider".into();
+    assert_eq!(
+        client.bot("fixture-grant", &bot).await.unwrap().id,
+        "bot-provider"
+    );
+    api.lock().unwrap()["user_id"] = "other".into();
+    assert!(matches!(
+        client.bot("fixture-grant", &bot).await,
+        Err(BotError::Forbidden)
+    ));
+    let route_doc = json!({
+        "id":"route-fixture", "channel_bot_id":"bot-provider", "platform":"telegram-new",
+        "agent_api_key_id":"key-fixture", "platform_conversation_id":"*",
+        "default_agent":true, "is_active":true,
+    });
+    let route: Route = serde_json::from_value(route_doc.clone()).unwrap();
+    let keys = ["key-fixture".into()];
+    assert_eq!(route.require(&bot, &keys), Ok(()));
+    assert_eq!(
+        route.require(&bot, &["key-other".into()]),
+        Err(BotError::Invalid(
+            "route ownership or routing conflicts with this bot".into()
+        ))
+    );
+    *api.lock().unwrap() = json!({"conversations":[route_doc], "total":1});
+    assert_eq!(
+        client.routes("fixture-grant").await.unwrap()[0].id,
+        "route-fixture"
+    );
+    api.lock().unwrap()["total"] = 2.into();
+    assert!(matches!(
+        client.routes("fixture-grant").await,
+        Err(BotError::Unavailable)
+    ));
+    let items = (0..=1000)
+        .map(|i| {
+            let mut row = route_doc.clone();
+            row["id"] = format!("route-{i}").into();
+            row
+        })
+        .collect::<Vec<_>>();
+    *api.lock().unwrap() = json!({"conversations":&items[..1000], "total":1000});
+    assert_eq!(client.routes("fixture-grant").await.unwrap().len(), 1000);
+    *api.lock().unwrap() = json!({"conversations":items, "total":1001});
+    assert!(matches!(
+        client.routes("fixture-grant").await,
+        Err(BotError::Unavailable)
+    ));
+    server.abort();
+}
+
+#[tokio::test]
+async fn provider_key_observation_requires_exact_owner_and_route_custody() {
+    use cma_gateway::gateway::nyxid::NyxidClient;
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let key = json!({
+        "id":"key-fixture", "name":"cma:bot:bot_fixture:route:1","is_active":true,
+        "scopes":"proxy read","allowed_service_ids":[],"allowed_node_ids":[],
+        "allow_all_services":false,"allow_all_nodes":false,
+        "credential_source":{"type":"personal"},"platform":"generic",
+        "purpose":"general","scheduled_write_enabled":false
+    });
+    let api = Arc::new(Mutex::new(key.clone()));
+    let server = tokio::spawn({
+        let api = api.clone();
+        async move {
+            axum::serve(
+                listener,
+                Router::new()
+                    .fallback(|State(value): State<Arc<Mutex<Value>>>| async move {
+                        Json(value.lock().unwrap().clone())
+                    })
+                    .with_state(api),
+            )
+            .await
+            .unwrap();
+        }
+    });
+    let client = NyxidClient {
+        http: reqwest::Client::new(),
+        base,
+    };
+    let bot = bot();
+    assert_eq!(
+        client
+            .owned_key("fixture", &bot, "key-fixture")
+            .await
+            .unwrap()
+            .id,
+        "key-fixture"
+    );
+    for (field, wrong) in [
+        (
+            "credential_source",
+            json!({"type":"org","org_id":"member-id"}),
+        ),
+        ("scopes", json!("proxy write")),
+        ("allow_all_services", json!(true)),
+        ("allow_all_nodes", json!(true)),
+        ("allow_auto_connected_services", json!(true)),
+        ("allowed_service_ids", json!(["service-fixture"])),
+        ("allowed_node_ids", json!(["node-fixture"])),
+        ("platform", json!("telegram")),
+        ("purpose", json!("other")),
+        ("scheduled_write_enabled", json!(true)),
+        ("bindings_count", json!(1)),
+    ] {
+        let mut invalid = key.clone();
+        invalid[field] = wrong;
+        *api.lock().unwrap() = invalid;
+        assert!(
+            matches!(
+                client.owned_key("fixture", &bot, "key-fixture").await,
+                Err(BotError::Forbidden)
+            ),
+            "{field}"
+        );
+    }
+    server.abort();
+}
+
+#[test]
+fn provider_key_expiry_rejects_fractional_changes_before_bson_rounding() {
+    use cma_gateway::gateway::keys::matches_expiry;
+
+    let requested = "2026-10-23T01:35:42Z";
+    assert!(matches_expiry(
+        Some("2026-10-23T09:35:42.000000000+08:00"),
+        requested
+    ));
+    assert!(!matches_expiry(
+        Some("2026-10-23T01:35:42.000000001Z"),
+        requested
+    ));
+    assert!(!matches_expiry(
+        Some("2026-10-23T01:35:42.0000000001Z"),
+        requested
+    ));
+    assert!(!matches_expiry(
+        Some("2026-10-23T01:35:42+01:00"),
+        requested
+    ));
+    assert!(!matches_expiry(None, requested));
+}

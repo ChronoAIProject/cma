@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -44,3 +44,3 @@
+@@ -45,3 +45,3 @@
  pub fn sampled_identity(identity: u128) -> bool {
 -    identity % 16 == 0
 +    identity % 8 == 0

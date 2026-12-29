@@ -1,0 +1,45 @@
+verus! {
+
+pub open spec fn key_custody_rule(policy: KeyPolicy, result: bool) -> bool {
+    let needs_route_constraints = policy.route_key ==> (
+        policy.services == 0 && policy.nodes == 0 && match policy.platform {
+            Some(tag) => tag@ == "generic"@,
+            None => false,
+        });
+    let excessive = policy.all_services || policy.all_nodes || policy.auto_connected_services
+        || policy.scheduled_write || policy.bindings != 0;
+    let authorized = policy.owner_matches && policy.scope@ == "proxy read"@
+        && policy.purpose@ == "general"@ && policy.exact_node_ids;
+    result == (authorized && !excessive && needs_route_constraints)
+}
+
+pub open spec fn provider_bot_rule(expected_bot: &str, expected_owner: &str, seen_bot: &str, seen_owner: &str, active: bool, platform: &str, result: bool) -> bool {
+    result == !(expected_bot@ != seen_bot@ || expected_owner@ != seen_owner@ || !active
+        || (platform@ != "telegram"@ && platform@ != "telegram-new"@))
+}
+
+pub open spec fn exact_route_rule(expected_bot: &str, seen_bot: Option<&str>, platform: &str, uses_held_key: bool, conversation: &str, default_agent: bool, result: bool) -> bool {
+    let identified = match seen_bot { Some(id) => id@ == expected_bot@, None => false };
+    let default_route = conversation@ == "*"@ && default_agent;
+    result == (identified && uses_held_key && default_route
+        && (platform@ == "telegram"@ || platform@ == "telegram-new"@))
+}
+
+pub open spec fn inventory_rule(total: u64, count: usize, result: bool) -> bool {
+    result == (count as int == total as int && count <= 1_000)
+}
+
+pub open spec fn decimal_prefix(bytes: Seq<u8>, end: int) -> bool {
+    forall |i: int| 0 <= i < end ==> b'0' <= #[trigger] bytes[i] <= b'9'
+}
+
+pub open spec fn fraction_end(bytes: Seq<u8>, end: int) -> bool {
+    end == bytes.len() || (0 <= end < bytes.len() && !(b'0' <= bytes[end] <= b'9'))
+}
+
+pub open spec fn expires_at_fraction_rule(bytes: Seq<u8>, result: bool) -> bool {
+    result == !(exists |i: int| 0 <= i < bytes.len() && decimal_prefix(bytes, i)
+        && b'0' < bytes[i] <= b'9')
+}
+
+}

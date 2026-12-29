@@ -1,0 +1,6 @@
+--- a/src/rules/transport.rs
++++ b/src/rules/transport.rs
+@@ -27,3 +27,2 @@
+         && !policy.all_services
+-        && !policy.all_nodes
+         && !policy.auto_connected_services

@@ -1,5 +1,6 @@
 //! Owner-only channel metadata and bounded route mutations.
 use super::EffectAdmission;
+use crate::rules::transport::{exact_provider_route, inventory_complete, provider_bot_matches};
 use cma_am_auth::auth::{keys::valid_provider_key_id, provider_http::read_json};
 use layer2_core::bots::{Bot, BotError};
 use reqwest::{Client, Method};
@@ -64,17 +65,19 @@ impl NyxidClient {
                 None,
             )
             .await?;
-        if result.id != bot.request.external_bot_id
-            || result.user_id != bot.owner.as_str()
-            || !result.is_active
-            || !matches!(result.platform.as_str(), "telegram" | "telegram-new")
-        {
+        if !provider_bot_matches(
+            &bot.request.external_bot_id,
+            bot.owner.as_str(),
+            &result.id,
+            &result.user_id,
+            result.is_active,
+            &result.platform,
+        ) {
             return Err(BotError::Forbidden);
         }
         Ok(result)
     }
-    #[allow(dead_code)] // Used by the route cleanup/reconciliation worker.
-                        // formal: no decision — Forward the token to the complete route inventory path.
+    // formal: no decision — Forward the token to the complete route inventory path.
     pub async fn routes(&self, token: &str) -> Result<Vec<Route>, BotError> {
         self.routes_at(token, "/api/v1/channel-conversations").await
     }
@@ -236,12 +239,14 @@ impl NyxidClient {
 impl Route {
     pub fn require(&self, bot: &Bot, keys: &[String]) -> Result<(), BotError> {
         identifier(&self.id)?;
-        if self.channel_bot_id.as_deref() != Some(&bot.request.external_bot_id)
-            || !matches!(self.platform.as_str(), "telegram" | "telegram-new")
-            || !keys.contains(&self.agent_api_key_id)
-            || self.platform_conversation_id != "*"
-            || !self.default_agent
-        {
+        if !exact_provider_route(
+            &bot.request.external_bot_id,
+            self.channel_bot_id.as_deref(),
+            &self.platform,
+            keys.contains(&self.agent_api_key_id),
+            &self.platform_conversation_id,
+            self.default_agent,
+        ) {
             return Err(BotError::Invalid(
                 "route ownership or routing conflicts with this bot".into(),
             ));
@@ -264,7 +269,7 @@ pub(super) fn complete<'a>(total: u64, ids: impl Iterator<Item = &'a str>) -> Re
             return Err(BotError::Unavailable);
         }
     }
-    if total as usize != seen.len() || total > 1000 {
+    if !inventory_complete(total, seen.len()) {
         Err(BotError::Unavailable)
     } else {
         Ok(())

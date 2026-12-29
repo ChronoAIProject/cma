@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -11,3 +11,3 @@
+@@ -12,3 +12,3 @@
      match current.checked_add(amount) {
 -        Some(next) if next <= limit => Some(next),
 +        Some(next) if next < limit => Some(next),

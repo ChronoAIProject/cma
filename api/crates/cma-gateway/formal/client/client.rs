@@ -216,3 +216,56 @@ pub fn check_delegated_route(method_get: bool, method_post: bool, method_put: bo
 }
 
 }
+
+verus! {
+
+pub fn check_key_custody() {
+    use cma_gateway::transport::key_custody_allowed;
+    // Use explicit observations to witness the exact owner and route-key distinction.
+    let personal = key_custody_allowed(cma_gateway::transport::KeyPolicy {
+        owner_matches: true, scope: "proxy read", all_services: false, all_nodes: false,
+        auto_connected_services: false, exact_node_ids: true, purpose: "general", scheduled_write: false,
+        bindings: 0, route_key: true, services: 0, nodes: 0, platform: Some("generic"),
+    });
+    let foreign = key_custody_allowed(cma_gateway::transport::KeyPolicy {
+        owner_matches: false, scope: "proxy read", all_services: false, all_nodes: false,
+        auto_connected_services: false, exact_node_ids: true, purpose: "general", scheduled_write: false,
+        bindings: 0, route_key: true, services: 0, nodes: 0, platform: Some("generic"),
+    });
+    let route_grants = key_custody_allowed(cma_gateway::transport::KeyPolicy {
+        owner_matches: true, scope: "proxy read", all_services: false, all_nodes: false,
+        auto_connected_services: false, exact_node_ids: true, purpose: "general", scheduled_write: false,
+        bindings: 0, route_key: true, services: 1, nodes: 0, platform: Some("generic"),
+    });
+    assert(personal && !foreign && !route_grants); // checks key_custody_rule with check_key_custody in observed_binding::provider_key_observation_requires_exact_owner_and_route_custody
+}
+
+pub fn check_provider_bot(expected: &str, owner: &str, bot: &str, seen: &str, active: bool, platform: &str) {
+    let result = cma_gateway::transport::provider_bot_matches(expected, owner, bot, seen, active, platform);
+    let ghost match_ = expected@ == bot@ && owner@ == seen@ && active
+        && (platform@ == "telegram"@ || platform@ == "telegram-new"@);
+    assert(result == match_); // checks provider_bot_rule with check_provider_bot in observed_binding::provider_observations_require_exact_bot_route_and_inventory
+}
+
+pub fn check_provider_route(expected: &str, observed: Option<&str>, platform: &str, holds: bool, scope: &str, default: bool) {
+    let result = cma_gateway::transport::exact_provider_route(expected, observed, platform, holds, scope, default);
+    let ghost bot = match observed { Some(seen) => seen@ == expected@, None => false };
+    let ghost expected = bot && default && holds && scope@ == "*"@ && (platform@ == "telegram"@ || platform@ == "telegram-new"@);
+    assert(result == expected); // checks exact_route_rule with check_provider_route in observed_binding::provider_observations_require_exact_bot_route_and_inventory
+}
+
+pub fn check_inventory(total: u64, count: usize) {
+    let result = cma_gateway::transport::inventory_complete(total, count);
+    assert(result == (total <= 1000 && total as int == count as int)); // checks inventory_rule with check_inventory in observed_binding::provider_observations_require_exact_bot_route_and_inventory
+}
+
+pub fn check_key_expiry_fraction(bytes: &[u8]) {
+    let actual = cma_gateway::transport::whole_second_fraction(bytes);
+    let ghost all_zero = forall |i: int| 0 <= i < bytes.len()
+        && cma_gateway::transport::decimal_prefix(bytes@, i)
+        && b'0' <= #[trigger] bytes@[i] <= b'9' ==> bytes@[i] == b'0';
+    assert(actual == all_zero); // checks expires_at_fraction_rule with check_key_expiry_fraction in observed_binding::provider_key_expiry_rejects_fractional_changes_before_bson_rounding
+
+}
+
+}

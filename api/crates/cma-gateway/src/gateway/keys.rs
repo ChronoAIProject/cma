@@ -2,6 +2,7 @@ use super::{
     nyxid::{complete, identifier, NyxidClient},
     EffectAdmission,
 };
+use crate::rules::transport::{key_custody_allowed, whole_second_fraction, KeyPolicy};
 use layer2_core::bots::{Bot, BotError, BotKeyRef, BotKeyRole};
 use reqwest::Method;
 use serde::Deserialize;
@@ -38,12 +39,10 @@ pub fn matches_expiry(observed: Option<&str>, requested: &str) -> bool {
     };
     // Bot creation sends whole seconds. Refuse any fractional change before
     // BSON's millisecond parser can truncate it, but accept equivalent offsets.
-    if observed.split_once('.').is_some_and(|(_, fraction)| {
-        fraction
-            .bytes()
-            .take_while(u8::is_ascii_digit)
-            .any(|digit| digit != b'0')
-    }) {
+    if observed
+        .split_once('.')
+        .is_some_and(|(_, fraction)| !whole_second_fraction(fraction.as_bytes()))
+    {
         return false;
     }
     match (
@@ -82,29 +81,34 @@ impl Key {
     fn require(&self, bot: &Bot) -> Result<BotKeyRole, BotError> {
         identifier(&self.id)?;
         let role = role(bot, &self.name).ok_or(BotError::Forbidden)?;
-        if !cma_am_auth::auth::keys::owner_matches(&self.credential_source, &bot.resource_owner())
-            || self.scopes != "proxy read"
-            || self.allow_all_services
-            || self.allow_all_nodes
-            || self.allow_auto_connected_services
-            || self
-                .allowed_node_ids
-                .iter()
-                .any(|id| identifier(id).is_err())
-            || self
+        let exact_node_ids = self
+            .allowed_node_ids
+            .iter()
+            .all(|id| identifier(id).is_ok())
+            && self
                 .allowed_node_ids
                 .iter()
                 .collect::<std::collections::BTreeSet<_>>()
                 .len()
-                != self.allowed_node_ids.len()
-            || self.purpose != "general"
-            || self.scheduled_write_enabled
-            || self.bindings_count != 0
-            || (role == BotKeyRole::Route
-                && (!self.allowed_service_ids.is_empty()
-                    || !self.allowed_node_ids.is_empty()
-                    || self.platform.as_deref() != Some("generic")))
-        {
+                == self.allowed_node_ids.len();
+        if !key_custody_allowed(KeyPolicy {
+            owner_matches: cma_am_auth::auth::keys::owner_matches(
+                &self.credential_source,
+                &bot.resource_owner(),
+            ),
+            scope: &self.scopes,
+            all_services: self.allow_all_services,
+            all_nodes: self.allow_all_nodes,
+            auto_connected_services: self.allow_auto_connected_services,
+            exact_node_ids,
+            purpose: &self.purpose,
+            scheduled_write: self.scheduled_write_enabled,
+            bindings: self.bindings_count,
+            route_key: role == BotKeyRole::Route,
+            services: self.allowed_service_ids.len(),
+            nodes: self.allowed_node_ids.len(),
+            platform: self.platform.as_deref(),
+        }) {
             return Err(BotError::Forbidden);
         }
         Ok(role)

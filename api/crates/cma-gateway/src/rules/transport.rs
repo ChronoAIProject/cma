@@ -1,0 +1,104 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("transport_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct KeyPolicy<'a> {
+    pub owner_matches: bool,
+    pub scope: &'a str,
+    pub all_services: bool,
+    pub all_nodes: bool,
+    pub auto_connected_services: bool,
+    pub exact_node_ids: bool,
+    pub purpose: &'a str,
+    pub scheduled_write: bool,
+    pub bindings: u64,
+    pub route_key: bool,
+    pub services: usize,
+    pub nodes: usize,
+    pub platform: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures key_custody_rule(policy, result)))]
+pub fn key_custody_allowed(policy: KeyPolicy<'_>) -> bool {
+    let base = policy.owner_matches
+        && policy.scope == "proxy read"
+        && !policy.all_services
+        && !policy.all_nodes
+        && !policy.auto_connected_services
+        && policy.exact_node_ids
+        && policy.purpose == "general"
+        && !policy.scheduled_write
+        && policy.bindings == 0;
+    base && (!policy.route_key
+        || (policy.services == 0
+            && policy.nodes == 0
+            && crate::response_text::matches_reply_tag(policy.platform, "generic")))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_bot_rule(expected_bot, expected_owner, seen_bot, seen_owner, active, platform, result)))]
+pub fn provider_bot_matches(
+    expected_bot: &str,
+    expected_owner: &str,
+    seen_bot: &str,
+    seen_owner: &str,
+    active: bool,
+    platform: &str,
+) -> bool {
+    active
+        && seen_bot == expected_bot
+        && seen_owner == expected_owner
+        && (platform == "telegram" || platform == "telegram-new")
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures exact_route_rule(expected_bot, seen_bot, platform, uses_held_key, conversation, default_agent, result)))]
+pub fn exact_provider_route(
+    expected_bot: &str,
+    seen_bot: Option<&str>,
+    platform: &str,
+    uses_held_key: bool,
+    conversation: &str,
+    default_agent: bool,
+) -> bool {
+    crate::response_text::matches_reply_tag(seen_bot, expected_bot)
+        && (platform == "telegram" || platform == "telegram-new")
+        && uses_held_key
+        && conversation == "*"
+        && default_agent
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inventory_rule(total, count, result)))]
+pub fn inventory_complete(total: u64, count: usize) -> bool {
+    total <= 1_000 && total as usize == count
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expires_at_fraction_rule(bytes@, result)))]
+pub fn whole_second_fraction(bytes: &[u8]) -> bool {
+    let mut end = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant end <= bytes.len(),
+            forall |i: int| 0 <= i < end ==> bytes@[i] == b'0',
+        decreases bytes.len() - end
+    ))]
+    while end < bytes.len() {
+        let byte = bytes[end];
+        if !(b'0'..=b'9').contains(&byte) {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(fraction_end(bytes@, end as int)); }
+            return true;
+        }
+        if byte != b'0' {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(decimal_prefix(bytes@, end as int));
+                assert(!expires_at_fraction_rule(bytes@, true));
+            }
+            return false;
+        }
+        end += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(fraction_end(bytes@, end as int)); }
+    true
+}
