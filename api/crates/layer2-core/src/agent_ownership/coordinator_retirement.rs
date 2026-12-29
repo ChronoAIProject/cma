@@ -2,6 +2,7 @@ use super::*;
 use crate::agent_ownership::{
     authority::CleanupState, RetirementIntent, Settlement, PROTOCOL_VERSION,
 };
+use cma_operation_runner::ownership::{successor_observation, SuccessorObservation};
 use layer3_adapter::owner_protocol::ReceiverPauseLookup;
 use std::future::Future;
 
@@ -138,28 +139,28 @@ impl OwnershipCoordinator {
         }
     }
 
+    // formal: blocked — The async store read supplies the observed owner, then the runner validates its epoch and lease. | newer_observation_settles_without_ack_or_old_release_and_rejects_bad_identity
     async fn observe_successor(
         &self,
         authority: &Authority,
     ) -> Result<Option<Settlement>, OwnershipError> {
-        let Some(owner) = self.store.owner(&authority.token.agent_id).await? else {
-            return Ok(None);
-        };
-        if owner.token.agent_id != authority.token.agent_id
-            || owner.token.instance_id.is_empty()
-            || owner.token.protocol != PROTOCOL_VERSION
-            || owner.token.epoch == 0
-            || owner.expires_at_ms <= 0
-        {
-            return Err(OwnershipError::Invalid(
+        let observed = self.store.owner(&authority.token.agent_id).await?;
+        match successor_observation(
+            authority.token.agent_id.as_str(),
+            authority.token.epoch,
+            PROTOCOL_VERSION,
+            observed
+                .as_ref()
+                .map(|lease| (lease.token.identity(), lease.expires_at_ms)),
+        ) {
+            SuccessorObservation::Retain => Ok(None),
+            SuccessorObservation::Invalid => Err(OwnershipError::Invalid(
                 "invalid successor observation".into(),
-            ));
+            )),
+            SuccessorObservation::Superseded(newer_epoch) => {
+                Ok(Some(Settlement::Superseded { newer_epoch }))
+            }
         }
-        Ok(
-            (owner.token.epoch > authority.token.epoch).then_some(Settlement::Superseded {
-                newer_epoch: owner.token.epoch,
-            }),
-        )
     }
 
     pub(super) async fn exact_slot(&self, authority: &Arc<Authority>) -> bool {

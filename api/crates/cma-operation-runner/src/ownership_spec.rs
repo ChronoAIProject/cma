@@ -112,4 +112,19 @@ pub open spec fn acquisition_publication_result<Deadline>(
     }
 }
 
+pub open spec fn successor_observation_result(
+    agent_id: &str, retained_epoch: u64, protocol: u32,
+    observed: Option<(OwnerIdentity<'_>, i64)>, result: SuccessorObservation,
+) -> bool {
+    let admissible = observed matches Some((owner, expiry))
+        && owner.agent_id@ == agent_id@ && owner.instance_id@.len() > 0
+        && owner.protocol == protocol && owner.epoch > 0 && expiry > 0;
+    let replacement = observed matches Some((owner, _)) && owner.epoch > retained_epoch;
+    &&& (result is Invalid <==> observed is Some && !admissible)
+    &&& (result is Superseded <==> admissible && replacement)
+    &&& (result is Retain <==> observed is None || (admissible && !replacement))
+    &&& (result matches SuccessorObservation::Superseded(epoch) ==>
+        (observed matches Some((owner, _)) && owner.epoch == epoch))
+}
+
 }

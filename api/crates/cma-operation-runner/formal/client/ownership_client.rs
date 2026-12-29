@@ -153,4 +153,19 @@ pub fn check_acquisition_publication<Deadline>(
     assert(decision is Ok ==> facts.heartbeat_confirmed && facts.coordinator_healthy);
 }
 
+pub fn check_successor_observation(owner: OwnerIdentity<'_>, observed_epoch: u64, retained: u64) {
+    let recorded = OwnerIdentity { instance_id: "member", epoch: 6, ..owner };
+    proof { reveal_strlit("member"); }
+    let same = successor_observation(owner.agent_id, 6, owner.protocol, Some((recorded, 1)));
+    assert(same is Retain); // checks successor_observation_result with check_successor_observation in ownership::successor_requires_valid_exact_newer_evidence
+    let newer = successor_observation(owner.agent_id, 5, owner.protocol, Some((recorded, 1)));
+    assert(newer == SuccessorObservation::Superseded(6));
+    let invalid = successor_observation(owner.agent_id, 5, owner.protocol, Some((recorded, 0)));
+    assert(invalid is Invalid);
+    let observed = OwnerIdentity { epoch: observed_epoch, ..recorded };
+    let decision = successor_observation(owner.agent_id, retained, owner.protocol, Some((observed, 1)));
+    assert(decision matches SuccessorObservation::Superseded(epoch) ==>
+        epoch == observed_epoch && epoch > retained);
+}
+
 }

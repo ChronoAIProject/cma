@@ -5,7 +5,8 @@ use cma_operation_runner::ownership::{
     OwnerRenewalGate, RenewalAdmission, RenewalMemberState, RenewalReceipt,
 };
 use cma_operation_runner::ownership::{
-    acquisition_publication, AcquisitionPublicationFacts, AcquisitionRefusal,
+    acquisition_publication, successor_observation, AcquisitionPublicationFacts,
+    AcquisitionRefusal, SuccessorObservation,
 };
 
 #[test]
@@ -246,4 +247,53 @@ fn acquisition_publication_reports_the_first_refusal() {
         acquisition_publication::<u64>(None, facts),
         Err(UnconfirmedDeadline)
     );
+}
+
+#[test]
+fn successor_requires_valid_exact_newer_evidence() {
+    use SuccessorObservation::{Invalid, Retain, Superseded};
+
+    let owner = OwnerIdentity {
+        agent_id: "agent-a",
+        instance_id: "manager-new",
+        epoch: 6,
+        protocol: 1,
+    };
+    assert_eq!(successor_observation("agent-a", 6, 1, None), Retain);
+    assert_eq!(
+        successor_observation("agent-a", 7, 1, Some((owner, 1))),
+        Retain
+    );
+    assert_eq!(
+        successor_observation("agent-a", 6, 1, Some((owner, 1))),
+        Retain
+    );
+    assert_eq!(
+        successor_observation("agent-a", 5, 1, Some((owner, 1))),
+        Superseded(6)
+    );
+    assert_eq!(
+        successor_observation("agent-a", 7, 1, Some((owner, 0))),
+        Invalid
+    );
+    for invalid in [
+        OwnerIdentity {
+            agent_id: "agent-b",
+            ..owner
+        },
+        OwnerIdentity {
+            instance_id: "",
+            ..owner
+        },
+        OwnerIdentity { epoch: 0, ..owner },
+        OwnerIdentity {
+            protocol: 2,
+            ..owner
+        },
+    ] {
+        assert_eq!(
+            successor_observation("agent-a", 7, 1, Some((invalid, 1))),
+            Invalid
+        );
+    }
 }

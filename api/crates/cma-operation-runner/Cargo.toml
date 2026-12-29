@@ -280,6 +280,11 @@ items = [
     "ownership::RenewalReceipt::Accepted",
     "ownership::RenewalReceipt::InvalidDeadline",
     "ownership::RenewalReceipt::WrongOwner",
+    "ownership::SuccessorObservation",
+    "ownership::SuccessorObservation::Invalid",
+    "ownership::SuccessorObservation::Retain",
+    "ownership::SuccessorObservation::Superseded",
+    "ownership::SuccessorObservation::Superseded::0",
     "ownership::acquired_custody",
     "ownership::acquisition_identity_matches",
     "ownership::acquisition_is_newer",
@@ -291,6 +296,7 @@ items = [
     "ownership::renewal_lifetime_ms",
     "ownership::renewal_receipt",
     "ownership::same_owner",
+    "ownership::successor_observation",
 ]
 
 [[package.metadata.cma.does_not]]

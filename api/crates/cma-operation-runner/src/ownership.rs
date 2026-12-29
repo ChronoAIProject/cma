@@ -273,3 +273,37 @@ pub fn acquisition_publication<Deadline>(
         Ok(until)
     }
 }
+
+/// Evidence of a durable successor during retirement of a retained owner.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SuccessorObservation {
+    Retain,
+    Invalid,
+    Superseded(u64),
+}
+
+// Rule — Missing or equal-or-older valid custody retains the old owner. A present invalid record refuses before checking replacement. An exact valid successor supplies its strictly newer epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures successor_observation_result(agent_id, retained_epoch, protocol, observed, result)))]
+pub fn successor_observation(
+    agent_id: &str,
+    retained_epoch: u64,
+    protocol: u32,
+    observed: Option<(OwnerIdentity<'_>, i64)>,
+) -> SuccessorObservation {
+    let Some((owner, expires_at_ms)) = observed else {
+        return SuccessorObservation::Retain;
+    };
+    if owner.agent_id != agent_id
+        || owner.instance_id.is_empty()
+        || owner.protocol != protocol
+        || owner.epoch == 0
+        || expires_at_ms <= 0
+    {
+        SuccessorObservation::Invalid
+    } else if acquisition_is_newer(owner.epoch, retained_epoch) {
+        SuccessorObservation::Superseded(owner.epoch)
+    } else {
+        SuccessorObservation::Retain
+    }
+}
