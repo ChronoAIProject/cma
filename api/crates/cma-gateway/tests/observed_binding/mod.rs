@@ -436,6 +436,98 @@ async fn active_route_reports_the_first_retained_or_foreign_refusal() {
 }
 
 #[tokio::test]
+async fn route_creation_refuses_active_same_bot_before_posting() {
+    use cma_gateway::gateway::nyxid::NyxidClient;
+
+    struct Provider {
+        inventory: Value,
+        created: Value,
+        posts: Vec<Value>,
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let mut bot = bot();
+    bot.request.external_bot_id = "bot-fixture".into();
+    let expected_request = json!({
+        "channel_bot_id":"bot-fixture", "agent_api_key_id":"requested-key",
+        "platform_conversation_id":"*", "default_agent":true,
+    });
+    let created = json!({
+        "id":"new-route", "channel_bot_id":"bot-fixture", "platform":"telegram",
+        "agent_api_key_id":"requested-key", "platform_conversation_id":"*",
+        "default_agent":true, "is_active":true,
+    });
+    let mut inactive = created.clone();
+    inactive["id"] = "inactive-route".into();
+    inactive["is_active"] = false.into();
+    let mut unrelated = created.clone();
+    unrelated["id"] = "unrelated-route".into();
+    unrelated["channel_bot_id"] = "other-bot".into();
+    let mut unassigned = created.clone();
+    unassigned["id"] = "unassigned-route".into();
+    unassigned["channel_bot_id"] = Value::Null;
+    let mut existing = created.clone();
+    existing["id"] = "existing-route".into();
+    existing["platform"] = "other-platform".into();
+    let provider = Arc::new(Mutex::new(Provider {
+        inventory: json!({
+            "total":4, "conversations":[inactive, unrelated, unassigned, existing],
+        }),
+        created,
+        posts: Vec::new(),
+    }));
+    let app = Router::new()
+        .route(
+            "/api/v1/channel-conversations",
+            get(|State(state): State<Arc<Mutex<Provider>>>| async move {
+                Json(state.lock().unwrap().inventory.clone())
+            })
+            .post(
+                |State(state): State<Arc<Mutex<Provider>>>, Json(body): Json<Value>| async move {
+                    let mut state = state.lock().unwrap();
+                    state.posts.push(body);
+                    Json(state.created.clone())
+                },
+            ),
+        )
+        .with_state(provider.clone());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = NyxidClient {
+        http: reqwest::Client::new(),
+        base,
+    };
+    assert_eq!(
+        client
+            .create_route("fixture", &bot, "requested-key", None)
+            .await,
+        Err(BotError::Invalid(
+            "the selected external bot already has an active route".into()
+        ))
+    );
+    assert!(provider.lock().unwrap().posts.is_empty());
+    provider.lock().unwrap().inventory["conversations"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(3);
+    assert_eq!(
+        client
+            .create_route("fixture", &bot, "requested-key", None)
+            .await,
+        Err(BotError::Unavailable)
+    );
+    assert!(provider.lock().unwrap().posts.is_empty());
+    provider.lock().unwrap().inventory["total"] = 3.into();
+    assert_eq!(
+        client
+            .create_route("fixture", &bot, "requested-key", None)
+            .await,
+        Ok("new-route".into())
+    );
+    assert_eq!(provider.lock().unwrap().posts, [expected_request]);
+    server.abort();
+}
+
+#[tokio::test]
 async fn route_deletion_checks_all_held_rows_before_sending_in_provider_order() {
     use axum::{extract::Path, routing::delete};
     use cma_gateway::gateway::nyxid::NyxidClient;
