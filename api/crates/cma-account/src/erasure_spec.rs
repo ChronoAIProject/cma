@@ -176,4 +176,22 @@ pub open spec fn completion_digest_segments_rule(id: &str, committed_at: &str, e
     result =~= seq!["account-erasure-drain-completion-v1\0", id, "\0", committed_at, "\0", evidence]
 }
 
+pub open spec fn erasure_owner_session_rule(requester: &str, session_subject: Option<&str>, result: bool) -> bool {
+    result <==> session_subject.is_some() && session_subject->Some_0@ == requester@
+}
+
+pub open spec fn erasure_request_admission_rule(owner: bool, acknowledged: bool, key_valid: bool, result: ErasureRequestAdmission) -> bool {
+    &&& (result == ErasureRequestAdmission::RequiresOwnerSession <==> !owner)
+    &&& (result == ErasureRequestAdmission::AcknowledgementRequired <==> owner && !acknowledged)
+    &&& (result == ErasureRequestAdmission::InvalidIdempotencyKey <==> owner && acknowledged && !key_valid)
+}
+
+pub open spec fn erasure_request_plan_rule<T>(replay: Option<T>, enabled: bool, result: ErasureRequestPlan<T>) -> bool {
+    match result {
+        ErasureRequestPlan::Replay(receipt) => replay == Some(receipt),
+        ErasureRequestPlan::Start => replay.is_none() && enabled,
+        ErasureRequestPlan::Unavailable => replay.is_none() && !enabled,
+    }
+}
+
 }

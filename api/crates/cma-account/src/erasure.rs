@@ -481,3 +481,55 @@ pub fn completion_digest_segments<'a>(
         evidence,
     ]
 }
+
+/// An authenticated personal session must belong to the requester.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_owner_session_rule(requester, session_subject, result)))]
+pub fn erasure_owner_session_matches(requester: &str, session_subject: Option<&str>) -> bool {
+    matches!(session_subject, Some(subject) if subject == requester)
+}
+
+/// Admission before reading or creating an account deletion receipt.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ErasureRequestAdmission {
+    Allowed,
+    RequiresOwnerSession,
+    AcknowledgementRequired,
+    InvalidIdempotencyKey,
+}
+
+/// Require owner authority, explicit acknowledgement, and a valid replay key, in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_request_admission_rule(owner, acknowledged, key_valid, result)))]
+pub fn admit_erasure_request(
+    owner: bool,
+    acknowledged: bool,
+    key_valid: bool,
+) -> ErasureRequestAdmission {
+    if !owner {
+        ErasureRequestAdmission::RequiresOwnerSession
+    } else if !acknowledged {
+        ErasureRequestAdmission::AcknowledgementRequired
+    } else if !key_valid {
+        ErasureRequestAdmission::InvalidIdempotencyKey
+    } else {
+        ErasureRequestAdmission::Allowed
+    }
+}
+
+/// Replay can recover a receipt even while new deletion requests are disabled.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ErasureRequestPlan<T> {
+    Replay(T),
+    Start,
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_request_plan_rule(replay, enabled, result)))]
+pub fn plan_erasure_request<T>(replay: Option<T>, enabled: bool) -> ErasureRequestPlan<T> {
+    match replay {
+        Some(receipt) => ErasureRequestPlan::Replay(receipt),
+        None if enabled => ErasureRequestPlan::Start,
+        None => ErasureRequestPlan::Unavailable,
+    }
+}

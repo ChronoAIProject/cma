@@ -295,4 +295,28 @@ pub fn digest_binding_includes_the_commit_time_in_its_own_segment(id: &str, comm
     assert(literal@[1] == "receipt" && literal@[3] == "time" && literal@[5] == "payload");
 }
 
+pub fn an_erasure_session_authorizes_only_its_own_subject() {
+    let owner = erasure_owner_session_matches("owner", Some("owner"));
+    let other = erasure_owner_session_matches("owner", Some("other"));
+    let absent = erasure_owner_session_matches("owner", None);
+    assert(owner && !other && !absent); // checks erasure_owner_session_rule as erasure-owner-session with an_erasure_session_authorizes_only_its_own_subject in account_erasure_admission_orders_owner_consent_key_and_replay
+}
+
+pub fn owner_authority_and_acknowledgement_precede_key_admission() {
+    let denied = admit_erasure_request(false, false, false);
+    let missing_ack = admit_erasure_request(true, false, false);
+    let bad_key = admit_erasure_request(true, true, false);
+    let allowed = admit_erasure_request(true, true, true);
+    assert(denied == ErasureRequestAdmission::RequiresOwnerSession && missing_ack == ErasureRequestAdmission::AcknowledgementRequired && bad_key == ErasureRequestAdmission::InvalidIdempotencyKey && allowed == ErasureRequestAdmission::Allowed); // checks erasure_request_admission_rule as erasure-request-admission with owner_authority_and_acknowledgement_precede_key_admission in account_erasure_admission_orders_owner_consent_key_and_replay
+}
+
+pub fn disabled_erasure_replays_only_the_prior_receipt(existing: u64) {
+    let replay = plan_erasure_request(Some(existing), false);
+    let disabled = plan_erasure_request(None::<u64>, false);
+    let enabled = plan_erasure_request(None::<u64>, true);
+    assert(replay == ErasureRequestPlan::Replay(existing) && disabled == ErasureRequestPlan::Unavailable && enabled == ErasureRequestPlan::Start); // checks erasure_request_plan_rule as erasure-request-plan with disabled_erasure_replays_only_the_prior_receipt in account_erasure_admission_orders_owner_consent_key_and_replay
+    let literal = plan_erasure_request(Some(17u64), false);
+    assert(literal == ErasureRequestPlan::Replay(17u64));
+}
+
 }

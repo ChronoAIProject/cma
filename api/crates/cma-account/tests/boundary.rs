@@ -599,6 +599,48 @@ fn completion_digest_preserves_wire_framing() {
     );
 }
 
+#[test]
+fn account_erasure_admission_orders_owner_consent_key_and_replay() {
+    use cma_account::erasure::{
+        admit_erasure_request, erasure_owner_session_matches, plan_erasure_request,
+        ErasureRequestAdmission, ErasureRequestPlan,
+    };
+    assert!(erasure_owner_session_matches("owner", Some("owner")));
+    assert!(!erasure_owner_session_matches(
+        "owner",
+        Some("former-owner")
+    ));
+    assert!(!erasure_owner_session_matches("owner", None));
+    assert_eq!(
+        admit_erasure_request(false, false, false),
+        ErasureRequestAdmission::RequiresOwnerSession,
+    );
+    assert_eq!(
+        admit_erasure_request(true, false, false),
+        ErasureRequestAdmission::AcknowledgementRequired,
+    );
+    assert_eq!(
+        admit_erasure_request(true, true, false),
+        ErasureRequestAdmission::InvalidIdempotencyKey,
+    );
+    assert_eq!(
+        admit_erasure_request(true, true, true),
+        ErasureRequestAdmission::Allowed,
+    );
+    assert_eq!(
+        plan_erasure_request(Some("receipt-7"), false),
+        ErasureRequestPlan::Replay("receipt-7"),
+    );
+    assert_eq!(
+        plan_erasure_request(None::<&str>, false),
+        ErasureRequestPlan::Unavailable,
+    );
+    assert_eq!(
+        plan_erasure_request(None::<&str>, true),
+        ErasureRequestPlan::Start,
+    );
+}
+
 #[tokio::test]
 async fn worker_steps_persist_the_observed_whole_second() {
     use cma_account::deletion::{
