@@ -2,7 +2,7 @@ use super::tests::{add, close, remove, Fixture};
 use super::*;
 use crate::mutation_journal::HistoricalAgentRemoval;
 use crate::mutation_journal::{Record, Status};
-use layer3_adapter::{AgentCloseRequest, AgentSlot};
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentSlot};
 
 fn named(name: &str) -> Operation {
     Operation::close_agent(&AgentCloseRequest::new(

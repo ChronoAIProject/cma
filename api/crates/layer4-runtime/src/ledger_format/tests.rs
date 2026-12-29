@@ -1,6 +1,6 @@
 use super::*;
 use crate::mutation_journal::{Operation, Subject};
-use layer3_adapter::AgentSlot;
+use cma_runtime_wire::agent::AgentSlot;
 use std::path::PathBuf;
 
 static FAIL: std::sync::Mutex<std::collections::BTreeMap<PathBuf, String>> =
@@ -264,7 +264,7 @@ async fn actual_startup_uses_live_format_and_refuses_before_desktop_or_legacy_re
     assert!(fixture.config.state_root.join(MANIFEST).exists());
     let (status, body) = publication_tests::bootstrap(&fixture, &supervisor).await;
     assert_eq!(status, 200, "{body}");
-    let reply: layer3_adapter::wire::v4::BootstrapRuntimeResponse =
+    let reply: cma_runtime_wire::wire::v4::BootstrapRuntimeResponse =
         serde_json::from_value(body).unwrap();
     assert_eq!(reply.authority_fence, 1);
     assert_eq!(reply.receipt.rt_op_id, "b".repeat(64));
@@ -355,10 +355,10 @@ async fn live_receipts_reopen_with_exact_effect_keys_and_accepted_fences() {
     use crate::mutation_ledger::{
         Descendants, Mutation, MutationEntry, MutationLifetime, MutationOutcome, MutationScope,
     };
-    use layer3_adapter::wire::{
-        v4::{BootstrapRuntimeReceipt, PublishedWorkspace, PurgeAgentSlotReceipt},
-        FencedReceipt,
+    use cma_runtime_wire::wire::v4::{
+        BootstrapRuntimeReceipt, PublishedWorkspace, PurgeAgentSlotReceipt,
     };
+    use cma_runtime_wire::wire::FencedReceipt;
     use sha2::{Digest, Sha256};
 
     let fixture = Fixture::new();

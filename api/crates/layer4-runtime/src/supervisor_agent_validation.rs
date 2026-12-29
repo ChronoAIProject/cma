@@ -1,5 +1,5 @@
-use layer3_adapter::wire::v4::WorktreeTarget;
-use layer3_adapter::AgentSlot;
+use cma_runtime_wire::agent::AgentSlot;
+use cma_runtime_wire::wire::v4::WorktreeTarget;
 use std::ffi::CString;
 use std::fs::OpenOptions;
 use std::io::Write as _;
@@ -85,7 +85,7 @@ impl Supervisor {
         mut binding: SlotBinding,
         worktree: &tokio::sync::MutexGuard<'_, ()>,
         concurrent_home: Option<(
-            &layer3_adapter::AgentHomePlan,
+            &cma_runtime_wire::agent::AgentHomePlan,
             &crate::agent_home::StagedHome,
         )>,
     ) -> Fenced<(SlotBinding, bool)> {

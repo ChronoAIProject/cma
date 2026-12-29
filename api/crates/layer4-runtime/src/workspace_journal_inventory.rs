@@ -427,7 +427,7 @@ mod tests {
     fn trash_recovers_settled_historical_workspace_sources() {
         use crate::workspace_journal::{begin, Begin, LegacyTrash};
         use crate::workspace_removal_paths::trash_destination;
-        use layer3_adapter::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
+        use cma_runtime_wire::workspace::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
 
         let fixture = crate::workspace_source::tests::RecoveryFixture::unstarted();
         let config = &fixture.config;

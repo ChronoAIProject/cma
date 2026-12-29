@@ -6,7 +6,8 @@ use crate::mutation_ledger::tests::{close, Fixture};
 async fn held_import_projects_the_exact_unclosed_incarnation_in_any_record_order() {
     use crate::mutation_journal::Operation;
     use crate::mutation_journal::{HistoricalAgentOpen, HistoricalAgentRemoval};
-    use layer3_adapter::{AgentCloseRequest, AgentLaunch, AgentProcessAction, AgentSlot};
+    use cma_runtime_wire::agent::{AgentCloseRequest, AgentLaunch, AgentSlot};
+    use cma_runtime_wire::agent_process_identity::AgentProcessAction;
 
     let fixture = Fixture::new();
     let config = &fixture.config;
@@ -105,7 +106,7 @@ async fn import_commit_faults_preserve_atomic_raw_results_and_never_clear_the_ho
                     .completed(&crate::mutation_journal::HistoricalAgentRemoval {
                         operation_id: close().operation_id,
                         request_sha256: close().request_sha256,
-                        agent_id: layer3_adapter::AgentSlot::new("agent"),
+                        agent_id: cma_runtime_wire::agent::AgentSlot::new("agent"),
                     })
                     .unwrap(),
                 _ => started

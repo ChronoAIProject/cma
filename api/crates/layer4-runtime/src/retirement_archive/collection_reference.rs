@@ -7,7 +7,9 @@ pub(super) fn from_evidence(
     plan_sha256: String,
 ) -> Result<CollectionReference> {
     Ok(CollectionReference {
-        format: layer3_adapter::LEDGER_COLLECTION_ARTIFACT_FORMAT.into(),
+        format:
+            cma_runtime_wire::runtime_ledger_collection_artifact::LEDGER_COLLECTION_ARTIFACT_FORMAT
+                .into(),
         archive_id: evidence.binding().archive_id.clone(),
         archive_version: 3,
         operation_id: evidence.operation_id().into(),
@@ -40,7 +42,7 @@ pub(super) fn load(db: &Connection, operation: &str) -> Result<CollectionReferen
     let result=db.query_row(
         "SELECT operation_id,group_key,binding_sha256,plan_sha256,artifacts_sha256,candidate_bytes,request_bytes,observation_bytes
         FROM collection_evidence WHERE operation_id=?", [operation], |r| Ok(CollectionReference {
-            format:layer3_adapter::LEDGER_COLLECTION_ARTIFACT_FORMAT.into(),archive_id,archive_version,
+            format:cma_runtime_wire::runtime_ledger_collection_artifact::LEDGER_COLLECTION_ARTIFACT_FORMAT.into(),archive_id,archive_version,
             operation_id:r.get(0)?,group_key:r.get(1)?,binding_sha256:r.get(2)?,plan_sha256:r.get(3)?,
             artifacts_sha256:r.get(4)?,artifact_lengths:[
                 u64::from(r.get::<_,u32>(5)?),

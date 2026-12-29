@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use layer3_adapter::owner_protocol::{
+use cma_runtime_wire::owner_protocol::{
     OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation, SandboxOwnerAcknowledgement,
     SandboxOwnerChallenge, SandboxOwnerConfirmation, SandboxTransportOwner, TransportOwner,
     OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS, SANDBOX_RECEIVER_LEASE_MS,
@@ -218,9 +218,9 @@ impl ManagerOwnership {
 
     pub(crate) async fn sandbox_watermark(
         &self,
-        receiver: &layer3_adapter::wire::v4::RuntimeIdentity,
-    ) -> Result<layer3_adapter::owner_protocol::SandboxOwnerWatermark> {
-        use layer3_adapter::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
+        receiver: &cma_runtime_wire::wire::v4::RuntimeIdentity,
+    ) -> Result<cma_runtime_wire::owner_protocol::SandboxOwnerWatermark> {
+        use cma_runtime_wire::owner_protocol::{SandboxOwnerRecord, SandboxOwnerWatermark};
 
         let scope = Scope::Sandbox(&receiver.sandbox_id);
         let gate = self.gate(scope)?;

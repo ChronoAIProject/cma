@@ -1,6 +1,5 @@
-use layer3_adapter::{
-    PreparedAgentStatus, PreparedAgentStatusRequest, RuntimeStatus, RuntimeStatusRequest,
-};
+use cma_runtime_wire::prepared_agent_status::{PreparedAgentStatus, PreparedAgentStatusRequest};
+use cma_runtime_wire::runtime_status::{RuntimeStatus, RuntimeStatusRequest};
 
 use super::agent::receipts::SlotBinding;
 use super::{Phase, Supervisor};
@@ -14,8 +13,8 @@ impl Supervisor {
     pub(crate) fn startup_policy_observation(
         &self,
         runtime: RuntimeStatus,
-    ) -> layer3_adapter::RuntimeStartupPolicyObservation {
-        layer3_adapter::RuntimeStartupPolicyObservation {
+    ) -> cma_runtime_wire::runtime_startup_policy::RuntimeStartupPolicyObservation {
+        cma_runtime_wire::runtime_startup_policy::RuntimeStartupPolicyObservation {
             runtime,
             // Contract 4 uses indexed recovery and has no serving V1 override.
             legacy_journal_recovery_enabled: false,
@@ -25,13 +24,13 @@ impl Supervisor {
     pub(crate) async fn ledger_observation(
         &self,
         runtime: RuntimeStatus,
-    ) -> Result<layer3_adapter::RuntimeLedgerObservation> {
+    ) -> Result<cma_runtime_wire::runtime_ledger_status::RuntimeLedgerObservation> {
         let request = RuntimeStatusRequest {
             sandbox_id: self.config.sandbox_id.clone(),
             generation: self.config.generation,
             home_identity: self.config.home_identity.clone().ok_or_else(invalid)?,
         };
-        let observation = layer3_adapter::RuntimeLedgerObservation::new(
+        let observation = cma_runtime_wire::runtime_ledger_status::RuntimeLedgerObservation::new(
             runtime,
             self.mutations.observation().await?,
         );
@@ -41,8 +40,8 @@ impl Supervisor {
 
     pub(super) async fn tool_proxy_status(
         &self,
-        request: layer3_adapter::ToolProxyRequest,
-    ) -> Result<layer3_adapter::ToolProxyStatus> {
+        request: cma_runtime_wire::tool_proxy::ToolProxyRequest,
+    ) -> Result<cma_runtime_wire::tool_proxy::ToolProxyStatus> {
         let invalid = || {
             RuntimeError::rejected(
                 "tool_proxy_unavailable",
@@ -62,7 +61,7 @@ impl Supervisor {
         {
             return Err(invalid());
         }
-        let status = layer3_adapter::ToolProxyStatus {
+        let status = cma_runtime_wire::tool_proxy::ToolProxyStatus {
             request,
             boot_id: self.boot_id.clone(),
         };
@@ -142,8 +141,8 @@ impl Supervisor {
     pub(crate) async fn runtime_status_watermark(
         &self,
         status: &RuntimeStatus,
-    ) -> Result<layer3_adapter::owner_protocol::SandboxOwnerWatermark> {
-        let receiver = layer3_adapter::wire::v4::RuntimeIdentity {
+    ) -> Result<cma_runtime_wire::owner_protocol::SandboxOwnerWatermark> {
+        let receiver = cma_runtime_wire::wire::v4::RuntimeIdentity {
             sandbox_id: status.sandbox_id.clone(),
             generation: status.generation,
             home_identity: status.home_identity.clone(),

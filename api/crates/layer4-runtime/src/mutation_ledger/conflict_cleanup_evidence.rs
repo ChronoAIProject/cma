@@ -2,7 +2,7 @@
 //! cleanup evidence.
 use std::time::Instant;
 
-use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
+use cma_runtime_wire::wire::v4::PurgeAgentSlotReceipt;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 

@@ -1,5 +1,5 @@
 use super::*;
-use layer3_adapter::{AgentFileRenameReceipt, AgentFileRenameRequest};
+use cma_runtime_wire::agent_filesystem::{AgentFileRenameReceipt, AgentFileRenameRequest};
 use std::os::unix::fs::{symlink, PermissionsExt as _};
 use std::{sync::mpsc, thread, time::Duration};
 

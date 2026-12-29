@@ -91,3 +91,122 @@ impl<T> FencedRequest<T> {
         }
     }
 }
+
+use crate::runtime_status::ResourceReading;
+
+/// A mutation receipt acknowledging the exact authority fence that executed it.
+///
+/// Layer 4 stores only the inner receipt, allowing an exact replay at a newer
+/// fence to acknowledge that newer authority without changing operation identity.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FencedReceipt<T> {
+    pub authority_fence: u64,
+    pub receipt: T,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_status: Option<crate::RuntimeStatus>,
+}
+
+impl<T> FencedReceipt<T> {
+    pub fn new(authority_fence: u64, receipt: T) -> Self {
+        Self {
+            authority_fence,
+            receipt,
+            runtime_status: None,
+        }
+    }
+
+    pub fn with_runtime_status(mut self, status: crate::RuntimeStatus) -> Self {
+        self.runtime_status = Some(status);
+        self
+    }
+}
+
+/// Resource observations and control commands accepted by the runtime.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum RequestFrame {
+    BrowserControl(crate::BrowserControlRequest),
+    Browser(crate::BrowserRequest),
+    UploadAgentAttachment(crate::AgentAttachmentUpload),
+    ListAgentFiles(crate::AgentFileListRequest),
+    ReadAgentFile(crate::AgentFileReadRequest),
+    WriteAgentFile(crate::AgentFileWriteRequest),
+    DeleteAgentFile(crate::AgentFileDeleteRequest),
+    RenameAgentFile(crate::AgentFileRenameRequest),
+    CacheSkillArchive(crate::SkillArchive),
+    RuntimeStatus(crate::RuntimeStatusRequest),
+    PreparedAgentStatus(crate::PreparedAgentStatusRequest),
+    ToolProxyStatus(crate::ToolProxyRequest),
+    Resources,
+}
+
+impl RequestFrame {
+    pub const fn operation(&self) -> WireOperation {
+        match self {
+            Self::Browser(_) => WireOperation::Browser,
+            Self::BrowserControl(_) => WireOperation::BrowserControl,
+            Self::UploadAgentAttachment(_) => WireOperation::UploadAgentAttachment,
+            Self::ListAgentFiles(_) => WireOperation::ListAgentFiles,
+            Self::ReadAgentFile(_) => WireOperation::ReadAgentFile,
+            Self::WriteAgentFile(_) => WireOperation::WriteAgentFile,
+            Self::DeleteAgentFile(_) => WireOperation::DeleteAgentFile,
+            Self::RenameAgentFile(_) => WireOperation::RenameAgentFile,
+            Self::CacheSkillArchive(_) => WireOperation::CacheSkillArchive,
+            Self::RuntimeStatus(_) => WireOperation::RuntimeStatus,
+            Self::PreparedAgentStatus(_) => WireOperation::PreparedAgentStatus,
+            Self::ToolProxyStatus(_) => WireOperation::ToolProxyStatus,
+            Self::Resources => WireOperation::Resources,
+        }
+    }
+}
+
+/// Typed replies to runtime observations and control commands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "snake_case")]
+pub enum ResponseFrame {
+    BrowserControl(crate::BrowserControlReceipt),
+    Browser(crate::BrowserReceipt),
+    UploadAgentAttachment(crate::AgentAttachmentReceipt),
+    ListAgentFiles(crate::AgentFileListReceipt),
+    ReadAgentFile(crate::AgentFileReadReceipt),
+    WriteAgentFile(crate::AgentFileWriteReceipt),
+    DeleteAgentFile(crate::AgentFileDeleteReceipt),
+    RenameAgentFile(crate::AgentFileRenameReceipt),
+    CacheSkillArchive { sha256: String },
+    RuntimeStatus(crate::RuntimeStatus),
+    PreparedAgentStatus(crate::PreparedAgentStatus),
+    ToolProxyStatus(crate::ToolProxyStatus),
+    Resources(ResourceReading),
+    Failure(WireFailure),
+}
+
+impl ResponseFrame {
+    pub fn failure(&self) -> Option<&WireFailure> {
+        match self {
+            Self::Failure(failure) => Some(failure),
+            _ => None,
+        }
+    }
+}
+
+pub fn agent_target(request: &RequestFrame) -> Option<&str> {
+    Some(match request {
+        RequestFrame::UploadAgentAttachment(request) => request.request.agent_id.as_str(),
+        RequestFrame::Browser(request) => request.agent_id.as_str(),
+        RequestFrame::BrowserControl(request) => request.agent_id.as_str(),
+        _ => return None,
+    })
+}
+
+pub fn v4_agent_target(request: &v4::ControlRequest) -> Option<&str> {
+    Some(match request {
+        v4::ControlRequest::PrepareAgentResources(request) => {
+            request.request.resources.agent_id.as_str()
+        }
+        v4::ControlRequest::RestartAgent(request) => request.request.agent.agent_id.as_str(),
+        v4::ControlRequest::StopAgent(request) => request.request.slot.as_str(),
+        v4::ControlRequest::InstallSkill(request) => request.request.install.agent_id.as_str(),
+        v4::ControlRequest::RotateCredential(_) => return None,
+    })
+}

@@ -1,5 +1,5 @@
 // Historical install records use the original field and digest encodings.
-use layer3_adapter::CommandReceipt;
+use cma_runtime_wire::runtime::CommandReceipt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

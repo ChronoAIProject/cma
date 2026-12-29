@@ -1,7 +1,7 @@
 //! Bounded, settled source selection from a verified retained archive.
 use std::collections::BTreeSet;
 
-use layer3_adapter::runtime_ledger_retirement::{
+use cma_runtime_wire::runtime_ledger_retirement::{
     RuntimeLedgerRetirementSnapshot, MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES,
 };
 use sha2::Digest;

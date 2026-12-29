@@ -218,3 +218,13 @@ mod tests {
         assert!(!error.is_runtime_loss());
     }
 }
+
+impl From<cma_runtime_wire::runtime_failure::WireValueError> for AdapterError {
+    fn from(error: cma_runtime_wire::runtime_failure::WireValueError) -> Self {
+        use cma_runtime_wire::runtime_failure::WireValueError;
+        match error {
+            WireValueError::Rejected(detail) => Self::Rejected(detail),
+            WireValueError::Unavailable(detail) => Self::Unavailable(detail),
+        }
+    }
+}

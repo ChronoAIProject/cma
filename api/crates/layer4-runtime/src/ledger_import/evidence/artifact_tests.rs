@@ -398,11 +398,12 @@ fn generation_and_fence_identity_remain_lossless_above_json_safe_integer_range()
     value["runtime_generation"] = u64::MAX.into();
     std::fs::write(binding, serde_json::to_vec(&value).unwrap()).unwrap();
     semantic::authority(&fixture.config, u64::MAX, &semantic::add());
-    let operation =
-        crate::mutation_journal::Operation::close_agent(&layer3_adapter::AgentCloseRequest::new(
+    let operation = crate::mutation_journal::Operation::close_agent(
+        &cma_runtime_wire::agent::AgentCloseRequest::new(
             "agent:agent:close:v1",
-            layer3_adapter::AgentSlot::new("agent"),
-        ));
+            cma_runtime_wire::agent::AgentSlot::new("agent"),
+        ),
+    );
     semantic::journal(
         &fixture.config,
         &crate::mutation_journal::Record::started(&fixture.config, &operation).unwrap(),

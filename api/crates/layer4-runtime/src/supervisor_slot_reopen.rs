@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
-use layer3_adapter::wire::v4::{ReopenAgent, Reopened};
+use cma_runtime_wire::wire::v4::{ReopenAgent, Reopened};
 
 use super::super::receipts::SlotWriter;
 use super::*;

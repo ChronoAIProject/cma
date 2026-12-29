@@ -7,12 +7,13 @@ use axum::body::{to_bytes, Body, Bytes};
 use axum::http::{header, HeaderMap, Request};
 use axum::routing::post;
 use axum::Router;
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
+use cma_runtime_wire::runtime::RuntimeCredential;
+use cma_runtime_wire::wire::v4::{
     ControlRequest, ControlResponse, CredentialPlan, MutationProvenance, RotateCredentialPayload,
     RuntimeIdentity,
 };
-use layer3_adapter::wire::FencedRequest;
-use layer3_adapter::{AgentLaunch, AgentSlot, RuntimeCredential};
+use cma_runtime_wire::wire::FencedRequest;
 use tokio::sync::{mpsc, Mutex};
 use tower::ServiceExt as _;
 

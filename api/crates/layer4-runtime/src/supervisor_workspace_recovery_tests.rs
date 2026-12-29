@@ -3,7 +3,7 @@ use crate::workspace_source::{
     tests::{stage_request, RecoveryFixture},
     trash,
 };
-use layer3_adapter::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
+use cma_runtime_wire::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
 use std::time::Duration;
 #[cfg(target_os = "linux")]
 use std::{
@@ -64,7 +64,7 @@ impl Supervisor {
 async fn workspace_remove_reconciles_interrupted_trash_rename_before_receipt() {
     use std::{fs, io::ErrorKind, os::unix::fs::MetadataExt};
 
-    use layer3_adapter::wire::v4::{
+    use cma_runtime_wire::wire::v4::{
         RemoveWorkspacePayload, RemoveWorkspaceResponse, REMOVE_WORKSPACE_PATH,
     };
 
@@ -485,8 +485,11 @@ fn workspace_historical_removal_uses_the_inspected_location() {
         fs::create_dir_all(path.join(".git/info")).unwrap();
         fs::write(path.join(".git/info/cma-workspace-id"), "foreign").unwrap();
         fs::write(path.join("retained"), b"exact checkout").unwrap();
-        let request =
-            layer3_adapter::WorkspaceRemoveRequest::new("remove-operation", "original", "notes");
+        let request = cma_runtime_wire::workspace::WorkspaceRemoveRequest::new(
+            "remove-operation",
+            "original",
+            "notes",
+        );
         assert!(crate::workspace_source::remove(&home, &request).is_err());
         assert_eq!(fs::read(path.join("retained")).unwrap(), b"exact checkout");
         fs::write(path.join(".git/info/cma-workspace-id"), "original").unwrap();

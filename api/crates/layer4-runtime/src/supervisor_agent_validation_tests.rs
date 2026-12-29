@@ -1,5 +1,5 @@
 use super::*;
-use layer3_adapter::wire::v4::PreparedAgentResources;
+use cma_runtime_wire::wire::v4::PreparedAgentResources;
 
 #[tokio::test]
 async fn worktree_reverse_link_recovers_after_move_and_preserves_existing_stage() {

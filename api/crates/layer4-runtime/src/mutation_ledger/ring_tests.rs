@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use layer3_adapter::wire::v4::MutationRefusal;
+use cma_runtime_wire::wire::v4::MutationRefusal;
 use rusqlite::{params, Connection, OpenFlags};
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -136,7 +136,7 @@ async fn v4_ring_keeps_latest_256_terminal_per_slot_after_10k() {
         }
     }
     ledger.reclaim_receipt_pages().await.unwrap();
-    let layer3_adapter::RuntimeLedgerStatus::Indexed { counters } =
+    let cma_runtime_wire::runtime_ledger_status::RuntimeLedgerStatus::Indexed { counters } =
         ledger.observation().await.unwrap()
     else {
         panic!("live ledger must report its SQLite counters");
@@ -445,8 +445,9 @@ async fn v4_1025th_admission_preserves_all_unresolved_rows() {
 
 #[tokio::test]
 async fn v4_retained_receipt_uses_the_serialized_origin_key_and_current_fence() {
-    use layer3_adapter::wire::{v4::PurgeAgentSlotReceipt, FencedReceipt};
-    use layer3_adapter::AgentSlot;
+    use cma_runtime_wire::agent::AgentSlot;
+    use cma_runtime_wire::wire::v4::PurgeAgentSlotReceipt;
+    use cma_runtime_wire::wire::FencedReceipt;
 
     let fixture = Fixture::new();
     let ledger = fixture.open(true).await;

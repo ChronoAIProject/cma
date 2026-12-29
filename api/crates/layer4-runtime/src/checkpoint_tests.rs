@@ -150,9 +150,10 @@ fn excluded_executable_aliases_do_not_discard_agent_history_or_allow_other_escap
 #[test]
 fn codex_checkpoint_preserves_retained_home_across_generated_alias_layouts() {
     let config = config("codex-versioned-aliases");
-    let wire_exclusions =
-        layer3_adapter::codex::checkpoint_exclusions(&[layer3_adapter::AgentSlot::new("a")])
-            .unwrap();
+    let wire_exclusions = crate::retained_archive_exclusions::for_retained_slots(&[
+        cma_runtime_wire::agent::AgentSlot::new("a"),
+    ])
+    .unwrap();
     assert_eq!(
         wire_exclusions,
         [".cma/agents/a/home/tmp/arg0", ".codex/tmp/arg0"]

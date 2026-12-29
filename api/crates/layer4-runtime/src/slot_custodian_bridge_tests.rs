@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use layer3_adapter::{AgentLaunch, AgentSlot};
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
 
 use super::{alive, ended, identity, kill_exact, observe, orphan, start_time};
 use crate::bridge::Bridge;

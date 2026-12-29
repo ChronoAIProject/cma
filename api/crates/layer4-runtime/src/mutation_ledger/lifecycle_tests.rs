@@ -1,9 +1,9 @@
 use super::tests::Fixture;
 use super::*;
-use layer3_adapter::{
-    AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentLaunch, AgentSlot, WorktreeRef,
-    WorktreeRequest,
+use cma_runtime_wire::agent::{
+    AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentLaunch, AgentSlot,
 };
+use cma_runtime_wire::workspace::{WorktreeRef, WorktreeRequest};
 use serde_json::{json, Value};
 
 pub(crate) fn lifecycle(config: &RuntimeConfig, name: &str) -> Vec<(Operation, Value)> {
@@ -356,7 +356,7 @@ async fn v4_converted_worktree_binds_fence_and_tombstone_without_agent_home() {
                 .check_mutation_fence(offered, &request(name, Some(name)))
                 .await
                 .unwrap(),
-            Err(layer3_adapter::wire::v4::MutationRefusal::StaleFence {
+            Err(cma_runtime_wire::wire::v4::MutationRefusal::StaleFence {
                 current_fence: current
             })
         );
@@ -366,7 +366,7 @@ async fn v4_converted_worktree_binds_fence_and_tombstone_without_agent_home() {
                 .await
                 .unwrap()
                 .unwrap_err(),
-            layer3_adapter::wire::v4::MutationRefusal::StaleFence {
+            cma_runtime_wire::wire::v4::MutationRefusal::StaleFence {
                 current_fence: current
             }
         );

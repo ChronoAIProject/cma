@@ -91,7 +91,7 @@ async fn qualify(path: &Path, config: &RuntimeConfig, id: &str, collected: bool)
         config,
         id,
         context.revision()?,
-        layer3_adapter::runtime_ledger_collection::CollectionGroup::Agent {
+        cma_runtime_wire::runtime_ledger_collection::CollectionGroup::Agent {
             agent_id: name.into(),
         },
     )?;
@@ -222,7 +222,7 @@ async fn qualify(path: &Path, config: &RuntimeConfig, id: &str, collected: bool)
 }
 
 fn observation(config: &RuntimeConfig, operation: &Operation) -> Result<Vec<u8>> {
-    use layer3_adapter::runtime_ledger_retirement::{
+    use cma_runtime_wire::runtime_ledger_retirement::{
         RuntimeLedgerRetirementSnapshot, LEDGER_RETIREMENT_SNAPSHOT_FORMAT,
     };
     serde_json::to_vec(&RuntimeLedgerRetirementSnapshot {

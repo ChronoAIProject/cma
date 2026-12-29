@@ -108,3 +108,8 @@ impl fmt::Debug for OpenAgentSignInNotice {
 
 pub type OpenAgentCompleteRequest = FencedRequest<OpenAgentCompletePayload>;
 pub type ReadOpenAgentNoticeRequest = FencedRequest<ReadOpenAgentNoticePayload>;
+
+use super::FencedReceipt;
+
+pub type OpenAgentCompleteResponse = FencedReceipt<OpenAgentCompleteReceipt>;
+pub type ReadOpenAgentNoticeResponse = FencedReceipt<ReadOpenAgentNoticeReceipt>;

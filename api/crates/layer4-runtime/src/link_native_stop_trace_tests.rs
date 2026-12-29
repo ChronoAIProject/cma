@@ -1,6 +1,6 @@
 //! Replay an isolated native ACP trace through the authenticated output lane.
 use super::*;
-use layer3_adapter::owner_protocol::{
+use cma_runtime_wire::owner_protocol::{
     OwnerConfirmation, TransportOwner, OWNER_HEADER, OWNER_PROTOCOL_VERSION,
 };
 use sha2::{Digest, Sha256};

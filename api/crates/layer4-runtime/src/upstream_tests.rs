@@ -1,4 +1,5 @@
-use layer3_adapter::{wire::v4::CredentialPlan, RuntimeCredential};
+use cma_runtime_wire::runtime::RuntimeCredential;
+use cma_runtime_wire::wire::v4::CredentialPlan;
 
 use super::*;
 use axum::http::HeaderMap;
@@ -285,7 +286,10 @@ async fn only_model_proxy_repairs_tool_free_compaction_and_keeps_credential_boun
 #[tokio::test]
 async fn selected_github_write_preserves_the_provider_scope_decision() {
     use axum::{extract::OriginalUri, routing::post};
-    use layer3_adapter::{GithubCredentialRoute, GithubRepositoryScope, GithubRepositoryScopeNeed};
+    use cma_runtime_wire::github_repository_scope::{
+        GithubRepositoryScope, GithubRepositoryScopeNeed,
+    };
+    use cma_runtime_wire::runtime::GithubCredentialRoute;
     use tower::ServiceExt as _;
 
     const SELECTED: &str = "05ceabf7-ad92-42d0-9be7-047aa3f869e7";

@@ -3,7 +3,7 @@ use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 
-use layer3_adapter::{AgentHomePlan, HomeFile, HomeSymlink};
+use cma_runtime_wire::agent::{AgentHomePlan, HomeFile, HomeSymlink};
 use sha2::{Digest, Sha256};
 
 use crate::config::RuntimeConfig;

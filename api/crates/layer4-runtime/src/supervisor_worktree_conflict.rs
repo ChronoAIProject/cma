@@ -2,7 +2,7 @@ use std::fs::OpenOptions;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 
-use layer3_adapter::wire::v4::WorktreeTarget;
+use cma_runtime_wire::wire::v4::WorktreeTarget;
 
 use super::conflict_evidence::{
     has_locked_worktree_registration, slot_branch_absent, WorktreeConflictCleanupEvidence,

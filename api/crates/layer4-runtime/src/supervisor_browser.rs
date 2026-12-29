@@ -1,12 +1,12 @@
 use super::*;
-use layer3_adapter::{
+use cma_runtime_wire::browser::{
     BrowserObservation, BrowserOperation, BrowserReceipt, BrowserRequest, BrowserState,
 };
 
 impl Supervisor {
     pub(super) async fn browser_control(
         &self,
-        request: layer3_adapter::BrowserControlRequest,
+        request: cma_runtime_wire::browser_control::BrowserControlRequest,
     ) -> Result<ResponseFrame> {
         if request.sandbox_id != self.config.sandbox_id
             || request.runtime_generation != self.config.generation

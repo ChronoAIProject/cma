@@ -161,7 +161,7 @@ async fn indexed_archive_preserves_raw_columns_and_retries_after_reopen_without_
             .unwrap(),
         receipt
     );
-    let later = Operation::close_agent(&layer3_adapter::AgentCloseRequest::new(
+    let later = Operation::close_agent(&cma_runtime_wire::agent::AgentCloseRequest::new(
         "agent:indexed:close:v1",
         AgentSlot::new("indexed"),
     ));

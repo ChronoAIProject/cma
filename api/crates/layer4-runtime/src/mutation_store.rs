@@ -52,12 +52,14 @@ impl Store {
         self.retirement = retirement;
         self
     }
-    pub(crate) async fn observation(&self) -> Result<layer3_adapter::RuntimeLedgerStatus> {
+    pub(crate) async fn observation(
+        &self,
+    ) -> Result<cma_runtime_wire::runtime_ledger_status::RuntimeLedgerStatus> {
         match &self.ledger {
             Some(_) => self.mutation_ledger()?.observation().await,
             None => {
                 self.verify()?;
-                Ok(layer3_adapter::RuntimeLedgerStatus::LegacyMigrationRequired)
+                Ok(cma_runtime_wire::runtime_ledger_status::RuntimeLedgerStatus::LegacyMigrationRequired)
             }
         }
     }

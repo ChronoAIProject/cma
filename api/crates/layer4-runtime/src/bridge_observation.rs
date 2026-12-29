@@ -1,7 +1,7 @@
 use super::{
     stale_turn, BridgeInput, OpenDiagnostics, Outbound, OutputRetention, Pending, MAX_FRAME_BYTES,
 };
-use layer3_adapter::AgentLaunch;
+use cma_runtime_wire::agent::AgentLaunch;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io;

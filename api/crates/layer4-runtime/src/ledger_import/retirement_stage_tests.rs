@@ -54,7 +54,7 @@ async fn archive_preserves_exact_selected_bytes_and_all_live_source_state() {
     let original = serde_json::to_vec_pretty(&record).unwrap();
     let canonical = journal(&fixture.config, &record);
     std::fs::write(&canonical, &original).unwrap();
-    let live = Operation::remove_worktree(&layer3_adapter::WorktreeRef::new(
+    let live = Operation::remove_worktree(&cma_runtime_wire::workspace::WorktreeRef::new(
         "worktree:workspace:live:remove:v1",
         "workspace",
         "live",
@@ -273,7 +273,7 @@ async fn missing_authoritative_deletion_and_uncertain_journals_stay_out_of_archi
 
 #[tokio::test]
 async fn real_input_archive_crosses_both_legacy_limits_without_deactivating_sources() {
-    use layer3_adapter::runtime_ledger_retirement::ledger_retired_worktree_key;
+    use cma_runtime_wire::runtime_ledger_retirement::ledger_retired_worktree_key;
     let fixture = fixture();
     let mut observation = snapshot(&fixture);
     observation.removed_worktrees.clear();
@@ -282,7 +282,7 @@ async fn real_input_archive_crosses_both_legacy_limits_without_deactivating_sour
     observation.worktrees_observed = groups as u64;
     for index in 0..groups {
         let name = format!("agent-{index}");
-        let operation = Operation::remove_worktree(&layer3_adapter::WorktreeRef::new(
+        let operation = Operation::remove_worktree(&cma_runtime_wire::workspace::WorktreeRef::new(
             format!("worktree:workspace:{name}:remove:v1"),
             "workspace",
             &name,
@@ -292,7 +292,7 @@ async fn real_input_archive_crosses_both_legacy_limits_without_deactivating_sour
         }
         let completed = Record::started(&fixture.config, &operation)
             .unwrap()
-            .completed(&layer3_adapter::WorktreeRemoveReceipt {
+            .completed(&cma_runtime_wire::workspace::WorktreeRemoveReceipt {
                 operation_id: operation.operation_id.clone(),
                 request_sha256: operation.request_sha256.clone(),
                 workspace: "workspace".into(),

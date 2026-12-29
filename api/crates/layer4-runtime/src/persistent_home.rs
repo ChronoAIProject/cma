@@ -1,6 +1,6 @@
 //! Durable authority and installation evidence for a mounted Sandbox home.
 
-use layer3_adapter::RuntimeStatusRequest;
+use cma_runtime_wire::runtime_status::RuntimeStatusRequest;
 use serde::{Deserialize, Serialize};
 
 use crate::config::RuntimeConfig;

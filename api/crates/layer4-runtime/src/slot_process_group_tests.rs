@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use layer3_adapter::{AgentLaunch, AgentSlot};
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
 
 use super::*;
 

@@ -1,5 +1,7 @@
-use layer3_adapter::{
+use cma_runtime_wire::agent::{
     AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentLaunch, AgentSlot, HomeFile,
+};
+use cma_runtime_wire::workspace::{
     WorktreeReceipt, WorktreeRef, WorktreeRemoveReceipt, WorktreeRequest,
 };
 

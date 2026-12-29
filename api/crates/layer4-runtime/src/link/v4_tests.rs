@@ -1,11 +1,11 @@
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use axum::http::StatusCode;
+use cma_runtime_wire::owner_protocol::*;
+use cma_runtime_wire::runtime_bootstrap::validate_bootstrap_receipt_for_home;
 #[cfg(target_os = "linux")]
-use layer3_adapter::runtime_bootstrap::validate_reopen_batch_receipt;
-use layer3_adapter::{
-    owner_protocol::*, runtime_bootstrap::validate_bootstrap_receipt_for_home, wire::v4::*,
-};
+use cma_runtime_wire::runtime_bootstrap::validate_reopen_batch_receipt;
+use cma_runtime_wire::wire::v4::*;
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Value};
 
@@ -671,7 +671,7 @@ async fn v4_negotiated_status_watermark_and_restore_batch_status() {
     let body: Value = response.json().await.unwrap();
     assert_eq!(body["authority_fence"], 2);
     assert_eq!(body["receipt"]["rt_op_id"], id(25));
-    let runtime_status: layer3_adapter::RuntimeStatus =
+    let runtime_status: cma_runtime_wire::runtime_status::RuntimeStatus =
         serde_json::from_value(body["runtime_status"].clone()).unwrap();
     assert_eq!(runtime_status.boot_id, fixture.runtime.boot_id);
     assert!(runtime_status.installation_ready && runtime_status.credential_ready);

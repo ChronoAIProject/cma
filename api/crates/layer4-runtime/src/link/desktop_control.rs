@@ -1,10 +1,10 @@
 use super::{runtime_failure, Supervisor};
 use crate::desktop_process::DesktopState;
 use axum::{extract::State, response::Response, Json};
-use layer3_adapter::desktop_ownership::wire::{
+use cma_runtime_wire::desktop_ownership::wire::{
     DesktopChallengeRequest, DesktopConfirmation, DESKTOP_STATE_HEADER, DESKTOP_STATE_STARTING,
 };
-use layer3_adapter::DesktopOwnership;
+use cma_runtime_wire::desktop_ownership::DesktopOwnership;
 use std::sync::Arc;
 
 fn capacity(supervisor: &Supervisor) -> crate::failure::Result<tokio::sync::OwnedSemaphorePermit> {
@@ -24,7 +24,7 @@ fn capacity(supervisor: &Supervisor) -> crate::failure::Result<tokio::sync::Owne
 pub(super) async fn challenge(
     State(supervisor): State<Arc<Supervisor>>,
     Json(request): Json<DesktopChallengeRequest>,
-) -> Result<Json<layer3_adapter::DesktopOwnershipChallenge>, Response> {
+) -> Result<Json<cma_runtime_wire::desktop_ownership::DesktopOwnershipChallenge>, Response> {
     let _permit = capacity(&supervisor).map_err(runtime_failure)?;
     // A new viewer would acquire its durable claim after this challenge.
     // Refuse or defer before issuing a challenge whenever the display is not
@@ -64,7 +64,7 @@ pub(super) async fn challenge(
 pub(super) async fn confirm(
     State(supervisor): State<Arc<Supervisor>>,
     Json(request): Json<DesktopConfirmation>,
-) -> Result<Json<layer3_adapter::desktop_ownership::wire::DesktopAcknowledgement>, Response> {
+) -> Result<Json<cma_runtime_wire::desktop_ownership::wire::DesktopAcknowledgement>, Response> {
     let _permit = capacity(&supervisor).map_err(runtime_failure)?;
     supervisor
         .desktop_ownership
@@ -77,7 +77,7 @@ pub(super) async fn confirm(
 pub(super) async fn revoke(
     State(supervisor): State<Arc<Supervisor>>,
     Json(request): Json<DesktopOwnership>,
-) -> Result<Json<layer3_adapter::desktop_ownership::wire::DesktopAcknowledgement>, Response> {
+) -> Result<Json<cma_runtime_wire::desktop_ownership::wire::DesktopAcknowledgement>, Response> {
     let _permit = capacity(&supervisor).map_err(runtime_failure)?;
     supervisor
         .desktop_ownership

@@ -7,7 +7,7 @@ use super::{
     MutationScope,
 };
 use crate::failure::{Result, RuntimeError};
-use layer3_adapter::wire::v4::MutationRefusal;
+use cma_runtime_wire::wire::v4::MutationRefusal;
 use rusqlite::{params, Connection, OptionalExtension};
 
 pub(super) const RECEIPTS_PER_SCOPE: i64 = 256;

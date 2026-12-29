@@ -20,7 +20,7 @@ pub(super) fn point(config: &RuntimeConfig, name: &str) -> Result<()> {
     Ok(())
 }
 
-fn skill(config: &RuntimeConfig, version: &str) -> layer3_adapter::AgentSkill {
+fn skill(config: &RuntimeConfig, version: &str) -> cma_runtime_wire::agent::AgentSkill {
     let mut bytes = std::io::Cursor::new(Vec::new());
     let mut zip = zip::ZipWriter::new(&mut bytes);
     zip.start_file(
@@ -41,13 +41,13 @@ fn skill(config: &RuntimeConfig, version: &str) -> layer3_adapter::AgentSkill {
     let sha256 = format!("{:x}", Sha256::digest(&bytes));
     crate::skills::cache_archive(
         config,
-        &layer3_adapter::SkillArchive {
+        &cma_runtime_wire::agent::SkillArchive {
             sha256: sha256.clone(),
             bytes,
         },
     )
     .unwrap();
-    layer3_adapter::AgentSkill {
+    cma_runtime_wire::agent::AgentSkill {
         id: "research".into(),
         name: Some("Research".into()),
         version: Some(version.into()),
@@ -61,7 +61,7 @@ async fn fixture(profile: bool) -> (RuntimeConfig, AgentSkillInstallRequest) {
         .unwrap()
         .join(format!("cma-skill-upgrade-{}", uuid::Uuid::new_v4()));
     let config = RuntimeConfig::for_test(base);
-    let slot = layer3_adapter::AgentSlot::new("agent-one");
+    let slot = cma_runtime_wire::agent::AgentSlot::new("agent-one");
     let previous = skill(&config, "1.0");
     let next = skill(&config, "1.1");
     let home = config.agent_home(slot.as_str());
@@ -69,11 +69,11 @@ async fn fixture(profile: bool) -> (RuntimeConfig, AgentSkillInstallRequest) {
     crate::agent_home::materialize(
         &config,
         &reqwest::Client::new(),
-        &layer3_adapter::AgentHomePlan {
+        &cma_runtime_wire::agent::AgentHomePlan {
             operation_id: "agent:agent-one:home:create:v1".into(),
             request_sha256: "a".repeat(64),
             agent_id: slot.clone(),
-            files: vec![layer3_adapter::HomeFile {
+            files: vec![cma_runtime_wire::agent::HomeFile {
                 path: "AGENTS.md".into(),
                 bytes: b"unchanged".to_vec(),
             }],
@@ -273,7 +273,7 @@ async fn upgrade_ledger_replay_is_fenced_and_home_removal_dominates_both_store_f
             None
         };
         let store = Store::new(config.clone(), ledger.clone());
-        let home = Operation::create_agent_home(&layer3_adapter::AgentHomePlan {
+        let home = Operation::create_agent_home(&cma_runtime_wire::agent::AgentHomePlan {
             operation_id: "agent:agent-one:home:create:v1".into(),
             request_sha256: "a".repeat(64),
             agent_id: request.agent_id.clone(),
@@ -402,10 +402,11 @@ async fn upgrade_ledger_replay_is_fenced_and_home_removal_dominates_both_store_f
             );
         }
         assert_eq!(store.recovery_fence(&operation).await.unwrap(), None);
-        let remove = Operation::remove_agent_home(&layer3_adapter::AgentHomeRemoveRequest::new(
-            "agent:agent-one:home:remove:v1",
-            request.agent_id.clone(),
-        ));
+        let remove =
+            Operation::remove_agent_home(&cma_runtime_wire::agent::AgentHomeRemoveRequest::new(
+                "agent:agent-one:home:remove:v1",
+                request.agent_id.clone(),
+            ));
         store.admit(7, &[remove]).await.unwrap();
         crate::agent_home::remove(&config, request.agent_id.as_str()).unwrap();
         assert!(!config.agent_home(request.agent_id.as_str()).exists());

@@ -22,3 +22,7 @@ impl std::fmt::Debug for PermissionLocator {
         formatter.write_str("PermissionLocator(<opaque>)")
     }
 }
+
+pub use agent_client_protocol_schema::v1::{
+    PermissionOptionKind, PromptResponse, RequestPermissionRequest,
+};

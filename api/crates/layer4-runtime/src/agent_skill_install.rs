@@ -5,7 +5,7 @@ use crate::{
     failure::{Result, RuntimeError},
     paths::{path_is_directory, safe_component},
 };
-use layer3_adapter::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
+use cma_runtime_wire::agent_skill_install::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use std::{
     fs::File,
     io::Write as _,

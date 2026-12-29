@@ -6,14 +6,14 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use layer3_adapter::owner_protocol::{
+use cma_runtime_wire::owner_protocol::{
     OwnerConfirmation, SandboxOwnerAcknowledgement, SandboxOwnerChallenge,
     SandboxOwnerConfirmation, SandboxOwnerWatermark, SandboxTransportOwner, TransportOwner,
     SANDBOX_OWNER_CHALLENGE_PATH, SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_HEADER,
     SANDBOX_OWNER_REVOKE_PATH, SANDBOX_OWNER_WATERMARK_PATH,
 };
-use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
-use layer3_adapter::wire::{RequestFrame, ResponseFrame};
+use cma_runtime_wire::wire::v4::{MutationProvenance, RuntimeIdentity};
+use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
 use std::sync::Arc;
 
 fn require_agent(agent: &str, owner: &TransportOwner) -> Result<(), RuntimeError> {
@@ -34,7 +34,7 @@ pub(super) async fn dispatch(
     owner: Option<TransportOwner>,
 ) -> ResponseFrame {
     let operation = request.operation();
-    let target = layer3_adapter::owner_control::agent_target(&request)
+    let target = cma_runtime_wire::wire::agent_target(&request)
         .map(str::to_owned)
         .or_else(|| owner.as_ref().map(|owner| owner.agent_id.clone()));
     let Some(target) = target else {
@@ -250,7 +250,7 @@ pub(super) enum MutationTarget {
     Sandbox,
     Credential,
     Workspace(String, String),
-    Slot(String, Option<layer3_adapter::wire::v4::WorktreeTarget>),
+    Slot(String, Option<cma_runtime_wire::wire::v4::WorktreeTarget>),
     Reopen(String, String),
 }
 
@@ -265,7 +265,7 @@ impl MutationTarget {
     pub(super) fn resolve(
         self,
         supervisor: &Supervisor,
-        provenance: &layer3_adapter::wire::v4::MutationProvenance,
+        provenance: &cma_runtime_wire::wire::v4::MutationProvenance,
     ) -> crate::failure::Result<ResolvedMutationTarget> {
         use crate::mutation_ledger::MutationScope;
 
@@ -321,11 +321,9 @@ mod sandbox_tests;
 pub(super) mod tests {
     use crate::link::conversation::tests::{acknowledge_prefix, next, ready, ClientSocket};
     use crate::link::v4_tests::{owner, Fixture};
-    use layer3_adapter::{
-        owner_protocol::{TransportOwner, OWNER_HEADER},
-        wire::v4::OpenAgentCompleteReceipt,
-        ConversationId,
-    };
+    use cma_runtime_wire::owner_protocol::{TransportOwner, OWNER_HEADER};
+    use cma_runtime_wire::wire::v4::OpenAgentCompleteReceipt;
+    use cma_runtime_wire::ConversationId;
     use serde_json::Value;
     use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Error};
 

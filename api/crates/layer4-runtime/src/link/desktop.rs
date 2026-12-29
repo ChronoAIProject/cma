@@ -8,11 +8,9 @@ use std::sync::Arc;
 
 use axum::extract::{ws::WebSocket, State, WebSocketUpgrade};
 use axum::response::{IntoResponse, Response};
+use cma_runtime_wire::desktop_ownership::diagnostics;
+use cma_runtime_wire::desktop_ownership::wire::{DESKTOP_STATE_FAILED, DESKTOP_STATE_HEADER};
 use futures_util::{SinkExt as _, StreamExt as _};
-use layer3_adapter::desktop_ownership::{
-    diagnostics,
-    wire::{DESKTOP_STATE_FAILED, DESKTOP_STATE_HEADER},
-};
 use tokio_tungstenite::tungstenite::Message as TungsteniteMessage;
 
 use super::{protocol_failure, runtime_failure};
@@ -220,9 +218,9 @@ pub(super) fn unavailable(retryable: bool) -> Response {
 
 fn ownership(
     headers: &axum::http::HeaderMap,
-) -> crate::failure::Result<Option<layer3_adapter::DesktopOwnership>> {
+) -> crate::failure::Result<Option<cma_runtime_wire::desktop_ownership::DesktopOwnership>> {
     let mut values = headers
-        .get_all(layer3_adapter::desktop_ownership::wire::DESKTOP_OWNER_HEADER)
+        .get_all(cma_runtime_wire::desktop_ownership::wire::DESKTOP_OWNER_HEADER)
         .iter();
     let Some(value) = values.next() else {
         return Ok(None);
@@ -230,7 +228,7 @@ fn ownership(
     if values.next().is_some() || value.len() > 4096 {
         return Err(invalid());
     }
-    let owner: layer3_adapter::DesktopOwnership =
+    let owner: cma_runtime_wire::desktop_ownership::DesktopOwnership =
         serde_json::from_slice(value.as_bytes()).map_err(|_| invalid())?;
     owner.validate().map_err(|_| invalid())?;
     Ok(Some(owner))

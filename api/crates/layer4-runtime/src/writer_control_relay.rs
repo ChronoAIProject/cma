@@ -66,7 +66,7 @@ impl Host for LiveHost {
         // pinned supervisor binary path first so translated self-relays go
         // through full executable-map verification instead of matching the
         // translator path directly.
-        let default_program = Path::new(layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM);
+        let default_program = Path::new(cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM);
         let path = match std::fs::canonicalize(default_program) {
             Ok(path) => path,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -264,7 +264,9 @@ fn matches_self_relay_command_line(bytes: &[u8], expected_exe: &[u8]) -> bool {
     let Some(argv0) = parts.next() else {
         return false;
     };
-    if argv0 != layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM.as_bytes() && argv0 != expected_exe {
+    if argv0 != cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM.as_bytes()
+        && argv0 != expected_exe
+    {
         return false;
     }
     if parts.next() != Some(b"--relay".as_slice()) {

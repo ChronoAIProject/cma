@@ -1,6 +1,6 @@
 use super::*;
 use crate::mutation_journal::Record;
-use layer3_adapter::runtime_ledger_retirement::{
+use cma_runtime_wire::runtime_ledger_retirement::{
     ledger_retired_worktree_key, RuntimeLedgerRetirementSnapshot, LEDGER_RETIREMENT_SNAPSHOT_FORMAT,
 };
 use sha2::{Digest, Sha256};
@@ -35,7 +35,7 @@ pub(super) fn completed_removal(fixture: &Fixture) -> Record {
     let operation = semantic::remove();
     Record::started(&fixture.config, &operation)
         .unwrap()
-        .completed(&layer3_adapter::WorktreeRemoveReceipt {
+        .completed(&cma_runtime_wire::workspace::WorktreeRemoveReceipt {
             operation_id: operation.operation_id,
             request_sha256: operation.request_sha256,
             workspace: "workspace".into(),
@@ -154,10 +154,11 @@ fn retirement_preview_keeps_temporaries_and_does_not_reconcile_source() {
 #[test]
 fn retirement_preview_requires_home_absence_for_skills_and_all_process_generations() {
     use crate::mutation_journal::Operation;
-    use layer3_adapter::runtime_ledger_retirement::ledger_retired_agent_key;
-    use layer3_adapter::{
-        AgentCloseRequest, AgentHomeRemoveRequest, AgentSkill, AgentSkillInstallRequest, AgentSlot,
+    use cma_runtime_wire::agent::{
+        AgentCloseRequest, AgentHomeRemoveRequest, AgentSkill, AgentSlot,
     };
+    use cma_runtime_wire::agent_skill_install::AgentSkillInstallRequest;
+    use cma_runtime_wire::runtime_ledger_retirement::ledger_retired_agent_key;
     for incomplete in [false, true] {
         let fixture = semantic::fixture();
         let mut observation = snapshot(&fixture);
@@ -195,9 +196,11 @@ fn retirement_preview_requires_home_absence_for_skills_and_all_process_generatio
         semantic::authority(&fixture.config, 1, &skill);
         let record = Record::started(&fixture.config, &skill)
             .unwrap()
-            .completed(&layer3_adapter::AgentSkillInstallReceipt::from_request(
-                &skill_request,
-            ))
+            .completed(
+                &cma_runtime_wire::agent_skill_install::AgentSkillInstallReceipt::from_request(
+                    &skill_request,
+                ),
+            )
             .unwrap();
         semantic::journal(&fixture.config, &record);
         let mut next = skill_request.skill.clone();
@@ -207,18 +210,22 @@ fn retirement_preview_requires_home_absence_for_skills_and_all_process_generatio
             skill_request.agent_id.clone(),
             next,
             skill_request.skill.clone(),
-            Some(layer3_adapter::AgentSkillInstallReceipt::from_request(
-                &skill_request,
-            )),
+            Some(
+                cma_runtime_wire::agent_skill_install::AgentSkillInstallReceipt::from_request(
+                    &skill_request,
+                ),
+            ),
             2,
         );
         let operation = Operation::install_agent_skill(&upgrade);
         semantic::authority(&fixture.config, 2, &operation);
         let record = Record::started(&fixture.config, &operation)
             .unwrap()
-            .completed(&layer3_adapter::AgentSkillInstallReceipt::from_request(
-                &upgrade,
-            ))
+            .completed(
+                &cma_runtime_wire::agent_skill_install::AgentSkillInstallReceipt::from_request(
+                    &upgrade,
+                ),
+            )
             .unwrap();
         let preserved = semantic::journal(&fixture.config, &record);
         let original_bytes = std::fs::read(&preserved).unwrap();

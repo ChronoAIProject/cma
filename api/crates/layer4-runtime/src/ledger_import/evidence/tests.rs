@@ -178,9 +178,9 @@ fn pending_and_unpublished_records_are_observations_not_recovery() {
 #[test]
 fn historical_completed_and_current_unknown_outcomes_keep_distinct_scopes() {
     let fixture = semantic::fixture();
-    let operation = Operation::close_agent(&layer3_adapter::AgentCloseRequest::new(
+    let operation = Operation::close_agent(&cma_runtime_wire::agent::AgentCloseRequest::new(
         "agent:agent:close:v1",
-        layer3_adapter::AgentSlot::new("agent"),
+        cma_runtime_wire::agent::AgentSlot::new("agent"),
     ));
     for generation in [2, 7] {
         let mut config = fixture.config.clone();
@@ -191,7 +191,7 @@ fn historical_completed_and_current_unknown_outcomes_keep_distinct_scopes() {
                 .completed(&crate::mutation_journal::HistoricalAgentRemoval {
                     operation_id: operation.operation_id.clone(),
                     request_sha256: operation.request_sha256.clone(),
-                    agent_id: layer3_adapter::AgentSlot::new("agent"),
+                    agent_id: cma_runtime_wire::agent::AgentSlot::new("agent"),
                 })
                 .unwrap()
         } else {

@@ -236,7 +236,7 @@ fn validate_entry(
 }
 
 fn validate_exclusions(exclusions: &[String]) -> Result<Vec<PathBuf>> {
-    let effective = layer3_adapter::codex::checkpoint_archive_exclusions(exclusions);
+    let effective = crate::retained_archive_exclusions::expand(exclusions);
     let mut paths = effective
         .iter()
         .map(|path| safe_relative(path, "checkpoint exclusion"))

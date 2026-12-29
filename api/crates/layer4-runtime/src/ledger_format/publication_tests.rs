@@ -224,7 +224,7 @@ async fn actual_supervisor_consumes_intent_before_accepting_installation() {
     assert!(!fixture.config.state_root.join(publication::INTENT).exists());
     let (status, body) = bootstrap(&fixture, &supervisor).await;
     assert_eq!(status, 200, "{body}");
-    let reply: layer3_adapter::wire::v4::BootstrapRuntimeResponse =
+    let reply: cma_runtime_wire::wire::v4::BootstrapRuntimeResponse =
         serde_json::from_value(body).unwrap();
     assert_eq!(reply.authority_fence, 1);
     assert_eq!(reply.receipt.rt_op_id, "b".repeat(64));
@@ -456,7 +456,7 @@ pub(super) async fn bootstrap(
     });
     let response = router
         .oneshot(
-            Request::post(layer3_adapter::wire::v4::BOOTSTRAP_RUNTIME_PATH)
+            Request::post(cma_runtime_wire::wire::v4::BOOTSTRAP_RUNTIME_PATH)
                 .header("content-type", "application/json")
                 .header("x-cma-runtime-token", token)
                 .body(Body::from(serde_json::to_vec(&request).unwrap()))

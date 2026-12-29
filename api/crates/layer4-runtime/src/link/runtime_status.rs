@@ -3,10 +3,10 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use layer3_adapter::wire::{ResponseFrame, WireOperation};
-use layer3_adapter::{
-    RuntimeStatus, RUNTIME_LEDGER_STATUS_MEDIA_TYPE, RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE,
-};
+use cma_runtime_wire::runtime_ledger_status::RUNTIME_LEDGER_STATUS_MEDIA_TYPE;
+use cma_runtime_wire::runtime_startup_policy::RUNTIME_STARTUP_POLICY_STATUS_MEDIA_TYPE;
+use cma_runtime_wire::runtime_status::RuntimeStatus;
+use cma_runtime_wire::wire::{ResponseFrame, WireOperation};
 
 use crate::supervisor::Supervisor;
 
@@ -33,20 +33,20 @@ pub(super) fn apply_capability_headers(
 ) {
     status.agent_skill_upgrade = accepts_media_type(
         headers,
-        layer3_adapter::wire::AGENT_SKILL_UPGRADE_STATUS_MEDIA_TYPE,
+        cma_runtime_wire::wire::AGENT_SKILL_UPGRADE_STATUS_MEDIA_TYPE,
     );
     status.agent_browser = accepts_media_type(
         headers,
-        layer3_adapter::wire::AGENT_COMPUTER_STATUS_MEDIA_TYPE,
+        cma_runtime_wire::wire::AGENT_COMPUTER_STATUS_MEDIA_TYPE,
     );
     status.exact_github_credential_route = accepts_media_type(
         headers,
-        layer3_adapter::wire::GITHUB_CREDENTIAL_ROUTE_STATUS_MEDIA_TYPE,
+        cma_runtime_wire::wire::GITHUB_CREDENTIAL_ROUTE_STATUS_MEDIA_TYPE,
     ) && supervisor.supports_exact_github_credential_route();
     status.github_repository_scope = status.exact_github_credential_route
         && accepts_media_type(
             headers,
-            layer3_adapter::wire::GITHUB_REPOSITORY_SCOPE_STATUS_MEDIA_TYPE,
+            cma_runtime_wire::wire::GITHUB_REPOSITORY_SCOPE_STATUS_MEDIA_TYPE,
         );
 }
 

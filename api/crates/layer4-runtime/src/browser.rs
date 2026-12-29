@@ -2,7 +2,7 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
-use layer3_adapter::{BrowserObservation, BrowserRequest};
+use cma_runtime_wire::browser::{BrowserObservation, BrowserRequest};
 use sha2::{Digest, Sha256};
 use std::{path::PathBuf, process::Stdio, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -104,8 +104,8 @@ impl Browser {
 
     pub(crate) async fn control(
         &mut self,
-        request: &layer3_adapter::BrowserControlRequest,
-    ) -> Result<layer3_adapter::BrowserControlReceipt> {
+        request: &cma_runtime_wire::browser_control::BrowserControlRequest,
+    ) -> Result<cma_runtime_wire::browser_control::BrowserControlReceipt> {
         let mut value = serde_json::to_value(request).map_err(|_| unavailable())?;
         value["operation"] = serde_json::json!("control");
         let value = self.raw(value).await?;
@@ -113,12 +113,12 @@ impl Browser {
             .as_str()
             .ok_or_else(unavailable)?
             .to_owned();
-        let control: layer3_adapter::BrowserControlStatus =
+        let control: cma_runtime_wire::browser_control::BrowserControlStatus =
             serde_json::from_value(value).map_err(|_| unavailable())?;
         if !control.valid() {
             return Err(unavailable());
         }
-        Ok(layer3_adapter::BrowserControlReceipt {
+        Ok(cma_runtime_wire::browser_control::BrowserControlReceipt {
             agent_id: request.agent_id.clone(),
             boot_id: request.boot_id.clone(),
             context_id,

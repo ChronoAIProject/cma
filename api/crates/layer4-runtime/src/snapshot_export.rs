@@ -3,10 +3,12 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use layer3_adapter::{
-    AgentSlot, CheckpointReceipt, HomeSnapshotExportConversation, HomeSnapshotExportReceipt,
-    HomeSnapshotExportRequest, WriterState, MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
+use cma_runtime_wire::agent::AgentSlot;
+use cma_runtime_wire::checkpoint::{CheckpointReceipt, WriterState};
+use cma_runtime_wire::home_snapshot_export::{
+    HomeSnapshotExportConversation, MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
 };
+use layer3_adapter::{HomeSnapshotExportReceipt, HomeSnapshotExportRequest};
 
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
@@ -139,8 +141,8 @@ fn export(
         return Ok(receipt);
     }
     let slots = agent_slots(&source.config.home)?;
-    let exclusions = layer3_adapter::codex::checkpoint_exclusions(&slots)
-        .map_err(|_| invalid("snapshot export exclusions are invalid"))?;
+    let exclusions = crate::retained_archive_exclusions::for_retained_slots(&slots)
+        .ok_or_else(|| invalid("snapshot export exclusions are invalid"))?;
     let mut conversations = Vec::new();
     for identity in &request.conversations {
         let home = source.config.agent_home(&identity.agent_id);

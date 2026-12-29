@@ -135,31 +135,7 @@ pub use access_tools::{
     NumberedAccessToolOpen,
 };
 
-/// Derive the same permission identity used by the ACP bridge and durable replies.
-/// Runtime observations use this contract rather than inventing an approval ID.
-pub fn observed_permission_id(
-    request: &crate::RequestPermissionRequest,
-    call: &serde_json::Value,
-) -> Option<String> {
-    if !acp_correlation::valid_call(call)
-        || permission_state::validate(&request.options).is_err()
-        || request.options.is_empty()
-        || request.options.iter().any(|option| {
-            !matches!(
-                option.kind,
-                crate::PermissionOptionKind::AllowOnce
-                    | crate::PermissionOptionKind::AllowAlways
-                    | crate::PermissionOptionKind::RejectOnce
-                    | crate::PermissionOptionKind::RejectAlways
-            )
-        })
-    {
-        return None;
-    }
-    Some(acp_inbound::permission_id(
-        &acp_inbound::permission_locator(request.session_id.0.as_ref(), call, &request.options),
-    ))
-}
+pub use cma_runtime_wire::hosted::acp_inbound::observed_permission_id;
 
 /// Trusted provider-rendered maintenance command; never user-supplied exec.
 /// The lifecycle adapter supplies authority for inspection or admitted recovery.

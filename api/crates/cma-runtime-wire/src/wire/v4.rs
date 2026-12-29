@@ -430,3 +430,34 @@ pub enum ControlRequest {
     InstallSkill(InstallSkillRequest),
     RotateCredential(RotateCredentialRequest),
 }
+
+use super::FencedReceipt;
+
+pub type BootstrapRuntimeResponse = FencedReceipt<BootstrapRuntimeReceipt>;
+pub type BootstrapPreparedRuntimeResponse = FencedReceipt<BootstrapPreparedRuntimeReceipt>;
+pub type InitializeWorkspaceResponse = FencedReceipt<InitializeWorkspaceReceipt>;
+pub type RemoveWorkspaceResponse = FencedReceipt<RemoveWorkspaceReceipt>;
+pub type PurgeAgentSlotResponse = FencedReceipt<PurgeAgentSlotReceipt>;
+pub type RestoreAndReopenBatchResponse = FencedReceipt<RestoreAndReopenBatchReceipt>;
+/// Op 1A acknowledges preparation of Agent resources.
+pub type PrepareAgentResourcesResponse = FencedReceipt<PrepareAgentResourcesReceipt>;
+pub type RestartAgentResponse = FencedReceipt<RestartAgentReceipt>;
+pub type StopAgentResponse = FencedReceipt<StopAgentReceipt>;
+pub type InstallSkillResponse = FencedReceipt<InstallSkillReceipt>;
+pub type RotateCredentialResponse = FencedReceipt<RotateCredentialReceipt>;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "t",
+    content = "d",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum ControlResponse {
+    #[serde(rename = "prepare_agent_resources_v4")]
+    PrepareAgentResources(PrepareAgentResourcesResponse),
+    RestartAgent(RestartAgentResponse),
+    StopAgent(StopAgentResponse),
+    InstallSkill(InstallSkillResponse),
+    RotateCredential(RotateCredentialResponse),
+}

@@ -1,6 +1,6 @@
 use super::{root, stage_request, staging, PathBuf, WorkspaceSource};
 use crate::config::RuntimeConfig;
-use layer3_adapter::wire::v4::InitializeWorkspacePayload;
+use cma_runtime_wire::wire::v4::InitializeWorkspacePayload;
 use std::io::Write;
 use std::sync::{Arc, Mutex};
 

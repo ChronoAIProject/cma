@@ -16,7 +16,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use layer3_adapter::wire::RequestFrame;
+use cma_runtime_wire::wire::RequestFrame;
 use serde::Serialize;
 
 use crate::failure::RuntimeError;
@@ -31,7 +31,7 @@ trait IdentifiedPayload {
 
 macro_rules! identified_payloads {
     ($($payload:ident),+ $(,)?) => {
-        $(impl IdentifiedPayload for layer3_adapter::wire::v4::$payload {
+        $(impl IdentifiedPayload for cma_runtime_wire::wire::v4::$payload {
             fn rt_op_id(&self) -> &str {
                 &self.rt_op_id
             }
@@ -243,7 +243,7 @@ async fn control(
         Err(error) => return runtime_failure(error),
     };
     match ownership::dispatch(&supervisor, request, owner).await {
-        layer3_adapter::wire::ResponseFrame::RuntimeStatus(status) => {
+        cma_runtime_wire::wire::ResponseFrame::RuntimeStatus(status) => {
             runtime_status::response(&supervisor, &headers, status).await
         }
         response => Json(response).into_response(),
@@ -286,8 +286,11 @@ fn runtime_failure(error: RuntimeError) -> Response {
 }
 
 fn credential_identity(
-    credential: &layer3_adapter::wire::v4::CredentialPlan,
-) -> (Option<u64>, &Option<layer3_adapter::GithubCredentialRoute>) {
+    credential: &cma_runtime_wire::wire::v4::CredentialPlan,
+) -> (
+    Option<u64>,
+    &Option<cma_runtime_wire::runtime::GithubCredentialRoute>,
+) {
     (credential.custody_generation, &credential.github_route)
 }
 
@@ -297,7 +300,7 @@ fn respond<R: Serialize, T: Serialize>(
 ) -> Response {
     match result {
         Ok(Ok(receipt)) => Json(wrap(receipt)).into_response(),
-        Ok(Err(refusal @ layer3_adapter::wire::v4::MutationRefusal::StaleFence { .. })) => {
+        Ok(Err(refusal @ cma_runtime_wire::wire::v4::MutationRefusal::StaleFence { .. })) => {
             (StatusCode::CONFLICT, Json(refusal)).into_response()
         }
         Err(error) => runtime_failure(error),

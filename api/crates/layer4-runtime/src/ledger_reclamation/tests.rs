@@ -1,5 +1,5 @@
 use super::*;
-use layer3_adapter::runtime_ledger_collection::{CollectionGroup, LedgerGroupEvidenceV1};
+use cma_runtime_wire::runtime_ledger_collection::{CollectionGroup, LedgerGroupEvidenceV1};
 
 fn fixture() -> (RuntimeConfig, LedgerBindingV1, String, [Vec<u8>; 3]) {
     let mut config = RuntimeConfig::for_test("/tmp/collection-evidence-fixture".into());

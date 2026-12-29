@@ -1,11 +1,11 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::agent::AgentSlot;
+use cma_runtime_wire::wire::v4::{
     AgentFault, AgentReopenOutcome, ReopenAgent, RestoreAndReopenBatchPayload,
     RestoreAndReopenBatchReceipt, RetainedDirectoryTombstone,
 };
-use layer3_adapter::AgentSlot;
 
 use super::agent::receipts::SlotBinding;
 use super::agent::slot_v4::{ConfirmedDormantBatchReopen, PublishedBatchReopen};

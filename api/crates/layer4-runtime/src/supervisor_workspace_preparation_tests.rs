@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use super::{status, Fixture, Supervisor, SupervisorBoundary};
 use crate::workspace_journal::{self, Begin};
-use layer3_adapter::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
+use cma_runtime_wire::workspace::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
 
 impl Supervisor {
     pub(crate) async fn restart_after_writer_release(
@@ -264,7 +264,7 @@ async fn missing_published_identity_does_not_gain_staging_recovery_authority() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn v4_workspace_supervisor_removal_joins_real_slots() {
-    use layer3_adapter::wire::v4::*;
+    use cma_runtime_wire::wire::v4::*;
     use serde_json::json;
     use std::fs;
     let root = std::env::temp_dir()
@@ -444,7 +444,7 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
     assert!(config.home.join("project").is_dir());
     let gate = super::super::workspace_effects::pause_at_stop(
         &config.home,
-        layer3_adapter::AgentSlot::new("owned-live"),
+        cma_runtime_wire::agent::AgentSlot::new("owned-live"),
     );
     let removal = post(
         REMOVE_WORKSPACE_PATH,
@@ -481,10 +481,8 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
 
 #[tokio::test]
 async fn list_recovers_a_pending_workspace_before_exposing_the_home() {
-    use layer3_adapter::{
-        wire::{RequestFrame, ResponseFrame},
-        AgentFileListRequest,
-    };
+    use cma_runtime_wire::agent_filesystem::AgentFileListRequest;
+    use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
 
     let fixture = Fixture::new();
     let supervisor = fixture.start().await;

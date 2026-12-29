@@ -4,7 +4,7 @@ use crate::ledger_storage::fault_vfs::{Event, State as FaultState, Vfs};
 use crate::mutation_journal::Status;
 use crate::mutation_ledger::{Fenced, MutationOutcome, MutationPermit};
 use crate::supervisor::guards::mutation_fingerprint;
-use layer3_adapter::SkillArchive;
+use cma_runtime_wire::agent::SkillArchive;
 use serde_json::{json, Value};
 
 #[path = "supervisor_ledger_recovery_fixture.rs"]

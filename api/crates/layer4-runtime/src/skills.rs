@@ -2,8 +2,8 @@ use std::io::Cursor;
 use std::net::IpAddr;
 use std::path::Path;
 
+use cma_runtime_wire::agent::AgentSkill;
 use futures_util::StreamExt as _;
-use layer3_adapter::AgentSkill;
 use sha2::{Digest, Sha256};
 
 use crate::command::hex;
@@ -16,7 +16,7 @@ const MAX_ENTRIES: usize = 4_096;
 
 pub(crate) fn cache_archive(
     config: &crate::config::RuntimeConfig,
-    archive: &layer3_adapter::SkillArchive,
+    archive: &cma_runtime_wire::agent::SkillArchive,
 ) -> Result<()> {
     archive.validate().map_err(|_| {
         RuntimeError::rejected(

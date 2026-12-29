@@ -58,8 +58,10 @@ async fn workspace_removal_accepts_conflict_cleaned_losers_and_rejects_unverifie
     use crate::supervisor::agent_validation::conflict_evidence::WorktreeConflictCleanupEvidence;
     use crate::supervisor::indexed_tests::fixture::test_credential;
     use crate::supervisor::mutation_fingerprint;
-    use layer3_adapter::wire::v4::{PurgeAgentSlotPayload, RemoveWorkspacePayload, WorktreeTarget};
-    use layer3_adapter::AgentSlot;
+    use cma_runtime_wire::agent::AgentSlot;
+    use cma_runtime_wire::wire::v4::{
+        PurgeAgentSlotPayload, RemoveWorkspacePayload, WorktreeTarget,
+    };
 
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
         "cma-gate-rm-conflict-evidence-{}",
@@ -564,8 +566,8 @@ async fn purge_agent_slot_and_replay_succeed_for_conflict_cleaned_loser_without_
     use crate::supervisor::agent::receipts::SlotBinding;
     use crate::supervisor::agent_validation::conflict_evidence::WorktreeConflictCleanupEvidence;
     use crate::supervisor::mutation_fingerprint;
-    use layer3_adapter::wire::v4::{PurgeAgentSlotPayload, WorktreeTarget};
-    use layer3_adapter::AgentSlot;
+    use cma_runtime_wire::agent::AgentSlot;
+    use cma_runtime_wire::wire::v4::{PurgeAgentSlotPayload, WorktreeTarget};
 
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
         "cma-gate-purge-conflict-replay-{}",
@@ -894,11 +896,11 @@ async fn later_pre_binding_open_refusal_keeps_conflict_cleanup_evidence_valid_fo
     use crate::supervisor::agent_validation::conflict_evidence::WorktreeConflictCleanupEvidence;
     use crate::supervisor::indexed_tests::fixture::test_credential;
     use crate::supervisor::mutation_fingerprint;
-    use layer3_adapter::wire::v4::{
+    use cma_runtime_wire::agent::AgentSlot;
+    use cma_runtime_wire::wire::v4::{
         AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, PurgeAgentSlotPayload,
         RemoveWorkspacePayload, WorktreeTarget,
     };
-    use layer3_adapter::AgentSlot;
 
     let root = std::env::temp_dir()
         .canonicalize()

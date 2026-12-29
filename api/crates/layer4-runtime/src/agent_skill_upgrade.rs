@@ -4,7 +4,7 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
-use layer3_adapter::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
+use cma_runtime_wire::agent_skill_install::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
@@ -52,7 +52,7 @@ fn retain_previous() -> bool {
     true
 }
 fn recovery_conflict() -> RuntimeError {
-    let reason = layer3_adapter::AgentSkillUpgradeRefusal::RecoveryConflict;
+    let reason = cma_runtime_wire::agent_skill_install::AgentSkillUpgradeRefusal::RecoveryConflict;
     RuntimeError::rejected(reason.code(), reason.to_string())
 }
 

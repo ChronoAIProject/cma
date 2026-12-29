@@ -163,10 +163,10 @@ async fn shared_worktree_case(spelling: &str, shared: bool) {
         .agent_home("live")
         .to_string_lossy()
         .into_owned();
-    let operation = Operation::open_agent(&layer3_adapter::AgentLaunch {
+    let operation = Operation::open_agent(&cma_runtime_wire::agent::AgentLaunch {
         operation_id: "agent:live:open:v1".into(),
         request_sha256: "b".repeat(64),
-        agent_id: layer3_adapter::AgentSlot::new("live"),
+        agent_id: cma_runtime_wire::agent::AgentSlot::new("live"),
         cwd: cwd.clone(),
         home: home.clone(),
         program: "synthetic".into(),

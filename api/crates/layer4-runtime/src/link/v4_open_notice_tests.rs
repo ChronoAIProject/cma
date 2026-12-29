@@ -101,18 +101,18 @@ done
         file["home_identity"] = json!(fixture.runtime.home_identity);
         file["max_bytes"] = json!(7);
         let read_files = async {
-            let list: layer3_adapter::wire::ResponseFrame = fixture
+            let list: cma_runtime_wire::wire::ResponseFrame = fixture
                 .receipt("/runtime/control", &list, Some(&confirmed))
                 .await;
             assert!(
-                matches!(list, layer3_adapter::wire::ResponseFrame::ListAgentFiles(r)
+                matches!(list, cma_runtime_wire::wire::ResponseFrame::ListAgentFiles(r)
                 if r.entries.iter().any(|entry| entry.name == marker))
             );
-            let read: layer3_adapter::wire::ResponseFrame = fixture
+            let read: cma_runtime_wire::wire::ResponseFrame = fixture
                 .receipt("/runtime/control", &file, Some(&confirmed))
                 .await;
             assert!(
-                matches!(read, layer3_adapter::wire::ResponseFrame::ReadAgentFile(r)
+                matches!(read, cma_runtime_wire::wire::ResponseFrame::ReadAgentFile(r)
                 if r.content().unwrap() == b"visible")
             );
         };

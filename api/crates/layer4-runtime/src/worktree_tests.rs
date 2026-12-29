@@ -1,4 +1,4 @@
-use layer3_adapter::{WorkspaceRequest, WorkspaceSource};
+use cma_runtime_wire::workspace::{WorkspaceRequest, WorkspaceSource};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::*;

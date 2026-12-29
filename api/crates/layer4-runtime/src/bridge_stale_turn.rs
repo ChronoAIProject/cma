@@ -1,8 +1,8 @@
 use cma_runtime_wire::agent_capacity_recovery::ConfirmedAgentState;
+use cma_runtime_wire::runtime_output::RuntimeOutputSource;
 use cma_runtime_wire::stale_turn::{
     SealedOutput, StaleTurnHold, StaleTurnSeal, StaleTurnTarget, SEAL_VERSION,
 };
-use layer3_adapter::RuntimeOutputSource;
 use serde::Deserialize;
 
 use super::input::QueuedStop;

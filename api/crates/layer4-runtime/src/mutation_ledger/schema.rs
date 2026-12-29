@@ -440,7 +440,7 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap_err(),
-            layer3_adapter::wire::v4::MutationRefusal::StaleFence {
+            cma_runtime_wire::wire::v4::MutationRefusal::StaleFence {
                 current_fence: u64::MAX
             }
         );

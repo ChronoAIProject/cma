@@ -5,7 +5,7 @@ use axum::{
     http::{request::Parts, Method, StatusCode, Uri},
     response::Response,
 };
-use layer3_adapter::GithubCredentialRoute;
+use cma_runtime_wire::runtime::GithubCredentialRoute;
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use tracing::Instrument as _;
 

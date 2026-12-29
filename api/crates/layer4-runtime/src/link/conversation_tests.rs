@@ -23,7 +23,8 @@ pub(in crate::link) async fn acknowledge_prefix(
     conversation: &ConversationId,
 ) -> (String, ClientMessage) {
     let prompt = |sequence| {
-        let id = layer3_adapter::PromptIdentity::new(&conversation.0, 1, sequence);
+        let id =
+            cma_runtime_wire::prompt_identity::PromptIdentity::new(&conversation.0, 1, sequence);
         let value = json!({
             "jsonrpc":"2.0", "id":id.as_str(), "method":"session/prompt",
             "params":{"sessionId":conversation,"prompt":[]}

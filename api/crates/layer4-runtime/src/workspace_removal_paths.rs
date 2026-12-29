@@ -1,6 +1,6 @@
 //! Refuse ambiguous or unsafe restored paths before any reconciliation effect.
-use layer3_adapter::wire::v4::RemoveWorkspacePayload;
-use layer3_adapter::WorkspaceRemoveRequest;
+use cma_runtime_wire::wire::v4::RemoveWorkspacePayload;
+use cma_runtime_wire::workspace::WorkspaceRemoveRequest;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs;

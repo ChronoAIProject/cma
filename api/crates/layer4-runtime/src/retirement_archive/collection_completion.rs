@@ -1,6 +1,6 @@
 //! Archive completion is atomic with the immutable acknowledgement and removal
 //! of its one pending slot. A source commit is never inferred from absent rows.
-use layer3_adapter::runtime_ledger_maintenance::LedgerBindingV1;
+use cma_runtime_wire::runtime_ledger_maintenance::LedgerBindingV1;
 use rusqlite::{params, Connection, OptionalExtension};
 use sha2::{Digest, Sha256};
 

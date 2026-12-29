@@ -5,18 +5,18 @@ async fn a_checked_file_read_proves_the_live_home_and_preserves_byte_bounds() {
     let fixture = Fixture::new();
     let supervisor = fixture.start().await;
     bootstrap_home(&supervisor, Vec::new()).await;
-    let rotated: layer3_adapter::wire::v4::ControlResponse =
+    let rotated: cma_runtime_wire::wire::v4::ControlResponse =
         super::receipt(rotate(&supervisor, 2).await);
     assert!(matches!(
         rotated,
-        layer3_adapter::wire::v4::ControlResponse::RotateCredential(reply)
+        cma_runtime_wire::wire::v4::ControlResponse::RotateCredential(reply)
             if reply.receipt.installed
     ));
-    let initialized: layer3_adapter::wire::v4::InitializeWorkspaceResponse =
+    let initialized: cma_runtime_wire::wire::v4::InitializeWorkspaceResponse =
         super::receipt(initialize(&supervisor, 2).await);
     assert_eq!(initialized.receipt.workspace.workspace_id, "workspace");
     let ready = status(supervisor.dispatch(fixture.status()).await);
-    let mut request = layer3_adapter::AgentFileReadRequest {
+    let mut request = cma_runtime_wire::agent_filesystem::AgentFileReadRequest {
         owner_access: true,
         protected_paths: Vec::new(),
         sandbox_id: ready.sandbox_id,
@@ -80,7 +80,7 @@ async fn published_files_obey_writer_custody_and_lifecycle_exclusion() {
     let fixture = Fixture::new();
     let supervisor = fixture.start().await;
     let listing = || {
-        RequestFrame::ListAgentFiles(layer3_adapter::AgentFileListRequest {
+        RequestFrame::ListAgentFiles(cma_runtime_wire::agent_filesystem::AgentFileListRequest {
             owner_access: true,
             protected_paths: Vec::new(),
             sandbox_id: fixture.config.sandbox_id.clone(),
@@ -97,7 +97,7 @@ async fn published_files_obey_writer_custody_and_lifecycle_exclusion() {
     let marker = "published.txt";
     std::fs::write(fixture.config.home.join(marker), b"published").unwrap();
     let read = || {
-        RequestFrame::ReadAgentFile(layer3_adapter::AgentFileReadRequest {
+        RequestFrame::ReadAgentFile(cma_runtime_wire::agent_filesystem::AgentFileReadRequest {
             owner_access: true,
             protected_paths: Vec::new(),
             sandbox_id: fixture.config.sandbox_id.clone(),

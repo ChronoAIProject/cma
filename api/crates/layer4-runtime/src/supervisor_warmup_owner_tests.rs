@@ -2,7 +2,7 @@ use super::*;
 
 use crate::supervisor::Supervisor;
 use axum::http::HeaderMap;
-use layer3_adapter::owner_protocol::{
+use cma_runtime_wire::owner_protocol::{
     OwnerAcknowledgement, OwnerChallenge, OwnerConfirmation, SandboxOwnerAcknowledgement,
     SandboxOwnerChallenge, SandboxOwnerConfirmation, SandboxTransportOwner, TransportOwner,
     OWNER_HEADER, OWNER_PROTOCOL_VERSION, SANDBOX_OWNER_CHALLENGE_PATH, SANDBOX_OWNER_CONFIRM_PATH,
@@ -168,7 +168,8 @@ pub(super) async fn adopt_with_sandbox_ownership(
     fresh.authority_fence = 50;
     fresh.provenance.as_mut().unwrap().originating_fence = 50;
     fresh.request.rt_op_id = format!("{:064x}", 106);
-    fresh.request.credential.value = layer3_adapter::RuntimeCredential::new("fixture-successor");
+    fresh.request.credential.value =
+        cma_runtime_wire::runtime::RuntimeCredential::new("fixture-successor");
     fresh.request.credential.custody_generation = Some(3);
     for request in [
         higher_fence,

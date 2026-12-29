@@ -2,10 +2,11 @@
 use super::*;
 use crate::install::InstallIntent;
 use crate::mutation_journal::Operation;
-use layer3_adapter::wire::FencedRequest;
-use layer3_adapter::{
-    AgentCloseRequest, AgentSlot, HomeFile, RuntimeCredential, WorkspaceRequest, WorkspaceSource,
-    WorktreeRef, WorktreeRequest,
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentSlot, HomeFile};
+use cma_runtime_wire::runtime::RuntimeCredential;
+use cma_runtime_wire::wire::FencedRequest;
+use cma_runtime_wire::workspace::{
+    WorkspaceRequest, WorkspaceSource, WorktreeRef, WorktreeRequest,
 };
 #[path = "supervisor_indexed_fixture.rs"]
 pub(super) mod fixture;
@@ -55,7 +56,7 @@ use crate::mutation_ledger::{
     Descendants, Mutation, MutationEntry, MutationLifetime, MutationScope,
 };
 use axum::http::StatusCode;
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     MutationRefusal, OpenAgentCompletePayload, OpenAgentCompleteResponse, OPEN_AGENT_COMPLETE_PATH,
 };
 use sha2::{Digest, Sha256};
@@ -104,7 +105,7 @@ async fn indexed_stop_recovers_in_current_boot_and_refuses_stale_boot_replay() {
     let bridge = supervisor.bridge(SLOT).await.unwrap();
     assert!(!bridge.is_ended());
 
-    let request = layer3_adapter::wire::v4::StopAgentPayload {
+    let request = cma_runtime_wire::wire::v4::StopAgentPayload {
         rt_op_id: id(13),
         slot: AgentSlot::new(SLOT),
     };
@@ -193,7 +194,7 @@ async fn indexed_supervisor_replays_exactly_and_checks_bridge_before_completed_o
 #[cfg(not(target_os = "linux"))]
 #[tokio::test]
 async fn indexed_live_slot_teardown_fails_closed_without_linux_process_evidence() {
-    use layer3_adapter::wire::v4::{
+    use cma_runtime_wire::wire::v4::{
         ControlRequest, PurgeAgentSlotPayload, StopAgentPayload, WorktreeTarget,
     };
 
@@ -292,7 +293,7 @@ async fn indexed_started_open_recreation_is_indeterminate_and_never_spawns() {
 
 #[tokio::test]
 async fn indexed_preparation_admits_after_1024_unresolved_operations() {
-    use layer3_adapter::RuntimeLedgerStatus;
+    use cma_runtime_wire::runtime_ledger_status::RuntimeLedgerStatus;
 
     let fixture = RuntimeFixture::new();
     let supervisor = fixture.start().await;

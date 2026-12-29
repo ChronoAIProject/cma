@@ -1,4 +1,4 @@
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     InitializeWorkspaceResponse, RemoveWorkspaceResponse, INITIALIZE_WORKSPACE_PATH,
     REMOVE_WORKSPACE_PATH,
 };
@@ -44,14 +44,14 @@ async fn workspace_removal_before_first_prepare_survives_restart_and_name_reuse(
             "credential": {"value": "fixture-only", "custody_generation": 1}
         }),
     );
-    let reply: layer3_adapter::wire::v4::ControlResponse = fixture
+    let reply: cma_runtime_wire::wire::v4::ControlResponse = fixture
         .receipt(
             "/runtime/control",
             serde_json::json!({"t":"rotate_credential","d":rotation}),
         )
         .await;
     assert!(
-        matches!(reply, layer3_adapter::wire::v4::ControlResponse::RotateCredential(receipt)
+        matches!(reply, cma_runtime_wire::wire::v4::ControlResponse::RotateCredential(receipt)
         if receipt.authority_fence == 4)
     );
     fixture.initialize(4, 'd', "successor_id", "target").await;
@@ -97,11 +97,11 @@ async fn workspace_removal_overrides_completed_initialize_replay() {
 #[cfg(target_os = "linux")]
 mod slots {
     use crate::supervisor::Supervisor;
-    use layer3_adapter::wire::v4::{
+    use cma_runtime_wire::agent::AgentSlot;
+    use cma_runtime_wire::wire::v4::{
         ControlRequest, ControlResponse, OpenAgentCompleteResponse, PurgeAgentSlotPayload,
         PurgeAgentSlotResponse, StopAgentPayload, OPEN_AGENT_COMPLETE_PATH, PURGE_AGENT_SLOT_PATH,
     };
-    use layer3_adapter::AgentSlot;
 
     const SLOT: &str = "agent-1";
 
@@ -249,7 +249,7 @@ mod slots {
 
     async fn resume_historical_adoption(interruption: u8) {
         use crate::supervisor::agent::receipts::{DirectoryIdentity, HomeAdoption, SlotBinding};
-        use layer3_adapter::wire::v4::{CredentialPlan, PrepareAgentResourcesPayload};
+        use cma_runtime_wire::wire::v4::{CredentialPlan, PrepareAgentResourcesPayload};
 
         let fixture = Supervisor::slot_fixture().await;
         let opened = fixture.opened().await.receipt;
@@ -316,7 +316,7 @@ mod slots {
                 resources: plan,
                 conversation_id: opened.conversation_id.clone(),
                 credential: CredentialPlan {
-                    value: layer3_adapter::RuntimeCredential::new("fixture"),
+                    value: cma_runtime_wire::runtime::RuntimeCredential::new("fixture"),
                     custody_generation: Some(1),
                     github_route: None,
                 },
@@ -358,8 +358,10 @@ mod slots {
     }
     #[tokio::test]
     async fn v4_slot_skill_install_requires_current_home_and_preserves_foreign_stage() {
-        use layer3_adapter::wire::{v4::InstallSkillPayload, FencedRequest};
-        use layer3_adapter::{AgentSkill, AgentSkillInstallRequest, SkillArchive};
+        use cma_runtime_wire::agent::{AgentSkill, SkillArchive};
+        use cma_runtime_wire::agent_skill_install::AgentSkillInstallRequest;
+        use cma_runtime_wire::wire::v4::InstallSkillPayload;
+        use cma_runtime_wire::wire::FencedRequest;
         use sha2::{Digest, Sha256};
         use std::io::Write as _;
 

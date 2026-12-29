@@ -75,8 +75,8 @@ fn expect_hold(operation: impl FnOnce() -> RuntimeError, predicate: &str, privat
         error.detail,
         "runtime mutation ledger format requires verification"
     );
-    let wire = error.response(layer3_adapter::wire::WireOperation::RuntimeStatus);
-    let layer3_adapter::wire::ResponseFrame::Failure(failure) = wire else {
+    let wire = error.response(cma_runtime_wire::wire::WireOperation::RuntimeStatus);
+    let cma_runtime_wire::wire::ResponseFrame::Failure(failure) = wire else {
         panic!("ledger hold must retain its wire failure");
     };
     assert_eq!(failure.code, "mutation_ledger_format_hold");

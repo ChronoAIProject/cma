@@ -512,14 +512,17 @@ fn self_binary_sync_relay_is_exempt_only_with_exact_argv_and_identity() {
     host.self_exe = Some((self_bin.clone(), self_id));
 
     for argv in [
-        args(&[layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM, "--relay"]),
         args(&[
-            layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM,
+            cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM,
+            "--relay",
+        ]),
+        args(&[
+            cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM,
             "--relay",
             "9090",
         ]),
         args(&[
-            layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM,
+            cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM,
             "--relay",
             "--port",
             "9090",
@@ -532,17 +535,20 @@ fn self_binary_sync_relay_is_exempt_only_with_exact_argv_and_identity() {
 
     for rejected in [
         args(&[
-            layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM,
+            cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM,
             "--relay",
             "8080",
         ]),
         args(&[
-            layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM,
+            cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM,
             "--relay",
             "--port",
             "8080",
         ]),
-        args(&[layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM, "--serve"]),
+        args(&[
+            cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM,
+            "--serve",
+        ]),
         args(&["/other/binary", "--relay", "9090"]),
     ] {
         let process = fixture.process(&self_bin, &rejected, "");
@@ -554,7 +560,7 @@ fn self_binary_sync_relay_is_exempt_only_with_exact_argv_and_identity() {
     let impostor = fixture.process(
         &other_bin,
         &args(&[
-            layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM,
+            cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM,
             "--relay",
             "9090",
         ]),
@@ -588,7 +594,7 @@ fn translated_self_binary_sync_relay_verifies_supervisor_maps() {
     ]
     .concat();
     let argv = args(&[
-        layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM,
+        cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM,
         "--relay",
         "9090",
     ]);

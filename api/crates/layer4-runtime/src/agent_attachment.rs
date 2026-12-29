@@ -7,7 +7,7 @@ use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use layer3_adapter::{AgentAttachmentReceipt, AgentAttachmentRequest};
+use cma_runtime_wire::agent_attachment::{AgentAttachmentReceipt, AgentAttachmentRequest};
 use sha2::{Digest as _, Sha256};
 
 use crate::config::RuntimeConfig;
@@ -385,7 +385,7 @@ fn equal_upload_skips_live_and_abandoned_stages_then_replays_the_published_recei
         sandbox_id: "sbx_fixture".into(),
         runtime_generation: 1,
         boot_id: "a".repeat(32),
-        agent_id: layer3_adapter::AgentSlot::new("agt_fixture"),
+        agent_id: cma_runtime_wire::agent::AgentSlot::new("agt_fixture"),
         attachment_id: format!("att_{}", "b".repeat(64)),
         name: "upload.txt".into(),
         media_type: "text/plain".into(),

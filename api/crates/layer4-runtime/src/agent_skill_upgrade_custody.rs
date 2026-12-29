@@ -390,7 +390,7 @@ mod tests {
         tests::{cleanup, fixture},
         write_receipt,
     };
-    use layer3_adapter::AgentSkillInstallReceipt;
+    use cma_runtime_wire::agent_skill_install::AgentSkillInstallReceipt;
 
     #[tokio::test]
     async fn active_preparation_requires_publication_evidence() {

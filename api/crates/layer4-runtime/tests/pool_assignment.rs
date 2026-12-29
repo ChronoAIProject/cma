@@ -1,14 +1,13 @@
 //! Exercise the shipped binary and stdio protocol, including retained-home restart.
 use std::{collections::BTreeMap, path::PathBuf, process::Stdio, time::Duration};
 
-use layer3_adapter::{
-    runtime_bootstrap::{
-        validate_bootstrap_receipt_for_home, RuntimeBootstrapReceipt, RuntimeBootstrapRequest,
-        RUNTIME_BOOTSTRAP_VERSION,
-    },
-    wire::{v4::*, FencedRequest, RequestFrame, ResponseFrame},
-    RuntimeStatus, RuntimeStatusRequest,
+use cma_runtime_wire::runtime_bootstrap::validate_bootstrap_receipt_for_home;
+use cma_runtime_wire::runtime_bootstrap::{
+    RuntimeBootstrapReceipt, RuntimeBootstrapRequest, RUNTIME_BOOTSTRAP_VERSION,
 };
+use cma_runtime_wire::runtime_status::{RuntimeStatus, RuntimeStatusRequest};
+use cma_runtime_wire::wire::v4::*;
+use cma_runtime_wire::wire::{FencedRequest, RequestFrame, ResponseFrame};
 use tokio::{io::AsyncWriteExt, process::Command};
 
 struct Fixture {
@@ -285,7 +284,7 @@ async fn assignment_cli_gates_network_authenticates_and_rebinds_retained_home_af
     let installation = BootstrapRuntimePayload {
         rt_op_id: "a".repeat(64),
         credential: CredentialPlan {
-            value: layer3_adapter::RuntimeCredential::new("fixture-only"),
+            value: cma_runtime_wire::runtime::RuntimeCredential::new("fixture-only"),
             custody_generation: Some(1),
             github_route: None,
         },
@@ -298,7 +297,7 @@ async fn assignment_cli_gates_network_authenticates_and_rebinds_retained_home_af
         default_workspace: WorkspacePlan {
             workspace_id: "workspace-original".into(),
             name: "project".into(),
-            source: layer3_adapter::WorkspaceSource::Init,
+            source: cma_runtime_wire::workspace::WorkspaceSource::Init,
             clone_depth: 1,
             repository_connection_id: None,
         },
@@ -365,7 +364,7 @@ async fn assignment_cli_gates_network_authenticates_and_rebinds_retained_home_af
 }
 
 fn faulty_request(fixture: &Fixture, incarnation: &str) -> RuntimeBootstrapRequest {
-    use layer3_adapter::runtime_bootstrap::StagingStartupFailure;
+    use cma_runtime_wire::runtime_bootstrap::StagingStartupFailure;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let mut request = fixture.request();
@@ -449,7 +448,7 @@ async fn ordinary_reassignment_before_confirmation_disarms_the_running_process()
 
 #[tokio::test]
 async fn staging_startup_failure_without_confirmation_permits_disarmed_reassignment() {
-    use layer3_adapter::runtime_bootstrap::NATIVE_ASSIGNMENT_DEADLINE;
+    use cma_runtime_wire::runtime_bootstrap::NATIVE_ASSIGNMENT_DEADLINE;
 
     let fixture = Fixture::new();
     let request = faulty_request(&fixture, "unconfirmed-incarnation");

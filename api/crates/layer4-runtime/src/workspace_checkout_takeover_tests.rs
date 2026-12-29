@@ -1,9 +1,9 @@
 use super::{fixture, git, stage_request, RecoveryFixture};
-use layer3_adapter::owner_protocol::{
+use cma_runtime_wire::owner_protocol::{
     SandboxOwnerChallenge, SandboxOwnerConfirmation, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
     SANDBOX_OWNER_CHALLENGE_PATH, SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_HEADER,
 };
-use layer3_adapter::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
+use cma_runtime_wire::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{ErrorKind, Read};
@@ -81,7 +81,7 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
     );
 
     let mut plan = stage_request();
-    plan.workspace.source = layer3_adapter::WorkspaceSource::Clone {
+    plan.workspace.source = cma_runtime_wire::workspace::WorkspaceSource::Clone {
         url: source.to_string_lossy().into_owned(),
         reference: Some("trunk".into()),
     };

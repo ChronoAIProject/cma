@@ -1,11 +1,11 @@
 //! Synthetic authority artifacts for the create-only qualification probe.
 //! These values never grant access to a retained home or maintenance authority.
-use layer3_adapter::runtime_ledger_collection::{
+use cma_runtime_wire::runtime_ledger_collection::{
     CollectionGroup, CollectionObservation, CollectionRequest, LedgerCandidatePageV1,
     LedgerGroupAuthorityV1, LedgerGroupDecisionV1, LedgerGroupEvidenceV1, LedgerResourceRevisionV1,
     COLLECTION_FORMAT,
 };
-use layer3_adapter::runtime_ledger_maintenance::{
+use cma_runtime_wire::runtime_ledger_maintenance::{
     LedgerBindingV1, LedgerSourceFormatV1, LEDGER_BINDING_FORMAT,
 };
 use sha2::{Digest, Sha256};

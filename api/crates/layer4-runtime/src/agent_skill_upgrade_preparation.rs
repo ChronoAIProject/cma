@@ -7,7 +7,7 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
-use layer3_adapter::{
+use cma_runtime_wire::agent_skill_install::{
     AgentSkillInstallRequest, MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS as LIMIT,
 };
 use serde::{Deserialize, Serialize};
@@ -27,7 +27,8 @@ mod custody;
 mod publication;
 
 pub(super) fn refusal() -> RuntimeError {
-    let reason = layer3_adapter::AgentSkillUpgradeRefusal::PreparationExhausted;
+    let reason =
+        cma_runtime_wire::agent_skill_install::AgentSkillUpgradeRefusal::PreparationExhausted;
     RuntimeError::rejected(reason.code(), reason.to_string())
 }
 

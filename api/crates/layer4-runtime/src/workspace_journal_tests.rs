@@ -1,4 +1,4 @@
-use layer3_adapter::{
+use cma_runtime_wire::workspace::{
     WorkspaceReceipt, WorkspaceRemoveReceipt, WorkspaceRemoveRequest, WorkspaceRequest,
     WorkspaceSource,
 };

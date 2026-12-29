@@ -2,8 +2,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use layer3_adapter::wire::v4::{AgentProcessPlan, PreparedAgentResources};
-use layer3_adapter::{AgentLaunch, AgentSlot, ConversationId};
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
+use cma_runtime_wire::wire::v4::{AgentProcessPlan, PreparedAgentResources};
+use cma_runtime_wire::ConversationId;
 use tokio::time::Instant;
 
 use super::receipts::{invalid_slot_record, SlotBinding};

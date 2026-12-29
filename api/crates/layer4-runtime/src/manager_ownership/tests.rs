@@ -229,7 +229,7 @@ async fn sandbox_ownership_nonce_expires_and_same_epoch_cannot_change_member() {
     let registry = registry.registry();
     let owner = SandboxTransportOwner {
         protocol: OWNER_PROTOCOL_VERSION,
-        runtime: layer3_adapter::wire::v4::RuntimeIdentity {
+        runtime: cma_runtime_wire::wire::v4::RuntimeIdentity {
             sandbox_id: "test-sandbox".into(),
             generation: 1,
             home_identity: "a".repeat(43),

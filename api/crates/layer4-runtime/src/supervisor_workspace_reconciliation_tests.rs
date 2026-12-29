@@ -1,10 +1,10 @@
 use axum::http::StatusCode;
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     CredentialPlan, MutationRefusal, RemoveWorkspaceResponse, RestoreAndReopenBatchPayload,
     RestoreAndReopenBatchResponse, RetainedDirectoryTombstone, INITIALIZE_WORKSPACE_PATH,
     REMOVE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
 };
-use layer3_adapter::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
+use cma_runtime_wire::workspace::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 

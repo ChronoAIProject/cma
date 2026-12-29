@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use layer3_adapter::runtime_bootstrap::{
+use cma_runtime_wire::runtime_bootstrap::{
     RuntimeBootstrapReceipt, RuntimeBootstrapRequest, StagingStartupFailure,
     MAX_RUNTIME_BOOTSTRAP_BYTES,
 };
@@ -393,7 +393,7 @@ pub(crate) async fn apply_staging_startup_failure(
     fault: StagingStartupFailure,
     confirmed: oneshot::Receiver<()>,
 ) -> Result<(), String> {
-    use layer3_adapter::runtime_bootstrap::NATIVE_ASSIGNMENT_DEADLINE;
+    use cma_runtime_wire::runtime_bootstrap::NATIVE_ASSIGNMENT_DEADLINE;
     if fault.armed_at(std::time::SystemTime::now())
         && matches!(
             tokio::time::timeout(

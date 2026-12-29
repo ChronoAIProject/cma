@@ -3,8 +3,8 @@ use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
-use layer3_adapter::wire::v4::OpenAgentSignInNotice;
-use layer3_adapter::ConversationId;
+use cma_runtime_wire::wire::v4::OpenAgentSignInNotice;
+use cma_runtime_wire::ConversationId;
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
 

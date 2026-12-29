@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
 
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::agent::{AgentHomePlan, AgentLaunch, AgentSlot};
+use cma_runtime_wire::wire::v4::{
     AgentProcessPlan, OpenAgentCompleteReceipt, PreparedAgentResources, RestartAgentPayload,
     RestartAgentReceipt, StopAgentPayload, StopAgentReceipt,
 };
-use layer3_adapter::{AgentHomePlan, AgentLaunch, AgentSlot};
 
 use super::agent::receipts::{
     invalid_slot_record, slot_record_io, slot_registration, DirectoryIdentity, SlotBinding,

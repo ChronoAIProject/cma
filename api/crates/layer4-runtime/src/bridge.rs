@@ -4,11 +4,12 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
 use cma_runtime_wire::agent_capacity_recovery::{
     CapacityRecoveryConfirmation, CapacityRecoveryError, CapacityRecoveryNativeProof,
     CapacityRecoveryRequest,
 };
-use layer3_adapter::{AgentLaunch, AgentSlot, ConversationId};
+use cma_runtime_wire::ConversationId;
 use tokio::sync::{mpsc, Mutex};
 
 #[path = "bridge_custody.rs"]

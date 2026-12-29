@@ -3,7 +3,8 @@ use super::tests::{add, close, remove, Fixture};
 use super::*;
 use crate::mutation_journal::HistoricalAgentRemoval;
 use crate::mutation_journal::{Record, Status, Subject};
-use layer3_adapter::{AgentCloseRequest, AgentSlot, WorktreeRemoveReceipt};
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentSlot};
+use cma_runtime_wire::workspace::WorktreeRemoveReceipt;
 
 fn close_named(name: &str) -> Operation {
     Operation::close_agent(&AgentCloseRequest::new(
@@ -259,7 +260,7 @@ async fn outstanding_admission_1025_preserves_pending_rows_and_exact_replay() {
 #[tokio::test]
 async fn bootstrap_and_batch_reexecute_only_with_a_new_boot_and_higher_fence() {
     use crate::mutation_ledger::{ring_tests::mutation, MutationEntry, MutationLifetime};
-    use layer3_adapter::wire::v4::MutationRefusal;
+    use cma_runtime_wire::wire::v4::MutationRefusal;
 
     let fixture = Fixture::new();
     let ledger = fixture.open(true).await;

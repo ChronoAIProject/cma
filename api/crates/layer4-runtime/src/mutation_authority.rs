@@ -2,7 +2,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use layer3_adapter::AgentProcessAction;
+use cma_runtime_wire::agent_process_identity::AgentProcessAction;
 use serde::{Deserialize, Serialize};
 
 use crate::config::RuntimeConfig;

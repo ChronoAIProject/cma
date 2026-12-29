@@ -1,4 +1,5 @@
-use layer3_adapter::{wire::v4::CommandPlan, CommandReceipt};
+use cma_runtime_wire::runtime::CommandReceipt;
+use cma_runtime_wire::wire::v4::CommandPlan;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -43,9 +44,9 @@ impl InstallIntent {
             operation_id,
             CommandPlan {
                 commands,
-                timeout_seconds: layer3_adapter::DEFAULT_COMMAND_TIMEOUT_SECONDS,
-                total_timeout_seconds: layer3_adapter::DEFAULT_TOTAL_TIMEOUT_SECONDS,
-                output_limit_bytes: layer3_adapter::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
+                timeout_seconds: cma_runtime_wire::runtime::DEFAULT_COMMAND_TIMEOUT_SECONDS,
+                total_timeout_seconds: cma_runtime_wire::runtime::DEFAULT_TOTAL_TIMEOUT_SECONDS,
+                output_limit_bytes: cma_runtime_wire::runtime::DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES,
             },
         )
     }
@@ -202,7 +203,8 @@ mod workspace_setup {
     use std::path::{Path, PathBuf};
     use std::sync::{LazyLock, Mutex, MutexGuard};
 
-    use layer3_adapter::{wire::v4::CommandPlan, CommandReceipt};
+    use cma_runtime_wire::runtime::CommandReceipt;
+    use cma_runtime_wire::wire::v4::CommandPlan;
     use tokio::sync::watch;
 
     use crate::command::{command_join_error, run_shell_commands_until, CommandLimits};

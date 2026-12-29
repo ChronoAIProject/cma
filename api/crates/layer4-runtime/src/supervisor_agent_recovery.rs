@@ -1,13 +1,13 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use cma_runtime_wire::agent::{AgentHomePlan, AgentSlot};
 use cma_runtime_wire::agent_capacity_recovery::{
     CapacityRecoveryError, CapacityRecoveryNativeProof, CapacityRecoveryRequest,
 };
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt, ReopenAgent,
 };
-use layer3_adapter::{AgentHomePlan, AgentSlot};
 
 use crate::agent_home::StagedHome;
 
@@ -407,7 +407,7 @@ pub(in crate::supervisor) fn matches_retained_plan(
 mod tests {
     use super::*;
     use crate::mutation_ledger::{Descendants, Mutation, MutationLifetime};
-    use layer3_adapter::wire::v4::AgentProcessPlan;
+    use cma_runtime_wire::wire::v4::AgentProcessPlan;
 
     #[tokio::test]
     async fn batch_writer_preflight_retries_and_isolates_a_malformed_slot_in_either_order() {

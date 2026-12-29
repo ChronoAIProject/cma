@@ -2,7 +2,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use layer3_adapter::runtime_ledger_retirement::{
+use cma_runtime_wire::runtime_ledger_retirement::{
     ledger_retired_agent_key, ledger_retired_worktree_key, RuntimeLedgerRetirementSnapshot,
     MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES,
 };

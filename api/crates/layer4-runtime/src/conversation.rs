@@ -3,9 +3,9 @@ use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "linux", test))]
 use std::time::Duration;
 
+use cma_runtime_wire::agent::ConversationSnapshot;
 #[cfg(target_os = "linux")]
-use layer3_adapter::ConversationId;
-use layer3_adapter::ConversationSnapshot;
+use cma_runtime_wire::ConversationId;
 use sha2::{Digest, Sha256};
 
 use crate::command::hex;

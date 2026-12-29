@@ -118,7 +118,7 @@ async fn retirement_descriptor_reopens_with_its_exact_predecessor_binding() {
 #[tokio::test]
 async fn collection_reader_requires_v2_and_rechecks_pending_intent_after_startup() {
     use crate::ledger_reclamation::CollectionEvidence;
-    use layer3_adapter::runtime_ledger_collection::CollectionGroup;
+    use cma_runtime_wire::runtime_ledger_collection::CollectionGroup;
     let fixture = Fixture::new();
     let ledger = fixture.ledger(true).await.unwrap();
     Archive::open_version(

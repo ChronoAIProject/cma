@@ -63,7 +63,7 @@ impl StagingStartupFailure {
                 .is_some_and(crate::provider_finality::digest)
     }
 
-    pub(crate) fn targets_assignment(
+    pub fn targets_assignment(
         &self,
         sandbox_id: &str,
         restart_count: Option<i32>,

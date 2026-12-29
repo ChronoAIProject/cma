@@ -1,6 +1,6 @@
 //! Versioned archive payloads retain raw source columns, including NULL and
 //! noncanonical JSON bytes. Decoding proves shape, never retirement eligibility.
-use layer3_adapter::runtime_ledger_retirement::{
+use cma_runtime_wire::runtime_ledger_retirement::{
     ledger_retired_agent_key, ledger_retired_worktree_key,
 };
 

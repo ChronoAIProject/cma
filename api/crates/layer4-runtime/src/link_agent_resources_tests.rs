@@ -3,15 +3,15 @@ use super::*;
 #[path = "link_native_close_effect_fixture.rs"]
 mod close_effect;
 use crate::config::RuntimeConfig;
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::runtime_status::RuntimeStatusRequest;
+use cma_runtime_wire::wire::v4::{
     ControlRequest, ControlResponse, CredentialPlan, MutationProvenance, RotateCredentialPayload,
     RotateCredentialReceipt, RuntimeIdentity,
 };
-use layer3_adapter::wire::{
+use cma_runtime_wire::wire::{
     FencedRequest, AGENT_COMPUTER_STATUS_MEDIA_TYPE, AGENT_RESOURCES_STATUS_MEDIA_TYPE,
     AGENT_SKILL_UPGRADE_STATUS_MEDIA_TYPE, GITHUB_CREDENTIAL_ROUTE_STATUS_MEDIA_TYPE,
 };
-use layer3_adapter::RuntimeStatusRequest;
 
 #[tokio::test]
 async fn retained_status_extensions_are_negotiated_without_retired_capabilities() {
@@ -227,7 +227,7 @@ async fn selected_credential_can_only_be_installed_by_the_negotiated_receiver() 
             credential: CredentialPlan {
                 value: RuntimeCredential::new("synthetic-selected-credential"),
                 custody_generation: Some(1),
-                github_route: Some(layer3_adapter::GithubCredentialRoute {
+                github_route: Some(cma_runtime_wire::runtime::GithubCredentialRoute {
                     catalog_id: "github-catalog".into(),
                     service_id: "selected-connection".into(),
                     other_services: Vec::new(),
@@ -266,7 +266,7 @@ async fn selected_credential_can_only_be_installed_by_the_negotiated_receiver() 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
         response.json::<ControlResponse>().await.unwrap(),
-        ControlResponse::RotateCredential(layer3_adapter::wire::FencedReceipt::new(
+        ControlResponse::RotateCredential(cma_runtime_wire::wire::FencedReceipt::new(
             1,
             RotateCredentialReceipt {
                 rt_op_id: operation,

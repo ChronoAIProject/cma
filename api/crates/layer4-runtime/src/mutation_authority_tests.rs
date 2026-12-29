@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use layer3_adapter::{WorktreeRef, WorktreeRequest};
+use cma_runtime_wire::workspace::{WorktreeRef, WorktreeRequest};
 
 use super::*;
 

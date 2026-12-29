@@ -1,12 +1,12 @@
 use std::path::PathBuf;
 
 use axum::http::StatusCode;
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     BootstrapRuntimePayload, BootstrapRuntimeResponse, InitializeWorkspacePayload,
     InitializeWorkspaceResponse, MutationRefusal, RemoveWorkspacePayload, RemoveWorkspaceResponse,
     BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH, REMOVE_WORKSPACE_PATH,
 };
-use layer3_adapter::wire::FencedReceipt;
+use cma_runtime_wire::wire::FencedReceipt;
 use sha2::{Digest, Sha256};
 
 use super::indexed_tests::fixture::{

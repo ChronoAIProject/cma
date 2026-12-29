@@ -168,7 +168,7 @@ impl HeldImport {
             let Subject::OpenAgent { agent_id, .. } = operation.subject else {
                 return Ok(false);
             };
-            use layer3_adapter::AgentProcessAction::{Close, Open};
+            use cma_runtime_wire::agent_process_identity::AgentProcessAction::{Close, Open};
             let incarnation = Open.incarnation(&agent_id, &operation.operation_id).ok_or_else(invalid)?;
             let closed: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM operations WHERE scope=? AND operation_id=? AND status=2)",
                 params![scope.as_slice(),Close.operation_id(&agent_id, incarnation)], |r| r.get(0))

@@ -1,9 +1,9 @@
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
-use layer3_adapter::wire::v4::WorktreeTarget;
+use cma_runtime_wire::wire::v4::WorktreeTarget;
 #[cfg(test)]
-use layer3_adapter::{WorktreeReceipt, WorktreeRef, WorktreeRequest};
+use cma_runtime_wire::workspace::{WorktreeReceipt, WorktreeRef, WorktreeRequest};
 
 use crate::failure::{Result, RuntimeError};
 use crate::git::GitRunner;

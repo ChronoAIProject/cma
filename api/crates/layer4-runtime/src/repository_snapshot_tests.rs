@@ -438,8 +438,11 @@ async fn pinned_archive_refusal_never_resolves_a_new_ref_and_references_are_oper
 
 #[tokio::test]
 async fn github_scope_refuses_revoked_push_and_archived_repositories_before_archive_read() {
-    use layer3_adapter::wire::v4::CredentialPlan;
-    use layer3_adapter::{GithubCredentialRoute, GithubRepositoryScope, GithubRepositoryScopeNeed};
+    use cma_runtime_wire::github_repository_scope::{
+        GithubRepositoryScope, GithubRepositoryScopeNeed,
+    };
+    use cma_runtime_wire::runtime::GithubCredentialRoute;
+    use cma_runtime_wire::wire::v4::CredentialPlan;
     let repository = "example/project";
     for (push, archived) in [(false, false), (true, true)] {
         let mut f = Fixture::new();

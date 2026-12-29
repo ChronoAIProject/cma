@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use layer3_adapter::{WorkspaceReceipt, WorkspaceRemoveReceipt};
+use cma_runtime_wire::workspace::{WorkspaceReceipt, WorkspaceRemoveReceipt};
 
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
@@ -22,7 +22,8 @@ pub(crate) async fn recover_locked(
                 recover_prepare(config, pending).await?;
             }
             "setup" => {
-                let request: layer3_adapter::WorkspaceSetupRequest = pending.request()?;
+                let request: cma_runtime_wire::workspace::WorkspaceSetupRequest =
+                    pending.request()?;
                 if !request.has_valid_sha256()
                     || crate::command::CommandLimits::install(
                         request.timeout_seconds,
@@ -51,7 +52,7 @@ pub(crate) async fn recover_locked(
 
 async fn execute_prepare(
     config: &RuntimeConfig,
-    request: layer3_adapter::WorkspaceRequest,
+    request: cma_runtime_wire::workspace::WorkspaceRequest,
     ticket: Ticket,
 ) -> Result<WorkspaceReceipt> {
     match recover_prepared_receipt(config, &request).await {
@@ -74,7 +75,7 @@ async fn execute_prepare(
 
 async fn prepare_in_staging(
     config: &RuntimeConfig,
-    request: &layer3_adapter::WorkspaceRequest,
+    request: &cma_runtime_wire::workspace::WorkspaceRequest,
 ) -> Result<WorkspaceReceipt> {
     let staging_root = staging_root(&config.home);
     crate::fs_durability::create_dir_all(&staging_root).map_err(|error| {
@@ -86,8 +87,8 @@ async fn prepare_in_staging(
     let staged = staged_request(request);
     let receipt = if matches!(
         request.source,
-        layer3_adapter::WorkspaceSource::RepositorySnapshot { .. }
-            | layer3_adapter::WorkspaceSource::PublicRepositorySnapshot { .. }
+        cma_runtime_wire::workspace::WorkspaceSource::RepositorySnapshot { .. }
+            | cma_runtime_wire::workspace::WorkspaceSource::PublicRepositorySnapshot { .. }
     ) {
         crate::repository_snapshot::prepare(config, &staging_root, &staged).await?
     } else {
@@ -103,7 +104,7 @@ async fn prepare_in_staging(
 
 async fn recover_prepared_receipt(
     config: &RuntimeConfig,
-    request: &layer3_adapter::WorkspaceRequest,
+    request: &cma_runtime_wire::workspace::WorkspaceRequest,
 ) -> Result<Option<WorkspaceReceipt>> {
     let published = config.home.join(&request.name);
     let staged_path = staging_root(&config.home).join(&request.workspace_id);
@@ -163,7 +164,7 @@ async fn recover_prepared_receipt(
 
 fn publish_staged(
     config: &RuntimeConfig,
-    request: &layer3_adapter::WorkspaceRequest,
+    request: &cma_runtime_wire::workspace::WorkspaceRequest,
     resolved_commit: String,
     source_commit: Option<String>,
 ) -> Result<WorkspaceReceipt> {
@@ -194,7 +195,7 @@ fn publish_staged(
 
 fn execute_remove(
     config: &RuntimeConfig,
-    request: layer3_adapter::WorkspaceRemoveRequest,
+    request: cma_runtime_wire::workspace::WorkspaceRemoveRequest,
     ticket: Ticket,
 ) -> Result<()> {
     let result = crate::workspace_source::remove(&config.home, &request);
@@ -218,7 +219,7 @@ fn execute_remove(
 }
 
 async fn recover_prepare(config: &RuntimeConfig, pending: Pending) -> Result<()> {
-    let request: layer3_adapter::WorkspaceRequest = pending.request()?;
+    let request: cma_runtime_wire::workspace::WorkspaceRequest = pending.request()?;
     if !request.has_valid_sha256() {
         return Err(invalid_digest());
     }
@@ -233,7 +234,7 @@ async fn recover_remove(
     supervisor: &crate::supervisor::Supervisor,
     pending: Pending,
 ) -> Result<()> {
-    let request: layer3_adapter::WorkspaceRemoveRequest = pending.request()?;
+    let request: cma_runtime_wire::workspace::WorkspaceRemoveRequest = pending.request()?;
     if !request.has_valid_sha256() {
         return Err(invalid_digest());
     }
@@ -261,7 +262,9 @@ async fn recover_remove(
         .or_else(|error| (!error.retryable).then_some(()).ok_or(error))
 }
 
-fn staged_request(request: &layer3_adapter::WorkspaceRequest) -> layer3_adapter::WorkspaceRequest {
+fn staged_request(
+    request: &cma_runtime_wire::workspace::WorkspaceRequest,
+) -> cma_runtime_wire::workspace::WorkspaceRequest {
     let mut staged = request.clone();
     staged.name.clone_from(&request.workspace_id);
     staged

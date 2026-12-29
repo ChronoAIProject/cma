@@ -141,8 +141,8 @@ async fn clone_depth_limits_the_actual_git_history() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
-pub(crate) fn stage_request() -> layer3_adapter::wire::v4::InitializeWorkspacePayload {
-    use layer3_adapter::wire::v4::{CommandPlan, InitializeWorkspacePayload, WorkspacePlan};
+pub(crate) fn stage_request() -> cma_runtime_wire::wire::v4::InitializeWorkspacePayload {
+    use cma_runtime_wire::wire::v4::{CommandPlan, InitializeWorkspacePayload, WorkspacePlan};
     InitializeWorkspacePayload {
         rt_op_id: "a".repeat(64),
         workspace: WorkspacePlan {
@@ -381,7 +381,7 @@ async fn v4_workspace_setup_failure_leaves_no_final_path() {
 /// write would not have produced.
 async fn interrupt_before_checkpoint(
     config: &crate::config::RuntimeConfig,
-    request: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+    request: &cma_runtime_wire::wire::v4::InitializeWorkspacePayload,
     unwritten: &[&str],
 ) -> PathBuf {
     if let Err(error) = staging::prepare_checkpoint(config, request).await {
@@ -408,7 +408,7 @@ async fn interrupt_before_checkpoint(
 /// adopted: it waits in trash for the sweeper, holding all that was written.
 async fn assert_prepared_again_and_published(
     config: &crate::config::RuntimeConfig,
-    request: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+    request: &cma_runtime_wire::wire::v4::InitializeWorkspacePayload,
     set_aside: Option<u64>,
 ) -> Option<PathBuf> {
     let directory = config.home.join(".cma/staging").join(&request.rt_op_id);
@@ -580,7 +580,7 @@ async fn v4_workspace_unrecorded_checkout_stays_while_its_name_is_published() {
 /// cannot be isolated as this operation's own either, so discard refuses.
 async fn assert_setup_output_retained(
     config: &crate::config::RuntimeConfig,
-    request: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+    request: &cma_runtime_wire::wire::v4::InitializeWorkspacePayload,
 ) {
     let directory = config.home.join(".cma/staging").join(&request.rt_op_id);
     let checkout = directory.join("checkout").join(&request.workspace.name);
@@ -690,8 +690,8 @@ async fn v4_workspace_retry_waits_for_a_dropped_attempts_writer() {
 
 #[tokio::test]
 async fn v4_workspace_remove_kills_children_before_rename() {
-    use layer3_adapter::wire::v4::{RemoveWorkspacePayload, StopAgentReceipt};
-    use layer3_adapter::AgentSlot;
+    use cma_runtime_wire::agent::AgentSlot;
+    use cma_runtime_wire::wire::v4::{RemoveWorkspacePayload, StopAgentReceipt};
     use std::collections::BTreeSet;
     use std::process::Stdio;
 
@@ -845,7 +845,7 @@ impl RecoveryFixture {
     }
 
     pub async fn bootstrap(&self) {
-        use layer3_adapter::wire::v4::BOOTSTRAP_RUNTIME_PATH;
+        use cma_runtime_wire::wire::v4::BOOTSTRAP_RUNTIME_PATH;
         let response = self.post(BOOTSTRAP_RUNTIME_PATH, &self.envelope(1, 1, serde_json::json!({
             "rt_op_id":"b".repeat(64), "credential":{"value":"fixture-only","custody_generation":1},
             "install":{"commands":[],"timeout_s":5,"total_timeout_s":10,"output_limit":1024},
@@ -859,7 +859,7 @@ impl RecoveryFixture {
     }
 
     pub async fn restore_credentials(&self) {
-        use layer3_adapter::wire::v4::RESTORE_AND_REOPEN_BATCH_PATH;
+        use cma_runtime_wire::wire::v4::RESTORE_AND_REOPEN_BATCH_PATH;
         let response = self.post(RESTORE_AND_REOPEN_BATCH_PATH, &self.envelope(2, 2, serde_json::json!({
             "rt_op_id":"c".repeat(64),"credential":{"value":"fixture-only","custody_generation":2},
             "pending_dir_tombstones":[],"agents":[]

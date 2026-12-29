@@ -1,4 +1,4 @@
-use layer3_adapter::AgentProcessAction::{Close, Open};
+use cma_runtime_wire::agent_process_identity::AgentProcessAction::{Close, Open};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{invalid, journal, storage_error};

@@ -1,8 +1,8 @@
+use cma_runtime_wire::agent::AgentSlot;
 use cma_runtime_wire::agent_capacity_recovery::{
     CapacityRecoveryRequest, ConfirmedAgentState, RetainedAgentTarget,
 };
-use layer3_adapter::AgentSlot;
-use layer3_adapter::RuntimeHandle;
+use cma_runtime_wire::runtime::RuntimeHandle;
 
 use super::*;
 
@@ -500,7 +500,7 @@ async fn recovery_unrelated_response_preserves_a_working_prompt() {
     let bridge = Bridge::start_with_recovery(&launch(), &BTreeMap::new(), true).unwrap();
     observe_input(&bridge, serde_json::json!({"id":"load", "method":"session/load", "params":{"sessionId":"conversation"}})).await;
     observe_output(&bridge, serde_json::json!({"id":"load", "result":{}})).await;
-    let prompt = layer3_adapter::PromptIdentity::new("conversation", 1, 1);
+    let prompt = cma_runtime_wire::prompt_identity::PromptIdentity::new("conversation", 1, 1);
     observe_input(&bridge, serde_json::json!({"id":prompt.as_str(), "method":"session/prompt", "params":{"sessionId":"conversation"}})).await;
     observe_output(&bridge, serde_json::json!({"id":"initialize", "error":{"code":-32603, "message":"Already initialized"}})).await;
     let state = bridge

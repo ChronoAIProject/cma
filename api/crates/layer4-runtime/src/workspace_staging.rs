@@ -6,11 +6,12 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::runtime::CommandReceipt;
+use cma_runtime_wire::wire::v4::{
     CommandPlan, InitializeWorkspaceCheckpoint, InitializeWorkspacePayload,
     InitializeWorkspaceReceipt, InitializeWorkspaceStage, PublishedWorkspace, WorkspacePlan,
 };
-use layer3_adapter::{CommandReceipt, WorkspaceRequest, WorkspaceSource};
+use cma_runtime_wire::workspace::{WorkspaceRequest, WorkspaceSource};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use super::validate_staging_request as validate;

@@ -1,4 +1,4 @@
-use layer3_adapter::runtime_ledger_retirement::{
+use cma_runtime_wire::runtime_ledger_retirement::{
     ledger_retired_agent_key, ledger_retired_worktree_key,
 };
 use sha2::{Digest, Sha256};

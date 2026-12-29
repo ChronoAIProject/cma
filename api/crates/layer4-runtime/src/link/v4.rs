@@ -7,11 +7,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use cma_runtime_wire::wire::{
-    v4::{agent_open::*, *},
-    FencedRequest,
-};
-use layer3_adapter::wire::v4::ControlResponse;
+use cma_runtime_wire::wire::{v4::*, FencedRequest};
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{
@@ -226,7 +222,7 @@ async fn read_open_notice(
             .read_open_agent_notice(&request, &target.scope)
             .await?;
         Ok(receipt.map(|notice| {
-            layer3_adapter::wire::FencedReceipt::new(
+            cma_runtime_wire::wire::FencedReceipt::new(
                 fence,
                 ReadOpenAgentNoticeReceipt {
                     rt_op_id: request.request.rt_op_id,

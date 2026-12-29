@@ -1,6 +1,6 @@
 //! Durable original evidence and one bounded pending operation. These records
 //! preserve intent across restart; they never establish writer exclusion.
-use layer3_adapter::runtime_ledger_maintenance::LedgerBindingV1;
+use cma_runtime_wire::runtime_ledger_maintenance::LedgerBindingV1;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use super::{invalid, storage_error, Archive, Version};
@@ -144,7 +144,7 @@ impl Archive {
             || Some(&binding.home_identity) != self.config.home_identity.as_ref()
             || binding.generation > self.config.generation
             || binding.source_format
-                != layer3_adapter::runtime_ledger_maintenance::LedgerSourceFormatV1::V2
+                != cma_runtime_wire::runtime_ledger_maintenance::LedgerSourceFormatV1::V2
         {
             return Err(invalid());
         }
@@ -226,7 +226,7 @@ pub(super) fn require_selection(
         [&proof.key],|r|r.get(0)).map_err(|_|invalid())?;
     let reference = reference::load(db, &operation)?;
     let [_, request, _] = super::collection_artifacts::read(db, &reference.operation_id)?;
-    let accepted = layer3_adapter::runtime_ledger_collection::CollectionRequest::decode(&request)
+    let accepted = cma_runtime_wire::runtime_ledger_collection::CollectionRequest::decode(&request)
         .ok_or_else(invalid)?
         .binding;
     read(db, &accepted, &reference)?.validate_source(config, proof, revision)

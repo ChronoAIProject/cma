@@ -3,7 +3,8 @@ use axum::{
     response::{IntoResponse as _, Response},
     Json,
 };
-use layer3_adapter::{GithubCredentialRoute, GithubRepositoryScope, GithubRepositoryScopeNeed};
+use cma_runtime_wire::github_repository_scope::{GithubRepositoryScope, GithubRepositoryScopeNeed};
+use cma_runtime_wire::runtime::GithubCredentialRoute;
 use serde_json::json;
 
 pub(crate) const ACCESS_PATH: &str = "/.well-known/cma-github-access";

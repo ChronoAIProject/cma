@@ -7,7 +7,7 @@ pub(in crate::supervisor) fn fenced_v4<T>(
     workspace: Option<&str>,
     payload: T,
 ) -> FencedRequest<T> {
-    use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity};
+    use cma_runtime_wire::wire::v4::{MutationProvenance, RuntimeIdentity};
     FencedRequest::new_v4(
         fence,
         payload,
@@ -58,8 +58,8 @@ pub(in crate::supervisor) fn receipt<T: serde::de::DeserializeOwned>(
     serde_json::from_value(body).unwrap()
 }
 
-pub(in crate::supervisor) fn commands() -> layer3_adapter::wire::v4::CommandPlan {
-    layer3_adapter::wire::v4::CommandPlan {
+pub(in crate::supervisor) fn commands() -> cma_runtime_wire::wire::v4::CommandPlan {
+    cma_runtime_wire::wire::v4::CommandPlan {
         commands: Vec::new(),
         timeout_seconds: 5,
         total_timeout_seconds: 10,
@@ -70,8 +70,8 @@ pub(in crate::supervisor) fn commands() -> layer3_adapter::wire::v4::CommandPlan
 pub(in crate::supervisor) fn workspace_plan(
     id: &str,
     name: &str,
-) -> layer3_adapter::wire::v4::WorkspacePlan {
-    layer3_adapter::wire::v4::WorkspacePlan {
+) -> cma_runtime_wire::wire::v4::WorkspacePlan {
+    cma_runtime_wire::wire::v4::WorkspacePlan {
         workspace_id: id.into(),
         name: name.into(),
         source: WorkspaceSource::Init,
@@ -80,8 +80,8 @@ pub(in crate::supervisor) fn workspace_plan(
     }
 }
 
-pub(in crate::supervisor) fn test_credential() -> layer3_adapter::wire::v4::CredentialPlan {
-    layer3_adapter::wire::v4::CredentialPlan {
+pub(in crate::supervisor) fn test_credential() -> cma_runtime_wire::wire::v4::CredentialPlan {
+    cma_runtime_wire::wire::v4::CredentialPlan {
         value: RuntimeCredential::new("synthetic"),
         custody_generation: Some(1),
         github_route: None,
@@ -151,7 +151,7 @@ impl RuntimeFixture {
     }
 
     pub(super) async fn provision(&self) -> (Arc<Supervisor>, String) {
-        use layer3_adapter::wire::v4::*;
+        use cma_runtime_wire::wire::v4::*;
 
         let supervisor = self.start().await;
         let request = fenced_v4(
@@ -168,7 +168,7 @@ impl RuntimeFixture {
         );
         let reply: BootstrapRuntimeResponse =
             receipt(submit(&supervisor, BOOTSTRAP_RUNTIME_PATH, &request).await);
-        layer3_adapter::runtime_bootstrap::validate_bootstrap_receipt_for_home(
+        cma_runtime_wire::runtime_bootstrap::validate_bootstrap_receipt_for_home(
             &request,
             &reply,
             &self.config.home,
@@ -196,8 +196,8 @@ pub(super) fn id(number: u64) -> String {
 pub(super) fn open_payload(
     number: u64,
     base: String,
-) -> layer3_adapter::wire::v4::OpenAgentCompletePayload {
-    use layer3_adapter::wire::v4::*;
+) -> cma_runtime_wire::wire::v4::OpenAgentCompletePayload {
+    use cma_runtime_wire::wire::v4::*;
 
     OpenAgentCompletePayload {
         rt_op_id: id(number),
@@ -261,8 +261,8 @@ pub(super) async fn purge_slot(
     fence: u64,
     origin: u64,
     number: u64,
-) -> layer3_adapter::wire::v4::PurgeAgentSlotResponse {
-    use layer3_adapter::wire::v4::{PurgeAgentSlotPayload, WorktreeTarget};
+) -> cma_runtime_wire::wire::v4::PurgeAgentSlotResponse {
+    use cma_runtime_wire::wire::v4::{PurgeAgentSlotPayload, WorktreeTarget};
 
     receipt(
         slot_request(

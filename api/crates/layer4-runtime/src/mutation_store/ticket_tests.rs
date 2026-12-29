@@ -6,9 +6,9 @@ use crate::mutation_ledger::{
     Descendants, Mutation, MutationEntry, MutationLifetime, MutationOutcome, MutationScope,
 };
 use crate::mutation_store::{Begin, Store};
-use layer3_adapter::wire::v4::{MutationRefusal, PurgeAgentSlotPayload, PurgeAgentSlotReceipt};
-use layer3_adapter::wire::{FencedReceipt, FencedRequest};
-use layer3_adapter::{AgentCloseRequest, AgentSlot};
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentSlot};
+use cma_runtime_wire::wire::v4::{MutationRefusal, PurgeAgentSlotPayload, PurgeAgentSlotReceipt};
+use cma_runtime_wire::wire::{FencedReceipt, FencedRequest};
 use sha2::{Digest, Sha256};
 
 struct Fixture(RuntimeConfig);
@@ -105,7 +105,7 @@ fn purge() -> (PurgeAgentSlotPayload, Mutation) {
 
 #[tokio::test]
 async fn v4_a2_contract_consumes_exact_ws0_types() {
-    use layer3_adapter::wire::v4::{
+    use cma_runtime_wire::wire::v4::{
         MutationProvenance, OpenAgentCompleteReceipt, OpenAgentCompleteResponse,
         PurgeAgentSlotRequest, PurgeAgentSlotResponse, RuntimeIdentity,
     };

@@ -3,7 +3,8 @@ use std::path::Path;
 use super::{corrupt, validate_terminal_shape, Operation, Record, Subject};
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
-use layer3_adapter::{AgentProcessAction, AgentSlot};
+use cma_runtime_wire::agent::AgentSlot;
+use cma_runtime_wire::agent_process_identity::AgentProcessAction;
 use serde::{Deserialize, Serialize};
 
 // The on-disk journal predates contract 4 and keeps its exact receipt encoding.
@@ -73,7 +74,7 @@ pub(super) fn validate_operation(operation: &Operation, config: &RuntimeConfig) 
                     && crate::paths::safe_component(workspace, "workspace name").is_ok()
                     && crate::paths::safe_component(name, "worktree name").is_ok()
                     && crate::paths::validate_selector(base, "worktree base").is_ok()
-                    && layer3_adapter::WorktreeRequest {
+                    && cma_runtime_wire::workspace::WorktreeRequest {
                         operation_id: operation.operation_id.clone(),
                         request_sha256: operation.request_sha256.clone(),
                         workspace: workspace.clone(),
@@ -87,7 +88,7 @@ pub(super) fn validate_operation(operation: &Operation, config: &RuntimeConfig) 
                     && operation.payload_sha256 == operation.request_sha256
                     && crate::paths::safe_component(workspace, "workspace name").is_ok()
                     && crate::paths::safe_component(name, "worktree name").is_ok()
-                    && layer3_adapter::WorktreeRef {
+                    && cma_runtime_wire::workspace::WorktreeRef {
                         operation_id: operation.operation_id.clone(),
                         request_sha256: operation.request_sha256.clone(),
                         workspace: workspace.clone(),
@@ -116,20 +117,20 @@ pub(super) fn validate_operation(operation: &Operation, config: &RuntimeConfig) 
             Subject::CloseAgent { agent_id } => {
                 valid_process_identity(operation, agent_id, AgentProcessAction::Close)
                     && operation.payload_sha256 == operation.request_sha256
-                    && layer3_adapter::AgentCloseRequest {
+                    && cma_runtime_wire::agent::AgentCloseRequest {
                         operation_id: operation.operation_id.clone(),
                         request_sha256: operation.request_sha256.clone(),
-                        agent_id: layer3_adapter::AgentSlot::new(agent_id),
+                        agent_id: cma_runtime_wire::agent::AgentSlot::new(agent_id),
                     }
                     .has_valid_sha256()
             }
             Subject::RemoveAgentHome { agent_id } => {
                 valid_agent_identity(operation, agent_id, "home:remove")
                     && operation.payload_sha256 == operation.request_sha256
-                    && layer3_adapter::AgentHomeRemoveRequest {
+                    && cma_runtime_wire::agent::AgentHomeRemoveRequest {
                         operation_id: operation.operation_id.clone(),
                         request_sha256: operation.request_sha256.clone(),
-                        agent_id: layer3_adapter::AgentSlot::new(agent_id),
+                        agent_id: cma_runtime_wire::agent::AgentSlot::new(agent_id),
                     }
                     .has_valid_sha256()
             }
@@ -159,8 +160,8 @@ fn valid_receipt(record: &Record, value: &serde_json::Value, config: &RuntimeCon
     match &record.subject {
         Subject::AddWorktree {
             workspace, name, ..
-        } => serde_json::from_value::<layer3_adapter::WorktreeReceipt>(value.clone()).is_ok_and(
-            |receipt| {
+        } => serde_json::from_value::<cma_runtime_wire::workspace::WorktreeReceipt>(value.clone())
+            .is_ok_and(|receipt| {
                 receipt_identity(record, &receipt.operation_id, &receipt.request_sha256)
                     && receipt.workspace == *workspace
                     && receipt.name == *name
@@ -168,20 +169,19 @@ fn valid_receipt(record: &Record, value: &serde_json::Value, config: &RuntimeCon
                         == crate::worktree::expected_path(&config.home, workspace, name)
                     && receipt.branch == format!("cma/{name}")
                     && valid_commit(&receipt.base_commit)
-            },
-        ),
-        Subject::RemoveWorktree { workspace, name } => {
-            serde_json::from_value::<layer3_adapter::WorktreeRemoveReceipt>(value.clone())
-                .is_ok_and(|receipt| {
-                    receipt_identity(record, &receipt.operation_id, &receipt.request_sha256)
-                        && receipt.workspace == *workspace
-                        && receipt.name == *name
-                })
-        }
-        Subject::InstallAgentSkill { request } => {
-            serde_json::from_value::<layer3_adapter::AgentSkillInstallReceipt>(value.clone())
-                .is_ok_and(|receipt| receipt.matches(request))
-        }
+            }),
+        Subject::RemoveWorktree { workspace, name } => serde_json::from_value::<
+            cma_runtime_wire::workspace::WorktreeRemoveReceipt,
+        >(value.clone())
+        .is_ok_and(|receipt| {
+            receipt_identity(record, &receipt.operation_id, &receipt.request_sha256)
+                && receipt.workspace == *workspace
+                && receipt.name == *name
+        }),
+        Subject::InstallAgentSkill { request } => serde_json::from_value::<
+            cma_runtime_wire::agent_skill_install::AgentSkillInstallReceipt,
+        >(value.clone())
+        .is_ok_and(|receipt| receipt.matches(request)),
         Subject::CreateAgentHome { agent_id } => {
             serde_json::from_value::<HistoricalAgentHome>(value.clone()).is_ok_and(|receipt| {
                 receipt_identity(record, &receipt.operation_id, &receipt.request_sha256)

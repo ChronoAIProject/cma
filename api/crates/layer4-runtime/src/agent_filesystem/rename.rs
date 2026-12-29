@@ -1,6 +1,6 @@
 use super::{check_scope, identity, io_error, rejected, root};
 use crate::{config::RuntimeConfig, failure::Result};
-use layer3_adapter::{AgentFileRenameReceipt, AgentFileRenameRequest};
+use cma_runtime_wire::agent_filesystem::{AgentFileRenameReceipt, AgentFileRenameRequest};
 
 use super::io::{parent, rename_noreplace, stat};
 

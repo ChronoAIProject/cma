@@ -1,7 +1,7 @@
 use super::*;
 use crate::mutation_ledger::lifecycle_tests::lifecycle;
 use crate::retirement_archive::indexed_deactivation::{deactivate_checked, Boundary};
-use layer3_adapter::runtime_ledger_retirement::{
+use cma_runtime_wire::runtime_ledger_retirement::{
     RuntimeLedgerRetirementSnapshot, LEDGER_RETIREMENT_SNAPSHOT_FORMAT,
 };
 

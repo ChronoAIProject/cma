@@ -1,6 +1,7 @@
 use std::path::PathBuf;
 
-use layer3_adapter::{AgentCloseRequest, AgentSlot, WorktreeRef, WorktreeRequest};
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentSlot};
+use cma_runtime_wire::workspace::{WorktreeRef, WorktreeRequest};
 
 use super::*;
 use crate::mutation_authority::{self as v1, Record};
@@ -375,21 +376,24 @@ async fn generation_roll_forward_preserves_filesystem_tombstones_and_isolates_pr
 async fn parent_home_tombstone_blocks_skills_without_erasing_other_authority() {
     let fixture = Fixture::new();
     let ledger = fixture.open(true).await;
-    let skill = Operation::install_agent_skill(&layer3_adapter::AgentSkillInstallRequest::new(
-        AgentSlot::new("agent"),
-        layer3_adapter::AgentSkill {
-            id: "research".into(),
-            name: None,
-            version: Some("1".into()),
-            archive_sha256: "a".repeat(64),
-            source_url: "/api/v1/skills/research/versions/1/download".into(),
-        },
-    ));
+    let skill = Operation::install_agent_skill(
+        &cma_runtime_wire::agent_skill_install::AgentSkillInstallRequest::new(
+            AgentSlot::new("agent"),
+            cma_runtime_wire::agent::AgentSkill {
+                id: "research".into(),
+                name: None,
+                version: Some("1".into()),
+                archive_sha256: "a".repeat(64),
+                source_url: "/api/v1/skills/research/versions/1/download".into(),
+            },
+        ),
+    );
     ledger.admit(1, vec![skill.clone()]).await.unwrap();
-    let remove_home = Operation::remove_agent_home(&layer3_adapter::AgentHomeRemoveRequest::new(
-        "agent:agent:home:remove:v1",
-        AgentSlot::new("agent"),
-    ));
+    let remove_home =
+        Operation::remove_agent_home(&cma_runtime_wire::agent::AgentHomeRemoveRequest::new(
+            "agent:agent:home:remove:v1",
+            AgentSlot::new("agent"),
+        ));
     ledger.admit(2, vec![remove_home]).await.unwrap();
     assert_eq!(
         ledger.admit(3, vec![skill]).await.unwrap_err().code,

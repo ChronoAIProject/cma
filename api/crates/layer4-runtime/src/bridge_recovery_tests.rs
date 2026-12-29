@@ -20,10 +20,10 @@ async fn bridge_retains_the_spawn_time_session_identity_after_reaping() {
 #[tokio::test]
 async fn v4_reattachment_keeps_stream_cursor_and_acknowledged_digest() {
     use crate::manager_ownership::ManagerOwnership;
-    use layer3_adapter::owner_protocol::{
+    use cma_runtime_wire::owner_protocol::{
         OwnerConfirmation, TransportOwner, OWNER_PROTOCOL_VERSION,
     };
-    use layer3_adapter::wire::v4::{OpenAgentCompleteReceipt, PreparedAgentResources};
+    use cma_runtime_wire::wire::v4::{OpenAgentCompleteReceipt, PreparedAgentResources};
 
     let mut launch = launch();
     launch.operation_id = "1".repeat(64);
@@ -45,7 +45,7 @@ done
 "#
     .into();
     let conversation = ConversationId::new("conversation");
-    let prompt = layer3_adapter::PromptIdentity::new("conversation", 3, 7);
+    let prompt = cma_runtime_wire::prompt_identity::PromptIdentity::new("conversation", 3, 7);
     let prefix =
         r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"conversation"}}"#;
     let terminal = json!({
@@ -253,7 +253,8 @@ async fn recovery_snapshot_change_refuses_attachment_and_cannot_reissue_the_chal
         let (bridge, request) = issued().await;
         match change {
             0 => {
-                let prompt = layer3_adapter::PromptIdentity::new("conversation", 1, 1);
+                let prompt =
+                    cma_runtime_wire::prompt_identity::PromptIdentity::new("conversation", 1, 1);
                 observe_input(&bridge,json!({"id":prompt.as_str(),"method":"session/prompt","params":{"sessionId":"conversation"}})).await;
             }
             1 => {

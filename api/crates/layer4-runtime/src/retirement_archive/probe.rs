@@ -7,7 +7,7 @@ use std::path::Path;
 use super::*;
 use crate::mutation_authority::Record as Authority;
 use crate::mutation_journal::Record as Journal;
-use layer3_adapter::{AgentHomeRemoveRequest, AgentSlot};
+use cma_runtime_wire::agent::{AgentHomeRemoveRequest, AgentSlot};
 #[path = "indexed_probe.rs"]
 mod indexed;
 

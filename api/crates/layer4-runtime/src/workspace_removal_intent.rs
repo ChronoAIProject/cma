@@ -4,10 +4,8 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
-use layer3_adapter::{
-    wire::v4::{InitializeWorkspacePayload, InitializeWorkspaceStage},
-    WorkspaceRemoveRequest,
-};
+use cma_runtime_wire::wire::v4::{InitializeWorkspacePayload, InitializeWorkspaceStage};
+use cma_runtime_wire::workspace::WorkspaceRemoveRequest;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;

@@ -1,5 +1,5 @@
 use crate::failure::Result;
-use layer3_adapter::wire::v4::MutationRefusal;
+use cma_runtime_wire::wire::v4::MutationRefusal;
 
 pub(super) fn encode(value: u64) -> [u8; 8] {
     value.to_be_bytes()

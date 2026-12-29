@@ -93,15 +93,15 @@ impl Peer {
             .install(&CredentialPlan {
                 value: CREDENTIAL.into(),
                 custody_generation: Some(7),
-                github_route: Some(layer3_adapter::GithubCredentialRoute {
+                github_route: Some(cma_runtime_wire::runtime::GithubCredentialRoute {
                     service_id: CONNECTION.into(),
                     catalog_id: "fixture-catalog".into(),
-                    repository_scope: Some(layer3_adapter::GithubRepositoryScope {
+                    repository_scope: Some(cma_runtime_wire::github_repository_scope::GithubRepositoryScope {
                         repository: "example/project".into(),
-                        required_scope: layer3_adapter::GithubRepositoryScopeNeed::PublicRepo,
+                        required_scope: cma_runtime_wire::github_repository_scope::GithubRepositoryScopeNeed::PublicRepo,
                         manage_url: format!("https://example.invalid/keys/{CONNECTION}"),
                     }),
-                    other_services: vec![layer3_adapter::PlatformServiceRoute {
+                    other_services: vec![cma_runtime_wire::runtime::PlatformServiceRoute {
                         service_id: "fixture-other-connection".into(),
                         catalog_id: None,
                         slug: "fixture-other".into(),

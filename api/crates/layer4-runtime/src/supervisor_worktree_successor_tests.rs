@@ -192,7 +192,7 @@ fn reopen_batch(
         RestoreAndReopenBatchPayload {
             rt_op_id: "c".repeat(64),
             credential: CredentialPlan {
-                value: layer3_adapter::RuntimeCredential::new("fixture"),
+                value: cma_runtime_wire::runtime::RuntimeCredential::new("fixture"),
                 custody_generation: Some(1),
                 github_route: None,
             },
@@ -377,7 +377,7 @@ async fn v4_slot_cold_adoption_preserves_an_unclaimed_stage() {
             resources,
             conversation_id: opened.conversation_id.clone(),
             credential: CredentialPlan {
-                value: layer3_adapter::RuntimeCredential::new("fixture"),
+                value: cma_runtime_wire::runtime::RuntimeCredential::new("fixture"),
                 custody_generation: Some(1),
                 github_route: None,
             },

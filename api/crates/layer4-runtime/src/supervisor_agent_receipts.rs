@@ -1,8 +1,9 @@
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::workspace_source::trash::OwnedPath;
-use layer3_adapter::wire::v4::{PreparedAgentResources, WorktreeTarget};
-use layer3_adapter::{AgentSlot, ConversationId};
+use cma_runtime_wire::agent::AgentSlot;
+use cma_runtime_wire::wire::v4::{PreparedAgentResources, WorktreeTarget};
+use cma_runtime_wire::ConversationId;
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::io::{Read as _, Write as _};
@@ -161,7 +162,7 @@ impl SlotBinding {
     pub(in crate::supervisor) fn publish_initial_home(
         mut self,
         config: &RuntimeConfig,
-        plan: &layer3_adapter::AgentHomePlan,
+        plan: &cma_runtime_wire::agent::AgentHomePlan,
         writer: Option<SlotWriter>,
     ) -> Result<Self> {
         let adoption = self.home_adoption.take().ok_or_else(invalid_slot_record)?;

@@ -2,7 +2,7 @@
 use super::*;
 use crate::mutation_authority as authority;
 use crate::mutation_capacity as capacity;
-use layer3_adapter::{WorktreeRef, WorktreeRemoveReceipt, WorktreeRequest};
+use cma_runtime_wire::workspace::{WorktreeRef, WorktreeRemoveReceipt, WorktreeRequest};
 
 fn config(name: &str) -> RuntimeConfig {
     let root = std::env::temp_dir().join(format!("cma-capacity-{}-{name}", std::process::id()));
@@ -250,9 +250,9 @@ fn capacity_uses_persistent_and_only_active_generation_roots() {
     std::fs::create_dir_all(&config.home).unwrap();
     crate::persistent_home::initialize(&config).unwrap();
     fill(&config, 1021);
-    let close = Operation::close_agent(&layer3_adapter::AgentCloseRequest::new(
+    let close = Operation::close_agent(&cma_runtime_wire::agent::AgentCloseRequest::new(
         "agent:process:close:v1",
-        layer3_adapter::AgentSlot::new("process"),
+        cma_runtime_wire::agent::AgentSlot::new("process"),
     ));
     authority::admit(&config, 1, &close).unwrap();
     let Begin::New(ticket) = begin::<serde_json::Value>(&config, &close).unwrap() else {

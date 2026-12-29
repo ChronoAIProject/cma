@@ -5,8 +5,9 @@ use super::super::*;
 
 pub(crate) mod v4_slots {
     use super::*;
-    use layer3_adapter::wire::v4::*;
-    use layer3_adapter::{wire::FencedRequest, HomeFile};
+    use cma_runtime_wire::agent::HomeFile;
+    use cma_runtime_wire::wire::v4::*;
+    use cma_runtime_wire::wire::FencedRequest;
 
     pub(crate) struct SlotFixture {
         directory: PathBuf,
@@ -266,7 +267,7 @@ pub(crate) mod v4_slots {
                 resources: fixture.open(2, 'b', "1").request.resources,
                 conversation_id: opened.conversation_id.clone(),
                 credential: CredentialPlan {
-                    value: layer3_adapter::RuntimeCredential::new("fixture"),
+                    value: cma_runtime_wire::runtime::RuntimeCredential::new("fixture"),
                     custody_generation: Some(1),
                     github_route: None,
                 },
@@ -492,7 +493,7 @@ pub(crate) mod v4_slots {
         assert_eq!(replay.receipt.rt_op_id, request.request.rt_op_id);
         assert_eq!(
             replay.receipt.conversation_id,
-            layer3_adapter::ConversationId::new("conversation-1")
+            cma_runtime_wire::ConversationId::new("conversation-1")
         );
         assert_eq!(std::fs::read(home.join("process")).unwrap(), process);
         assert_eq!(

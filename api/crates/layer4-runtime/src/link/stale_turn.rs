@@ -4,10 +4,8 @@ use super::{
 };
 use crate::bridge::Bridge;
 use crate::manager_ownership::OwnerSession;
-use layer3_adapter::{
-    stale_turn::{StaleTurnHold, StaleTurnTarget},
-    wire::v4::StaleTurnStopRequest,
-};
+use cma_runtime_wire::stale_turn::{StaleTurnHold, StaleTurnTarget};
+use cma_runtime_wire::wire::v4::StaleTurnStopRequest;
 use std::sync::Arc;
 
 async fn open(

@@ -3,8 +3,8 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::time::Duration;
 
+use cma_runtime_wire::workspace::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
 use futures_util::StreamExt;
-use layer3_adapter::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
 use sha2::{Digest, Sha256};
 
 use crate::config::RuntimeConfig;
@@ -139,7 +139,7 @@ async fn prepare_source(
                     "original source commit differs from the public snapshot",
                 ));
             }
-            let archive = layer3_adapter::public_repository_archive_url(url, commit)
+            let archive = cma_runtime_wire::workspace::public_repository_archive_url(url, commit)
                 .ok_or_else(|| invalid("invalid public repository snapshot"))?;
             let client = reqwest::Client::builder()
                 .no_proxy()

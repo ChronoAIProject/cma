@@ -14,7 +14,7 @@ impl Fixture {
             sandbox_id: "sbx_test".into(),
             runtime_generation: 1,
             boot_id: "a".repeat(32),
-            agent_id: layer3_adapter::AgentSlot::new("agt_test"),
+            agent_id: cma_runtime_wire::agent::AgentSlot::new("agt_test"),
             attachment_id: format!("att_{}", "b".repeat(64)),
             name: "drawing.png".into(),
             media_type: "image/png".into(),

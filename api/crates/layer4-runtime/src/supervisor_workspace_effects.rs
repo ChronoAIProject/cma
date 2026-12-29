@@ -7,11 +7,11 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::agent::AgentSlot;
+use cma_runtime_wire::wire::v4::{
     InitializeWorkspacePayload, InitializeWorkspaceReceipt, RemoveWorkspacePayload,
     RemoveWorkspaceReceipt, StopAgentPayload,
 };
-use layer3_adapter::AgentSlot;
 
 use super::{agent::receipts::SlotBinding, Supervisor};
 use crate::failure::{Result, RuntimeError};
@@ -29,7 +29,7 @@ impl Supervisor {
     ) -> Fenced<InitializeWorkspaceReceipt> {
         let plan = &request.workspace;
         if plan.name == "workspace"
-            && plan.source == layer3_adapter::WorkspaceSource::Init
+            && plan.source == cma_runtime_wire::workspace::WorkspaceSource::Init
             && plan.repository_connection_id.is_none()
             && request.setup.commands.is_empty()
         {

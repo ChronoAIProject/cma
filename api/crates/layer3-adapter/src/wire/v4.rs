@@ -5,7 +5,10 @@
 //! `rt_op_id`. An old fence is an HTTP 409 even for a recorded operation.
 
 #[cfg(test)]
-use crate::{wire::FencedRequest, AgentSlot};
+use crate::{
+    wire::{FencedReceipt, FencedRequest},
+    AgentSlot,
+};
 pub use cma_runtime_wire::wire::v4::{
     AgentFault, AgentReopenOutcome, BootstrapPreparedRuntimePayload,
     BootstrapPreparedRuntimeReceipt, BootstrapPreparedRuntimeRequest, BootstrapRuntimePayload,
@@ -26,42 +29,18 @@ pub use cma_runtime_wire::wire::v4::{
     OPEN_AGENT_NOTICE_PATH, PURGE_AGENT_SLOT_PATH, REMOVE_WORKSPACE_PATH,
     RESTORE_AND_REOPEN_BATCH_PATH,
 };
-
-use serde::{Deserialize, Serialize};
-
-use super::FencedReceipt;
+#[cfg(test)]
+use serde::Serialize;
 
 mod agent_open;
 pub use agent_open::*;
 
-pub type BootstrapRuntimeResponse = FencedReceipt<BootstrapRuntimeReceipt>;
-pub type BootstrapPreparedRuntimeResponse = FencedReceipt<BootstrapPreparedRuntimeReceipt>;
-pub type InitializeWorkspaceResponse = FencedReceipt<InitializeWorkspaceReceipt>;
-pub type RemoveWorkspaceResponse = FencedReceipt<RemoveWorkspaceReceipt>;
-pub type PurgeAgentSlotResponse = FencedReceipt<PurgeAgentSlotReceipt>;
-pub type RestoreAndReopenBatchResponse = FencedReceipt<RestoreAndReopenBatchReceipt>;
-/// Op 1A acknowledges preparation of Agent resources.
-pub type PrepareAgentResourcesResponse = FencedReceipt<PrepareAgentResourcesReceipt>;
-pub type RestartAgentResponse = FencedReceipt<RestartAgentReceipt>;
-pub type StopAgentResponse = FencedReceipt<StopAgentReceipt>;
-pub type InstallSkillResponse = FencedReceipt<InstallSkillReceipt>;
-pub type RotateCredentialResponse = FencedReceipt<RotateCredentialReceipt>;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(
-    tag = "t",
-    content = "d",
-    rename_all = "snake_case",
-    deny_unknown_fields
-)]
-pub enum ControlResponse {
-    #[serde(rename = "prepare_agent_resources_v4")]
-    PrepareAgentResources(PrepareAgentResourcesResponse),
-    RestartAgent(RestartAgentResponse),
-    StopAgent(StopAgentResponse),
-    InstallSkill(InstallSkillResponse),
-    RotateCredential(RotateCredentialResponse),
-}
+pub use cma_runtime_wire::wire::v4::{
+    BootstrapPreparedRuntimeResponse, BootstrapRuntimeResponse, ControlResponse,
+    InitializeWorkspaceResponse, InstallSkillResponse, PrepareAgentResourcesResponse,
+    PurgeAgentSlotResponse, RemoveWorkspaceResponse, RestartAgentResponse,
+    RestoreAndReopenBatchResponse, RotateCredentialResponse, StopAgentResponse,
+};
 
 #[cfg(test)]
 mod tests;

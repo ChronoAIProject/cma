@@ -3,10 +3,11 @@ use std::sync::Arc;
 
 use axum::body::{to_bytes, Body, Bytes};
 use axum::http::{HeaderMap, Request, StatusCode};
-use layer3_adapter::runtime_bootstrap::{
+use cma_runtime_wire::runtime_bootstrap::{
     validate_bootstrap_receipt_for_home, validate_reopen_batch_receipt,
 };
-use layer3_adapter::wire::{v4::*, FencedRequest};
+use cma_runtime_wire::wire::v4::*;
+use cma_runtime_wire::wire::FencedRequest;
 use serde::{de::DeserializeOwned, Serialize};
 use tower::ServiceExt as _;
 
@@ -107,7 +108,7 @@ impl Drop for Fixture {
 
 pub(super) fn credential() -> CredentialPlan {
     CredentialPlan {
-        value: layer3_adapter::RuntimeCredential::new("fixture-only"),
+        value: cma_runtime_wire::runtime::RuntimeCredential::new("fixture-only"),
         custody_generation: Some(1),
         github_route: None,
     }
@@ -126,7 +127,7 @@ pub(super) fn bootstrap(operation: u64, commands: Vec<String>) -> BootstrapRunti
         default_workspace: WorkspacePlan {
             workspace_id: "workspace-original".into(),
             name: "project".into(),
-            source: layer3_adapter::WorkspaceSource::Init,
+            source: cma_runtime_wire::workspace::WorkspaceSource::Init,
             clone_depth: 1,
             repository_connection_id: None,
         },

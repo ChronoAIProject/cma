@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use layer3_adapter::wire::{
-    v4::{BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt},
-    RequestFrame, ResponseFrame,
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
+use cma_runtime_wire::wire::v4::{
+    BootstrapPreparedRuntimePayload, BootstrapPreparedRuntimeReceipt,
 };
-use layer3_adapter::{AgentLaunch, AgentSlot};
+use cma_runtime_wire::wire::{RequestFrame, ResponseFrame};
 use tokio::sync::{Mutex, RwLock};
 
 use crate::bridge::Bridge;
@@ -326,7 +326,7 @@ impl Supervisor {
     async fn install_credential(
         &self,
         operation: &str,
-        credential: &layer3_adapter::wire::v4::CredentialPlan,
+        credential: &cma_runtime_wire::wire::v4::CredentialPlan,
     ) -> Result<()> {
         if operation.is_empty() || operation.len() > 256 {
             return Err(RuntimeError::rejected(
@@ -403,7 +403,7 @@ impl Supervisor {
     pub(crate) async fn install_credential_for_test(
         &self,
         operation: &str,
-        credential: &layer3_adapter::wire::v4::CredentialPlan,
+        credential: &cma_runtime_wire::wire::v4::CredentialPlan,
     ) -> Result<()> {
         self.install_credential(operation, credential).await
     }

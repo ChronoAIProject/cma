@@ -1,14 +1,15 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
+use cma_runtime_wire::prepared_agent_status::PreparedAgentStatusRequest;
+use cma_runtime_wire::wire::v4::{
     AgentProcessPlan, AgentResourcePlan, BootstrapPreparedRuntimePayload, CommandPlan,
     InitializeWorkspacePayload, OpenAgentCompletePayload, WorkspacePlan, WorktreeTarget,
 };
-use layer3_adapter::wire::{RequestFrame, ResponseFrame, WireOperation};
-use layer3_adapter::{
-    AgentLaunch, AgentSlot, ConversationId, PreparedAgentStatusRequest, WorkspaceSource,
-};
+use cma_runtime_wire::wire::{RequestFrame, ResponseFrame, WireOperation};
+use cma_runtime_wire::workspace::WorkspaceSource;
+use cma_runtime_wire::ConversationId;
 
 use super::agent::receipts::{DirectoryIdentity, SlotBinding};
 use super::agent::slot_v4::SlotProcess;

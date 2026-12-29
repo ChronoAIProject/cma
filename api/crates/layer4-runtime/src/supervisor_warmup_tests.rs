@@ -1,8 +1,9 @@
 use std::sync::Arc;
 
 use axum::http::StatusCode;
-use layer3_adapter::wire::v4::*;
-use layer3_adapter::{AgentSlot, HomeFile, WorkspaceSource};
+use cma_runtime_wire::agent::{AgentSlot, HomeFile};
+use cma_runtime_wire::wire::v4::*;
+use cma_runtime_wire::workspace::WorkspaceSource;
 
 use crate::supervisor::restore_tests::{
     bootstrap, credential, post, post_with_headers, receipt, Fixture,
@@ -184,9 +185,10 @@ mod batch {
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
-    use layer3_adapter::runtime_bootstrap::validate_reopen_batch_receipt;
-    use layer3_adapter::wire::{v4::*, FencedRequest};
-    use layer3_adapter::AgentSlot;
+    use cma_runtime_wire::agent::AgentSlot;
+    use cma_runtime_wire::runtime_bootstrap::validate_reopen_batch_receipt;
+    use cma_runtime_wire::wire::v4::*;
+    use cma_runtime_wire::wire::FencedRequest;
 
     use crate::supervisor::restore_tests::{bootstrap, credential, receipt, Fixture};
     use crate::supervisor::{Supervisor, SupervisorBoundary};
@@ -422,7 +424,7 @@ done
     async fn retained_directory_identity_survives_device_renumbering() {
         use std::os::unix::fs::MetadataExt;
 
-        use layer3_adapter::ConversationId;
+        use cma_runtime_wire::ConversationId;
         use serde_json::json;
         let mut fixture = Fixture::new();
         let original = fixture.start_before_sweeper().await;
