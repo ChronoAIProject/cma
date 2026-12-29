@@ -81,7 +81,8 @@ fn retirement_archive_cli_builds_only_a_detached_pending_copy() {
     let plan_hash = report["plan_sha256"].as_str().unwrap();
     let observation = fixture.0.join("observation.json");
     let snapshot = layer3_adapter::runtime_ledger_retirement::RuntimeLedgerRetirementSnapshot {
-        format: cma_runtime_wire::runtime_ledger_retirement::LEDGER_RETIREMENT_SNAPSHOT_FORMAT.into(),
+        format: cma_runtime_wire::runtime_ledger_retirement::LEDGER_RETIREMENT_SNAPSHOT_FORMAT
+            .into(),
         sandbox_id: "ledger-cli-fixture".into(),
         home_identity: "a".repeat(43),
         generation: 7,
