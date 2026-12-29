@@ -1,13 +1,5 @@
 use super::*;
 
-#[derive(Serialize)]
-pub(super) struct GitHubAccount {
-    pub(super) login: String,
-    pub(super) observed_scopes: Option<Vec<String>>,
-    #[serde(skip)]
-    pub(super) id: u64,
-}
-
 #[derive(Deserialize)]
 struct GitHubUser {
     id: u64,

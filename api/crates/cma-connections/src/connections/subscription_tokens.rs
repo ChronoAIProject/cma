@@ -4,7 +4,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
-use crate::auth::persistence::SecretValue;
+use cma_am_auth::SecretValue;
 
 use super::SubscriptionError;
 
@@ -22,7 +22,7 @@ pub(crate) enum CacheDecodeError {
 /// Native Codex owns the OAuth protocol. Only its private, encrypted cache enters
 /// this boundary; neither browser-submitted JWTs nor sandbox auth files do.
 #[derive(Debug, Clone)]
-pub(crate) struct SubscriptionTokens {
+pub struct SubscriptionTokens {
     pub access_token: SecretValue,
     pub account_id: String,
     pub plan_type: Option<String>,

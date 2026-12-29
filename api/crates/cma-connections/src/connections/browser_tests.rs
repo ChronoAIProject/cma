@@ -192,10 +192,19 @@ fn target() -> ConnectionTarget {
     }
 }
 
-#[path = "browser_repository_access_tests.rs"]
-mod repository_access_tests;
+#[cfg(feature = "test-support")]
+pub fn repository_fixture() -> (BrowserConnections, Caller) {
+    let (connections, _, _, caller) = fixture();
+    (connections, caller)
+}
 
-pub(crate) fn authorization_fixture() -> Arc<BrowserConnections> {
+#[cfg(feature = "test-support")]
+pub fn repository_target() -> ConnectionTarget {
+    target()
+}
+
+#[cfg(feature = "test-support")]
+pub fn authorization_fixture() -> Arc<BrowserConnections> {
     struct OwnerTargets;
 
     #[async_trait::async_trait]
@@ -218,6 +227,7 @@ pub(crate) fn authorization_fixture() -> Arc<BrowserConnections> {
     connections.targets = Arc::new(OwnerTargets);
     Arc::new(connections)
 }
+#[cfg(test)]
 fn active() -> ActiveConnection {
     ActiveConnection {
         service_id: ServiceId::new(CODEX_SUBSCRIPTION_CONNECTION),
@@ -419,5 +429,6 @@ async fn malformed_connection_requirements_win_before_active_intent_validation()
     assert_eq!(broker.starts.load(Ordering::SeqCst), 0);
 }
 
+#[cfg(test)]
 #[path = "browser_ready_tests.rs"]
 mod ready;

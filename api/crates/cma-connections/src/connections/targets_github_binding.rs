@@ -1,7 +1,7 @@
 use layer1_public::rest::repository_connection_facts::{GitHubBindingFacts, GitHubBindingState};
 use layer2_core::sandbox::{Agent, Sandbox, SandboxCredentialState, SandboxStatus};
 
-use crate::trigger::GITHUB_SERVICE;
+use crate::github::GITHUB_SERVICE;
 
 pub(super) fn binding(agent: &Agent, sandbox: &Sandbox) -> GitHubBindingFacts {
     let credential = &sandbox.credential;

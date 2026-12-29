@@ -2,7 +2,7 @@ use axum::http::HeaderMap;
 use layer1_public::AuthenticatedResourceCaller;
 use layer2_core::{account_deletion::OwnerSessionAuthority, Capability};
 
-use crate::auth::service_authorization;
+use cma_am_auth::auth::service_authorization;
 
 use super::*;
 

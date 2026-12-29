@@ -6,17 +6,17 @@ use layer2_core::{
     ServiceId, SubjectId,
 };
 
-pub(crate) struct ConnectionPrerequisite {
+pub struct ConnectionPrerequisite {
     identity: Arc<dyn SandboxCredentialPrerequisite>,
     connections: Arc<dyn ServiceConnectionBroker>,
     policy: Arc<dyn layer2_core::sandbox::SandboxPolicySource>,
-    exact_github: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
+    exact_github: Option<Arc<dyn crate::github::RepositoryAccess>>,
 }
 
 impl ConnectionPrerequisite {
-    pub(crate) fn with_exact_github(
+    pub fn with_exact_github(
         mut self: Arc<Self>,
-        broker: Arc<crate::trigger::CmaServiceConnectionBroker>,
+        broker: Arc<dyn crate::github::RepositoryAccess>,
     ) -> Arc<Self> {
         Arc::get_mut(&mut self)
             .expect("connection prerequisite is configured before sharing")
@@ -24,7 +24,7 @@ impl ConnectionPrerequisite {
         self
     }
 
-    pub(crate) fn new(
+    pub fn new(
         identity: Arc<dyn SandboxCredentialPrerequisite>,
         connections: Arc<dyn ServiceConnectionBroker>,
         policy: Arc<dyn layer2_core::sandbox::SandboxPolicySource>,
@@ -57,7 +57,7 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
             .content
             .connection_services_for_grants(&reaches);
         if let Some(initial) = sandbox.credential.selected_repository_connection() {
-            use crate::trigger::{GitHubRepositoryNeed, GitHubScopeCheck};
+            use crate::github::{GitHubRepositoryNeed, GitHubScopeCheck};
             use layer2_core::sandbox::RepositoryCredentialRequirement;
             let broker = self.exact_github.as_ref().ok_or_else(unavailable)?;
             let need = match initial.requirement {

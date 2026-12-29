@@ -16,7 +16,6 @@ use axum::{
 };
 use layer1_public::AuthenticatedCaller;
 use layer2_core::{
-    sandbox::SandboxPolicySource,
     trigger_domain::{
         BrokerHandoffState, ServiceConnectionBroker, ServiceConnectionMode, ServiceRequirementState,
     },
@@ -27,18 +26,19 @@ use layer3_adapter::codex::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{auth::AuthState, store::MongoStores};
+use cma_am_auth::auth::AuthState;
+use crate::github::RepositoryAccess;
 
 use super::{
-    targets::{ConnectionTarget, ConnectionTargets, StoredConnectionTargets},
+    targets::{ConnectionTarget, ConnectionTargets},
     CodexSubscriptions,
 };
 
 mod authorization;
-mod repository_access;
+pub(super) mod repository_access;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ConnectionError {
+pub enum ConnectionError {
     Forbidden,
     NotFound,
     Invalid,
@@ -139,33 +139,43 @@ struct StartedConnection {
     user_code: Option<String>,
 }
 
-pub(crate) struct BrowserConnections {
+pub struct BrowserConnections {
     targets: Arc<dyn ConnectionTargets>,
     broker: Arc<dyn ServiceConnectionBroker>,
     subscriptions: Arc<CodexSubscriptions>,
-    repository_access: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
+    repository_access: Option<Arc<dyn RepositoryAccess>>,
     repository_scope_check: bool,
     github_connection_approval: bool,
 }
 
 impl BrowserConnections {
-    pub(crate) fn new(
-        stores: Arc<MongoStores>,
-        policy: Arc<dyn SandboxPolicySource>,
+    pub fn new(
+        targets: Arc<dyn ConnectionTargets>,
         broker: Arc<dyn ServiceConnectionBroker>,
         subscriptions: Arc<CodexSubscriptions>,
-        repository_access: Option<Arc<crate::trigger::CmaServiceConnectionBroker>>,
+        repository_access: Option<Arc<dyn RepositoryAccess>>,
         repository_scope_check: bool,
         github_connection_approval: bool,
     ) -> Arc<Self> {
         Arc::new(Self {
-            targets: Arc::new(StoredConnectionTargets { stores, policy }),
+            targets,
             broker,
             subscriptions,
             repository_access,
             repository_scope_check,
             github_connection_approval,
         })
+    }
+
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn configure_repository_for_test(
+        &mut self,
+        repository_access: Arc<dyn RepositoryAccess>,
+        scope_check: bool,
+    ) {
+        self.repository_access = Some(repository_access);
+        self.repository_scope_check = scope_check;
     }
 
     async fn check(
@@ -367,7 +377,7 @@ impl BrowserConnections {
     }
 }
 
-pub(crate) fn router(state: Arc<BrowserConnections>, auth: Arc<AuthState>) -> Router {
+pub fn router(state: Arc<BrowserConnections>, auth: Arc<AuthState>) -> Router {
     Router::new()
         .route("/auth/connections/check", post(check))
         .route(
@@ -440,6 +450,6 @@ fn check_timing(phase: &'static str, started: std::time::Instant, success: bool)
     );
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[path = "browser_tests.rs"]
 pub(super) mod tests;

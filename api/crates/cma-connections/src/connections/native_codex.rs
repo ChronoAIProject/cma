@@ -15,7 +15,7 @@ use tokio::{
 };
 use zeroize::Zeroizing;
 
-use crate::auth::persistence::SecretValue;
+use cma_am_auth::SecretValue;
 
 use super::{subscription_tokens::SubscriptionTokens, SubscriptionError};
 
@@ -53,7 +53,7 @@ pub(super) const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 const MAX_FRAME_BYTES: u64 = 256 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct DeviceLogin {
+pub struct DeviceLogin {
     pub login_id: String,
     pub verification_url: String,
     pub user_code: String,

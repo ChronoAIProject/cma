@@ -166,8 +166,8 @@ fn app(auth: Arc<AuthState>, source: CredentialSource) -> Router {
         asserted_person: false,
     };
     crate::auth::service_authorization::router(auth.clone())
-        .merge(crate::connections::router(
-            crate::connections::authorization_fixture(),
+        .merge(cma_connections::router(
+            cma_connections::test_support::authorization_fixture(),
             auth.clone(),
         ))
         .layer(Extension(auth.resource_request_context(&identity)))

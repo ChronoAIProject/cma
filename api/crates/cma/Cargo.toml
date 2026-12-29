@@ -10,6 +10,7 @@ qualification-hooks = ["dep:cma-qualification", "layer1-public/qualification-hoo
 real-model-suggestion-samples = []
 
 [dependencies]
+cma-connections = { path = "../cma-connections" }
 cma-kit-http = { path = "../cma-kit-http" }
 cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }
@@ -66,6 +67,7 @@ zeroize = { workspace = true }
 serde_json_canonicalizer = "=0.3.2"
 
 [dev-dependencies]
+cma-connections = { path = "../cma-connections", features = ["test-support"] }
 cma-am-auth = { path = "../cma-am-auth", features = ["test-support"] }
 cma-am-reporting = { path = "../cma-am-reporting", features = ["test-support"] }
 jsonschema = { version = "0.33.0", default-features = false }

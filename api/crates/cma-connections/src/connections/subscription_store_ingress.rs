@@ -5,7 +5,7 @@ use layer3_adapter::ingress_budget::{
 };
 
 use super::SubscriptionRecord;
-use crate::auth::persistence::SecretValue;
+use cma_am_auth::SecretValue;
 
 impl SubscriptionRecord {
     /// This admits only the new snapshot, never a preceding legacy store read.

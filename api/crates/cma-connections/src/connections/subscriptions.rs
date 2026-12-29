@@ -8,7 +8,7 @@ use layer2_core::{trigger_domain::BrokerHandoffState, SubjectId};
 use layer3_adapter::ingress_budget::{AdmittedError, IngressOwnershipPolicy, SharedOwned};
 use tokio::sync::{oneshot, Semaphore};
 
-use crate::auth::persistence::SecretValue;
+use cma_am_auth::SecretValue;
 
 use super::{
     native_codex::{DeviceLogin, NativeCodex, LOGIN_TIMEOUT},
@@ -88,7 +88,7 @@ impl NativeSubscriptionAuth for PinnedNativeAuth {
     }
 }
 
-pub(crate) struct CodexSubscriptions {
+pub struct CodexSubscriptions {
     store: Arc<dyn SubscriptionStore>,
     native: Arc<dyn NativeSubscriptionAuth>,
     worker: String,
@@ -110,7 +110,7 @@ impl CodexSubscriptions {
         refresh::admitted::tokens(self, owner, force, previous_account, policy)
     }
 
-    pub(crate) fn new(store: Arc<dyn SubscriptionStore>) -> Arc<Self> {
+    pub fn new(store: Arc<dyn SubscriptionStore>) -> Arc<Self> {
         Arc::new(Self {
             store,
             native: Arc::new(PinnedNativeAuth {
@@ -121,7 +121,7 @@ impl CodexSubscriptions {
         })
     }
 
-    pub(crate) async fn start(
+    pub async fn start(
         self: &Arc<Self>,
         owner: &SubjectId,
         intent: &str,
@@ -184,7 +184,7 @@ impl CodexSubscriptions {
         Ok(pending)
     }
 
-    pub(crate) async fn status(
+    pub async fn status(
         &self,
         owner: &SubjectId,
         intent: &str,
@@ -205,7 +205,7 @@ impl CodexSubscriptions {
         Ok(login)
     }
 
-    pub(crate) async fn cancel(
+    pub async fn cancel(
         &self,
         owner: &SubjectId,
         intent: &str,
@@ -284,7 +284,7 @@ impl CodexSubscriptions {
         Err(SubscriptionError::Changed)
     }
 
-    pub(crate) async fn tokens(
+    pub async fn tokens(
         &self,
         owner: &SubjectId,
         force: bool,

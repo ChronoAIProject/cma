@@ -5,11 +5,11 @@ use layer1_public::rest::repository_connection_facts::{
 use layer2_core::now_rfc3339;
 
 use super::*;
-use crate::trigger::{GitHubConnections, GitHubRepositoryNeed, GitHubScopeCheck, GITHUB_SERVICE};
+use crate::github::{GitHubConnections, GitHubRepositoryNeed, GitHubScopeCheck, GITHUB_SERVICE};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct RepositoryAccessRequest {
+pub struct RepositoryAccessRequest {
     target: ConnectionTarget,
     #[serde(default, rename = "active")]
     _active: Option<ActiveConnection>,
@@ -37,7 +37,7 @@ struct RepositoryAccessReport {
     projection: RepositoryAccessProjection,
 }
 
-pub(super) async fn report(
+pub async fn report(
     State(state): State<Arc<BrowserConnections>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Json(request): Json<RepositoryAccessRequest>,

@@ -14,7 +14,7 @@ use layer2_core::{ServiceId, SubjectId};
 
 use super::{NyxidServiceConnectionBroker, VerifiedGitHubConnection, PROVIDER_HTTP_TIMEOUT};
 use crate::auth::{AuthMode, AuthState};
-use crate::connections::{CodexSubscriptions, SubscriptionError};
+use cma_connections::{CodexSubscriptions, SubscriptionError};
 use layer3_adapter::codex::CODEX_SUBSCRIPTION_CONNECTION;
 
 const INVALID_PROVIDER_CONFIGURATION: &str =
@@ -337,3 +337,23 @@ fn invalid_provider_configuration() -> ServiceConnectionError {
 #[cfg(test)]
 #[path = "composition_tests.rs"]
 mod tests;
+
+#[async_trait::async_trait]
+impl cma_connections::github::RepositoryAccess for CmaServiceConnectionBroker {
+    async fn github_connections(
+        &self,
+        owner: &SubjectId,
+        observe_accounts: bool,
+    ) -> Option<super::GitHubConnections> {
+        self.github_connections(owner, observe_accounts).await
+    }
+
+    async fn exact_github_scope_check(
+        &self,
+        owner: &SubjectId,
+        connection_id: &str,
+        need: super::GitHubRepositoryNeed,
+    ) -> super::GitHubScopeCheck {
+        self.exact_github_scope_check(owner, connection_id, need).await
+    }
+}

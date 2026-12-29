@@ -1,29 +1,29 @@
 use std::sync::Arc;
 
-pub(crate) use layer1_public::rest::repository_connection_facts::ConnectionTarget;
+pub use layer1_public::rest::repository_connection_facts::ConnectionTarget;
 use layer1_public::rest::repository_connection_facts::GitHubBindingFacts;
 use layer2_core::{
     profiles::{ProfileVisibility, SandboxProfileStore},
     sandbox::{
-        store::{AgentStore, SandboxStore, WorkspaceStore},
+        store::{AgentProvenanceStore, AgentStore, SandboxStore, WorkspaceStore},
         SandboxPolicySource, SandboxStatus,
     },
     trigger_domain::{LaunchStore, TriggerProfileReader, TriggerStore},
     Caller, Capability, SandboxId, ServiceId,
 };
 
-use crate::store::MongoStores;
+use layer2_core::{sandbox::agent_access::AgentAccessError, SubjectId};
 
 use super::browser::ConnectionError;
 
 #[derive(Default)]
-pub(super) struct RepositoryTarget {
+pub struct RepositoryTarget {
     pub services: Vec<ServiceId>,
     pub binding: GitHubBindingFacts,
 }
 
 #[async_trait::async_trait]
-pub(super) trait ConnectionTargets: Send + Sync {
+pub trait ConnectionTargets: Send + Sync {
     async fn services(
         &self,
         caller: &Caller,
@@ -42,8 +42,25 @@ pub(super) trait ConnectionTargets: Send + Sync {
     }
 }
 
-pub(super) struct StoredConnectionTargets {
-    pub stores: Arc<MongoStores>,
+#[async_trait::async_trait]
+pub trait ConnectionSandboxStore: AgentProvenanceStore + AgentStore + SandboxStore + WorkspaceStore {
+    async fn access_request_connection_services(
+        &self,
+        owner: &SubjectId,
+        id: &str,
+    ) -> Result<Vec<ServiceId>, AgentAccessError>;
+}
+
+pub trait ConnectionProfileStore: SandboxProfileStore + TriggerProfileReader {}
+impl<T: SandboxProfileStore + TriggerProfileReader> ConnectionProfileStore for T {}
+
+pub trait ConnectionTriggerStore: TriggerStore + LaunchStore {}
+impl<T: TriggerStore + LaunchStore> ConnectionTriggerStore for T {}
+
+pub struct StoredConnectionTargets {
+    pub sandbox_model: Arc<dyn ConnectionSandboxStore>,
+    pub sandbox_profiles: Arc<dyn ConnectionProfileStore>,
+    pub trigger_definitions: Arc<dyn ConnectionTriggerStore>,
     pub policy: Arc<dyn SandboxPolicySource>,
 }
 
@@ -54,7 +71,6 @@ impl StoredConnectionTargets {
         id: &SandboxId,
     ) -> Result<Vec<ServiceId>, ConnectionError> {
         let sandbox = self
-            .stores
             .sandbox_model
             .get_sandbox(id)
             .await
@@ -93,7 +109,7 @@ impl ConnectionTargets for StoredConnectionTargets {
     ) -> Result<RepositoryTarget, ConnectionError> {
         if let ConnectionTarget::AgentServiceAccess { id, services } = target {
             return scope::resolve(
-                &self.stores.sandbox_model,
+                self.sandbox_model.as_ref(),
                 self.policy.as_ref(),
                 caller,
                 id,
@@ -124,7 +140,7 @@ impl ConnectionTargets for StoredConnectionTargets {
         }
         match target {
             ConnectionTarget::AgentServiceAccess { id, services } => scope::resolve(
-                &self.stores.sandbox_model,
+                self.sandbox_model.as_ref(),
                 self.policy.as_ref(),
                 caller,
                 id,
@@ -136,7 +152,7 @@ impl ConnectionTargets for StoredConnectionTargets {
                 if !caller.authorization.allows(Capability::UseOwnSandboxes) {
                     return Err(ConnectionError::Forbidden);
                 }
-                self.stores
+                self
                     .sandbox_model
                     .access_request_connection_services(&caller.subject, id)
                     .await
@@ -158,7 +174,6 @@ impl ConnectionTargets for StoredConnectionTargets {
                     return Err(ConnectionError::Forbidden);
                 }
                 let visible = self
-                    .stores
                     .sandbox_profiles
                     .sandbox_profile(&profile.id)
                     .await
@@ -170,7 +185,6 @@ impl ConnectionTargets for StoredConnectionTargets {
                     })
                     .ok_or(ConnectionError::NotFound)?;
                 let revision = self
-                    .stores
                     .sandbox_profiles
                     .sandbox_profile_revision(&visible.id, profile.revision)
                     .await
@@ -181,7 +195,6 @@ impl ConnectionTargets for StoredConnectionTargets {
             ConnectionTarget::Sandbox { id } => self.sandbox(caller, id).await,
             ConnectionTarget::Workspace { id } => {
                 let workspace = self
-                    .stores
                     .sandbox_model
                     .get_workspace(id)
                     .await
@@ -194,7 +207,6 @@ impl ConnectionTargets for StoredConnectionTargets {
             }
             ConnectionTarget::Agent { id } => {
                 let agent = self
-                    .stores
                     .sandbox_model
                     .get_agent(id)
                     .await
@@ -208,7 +220,6 @@ impl ConnectionTargets for StoredConnectionTargets {
             }
             ConnectionTarget::Launch { id } => {
                 let launch = self
-                    .stores
                     .trigger_definitions
                     .launch(id, &caller.subject)
                     .await
@@ -218,14 +229,12 @@ impl ConnectionTargets for StoredConnectionTargets {
                     return self.sandbox(caller, sandbox).await;
                 }
                 let revision = self
-                    .stores
                     .trigger_definitions
                     .trigger_revision(&launch.trigger_id, &launch.revision_digest)
                     .await
                     .map_err(|_| ConnectionError::Unavailable)?
                     .ok_or(ConnectionError::NotFound)?;
                 let profiles = self
-                    .stores
                     .sandbox_profiles
                     .read_trigger_profiles(&revision.content.target)
                     .await
@@ -237,4 +246,4 @@ impl ConnectionTargets for StoredConnectionTargets {
 }
 
 #[path = "targets_scope.rs"]
-mod scope;
+pub(super) mod scope;

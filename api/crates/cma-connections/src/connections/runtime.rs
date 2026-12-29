@@ -3,7 +3,6 @@ use std::sync::Arc;
 use layer2_core::{
     profiles::ModelAccess,
     sandbox::{
-        store::{AgentStore, SandboxStore},
         SandboxStatus,
     },
     AgentId, SandboxId,
@@ -13,19 +12,19 @@ use layer3_adapter::{
     AdapterError, AgentSlot, RuntimeCredential, RuntimeHandle,
 };
 
-use crate::store::MongoSandboxStore;
+use super::ConnectionSandboxStore;
 
 use super::CodexSubscriptions;
 
-pub(crate) struct RuntimeSubscriptions {
+pub struct RuntimeSubscriptions {
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
-    store: Arc<MongoSandboxStore>,
+    store: Arc<dyn ConnectionSandboxStore>,
     subscriptions: Arc<CodexSubscriptions>,
 }
 
 impl RuntimeSubscriptions {
-    pub(crate) fn new(
-        store: Arc<MongoSandboxStore>,
+    pub fn new(
+        store: Arc<dyn ConnectionSandboxStore>,
         subscriptions: Arc<CodexSubscriptions>,
     ) -> Arc<Self> {
         Arc::new(Self {
@@ -34,7 +33,7 @@ impl RuntimeSubscriptions {
             subscriptions,
         })
     }
-    pub(crate) fn with_account_standing(
+    pub fn with_account_standing(
         mut self: Arc<Self>,
         standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     ) -> Arc<Self> {

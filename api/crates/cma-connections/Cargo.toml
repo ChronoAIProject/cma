@@ -1,0 +1,61 @@
+[package]
+name = "cma-connections"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+base64.workspace = true
+cma-am-auth = { path = "../cma-am-auth" }
+layer1-public.workspace = true
+layer2-core.workspace = true
+layer3-adapter.workspace = true
+libc.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+cma-am-auth = { path = "../cma-am-auth", features = ["test-support"] }
+futures-util.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "helper"
+role = "service"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "person"
+text = "Resolve owner-bound connection requirements and browser consent, and manage native subscription login and refresh custody."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Leave provider HTTP adapters, persistence, and authentication composition with their owning crates."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Use from Agent Manager to resolve, check, or establish owner connections."
+crates = ["cma"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the domain connection broker contract when projecting other operations."
+instead = ["layer2-core", "cma"]

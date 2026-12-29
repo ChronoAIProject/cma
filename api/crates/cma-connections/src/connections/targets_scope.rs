@@ -1,13 +1,12 @@
 //! Resolve connection prerequisites for an exact owner selection without consent.
 use super::*;
-use crate::store::MongoSandboxStore;
-use layer2_core::{sandbox::store::AgentProvenanceStore, AgentId};
+use layer2_core::AgentId;
 
 #[path = "targets_github_binding.rs"]
 mod github_binding;
 
-pub(super) async fn resolve(
-    store: &MongoSandboxStore,
+pub async fn resolve(
+    store: &dyn AgentProvenanceStore,
     policy: &dyn SandboxPolicySource,
     caller: &Caller,
     id: &AgentId,
@@ -78,7 +77,3 @@ pub(super) async fn resolve(
         binding: github_binding::binding(agent, sandbox),
     })
 }
-
-#[cfg(test)]
-#[path = "targets_scope_tests.rs"]
-mod tests;

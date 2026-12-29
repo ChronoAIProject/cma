@@ -5,18 +5,19 @@ use layer3_adapter::ingress_budget::{
     AdmittedError, AdmittedOperation, IngressOwnershipPolicy, SharedOwned,
 };
 
-use crate::auth::persistence::SecretValue;
+use cma_am_auth::SecretValue;
 
-use super::{native_codex::DeviceLogin, SubscriptionError};
+pub use super::native_codex::DeviceLogin;
+use super::SubscriptionError;
 
 #[path = "subscription_store_ingress.rs"]
 mod ingress;
 
 /// Domain failures remain distinct from capacity and source-capability failures.
-pub(super) type SubscriptionOperation<'a, T> = AdmittedOperation<'a, Result<T, SubscriptionError>>;
+pub type SubscriptionOperation<'a, T> = AdmittedOperation<'a, Result<T, SubscriptionError>>;
 
 #[derive(Debug, Clone)]
-pub(crate) struct SubscriptionRecord {
+pub struct SubscriptionRecord {
     pub owner: SubjectId,
     pub incarnation: String,
     pub revision: u64,
@@ -26,7 +27,7 @@ pub(crate) struct SubscriptionRecord {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct PendingLogin {
+pub struct PendingLogin {
     pub intent: String,
     pub device: DeviceLogin,
     pub expires_at: SystemTime,
@@ -36,13 +37,13 @@ pub(crate) struct PendingLogin {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct RefreshLease {
+pub struct RefreshLease {
     pub holder: String,
     pub expires_at: SystemTime,
 }
 
 impl SubscriptionRecord {
-    pub(crate) fn empty(owner: SubjectId) -> Self {
+    pub fn empty(owner: SubjectId) -> Self {
         Self {
             owner,
             incarnation: uuid::Uuid::new_v4().to_string(),
@@ -55,7 +56,7 @@ impl SubscriptionRecord {
 }
 
 #[async_trait::async_trait]
-pub(crate) trait SubscriptionStore: Send + Sync {
+pub trait SubscriptionStore: Send + Sync {
     /// Implementations admit query, decode and retained storage before allocation.
     /// Both the operation and returned record must belong to the input policy.
     fn get_admitted<'a>(
