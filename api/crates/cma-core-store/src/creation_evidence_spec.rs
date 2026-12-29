@@ -1,0 +1,33 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
+verus! {
+
+pub open spec fn sandbox_namespace(bytes: Seq<u8>) -> bool {
+    bytes.take(4) =~= seq![115u8, 98u8, 120u8, 95u8]
+}
+
+pub open spec fn sandbox_id_character(byte: u8) -> bool {
+    (48 <= byte <= 57) || (65 <= byte <= 90) || (97 <= byte <= 122) || byte == 45 || byte == 95
+}
+
+pub open spec fn creation_sandbox_id(id: &str, valid: bool) -> bool {
+    let bytes = id.spec_bytes();
+    valid == (5 <= bytes.len() <= 68 && sandbox_namespace(bytes)
+        && forall |i: int| 4 <= i < bytes.len() ==> sandbox_id_character(#[trigger] bytes[i]))
+}
+
+pub open spec fn creation_publishable(id: &str, sandbox_only: bool, linked: bool, publishable: bool) -> bool {
+    publishable == (creation_sandbox_id(id, true) && (sandbox_only || linked))
+}
+
+pub open spec fn creation_linked_pending(status: &str, result: PendingEvidence) -> bool {
+    let live = Set::empty().insert("queued"@).insert("running"@).insert("ready"@).insert("waiting_for_connection"@);
+    &&& (result is InProgress) == live.contains(status@)
+    &&& (result is RecoveryRequired) == (status@ == "failed"@)
+}
+
+pub open spec fn creation_unlinked_pending(until: i64, now: i64, result: bool) -> bool {
+    result == (now < until)
+}
+
+}

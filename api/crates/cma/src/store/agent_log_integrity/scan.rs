@@ -6,6 +6,7 @@ use crate::store::{
     execution_sections::Clock,
     task_audit::{measure_evidence_read, EvidenceRead},
 };
+use cma_core_store::agent_log_reader_rules::creation_lineage;
 use futures_util::TryStreamExt;
 use mongodb::options::ReadConcern;
 use std::future::IntoFuture;
@@ -257,10 +258,13 @@ where
                 },
             ) = (agent, &entry.kind)
             {
-                if entry.seq != 1
-                    || workspace_id != &agent.workspace_id
-                    || worktree_id != agent.creation_worktree_id()
-                {
+                if !creation_lineage(
+                    entry.seq,
+                    workspace_id.as_str(),
+                    worktree_id.as_str(),
+                    agent.workspace_id.as_str(),
+                    agent.creation_worktree_id().as_str(),
+                ) {
                     return Err(SandboxStoreError::Corrupt(
                         "Agent creation log lineage does not match".into(),
                     ));

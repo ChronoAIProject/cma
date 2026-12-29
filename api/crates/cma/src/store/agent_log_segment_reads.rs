@@ -5,6 +5,7 @@
 //! history never becomes a second complete-log allocation. Legacy callers keep
 //! their existing proof and fallback path.
 
+use cma_core_store::agent_log_reader_rules::creation_lineage;
 use layer2_core::sandbox::{
     store::SandboxStoreError, Agent, AgentLogEntry, AgentLogKind, AgentTranscript,
     AgentUsageReading,
@@ -17,7 +18,7 @@ use super::{
     sandbox_mongo::MongoSandboxStore,
 };
 
-pub(super) const PAGE_SIZE: u64 = 200;
+pub(super) use cma_core_store::agent_log_reader_rules::COMPATIBILITY_PAGE_ROWS as PAGE_SIZE;
 
 #[cfg(test)]
 pub(super) async fn is_segmented(
@@ -220,10 +221,13 @@ fn validate_lineage(expected: &Agent, entry: &AgentLogEntry) -> Result<(), Sandb
         worktree_id,
     } = &entry.kind
     {
-        if entry.seq != 1
-            || workspace_id != &expected.workspace_id
-            || worktree_id != expected.creation_worktree_id()
-        {
+        if !creation_lineage(
+            entry.seq,
+            workspace_id.as_str(),
+            worktree_id.as_str(),
+            expected.workspace_id.as_str(),
+            expected.creation_worktree_id().as_str(),
+        ) {
             return Err(SandboxStoreError::Corrupt(
                 "Agent creation log lineage does not match".into(),
             ));

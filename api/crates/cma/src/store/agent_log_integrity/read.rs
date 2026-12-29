@@ -1,5 +1,6 @@
 //! Read-only integrity proof for public log readers and complete assessments.
 use super::*;
+use cma_core_store::agent_log_reader_rules::creation_lineage;
 use mongodb::options::ReadConcern;
 
 /// Complete assessment inside the caller's transaction. Retain the shared
@@ -34,10 +35,13 @@ pub(in crate::store) async fn scan_complete_log_with_session(
                 worktree_id,
             } = &entry.kind
             {
-                if entry.seq != 1
-                    || workspace_id != &agent.workspace_id
-                    || worktree_id != agent.creation_worktree_id()
-                {
+                if !creation_lineage(
+                    entry.seq,
+                    workspace_id.as_str(),
+                    worktree_id.as_str(),
+                    agent.workspace_id.as_str(),
+                    agent.creation_worktree_id().as_str(),
+                ) {
                     return Err(SandboxStoreError::Corrupt(
                         "Agent creation log lineage does not match".into(),
                     ));
