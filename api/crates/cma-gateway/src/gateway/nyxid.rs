@@ -1,38 +1,25 @@
 //! Owner-only channel metadata and bounded route mutations.
 use super::EffectAdmission;
-use crate::rules::transport::{exact_provider_route, inventory_complete, provider_bot_matches};
+use crate::rules::{
+    provider_observation::{matches_bot, matches_route},
+    transport::inventory_complete,
+};
 use cma_am_auth::auth::{keys::valid_provider_key_id, provider_http::read_json};
 use layer2_core::bots::{Bot, BotError};
 use reqwest::{Client, Method};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
+pub use crate::rules::provider_observation::{ChannelBot, Route};
+
 pub struct NyxidClient {
     pub http: Client,
     pub base: String,
 }
 #[derive(Deserialize)]
-pub struct ChannelBot {
-    pub id: String,
-    pub user_id: String,
-    pub platform: String,
-    pub platform_bot_username: String,
-    pub is_active: bool,
-}
-#[derive(Deserialize)]
 pub(super) struct Routes {
     pub conversations: Vec<Route>,
     pub total: u64,
-}
-#[derive(Deserialize)]
-pub struct Route {
-    pub id: String,
-    pub channel_bot_id: Option<String>,
-    pub platform: String,
-    pub agent_api_key_id: String,
-    pub platform_conversation_id: String,
-    pub default_agent: bool,
-    pub is_active: bool,
 }
 impl NyxidClient {
     pub async fn json<T: DeserializeOwned>(
@@ -66,14 +53,7 @@ impl NyxidClient {
                 None,
             )
             .await?;
-        if !provider_bot_matches(
-            &bot.request.external_bot_id,
-            bot.owner.as_str(),
-            &result.id,
-            &result.user_id,
-            result.is_active,
-            &result.platform,
-        ) {
+        if !matches_bot(&result, &bot.request.external_bot_id, bot.owner.as_str()) {
             return Err(BotError::Forbidden);
         }
         Ok(result)
@@ -242,14 +222,7 @@ impl Route {
     // formal: blocked — Validate the route ID before supplying the exact stored platform, Bot and key observations. | observed_binding::provider_observations_require_exact_bot_route_and_inventory
     pub fn require(&self, bot: &Bot, keys: &[String]) -> Result<(), BotError> {
         identifier(&self.id)?;
-        if !exact_provider_route(
-            &bot.request.external_bot_id,
-            self.channel_bot_id.as_deref(),
-            &self.platform,
-            keys.contains(&self.agent_api_key_id),
-            &self.platform_conversation_id,
-            self.default_agent,
-        ) {
+        if !matches_route(self, &bot.request.external_bot_id, keys) {
             return Err(BotError::Invalid(
                 "route ownership or routing conflicts with this bot".into(),
             ));

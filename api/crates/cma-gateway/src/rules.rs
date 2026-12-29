@@ -1,6 +1,7 @@
 pub mod audit;
 pub mod binding_index;
 pub mod delegated_routes;
+pub mod provider_observation;
 pub mod transport;
 
 #[cfg(verus_keep_ghost)]

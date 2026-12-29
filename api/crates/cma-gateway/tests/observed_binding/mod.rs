@@ -188,10 +188,11 @@ async fn provider_observations_require_exact_bot_route_and_inventory() {
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
-    let api = Arc::new(Mutex::new(json!({
+    let bot_doc = json!({
         "id":"bot-provider", "user_id":"member-id", "platform":"telegram",
         "platform_bot_username":"fixture", "is_active":true,
-    })));
+    });
+    let api = Arc::new(Mutex::new(bot_doc.clone()));
     let server = tokio::spawn({
         let api = api.clone();
         async move {
@@ -217,11 +218,23 @@ async fn provider_observations_require_exact_bot_route_and_inventory() {
         client.bot("fixture-grant", &bot).await.unwrap().id,
         "bot-provider"
     );
-    api.lock().unwrap()["user_id"] = "other".into();
-    assert!(matches!(
-        client.bot("fixture-grant", &bot).await,
-        Err(BotError::Forbidden)
-    ));
+    for (field, wrong) in [
+        ("id", json!("other")),
+        ("user_id", json!("other")),
+        ("platform", json!("other")),
+        ("is_active", json!(false)),
+    ] {
+        let mut changed = bot_doc.clone();
+        changed[field] = wrong;
+        *api.lock().unwrap() = changed;
+        assert!(
+            matches!(
+                client.bot("fixture-grant", &bot).await,
+                Err(BotError::Forbidden)
+            ),
+            "{field}"
+        );
+    }
     let route_doc = json!({
         "id":"route-fixture", "channel_bot_id":"bot-provider", "platform":"telegram-new",
         "agent_api_key_id":"key-fixture", "platform_conversation_id":"*",
@@ -236,6 +249,30 @@ async fn provider_observations_require_exact_bot_route_and_inventory() {
             "route ownership or routing conflicts with this bot".into()
         ))
     );
+    assert_eq!(
+        route.require(&bot, &["other".into(), "key-fixture".into()]),
+        Ok(())
+    );
+    assert!(matches!(
+        route.require(&bot, &[]),
+        Err(BotError::Invalid(_))
+    ));
+    for (field, wrong) in [
+        ("channel_bot_id", json!("other")),
+        ("channel_bot_id", Value::Null),
+        ("platform", json!("other")),
+        ("agent_api_key_id", json!("other")),
+        ("platform_conversation_id", json!("private")),
+        ("default_agent", json!(false)),
+    ] {
+        let mut changed = route_doc.clone();
+        changed[field] = wrong;
+        let observed: Route = serde_json::from_value(changed).unwrap();
+        assert!(
+            matches!(observed.require(&bot, &keys), Err(BotError::Invalid(_))),
+            "{field}"
+        );
+    }
     *api.lock().unwrap() = json!({"conversations":[route_doc], "total":1});
     assert_eq!(
         client.routes("fixture-grant").await.unwrap()[0].id,

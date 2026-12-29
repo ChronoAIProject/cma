@@ -272,6 +272,29 @@ pub fn check_provider_route(expected: &str, observed: Option<&str>, platform: &s
     assert(result == expected); // checks exact_route_rule with check_provider_route in observed_binding::provider_observations_require_exact_bot_route_and_inventory
 }
 
+pub fn check_observed_bot(value: &cma_gateway::provider_observation::ChannelBot, bot: &str, owner: &str) {
+    let actual = cma_gateway::provider_observation::matches_bot(value, bot, owner);
+    let ghost expected = value.id@ == bot@ && value.user_id@ == owner@
+        && value.is_active && (value.platform@ == "telegram"@ || value.platform@ == "telegram-new"@);
+    assert(actual == expected); // checks observed_bot_rule with check_observed_bot in observed_binding::provider_observations_require_exact_bot_route_and_inventory
+}
+
+pub fn check_observed_route(value: &cma_gateway::provider_observation::Route, expected: &str, keys: &[String]) {
+    let actual = cma_gateway::provider_observation::matches_route(value, expected, keys);
+    let ghost id_agrees = match &value.channel_bot_id { Some(bot) => bot@ == expected@, None => false };
+    let ghost key_held = exists |i: int| 0 <= i < keys.len() && keys@[i]@ == value.agent_api_key_id@;
+    let ghost allowed = id_agrees && key_held && value.default_agent
+        && value.platform_conversation_id@ == "*"@
+        && (value.platform@ == "telegram"@ || value.platform@ == "telegram-new"@);
+    assert(actual == allowed); // checks observed_route_rule with check_observed_route in observed_binding::provider_observations_require_exact_bot_route_and_inventory
+}
+
+pub fn check_held_keys(keys: &[String], requested: &str) {
+    let accepted = cma_gateway::provider_observation::holds_key(keys, requested);
+    let ghost found = exists |i: int| 0 <= i < keys.len() && keys@[i]@ == requested@;
+    assert(accepted == found); // checks held_key with check_held_keys in observed_binding::provider_observations_require_exact_bot_route_and_inventory
+}
+
 pub fn check_inventory(total: u64, count: usize) {
     let result = cma_gateway::transport::inventory_complete(total, count);
     assert(result == (total <= 1000 && total as int == count as int)); // checks inventory_rule with check_inventory in observed_binding::provider_observations_require_exact_bot_route_and_inventory
