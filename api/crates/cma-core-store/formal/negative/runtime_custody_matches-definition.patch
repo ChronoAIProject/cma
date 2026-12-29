@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/record_checks_spec.rs
++++ b/src/agent_access_requests/record_checks_spec.rs
+@@ -40 +40 @@
+-        &&& (hot.is_none() && fence.is_some() ==> fence.unwrap() > 0 && revive)
++        &&& (hot.is_none() && fence.is_some() && fence.unwrap() > 0 ==> revive)

@@ -25,4 +25,28 @@ pub open spec fn connection_binding_identity(
     })
 }
 
+
+pub open spec fn runtime_custody_matches(
+    phase: super::AgentAccessPhase,
+    fence: Option<u64>,
+    pause: bool,
+    revive: bool,
+    grant: bool,
+    hot: Option<HotRuntimeEvidence>,
+    valid: bool,
+) -> bool {
+    valid <==> {
+        &&& (phase is Updating ==> hot.is_some())
+        &&& (hot.is_none() && fence.is_some() ==> fence.unwrap() > 0 && revive)
+        &&& (hot.is_some() ==> {
+            let retained = hot.unwrap();
+            &&& (phase is Updating || phase is Notifying || phase is Succeeded || phase is Failed)
+            &&& (pause, revive, grant) == (false, false, true)
+            &&& retained.next_authority != 0
+            &&& retained.provision_generation.is_some()
+            &&& retained.delivered_runtime_matches_or_absent
+        })
+    }
+}
+
 }

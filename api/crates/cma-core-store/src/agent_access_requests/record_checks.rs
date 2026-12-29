@@ -27,3 +27,43 @@ pub fn binding_matches(
         }
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct HotRuntimeEvidence {
+    pub next_authority: u64,
+    pub provision_generation: Option<u64>,
+    pub delivered_runtime_matches_or_absent: bool,
+}
+
+/// Hot grants and pause/revive grants keep different forms of runtime custody.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures runtime_custody_matches(phase, fence, pause, revive, grant, hot, valid)))]
+pub fn runtime_custody_is_valid(
+    phase: super::AgentAccessPhase,
+    fence: Option<u64>,
+    pause: bool,
+    revive: bool,
+    grant: bool,
+    hot: Option<HotRuntimeEvidence>,
+) -> bool {
+    use super::AgentAccessPhase::*;
+
+    match hot {
+        None => {
+            !matches!(phase, Updating)
+                && match fence {
+                    None => true,
+                    Some(value) => value > 0 && revive,
+                }
+        }
+        Some(hot) => {
+            matches!(phase, Updating | Notifying | Succeeded | Failed)
+                && !pause
+                && !revive
+                && grant
+                && hot.next_authority > 0
+                && hot.provision_generation.is_some()
+                && hot.delivered_runtime_matches_or_absent
+        }
+    }
+}

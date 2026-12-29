@@ -298,29 +298,25 @@ impl AgentAccessRecord {
                             .len()
                             != intent.previous_commands.len()
                 })
-            || self.phase == AgentAccessPhase::Updating && self.progress.hot_update.is_none()
-            || self.progress.sandbox_operation_fence.is_some_and(|fence| {
-                self.progress.hot_update.is_none()
-                    && (fence == 0 || self.progress.revive_operation_id.is_none())
-            })
-            || self.progress.hot_update.as_ref().is_some_and(|hot| {
-                !matches!(
-                    self.phase,
-                    AgentAccessPhase::Updating
-                        | AgentAccessPhase::Notifying
-                        | AgentAccessPhase::Succeeded
-                        | AgentAccessPhase::Failed
-                ) || self.progress.pause_operation_id.is_some()
-                    || self.progress.revive_operation_id.is_some()
-                    || self.progress.grant_generation_floor.is_none()
-                    || hot.lifecycle_next_authority == 0
-                    || hot.runtime.provision_generation.is_none()
-                    || self
-                        .progress
-                        .delivered_runtime
-                        .as_ref()
-                        .is_some_and(|runtime| runtime != &hot.runtime)
-            })
+            || !record_checks::runtime_custody_is_valid(
+                self.phase,
+                self.progress.sandbox_operation_fence,
+                self.progress.pause_operation_id.is_some(),
+                self.progress.revive_operation_id.is_some(),
+                self.progress.grant_generation_floor.is_some(),
+                self.progress
+                    .hot_update
+                    .as_ref()
+                    .map(|hot| record_checks::HotRuntimeEvidence {
+                        next_authority: hot.lifecycle_next_authority,
+                        provision_generation: hot.runtime.provision_generation,
+                        delivered_runtime_matches_or_absent: self
+                            .progress
+                            .delivered_runtime
+                            .as_ref()
+                            .is_none_or(|runtime| runtime == &hot.runtime),
+                    }),
+            )
         {
             return Err(AgentAccessError::Invalid);
         }

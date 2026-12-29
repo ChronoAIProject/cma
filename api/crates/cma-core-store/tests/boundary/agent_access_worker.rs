@@ -404,3 +404,44 @@ fn access_request_envelope_requires_the_exact_stored_identity() {
     stored.remove("_id");
     assert_eq!(read(&stored, decode), Err(AgentAccessError::Unavailable));
 }
+
+#[test]
+fn access_request_runtime_custody_requires_exact_hot_or_cold_evidence() {
+    use cma_core_store::agent_access_requests::AgentAccessHotUpdate;
+
+    let mut record = read(&pending_document(), decode).unwrap();
+    record.phase = AgentAccessPhase::Failed;
+    record.progress.sandbox_operation_fence = Some(0);
+    assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+    record.progress.sandbox_operation_fence = Some(1);
+    assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+    record.progress.revive_operation_id = Some("revive".into());
+    assert!(document(&record, 7).is_ok());
+
+    record.progress.revive_operation_id = None;
+    record.progress.grant_generation_floor = Some(1);
+    record.progress.sandbox_operation_fence = Some(0);
+    let mut runtime = record.requester.runtime.clone();
+    runtime.provision_generation = Some(3);
+    record.progress.hot_update = Some(AgentAccessHotUpdate {
+        runtime: runtime.clone(),
+        lifecycle_next_authority: 2,
+    });
+    record.progress.delivered_runtime = Some(runtime);
+    assert!(document(&record, 7).is_ok());
+    record
+        .progress
+        .delivered_runtime
+        .as_mut()
+        .unwrap()
+        .runtime_id = "other".into();
+    assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+    record.progress.delivered_runtime = None;
+    record
+        .progress
+        .hot_update
+        .as_mut()
+        .unwrap()
+        .lifecycle_next_authority = 0;
+    assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+}

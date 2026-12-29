@@ -1,0 +1,5 @@
+--- a/src/agent_access_requests/record_checks.rs
++++ b/src/agent_access_requests/record_checks.rs
+@@ -56 +56 @@
+-                    Some(value) => value > 0 && revive,
++                    Some(value) => value > 0 || revive,
