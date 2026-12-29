@@ -1,5 +1,8 @@
-//! A proved non-admission retains its retry deadline with the frozen request.
-use super::{ExecutionError, Journal, Lease, Phase};
+//! Provider start retries retain pacing with the frozen request.
+use super::{
+    start_decision::{retry_delay_ms, retry_record, RetryRecord},
+    ExecutionError, Journal, Lease, Phase,
+};
 use std::time::Duration;
 
 const DEFAULT_RETRY: Duration = Duration::from_secs(5);
@@ -27,21 +30,22 @@ impl Journal {
         Ok(false)
     }
 
+    // formal: core — Convert the journal's eligible retry phase and time to a scheduler delay. | start_decision::retry_delay_ms
     pub(super) fn retry_delay(&self, lease: &Lease) -> Option<Duration> {
-        if lease.state.phase != Phase::Prepared {
-            return None;
-        }
-        let remaining = lease
-            .state
-            .retry_not_before_ms?
-            .saturating_sub((self.clock_ms)());
-        (remaining > 0).then(|| Duration::from_millis(remaining as u64))
+        retry_delay_ms(
+            matches!(lease.state.phase, Phase::Prepared | Phase::Unknown),
+            lease.state.retry_not_before_ms,
+            (self.clock_ms)(),
+        )
+        .map(Duration::from_millis)
     }
 
+    // formal: core — Convert the retry times and persist the planned custody under the current lease. | start_decision::retry_record
     pub(super) async fn defer_retry(
         &self,
         lease: &mut Lease,
         retry_after: Option<Duration>,
+        retain_uncertainty: bool,
     ) -> Result<Option<Duration>, ExecutionError> {
         self.guard(lease).await?;
         if lease.state.phase != Phase::Starting {
@@ -50,7 +54,10 @@ impl Journal {
         let delay = retry_after.unwrap_or(DEFAULT_RETRY);
         let now = (self.clock_ms)();
         let mut next = lease.state.clone();
-        let deadline = *next.busy_retry_deadline_ms.get_or_insert_with(|| {
+        let retry_at = i64::try_from(delay.as_millis())
+            .ok()
+            .and_then(|millis| now.checked_add(millis));
+        let deadline = next.busy_retry_deadline_ms.unwrap_or_else(|| {
             now.saturating_add(
                 self.busy_retry_max
                     .as_millis()
@@ -58,21 +65,30 @@ impl Journal {
                     .unwrap_or(i64::MAX),
             )
         });
-        let retry_at = i64::try_from(delay.as_millis())
-            .ok()
-            .and_then(|millis| now.checked_add(millis));
-        if retry_at.is_none_or(|at| at > deadline) {
-            next.phase = Phase::Refused {
-                code: "busy_retry_exhausted".into(),
-            };
-            next.retry_not_before_ms = None;
-            self.commit(lease, next).await?;
-            return Ok(None);
-        }
-        next.phase = Phase::Prepared;
-        next.retry_not_before_ms = retry_at;
+        let scheduled = match retry_record(retry_at, deadline, retain_uncertainty) {
+            RetryRecord::Unconfirmed(at) => {
+                // The original turn deadline still bounds this start.
+                next.phase = Phase::Unknown;
+                next.retry_not_before_ms = Some(at);
+                Some(delay)
+            }
+            RetryRecord::Prepared(at) => {
+                next.phase = Phase::Prepared;
+                next.retry_not_before_ms = Some(at);
+                next.busy_retry_deadline_ms = Some(deadline);
+                Some(delay)
+            }
+            RetryRecord::Exhausted => {
+                next.phase = Phase::Refused {
+                    code: "busy_retry_exhausted".into(),
+                };
+                next.retry_not_before_ms = None;
+                next.busy_retry_deadline_ms = Some(deadline);
+                None
+            }
+        };
         self.commit(lease, next).await?;
-        Ok(Some(delay))
+        Ok(scheduled)
     }
 }
 
