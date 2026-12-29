@@ -1,4 +1,5 @@
 mod agent_access_requests_client;
+mod workspace_worker_store_client;
 
 use crate::rules::*;
 use vstd::prelude::*;

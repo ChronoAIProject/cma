@@ -25,14 +25,14 @@ enum PhaseEncoding {
 }
 
 impl Serialize for AgentAccessPhase {
-    // formal: blocked — Encode the stored phase spelling. | serde | Serde emits the enum name and tag from PhaseEncoding. | access_request_phases_keep_their_stored_tags_and_public_status
+    // formal: blocked — Encode the stored phase spelling. | serde | Serde emits the enum name and tag from PhaseEncoding. | agent_access_requests::access_request_phases_keep_their_stored_tags_and_public_status
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         PhaseEncoding::serialize(self, serializer)
     }
 }
 
 impl<'de> Deserialize<'de> for AgentAccessPhase {
-    // formal: blocked — Decode the exact stored phase spelling. | serde | Serde reads the tag and rejects unknown values with its existing diagnostic. | access_request_phases_keep_their_stored_tags_and_public_status
+    // formal: blocked — Decode the exact stored phase spelling. | serde | Serde reads the tag and rejects unknown values with its existing diagnostic. | agent_access_requests::access_request_phases_keep_their_stored_tags_and_public_status
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         PhaseEncoding::deserialize(deserializer)
     }

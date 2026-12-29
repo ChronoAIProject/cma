@@ -552,3 +552,8 @@ async fn transaction_page_reports_exact_limits_and_driver_errors() {
         Some("fixture read failed")
     );
 }
+
+#[path = "boundary/agent_access_requests.rs"]
+mod agent_access_requests;
+#[path = "boundary/workspace_worker_store.rs"]
+mod workspace_worker_store;
