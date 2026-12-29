@@ -1,4 +1,4 @@
-use crate::descriptor::{kind_name, Bundle, Descriptor, Kind};
+use crate::descriptor::{descriptor_fields, kind_name, Bundle, Descriptor, Kind};
 use crate::observation_rules::{self, ObservationUpdate, PublishedValue, RowSelection};
 use crate::redaction::{self, PublicValue};
 use crate::{
@@ -9,6 +9,8 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("row_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -64,11 +66,12 @@ pub enum Code {
     InvalidState,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(PartialEq)]
-struct Observed {
-    state: State,
-    origin: Option<Origin>,
-    value: Option<PublicValue>,
+pub struct Observed {
+    pub state: State,
+    pub origin: Option<Origin>,
+    pub value: Option<PublicValue>,
 }
 
 pub(crate) struct Entry {
@@ -317,50 +320,101 @@ fn missing() -> Observed {
     }
 }
 
-#[derive(Serialize)]
-pub(crate) struct Row {
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RowValue {
+    Redacted(&'static str),
+    Original(PublicValue),
+}
+
+impl Serialize for RowValue {
+    // formal: blocked — Encode the redaction token or the original sanitized value. | Serde dispatch | The serializer supplies the token encoding. | observation::projection_refusals_distinguish_missing_value_and_protected_input
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Redacted(text) => serializer.serialize_str(text),
+            Self::Original(value) => value.serialize(serializer),
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct Row {
     pub name: &'static str,
     pub kind: &'static str,
     pub state: &'static str,
-    pub value: PublicValue,
+    pub value: RowValue,
     pub source: Option<&'static str>,
     pub redacted: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<Reason>,
+    pub via: Option<&'static str>,
+    pub bundle: Option<&'static str>,
+    pub depends_on: &'static [&'static str],
+    pub effect: bool,
+    pub container: bool,
+    pub protected: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename = "Row")]
+struct WireRow<'a> {
+    name: &'static str,
+    kind: &'static str,
+    state: &'static str,
+    value: &'a RowValue,
+    source: Option<&'static str>,
+    redacted: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<Reason>,
     #[serde(skip_serializing_if = "Option::is_none")]
     via: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     bundle: Option<&'static str>,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     depends_on: &'static [&'static str],
-    #[serde(skip)]
-    pub effect: bool,
-    #[serde(skip)]
-    pub container: bool,
+}
+
+impl Serialize for Row {
+    // formal: blocked — Encode the original published fields in wire order. | Serde dispatch | The generic serializer controls field omission and writes the JSON object. | observation::canonical_domains_keep_literal_inputs_and_distinct_hashes
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        WireRow {
+            name: self.name,
+            kind: self.kind,
+            state: self.state,
+            value: &self.value,
+            source: self.source,
+            redacted: self.redacted,
+            reason: self.reason,
+            via: self.via,
+            bundle: self.bundle,
+            depends_on: self.depends_on,
+        }
+        .serialize(serializer)
+    }
 }
 
 impl Row {
-    // formal: core — Apply the public value plan and project the descriptor and provenance into the row. | observation_rules::publish_value
-    fn new(descriptor: &Descriptor, observed: Observed) -> Self {
-        let protected = descriptor.protected();
+    #[cfg_attr(verus_keep_ghost, verus_spec(row => ensures publication_row(descriptor, observed, &row)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+    pub fn new(descriptor: &Descriptor, observed: Observed) -> Self {
+        let fields = descriptor_fields(descriptor);
+        let protected = crate::descriptor::is_protected(descriptor);
         let (redacted, publication) = observation_rules::publish_value(
             protected,
-            observed.state == State::Effective,
+            matches!(observed.state, State::Effective),
             observed.value,
         );
         let value = match publication {
-            PublishedValue::Redacted => PublicValue::Text("[REDACTED]".into()),
-            PublishedValue::Null => PublicValue::Null,
-            PublishedValue::Original(value) => value,
+            PublishedValue::Redacted => RowValue::Redacted("[REDACTED]"),
+            PublishedValue::Null => RowValue::Original(PublicValue::Null),
+            PublishedValue::Original(value) => RowValue::Original(value),
         };
         let origin = observation_rules::origin_fields(observed.origin);
         let (state, reason) = observation_rules::state_fields(observed.state);
         Self {
-            name: descriptor.name,
+            name: fields.name,
             kind: if protected {
                 kind_name(Kind::Protected)
             } else {
-                kind_name(descriptor.kind)
+                kind_name(fields.kind)
             },
             state,
             value,
@@ -369,9 +423,35 @@ impl Row {
             reason,
             via: origin.via,
             bundle: origin.bundle,
-            depends_on: descriptor.dependencies,
-            effect: descriptor.effect,
-            container: descriptor.kind == Kind::Bundle,
+            depends_on: fields.dependencies,
+            effect: fields.effect,
+            container: matches!(fields.kind, Kind::Bundle),
+            protected,
         }
     }
+}
+
+// Rule — Collect precisely the unresolved public row names in snapshot order.
+#[cfg_attr(verus_keep_ghost, verus_spec(names => ensures unresolved_names(rows@, names@)))]
+pub fn collect_unresolved(rows: &[Row]) -> Vec<&'static str> {
+    let mut names = Vec::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= rows.len(),
+            names@ =~= unresolved_prefix(rows@, index as int),
+        decreases rows.len() - index
+    ))]
+    while index < rows.len() {
+        let row = &rows[index];
+        if observation_rules::unresolved_public(
+            row.protected,
+            row.state == "deferred",
+            row.redacted,
+        ) {
+            names.push(row.name);
+        }
+        index += 1;
+    }
+    names
 }

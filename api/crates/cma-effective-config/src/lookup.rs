@@ -39,12 +39,12 @@ impl<R> RegisteredLookup<R> {
 pub struct ProcessEnv;
 
 impl ProcessEnv {
-    // formal: blocked — Wrap the Unicode environment reader. | environment call | The compiler call inventory cannot resolve the standard environment reader in the closure. | observation::lookup_forwards_every_exact_name_result_and_read_observation
+    // formal: blocked — Wrap the Unicode environment reader. | std::env::var | Process-environment access occurs in the reader closure. The wrapper forwards the original name. | observation::lookup_forwards_every_exact_name_result_and_read_observation
     pub fn unicode() -> RegisteredLookup<impl FnMut(&str) -> Result<String, VarError>> {
         RegisteredLookup::new(|name: &str| std::env::var(name))
     }
 
-    // formal: blocked — Wrap the native environment reader. | environment call | The compiler call inventory cannot resolve the standard environment reader in the closure. | observation::lookup_forwards_every_exact_name_result_and_read_observation
+    // formal: blocked — Wrap the native environment reader. | std::env::var_os | Process-environment access occurs in the reader closure. The wrapper forwards the original name. | observation::lookup_forwards_every_exact_name_result_and_read_observation
     pub fn native() -> RegisteredLookup<impl FnMut(&str) -> Option<OsString>> {
         RegisteredLookup::new(|name: &str| std::env::var_os(name))
     }

@@ -1,0 +1,6 @@
+--- a/src/canonical.rs
++++ b/src/canonical.rs
+@@ -116,2 +116,3 @@
+     }
++    entries.pop();
+     entries

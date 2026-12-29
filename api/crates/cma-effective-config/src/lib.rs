@@ -10,6 +10,7 @@ mod observation;
 mod observation_rules;
 mod projection_rules;
 mod redaction;
+mod registry_rows;
 mod snapshot;
 mod snapshot_rules;
 #[cfg(test)]

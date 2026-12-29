@@ -114,6 +114,33 @@ pub struct Descriptor {
     pub(crate) deferred_reason: Option<crate::Reason>,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DescriptorFields {
+    pub name: &'static str,
+    pub kind: Kind,
+    pub phase: ReadPhase,
+    pub scope: Scope,
+    pub dependencies: &'static [&'static str],
+    pub labels: &'static [&'static str],
+    pub effect: bool,
+    pub deferred_reason: Option<crate::Reason>,
+}
+
+// Rule — Expose all fields of the same original descriptor.
+#[cfg_attr(verus_keep_ghost, verus_spec(fields => ensures descriptor_fields_rule(descriptor, fields)))]
+pub fn descriptor_fields(descriptor: &Descriptor) -> DescriptorFields {
+    DescriptorFields {
+        name: descriptor.name,
+        kind: descriptor.kind,
+        phase: descriptor.phase,
+        scope: descriptor.scope,
+        dependencies: descriptor.dependencies,
+        labels: descriptor.labels,
+        effect: descriptor.effect,
+        deferred_reason: descriptor.deferred_reason,
+    }
+}
+
 impl Descriptor {
     // formal: no decision — Return the stored descriptor spelling exactly.
     pub const fn name(&self) -> &'static str {
@@ -122,13 +149,19 @@ impl Descriptor {
 
     // formal: core — Apply the exact name and kind protection rule to the original descriptor. | observation_rules::descriptor_protected
     pub(crate) fn protected(&self) -> bool {
-        descriptor_protected(self.kind, self.name.as_bytes())
+        is_protected(self)
     }
 
     // formal: core — Validate the original descriptor. | descriptor::validate_descriptor
     pub(crate) fn valid(&self) -> bool {
         validate_descriptor(self)
     }
+}
+
+// Rule — Compute protection for the original descriptor name and kind.
+#[cfg_attr(verus_keep_ghost, verus_spec(protected => ensures descriptor_protection(descriptor, protected)))]
+pub fn is_protected(descriptor: &Descriptor) -> bool {
+    descriptor_protected(descriptor.kind, descriptor.name.as_bytes())
 }
 
 // Rule — Validate the exact name, dependencies, labels and deferred reason of this descriptor.
@@ -234,12 +267,23 @@ impl Setting<Labels> {
     }
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Eq, PartialEq)]
 pub enum Service {
     AgentManager,
     EventGateway,
     WebBuild,
+}
+
+impl Serialize for Service {
+    // formal: blocked — Encode the original service unit variant. | Serde dispatch | The generic serializer owns the token encoding. | observation::empty_registry_keeps_distinct_digests_for_each_service
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::AgentManager => serializer.serialize_unit_variant("Service", 0, "agent-manager"),
+            Self::EventGateway => serializer.serialize_unit_variant("Service", 1, "event-gateway"),
+            Self::WebBuild => serializer.serialize_unit_variant("Service", 2, "web-build"),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -257,7 +301,7 @@ impl Registry {
         }
     }
 
-    // formal: blocked — Require an exact registered descriptor identity. | pointer identity | Static pointer equality supplies the registration evidence. | observation::descriptor_identity_refuses_same_name_but_still_performs_the_read
+    // formal: blocked — Require an exact registered descriptor identity. | std::ptr::eq | Pointer identity of the static descriptor supplies the membership evidence. The traversal over those identity results still needs its own contract. | observation::descriptor_identity_refuses_same_name_but_still_performs_the_read
     pub(crate) fn owns(self, descriptor: &Descriptor) -> bool {
         self.descriptors
             .iter()

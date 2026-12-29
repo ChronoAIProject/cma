@@ -1,0 +1,7 @@
+--- a/src/canonical.rs
++++ b/src/canonical.rs
+@@ -164,3 +164,3 @@
+ pub fn inventory_input(service: Service, rows: &[Row]) -> HashInput<&[Row]> {
+-    hash_input(HashDomain::Inventory, service, rows)
++    hash_input(HashDomain::Effective, service, rows)
+ }

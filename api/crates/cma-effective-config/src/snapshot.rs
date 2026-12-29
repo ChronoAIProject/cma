@@ -1,14 +1,11 @@
 use crate::canonical::{self, SCHEMA_VERSION};
-use crate::descriptor::{kind_name, Descriptor, Kind, Registry, Service};
+use crate::descriptor::{Descriptor, Registry, Service};
 use crate::observation::{Code, Row};
-use crate::observation_rules;
-use crate::snapshot_rules::{self, ValueSize};
 use crate::Recorder;
+use crate::{observation::collect_unresolved, observation_rules};
+use crate::{registry_rows, snapshot_rules};
 use serde::Serialize;
-use std::{
-    collections::BTreeSet,
-    sync::{Arc, OnceLock},
-};
+use std::sync::{Arc, OnceLock};
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 use uuid::Uuid;
 #[cfg(verus_keep_ghost)]
@@ -23,6 +20,7 @@ const EVENT_SUFFIX: &[u8; 2] = b"}\n";
 const EVENT_FRAMING_BYTES: usize = EVENT_PREFIX.len() + EVENT_SUFFIX.len();
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum EncodeError {
     InvalidRegistry,
     RegistryTooLarge,
@@ -211,65 +209,26 @@ impl SnapshotReader for StartupSnapshotCell {
 }
 
 impl Registry {
-    // formal: core — Sort by the exact descriptor name and reject duplicate names, invalid descriptors, self edges and unknown dependencies. | snapshot_rules::dependency_allowed
-    fn sorted(self) -> Result<Vec<&'static Descriptor>, EncodeError> {
+    // formal: blocked — Collect the original descriptors in ascending name order. | slice::sort_unstable_by_key | The standard slice sorting operation and its key callback have no resolved Verus body. The key is the original descriptor name field. | observation::registry_self_edges_fail_and_dependency_order_stays_literal
+    fn ordered(self) -> Vec<&'static Descriptor> {
         let mut descriptors = self.descriptors.to_vec();
         descriptors.sort_unstable_by_key(|descriptor| descriptor.name);
-        let names: BTreeSet<_> = descriptors
-            .iter()
-            .map(|descriptor| descriptor.name)
-            .collect();
-        if !snapshot_rules::registry_names_distinct(names.len(), descriptors.len()) {
-            return Err(EncodeError::InvalidRegistry);
-        }
-        for descriptor in &descriptors {
-            if !descriptor.valid() {
-                return Err(EncodeError::InvalidRegistry);
-            }
-            for name in descriptor.dependencies {
-                if !snapshot_rules::dependency_allowed(
-                    *name == descriptor.name,
-                    names.contains(name),
-                ) {
-                    return Err(EncodeError::InvalidRegistry);
-                }
-            }
-        }
+        descriptors
+    }
+
+    // formal: core — Validate the original ordered descriptors before returning the slice. | registry_rows::validate_sorted
+    fn sorted(self) -> Result<Vec<&'static Descriptor>, EncodeError> {
+        let descriptors = self.ordered();
+        registry_rows::validate_sorted(&descriptors).map_err(|_| EncodeError::InvalidRegistry)?;
         Ok(descriptors)
     }
 
     /// Bound the normal row, its potential unresolved-name entry, and the
     /// fixed metadata. Encoding separately checks the worst error output.
-    // formal: core — Validate the full registry before bounding the exact row estimates. | snapshot_rules::complete_registry_bound
+    // formal: core — Validate and measure the original ordered registry. | registry_rows::checked_registry_bound
     pub fn max_snapshot_bytes(self) -> Result<usize, EncodeError> {
-        let descriptors = self.sorted()?;
-        let mut rows = Vec::with_capacity(descriptors.len());
-        for descriptor in descriptors {
-            rows.push(row_bound(descriptor).ok_or(EncodeError::RegistryTooLarge)?);
-        }
-        snapshot_rules::complete_registry_bound(&rows).ok_or(EncodeError::RegistryTooLarge)
+        registry_rows::checked_registry_bound(&self.ordered())
     }
-}
-
-// formal: core — Use the original descriptor name, kind, value allowance and dependency allowances. | snapshot_rules::complete_row_bound
-fn row_bound(descriptor: &Descriptor) -> Option<usize> {
-    let kind = match descriptor.kind {
-        Kind::HttpOrigin => ValueSize::Origin,
-        Kind::HttpOriginList => ValueSize::OriginList,
-        _ => ValueSize::Other,
-    };
-    let value = snapshot_rules::row_value_bound(descriptor.protected(), kind);
-    let dependencies = descriptor
-        .dependencies
-        .iter()
-        .map(|name| name.len() + 3)
-        .try_fold(0usize, usize::checked_add)?;
-    snapshot_rules::complete_row_bound(
-        descriptor.name.len(),
-        kind_name(descriptor.kind).len(),
-        value,
-        dependencies,
-    )
 }
 
 impl Recorder {
@@ -277,19 +236,11 @@ impl Recorder {
     pub fn freeze(mut self, metadata: StartupMetadata) -> Result<SanitizedSnapshot, EncodeError> {
         self.registry.max_snapshot_bytes()?;
         let registry = self.registry.sorted()?;
-        let mut unresolved_public = Vec::new();
         let mut rows = Vec::with_capacity(registry.len());
         for descriptor in &registry {
-            let row = self.row(descriptor);
-            if observation_rules::unresolved_public(
-                descriptor.protected(),
-                row.state == "deferred",
-                row.redacted,
-            ) {
-                unresolved_public.push(descriptor.name);
-            }
-            rows.push(row);
+            rows.push(self.row(descriptor));
         }
+        let unresolved_public = collect_unresolved(&rows);
         let service = self.registry.service;
         let registry_hash =
             canonical::registry(service, &registry).map_err(|_| EncodeError::Encoding)?;

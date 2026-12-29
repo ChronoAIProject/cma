@@ -235,3 +235,163 @@ include!("observation_client.rs");
 include!("projection_client.rs");
 include!("snapshot_client.rs");
 include!("wire_variants_client.rs");
+
+use cma_effective_config::{Descriptor, Service};
+
+verus! {
+
+pub fn check_registered(row: &Descriptor, name: &str)
+    requires rules::descriptor_input(row).0@ == name@,
+{
+    let rows = [row];
+    let found = canonical::contains_name(&rows, name);
+    assert(found); // checks registered with check_registered in observation::registry_self_edges_fail_and_dependency_order_stays_literal
+}
+
+pub fn check_first_bad_dependency(row: &Descriptor, rows: &[&Descriptor]) {
+    let result = canonical::validate_dependencies(rows, row);
+    assert(result is None ==> (forall |i: int| 0 <= i < rules::descriptor_input(row).1.len() ==> !#[trigger] canonical::invalid_edge(rows@, row, i))); // checks first_bad_dependency as first-bad-dependency with check_first_bad_dependency in observation::registry_self_edges_fail_and_dependency_order_stays_literal
+}
+
+pub fn check_registry_validation(row: &Descriptor) {
+    let rows = [row, row];
+    let result = canonical::validate_sorted(&rows);
+    proof {
+        assert(rows@ =~= seq![row, row]);
+        assert(canonical::duplicate_at(rows@, 1));
+        assert(!canonical::no_duplicates_before(rows@, 2));
+    }
+    assert(result == Err(canonical::RegistryRefusal::Duplicate(1))); // checks registry_validation as registry-validation with check_registry_validation in observation::registry_self_edges_fail_and_dependency_order_stays_literal
+}
+
+pub fn check_dependency_lengths(first: &str, second: &str)
+    requires first.spec_bytes().len() == 3, second.spec_bytes().len() == 2,
+{
+    let dependencies = [first, second];
+    let bound = canonical::dependency_bound(&dependencies);
+    proof {
+        reveal_with_fuel(canonical::dependency_bytes, 3);
+        assert(dependencies@ =~= seq![first, second]);
+        assert(canonical::dependency_bytes(dependencies@, 2) == 11);
+    }
+    assert(bound == Some(11)); // checks dependency_lengths as dependency-lengths with check_dependency_lengths in observation::registry_self_edges_fail_and_dependency_order_stays_literal
+}
+
+pub fn check_estimated_row(row: &Descriptor)
+    requires
+        rules::descriptor_input(row).0.spec_bytes().len() == 1,
+        rules::descriptor_input(row).1.len() == 0,
+        rules::protection_input(row).0 is Bool,
+        !rules::descriptor_protection(row, true),
+{
+    let bound = canonical::row_bound(row);
+    proof {
+        assert(canonical::dependency_bytes(rules::descriptor_input(row).1, 0) == 0);
+    }
+    assert(canonical::measured(bound, 252 + "bool".spec_bytes().len() as int)); // checks estimated_row as estimated-row with check_estimated_row in observation::registry_budget_keeps_the_value_kind_allowances
+}
+
+pub fn check_registry_estimate() {
+    let bound = canonical::snapshot_bound(&[]);
+    assert(bound == Ok(1024)); // checks registry_estimate as registry-estimate with check_registry_estimate in observation::registry_budget_preserves_the_exact_limit
+}
+
+pub fn check_descriptor_identity_protection(descriptor: &Descriptor) {
+    let result = rules::is_protected(descriptor);
+    let ghost inputs = rules::protection_input(descriptor);
+    assert(cma_effective_config::checked_observation::descriptor_protection_rule(inputs.0, inputs.1, result)); // checks descriptor_protection as descriptor-protection with check_descriptor_identity_protection in observation::projection_refusals_distinguish_missing_value_and_protected_input
+}
+
+pub fn check_publication_row(descriptor: &Descriptor) {
+    let evidence = canonical::Observed { state: cma_effective_config::State::Effective, origin: Some(cma_effective_config::Origin::Env), value: None };
+    let row = canonical::Row::new(descriptor, evidence);
+    let ghost redaction = match row.value {
+        canonical::RowValue::Redacted(text) => text@ == "[REDACTED]"@,
+        canonical::RowValue::Original(_) => false,
+    };
+    assert(row.redacted && redaction); // checks publication_row as publication-row with check_publication_row in observation::projection_refusals_distinguish_missing_value_and_protected_input
+}
+
+pub fn check_unresolved_names(row: canonical::Row)
+    requires !row.protected && row.redacted,
+{
+    let rows = [row];
+    let names = canonical::collect_unresolved(&rows);
+    proof {
+        reveal_with_fuel(cma_effective_config::checked_canonical::unresolved_prefix, 2);
+        assert(rows@ =~= seq![row]);
+    }
+    assert(names@ =~= seq![row.name]); // checks unresolved_names as unresolved-names with check_unresolved_names in observation::projection_refusals_distinguish_missing_value_and_protected_input
+}
+
+pub fn check_encoded_stream(sink: &mut canonical::ByteSink) {
+    let ghost original = canonical::written(sink);
+    canonical::write_encoded(sink, canonical::HashDomain::Registry, br#""web-build""#, b"[]");
+    assert(canonical::written(sink) =~= original + b"[\""@ + "cma-config-registry".spec_bytes() + b"\",1,"@ + br#""web-build""#@ + b","@ + b"[]"@ + b"]"@); // checks encoded_stream as encoded-stream with check_encoded_stream in observation::empty_registry_publishes_literal_canonical_digests_and_payload
+}
+
+pub fn check_canonical_tuple() {
+    let input = canonical::hash_input(canonical::HashDomain::Inventory, Service::WebBuild, 17u16);
+    assert(input.0 is Inventory && input.1 is WebBuild && input.2 == 17); // checks canonical_tuple as canonical-tuple with check_canonical_tuple in observation::empty_registry_publishes_literal_canonical_digests_and_payload
+}
+
+pub fn check_effective_entries(row: canonical::Row)
+    requires row.state@ == "effective"@ && !row.redacted && !row.container,
+{
+    let rows = [row];
+    let entries = canonical::select_effective(&rows);
+    proof {
+        reveal_with_fuel(canonical::selected_entries, 2);
+        assert(rows@ =~= seq![row]);
+    }
+    assert(entries@.len() == 1 && entries@[0].0 == row.name && entries@[0].1 == row.kind && *entries@[0].2 == row.value); // checks effective_entries as effective-entries with check_effective_entries in observation::inventory_fingerprint_interleaves_effects_with_settings_before_partition
+}
+
+pub fn check_registry_entry(row: &Descriptor) {
+    let entry = canonical::describe_registry_row(row);
+    assert(entry.6 == 1); // checks registry_entry as registry-entry with check_registry_entry in observation::registry_self_edges_fail_and_dependency_order_stays_literal
+}
+
+pub fn check_registry_entries() {
+    let entries = canonical::collect_registry_entries(&[]);
+    assert(entries@.len() == 0); // checks registry_entries as registry-entries with check_registry_entries in observation::registry_self_edges_fail_and_dependency_order_stays_literal
+}
+
+pub fn check_effective_digest_input() {
+    let input = canonical::effective_input(Service::WebBuild, &[]);
+    assert(input.0 is Effective); // checks effective_digest_input as effective-digest-input with check_effective_digest_input in observation::empty_registry_publishes_literal_canonical_digests_and_payload
+}
+
+pub fn check_inventory_digest_input() {
+    let input = canonical::inventory_input(Service::WebBuild, &[]);
+    assert(input.0 is Inventory); // checks inventory_digest_input as inventory-digest-input with check_inventory_digest_input in observation::empty_registry_publishes_literal_canonical_digests_and_payload
+}
+
+pub fn check_registry_digest_input() {
+    let input = canonical::registry_input(Service::WebBuild, &[]);
+    assert(input.0 is Registry); // checks registry_digest_input as registry-digest-input with check_registry_digest_input in observation::empty_registry_publishes_literal_canonical_digests_and_payload
+}
+
+pub fn check_registry_refusal_precedes_bound(row: &Descriptor) {
+    let rows = [row, row];
+    let result = canonical::checked_registry_bound(&rows);
+    proof {
+        assert(rows@ =~= seq![row, row]);
+        assert(canonical::duplicate_at(rows@, 1));
+        assert(!canonical::no_duplicates_before(rows@, 2));
+    }
+    assert(result == Err(cma_effective_config::EncodeError::InvalidRegistry)); // checks checked_registry_estimate as checked-registry-estimate with check_registry_refusal_precedes_bound in observation::registry_budget_preserves_the_exact_limit
+}
+
+pub fn check_append_bytes(sink: &mut canonical::ByteSink, input: &[u8]) {
+    let ghost before = canonical::written(sink);
+    sink.append(input);
+    assert(canonical::written(sink) =~= before + input@); // checks appended as append-bytes with check_append_bytes in observation::empty_registry_publishes_literal_canonical_digests_and_payload
+}
+
+pub fn check_descriptor_fields(descriptor: &Descriptor) {
+    let fields = rules::descriptor_fields(descriptor);
+    assert(fields.name == rules::descriptor_input(descriptor).0); // checks descriptor_fields_rule as descriptor-fields with check_descriptor_fields in observation::registry_self_edges_fail_and_dependency_order_stays_literal
+}
+
+}

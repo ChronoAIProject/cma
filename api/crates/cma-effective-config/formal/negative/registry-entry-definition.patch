@@ -1,0 +1,7 @@
+--- a/src/canonical_stream_spec.rs
++++ b/src/canonical_stream_spec.rs
+@@ -83,3 +83,3 @@
+     &&& entry.5@ == dependencies
+-    &&& entry.6 == 1
++    &&& entry.6 == 2
+     &&& entry.7 == crate::descriptor::descriptor_effect(row)

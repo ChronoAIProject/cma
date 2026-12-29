@@ -8,6 +8,9 @@ use serde::Serialize;
 use std::time::Duration;
 use url::Url;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
 mod sealed {
     pub trait Sealed {}
 }
@@ -23,13 +26,25 @@ pub trait PublicProjection: sealed::Sealed {
     fn project(self) -> Option<PublicValue>;
 }
 
-#[derive(PartialEq, Serialize)]
-#[serde(untagged)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(PartialEq)]
 pub enum PublicValue {
     Null,
     Boolean(bool),
     Text(String),
     List(Vec<String>),
+}
+
+impl Serialize for PublicValue {
+    // formal: blocked — Serialize each sanitized payload as its original JSON type. | Serde dispatch | The serializer supplies the token encoding. | observation::canonical_domains_keep_literal_inputs_and_distinct_hashes
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Null => serializer.serialize_unit(),
+            Self::Boolean(value) => serializer.serialize_bool(*value),
+            Self::Text(value) => serializer.serialize_str(value),
+            Self::List(value) => value.serialize(serializer),
+        }
+    }
 }
 
 impl sealed::Sealed for bool {}
