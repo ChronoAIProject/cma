@@ -73,7 +73,7 @@ impl AccessDecision {
 
     /// The caller must read current ownership, shares and isolation from the
     /// resource policy store for each decision. Historical audit is not a store.
-    // formal: blocked — Restrict a request-bound credential to live details and history grants. | resource grants | BTreeSet::retain filters the grants and SystemTime and tokio::time::Instant supply expiry. short_read_allowed proves read eligibility. Exact retained capabilities and the deadline cap are open. | request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
+    // formal: blocked — Restrict a request-bound credential to live details and history grants. | resource grants | BTreeSet::retain filters the grants and SystemTime and Tokio Instant supply expiry. short_read_allowed proves read eligibility and earliest_deadline proves selection between the two bounds. Exact retained capabilities are open. | request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
     pub fn evaluate(
         context: &CallerContext,
         scope: &ResourceScope,
@@ -97,13 +97,9 @@ impl AccessDecision {
         });
         result.independent.clear();
         if let Some(deadline) = context.credential_deadline() {
-            result.deadline = Some(result.deadline.map_or(deadline, |old| old.min(deadline)));
+            result.deadline = Some(earliest_clock_deadline(result.deadline, deadline));
         }
-        result.revalidate_at = Some(
-            result
-                .revalidate_at
-                .map_or(expires_at, |old| old.min(expires_at)),
-        );
+        result.revalidate_at = Some(earliest_clock_deadline(result.revalidate_at, expires_at));
         Ok(result)
     }
 
@@ -386,10 +382,10 @@ impl AccessDecision {
         });
     }
 
-    // formal: blocked — Retain the earliest wall and monotonic revocation deadlines. | resource grants | SystemTime::min and tokio::time::Instant::min compare the retained and supplied deadlines. Selection of the earlier deadline in both fields is open. | authorization::held_decisions_expire_without_removing_independent_operator_reads
+    // formal: core — Retain the earliest wall and monotonic revocation deadlines separately. | rules::earliest_deadline
     fn observe(&mut self, expires: SystemTime, deadline: tokio::time::Instant) {
-        self.revalidate_at = Some(self.revalidate_at.map_or(expires, |old| old.min(expires)));
-        self.deadline = Some(self.deadline.map_or(deadline, |old| old.min(deadline)));
+        self.revalidate_at = Some(earliest_clock_deadline(self.revalidate_at, expires));
+        self.deadline = Some(earliest_clock_deadline(self.deadline, deadline));
     }
 
     // formal: blocked — Give detail, history and artifact reads and the authorized file access. | resource grants | BTreeSet::extend and BTreeSet::insert store the requested view grants. The exact read set and conditional file grant are open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
@@ -423,6 +419,12 @@ impl AccessDecision {
             ResourceCapability::ManageSharing,
         ]);
     }
+}
+
+// formal: core — Compare the supplied clock value with the retained bound and choose the exact earlier value. | rules::earliest_deadline
+fn earliest_clock_deadline<T: Ord + Copy>(retained: Option<T>, supplied: T) -> T {
+    let supplied_earlier = retained.is_some_and(|old| supplied < old);
+    rules::earliest_deadline(retained, supplied, supplied_earlier)
 }
 
 // formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | Iterator::filter supplies matches by organization and credential, and SystemTime supplies mutation freshness. membership_usable proves acceptance for the projected facts. Exact match selection and the mutation-time comparisons are open. | authorization::held_decisions_expire_without_removing_independent_operator_reads

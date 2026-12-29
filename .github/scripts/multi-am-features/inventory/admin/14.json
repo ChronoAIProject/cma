@@ -42,7 +42,7 @@
       {
         "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "7eefdca0f7c54fd032e4a13e170ba42f671a705fac2d7a150dc05e279823f049"
+        "sha256": "5de3805682a21a32d9fe5fc8a46e7279fe90ef709857fc25af870f0760fd292d"
       },
       {
         "path": "web/src/resources/SharedAgent.tsx",
@@ -123,7 +123,7 @@
       {
         "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "7eefdca0f7c54fd032e4a13e170ba42f671a705fac2d7a150dc05e279823f049"
+        "sha256": "5de3805682a21a32d9fe5fc8a46e7279fe90ef709857fc25af870f0760fd292d"
       },
       {
         "path": "web/src/resources/SharedAgent.tsx",
@@ -194,7 +194,7 @@
       {
         "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "7eefdca0f7c54fd032e4a13e170ba42f671a705fac2d7a150dc05e279823f049"
+        "sha256": "5de3805682a21a32d9fe5fc8a46e7279fe90ef709857fc25af870f0760fd292d"
       },
       {
         "path": "web/src/resources/SandboxControls.tsx",
@@ -290,7 +290,7 @@
       {
         "path": "api/crates/cma-access/src/policy.rs",
         "line": 1,
-        "sha256": "7eefdca0f7c54fd032e4a13e170ba42f671a705fac2d7a150dc05e279823f049"
+        "sha256": "5de3805682a21a32d9fe5fc8a46e7279fe90ef709857fc25af870f0760fd292d"
       },
       {
         "path": "web/src/resources/SharedAgent.tsx",

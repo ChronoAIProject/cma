@@ -225,6 +225,40 @@ async fn tightening_membership_deadline_never_extends_it() {
     assert!(!evidence.is_current(&caller.credential, now()));
 }
 
+#[tokio::test(start_paused = true)]
+async fn combined_share_grants_use_the_earliest_deadline_on_both_clocks() {
+    let mut caller = context("reader");
+    let mut quick = share(ShareMode::View);
+    quick.id = "quick".into();
+    quick.target_org_id = SubjectId::new("quick-org");
+    let mut slow = share(ShareMode::View);
+    slow.id = "slow".into();
+    slow.target_org_id = SubjectId::new("slow-org");
+    for (grant, seconds) in [(&quick, 10), (&slow, 30)] {
+        caller.memberships.push(
+            OrganizationMembership::new(
+                caller.credential.clone(),
+                grant.target_org_id.clone(),
+                OrganizationRole::Viewer,
+                now(),
+                now() + Duration::from_secs(seconds),
+            )
+            .unwrap(),
+        );
+    }
+    let resource = scope(person("owner"));
+    let first_expiry = Duration::from_secs(10);
+    let clock = tokio::time::Instant::now();
+    for shares in [[quick.clone(), slow.clone()], [slow, quick]] {
+        let access = decision(&caller, &resource, &shares);
+        assert_eq!(access.revalidate_at, Some(now() + first_expiry));
+        assert_eq!(
+            access.revalidation_deadline(ViewHistory),
+            Some(clock + first_expiry)
+        );
+    }
+}
+
 #[test]
 fn identity_issuer_credential_and_org_evidence_cannot_cross_boundaries() {
     let resource = scope(ResourceOwner::Organization {
