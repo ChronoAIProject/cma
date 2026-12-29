@@ -194,4 +194,46 @@ pub open spec fn erasure_request_plan_rule<T>(replay: Option<T>, enabled: bool, 
     }
 }
 
+pub open spec fn residue_is_zero_rule(records: Seq<u64>, objects: u64, homes: usize, remaining_keys: u64, empty_key_time: Option<u64>, result: bool) -> bool {
+    !result <==> objects != 0 || homes != 0 || remaining_keys != 0 || empty_key_time.is_none()
+        || (exists|i: int| 0 <= i < records.len() && #[trigger] records[i] > 0)
+}
+
+pub open spec fn scrub_inventory_rule(result: Seq<Seq<String>>) -> bool {
+    result.len() == 11 && forall|i: int| 0 <= i < result.len() ==> (#[trigger] result[i]).len() == 0
+}
+
+pub open spec fn completed_erasure_rule(
+    times: ErasureCompletionTimes<'_>,
+    cleared: (bool, bool, bool, bool),
+    stored: (Option<String>, Option<String>, Option<String>),
+) -> bool {
+    &&& cleared == (true, true, true, true)
+    &&& stored.0.is_some() && stored.0->Some_0@ == times.completed_at@
+    &&& stored.1 == Some(times.expire_at)
+    &&& stored.2 == Some(times.reverify_at)
+}
+
+pub open spec fn erasure_counter_rule(old_revision: u64, old_event: u64, audit: bool, revision: u64, event: u64, result: bool) -> bool {
+    &&& (result <==> old_revision < u64::MAX && (!audit || old_event < u64::MAX))
+    &&& (result ==> revision as int == old_revision as int + 1
+        && event as int == old_event as int + if audit { 1int } else { 0int })
+    &&& (!result ==> (revision, event) == (old_revision, old_event))
+}
+
+pub open spec fn erasure_retry_power(n: int) -> int
+    decreases if n < 0 { 0 } else { n }
+{
+    if n <= 0 { 1 } else { 2 * erasure_retry_power(n-1) }
+}
+
+pub open spec fn erasure_retry_rule(attempts: u32, result: Option<(u32, u64)>) -> bool {
+    &&& (result.is_none() <==> attempts == u32::MAX)
+    &&& (result.is_some() ==> {
+        let (next, delay) = result->Some_0;
+        let power = if next > 8 { 8int } else { next as int };
+        next as int == attempts as int + 1 && delay as int == erasure_retry_power(power)
+    })
+}
+
 }

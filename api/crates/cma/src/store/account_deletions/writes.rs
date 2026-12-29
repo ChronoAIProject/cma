@@ -7,6 +7,7 @@ use cma_account::erasure::{
     admit_erasure_revision, completion_readback_matches, progress_readback_matches,
     RevisionAdmission,
 };
+use cma_account::store_policy::{receipt_lease_matches, ReceiptLeaseIdentity};
 
 pub(super) async fn claim_due(
     store: &MongoAccountDeletionStore,
@@ -179,22 +180,22 @@ async fn once(
         return Err(AttemptError::Domain(AccountDeletionError::StaleFence));
     }
     if !claimed
-        && deletion.work.lease.as_ref().is_some_and(|lease| {
-            Some(lease.token.as_str()) != expected_lease_token
-                || old
-                    .work
-                    .lease
-                    .as_ref()
-                    .is_none_or(|old| old.fence != lease.fence)
-        })
+        && !receipt_lease_matches(
+            expected_lease_token,
+            old.work.lease.as_ref().map(|old| old.fence),
+            deletion
+                .work
+                .lease
+                .as_ref()
+                .map(|lease| ReceiptLeaseIdentity {
+                    token: &lease.token,
+                    fence: lease.fence,
+                }),
+        )
     {
         return Err(AttemptError::Domain(AccountDeletionError::StaleFence));
     }
-    if old.event_seq.checked_add(events.len() as u64) != Some(deletion.event_seq)
-        || events.iter().enumerate().any(|(index, event)| {
-            event.deletion_id != deletion.id || event.seq != old.event_seq + index as u64 + 1
-        })
-    {
+    if !deletion.event_sequence_matches(old.event_seq, events) {
         return Err(AttemptError::Domain(AccountDeletionError::Invalid));
     }
     let keys = records::request_keys(&row).map_err(AttemptError::Domain)?;

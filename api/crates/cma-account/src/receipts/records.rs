@@ -1,5 +1,6 @@
 use crate::deletion::{subject_hash, AccountDeletion, AccountDeletionError};
 use crate::erasure::{active_receipt_hash, receipt_identity_matches, receipt_millis};
+use crate::store_policy::{plan_receipt_header, project_replay_keys, ReceiptHeader};
 use cma_types::resource_access::digest_valid;
 use mongodb::bson::{Bson, DateTime, Document};
 
@@ -42,18 +43,22 @@ pub fn read_record(
     mut document: Document,
     schema_version: i64,
 ) -> Result<AccountDeletion, AccountDeletionError> {
-    if document
+    let schema = document
         .remove("document_schema_version")
-        .and_then(|version| version.as_i64())
-        != Some(schema_version)
-    {
-        return Err(AccountDeletionError::Store(
-            "unsupported account deletion schema".into(),
-        ));
-    }
-    let id = document
-        .remove("_id")
-        .ok_or_else(|| AccountDeletionError::Store("missing account deletion identity".into()))?;
+        .and_then(|version| version.as_i64());
+    let id = match plan_receipt_header(schema, schema_version, document.remove("_id")) {
+        ReceiptHeader::Decode(id) => id,
+        ReceiptHeader::UnsupportedSchema => {
+            return Err(AccountDeletionError::Store(
+                "unsupported account deletion schema".into(),
+            ));
+        }
+        ReceiptHeader::MissingIdentity => {
+            return Err(AccountDeletionError::Store(
+                "missing account deletion identity".into(),
+            ));
+        }
+    };
     document.insert("id", id);
     document.remove("request_keys");
     if let Some(Bson::DateTime(expiry)) = document.get("expire_at") {
@@ -77,17 +82,16 @@ pub fn read_record(
     }
     Ok(record)
 }
+// formal: core — Project BSON strings and refuse a malformed key at any index. | store_policy::project_replay_keys
 pub fn request_keys(document: &Document) -> Result<Vec<String>, AccountDeletionError> {
-    document
+    let observed: Vec<_> = document
         .get_array("request_keys")
         .map_err(|_| AccountDeletionError::Store("missing request replay identities".into()))?
         .iter()
-        .map(|value| {
-            value.as_str().map(str::to_owned).ok_or_else(|| {
-                AccountDeletionError::Store("invalid request replay identity".into())
-            })
-        })
-        .collect()
+        .map(Bson::as_str)
+        .collect();
+    project_replay_keys(&observed)
+        .ok_or_else(|| AccountDeletionError::Store("invalid request replay identity".into()))
 }
 // formal: core — Convert a parsed timestamp to the BSON millisecond representation. | erasure::receipt_millis
 pub fn date(stamp: &str) -> Result<DateTime, AccountDeletionError> {

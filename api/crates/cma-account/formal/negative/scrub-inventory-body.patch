@@ -1,0 +1,6 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -596,3 +596,2 @@
+     *homes = Vec::new();
+-    *pending_key_ids = Vec::new();
+ }

@@ -1,5 +1,7 @@
 use cma_account::erasure::*;
 use cma_account::profile_sources::sources;
+use cma_account::store_policy::*;
+use cma_account::worker_policy::*;
 use vstd::prelude::*;
 
 verus! {
@@ -25,13 +27,14 @@ pub fn a_missing_time_or_early_observation_cannot_end_grace() {
     assert(deadline && !early && !unidentified); // checks grace_rule as grace with a_missing_time_or_early_observation_cannot_end_grace in purge_grace_has_an_inclusive_deadline
 }
 
-pub fn purge_requires_the_current_retired_revision_without_debt() {
+pub fn purge_requires_the_current_retired_revision_without_debt(revision: u64, expected: u64, retired: bool, revocations_clear: bool, grace_elapsed: bool) {
     let ready = purge_snapshot_admitted(3, 3, true, true, true);
     let stale = purge_snapshot_admitted(4, 3, true, true, true);
     let active = purge_snapshot_admitted(3, 3, false, true, true);
     let owed = purge_snapshot_admitted(3, 3, true, false, true);
     let early = purge_snapshot_admitted(3, 3, true, true, false);
-    assert(ready && !stale && !active && !owed && !early); // checks purge_snapshot_rule as purge-snapshot with purge_requires_the_current_retired_revision_without_debt in purge_requires_retired_revision_grace_and_settled_revocations
+    let admitted = purge_snapshot_admitted(revision, expected, retired, revocations_clear, grace_elapsed);
+    assert((ready && !stale && !active && !owed && !early) && (admitted ==> revision == expected && retired && revocations_clear && grace_elapsed)); // checks purge_snapshot_rule as purge-snapshot with purge_requires_the_current_retired_revision_without_debt in purge_requires_retired_revision_grace_and_settled_revocations
 }
 
 pub fn retirement_refuses_any_live_custody() {
@@ -46,9 +49,8 @@ pub fn retirement_refuses_any_live_custody() {
 pub fn parent_fence_distinguishes_missing_and_observed_fields(observed: u64) {
     let present = retirement_parent_field(Some(observed));
     let absent = retirement_parent_field(None::<u64>);
-    assert(present == ParentFence::Equals(observed) && absent == ParentFence::Absent); // checks parent_fence_rule as parent-field with parent_fence_distinguishes_missing_and_observed_fields in parent_fences_keep_presence_and_exact_value
     let zero = retirement_parent_field(Some(0u64));
-    assert(zero == ParentFence::Equals(0u64));
+    assert((present == ParentFence::Equals(observed) && absent == ParentFence::Absent) && (zero == ParentFence::Equals(0u64))); // checks parent_fence_rule as parent-field with parent_fence_distinguishes_missing_and_observed_fields in parent_fences_keep_presence_and_exact_value
 }
 
 pub fn exactly_one_retirement_parent_must_match() {
@@ -60,9 +62,8 @@ pub fn exactly_one_retirement_parent_must_match() {
 
 pub fn the_parent_fence_carries_the_claim_and_credential_fields(claim: &str) {
     let plan = retirement_parent_fields(claim);
-    assert(plan@[3] == claim && plan@[4] == "credential_issuance_fence"); // checks parent_fields_rule as parent-fields with the_parent_fence_carries_the_claim_and_credential_fields in parent_fences_keep_presence_and_exact_value
     let literal = retirement_parent_fields("fixture_claim");
-    assert(literal@ == seq!["retirement_seal", "retirement_expected_debt_groups", "purge_after", "fixture_claim", "credential_issuance_fence"]);
+    assert((plan@[3] == claim && plan@[4] == "credential_issuance_fence") && (literal@ == seq!["retirement_seal", "retirement_expected_debt_groups", "purge_after", "fixture_claim", "credential_issuance_fence"])); // checks parent_fields_rule as parent-fields with the_parent_fence_carries_the_claim_and_credential_fields in parent_fences_keep_presence_and_exact_value
 }
 
 pub fn receipt_redaction_replaces_the_author_and_erases_the_text() {
@@ -76,10 +77,6 @@ pub fn an_observed_deadline_never_fires_before_its_timestamp(due: i64, now: i64)
     assert(elapsed ==> due <= now);
 }
 
-pub fn a_retirement_snapshot_never_authorizes_a_different_revision(revision: u64, expected: u64, retired: bool, revocations_clear: bool, grace_elapsed: bool) {
-    let admitted = purge_snapshot_admitted(revision, expected, retired, revocations_clear, grace_elapsed);
-    assert(admitted ==> revision == expected && retired && revocations_clear && grace_elapsed);
-}
 
 
 pub fn work_cannot_run_while_leased() {
@@ -105,7 +102,7 @@ pub fn deletion_completion_requires_a_proven_empty_final_scan() {
     assert(ready && !missing && !retained && !early); // checks completion_rule as completion with deletion_completion_requires_a_proven_empty_final_scan in deletion_lease_and_completion_boundaries
 }
 
-pub fn checkpoint_requires_two_minutes_and_the_committed_identity() {
+pub fn checkpoint_requires_two_minutes_and_the_committed_identity(drain: CompletionDrain, committed: i64) {
     let valid = CompletionDrain {
         started_at_ms: 1,
         deadline_at_ms: 120_001,
@@ -126,13 +123,10 @@ pub fn checkpoint_requires_two_minutes_and_the_committed_identity() {
         deadline_reached_at_ms: 120_002,
         qualified_minimum_ms: 120_000,
     }, Some(120_002), 0);
-    assert(accepted && !short && !foreign); // checks completion_evidence_rule as completion-evidence with checkpoint_requires_two_minutes_and_the_committed_identity in checkpoint_admission_binds_committed_receipt_and_fence
+    let observed = completion_evidence_matches("own", "own", true, true, drain, Some(committed), 0);
+    assert((accepted && !short && !foreign) && (observed ==> drain.deadline_at_ms <= drain.deadline_reached_at_ms <= committed)); // checks completion_evidence_rule as completion-evidence with checkpoint_requires_two_minutes_and_the_committed_identity in checkpoint_admission_binds_committed_receipt_and_fence
 }
 
-pub fn accepted_checkpoint_observation_is_between_deadline_and_commit(drain: CompletionDrain, committed: i64) {
-    let accepted = completion_evidence_matches("own", "own", true, true, drain, Some(committed), 0);
-    assert(accepted ==> drain.deadline_at_ms <= drain.deadline_reached_at_ms <= committed);
-}
 
 pub fn live_and_completed_receipts_require_different_identity_fields() {
     let live = receipt_identity_matches(true, true, true, "own", Some("own"), Some("own"));
@@ -164,17 +158,15 @@ pub fn changed_identity_requires_reload_before_content_redaction(identity: Redac
     let conflict = plan_reference_redaction(Redaction::Conflict);
     let waiting = plan_reference_redaction(Redaction::Waiting);
     let unchanged = plan_reference_redaction(Redaction::Unchanged);
-    assert(changed == RedactionPlan::ReloadUpdatedRow && conflict == RedactionPlan::ReturnIdentityOutcome && waiting == RedactionPlan::ReturnIdentityOutcome && unchanged == RedactionPlan::UseOriginalRow); // checks redaction_plan_rule as redaction-plan with changed_identity_requires_reload_before_content_redaction in redaction_reloads_changed_identity_and_preserves_terminal_results
     let next = plan_reference_redaction(identity);
-    assert(next == RedactionPlan::UseOriginalRow ==> identity != Redaction::Updated && identity != Redaction::Conflict && identity != Redaction::Waiting);
+    assert((changed == RedactionPlan::ReloadUpdatedRow && conflict == RedactionPlan::ReturnIdentityOutcome && waiting == RedactionPlan::ReturnIdentityOutcome && unchanged == RedactionPlan::UseOriginalRow) && (next == RedactionPlan::UseOriginalRow ==> identity != Redaction::Updated && identity != Redaction::Conflict && identity != Redaction::Waiting)); // checks redaction_plan_rule as redaction-plan with changed_identity_requires_reload_before_content_redaction in redaction_reloads_changed_identity_and_preserves_terminal_results
 }
 
 pub fn content_outcome_wins_only_when_it_changed_the_result(identity: Redaction) {
     let kept = reference_redaction_outcome(Redaction::Updated, Redaction::Unchanged);
     let superseded = reference_redaction_outcome(Redaction::Updated, Redaction::Conflict);
-    assert(kept == Redaction::Updated && superseded == Redaction::Conflict); // checks redaction_outcome_rule as redaction-outcome with content_outcome_wins_only_when_it_changed_the_result in redaction_reloads_changed_identity_and_preserves_terminal_results
     let unchanged = reference_redaction_outcome(identity, Redaction::Unchanged);
-    assert(unchanged == identity);
+    assert((kept == Redaction::Updated && superseded == Redaction::Conflict) && (unchanged == identity)); // checks redaction_outcome_rule as redaction-outcome with content_outcome_wins_only_when_it_changed_the_result in redaction_reloads_changed_identity_and_preserves_terminal_results
 }
 
 pub fn all_native_retirement_evidence_fields_refuse_legacy_admission() {
@@ -214,17 +206,15 @@ pub fn completed_readback_requires_same_time_and_body(committed: &str, stored: &
     let exact = completion_readback_matches("time", "time", "done", "done");
     let stale = completion_readback_matches("time", "past", "done", "done");
     let foreign = completion_readback_matches("time", "time", "done", "other");
-    assert(exact && !stale && !foreign); // checks completion_readback_rule as completion-readback with completed_readback_requires_same_time_and_body in erasure_recovery_requires_exact_commit_and_checkpoint
     let accepted = completion_readback_matches(committed, stored, body, observed);
-    assert(accepted ==> stored@ == committed@ && observed@ == body@);
+    assert((exact && !stale && !foreign) && (accepted ==> stored@ == committed@ && observed@ == body@)); // checks completion_readback_rule as completion-readback with completed_readback_requires_same_time_and_body in erasure_recovery_requires_exact_commit_and_checkpoint
 }
 
 pub fn a_nonfinal_erasure_stage_can_advance_only_once(order: [u64; 7], current: usize) {
     let last_transition = next_erasure_step([1u64, 2, 3, 4, 5, 6, 7], 5);
     let terminal = next_erasure_step([1u64, 2, 3, 4, 5, 6, 7], 6);
-    assert(last_transition == Some(7u64) && terminal.is_none()); // checks next_erasure_step_rule as next-erasure-step with a_nonfinal_erasure_stage_can_advance_only_once in only_the_immediate_successor_can_advance
     let result = next_erasure_step(order, current);
-    assert(result.is_some() ==> current < 6 && result->Some_0 == order@[current as int + 1]);
+    assert((last_transition == Some(7u64) && terminal.is_none()) && (result.is_some() ==> current < 6 && result->Some_0 == order@[current as int + 1])); // checks next_erasure_step_rule as next-erasure-step with a_nonfinal_erasure_stage_can_advance_only_once in only_the_immediate_successor_can_advance
 }
 
 pub fn claimed_usage_cannot_be_erased_before_delivery() {
@@ -290,9 +280,8 @@ pub fn unsettled_retirement_credentials_need_a_positive_fence() {
 
 pub fn digest_binding_includes_the_commit_time_in_its_own_segment(id: &str, committed: &str, evidence: &str) {
     let segments = completion_digest_segments(id, committed, evidence);
-    assert(segments@ == seq!["account-erasure-drain-completion-v1\0", id, "\0", committed, "\0", evidence]); // checks completion_digest_segments_rule as completion-digest-segments with digest_binding_includes_the_commit_time_in_its_own_segment in completion_digest_preserves_wire_framing
     let literal = completion_digest_segments("receipt", "time", "payload");
-    assert(literal@[1] == "receipt" && literal@[3] == "time" && literal@[5] == "payload");
+    assert((segments@ == seq!["account-erasure-drain-completion-v1\0", id, "\0", committed, "\0", evidence]) && (literal@[1] == "receipt" && literal@[3] == "time" && literal@[5] == "payload")); // checks completion_digest_segments_rule as completion-digest-segments with digest_binding_includes_the_commit_time_in_its_own_segment in completion_digest_preserves_wire_framing
 }
 
 pub fn an_erasure_session_authorizes_only_its_own_subject() {
@@ -314,9 +303,140 @@ pub fn disabled_erasure_replays_only_the_prior_receipt(existing: u64) {
     let replay = plan_erasure_request(Some(existing), false);
     let disabled = plan_erasure_request(None::<u64>, false);
     let enabled = plan_erasure_request(None::<u64>, true);
-    assert(replay == ErasureRequestPlan::Replay(existing) && disabled == ErasureRequestPlan::Unavailable && enabled == ErasureRequestPlan::Start); // checks erasure_request_plan_rule as erasure-request-plan with disabled_erasure_replays_only_the_prior_receipt in account_erasure_admission_orders_owner_consent_key_and_replay
     let literal = plan_erasure_request(Some(17u64), false);
-    assert(literal == ErasureRequestPlan::Replay(17u64));
+    assert((replay == ErasureRequestPlan::Replay(existing) && disabled == ErasureRequestPlan::Unavailable && enabled == ErasureRequestPlan::Start) && (literal == ErasureRequestPlan::Replay(17u64))); // checks erasure_request_plan_rule as erasure-request-plan with disabled_erasure_replays_only_the_prior_receipt in account_erasure_admission_orders_owner_consent_key_and_replay
+}
+
+pub fn zero_scan_requires_a_well_formed_empty_key_observation(records: &[u64], objects: u64, homes: usize, keys: u64) {
+    let counts = [0u64, 0u64];
+    let clean = residue_is_zero(&counts, 0, 0, 0, Some(0));
+    let missing = residue_is_zero(&counts, 0, 0, 0, None);
+    let remaining = residue_is_zero(&counts, 0, 0, 1, Some(0));
+    let rows = residue_is_zero(&[0u64, 1], 0, 0, 0, Some(1));
+    assert(clean && !missing && !remaining && !rows); // checks residue_is_zero_rule as residue-zero with zero_scan_requires_a_well_formed_empty_key_observation in residue_holds_completion_on_every_nonempty_class_or_missing_key_time
+    let zero = residue_is_zero(records, objects, homes, keys, Some(1));
+    assert(zero ==> objects == 0 && homes == 0 && keys == 0);
+    assert(zero ==> forall|i: int| 0 <= i < records.len() ==> #[trigger] records@[i] == 0);
+}
+
+pub fn completion_scrubs_even_the_pending_key_inventory() {
+    let mut sandboxes = vec!["sandbox".to_string()];
+    let mut workspaces = vec!["workspace".to_string()];
+    let mut worktrees = vec!["worktree".to_string()];
+    let mut agents = vec!["agent".to_string()];
+    let mut launches = vec!["launch".to_string()];
+    let mut bindings = vec!["binding".to_string()];
+    let mut triggers = vec!["trigger".to_string()];
+    let mut bots = vec!["bot".to_string()];
+    let mut documents = vec!["document".to_string()];
+    let mut homes = vec!["home".to_string()];
+    let mut pending = vec!["pending".to_string()];
+    scrub_inventory(&mut sandboxes, &mut workspaces, &mut worktrees, &mut agents,
+        &mut launches, &mut bindings, &mut triggers, &mut bots, &mut documents, &mut homes,
+        &mut pending);
+    assert(pending@.len() == 0); // checks scrub_inventory_rule as scrub-inventory with completion_scrubs_even_the_pending_key_inventory in completion_scrubs_each_personal_inventory_without_losing_aggregate_counts
+    assert(sandboxes@.len() == 0 && triggers@.len() == 0);
+}
+
+pub fn completed_receipt_releases_subject_and_lease_authority() {
+    let mut subject = Some(1u64);
+    let mut active = Some(2u64);
+    let mut block = Some(3u64);
+    let mut lease = Some(4u64);
+    let mut completed = None;
+    let mut expires = None;
+    let mut recheck = None;
+    completed_erasure(
+        ErasureCompletionTimes {
+            completed_at: "commit", expire_at: "expiry".to_string(), reverify_at: "recheck".to_string(),
+        },
+        &mut subject, &mut active, &mut block, &mut lease, &mut completed, &mut expires, &mut recheck,
+    );
+    assert(subject.is_none() && active.is_none() && block.is_none() && lease.is_none() && completed.is_some() && completed->Some_0@ == "commit"@ && expires.is_some() && expires->Some_0@ == "expiry"@ && recheck.is_some() && recheck->Some_0@ == "recheck"@); // checks completed_erasure_rule as completed-erasure with completed_receipt_releases_subject_and_lease_authority in completion_scrubs_each_personal_inventory_without_losing_aggregate_counts
+}
+
+pub fn uncertain_worker_commits_require_readback_before_publication(error: u64) {
+    let uncertain = plan_worker_commit(Err((17u64, false, true)));
+    let lost = plan_worker_commit(Err((17u64, true, false)));
+    let confirmed = plan_worker_commit::<u64>(Ok(()));
+    let refused = plan_worker_commit(Err((error, false, false)));
+    assert(uncertain == WorkerCommit::ReadBack && lost == WorkerCommit::Lost && confirmed == WorkerCommit::Confirmed && refused == WorkerCommit::Refused(error)); // checks worker_commit_rule as worker-commit with uncertain_worker_commits_require_readback_before_publication in worker_publication_requires_exact_commit_and_completion
+}
+
+pub fn lost_commits_never_publish_a_completion(id: u64) {
+    let lost = plan_worker_publication(id, false, true);
+    let confirmed = plan_worker_publication(id, true, true);
+    let ordinary = plan_worker_publication(3u64, true, false);
+    assert(lost == WorkerPublication::Lost(id) && confirmed == WorkerPublication::PublishCompletionThenAcknowledge(id) && ordinary == WorkerPublication::Acknowledge(3u64)); // checks worker_publication_rule as worker-publication with lost_commits_never_publish_a_completion in worker_publication_requires_exact_commit_and_completion
+}
+
+pub fn only_a_clean_scan_with_its_checkpoint_can_complete(evidence: u64) {
+    let clean = plan_final_scan(true, Some(evidence));
+    let missing = plan_final_scan(true, None::<u64>);
+    let residue = plan_final_scan(false, None::<u64>);
+    let inconsistent = plan_final_scan(false, Some(5u64));
+    assert(clean == FinalScan::Complete(evidence) && missing == FinalScan::Invalid && residue == FinalScan::BlockOnResidue && inconsistent == FinalScan::Invalid); // checks final_scan_rule as final-scan with only_a_clean_scan_with_its_checkpoint_can_complete in worker_publication_requires_exact_commit_and_completion
+}
+
+pub fn renewal_does_not_advance_the_audit_sequence() {
+    let mut rev = 3u64;
+    let mut event = u64::MAX;
+    let renewed = advance_erasure_counters(&mut rev, &mut event, false);
+    let audit_refused = advance_erasure_counters(&mut rev, &mut event, true);
+    assert(renewed && !audit_refused && rev == 4 && event == u64::MAX); // checks erasure_counter_rule as erasure-counters with renewal_does_not_advance_the_audit_sequence in deletion_counters_and_retry_keep_exact_boundaries
+    let mut rev = 5u64;
+    let mut event = 2u64;
+    let wrote = advance_erasure_counters(&mut rev, &mut event, true);
+    assert(wrote && rev == 6 && event == 3);
+}
+
+pub fn retry_starts_at_two_seconds_saturates_and_refuses_overflow() {
+    proof { reveal_with_fuel(erasure_retry_power, 10); }
+    let first = next_erasure_retry(0);
+    let before_cap = next_erasure_retry(6);
+    let cap = next_erasure_retry(8);
+    let exhausted = next_erasure_retry(u32::MAX);
+    assert(first == Some((1u32, 2u64)) && before_cap == Some((7u32, 128u64)) && cap == Some((9u32, 256u64)) && exhausted.is_none()); // checks erasure_retry_rule as erasure-retry with retry_starts_at_two_seconds_saturates_and_refuses_overflow in deletion_counters_and_retry_keep_exact_boundaries
+}
+
+pub fn a_renewal_must_retain_both_the_lease_fence_and_token() {
+    let same = receipt_lease_matches(Some("old"), Some(7), Some(ReceiptLeaseIdentity { token: "old", fence: 7 }));
+    let foreign = receipt_lease_matches(Some("old"), Some(7), Some(ReceiptLeaseIdentity { token: "new", fence: 7 }));
+    let stale = receipt_lease_matches(Some("old"), Some(7), Some(ReceiptLeaseIdentity { token: "old", fence: 6 }));
+    let release = receipt_lease_matches(Some("old"), Some(7), None);
+    assert(same && !foreign && !stale && release); // checks receipt_lease_rule as receipt-lease with a_renewal_must_retain_both_the_lease_fence_and_token in durable_receipt_rejects_foreign_lease_and_event
+}
+
+pub fn durable_events_cannot_gap_or_belong_to_another_receipt() {
+    let aligned = [ReceiptAuditIdentity { deletion_id: "receipt", sequence: 9 }];
+    let foreign = [ReceiptAuditIdentity { deletion_id: "other", sequence: 9 }];
+    let gap = [ReceiptAuditIdentity { deletion_id: "receipt", sequence: 10 }];
+    let same = receipt_audit_sequence_matches("receipt", 8, 9, &aligned);
+    let wrong = receipt_audit_sequence_matches("receipt", 8, 9, &foreign);
+    let skipped = receipt_audit_sequence_matches("receipt", 8, 9, &gap);
+    assert(same && !wrong && !skipped); // checks receipt_audit_sequence_rule as receipt-audit-sequence with durable_events_cannot_gap_or_belong_to_another_receipt in durable_receipt_rejects_foreign_lease_and_event
+}
+
+pub fn exact_replay_precedes_reuse_of_an_active_receipt() {
+    let exact = existing_erasure_receipt(Some(3u64), Some(5u64));
+    let active = existing_erasure_receipt(None, Some(5u64));
+    let fresh = existing_erasure_receipt::<u64>(None, None);
+    assert(exact == Some(3u64) && active == Some(5u64) && fresh.is_none()); // checks receipt_reuse_rule as receipt-reuse with exact_replay_precedes_reuse_of_an_active_receipt in durable_receipt_rejects_foreign_lease_and_event
+}
+
+pub fn receipt_schema_refusal_precedes_missing_identity() {
+    let unsupported = plan_receipt_header(None, 1, None::<u64>);
+    let missing = plan_receipt_header(Some(1), 1, None::<u64>);
+    let exact = plan_receipt_header(Some(1), 1, Some(6u64));
+    assert(unsupported == ReceiptHeader::UnsupportedSchema && missing == ReceiptHeader::MissingIdentity && exact == ReceiptHeader::Decode(6u64)); // checks receipt_header_rule as receipt-header with receipt_schema_refusal_precedes_missing_identity in receipt_schema_and_replay_keys_refuse_in_order
+}
+
+pub fn replay_keys_refuse_one_malformed_item_and_keep_all_other_order() {
+    let valid = [Some("second"), Some("first"), Some("second")];
+    let invalid = [Some("second"), None, Some("first")];
+    let keys = project_replay_keys(&valid);
+    let refused = project_replay_keys(&invalid);
+    assert(keys.is_some() && keys->Some_0@.len() == 3 && keys->Some_0@[0]@ == "second"@ && keys->Some_0@[1]@ == "first"@ && keys->Some_0@[2]@ == "second"@ && refused.is_none()); // checks replay_key_projection_rule as receipt-replay-keys with replay_keys_refuse_one_malformed_item_and_keep_all_other_order in receipt_schema_and_replay_keys_refuse_in_order
 }
 
 }

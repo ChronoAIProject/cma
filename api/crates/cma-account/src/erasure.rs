@@ -533,3 +533,135 @@ pub fn plan_erasure_request<T>(replay: Option<T>, enabled: bool) -> ErasureReque
         None => ErasureRequestPlan::Unavailable,
     }
 }
+
+/// A clean final scan accounts for every residue class and the key-store timestamp.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures residue_is_zero_rule(records@, objects, homes, remaining_keys, empty_key_time, result)))]
+pub fn residue_is_zero(
+    records: &[u64],
+    objects: u64,
+    homes: usize,
+    remaining_keys: u64,
+    empty_key_time: Option<u64>,
+) -> bool {
+    if objects != 0 || homes != 0 || remaining_keys != 0 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= records.len(), objects == 0, homes == 0, remaining_keys == 0,
+            forall|i: int| 0 <= i < index ==> #[trigger] records@[i] == 0,
+        decreases records.len() - index
+    ))]
+    while index < records.len() {
+        if records[index] != 0 {
+            return false;
+        }
+        index += 1;
+    }
+    empty_key_time.is_some()
+}
+
+/// Clear the live inventory fields in place and leave aggregate counts untouched.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Each borrow names the persistent identity field it clears"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures scrub_inventory_rule(seq![
+    final(sandboxes)@, final(workspaces)@, final(worktrees)@, final(agents)@,
+    final(launches)@, final(bindings)@, final(triggers)@, final(bots)@,
+    final(documents)@, final(homes)@, final(pending_key_ids)@
+])))]
+pub fn scrub_inventory(
+    sandboxes: &mut Vec<String>,
+    workspaces: &mut Vec<String>,
+    worktrees: &mut Vec<String>,
+    agents: &mut Vec<String>,
+    launches: &mut Vec<String>,
+    bindings: &mut Vec<String>,
+    triggers: &mut Vec<String>,
+    bots: &mut Vec<String>,
+    documents: &mut Vec<String>,
+    homes: &mut Vec<String>,
+    pending_key_ids: &mut Vec<String>,
+) {
+    *sandboxes = Vec::new();
+    *workspaces = Vec::new();
+    *worktrees = Vec::new();
+    *agents = Vec::new();
+    *launches = Vec::new();
+    *bindings = Vec::new();
+    *triggers = Vec::new();
+    *bots = Vec::new();
+    *documents = Vec::new();
+    *homes = Vec::new();
+    *pending_key_ids = Vec::new();
+}
+
+/// The committed time and the two computed retention deadlines.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct ErasureCompletionTimes<'a> {
+    pub completed_at: &'a str,
+    pub expire_at: String,
+    pub reverify_at: String,
+}
+
+/// A completed receipt keeps its exact terminal dates and loses live custody.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Borrow only the persisted fields that completion modifies"
+)]
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures completed_erasure_rule(
+    times,
+    (final(subject).is_none(), final(active_subject_hash).is_none(), final(block).is_none(), final(lease).is_none()),
+    (*final(completed_at), *final(expire_at), *final(reverify_at))
+)))]
+pub fn completed_erasure<S, H, B, L>(
+    times: ErasureCompletionTimes<'_>,
+    subject: &mut Option<S>,
+    active_subject_hash: &mut Option<H>,
+    block: &mut Option<B>,
+    lease: &mut Option<L>,
+    completed_at: &mut Option<String>,
+    expire_at: &mut Option<String>,
+    reverify_at: &mut Option<String>,
+) {
+    *subject = None;
+    *active_subject_hash = None;
+    *block = None;
+    *lease = None;
+    *completed_at = Some(times.completed_at.to_owned());
+    *expire_at = Some(times.expire_at);
+    *reverify_at = Some(times.reverify_at);
+}
+
+/// Advance a durable revision and its audit sequence together when an event is written.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_counter_rule(
+    *old(revision), *old(event_seq), audit, *final(revision), *final(event_seq), result
+)))]
+pub fn advance_erasure_counters(revision: &mut u64, event_seq: &mut u64, audit: bool) -> bool {
+    let Some(next_event) = event_seq.checked_add(if audit { 1 } else { 0 }) else {
+        return false;
+    };
+    let Some(next_revision) = revision.checked_add(1) else {
+        return false;
+    };
+    *event_seq = next_event;
+    *revision = next_revision;
+    true
+}
+
+/// Increment the attempt once and compute the account erasure's capped retry delay.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures erasure_retry_rule(attempts, result)))]
+pub fn next_erasure_retry(attempts: u32) -> Option<(u32, u64)> {
+    let next = attempts.checked_add(1)?;
+    let exponent = next.min(8) as usize;
+    let delays = [1u64, 2, 4, 8, 16, 32, 64, 128, 256];
+    #[cfg(verus_keep_ghost)]
+    ::vstd::prelude::proof! {
+        assert forall|n: int| 0 <= n <= 8 implies delays@[n] == #[trigger] erasure_retry_power(n) by {
+            reveal_with_fuel(erasure_retry_power, 10);
+            assert(n == 0 || n == 1 || n == 2 || n == 3 || n == 4 || n == 5 || n == 6 || n == 7 || n == 8);
+        }
+    }
+    Some((next, delays[exponent]))
+}

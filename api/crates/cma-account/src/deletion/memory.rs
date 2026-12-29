@@ -1,6 +1,7 @@
 //! In-memory implementation for deterministic domain and interface fixtures.
 use super::*;
 use crate::erasure::{admit_erasure_revision, progress_readback_matches, RevisionAdmission};
+use crate::store_policy::{existing_erasure_receipt, receipt_lease_matches, ReceiptLeaseIdentity};
 use crate::SubjectId;
 use async_trait::async_trait;
 use std::{collections::BTreeMap, sync::Mutex, time::Duration};
@@ -52,20 +53,20 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
             hash.clone(),
             cma_documents::document_artifacts::digest(key.as_bytes()),
         );
-        if let Some(record) = state
+        let replayed = state
             .keys
             .get(&identity)
-            .and_then(|id| state.records.get(id))
-        {
+            .and_then(|id| state.records.get(id));
+        let active = if replayed.is_none() {
+            state
+                .records
+                .values()
+                .find(|record| record.subject_hash == hash && record.is_active())
+        } else {
+            None
+        };
+        if let Some(record) = existing_erasure_receipt(replayed, active) {
             return Ok(record.clone());
-        }
-        if let Some(record) = state
-            .records
-            .values()
-            .find(|record| record.subject_hash == hash && record.is_active())
-            .cloned()
-        {
-            return Ok(record);
         }
         let record = AccountDeletion::request(AccountDeletionId::generate(), subject.clone(), at)?;
         state.keys.insert(identity, record.id.clone());
@@ -187,22 +188,19 @@ impl AccountDeletionStore for MemoryAccountDeletionStore {
             }
         }
         if let Some(lease) = &deletion.work.lease {
-            if Some(lease.token.as_str()) != expected_lease_token
-                || old
-                    .work
-                    .lease
-                    .as_ref()
-                    .is_none_or(|old| old.fence != lease.fence)
-            {
+            if !receipt_lease_matches(
+                expected_lease_token,
+                old.work.lease.as_ref().map(|old| old.fence),
+                Some(ReceiptLeaseIdentity {
+                    token: &lease.token,
+                    fence: lease.fence,
+                }),
+            ) {
                 return Err(AccountDeletionError::StaleFence);
             }
             crate::seconds_from_rfc3339(&lease.expires_at).ok_or(AccountDeletionError::Invalid)?;
         }
-        if old.event_seq.checked_add(events.len() as u64) != Some(deletion.event_seq)
-            || events.iter().enumerate().any(|(index, event)| {
-                event.deletion_id != deletion.id || event.seq != old.event_seq + index as u64 + 1
-            })
-        {
+        if !deletion.event_sequence_matches(old.event_seq, &events) {
             return Err(AccountDeletionError::Invalid);
         }
         if deletion.status == AccountDeletionStatus::Completed {

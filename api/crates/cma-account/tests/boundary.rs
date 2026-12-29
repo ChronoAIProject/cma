@@ -641,6 +641,264 @@ fn account_erasure_admission_orders_owner_consent_key_and_replay() {
     );
 }
 
+#[test]
+fn residue_holds_completion_on_every_nonempty_class_or_missing_key_time() {
+    use cma_account::deletion::{KeyReceipt, ResidueReport};
+    let mut residue = ResidueReport {
+        keys: KeyReceipt {
+            remaining: 0,
+            empty_at: Some("1970-01-01T00:00:00Z".into()),
+        },
+        ..ResidueReport::default()
+    };
+    residue.records.insert("agents".into(), 0);
+    assert!(residue.is_zero());
+    residue.keys.empty_at = None;
+    assert!(!residue.is_zero());
+    residue.keys.empty_at = Some("malformed".into());
+    assert!(!residue.is_zero());
+    residue.keys.empty_at = Some("2026-01-01T00:00:00Z".into());
+    residue.keys.remaining = 1;
+    assert!(!residue.is_zero());
+    residue.keys.remaining = 0;
+    residue.objects = 1;
+    assert!(!residue.is_zero());
+    residue.objects = 0;
+    residue.homes.push("retained-home".into());
+    assert!(!residue.is_zero());
+    residue.homes.clear();
+    residue.records.insert("sandboxes".into(), 1);
+    assert!(!residue.is_zero());
+}
+
+#[test]
+fn completion_scrubs_each_personal_inventory_without_losing_aggregate_counts() {
+    use cma_account::deletion::{
+        AccountDeletion, AccountDeletionId, AccountDeletionStatus, ErasureInventory, ErasureStep,
+        KeyReceipt, ResidueReport,
+    };
+    use cma_types::SubjectId;
+    use std::time::Duration;
+    let at = "2026-01-01T00:00:00Z";
+    let mut account = AccountDeletion::request(
+        AccountDeletionId("acd_0123456789abcdef0123456789abcdef".into()),
+        SubjectId::new("owner"),
+        at,
+    )
+    .unwrap();
+    let original_subject_hash = account.subject_hash.clone();
+    let fence = account
+        .claim("worker", at, Duration::from_secs(60))
+        .unwrap();
+    account.step = ErasureStep::VerifyNoResidue;
+    account.residue = Some(ResidueReport {
+        keys: KeyReceipt {
+            remaining: 0,
+            empty_at: Some(at.into()),
+        },
+        ..ResidueReport::default()
+    });
+    account.inventory = ErasureInventory {
+        sandboxes: vec!["sandbox".into()],
+        workspaces: vec!["workspace".into()],
+        worktrees: vec!["worktree".into()],
+        agents: vec!["agent".into()],
+        launches: vec!["launch".into()],
+        bindings: vec!["binding".into()],
+        triggers: vec!["trigger".into()],
+        bots: vec!["bot".into()],
+        documents: vec!["document".into()],
+        homes: vec!["home".into()],
+        pending_key_ids: vec!["pending-key".into()],
+        counts: [("objects".into(), 7)].into(),
+    };
+    account
+        .complete(fence, at, Duration::from_secs(172_800))
+        .unwrap();
+    assert_eq!(account.status, AccountDeletionStatus::Completed);
+    assert_eq!(account.subject, None);
+    assert_eq!(account.active_subject_hash, None);
+    assert_eq!(account.block, None);
+    assert_eq!(account.work.lease, None);
+    assert_eq!(account.subject_hash, original_subject_hash);
+    assert_eq!(account.completed_at.as_deref(), Some(at));
+    assert_eq!(account.expire_at.as_deref(), Some("2026-01-03T00:00:00Z"));
+    assert_eq!(account.reverify_at.as_deref(), Some("2026-01-02T00:00:00Z"));
+    assert_eq!(
+        account.inventory,
+        ErasureInventory {
+            counts: [("objects".into(), 7)].into(),
+            ..ErasureInventory::default()
+        },
+    );
+}
+
+#[test]
+fn worker_publication_requires_exact_commit_and_completion() {
+    use cma_account::worker_policy::{
+        plan_final_scan, plan_worker_commit, plan_worker_publication, FinalScan, WorkerCommit,
+        WorkerPublication,
+    };
+    assert_eq!(
+        plan_worker_commit(Err(("unknown", false, true))),
+        WorkerCommit::ReadBack,
+    );
+    assert_eq!(
+        plan_worker_commit(Err(("lost", true, false))),
+        WorkerCommit::Lost,
+    );
+    assert_eq!(
+        plan_worker_commit(Err(("store", false, false))),
+        WorkerCommit::Refused("store"),
+    );
+    assert_eq!(
+        plan_worker_publication(5, false, true),
+        WorkerPublication::Lost(5),
+    );
+    assert_eq!(
+        plan_worker_publication(5, true, true),
+        WorkerPublication::PublishCompletionThenAcknowledge(5),
+    );
+    assert_eq!(
+        plan_worker_publication(5, true, false),
+        WorkerPublication::Acknowledge(5),
+    );
+    assert_eq!(
+        plan_final_scan(true, Some("proof")),
+        FinalScan::Complete("proof"),
+    );
+    assert_eq!(plan_final_scan(true, None::<u8>), FinalScan::Invalid);
+    assert_eq!(plan_final_scan(false, Some(9)), FinalScan::Invalid);
+    assert_eq!(
+        plan_final_scan(false, None::<u8>),
+        FinalScan::BlockOnResidue,
+    );
+}
+
+#[test]
+fn deletion_counters_and_retry_keep_exact_boundaries() {
+    use cma_account::erasure::{advance_erasure_counters, next_erasure_retry};
+    let mut revision = 3;
+    let mut sequence = u64::MAX;
+    assert!(advance_erasure_counters(
+        &mut revision,
+        &mut sequence,
+        false
+    ));
+    assert_eq!((revision, sequence), (4, u64::MAX));
+    assert!(!advance_erasure_counters(
+        &mut revision,
+        &mut sequence,
+        true
+    ));
+    assert_eq!((revision, sequence), (4, u64::MAX));
+    let mut revision = u64::MAX;
+    let mut sequence = 3;
+    assert!(!advance_erasure_counters(
+        &mut revision,
+        &mut sequence,
+        true
+    ));
+    assert_eq!((revision, sequence), (u64::MAX, 3));
+    for (attempts, expected) in [
+        (0, Some((1, 2))),
+        (6, Some((7, 128))),
+        (7, Some((8, 256))),
+        (8, Some((9, 256))),
+        (u32::MAX - 1, Some((u32::MAX, 256))),
+        (u32::MAX, None),
+    ] {
+        assert_eq!(next_erasure_retry(attempts), expected);
+    }
+}
+
+#[test]
+fn durable_receipt_rejects_foreign_lease_and_event() {
+    use cma_account::store_policy::{
+        existing_erasure_receipt, receipt_audit_sequence_matches, receipt_lease_matches,
+        ReceiptAuditIdentity, ReceiptLeaseIdentity,
+    };
+    assert!(receipt_lease_matches(Some("old"), Some(7), None));
+    for (token, fence, valid) in [("old", 7, true), ("other", 7, false), ("old", 8, false)] {
+        assert_eq!(
+            receipt_lease_matches(
+                Some("old"),
+                Some(7),
+                Some(ReceiptLeaseIdentity { token, fence })
+            ),
+            valid,
+        );
+    }
+    for (deletion_id, sequence, valid) in [
+        ("receipt", 9, true),
+        ("foreign", 9, false),
+        ("receipt", 10, false),
+    ] {
+        assert_eq!(
+            receipt_audit_sequence_matches(
+                "receipt",
+                8,
+                9,
+                &[ReceiptAuditIdentity {
+                    deletion_id,
+                    sequence
+                }],
+            ),
+            valid,
+        );
+    }
+    assert_eq!(
+        existing_erasure_receipt(Some("replay"), Some("active")),
+        Some("replay")
+    );
+    assert_eq!(
+        existing_erasure_receipt(None, Some("active")),
+        Some("active")
+    );
+    assert_eq!(existing_erasure_receipt::<&str>(None, None), None);
+}
+
+#[test]
+fn receipt_schema_and_replay_keys_refuse_in_order() {
+    use cma_account::deletion::AccountDeletionError;
+    use cma_account::receipts::{read_record, request_keys};
+    use mongodb::bson::doc;
+    assert_eq!(
+        read_record(doc! {}, 1),
+        Err(AccountDeletionError::Store(
+            "unsupported account deletion schema".into()
+        )),
+    );
+    assert_eq!(
+        read_record(doc! {"document_schema_version": 1_i64}, 1),
+        Err(AccountDeletionError::Store(
+            "missing account deletion identity".into()
+        )),
+    );
+    assert_eq!(
+        read_record(doc! {"document_schema_version": 1_i64, "_id": 1}, 1),
+        Err(AccountDeletionError::Store(
+            "malformed account deletion".into()
+        )),
+    );
+    assert_eq!(
+        request_keys(&doc! {"request_keys": ["second", "first", "second"]}),
+        Ok(vec!["second".into(), "first".into(), "second".into()]),
+    );
+    assert_eq!(
+        request_keys(&doc! {"request_keys": ["first", mongodb::bson::Bson::Int32(1), "last"]}),
+        Err(AccountDeletionError::Store(
+            "invalid request replay identity".into()
+        )),
+    );
+    assert_eq!(
+        request_keys(&doc! {"request_keys": "first"}),
+        Err(AccountDeletionError::Store(
+            "missing request replay identities".into()
+        )),
+    );
+}
+
 #[tokio::test]
 async fn worker_steps_persist_the_observed_whole_second() {
     use cma_account::deletion::{

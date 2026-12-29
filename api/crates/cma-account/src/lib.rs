@@ -8,6 +8,8 @@ pub mod identity_activity;
 pub mod profile_sources;
 pub mod receipts;
 pub mod sandbox_claims;
+pub mod store_policy;
+pub mod worker_policy;
 
 use cma_types::{rfc3339_at, seconds_from_rfc3339, SubjectId};
 

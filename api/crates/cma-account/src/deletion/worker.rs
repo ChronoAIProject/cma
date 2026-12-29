@@ -6,6 +6,10 @@
 //! abandons the step and writes nothing; its effects are idempotent and the
 //! next claim repeats them.
 use super::*;
+use crate::worker_policy::{
+    plan_final_scan, plan_worker_commit, plan_worker_publication, FinalScan, WorkerCommit,
+    WorkerPublication,
+};
 use std::{
     future::Future,
     sync::Arc,
@@ -75,27 +79,36 @@ impl AccountErasureWorker {
         };
         let intended = deletion.clone();
         let progress = checkpoint.clone();
-        let committed = match self
+        let outcome = self
             .store
             .commit(deletion, events, expected, Some(&lease.token), checkpoint)
             .await
-        {
-            Ok(()) => true,
-            Err(AccountDeletionError::StaleFence | AccountDeletionError::Conflict) => false,
-            // An uncertain commit counts only if this exact transition and its
-            // effect progress are the durable state.
-            Err(AccountDeletionError::RecoveryRequired) => {
-                self.store.committed(&intended, progress.as_ref()).await?
-            }
-            Err(error) => return Err(error),
+            .map_err(|error| {
+                let lost = matches!(
+                    error,
+                    AccountDeletionError::StaleFence | AccountDeletionError::Conflict
+                );
+                let uncertain = error == AccountDeletionError::RecoveryRequired;
+                (error, lost, uncertain)
+            });
+        let committed = match plan_worker_commit(outcome) {
+            WorkerCommit::Confirmed => true,
+            WorkerCommit::Lost => false,
+            WorkerCommit::ReadBack => self.store.committed(&intended, progress.as_ref()).await?,
+            WorkerCommit::Refused(error) => return Err(error),
         };
-        if !committed {
-            return Ok(ErasureTick::Lost(id));
+        match plan_worker_publication(
+            id,
+            committed,
+            intended.status == AccountDeletionStatus::Completed,
+        ) {
+            WorkerPublication::Lost(id) => Ok(ErasureTick::Lost(id)),
+            WorkerPublication::Acknowledge(id) => Ok(ErasureTick::Committed(id)),
+            WorkerPublication::PublishCompletionThenAcknowledge(id) => {
+                self.effects.completed(&intended).await;
+                Ok(ErasureTick::Committed(id))
+            }
         }
-        if intended.status == AccountDeletionStatus::Completed {
-            self.effects.completed(&intended).await;
-        }
-        Ok(ErasureTick::Committed(id))
     }
 
     /// Run claims until `shutdown` resolves, idling `poll` between empty claims.
@@ -196,20 +209,22 @@ impl AccountErasureWorker {
             Ok(StepOutcome::Verified {
                 residue,
                 checkpoint,
-            }) if step == ErasureStep::VerifyNoResidue => match (residue.is_zero(), checkpoint) {
-                (true, Some(evidence)) => {
-                    evidence.validate_completion(deletion.id.as_str(), &at)?;
-                    deletion.residue = Some(residue);
-                    let event = deletion.complete(fence, &at, self.tombstone_retention)?;
-                    return Ok((vec![event], Some(evidence)));
+            }) if step == ErasureStep::VerifyNoResidue => {
+                match plan_final_scan(residue.is_zero(), checkpoint) {
+                    FinalScan::Complete(evidence) => {
+                        evidence.validate_completion(deletion.id.as_str(), &at)?;
+                        deletion.residue = Some(residue);
+                        let event = deletion.complete(fence, &at, self.tombstone_retention)?;
+                        return Ok((vec![event], Some(evidence)));
+                    }
+                    FinalScan::BlockOnResidue => {
+                        let classes = residue_classes(&residue);
+                        deletion.residue = Some(residue);
+                        deletion.block(fence, &at, ErasureBlock::ResidueFound { classes })?
+                    }
+                    FinalScan::Invalid => return Err(AccountDeletionError::Invalid),
                 }
-                (false, None) => {
-                    let classes = residue_classes(&residue);
-                    deletion.residue = Some(residue);
-                    deletion.block(fence, &at, ErasureBlock::ResidueFound { classes })?
-                }
-                _ => return Err(AccountDeletionError::Invalid),
-            },
+            }
             Ok(StepOutcome::Refused {
                 inventory,
                 reason,

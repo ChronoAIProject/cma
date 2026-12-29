@@ -1,5 +1,9 @@
 use super::*;
-use crate::erasure::{completion_permitted, live_erasure_fence, next_erasure_step, work_due};
+use crate::erasure::{
+    advance_erasure_counters, completed_erasure, completion_permitted, live_erasure_fence,
+    next_erasure_retry, next_erasure_step, scrub_inventory, work_due, ErasureCompletionTimes,
+};
+use crate::store_policy::{receipt_audit_sequence_matches, ReceiptAuditIdentity};
 use crate::{rfc3339_at, seconds_from_rfc3339, SubjectId};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -179,12 +183,9 @@ impl AccountDeletion {
         failure: ErasureFailureCode,
     ) -> Result<ErasureEvent, AccountDeletionError> {
         self.require_fence(fence, at)?;
-        let attempts = self
-            .work
-            .attempts
-            .checked_add(1)
-            .ok_or(AccountDeletionError::Invalid)?;
-        let ready_at = later(at, Duration::from_secs((1_u64 << attempts.min(8)).min(300)))?;
+        let (attempts, delay) =
+            next_erasure_retry(self.work.attempts).ok_or(AccountDeletionError::Invalid)?;
+        let ready_at = later(at, Duration::from_secs(delay))?;
         let event = self.event(at, ErasureEventKind::Retried { failure })?;
         self.work.attempts = attempts;
         self.work.ready_at = ready_at;
@@ -249,18 +250,34 @@ impl AccountDeletion {
         });
         // Pending retention policy: retain aggregate counts, never the resource
         // identities or credential identifiers captured before erasure.
-        self.inventory = ErasureInventory {
-            counts: std::mem::take(&mut self.inventory.counts),
-            ..ErasureInventory::default()
-        };
+        scrub_inventory(
+            &mut self.inventory.sandboxes,
+            &mut self.inventory.workspaces,
+            &mut self.inventory.worktrees,
+            &mut self.inventory.agents,
+            &mut self.inventory.launches,
+            &mut self.inventory.bindings,
+            &mut self.inventory.triggers,
+            &mut self.inventory.bots,
+            &mut self.inventory.documents,
+            &mut self.inventory.homes,
+            &mut self.inventory.pending_key_ids,
+        );
         self.status = AccountDeletionStatus::Completed;
-        self.subject = None;
-        self.active_subject_hash = None;
-        self.block = None;
-        self.completed_at = Some(at.into());
-        self.expire_at = Some(expiry);
-        self.reverify_at = Some(reverify_at);
-        self.work.lease = None;
+        completed_erasure(
+            ErasureCompletionTimes {
+                completed_at: at,
+                expire_at: expiry,
+                reverify_at,
+            },
+            &mut self.subject,
+            &mut self.active_subject_hash,
+            &mut self.block,
+            &mut self.work.lease,
+            &mut self.completed_at,
+            &mut self.expire_at,
+            &mut self.reverify_at,
+        );
         Ok(event)
     }
     // formal: no decision — Copy receipt fields from the current record.
@@ -290,6 +307,17 @@ impl AccountDeletion {
             kind,
         }
     }
+    // formal: core — Project the BSON-compatible event IDs and ordinals into the audit rule. | store_policy::receipt_audit_sequence_matches
+    pub fn event_sequence_matches(&self, previous: u64, events: &[ErasureEvent]) -> bool {
+        let identities: Vec<_> = events
+            .iter()
+            .map(|event| ReceiptAuditIdentity {
+                deletion_id: event.deletion_id.as_str(),
+                sequence: event.seq,
+            })
+            .collect();
+        receipt_audit_sequence_matches(self.id.as_str(), previous, self.event_seq, &identities)
+    }
     fn require_fence(&self, fence: u64, at: &str) -> Result<(), AccountDeletionError> {
         if !live_erasure_fence(
             self.status == AccountDeletionStatus::Running,
@@ -313,20 +341,14 @@ impl AccountDeletion {
         Ok(self.current_event(at, kind))
     }
     fn bump(&mut self) -> Result<(), AccountDeletionError> {
-        let seq = self
-            .event_seq
-            .checked_add(1)
-            .ok_or(AccountDeletionError::Invalid)?;
-        self.revise()?;
-        self.event_seq = seq;
-        Ok(())
+        advance_erasure_counters(&mut self.revision, &mut self.event_seq, true)
+            .then_some(())
+            .ok_or(AccountDeletionError::Invalid)
     }
     fn revise(&mut self) -> Result<(), AccountDeletionError> {
-        self.revision = self
-            .revision
-            .checked_add(1)
-            .ok_or(AccountDeletionError::Invalid)?;
-        Ok(())
+        advance_erasure_counters(&mut self.revision, &mut self.event_seq, false)
+            .then_some(())
+            .ok_or(AccountDeletionError::Invalid)
     }
     fn schedule(&mut self, at: &str) {
         self.work.ready_at = at.into();

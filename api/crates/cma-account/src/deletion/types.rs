@@ -212,16 +212,17 @@ pub struct ResidueReport {
 }
 impl ResidueReport {
     pub fn is_zero(&self) -> bool {
-        self.records.values().all(|count| *count == 0)
-            && self.objects == 0
-            && self.homes.is_empty()
-            && self.keys.remaining == 0
-            && self
-                .keys
+        let records: Vec<_> = self.records.values().copied().collect();
+        crate::erasure::residue_is_zero(
+            &records,
+            self.objects,
+            self.homes.len(),
+            self.keys.remaining,
+            self.keys
                 .empty_at
                 .as_deref()
-                .and_then(crate::seconds_from_rfc3339)
-                .is_some()
+                .and_then(crate::seconds_from_rfc3339),
+        )
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
