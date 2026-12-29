@@ -251,6 +251,18 @@ pub open spec fn catalogue_text_rule(value: &str, accepted: bool) -> bool {
     accepted <==> admissible
 }
 
+pub open spec fn catalogue_label_text_rule(
+    display: Option<&str>, name: Option<&str>, result: CatalogueLabel,
+) -> bool {
+    let display_admissible = display is Some && catalogue_text_rule(display->Some_0, true);
+    let name_admissible = name is Some && catalogue_text_rule(name->Some_0, true);
+    match result {
+        CatalogueLabel::DisplayName => display_admissible,
+        CatalogueLabel::ProviderName => !display_admissible && name_admissible,
+        CatalogueLabel::Id => !display_admissible && !name_admissible,
+    }
+}
+
 pub open spec fn agent_model_rule(id: &str, result: bool) -> bool {
     let bytes = id.spec_bytes();
     result <==> id@ == "codex-auto-review"@

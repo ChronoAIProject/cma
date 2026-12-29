@@ -1090,6 +1090,7 @@ items = [
     "rules::availability_refusal",
     "rules::budget_write_allowed",
     "rules::catalogue_label",
+    "rules::catalogue_label_from_text",
     "rules::catalogue_size_allowed",
     "rules::catalogue_text_valid",
     "rules::change_revision",

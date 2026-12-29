@@ -10,6 +10,23 @@ use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
+pub fn check_catalogue_label_from_text(value: &str) {
+    proof {
+        reveal_strlit("A");
+        reveal_strlit("");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+        assert("A"@.drop_first() =~= Seq::<char>::empty());
+    }
+    let preferred = catalogue_label_from_text(Some("A"), Some("A"));
+    assert(preferred is DisplayName); // checks catalogue_label_text_rule with check_catalogue_label_from_text in model_listing_sorts_selectable_ids_and_preserves_label_precedence
+    let fallback = catalogue_label_from_text(Some(""), Some("A"));
+    assert(fallback is ProviderName);
+    let id = catalogue_label_from_text(Some(""), None);
+    assert(id is Id);
+    let name_only = catalogue_label_from_text(None, Some(value));
+    assert(!(name_only is DisplayName));
+}
+
 pub fn check_trigger_pause_audit(current: bool, requested: bool, revision: u64) {
     let no_change = trigger_pause_audit(true, true, 12);
     assert(!no_change.write && no_change.revision == 12); // checks trigger_pause_audit_rule with check_trigger_pause_audit in operator::trigger_pause_does_audited_cas_or_records_an_unchanged_revision

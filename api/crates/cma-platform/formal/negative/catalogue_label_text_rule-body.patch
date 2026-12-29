@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -449,3 +449,3 @@
+     };
+-    catalogue_label(display_valid, name_valid)
++    catalogue_label(display_valid && !name_valid, name_valid)
+ }

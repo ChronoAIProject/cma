@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 
 use crate::rules::{
-    agent_model, catalogue_label, catalogue_size_allowed, catalogue_text_valid, CatalogueLabel,
+    agent_model, catalogue_label_from_text, catalogue_size_allowed, catalogue_text_valid,
+    CatalogueLabel,
 };
 
 pub use crate::rules::MAX_MODELS;
@@ -46,18 +47,16 @@ pub fn parse(body: &[u8]) -> Result<Vec<CatalogueModel>, InvalidCatalogue> {
         if !agent_model(&model.id) {
             continue;
         }
-        let display_valid = model
-            .display_name
-            .as_deref()
-            .is_some_and(catalogue_text_valid);
-        let name_valid = model.name.as_deref().is_some_and(catalogue_text_valid);
-        let label = match catalogue_label(display_valid, name_valid) {
-            CatalogueLabel::DisplayName => {
-                model.display_name.expect("chosen display name is present")
-            }
-            CatalogueLabel::ProviderName => model.name.expect("chosen provider name is present"),
-            CatalogueLabel::Id => model.id.clone(),
-        };
+        let label =
+            match catalogue_label_from_text(model.display_name.as_deref(), model.name.as_deref()) {
+                CatalogueLabel::DisplayName => {
+                    model.display_name.expect("chosen display name is present")
+                }
+                CatalogueLabel::ProviderName => {
+                    model.name.expect("chosen provider name is present")
+                }
+                CatalogueLabel::Id => model.id.clone(),
+            };
         models.push(CatalogueModel {
             id: model.id,
             label,
