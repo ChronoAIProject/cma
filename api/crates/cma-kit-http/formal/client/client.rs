@@ -2,6 +2,11 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_accept_ordinal_rule() {
+    let actual = accept_ordinal(10);
+    assert(actual == (11, 0)); // checks accept_ordinal_rule with check_accept_ordinal_rule in serving::tests::retirement_jitter_stays_within_ten_percent
+}
+
 pub fn check_lease_charge_plan_rule() {
     let actual = prepare_lease_charge("caller", 600, &LeaseWindow { arrivals: 9, previous_arrivals: 6 }, 1, 17u64);
     assert(actual.key@ == "caller"@ && actual.limit == 600 && actual.tokens == 6 && actual.started == 17); // checks lease_charge_plan_rule with check_lease_charge_plan_rule in lease_batch_charges_literal_token_counts
