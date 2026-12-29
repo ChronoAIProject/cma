@@ -8,7 +8,21 @@
       "package": "cma-operation",
       "version": "0.1.0",
       "library": "cma_operation",
-      "crate_types": ["lib"],
+      "crate_types": [
+        "lib"
+      ],
+      "features": []
+    },
+    {
+      "caller": "cma_operation_runner",
+      "caller_kind": "lib",
+      "alias": "cma_sandbox_domain",
+      "package": "cma-sandbox-domain",
+      "version": "0.1.0",
+      "library": "cma_sandbox_domain",
+      "crate_types": [
+        "lib"
+      ],
       "features": []
     }
   ]

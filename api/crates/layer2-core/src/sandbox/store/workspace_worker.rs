@@ -58,7 +58,12 @@ impl WorkspaceEffectState {
         )
         .ok_or(SandboxStoreError::Conflict)?;
         lease.lease_until_ms = at;
-        Ok(Self {
+        Ok(Self::with_initial_lease(lease))
+    }
+
+    // formal: no decision — Carry the first lease and copy its fence; all evidence starts empty.
+    pub(super) fn with_initial_lease(lease: ActiveOpLease) -> Self {
+        Self {
             originating_fence: lease.op_fence,
             lease,
             discarded_initialization: None,
@@ -66,7 +71,7 @@ impl WorkspaceEffectState {
             agents: Vec::new(),
             worktrees: Vec::new(),
             directory_removal: None,
-        })
+        }
     }
 
     pub(super) fn initialization_discarded(&self) -> bool {

@@ -1,0 +1,9 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -308,5 +308,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expiry_result(requested, numbered, result)))]
+ pub fn cap_expiry(requested: String, numbered: String) -> String {
+-    if numbered_expiry_first(requested.as_str().as_bytes(), numbered.as_str().as_bytes()) {
++    if numbered_expiry_first(numbered.as_str().as_bytes(), requested.as_str().as_bytes()) {
+         numbered
+     } else {

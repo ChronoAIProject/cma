@@ -1,14 +1,16 @@
 //! In-memory Workspace custody and runtime authority checks.
 
 use super::*;
-use cma_operation_runner::claim::{
-    workspace_claim, workspace_probe, Action, ClaimCustody, Probe, ProbeCustody, WorkspaceClaim,
-    WorkspaceProbe,
+use cma_operation_runner::claim::{workspace_probe, Probe, ProbeCustody, WorkspaceProbe};
+use cma_operation_runner::writer::{
+    authority, live, next_revision, paired_write, parent_allows_claim, plan_creation, plan_removal,
+    publication_parent_matches, publication_target_matches, ClaimRequest, CreationSnapshot,
+    LeasePlan, ObservedCustody, ParentSnapshot, PublicationParent, PublicationTarget,
+    RemovalSnapshot,
 };
 
 impl InMemorySandboxStore {
-    // formal: blocked — The runner selects creation custody. The lock, parent guards,
-    // legacy removal, and paired writes still require store-level evidence.
+    // formal: blocked — The lock protects legacy aggregate reads and both inserts. | create_workspace_claim_orders_through_memory_store
     pub(super) fn claim_workspace(
         &self,
         id: &WorkspaceId,
@@ -26,22 +28,22 @@ impl InMemorySandboxStore {
             .get(&current.sandbox_id)
             .ok_or(SandboxStoreError::NotFound)?;
         if expected.is_some_and(|expected| expected != current)
-            || parent.owner != current.owner
-            || parent.retirement_archive_pending()
             || !current.operation_is_due(now)
-            || parent.lifecycle.checkpoint_capture.is_some()
-            || (parent.defers_lifecycle_workspace(current)
-                && !current.profile_bootstrap_is_ready(parent))
-            || matches!(
-                parent.status,
-                SandboxStatus::Rotating | SandboxStatus::Reviving
-            )
+            || !parent_allows_claim(ParentSnapshot {
+                owner_matches: parent.owner == current.owner,
+                create_owns_workspace: false,
+                archive_pending: parent.retirement_archive_pending(),
+                capturing: parent.lifecycle.checkpoint_capture.is_some(),
+                deferred: parent.defers_lifecycle_workspace(current),
+                bootstrap_ready: current.profile_bootstrap_is_ready(parent),
+                status: parent.status,
+            })
         {
             return Ok(None);
         }
         let mut claimed = current.clone();
         let now_ms = workspace_timestamp_ms(now)?;
-        let Some(kind) = workspace_effect_kind(current) else {
+        let Some(kind) = current.operation_kind() else {
             return Ok(None);
         };
         let effect = state.workspace_effects.get(id);
@@ -51,51 +53,51 @@ impl InMemorySandboxStore {
             };
             effect
         } else {
-            let Some(mut effect) = effect
-                .filter(|effect| effect.lease.op_kind == kind)
-                .cloned()
-            else {
+            let Some(mut effect) = effect.cloned() else {
                 return Ok(None);
             };
-            if effect.lease.lease_until_ms <= now_ms {
-                let successor = effect
-                    .target
-                    .is_none()
-                    .then(|| current.restart_undispatched_removal(&effect.lease, holder, now_ms))
-                    .flatten();
-                if let Some(lease) = successor {
+            match plan_removal(
+                RemovalSnapshot {
+                    workspace_status: current.status,
+                    lease: &effect.lease,
+                    custody: ObservedCustody::Memory,
+                    target_present: effect.target.is_some(),
+                    valid_removal: current.has_valid_removal_lease(&effect.lease),
+                    successor_id: current.removal_successor_id(&effect.lease),
+                },
+                ClaimRequest {
+                    holder: holder.to_owned(),
+                    now_ms,
+                },
+            ) {
+                LeasePlan::Decline => return Ok(None),
+                LeasePlan::Conflict => return Err(SandboxStoreError::Conflict),
+                LeasePlan::Resume => {}
+                LeasePlan::Replace(lease) => effect.lease = lease,
+                LeasePlan::Restart(lease) => {
                     effect.originating_fence = lease.op_fence;
                     effect.lease = lease;
-                } else {
-                    effect.lease = if effect.lease.owner_member == holder {
-                        effect.lease.reacquire_expired(now_ms)
-                    } else {
-                        effect.lease.take_over(holder.into(), now_ms)
-                    }
-                    .ok_or(SandboxStoreError::Conflict)?;
                 }
-            } else if effect.lease.owner_member != holder {
-                return Ok(None);
             }
             effect
         };
-        let expires_at = lease_expires_at.min(operation_expiry(&effect.lease)?);
+        let plan = paired_write(
+            &effect.lease,
+            current.work.next_fence,
+            lease_expires_at,
+            operation_expiry(&effect.lease)?,
+        );
         claimed
-            .claim_work(holder.to_string(), now, expires_at)
+            .claim_work(holder.to_string(), now, plan.ordinary_expiry)
             .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        claimed.revision = claimed
-            .revision
-            .checked_add(1)
-            .ok_or(SandboxStoreError::Conflict)?;
+        claimed.revision = next_revision(claimed.revision).ok_or(SandboxStoreError::Conflict)?;
         state.workspaces.insert(id.clone(), claimed.clone());
         state.workspace_effects.insert(id.clone(), effect);
         Ok(Some(claimed))
     }
 }
 
-// formal: blocked — Apply the runner's chosen constructor to the retained
-// effect while keeping its original fence and target. The legacy constructors
-// and the argument wiring are exercised through the store.
+// formal: blocked — The locked Workspace and effect carry legacy aggregate and target types. | create_workspace_claim_orders_through_memory_store
 fn claim_workspace_creation(
     workspace: &Workspace,
     effect: Option<&WorkspaceEffectState>,
@@ -113,36 +115,34 @@ fn claim_workspace_creation(
             next_work_fence: workspace.work.next_fence,
         },
     });
-    let kind = MajorOpKind::CreateWorkspace;
-    match (probe, effect) {
-        (Probe::Start, _) => {
-            let mut effect = WorkspaceEffectState::admitted(None, workspace, kind, now_ms)?;
-            effect.lease =
-                ActiveOpLease::successor(None, effect.lease.op_id, kind, holder.into(), now_ms)
-                    .ok_or(SandboxStoreError::Conflict)?;
-            Ok(Some(effect))
-        }
-        (Probe::Decode, Some(effect)) => {
-            let incumbent = &effect.lease;
-            let lease = match workspace_claim(WorkspaceClaim {
-                is_create_workspace: incumbent.op_kind == kind,
-                incumbent_holder: &incumbent.owner_member,
-                requesting_holder: holder,
-                lease_until_ms: incumbent.lease_until_ms,
-                now_ms,
-                custody: ClaimCustody::Memory,
-            }) {
-                Action::Resume => return Ok(Some(effect.clone())),
-                Action::Reacquire => incumbent.reacquire_expired(now_ms),
-                Action::Transfer => incumbent.take_over(holder.into(), now_ms),
-                Action::Decline => return Ok(None),
-            }
-            .ok_or(SandboxStoreError::Conflict)?;
-            let mut effect = effect.clone();
-            effect.lease = lease;
-            Ok(Some(effect))
-        }
-        _ => Ok(None),
+    let snapshot = match (probe, effect) {
+        (Probe::Start, None) => CreationSnapshot::First {
+            operation_id: format!("workspace:{}:create", workspace.id),
+        },
+        (Probe::Decode, Some(effect)) => CreationSnapshot::Existing {
+            lease: &effect.lease,
+            custody: ObservedCustody::Memory,
+        },
+        _ => return Ok(None),
+    };
+    let plan = plan_creation(
+        snapshot,
+        ClaimRequest {
+            holder: holder.to_owned(),
+            now_ms,
+        },
+    );
+    match plan {
+        LeasePlan::Decline => Ok(None),
+        LeasePlan::Conflict | LeasePlan::Restart(_) => Err(SandboxStoreError::Conflict),
+        LeasePlan::Resume => Ok(effect.cloned()),
+        LeasePlan::Replace(lease) => Ok(Some(match effect {
+            Some(effect) => WorkspaceEffectState {
+                lease,
+                ..effect.clone()
+            },
+            None => WorkspaceEffectState::with_initial_lease(lease),
+        })),
     }
 }
 
@@ -154,14 +154,7 @@ pub(super) fn operation_expiry(lease: &ActiveOpLease) -> Result<String, SandboxS
     Ok(crate::rfc3339_at(until))
 }
 
-pub(super) fn workspace_effect_kind(workspace: &Workspace) -> Option<MajorOpKind> {
-    match workspace.status {
-        WorkspaceStatus::Preparing => Some(MajorOpKind::CreateWorkspace),
-        WorkspaceStatus::Removing => Some(MajorOpKind::RemoveWorkspace),
-        _ => None,
-    }
-}
-
+// formal: blocked — The state lock protects the effect and Workspace lookup, and the UTC parser projects ordinary expiry. | create_workspace_claim_orders_through_memory_store
 pub(super) fn check_memory_claim<'a>(
     state: &'a State,
     claimed: &Workspace,
@@ -181,16 +174,21 @@ pub(super) fn check_memory_claim<'a>(
         .as_ref()
         .ok_or(SandboxStoreError::Conflict)?;
     if !super::super::super::workspace_content_matches(Some(current), claimed)
-        || workspace_timestamp_ms(&work.expires_at)? <= now
-        || effect.lease.owner_member != work.holder
-        || effect.lease.lease_until_ms <= now
-        || Some(effect.lease.op_kind) != workspace_effect_kind(current)
+        || !live(
+            workspace_timestamp_ms(&work.expires_at)?,
+            effect.lease.lease_until_ms,
+            now,
+            &work.holder,
+            &effect.lease.owner_member,
+            Some(effect.lease.op_kind) == current.operation_kind(),
+        )
     {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(effect)
 }
 
+// formal: blocked — Read the effect under the same lock before comparing the supplied authority. | create_workspace_claim_orders_through_memory_store
 pub(super) fn check_memory_operation<'a>(
     state: &'a State,
     claimed: &Workspace,
@@ -198,21 +196,13 @@ pub(super) fn check_memory_operation<'a>(
     now: i64,
 ) -> Result<&'a WorkspaceEffectState, SandboxStoreError> {
     let effect = check_memory_claim(state, claimed, now)?;
-    let current = &effect.lease;
-    if current.op_id != lease.op_id
-        || current.op_fence != lease.op_fence
-        || current.owner_member != lease.owner_member
-        || current.op_kind != lease.op_kind
-        || current.phase != lease.phase
-        || current.deadline_at_ms != lease.deadline_at_ms
-        || current.originating_fence() != lease.originating_fence()
-        || current.originating_fence() != effect.originating_fence
-    {
+    if !authority(&effect.lease, lease, effect.originating_fence) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(effect)
 }
 
+// formal: blocked — The locked Sandbox lookup and retained home representation supply the target and parent snapshots. | create_workspace_claim_orders_through_memory_store
 pub(super) fn memory_target(
     state: &State,
     workspace: &Workspace,
@@ -223,17 +213,18 @@ pub(super) fn memory_target(
         .get(&workspace.sandbox_id)
         .ok_or(SandboxStoreError::NotFound)?;
     let target = WorkspaceEffectTarget::from_parent(workspace, actual)?;
-    if actual.revision != parent.revision
-        || actual.status != parent.status
-        || actual.credential.key_generation != parent.credential.key_generation
-        || actual.operation_lease() != parent.operation_lease()
-        || WorkspaceEffectTarget::from_parent(workspace, parent)? != target
+    if !publication_parent_matches(parent_authority(actual), parent_authority(parent))
+        || !publication_target_matches(
+            Some(target_authority(&target)),
+            target_authority(&WorkspaceEffectTarget::from_parent(workspace, parent)?),
+        )
     {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(target)
 }
 
+// formal: blocked — Resolve the locked operation and target before checking the pin. | create_workspace_claim_orders_through_memory_store
 pub(super) fn authorize_memory_publication<'a>(
     state: &'a State,
     workspace: &Workspace,
@@ -242,8 +233,32 @@ pub(super) fn authorize_memory_publication<'a>(
     now: i64,
 ) -> Result<&'a WorkspaceEffectState, SandboxStoreError> {
     let effect = check_memory_operation(state, workspace, lease, now)?;
-    if effect.target.as_ref() != Some(&memory_target(state, workspace, parent)?) {
+    let target = memory_target(state, workspace, parent)?;
+    if !publication_target_matches(
+        effect.target.as_ref().map(target_authority),
+        target_authority(&target),
+    ) {
         return Err(SandboxStoreError::Conflict);
     }
     Ok(effect)
+}
+
+// formal: no decision — Borrow the parent fields used to fence publication.
+fn parent_authority(parent: &Sandbox) -> PublicationParent<'_> {
+    PublicationParent {
+        revision: parent.revision,
+        status: parent.status,
+        key_generation: parent.credential.key_generation,
+        lease: parent.operation_lease(),
+    }
+}
+
+// formal: no decision — Borrow the exact runtime and home identity of the target.
+fn target_authority(target: &WorkspaceEffectTarget) -> PublicationTarget<'_> {
+    PublicationTarget {
+        runtime: &target.runtime,
+        generation: target.generation,
+        boot: &target.boot,
+        home: &target.home,
+    }
 }

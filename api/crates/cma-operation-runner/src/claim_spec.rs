@@ -40,7 +40,7 @@ pub open spec fn admission_shape(input: WorkspaceClaim<'_>) -> bool {
 /// A successful action always belongs to the decoded CreateWorkspace lease.
 /// The store selects the live-holder policy and the unbound admission gate.
 pub open spec fn workspace_claim_result(input: WorkspaceClaim<'_>, result: Action) -> bool {
-    let eligible = input.is_create_workspace && admission_shape(input);
+    let eligible = input.expected_kind && admission_shape(input);
     let expired = input.lease_until_ms <= input.now_ms;
     let same = input.incumbent_holder@ == input.requesting_holder@;
     let resume = eligible && !expired && same && input.custody is Memory;

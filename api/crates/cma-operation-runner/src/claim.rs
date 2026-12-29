@@ -1,4 +1,4 @@
-//! CreateWorkspace selection for the in-memory and staged database writers.
+//! Workspace custody selection for the in-memory and staged database writers.
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -64,11 +64,11 @@ pub fn workspace_probe(input: WorkspaceProbe) -> Probe {
     })
 }
 
-/// Facts from a decoded incumbent and the pending Workspace claim.
+/// Facts from a decoded incumbent and the pending Workspace claim. The caller checks its expected operation kind.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkspaceClaim<'a> {
-    pub is_create_workspace: bool,
+    pub expected_kind: bool,
     pub incumbent_holder: &'a str,
     pub requesting_holder: &'a str,
     pub lease_until_ms: i64,
@@ -95,7 +95,7 @@ pub enum ClaimCustody {
 }
 
 /// Selects one custody action. The writer applies it through its lease constructors.
-/// Rule — Only matching CreateWorkspace custody can be claimed; live memory custody permits the same holder and unbound Mongo custody requires canonical admission.
+/// Rule — Only matching Workspace custody can be claimed; live memory custody permits the same holder and unbound Mongo custody requires canonical admission.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_claim_result(input, result)))]
 pub fn workspace_claim(input: WorkspaceClaim<'_>) -> Action {
     let live_policy = match input.custody {
@@ -104,7 +104,7 @@ pub fn workspace_claim(input: WorkspaceClaim<'_>) -> Action {
     };
     let action = claim::select(
         Incumbent {
-            expected_kind: input.is_create_workspace,
+            expected_kind: input.expected_kind,
             lease_until_ms: input.lease_until_ms,
             same_holder: input.incumbent_holder == input.requesting_holder,
         },

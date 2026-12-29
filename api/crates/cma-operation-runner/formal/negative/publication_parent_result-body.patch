@@ -1,0 +1,8 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -352,5 +352,4 @@
+     actual.revision == supplied.revision
+         && actual.status as u8 == supplied.status as u8
+-        && actual.key_generation == supplied.key_generation
+         && match (actual.lease, supplied.lease) {
+             (None, None) => true,

@@ -1,0 +1,8 @@
+--- a/src/writer.rs
++++ b/src/writer.rs
+@@ -128,4 +128,4 @@
+     kind_matches: bool,
+ ) -> bool {
+-    work_until > now && numbered_until > now && work_owner == numbered_owner && kind_matches
++    work_until >= now && numbered_until > now && work_owner == numbered_owner && kind_matches
+ }

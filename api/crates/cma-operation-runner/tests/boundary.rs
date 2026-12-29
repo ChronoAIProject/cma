@@ -110,7 +110,7 @@ fn probe_checks_first_preparation_and_binding_before_decode() {
 }
 
 const CLAIM: WorkspaceClaim<'static> = WorkspaceClaim {
-    is_create_workspace: true,
+    expected_kind: true,
     incumbent_holder: "workspace-admission",
     requesting_holder: "replica-b",
     lease_until_ms: 7000,
@@ -179,7 +179,7 @@ fn claim_checks_store_policy_and_canonical_admission() {
         assert_eq!(workspace_claim(input), expected, "{input:?}");
         assert_eq!(
             workspace_claim(WorkspaceClaim {
-                is_create_workspace: false,
+                expected_kind: false,
                 ..input
             }),
             Action::Decline
@@ -273,3 +273,5 @@ fn claim_refuses_unrepresentable_unbound_budget_differences() {
         Action::Decline
     );
 }
+
+mod writer;

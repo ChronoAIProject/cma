@@ -1,37 +1,17 @@
 use crate::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
-use crate::sandbox::{Workspace, WorkspaceStatus};
+use crate::sandbox::Workspace;
+use cma_sandbox_domain::lease::{valid_removal, RemovalIdentity};
 
 impl Workspace {
     /// Qualify the numbered admission before publishing Workspace removal.
+    // formal: blocked — Rust formatting and decimal parsing decode the removal identity. | workspace_removal_lease_binds_the_workspace_and_original_fence
     pub fn has_valid_removal_lease(&self, lease: &ActiveOpLease) -> bool {
-        let originating_fence = lease.originating_fence();
-        if self.status != WorkspaceStatus::Removing
-            || lease.op_kind != MajorOpKind::RemoveWorkspace
-            || lease.owner_member.is_empty()
-            || !(1..=lease.op_fence).contains(&originating_fence)
-        {
-            return false;
-        }
-        let prefix = format!("workspace:{}:", self.id);
-        let Some((kind, suffix)) = lease
-            .op_id
-            .strip_prefix(&prefix)
-            .and_then(|operation| operation.split_once(':'))
-        else {
-            return false;
-        };
-        if suffix.starts_with('0') || suffix.starts_with('+') {
-            return false;
-        }
-        let Ok(number) = suffix.parse::<u64>() else {
-            return false;
-        };
-
-        match kind {
-            "remove" => number <= self.revision,
-            "remove-after" => number.checked_add(1) == Some(originating_fence),
-            _ => false,
-        }
+        valid_removal(
+            self.status,
+            self.revision,
+            lease,
+            removal_identity(&format!("workspace:{}:", self.id), &lease.op_id),
+        )
     }
 
     /// Replace an expired removal whose effect never acquired a runtime target.
@@ -47,11 +27,29 @@ impl Workspace {
         }
         ActiveOpLease::successor(
             Some(previous),
-            format!("workspace:{}:remove-after:{}", self.id, previous.op_fence),
+            self.removal_successor_id(previous),
             MajorOpKind::RemoveWorkspace,
             holder.to_owned(),
             now_ms,
         )
+    }
+    // formal: no decision — Format the Workspace ID and the predecessor's write fence.
+    pub fn removal_successor_id(&self, previous: &ActiveOpLease) -> String {
+        format!("workspace:{}:remove-after:{}", self.id, previous.op_fence)
+    }
+}
+
+// formal: blocked — The string codec parses only the two existing Workspace operation ID spellings. | workspace_removal_lease_binds_the_workspace_and_original_fence
+fn removal_identity(prefix: &str, operation_id: &str) -> Option<RemovalIdentity> {
+    let (kind, suffix) = operation_id.strip_prefix(prefix)?.split_once(':')?;
+    if suffix.starts_with('0') || suffix.starts_with('+') {
+        return None;
+    }
+    let number = suffix.parse::<u64>().ok()?;
+    match kind {
+        "remove" => Some(RemovalIdentity::Revision(number)),
+        "remove-after" => Some(RemovalIdentity::PredecessorFence(number)),
+        _ => None,
     }
 }
 
@@ -62,6 +60,7 @@ mod tests {
     use crate::sandbox::lifecycle_test_support::{sandbox, NOW};
     use crate::sandbox::store::workspace_worker::tests::workspace;
     use crate::sandbox::store::WorkspaceEffectState;
+    use crate::sandbox::WorkspaceStatus;
     use crate::WorkspaceProfileId;
 
     #[test]

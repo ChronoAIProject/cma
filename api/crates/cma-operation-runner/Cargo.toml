@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 cma-operation.workspace = true
+cma-sandbox-domain.workspace = true
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -19,7 +20,7 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Translate Workspace claim inputs into a probe and one custody action for the supplied store policy."
+text = "Select and construct Workspace custody, and check the claim and publication decisions on store snapshots."
 items = [
     "claim",
     "claim::Action",
@@ -42,7 +43,7 @@ items = [
     "claim::WorkspaceClaim",
     "claim::WorkspaceClaim::custody",
     "claim::WorkspaceClaim::incumbent_holder",
-    "claim::WorkspaceClaim::is_create_workspace",
+    "claim::WorkspaceClaim::expected_kind",
     "claim::WorkspaceClaim::lease_until_ms",
     "claim::WorkspaceClaim::now_ms",
     "claim::WorkspaceClaim::requesting_holder",
@@ -55,11 +56,97 @@ items = [
     "claim::WorkspaceProbe::resolved_commit_present",
     "claim::workspace_claim",
     "claim::workspace_probe",
+    "writer",
+    "writer::ClaimRequest",
+    "writer::ClaimRequest::holder",
+    "writer::ClaimRequest::now_ms",
+    "writer::Commit",
+    "writer::Commit::Committed",
+    "writer::Commit::Failed",
+    "writer::Commit::Retry",
+    "writer::Commit::Unknown",
+    "writer::CreationSnapshot",
+    "writer::CreationSnapshot::Existing",
+    "writer::CreationSnapshot::Existing::custody",
+    "writer::CreationSnapshot::Existing::lease",
+    "writer::CreationSnapshot::First",
+    "writer::CreationSnapshot::First::operation_id",
+    "writer::Grant",
+    "writer::Grant::Declined",
+    "writer::Grant::Granted",
+    "writer::Grant::Unavailable",
+    "writer::LeasePlan",
+    "writer::LeasePlan::Conflict",
+    "writer::LeasePlan::Decline",
+    "writer::LeasePlan::Replace",
+    "writer::LeasePlan::Restart",
+    "writer::LeasePlan::Resume",
+    "writer::Page",
+    "writer::Page::Conflict",
+    "writer::Page::Empty",
+    "writer::Page::Invalid",
+    "writer::Page::Read",
+    "writer::ParentSnapshot",
+    "writer::ParentSnapshot::archive_pending",
+    "writer::ParentSnapshot::bootstrap_ready",
+    "writer::ParentSnapshot::capturing",
+    "writer::ParentSnapshot::create_owns_workspace",
+    "writer::ParentSnapshot::deferred",
+    "writer::ParentSnapshot::owner_matches",
+    "writer::ParentSnapshot::status",
+    "writer::RemovalSnapshot",
+    "writer::RemovalSnapshot::custody",
+    "writer::RemovalSnapshot::lease",
+    "writer::RemovalSnapshot::successor_id",
+    "writer::RemovalSnapshot::target_present",
+    "writer::RemovalSnapshot::valid_removal",
+    "writer::RemovalSnapshot::workspace_status",
+    "writer::PairedWrite",
+    "writer::PairedWrite::binding",
+    "writer::PairedWrite::numbered",
+    "writer::PairedWrite::ordinary_expiry",
+    "writer::paired_write",
+    "writer::ObservedCustody",
+    "writer::ObservedCustody::Memory",
+    "writer::ObservedCustody::Mongo",
+    "writer::ObservedCustody::Mongo::binding_matches",
+    "writer::ObservedCustody::Mongo::origin_key_present",
+    "writer::observed_action",
+    "writer::NumberedBinding",
+    "writer::NumberedBinding::origin",
+    "writer::NumberedBinding::work_fence",
+    "writer::NumberedBinding::write_fence",
+    "writer::PublicationParent",
+    "writer::PublicationParent::key_generation",
+    "writer::PublicationParent::lease",
+    "writer::PublicationParent::revision",
+    "writer::PublicationParent::status",
+    "writer::PublicationTarget",
+    "writer::PublicationTarget::boot",
+    "writer::PublicationTarget::generation",
+    "writer::PublicationTarget::home",
+    "writer::PublicationTarget::runtime",
+    "writer::numbered_binding",
+    "writer::numbered_expiry_first",
+    "writer::publication_parent_matches",
+    "writer::publication_target_matches",
+    "writer::applied",
+    "writer::authority",
+    "writer::binding",
+    "writer::cap_expiry",
+    "writer::continuation",
+    "writer::grant",
+    "writer::live",
+    "writer::next_revision",
+    "writer::page",
+    "writer::parent_allows_claim",
+    "writer::plan_creation",
+    "writer::plan_removal",
 ]
 
 [[package.metadata.cma.does_not]]
 check = "person"
-text = "The caller owns decoding, clocks, lease constructors, runtime effects, and transactional writes."
+text = "The caller owns decoding, clocks, runtime effects, and transactional writes."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
@@ -77,5 +164,5 @@ instead = ["layer2-core", "cma"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
-text = "Use the existing lifecycle value and store for lease construction or writes."
+text = "Use the store to execute the plan under its lock or transaction."
 instead = ["layer2-core", "cma"]
