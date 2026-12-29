@@ -1,7 +1,7 @@
 //! Majority-durable record of the work each share has taken from its
 //! Guild workspace and not yet given back. One document for each share,
-//! under the share's id, holding ids, states and times and nothing of any
-//! person. What the work is about is never written here.
+//! under the share's id. A pending question alone includes a screened
+//! request. Its receipt replaces the request on confirmation.
 //!
 //! Whoever works on a document claims it first, and every write after that
 //! names the claim. Times are the server's, so replicas whose clocks differ
@@ -11,9 +11,9 @@
 //! fixed time after the workspace last confirmed the work.
 use layer2_core::guild_shares::{
     work::{
-        work_event_text, GuildRun, GuildRunChange, GuildRunEnd, GuildRunEnding, GuildRunHold,
-        GuildRunOpening, GuildRunPhase, GuildRunStore, GuildTokens, RUN_CLAIM_SECONDS,
-        RUN_KEPT_SECONDS,
+        work_event_text, GuildQuestion, GuildQuestionState, GuildRun, GuildRunChange, GuildRunEnd,
+        GuildRunEnding, GuildRunHold, GuildRunOpening, GuildRunPhase, GuildRunStore, GuildTokens,
+        HOLD_SECONDS, RUN_CLAIM_SECONDS, RUN_KEPT_SECONDS,
     },
     GuildShareError, GuildShareId,
 };
@@ -74,6 +74,8 @@ struct Record {
     fence: Option<i64>,
     #[serde(default)]
     ending: Option<Ending>,
+    #[serde(default)]
+    question: Option<GuildQuestion>,
     asked_at: DateTime,
     #[serde(default)]
     taken_at: Option<DateTime>,
@@ -129,6 +131,7 @@ impl Ending {
                 again: self.again?,
             },
             "waiting" => GuildRunEnd::Waiting,
+            "waiting_for_answer" => GuildRunEnd::WaitingForAnswer { ask_id: word()? },
             "waiting_for_work" => GuildRunEnd::WaitingForWork,
             _ => return None,
         };
@@ -162,6 +165,9 @@ fn ending(ending: &GuildRunEnding) -> Document {
         }
         GuildRunEnd::Waiting => {
             stored.insert("call", "waiting");
+        }
+        GuildRunEnd::WaitingForAnswer { ask_id } => {
+            stored.extend(doc! {"call":"waiting_for_answer","word":ask_id});
         }
         GuildRunEnd::WaitingForWork => {
             stored.insert("call", "waiting_for_work");
@@ -198,6 +204,15 @@ impl Record {
         {
             return None;
         }
+        if let Some(question) = &self.question {
+            if !matches!(phase, GuildRunPhase::Held | GuildRunPhase::Lost)
+                || question.fingerprint.len() != 64
+                || !question.fingerprint.bytes().all(|b| b.is_ascii_hexdigit())
+                || matches!(&question.state,GuildQuestionState::Posted(id) if !work_event_text(id))
+            {
+                return None;
+            }
+        }
         // A claim lasts `RUN_CLAIM_SECONDS` from the server's time it was
         // made at.
         let claimed_at = self.lease_until.timestamp_millis() - millis(RUN_CLAIM_SECONDS);
@@ -209,6 +224,7 @@ impl Record {
             ask_key: self.ask_key,
             phase,
             hold,
+            question: self.question,
             ending,
             now: seconds(DateTime::from_millis(claimed_at.max(0)))?,
             asked_at: seconds(self.asked_at)?,
@@ -224,7 +240,27 @@ impl Record {
 
 fn held(claimed: &GuildRun) -> Result<Document, GuildShareError> {
     let claim = i64::try_from(claimed.claim).map_err(|_| GuildShareError::Unavailable)?;
-    Ok(doc! {"_id":claimed.share_id.as_str(),"claim":claim})
+    Ok(doc! {"_id":claimed.share_id.as_str(),"claim":claim,"ask_key":&claimed.ask_key})
+}
+
+/// Take a fresh claim in the same write that rules out submission.
+/// The previous binary passes over unknown fields. On rollback, expiry
+/// frees the share shortly after Guild's lease expires.
+fn reservation(
+    run: &GuildRun,
+    question: &GuildQuestion,
+) -> Result<(Document, Document), GuildShareError> {
+    let hold = run.hold.as_ref().ok_or(GuildShareError::Unavailable)?;
+    let fence = i64::try_from(hold.fence).map_err(|_| GuildShareError::Unavailable)?;
+    let filter = doc! {"_id":run.share_id.as_str(),"ask_key":&run.ask_key,
+    "run_id":&hold.run_id,"fence":fence,"phase":"held","halted":{"$ne":true},
+    "question":{"$exists":false},
+    "$expr":{"$gt":[{"$add":["$held_from",millis(HOLD_SECONDS)]},"$$NOW"]}};
+    let question =
+        mongodb::bson::serialize_to_document(question).map_err(|_| GuildShareError::Unavailable)?;
+    let update = doc! {"$set":{"question":{"$literal":question},"claim":{"$add":["$claim",1_i64]},
+    "lease_until":server_in(RUN_CLAIM_SECONDS),"expire_at":server_in(2*HOLD_SECONDS)}};
+    Ok((filter, update))
 }
 
 pub(crate) struct MongoGuildRunStore {
@@ -292,6 +328,27 @@ impl GuildRunStore for MongoGuildRunStore {
         record.map(Some).ok_or(GuildShareError::Unavailable)
     }
 
+    async fn reserve_question(
+        &self,
+        run: &GuildRun,
+        question: &GuildQuestion,
+    ) -> Result<Option<GuildRun>, GuildShareError> {
+        let (filter, update) = reservation(run, question)?;
+        let row = self
+            .rows
+            .find_one_and_update(filter, vec![update])
+            .return_document(ReturnDocument::After)
+            .await
+            .map_err(unavailable)?;
+        row.map(|doc| {
+            deserialize_from_document::<Record>(doc)
+                .ok()
+                .and_then(Record::decode)
+                .ok_or(GuildShareError::Unavailable)
+        })
+        .transpose()
+    }
+
     async fn claim(&self) -> Result<Option<GuildRun>, GuildShareError> {
         for _ in 0..UNREADABLE_PASSED {
             // The index bounds the search by this process's clock, and the
@@ -354,7 +411,23 @@ impl GuildRunStore for MongoGuildRunStore {
         if let Some(decided) = &next.ending {
             set.insert("ending", ending(decided));
         }
-        if claimed.keeps(change) {
+        if let GuildRunChange::Question(question) = change {
+            set.insert(
+                "question",
+                mongodb::bson::serialize_to_document(question)
+                    .map_err(|_| GuildShareError::Unavailable)?,
+            );
+        } else if claimed.question.is_some() && next.question.is_none() {
+            unset.insert("question", "");
+        }
+        if next.question.is_some()
+            || matches!(
+                next.ending.as_ref().map(|e| &e.end),
+                Some(GuildRunEnd::WaitingForAnswer { .. })
+            )
+        {
+            set.insert("expire_at", at(claimed.now + 2 * HOLD_SECONDS));
+        } else if claimed.keeps(change) {
             // The workspace confirmed work that is still to be done, and
             // the document is kept from the claim under which it did.
             set.insert("expire_at", at(claimed.now + RUN_KEPT_SECONDS));
@@ -459,3 +532,6 @@ impl MongoSandboxStore {
 #[cfg(test)]
 #[path = "guild_runs_mongo_tests.rs"]
 mod mongo_tests;
+#[cfg(test)]
+#[path = "guild_question_tests.rs"]
+mod question_tests;

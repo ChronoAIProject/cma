@@ -612,3 +612,248 @@ async fn what_a_workspace_says_of_held_work_makes_that_work_due_and_no_other() {
     assert!(!again.halted);
     database.drop().await.unwrap();
 }
+
+fn pending(run: &GuildRun, text: &str) -> GuildQuestion {
+    GuildQuestion {
+        renew_until: run.held_until(),
+        fingerprint: "a".repeat(64),
+        state: GuildQuestionState::Pending(text.into()),
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn a_live_hold_reserves_the_literal_question_and_moves_the_claim_and_expiry() {
+    let (database, store) = migrated().await;
+    let held = holding(&store, "gsh_a", WORKSPACE).await;
+    let before = row(&database, "gsh_a").await.unwrap();
+    let start = database.run_command(doc! {"hello":1}).await.unwrap();
+    let text = "$NOW or $$ROOT?\r\n  Which build — α or β?  ";
+    let question = pending(&held, text);
+    let reserved = store
+        .reserve_question(&held, &question)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(reserved.claim, held.claim + 1);
+    assert_eq!(reserved.question, Some(question));
+    let after = row(&database, "gsh_a").await.unwrap();
+    let request = after
+        .get_document("question")
+        .unwrap()
+        .get_document("state")
+        .unwrap();
+    assert_eq!(
+        request.get_str("pending").unwrap().as_bytes(),
+        text.as_bytes()
+    );
+    assert_eq!(
+        after.get_i64("claim").unwrap(),
+        before.get_i64("claim").unwrap() + 1
+    );
+
+    // Both deadlines start at the same server instant. The previous lease
+    // had been released and the ordinary record would have lasted a week.
+    let lease = after.get_datetime("lease_until").unwrap();
+    let expiry = after.get_datetime("expire_at").unwrap();
+    assert!(lease > before.get_datetime("lease_until").unwrap());
+    assert!(expiry < before.get_datetime("expire_at").unwrap());
+    let end = database.run_command(doc! {"hello":1}).await.unwrap();
+    let taken = DateTime::from_millis(lease.timestamp_millis() - millis(RUN_CLAIM_SECONDS));
+    assert!(start.get_datetime("localTime").unwrap() <= &taken);
+    assert!(&taken <= end.get_datetime("localTime").unwrap());
+    assert_eq!(
+        expiry.timestamp_millis(),
+        taken.timestamp_millis() + millis(2 * HOLD_SECONDS)
+    );
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn two_reservations_race_and_the_loser_reads_the_winner() {
+    let (database, one) = migrated().await;
+    let two = MongoGuildRunStore::handles(&database);
+    let held = holding(&one, "gsh_a", WORKSPACE).await;
+    let first = pending(&held, "Which build?");
+    let second = GuildQuestion {
+        fingerprint: "b".repeat(64),
+        ..pending(&held, "Which branch?")
+    };
+    let (a, b) = tokio::join!(
+        one.reserve_question(&held, &first),
+        two.reserve_question(&held, &second)
+    );
+    let (winner, question, loser) = match (a.unwrap(), b.unwrap()) {
+        (Some(winner), None) => (winner, first, two),
+        (None, Some(winner)) => (winner, second, one),
+        _ => panic!("exactly one reservation must win"),
+    };
+    assert_eq!(winner.claim, held.claim + 1);
+    assert_eq!(winner.question, Some(question));
+    assert_eq!(loser.get(&held.share_id).await, Ok(Some(winner)));
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn only_the_same_live_hold_without_a_question_can_reserve_one() {
+    let (database, store) = migrated().await;
+    let rows = database.collection::<Document>(COLLECTION);
+    // Change just one field after the caller saw each hold. Backdate
+    // held_from on the server so the caller still sees a live hold.
+    let existing = doc! {"renew_until":1234_i64,"fingerprint":"b".repeat(64),
+    "state":{"posted":"ask_one"}};
+    for (id, set) in [
+        ("gsh_key", doc! {"ask_key":"other-ask"}),
+        ("gsh_run", doc! {"run_id":"run_other"}),
+        ("gsh_fence", doc! {"fence":8_i64}),
+        ("gsh_halted", doc! {"halted":true}),
+        ("gsh_lost", doc! {"phase":"lost"}),
+        ("gsh_asked", doc! {"question":existing}),
+        (
+            "gsh_expired",
+            doc! {"held_from":{"$subtract":["$$NOW",millis(HOLD_SECONDS + 1)]}},
+        ),
+    ] {
+        let held = holding(&store, id, WORKSPACE).await;
+        let written = rows
+            .update_one(doc! {"_id":id}, vec![doc! {"$set":set}])
+            .await
+            .unwrap();
+        assert_eq!(written.modified_count, 1, "{id}");
+        let before = row(&database, id).await.unwrap();
+        let question = pending(&held, "Which build?");
+        assert_eq!(
+            store.reserve_question(&held, &question).await,
+            Ok(None),
+            "{id}"
+        );
+        assert_eq!(row(&database, id).await.unwrap(), before, "{id}");
+    }
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn a_reservation_fences_the_previous_worker_and_another_opening() {
+    let (database, one) = migrated().await;
+    let two = MongoGuildRunStore::handles(&database);
+    let held = holding(&one, "gsh_a", WORKSPACE).await;
+    let question = pending(&held, "Which build?");
+    let reserved = two
+        .reserve_question(&held, &question)
+        .await
+        .unwrap()
+        .unwrap();
+    let other = GuildRun {
+        ask_key: "another-opening".into(),
+        ..reserved.clone()
+    };
+    let before = row(&database, "gsh_a").await.unwrap();
+    for stale in [&held, &other] {
+        assert_eq!(one.change(stale, &GuildRunChange::Lost).await, Ok(false));
+        assert_eq!(one.rest(stale, Duration::ZERO, true).await, Ok(false));
+        assert_eq!(one.close(stale).await, Ok(false));
+        assert_eq!(row(&database, "gsh_a").await.unwrap(), before);
+    }
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn another_worker_reads_the_request_its_receipt_and_the_pause_then_closes() {
+    let (database, one) = migrated().await;
+    let two = MongoGuildRunStore::handles(&database);
+    let held = holding(&one, "gsh_a", WORKSPACE).await;
+    let text = "Which build should we check?";
+    let question = pending(&held, text);
+    let reserved = one
+        .reserve_question(&held, &question)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(two.get(&held.share_id).await, Ok(Some(reserved.clone())));
+
+    let receipt = GuildRunChange::Question(GuildQuestion {
+        state: GuildQuestionState::Posted("ask_one".into()),
+        ..question
+    });
+    assert_eq!(one.change(&reserved, &receipt).await, Ok(true));
+    let posted = two.get(&held.share_id).await.unwrap().unwrap();
+    assert_eq!(posted, reserved.with(&receipt));
+    let stored = row(&database, "gsh_a").await.unwrap();
+    assert_eq!(
+        stored
+            .get_document("question")
+            .unwrap()
+            .get_document("state")
+            .unwrap(),
+        &doc! {"posted":"ask_one"}
+    );
+    assert!(!stored.to_string().contains(text));
+    assert_eq!(
+        stored.get_datetime("expire_at").unwrap(),
+        &at(reserved.now + 2 * HOLD_SECONDS)
+    );
+
+    let pause = GuildRunChange::Finishing(GuildRunEnding {
+        key: "pause-one".into(),
+        end: GuildRunEnd::WaitingForAnswer {
+            ask_id: "ask_one".into(),
+        },
+        tokens: None,
+    });
+    assert_eq!(one.change(&posted, &pause).await, Ok(true));
+    let paused = two.get(&held.share_id).await.unwrap().unwrap();
+    assert_eq!(paused, posted.with(&pause));
+    let stored = row(&database, "gsh_a").await.unwrap();
+    assert!(!stored.contains_key("question"));
+    assert_eq!(
+        stored.get_document("ending").unwrap(),
+        &doc! {"key":"pause-one","call":"waiting_for_answer","word":"ask_one"}
+    );
+    assert_eq!(one.rest(&paused, Duration::ZERO, false).await, Ok(true));
+    let recovered = two.claim().await.unwrap().unwrap();
+    assert_eq!(recovered.ending, paused.ending);
+    assert_eq!(two.close(&recovered).await, Ok(true));
+    assert_eq!(one.get(&held.share_id).await, Ok(None));
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable MongoDB replica set"]
+async fn an_ordinary_run_keeps_the_old_shape_without_a_question() {
+    let (database, store) = migrated().await;
+    let opening = work("gsh_a");
+    assert_eq!(store.open(&opening).await, Ok(true));
+    let opened = row(&database, "gsh_a").await.unwrap();
+    assert!(!opened.contains_key("question"));
+    let old = store.get(&opening.share_id).await.unwrap().unwrap();
+    assert_eq!((old.phase, old.question), (GuildRunPhase::Claiming, None));
+
+    let mut run = store.claim().await.unwrap().unwrap();
+    assert!(!row(&database, "gsh_a")
+        .await
+        .unwrap()
+        .contains_key("question"));
+    for change in [
+        GuildRunChange::Taken(hold()),
+        GuildRunChange::Kept,
+        GuildRunChange::Finishing(GuildRunEnding {
+            key: "end-one".into(),
+            end: GuildRunEnd::Done { withheld: false },
+            tokens: None,
+        }),
+    ] {
+        assert_eq!(store.change(&run, &change).await, Ok(true));
+        run = store.get(&opening.share_id).await.unwrap().unwrap();
+        assert_eq!(run.question, None);
+        assert!(!row(&database, "gsh_a")
+            .await
+            .unwrap()
+            .contains_key("question"));
+    }
+    assert_eq!(store.close(&run).await, Ok(true));
+    database.drop().await.unwrap();
+}
