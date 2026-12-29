@@ -8,7 +8,10 @@ use std::{
     time::Duration,
 };
 
-use cma_kit_mongo::topology::{require_transaction_topology, TopologyError};
+use cma_kit_mongo::topology::{
+    require_transaction_topology, require_transaction_topology_with_standalone_message,
+    TopologyError,
+};
 use mongodb::{
     bson::{doc, Document},
     error::ErrorKind,
@@ -39,6 +42,7 @@ async fn topology_query_preserves_command_and_result() {
         doc! { "ok": 1, "setName": "" },
         doc! { "ok": 1, "setName": "fixture", "maxWireVersion": 12_i32 },
         doc! { "ok": 1, "msg": "isdbgrid", "maxWireVersion": i64::MIN },
+        doc! { "ok": 1, "maxWireVersion": 13_i32 },
         command_failure.clone(),
         command_failure,
     ])
@@ -79,6 +83,24 @@ async fn topology_query_preserves_command_and_result() {
         assert_hello(commands.try_recv().expect("expected an explicit hello"));
         assert!(commands.try_recv().is_err());
     }
+    match timeout(
+        Duration::from_secs(5),
+        require_transaction_topology_with_standalone_message(
+            &database,
+            "fixture requires replication",
+        ),
+    )
+    .await
+    .expect("topology query timed out")
+    {
+        Err(TopologyError::Unsupported(detail)) => {
+            assert_eq!(detail, "fixture requires replication")
+        }
+        _ => panic!("expected the caller's standalone diagnostic"),
+    }
+    assert_hello(commands.try_recv().expect("expected an explicit hello"));
+    assert!(commands.try_recv().is_err());
+
     let driver_error = timeout(Duration::from_secs(5), async {
         database.run_command(doc! { "hello": 1_i32 }).await
     })
