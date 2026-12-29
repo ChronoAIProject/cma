@@ -133,9 +133,10 @@ pub fn check_resource_segment(path: &[u8], offset: usize, resource: &[u8]) {
     use cma_sandbox_adapter::matches_resource;
     let matched = matches_resource(path, offset, resource);
     let ghost end = offset as int + resource@.len();
-    assert(matched == (end <= path@.len() && (end == path@.len() || path@[end] == b'/')
+    let ghost expected = end <= path@.len() && (end == path@.len() || path@[end] == b'/')
         && forall |i: int| 0 <= i < resource@.len() ==>
-            path@[offset as int + i] == #[trigger] resource@[i])); // checks resource_segment_rule with check_resource_segment in matches_the_resource_in_the_raw_path_segment
+            path@[offset as int + i] == #[trigger] resource@[i];
+    assert(matched == expected); // checks resource_segment_rule with check_resource_segment in matches_the_resource_in_the_raw_path_segment
 }
 
 pub fn check_scheduler_message(message: &str) {
