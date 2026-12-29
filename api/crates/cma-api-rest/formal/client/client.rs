@@ -346,6 +346,12 @@ pub fn check_ticket_resource(expires_after_now: bool, stored: &str, requested: &
 }
 
 
+pub fn check_ticket_payload(expires: bool, stored: &str, target: &str) {
+    let payload = cma_api_rest::ticket_payload(expires, stored, target, 1u8, 2u8, 3u8);
+    assert(payload.is_some() == (expires && stored@ == target@));
+    assert(payload.is_some() ==> payload == Some((1u8, 2u8, 3u8))); // checks ticket_payload_rule with check_ticket_payload in attachment_ticket_is_consumed_on_resource_refusal
+}
+
 pub fn check_upload_charge() {
     use cma_api_rest::transfer_charge::transfer_units;
     let unknown = transfer_units(None, 1_000);
@@ -431,10 +437,16 @@ pub fn check_creation_key(key: &[u8]) {
     }
 }
 
-pub fn check_creation_lookup(mut facts: cma_api_rest::creation_key::LookupFacts) {
+pub fn check_creation_lookup(facts: cma_api_rest::creation_key::LookupFacts) {
     use cma_api_rest::creation_key::{lookup_operation, IdentityError};
-    facts.version = 0;
-    let invalid = lookup_operation(facts, 1u8, 2u8);
+    let identity = lookup_operation(facts, &0u8, 0u8, 1u8, 2u8);
+    if let Ok(identity) = identity {
+        assert(identity.key == facts.key && identity.wire_digest == facts.wire_digest);
+        assert(identity.owner == &0u8 && identity.algorithm == 0 && identity.deployment == facts.deployment);
+    }
+    let mut invalid_facts = facts;
+    invalid_facts.version = 0;
+    let invalid = lookup_operation(invalid_facts, &0u8, 0u8, 1u8, 2u8);
     assert(invalid == Err(IdentityError::Invalid)); // checks lookup_operation_rule with check_creation_lookup in creation_lookup_refuses_invalid_shape_before_wrong_deployment
 }
 
@@ -504,6 +516,64 @@ pub fn check_model_availability() {
     let active = model_availability(false, false, true, true, false);
     assert(hidden == ModelAvailability::Hidden && capturing == ModelAvailability::ReadOnly
         && active == ModelAvailability::Probe); // checks availability_rule with check_model_availability in model_lineage_rejects_changed_owner_and_credentials
+}
+
+
+pub fn check_subject_header(field: &[u8]) {
+    let single = cma_api_rest::subject_header(field, false);
+    let repeated = cma_api_rest::subject_header(field, true);
+    assert(repeated.is_none());
+    if let Some(encoded) = single {
+        assert(encoded@ == field@.subrange(3, field.len() as int)); // checks subject_header_rule with check_subject_header in request_custody_keeps_refusal_precedence_and_store_results
+    }
+}
+
+
+pub fn check_profile_page() {
+    let default = cma_api_rest::profile_page_limit(None, false);
+    let maximum = cma_api_rest::profile_page_limit(Some(200), false);
+    let invalid = cma_api_rest::profile_page_limit(Some(201), false);
+    let cursor = cma_api_rest::profile_page_limit(None, true);
+    assert(default == Some(100) && maximum == Some(200) && invalid.is_none() && cursor.is_none()); // checks profile_page_rule with check_profile_page in resource_page_preserves_default_bounds_and_refusal_order
+}
+
+pub fn check_public_trigger(id: &[u8]) {
+    let accepted = cma_api_rest::public_trigger_id(id);
+    assert(accepted ==> id.len() >= 4 && id@[0] == b'p' && id@[1] == b'u'
+        && id@[2] == b'b' && id@[3] == b'_'); // checks public_trigger_rule with check_public_trigger in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+}
+
+pub fn check_entry_ids(public_id: &[u8], placement_id: &[u8]) {
+    let accepted = cma_api_rest::entry_ids(public_id, placement_id);
+    assert(accepted ==> public_id.len() >= 4 && placement_id.len() >= 4
+        && public_id@[2] == b'b' && placement_id@[2] == b'c'); // checks entry_ids_rule with check_entry_ids in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+}
+
+
+pub fn check_update_notice(mut facts: cma_api_rest::runtime_update::UpdateNotice) {
+    facts.followup = true;
+    let notice = cma_api_rest::runtime_update::update_notice(facts);
+    assert(notice == Some("Resuming the retained runtime on its original image before updating.")); // checks update_notice_rule with check_update_notice in runtime_update_followup_takes_priority_over_pending_failure
+}
+
+pub fn check_retry_guidance() {
+    let retry = cma_api_rest::runtime_update::retry_guidance(true, false, true);
+    assert(retry == "Retry the runtime update after reviewing the target image."); // checks retry_guidance_rule with check_retry_guidance in runtime_update_followup_takes_priority_over_pending_failure
+}
+
+
+pub fn check_normalized_id(bytes: &[u8]) {
+    let result = cma_api_rest::normalized_request_id(bytes);
+    if let Some(id) = result {
+        assert(id.len() == 36); // checks normalized_id_rule with check_normalized_id in canonical_request_id_preserves_exact_uuid_spelling
+    }
+}
+
+
+pub fn check_prefer(field: &[u8], token: &[u8]) {
+    let accepted = cma_api_rest::prefer_field_matches(field, token);
+    assert(accepted ==> exists|a: int, b: int| #[trigger] cma_api_rest::preference::member(field@, a, b)
+        && cma_api_rest::preference::matches_token(field@.subrange(a, b), token@)); // checks prefer_rule with check_prefer in request_preferences_match_exact_public_tokens
 }
 
 }

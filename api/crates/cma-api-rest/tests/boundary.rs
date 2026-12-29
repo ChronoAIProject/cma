@@ -62,6 +62,13 @@ use serde_json::json;
 
 #[test]
 fn resource_page_preserves_default_bounds_and_refusal_order() {
+    use cma_api_rest::profile_page_limit;
+    assert_eq!(profile_page_limit(None, false), Some(100));
+    assert_eq!(profile_page_limit(Some(1), false), Some(1));
+    assert_eq!(profile_page_limit(Some(200), false), Some(200));
+    assert_eq!(profile_page_limit(Some(0), false), None);
+    assert_eq!(profile_page_limit(Some(201), false), None);
+    assert_eq!(profile_page_limit(None, true), None);
     let first = PageParams::default().into_request().unwrap();
     assert_eq!(first.limit, 50);
     assert_eq!(first.cursor, None);
@@ -330,6 +337,20 @@ fn request_preferences_match_exact_public_tokens() {
     assert!(tool_exit_codes(&headers));
     assert!(request_preferences(&headers, "respond-async"));
     assert!(!request_preferences(&headers, "cma-tool-output"));
+    assert!(!request_preferences(
+        &headers,
+        "respond-async, CMA-TOOL-EXIT-CODES"
+    ));
+    assert!(!request_preferences(&headers, " respond-async"));
+    headers.append("prefer", HeaderValue::from_static(", ,\tWAIT=2\t,"));
+    assert!(request_preferences(&headers, "wait=2"));
+    assert!(request_preferences(&headers, ""));
+    let mut opaque = HeaderMap::new();
+    opaque.insert(
+        "prefer",
+        HeaderValue::from_bytes(b"cma-tool-exit-codes,\xff").unwrap(),
+    );
+    assert!(!tool_exit_codes(&opaque));
 }
 
 #[test]
@@ -551,6 +572,18 @@ async fn attachment_ticket_is_consumed_on_resource_refusal() {
         .await
         .unwrap()
         .is_none());
+    assert_eq!(
+        cma_api_rest::ticket_payload(true, "sandbox-A", "sandbox-A", "owner", 7, "claim"),
+        Some(("owner", 7, "claim"))
+    );
+    assert_eq!(
+        cma_api_rest::ticket_payload(false, "sandbox-A", "sandbox-A", "owner", 7, "claim"),
+        None
+    );
+    assert_eq!(
+        cma_api_rest::ticket_payload(true, "sandbox-A", "sandbox-B", "owner", 7, "claim"),
+        None
+    );
     assert!(!ticket_redeemable(false, "sandbox-A", "sandbox-A"));
 }
 
@@ -575,6 +608,15 @@ fn upload_charge_keeps_the_floor_exact_rounding_and_full_body_bound() {
 fn trigger_entry_intent_retains_consent_time_and_cookie_attributes() {
     use cma_api_rest::{entry_cookie_attributes, entry_intent_fresh, issue_entry_intent};
 
+    use cma_api_rest::entry_ids;
+    assert!(cma_api_rest::public_trigger_id(b"pub_"));
+    assert!(!cma_api_rest::public_trigger_id(b"plc_"));
+    assert!(!cma_api_rest::public_trigger_id(b"pub_../"));
+    assert!(entry_ids(b"pub_a", b"plc_b"));
+    assert!(entry_ids(b"pub_", b"plc_"));
+    assert!(!entry_ids(b"plc_a", b"pub_b"));
+    assert!(!entry_ids(b"pub_a", b"plc_bad/"));
+    assert!(!entry_ids(b"pub_a", b"plc"));
     assert!(issue_entry_intent(true, false));
     assert!(!issue_entry_intent(true, true));
     assert!(!issue_entry_intent(false, false));
@@ -599,6 +641,16 @@ fn request_custody_keeps_refusal_precedence_and_store_results() {
         worker_digest_request, worker_lookup_answer, ExpectedSubjectError, WorkerRequestError,
     };
 
+    use cma_api_rest::subject_header;
+    assert_eq!(subject_header(b"v1.YQ", false), Some(b"YQ".as_slice()));
+    assert_eq!(subject_header(b"v1.YQ", true), None);
+    assert_eq!(subject_header(b"v2.YQ", false), None);
+    assert_eq!(subject_header(b"v1", false), None);
+    let mut field = b"v1.".to_vec();
+    field.resize(4096, b'a');
+    assert_eq!(subject_header(&field, false), Some(&field[3..]));
+    field.push(b'a');
+    assert_eq!(subject_header(&field, false), None);
     assert!(transcript_continuation(
         "a",
         None,
@@ -719,10 +771,16 @@ fn creation_lookup_refuses_invalid_shape_before_wrong_deployment() {
         claim_id: Some("d".repeat(32)),
         operation_id: None,
     };
-    let identity = lookup.identity(&owner, &deployment).unwrap();
+    let identity = {
+        let expected = deployment.clone();
+        lookup.identity(&owner, &expected).unwrap()
+    };
     assert_eq!(identity.operation, Operation::Sandbox);
     assert_eq!(identity.owner.as_str(), "owner");
     assert_eq!(identity.key, "ordinary-operation");
+    assert_eq!(identity.deployment, deployment);
+    assert_eq!(identity.algorithm, Algorithm::NyxidWire);
+    assert_eq!(identity.wire_digest, "c".repeat(64));
     assert!(matches!(
         lookup.identity(&owner, &elsewhere),
         Err(IdentityError::Mismatch)
@@ -753,6 +811,15 @@ fn canonical_request_id_preserves_exact_uuid_spelling() {
         normalize_request_id("  01234567-89ab-cdef-0000-0123456789ab\t"),
         Some("01234567-89ab-cdef-0000-0123456789ab")
     );
+    let id = "01234567-89ab-cdef-0000-0123456789ab";
+    for whitespace in [" ", "\t", "\r", "\n", "\x0c"] {
+        let padded = format!("{whitespace}{id}{whitespace}");
+        assert_eq!(normalize_request_id(&padded), Some(id));
+    }
+    for whitespace in ["\x0b", "\u{a0}"] {
+        let padded = format!("{whitespace}{id}");
+        assert_eq!(normalize_request_id(&padded), None);
+    }
     for invalid in [
         "01234567-89AB-cdef-0000-0123456789ab",
         "0123456789abcdef00000123456789ab",
@@ -844,7 +911,49 @@ fn idempotency_replay_does_not_reexecute_fenced_operations() {
 
 #[test]
 fn runtime_update_followup_takes_priority_over_pending_failure() {
+    use cma_api_rest::runtime_update::{retry_guidance, update_notice, UpdateNotice};
     use cma_api_rest::runtime_update::{runtime_update_decision, RuntimeUpdateFacts, UpdateState};
+    let notice = UpdateNotice {
+        followup: true,
+        user_selected: true,
+        unknown_origin: false,
+        machine: false,
+        same_home: true,
+        can_update: false,
+        requires_grant: false,
+        pending: true,
+        failed: true,
+        reviving: true,
+        queued: true,
+        confirmed: true,
+        machine_blocked: false,
+        qualified: true,
+        status_reason: Some("blocked"),
+    };
+    assert_eq!(
+        update_notice(notice),
+        Some("Resuming the retained runtime on its original image before updating.")
+    );
+    assert_eq!(
+        update_notice(UpdateNotice {
+            followup: false,
+            ..notice
+        }),
+        Some("Managed runtime updates require a managed Sandbox image.")
+    );
+    assert_eq!(
+        update_notice(UpdateNotice {
+            followup: false,
+            user_selected: false,
+            ..notice
+        }),
+        None
+    );
+    assert_eq!(
+        retry_guidance(true, false, true),
+        "Retry the runtime update after reviewing the target image."
+    );
+    assert_eq!(retry_guidance(false, true, true), "Retry is currently unavailable. Check the Sandbox status again after the current work finishes.");
     let facts = RuntimeUpdateFacts {
         followup: true,
         reviving: true,
