@@ -76,10 +76,43 @@ pub fn check_permission_frame(sink: &mut impl ByteSink, locator: &str) {
     assert(sink.written() =~= before + b"chrono-hosted-permission-v1\0"@ + locator.spec_bytes()); // checks permission_locator_encoding with check_permission_frame in prompt_identity::retained_request_identity_digests_match_literal_fixtures
 }
 
+proof fn permission_frames_preserve_each_locator(
+    before: Seq<u8>, first: Seq<u8>, second: Seq<u8>, left: Seq<u8>, right: Seq<u8>,
+)
+    requires
+        cma_runtime_wire::hosted::acp_inbound::permission_locator_encoding(before, first, left),
+        cma_runtime_wire::hosted::acp_inbound::permission_locator_encoding(before, second, right),
+        left != right,
+    ensures first != second,
+{
+    let start = (before.len() + b"chrono-hosted-permission-v1\0"@.len()) as int;
+    assert(first.skip(start) =~= left);
+    assert(second.skip(start) =~= right);
+}
+
 pub fn check_prompt_frame(sink: &mut impl ByteSink, conversation: &str, generation: u64, turn: u64) {
     let ghost before = sink.written();
     encode_prompt_identity(sink, conversation, generation, turn);
     assert(sink.written() == before + b"cma-native-prompt-v1\0"@ + framed_u64(conversation.spec_bytes()) + be_u64(generation) + be_u64(turn)); // checks prompt_identity_encoding with check_prompt_frame in prompt_identity::retained_request_identity_digests_match_literal_fixtures
+}
+
+proof fn prompt_frames_distinguish_conversation_bytes(
+    before: Seq<u8>, first: Seq<u8>, second: Seq<u8>, left: Seq<u8>, right: Seq<u8>,
+    generation: u64, turn: u64,
+)
+    requires
+        cma_runtime_wire::prompt_identity::prompt_identity_encoding(before, first, left, generation, turn),
+        cma_runtime_wire::prompt_identity::prompt_identity_encoding(before, second, right, generation, turn),
+        left != right,
+    ensures first != second,
+{
+    let start = (before.len() + b"cma-native-prompt-v1\0"@.len() + 8) as int;
+    assert(first.len() == start + left.len() + 16);
+    assert(second.len() == start + right.len() + 16);
+    if first == second {
+        assert(first.subrange(start, start + left.len()) =~= left);
+        assert(second.subrange(start, start + right.len()) =~= right);
+    }
 }
 
 pub fn check_prompt_digest(bytes: &[u8; 32]) {
@@ -93,6 +126,26 @@ pub fn check_claim_frame(sink: &mut impl ByteSink, deployment: &str, sandbox: &s
     let ghost before = sink.written();
     encode_claim_name(sink, deployment, sandbox, generation);
     assert(sink.written() == before + b"cma:v2:pool-claim:"@ + framed_u64(deployment.spec_bytes()) + framed_u64(sandbox.spec_bytes()) + framed_u64(generation.spec_bytes())); // checks claim_name_encoding with check_claim_frame in prompt_identity::retained_request_identity_digests_match_literal_fixtures
+}
+
+proof fn claim_frames_distinguish_deployment_bytes(
+    before: Seq<u8>, first: Seq<u8>, second: Seq<u8>, left: Seq<u8>, right: Seq<u8>,
+    sandbox: Seq<u8>, generation: Seq<u8>,
+)
+    requires
+        cma_runtime_wire::agent_sandbox::pool::home_origin::claim_name_encoding(before, first, left, sandbox, generation),
+        cma_runtime_wire::agent_sandbox::pool::home_origin::claim_name_encoding(before, second, right, sandbox, generation),
+        left != right,
+    ensures first != second,
+{
+    let start = (before.len() + b"cma:v2:pool-claim:"@.len() + 8) as int;
+    let remainder = framed_u64(sandbox).len() + framed_u64(generation).len();
+    assert(first.len() == start + left.len() + remainder);
+    assert(second.len() == start + right.len() + remainder);
+    if first == second {
+        assert(first.subrange(start, start + left.len()) =~= left);
+        assert(second.subrange(start, start + right.len()) =~= right);
+    }
 }
 
 pub fn check_claim_digest(bytes: &[u8; 32]) {
@@ -121,6 +174,29 @@ pub fn check_skill_frame(sink: &mut impl ByteSink, current: &[u8], previous: Opt
     encode_install_material(sink, current, previous);
     let ghost base = before + b"chrono.agent.skill.install.v1\0"@ + current@;
     assert(sink.written() == if previous.is_some() { base + b"\0upgrade:v1\0"@ + previous.unwrap()@ } else { base }); // checks install_material_encoding with check_skill_frame in skill_install_selection::skill_install_retains_identity_and_validates_exact_receipt_fields
+}
+
+proof fn skill_frames_preserve_the_current_json(
+    before: Seq<u8>, first: Seq<u8>, second: Seq<u8>, left: Seq<u8>, right: Seq<u8>,
+    previous: Option<&[u8]>,
+)
+    requires
+        install_material_encoding(before, first, left, previous),
+        install_material_encoding(before, second, right, previous),
+        left != right,
+    ensures first != second,
+{
+    let start = (before.len() + b"chrono.agent.skill.install.v1\0"@.len()) as int;
+    let remainder = match previous {
+        Some(bytes) => b"\0upgrade:v1\0"@.len() + bytes@.len(),
+        None => 0,
+    };
+    assert(first.len() == start + left.len() + remainder);
+    assert(second.len() == start + right.len() + remainder);
+    if first == second {
+        assert(first.subrange(start, start + left.len()) =~= left);
+        assert(second.subrange(start, start + right.len()) =~= right);
+    }
 }
 
 pub fn check_skill_initial_operation(agent: &str, skill: &str) {
