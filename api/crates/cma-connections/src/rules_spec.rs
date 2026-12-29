@@ -174,11 +174,13 @@ pub open spec fn login_match_rule(stored: &str, requested: &str, result: bool) -
 }
 
 pub open spec fn binding_progress_rule(
-    scope_matches: bool, confirmed: Option<u64>, revision: u64, scheduled: bool, result: BindingProgress,
+    scope_matches: bool, selected_id: &str, confirmed: Option<u64>, revision: u64, scheduled: bool, result: BindingProgress<'_>,
 ) -> bool {
     match result {
-        BindingProgress::Applied(generation) => scope_matches && confirmed == Some(generation),
-        BindingProgress::Applying => scope_matches && confirmed is None && revision > 0 && scheduled,
+        BindingProgress::Applied { connection, revision: observed, generation } =>
+            scope_matches && confirmed == Some(generation) && connection@ == selected_id@ && observed == revision,
+        BindingProgress::Applying { connection, revision: observed } =>
+            scope_matches && confirmed is None && revision > 0 && scheduled && connection@ == selected_id@ && observed == revision,
         BindingProgress::Unknown => !scope_matches || (confirmed is None && (revision == 0 || !scheduled)),
     }
 }
@@ -233,6 +235,46 @@ pub open spec fn cache_file_rule(regular: bool, length: u64, links: u64, mode: u
 
 pub open spec fn admitted_claim_rule(record_local: bool, holder_local: bool, result: bool) -> bool {
     !result <==> (!record_local || !holder_local)
+}
+
+pub open spec fn runtime_token_owner_rule(
+    agent_owner: &str, sandbox_owner: &str, agent_sandbox: &str, sandbox: &str,
+    live: bool, result: Option<&str>,
+) -> bool {
+    if runtime_agent_rule(agent_owner, sandbox_owner, agent_sandbox, sandbox, live, true) {
+        result is Some && result->Some_0@ == sandbox_owner@
+    } else {
+        result is None
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn cache_copy_available<'a, T, F: FnOnce(&'a T) -> T>(change: CacheUpdate<'a, T>, copy: F) -> bool {
+    match change {
+        CacheUpdate::Replace(value) => copy.requires((value,)),
+        _ => true,
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn applied_cache_rule<'a, T, F: FnOnce(&'a T) -> T>(
+    before: Option<T>, change: CacheUpdate<'a, T>, copy: F, result: Option<T>,
+) -> bool {
+    match change {
+        CacheUpdate::Keep => result == before,
+        CacheUpdate::Clear => result is None,
+        CacheUpdate::Replace(value) => result is Some && copy.ensures((value,), result->Some_0),
+    }
+}
+
+pub open spec fn native_reply_rule(response_id: Option<u64>, request_id: u64, has_result: bool, result: NativeReply) -> bool {
+    &&& (result is InspectNotification) <==> response_id != Some(request_id)
+    &&& (result is ReturnResult) <==> (response_id == Some(request_id) && has_result)
+}
+
+pub open spec fn ordered_services_rule(expected: Seq<&str>, reported: Seq<&str>, result: bool) -> bool {
+    result <==> (expected.len() == reported.len()
+        && forall |i: int| 0 <= i < expected.len() ==> (#[trigger] expected[i])@ == (#[trigger] reported[i])@)
 }
 
 }

@@ -327,25 +327,40 @@ pub fn same_login(stored: &str, requested: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum BindingProgress {
+pub enum BindingProgress<'a> {
     Unknown,
-    Applying,
-    Applied(u64),
+    Applying {
+        connection: &'a str,
+        revision: u64,
+    },
+    Applied {
+        connection: &'a str,
+        revision: u64,
+        generation: u64,
+    },
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_progress_rule(scope_matches, confirmed, revision, scheduled, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_progress_rule(scope_matches, connection, confirmed, revision, scheduled, result)))]
 pub fn binding_progress(
     scope_matches: bool,
+    connection: &str,
     confirmed: Option<u64>,
     revision: u64,
     scheduled: bool,
-) -> BindingProgress {
+) -> BindingProgress<'_> {
     if !scope_matches {
         return BindingProgress::Unknown;
     }
     match confirmed {
-        Some(generation) => BindingProgress::Applied(generation),
-        None if applying_binding(revision, scheduled) => BindingProgress::Applying,
+        Some(generation) => BindingProgress::Applied {
+            connection,
+            revision,
+            generation,
+        },
+        None if applying_binding(revision, scheduled) => BindingProgress::Applying {
+            connection,
+            revision,
+        },
         None => BindingProgress::Unknown,
     }
 }
@@ -463,4 +478,77 @@ pub fn valid_cache_file(regular: bool, length: u64, links: u64, mode: u32) -> bo
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admitted_claim_rule(record_local, holder_local, result)))]
 pub fn admitted_refresh_claim(record_local: bool, holder_local: bool) -> bool {
     record_local && holder_local
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_token_owner_rule(agent_owner, sandbox_owner, agent_sandbox, sandbox, live, result)))]
+pub fn runtime_token_owner<'a>(
+    agent_owner: &'a str,
+    sandbox_owner: &'a str,
+    agent_sandbox: &str,
+    sandbox: &str,
+    live: bool,
+) -> Option<&'a str> {
+    if runtime_agent_matches(agent_owner, sandbox_owner, agent_sandbox, sandbox, live) {
+        Some(agent_owner)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires cache_copy_available(change, copy),
+    ensures applied_cache_rule(before, change, copy, result)
+))]
+pub fn apply_refresh_cache<'a, T, F: FnOnce(&'a T) -> T>(
+    before: Option<T>,
+    change: CacheUpdate<'a, T>,
+    copy: F,
+) -> Option<T> {
+    match change {
+        CacheUpdate::Replace(cache) => Some(copy(cache)),
+        CacheUpdate::Clear => None,
+        CacheUpdate::Keep => before,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum NativeReply {
+    ReturnResult,
+    MissingResult,
+    InspectNotification,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_reply_rule(response_id, request_id, has_result, result)))]
+pub fn native_reply(response_id: Option<u64>, request_id: u64, has_result: bool) -> NativeReply {
+    if response_id != Some(request_id) {
+        NativeReply::InspectNotification
+    } else if has_result {
+        NativeReply::ReturnResult
+    } else {
+        NativeReply::MissingResult
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ordered_services_rule(expected@, reported@, result)))]
+pub fn same_ordered_services(expected: &[&str], reported: &[&str]) -> bool {
+    if expected.len() != reported.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= expected.len(),
+            expected.len() == reported.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] expected@[i])@ == (#[trigger] reported@[i])@,
+        decreases expected.len() - index,
+    ))]
+    while index < expected.len() {
+        if expected[index] != reported[index] {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(expected@[index as int]@ != reported@[index as int]@); }
+            return false;
+        }
+        index += 1;
+    }
+    true
 }

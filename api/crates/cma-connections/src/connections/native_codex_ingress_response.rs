@@ -19,11 +19,20 @@ pub(super) fn inspect_response(
     frame: &Value,
     expected_id: u64,
 ) -> Result<NativeResponseView<'_>, NativeFrameError> {
-    if frame.get("id").and_then(Value::as_u64) == Some(expected_id) {
-        return frame
-            .get("result")
-            .map(NativeResponseView::Result)
-            .ok_or(NativeFrameError::Unavailable);
+    use crate::rules::NativeReply;
+    let result = frame.get("result");
+    match crate::rules::native_reply(
+        frame.get("id").and_then(Value::as_u64),
+        expected_id,
+        result.is_some(),
+    ) {
+        NativeReply::ReturnResult => {
+            return result
+                .map(NativeResponseView::Result)
+                .ok_or(NativeFrameError::Unavailable);
+        }
+        NativeReply::MissingResult => return Err(NativeFrameError::Unavailable),
+        NativeReply::InspectNotification => {}
     }
     if frame.get("method").and_then(Value::as_str) != Some("account/login/completed") {
         return Ok(NativeResponseView::Ignore);

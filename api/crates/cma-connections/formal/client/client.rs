@@ -2,6 +2,21 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_runtime_token_owner_rule() {
+    let actual = runtime_token_owner("owner", "owner", "sandbox", "sandbox", true);
+    assert(match actual { Some(owner) => owner@ == "owner"@, _ => false }); // checks runtime_token_owner_rule with check_runtime_token_owner_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+}
+
+pub fn check_applied_cache_rule() {
+    let actual = apply_refresh_cache(Some(7u64), CacheUpdate::Keep, |value: &u64| *value);
+    assert(actual == Some(7u64)); // checks applied_cache_rule with check_applied_cache_rule in connections::subscriptions::refresh::records::tests::completion_keeps_clears_or_replaces_cache_without_changing_other_authority
+}
+
+pub fn check_native_reply_rule() {
+    let actual = native_reply(Some(17), 17, false);
+    assert(actual is MissingResult); // checks native_reply_rule with check_native_reply_rule in connections::native_codex::ingress_response::tests::matching_missing_result_errors_before_notification
+}
+
 pub fn check_refresh_cache_rule() {
     let actual = refresh_cache_update(&Err::<u64, u64>(7), false);
     assert(actual is Keep); // checks refresh_cache_rule with check_refresh_cache_rule in connections::subscriptions::tests::refresh_cases::completion_cas_is_bounded_and_unknown_write_is_never_retried
@@ -53,8 +68,13 @@ pub fn check_login_match_rule() {
 }
 
 pub fn check_binding_progress_rule() {
-    let actual = binding_progress(false, Some(5), 1, true);
-    assert(actual is Unknown); // checks binding_progress_rule with check_binding_progress_rule in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation
+    let actual = binding_progress(true, "selected", Some(5), 1, true);
+    assert(match actual { BindingProgress::Applied { connection, revision, generation } => connection@ == "selected"@ && revision == 1 && generation == 5, _ => false }); // checks binding_progress_rule with check_binding_progress_rule in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation
+}
+
+pub fn check_ordered_services_rule() {
+    let actual = same_ordered_services(&["first", "second"], &["second", "first"]);
+    assert(!actual); // checks ordered_services_rule with check_ordered_services_rule in connections::browser::tests::provider_omissions_duplicates_and_foreign_intents_fail_closed
 }
 
 pub fn check_runtime_subscription_rule() {

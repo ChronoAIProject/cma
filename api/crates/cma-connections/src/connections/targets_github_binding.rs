@@ -67,21 +67,29 @@ fn project_binding(
     use crate::rules::BindingProgress;
     match crate::rules::binding_progress(
         scope_matches,
+        &selection.connection_id,
         confirmed,
         scope_revision,
         rotation_scheduled,
     ) {
-        BindingProgress::Applied(generation) => GitHubBindingFacts {
+        BindingProgress::Applied {
+            connection,
+            revision,
+            generation,
+        } => GitHubBindingFacts {
             state: GitHubBindingState::Applied,
-            applied_connection_id: Some(selection.connection_id.clone()),
-            scope_revision: Some(scope_revision),
+            applied_connection_id: Some(connection.to_owned()),
+            scope_revision: Some(revision),
             credential_generation: Some(generation),
             ..Default::default()
         },
-        BindingProgress::Applying => GitHubBindingFacts {
+        BindingProgress::Applying {
+            connection,
+            revision,
+        } => GitHubBindingFacts {
             state: GitHubBindingState::Applying,
-            pending_connection_id: Some(selection.connection_id.clone()),
-            scope_revision: Some(scope_revision),
+            pending_connection_id: Some(connection.to_owned()),
+            scope_revision: Some(revision),
             ..Default::default()
         },
         BindingProgress::Unknown => GitHubBindingFacts::default(),

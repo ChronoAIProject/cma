@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -457,7 +457,7 @@
+@@ -472,7 +472,7 @@
          assert(private == (mode % 64 == 0)) by (bit_vector)
              requires private == (mode & 0o077 == 0);
      }

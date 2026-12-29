@@ -31,11 +31,8 @@ impl RecordChange<'_> {
             }
             Self::Finish(cache) => {
                 next.refresh_lease = None;
-                match cache {
-                    CacheUpdate::Replace(cache) => next.cache = Some(cache.clone()),
-                    CacheUpdate::Clear => next.cache = None,
-                    CacheUpdate::Keep => {}
-                }
+                next.cache =
+                    crate::rules::apply_refresh_cache(next.cache, cache, SecretValue::clone);
             }
         }
         next

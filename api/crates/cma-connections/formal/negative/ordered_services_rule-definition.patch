@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -273,8 +273,7 @@
+ }
+
+ pub open spec fn ordered_services_rule(expected: Seq<&str>, reported: Seq<&str>, result: bool) -> bool {
+-    result <==> (expected.len() == reported.len()
+-        && forall |i: int| 0 <= i < expected.len() ==> (#[trigger] expected[i])@ == (#[trigger] reported[i])@)
+-}
+-
+-}
++    true
++}
++
++}

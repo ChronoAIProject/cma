@@ -223,15 +223,20 @@ impl NativeCodex {
                 .await?;
             loop {
                 let frame = self.frame().await?;
-                if frame.get("id").and_then(Value::as_u64) == Some(id) {
-                    // Provider messages may contain credentials. They are deliberately
-                    // never included in errors, diagnostics or browser responses.
-                    return frame
-                        .get("result")
-                        .cloned()
-                        .ok_or(SubscriptionError::Unavailable);
+                use crate::rules::NativeReply;
+                let result = frame.get("result");
+                match crate::rules::native_reply(
+                    frame.get("id").and_then(Value::as_u64),
+                    id,
+                    result.is_some(),
+                ) {
+                    NativeReply::ReturnResult => {
+                        // Provider messages may contain credentials.
+                        return result.cloned().ok_or(SubscriptionError::Unavailable);
+                    }
+                    NativeReply::MissingResult => return Err(SubscriptionError::Unavailable),
+                    NativeReply::InspectNotification => self.notification(&frame),
                 }
-                self.notification(&frame);
             }
         })
         .await

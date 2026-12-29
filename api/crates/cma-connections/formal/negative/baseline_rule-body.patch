@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -434,7 +434,7 @@
+@@ -449,7 +449,7 @@
          if !contains_service(baseline[index], selected) {
              #[cfg(verus_keep_ghost)]
              proof! { assert(!service_selected(baseline@[index as int], selected@)); }
