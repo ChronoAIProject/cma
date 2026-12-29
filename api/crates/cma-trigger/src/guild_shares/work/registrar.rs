@@ -118,8 +118,8 @@ fn taken<T>(
 }
 
 impl GuildRegistrar {
-    // formal: no decision — Store the supplied fields and service references.
     #[allow(clippy::too_many_arguments)]
+    // formal: no decision — Store the supplied fields and service references.
     pub fn new(
         shares: Arc<dyn GuildShareStore>,
         grants: Arc<dyn GuildLaunchGrantStore>,
