@@ -115,27 +115,26 @@ impl LookupRequest {
     }
 }
 
-impl<'a> CoveredKey<'a> {
-    fn parse(key: &'a str) -> Option<Self> {
-        let fields = parse_creation_key(key.as_bytes())?;
-        Some(Self {
-            epoch: std::str::from_utf8(fields.epoch).ok()?,
-            day: std::str::from_utf8(fields.day).ok()?,
-            day_number: fields.day_number,
-            nonce: std::str::from_utf8(fields.nonce).ok()?,
-            binding: std::str::from_utf8(fields.binding).ok()?,
-        })
-    }
+// The byte grammar is checked by parse_creation_key. Convert its slices to UTF-8.
+fn parse_covered_key(key: &str) -> Option<CoveredKey<'_>> {
+    let fields = parse_creation_key(key.as_bytes())?;
+    Some(CoveredKey {
+        epoch: std::str::from_utf8(fields.epoch).ok()?,
+        day: std::str::from_utf8(fields.day).ok()?,
+        day_number: fields.day_number,
+        nonce: std::str::from_utf8(fields.nonce).ok()?,
+        binding: std::str::from_utf8(fields.binding).ok()?,
+    })
 }
 
 /// A covered key has the v1 wire shape. Its binding is checked separately.
 pub fn is_covered_key(key: &str) -> bool {
-    CoveredKey::parse(key).is_some()
+    parse_covered_key(key).is_some()
 }
 
 impl Identity<'_> {
     pub fn period(&self) -> Result<Option<KeyPeriod<'_>>, IdentityError> {
-        let covered = CoveredKey::parse(self.key);
+        let covered = parse_covered_key(self.key);
         let expected = covered.as_ref().map(|key| {
             hash_fields(&[
                 "cma-creation-key-v1",
