@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -457,7 +457,7 @@
+ }
+
+ pub open spec fn guild_launch_authority(needed: ResourceCapability, out: [ResourceCapability; 1]) -> bool {
+-    out@ =~= seq![needed]
++    out@ =~= seq![ResourceCapability::ViewFiles]
+ }
+
+ pub open spec fn direct_link_lifetime(seconds: u64) -> bool {

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -128,7 +128,7 @@
+         decreases organizations.len() - index
+     ))]
+     while index < organizations.len() {
+-        ids.push(SubjectId(organizations[index].0.as_str().to_string()));
++        ids.push(SubjectId(organizations[0].0.as_str().to_string()));
+         index += 1;
+     }
+     ids

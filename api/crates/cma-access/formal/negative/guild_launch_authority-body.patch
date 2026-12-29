@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -709,7 +709,7 @@
+ // Rule — Guild launch delegates exactly the supplied capability.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures guild_launch_authority(capability, out)))]
+ pub fn guild_launch_grants(capability: ResourceCapability) -> [ResourceCapability; 1] {
+-    [capability]
++    [ResourceCapability::ViewFiles]
+ }
+
+ // Rule — Viewing gives detail, history and artifact reads and the authorized file access.

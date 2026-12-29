@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -854,7 +854,7 @@
+ // after thirty seconds.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures direct_link_lifetime(out)))]
+ pub fn direct_link_seconds() -> u64 {
+-    30
++    31
+ }
+
+ // Rule — File viewing belongs to the whole-Sandbox grant only.

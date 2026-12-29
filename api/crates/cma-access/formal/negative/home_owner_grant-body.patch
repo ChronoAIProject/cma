@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -303,7 +303,7 @@
+ // Rule — The owner's home mutation gate is the sharing management grant.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures home_owner_grant(out)))]
+ pub fn home_owner_capability() -> ResourceCapability {
+-    ResourceCapability::ManageSharing
++    ResourceCapability::ViewFiles
+ }
+
+ // Rule — A current home-edit share must still be a live ViewWrite link at
