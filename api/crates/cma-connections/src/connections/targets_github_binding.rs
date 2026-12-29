@@ -41,9 +41,7 @@ fn project_binding(
             ..Default::default()
         };
     };
-    if !selection.matches_scope(&credential.effective_reaches()) {
-        return GitHubBindingFacts::default();
-    }
+    let scope_matches = selection.matches_scope(&credential.effective_reaches());
 
     let scope_revision = credential
         .service_scope
@@ -52,33 +50,42 @@ fn project_binding(
     let floor = credential.service_access_generation_floor();
     // The scope revision reserves a generation fence before delivery. A
     // reservation or a still-delivered key below that fence cannot prove the choice.
-    if let Some(current) = credential.current.as_ref().filter(|current| {
-        crate::rules::delivered_generation(
-            active,
-            credential.delivered,
-            credential.pending.is_some(),
-            current.generation,
-            floor,
-            credential.key_generation,
-        )
-    }) {
-        return GitHubBindingFacts {
+    let confirmed = credential
+        .current
+        .as_ref()
+        .filter(|current| {
+            crate::rules::delivered_generation(
+                active,
+                credential.delivered,
+                credential.pending.is_some(),
+                current.generation,
+                floor,
+                credential.key_generation,
+            )
+        })
+        .map(|current| current.generation);
+    use crate::rules::BindingProgress;
+    match crate::rules::binding_progress(
+        scope_matches,
+        confirmed,
+        scope_revision,
+        rotation_scheduled,
+    ) {
+        BindingProgress::Applied(generation) => GitHubBindingFacts {
             state: GitHubBindingState::Applied,
             applied_connection_id: Some(selection.connection_id.clone()),
             scope_revision: Some(scope_revision),
-            credential_generation: Some(current.generation),
+            credential_generation: Some(generation),
             ..Default::default()
-        };
-    }
-    if crate::rules::applying_binding(scope_revision, rotation_scheduled) {
-        return GitHubBindingFacts {
+        },
+        BindingProgress::Applying => GitHubBindingFacts {
             state: GitHubBindingState::Applying,
             pending_connection_id: Some(selection.connection_id.clone()),
             scope_revision: Some(scope_revision),
             ..Default::default()
-        };
+        },
+        BindingProgress::Unknown => GitHubBindingFacts::default(),
     }
-    GitHubBindingFacts::default()
 }
 
 #[cfg(test)]

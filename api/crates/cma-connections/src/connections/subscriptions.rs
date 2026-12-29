@@ -135,7 +135,7 @@ impl CodexSubscriptions {
         if let Some(pending) = initial
             .pending
             .as_ref()
-            .filter(|pending| pending.intent == intent)
+            .filter(|pending| crate::rules::same_login(&pending.intent, intent))
         {
             return Ok(pending.clone());
         }
@@ -160,7 +160,7 @@ impl CodexSubscriptions {
             if let Some(winner) = current
                 .pending
                 .as_ref()
-                .filter(|pending| pending.intent == intent)
+                .filter(|pending| crate::rules::same_login(&pending.intent, intent))
             {
                 return Ok(winner.clone());
             }
@@ -195,7 +195,7 @@ impl CodexSubscriptions {
         let record = self.record(owner).await?;
         let mut login = record
             .pending
-            .filter(|login| login.intent == intent)
+            .filter(|login| crate::rules::same_login(&login.intent, intent))
             .ok_or(SubscriptionError::Changed)?;
         let pending = login.state == BrokerHandoffState::Pending;
         let (expired, stale) = if pending {
@@ -273,7 +273,7 @@ impl CodexSubscriptions {
                 .as_mut()
                 .filter(|login| {
                     crate::rules::owns_pending(
-                        login.intent == intent,
+                        crate::rules::same_login(&login.intent, intent),
                         login.state == BrokerHandoffState::Pending,
                     )
                 })

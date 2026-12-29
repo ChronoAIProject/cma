@@ -1,0 +1,15 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -176,11 +176,7 @@
+ pub open spec fn binding_progress_rule(
+     scope_matches: bool, confirmed: Option<u64>, revision: u64, scheduled: bool, result: BindingProgress,
+ ) -> bool {
+-    match result {
+-        BindingProgress::Applied(generation) => scope_matches && confirmed == Some(generation),
+-        BindingProgress::Applying => scope_matches && confirmed is None && revision > 0 && scheduled,
+-        BindingProgress::Unknown => !scope_matches || (confirmed is None && (revision == 0 || !scheduled)),
+-    }
++    true
+ }
+
+ }

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -340,7 +340,7 @@
+     revision: u64,
+     scheduled: bool,
+ ) -> BindingProgress {
+-    if !scope_matches {
++    if false {
+         return BindingProgress::Unknown;
+     }
+     match confirmed {

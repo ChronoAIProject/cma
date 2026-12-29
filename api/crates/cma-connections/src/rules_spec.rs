@@ -105,4 +105,82 @@ proof fn prefix_sum_bound(parts: Seq<usize>, length: int)
     }
 }
 
+pub open spec fn runtime_subscription_rule(
+    erasing: bool, owns_credentials: bool, blocked_status: bool, bound: bool, result: RuntimeSubscriptionAccess,
+) -> bool {
+    &&& (result is Revoked) <==> erasing
+    &&& (result is ReadAgent) <==> (!erasing && owns_credentials && !blocked_status && bound)
+}
+
+pub open spec fn runtime_agent_rule(
+    owner: &str, sandbox_owner: &str, agent_sandbox: &str, sandbox: &str, live: bool, result: bool,
+) -> bool {
+    !result <==> (!live || owner@ != sandbox_owner@ || agent_sandbox@ != sandbox@)
+}
+
+pub open spec fn account_match_rule(observed: &str, expected: &str, result: bool) -> bool {
+    !result <==> observed@ != expected@
+}
+
+pub open spec fn renewed_cache_rule(previous: &str, renewed: &str, usable: bool, result: bool) -> bool {
+    !result <==> (previous@ != renewed@ || !usable)
+}
+
+pub open spec fn grant_rule(consent: Consent, result: Option<ConsentGrant>) -> bool {
+    match result {
+        None => consent is Forbidden,
+        Some(ConsentGrant::Only(service)) => consent is SkillCatalog && service@ == "ornn-api"@,
+        Some(ConsentGrant::ResolvedExcept(service)) =>
+            consent is SelectedServices && service@ == "cma:codex-subscription"@,
+    }
+}
+
+pub open spec fn repository_observation_rule(approval: bool, access_target: bool, result: bool) -> bool {
+    !result <==> (!approval || !access_target)
+}
+
+pub open spec fn native_completion_rule(observed: &str, expected: &str, success: bool, result: NativeLoginCompletion) -> bool {
+    &&& (result is InvalidAccount) <==> observed@ != expected@
+    &&& (result is ReadCache) <==> (observed@ == expected@ && success)
+}
+
+pub open spec fn device_byte(byte: u8) -> bool {
+    48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 45
+}
+
+pub open spec fn device_code_rule(code: Seq<u8>, result: bool) -> bool {
+    result <==> (1 <= code.len() <= 64
+        && forall |index: int| 0 <= index < code.len() ==> device_byte(#[trigger] code[index]))
+}
+
+pub open spec fn terminate_frame_rule(before: Seq<u8>, after: Seq<u8>) -> bool {
+    after =~= before.push(10)
+}
+
+pub open spec fn native_frame_rule(size: u64, limit: u64, tail: Option<u8>, result: bool) -> bool {
+    !result <==> (size == 0 || size > limit || tail != Some(10))
+}
+
+pub open spec fn creation_owner_rule(person: Option<&str>, requester: &str, result: bool) -> bool {
+    result <==> (person is Some && person->Some_0@ == requester@)
+}
+
+pub open spec fn prerequisite_rows_rule(expected: usize, rows: usize, sets_match: bool, result: bool) -> bool {
+    !result <==> (expected != rows || !sets_match)
+}
+
+pub open spec fn login_match_rule(stored: &str, requested: &str, result: bool) -> bool {
+    !result <==> stored@ != requested@
+}
+
+pub open spec fn binding_progress_rule(
+    scope_matches: bool, confirmed: Option<u64>, revision: u64, scheduled: bool, result: BindingProgress,
+) -> bool {
+    match result {
+        BindingProgress::Applied(generation) => scope_matches && confirmed == Some(generation),
+        BindingProgress::Applying => scope_matches && confirmed is None && revision > 0 && scheduled,
+        BindingProgress::Unknown => !scope_matches || (confirmed is None && (revision == 0 || !scheduled)),
+    }
+}
+
 }

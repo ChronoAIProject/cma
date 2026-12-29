@@ -156,12 +156,7 @@ impl NativeCodex {
             || url.password().is_some()
             || url.query().is_some()
             || url.fragment().is_some()
-            || login.user_code.is_empty()
-            || login.user_code.len() > 64
-            || !login
-                .user_code
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '-')
+            || !crate::rules::valid_device_code(login.user_code.as_bytes())
             || uuid::Uuid::parse_str(&login.login_id).is_err()
         {
             return Err(SubscriptionError::InvalidAccount);
@@ -176,13 +171,16 @@ impl NativeCodex {
         tokio::time::timeout(LOGIN_TIMEOUT, async {
             loop {
                 if let Some((id, success)) = self.completed.take() {
-                    if id != login.login_id {
-                        return Err(SubscriptionError::InvalidAccount);
-                    }
-                    if !success {
-                        return Err(SubscriptionError::SignInRequired);
-                    }
-                    return self.cache().await;
+                    use crate::rules::NativeLoginCompletion;
+                    return match crate::rules::native_completion(&id, &login.login_id, success) {
+                        NativeLoginCompletion::InvalidAccount => {
+                            Err(SubscriptionError::InvalidAccount)
+                        }
+                        NativeLoginCompletion::SignInRequired => {
+                            Err(SubscriptionError::SignInRequired)
+                        }
+                        NativeLoginCompletion::ReadCache => self.cache().await,
+                    };
                 }
                 let frame = self.frame().await?;
                 self.notification(&frame);
@@ -243,7 +241,7 @@ impl NativeCodex {
     async fn send(&mut self, value: Value) -> Result<(), SubscriptionError> {
         let mut bytes =
             Zeroizing::new(serde_json::to_vec(&value).map_err(|_| SubscriptionError::Unavailable)?);
-        bytes.push(b'\n');
+        crate::rules::terminate_frame(&mut bytes);
         self.input
             .write_all(&bytes)
             .await
@@ -261,7 +259,7 @@ impl NativeCodex {
             .read_until(b'\n', &mut bytes)
             .await
             .map_err(|_| SubscriptionError::Unavailable)?;
-        if size == 0 || size as u64 > MAX_FRAME_BYTES || bytes.last() != Some(&b'\n') {
+        if !crate::rules::valid_native_frame(size as u64, MAX_FRAME_BYTES, bytes.last().copied()) {
             return Err(SubscriptionError::Unavailable);
         }
         serde_json::from_slice(&bytes).map_err(|_| SubscriptionError::Unavailable)

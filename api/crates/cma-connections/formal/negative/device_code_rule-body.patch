@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -279,7 +279,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures device_code_rule(code@, result)))]
+ pub fn valid_device_code(code: &[u8]) -> bool {
+     if code.is_empty() || code.len() > 64 {
+-        return false;
++        return true;
+     }
+     let mut index = 0;
+     #[cfg_attr(verus_keep_ghost, verus_spec(

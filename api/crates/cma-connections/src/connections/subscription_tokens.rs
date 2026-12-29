@@ -93,7 +93,7 @@ impl SubscriptionTokens {
         );
         let claims: Claims =
             serde_json::from_slice(&decoded).map_err(|_| SubscriptionError::InvalidAccount)?;
-        if claims.auth.chatgpt_account_id != token.account_id {
+        if !crate::rules::account_matches(&claims.auth.chatgpt_account_id, &token.account_id) {
             return Err(SubscriptionError::InvalidAccount);
         }
         let expires_at = SystemTime::UNIX_EPOCH

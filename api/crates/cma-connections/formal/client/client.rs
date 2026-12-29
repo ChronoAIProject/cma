@@ -2,6 +2,78 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_login_match_rule() {
+    let actual = same_login("first", "second");
+    assert(!actual); // checks login_match_rule with check_login_match_rule in subscription_status_and_cancel_keep_terminal_and_foreign_intents
+}
+
+pub fn check_binding_progress_rule() {
+    let actual = binding_progress(false, Some(5), 1, true);
+    assert(actual is Unknown); // checks binding_progress_rule with check_binding_progress_rule in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation
+}
+
+pub fn check_runtime_subscription_rule() {
+    let actual = runtime_subscription_access(true, false, true, false);
+    assert(actual is Revoked); // checks runtime_subscription_rule with check_runtime_subscription_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+}
+
+pub fn check_runtime_agent_rule() {
+    let actual = runtime_agent_matches("previous", "current", "sandbox", "sandbox", true);
+    assert(!actual); // checks runtime_agent_rule with check_runtime_agent_rule in auth::account_standing_mongo_tests::runtime_subscriptions_refuse_erasing_owner_before_token_custody
+}
+
+pub fn check_account_match_rule() {
+    let actual = account_matches("first", "second");
+    assert(!actual); // checks account_match_rule with check_account_match_rule in connections::subscriptions::tests::invalid_refresh_never_publishes_another_accounts_credentials
+}
+
+pub fn check_renewed_cache_rule() {
+    let actual = accept_renewed_cache("first", "second", true);
+    assert(!actual); // checks renewed_cache_rule with check_renewed_cache_rule in connections::subscriptions::tests::invalid_refresh_never_publishes_another_accounts_credentials
+}
+
+pub fn check_grant_rule() {
+    let actual = consent_grant(Consent::SkillCatalog);
+    assert(match actual { Some(ConsentGrant::Only(service)) => service@ == "ornn-api"@, _ => false }); // checks grant_rule with check_grant_rule in consent_checks_exact_owner_and_catalog_capability_before_target_reads
+}
+
+pub fn check_repository_observation_rule() {
+    let actual = observe_repository_accounts(true, false);
+    assert(!actual); // checks repository_observation_rule with check_repository_observation_rule in connections::browser_repository_access_tests::repository_projection_authorizes_before_provider_reads_and_checks_only_the_selection
+}
+
+pub fn check_native_completion_rule() {
+    let actual = native_completion("different", "enrolled", false);
+    assert(actual is InvalidAccount); // checks native_completion_rule with check_native_completion_rule in connections::native_codex::ingress_response::tests::nonmatching_ids_can_carry_completion
+}
+
+pub fn check_device_code_rule() {
+    let actual = valid_device_code(&[95u8]);
+    assert(!actual); // checks device_code_rule with check_device_code_rule in connections::subscriptions::tests::concurrent_agents_refresh_one_native_credential_and_share_the_result
+}
+
+pub fn check_terminate_frame_rule() {
+    let mut bytes = Vec::new();
+    bytes.push(97u8);
+    terminate_frame(&mut bytes);
+    assert(bytes@ == seq![97u8, 10u8]); // checks terminate_frame_rule with check_terminate_frame_rule in connections::native_codex::ingress_request::tests::all_messages_match_exact_legacy_bytes_at_id_boundaries
+}
+
+pub fn check_native_frame_rule() {
+    let actual = valid_native_frame(1, 4, Some(97));
+    assert(!actual); // checks native_frame_rule with check_native_frame_rule in connections::native_codex::ingress_protocol::tests::empty_and_truncated_frames_are_unavailable
+}
+
+pub fn check_creation_owner_rule() {
+    let actual = creation_owner_matches(None, "owner");
+    assert(!actual); // checks creation_owner_rule with check_creation_owner_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_prerequisite_rows_rule() {
+    let actual = prerequisite_rows_match(2, 3, true);
+    assert(!actual); // checks prerequisite_rows_rule with check_prerequisite_rows_rule in connections::browser::tests::provider_omissions_duplicates_and_foreign_intents_fail_closed
+}
+
 pub fn check_delivered_generation_rule() {
     let actual = delivered_generation(true, true, false, 4, 4, 4);
     assert(!actual); // checks delivered_generation_rule with check_delivered_generation_rule in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation

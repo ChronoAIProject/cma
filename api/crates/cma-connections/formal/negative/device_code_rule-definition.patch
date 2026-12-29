@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -149,8 +149,7 @@
+ }
+
+ pub open spec fn device_code_rule(code: Seq<u8>, result: bool) -> bool {
+-    result <==> (1 <= code.len() <= 64
+-        && forall |index: int| 0 <= index < code.len() ==> device_byte(#[trigger] code[index]))
++    true
+ }
+
+ pub open spec fn terminate_frame_rule(before: Seq<u8>, after: Seq<u8>) -> bool {

@@ -88,7 +88,9 @@ pub(super) async fn tokens_within<P: RefreshPort>(
         let current = record(port, owner).await?;
         let current_cache = cache(current.borrow())?;
         let tokens = port.decode_record(&current)?;
-        if previous_account.is_some_and(|account| account != tokens.borrow().account_id) {
+        if previous_account.is_some_and(|account| {
+            !crate::rules::account_matches(account, &tokens.borrow().account_id)
+        }) {
             return Err(SubscriptionError::SignInRequired.into());
         }
         let refreshed_elsewhere = original_cache
@@ -119,9 +121,11 @@ pub(super) async fn tokens_within<P: RefreshPort>(
         }
         let refreshed = port.refresh(&current).await.and_then(|cache| {
             let renewed = port.decode_cache(&cache)?;
-            if renewed.borrow().account_id != tokens.borrow().account_id
-                || !renewed.borrow().usable_at(SystemTime::now())
-            {
+            if !crate::rules::accept_renewed_cache(
+                &tokens.borrow().account_id,
+                &renewed.borrow().account_id,
+                renewed.borrow().usable_at(SystemTime::now()),
+            ) {
                 return Err(SubscriptionError::InvalidAccount.into());
             }
             Ok(cache)

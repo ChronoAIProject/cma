@@ -36,8 +36,11 @@ pub async fn resolve(
     let creation = snapshot
         .creation_provenance(id)
         .map_err(|_| ConnectionError::NotFound)?;
-    if !matches!(&creation.owner, layer2_core::resource_access::ResourceOwner::Person { subject } if subject == &caller.subject)
-    {
+    let person = match &creation.owner {
+        layer2_core::resource_access::ResourceOwner::Person { subject } => Some(subject.as_str()),
+        _ => None,
+    };
+    if !crate::rules::creation_owner_matches(person, caller.subject.as_str()) {
         return Err(ConnectionError::NotFound);
     }
     let agent = snapshot
