@@ -18,7 +18,7 @@ impl DocumentService {
             .standing = Some(standing);
         self
     }
-    // formal: blocked — Refuse an account being erased.
+    // formal: blocked — The DocumentAccountStanding::erasing future supplies account state via account_erasing. The translation to AccountDeletionInProgress remains open.
     pub(super) async fn require_account_available(
         &self,
         subject: &crate::SubjectId,
@@ -29,7 +29,7 @@ impl DocumentService {
         Ok(())
     }
 
-    // formal: blocked — Use fresh standing for admission and the regular source for reads.
+    // formal: blocked — The dyn DocumentAccountStanding port implements the erasing and authoritative futures. The adapter chooses fresh standing for admission and defaults to false without a port.
     pub(super) async fn account_erasing(
         &self,
         subject: &crate::SubjectId,

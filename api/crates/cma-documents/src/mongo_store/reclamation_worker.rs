@@ -19,7 +19,7 @@ pub struct ReclamationWorker {
 }
 
 impl ReclamationWorker {
-    // formal: blocked — Require a ready namespace before constructing the worker.
+    // formal: blocked — ReclamationStore::ready supplies the MongoDB readiness outcome and Instant::now initializes the retry time.
     pub async fn prepare(
         documents: MongoDocumentStore,
         storage: Arc<StorageMaintenance>,
@@ -35,7 +35,7 @@ impl ReclamationWorker {
         })
     }
 
-    // formal: blocked — Run discovery and effects with the supplied shutdown signal.
+    // formal: no decision — Spawn the discovery and effect loops with the supplied shutdown signal.
     pub fn spawn<F, S>(mut self, shutdown: watch::Receiver<bool>, signalled: S) -> JoinHandle<()>
     where
         F: Future<Output = ()> + Send,
@@ -50,7 +50,7 @@ impl ReclamationWorker {
         })
     }
 
-    // formal: blocked — Bound each recovery pass and honor shutdown.
+    // formal: blocked — Tokio interval, select and timeout coordinate shutdown and pass deadlines. BSON DateTime::now supplies each pass clock.
     async fn effects<F: Future<Output = ()>>(
         &mut self,
         shutdown: watch::Receiver<bool>,
@@ -74,7 +74,7 @@ impl ReclamationWorker {
         }
     }
 
-    // formal: blocked — Process a bounded accounting page and record the resolved sources.
+    // formal: blocked — Tokio Instant supplies the retry gate, and MongoDB reclamation reads, repairs and cursor CAS supply progress. Repair accounting and loop order remain open.
     pub(super) async fn run_effects(&mut self, now: DateTime) -> Result<(), DocumentError> {
         if Instant::now() < self.retry_at || !self.store.ready().await? {
             return Ok(());
@@ -107,7 +107,7 @@ impl ReclamationWorker {
         Ok(())
     }
 
-    // formal: blocked — Settle only after exact storage confirmation.
+    // formal: blocked — StorageMaintenance::delete_fenced supplies the HTTP acknowledgement or retry delay, and MongoDB settlement consumes an exact successful acknowledgement. Instant::now sets the delay baseline.
     async fn reclaim(&mut self, candidate: &Candidate, now: DateTime) -> Result<(), DocumentError> {
         let Some(claim) = self.store.claim(candidate, now).await? else {
             return Ok(());
@@ -130,7 +130,7 @@ impl ReclamationWorker {
     }
 }
 
-// formal: blocked — Run bounded discovery passes and honor shutdown.
+// formal: blocked — Tokio select, timeout and interval govern shutdown and discovery scheduling. BSON DateTime::now supplies age observations.
 async fn discover<F: Future<Output = ()>>(
     store: ReclamationStore,
     shutdown: watch::Receiver<bool>,

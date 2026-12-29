@@ -10,7 +10,7 @@ use mongodb::{
     ClientSession, Collection,
 };
 
-// formal: blocked — Resolve the current reservation and apply the storage generation policy.
+// formal: blocked — MongoDB find_one, replace_one and insert_one supply the authority snapshot and matched_count. reservation_action, renew_authority and recreate_authority cover the pure decisions on the decoded row.
 pub(super) async fn reserve(
     ledger: &Collection<Document>,
     source: &DocumentSourceReservation,

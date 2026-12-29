@@ -31,7 +31,7 @@ const OPERATION_TIMEOUT: Duration = Duration::from_secs(30);
 const GET_TRANSPORT_ATTEMPTS: usize = 2;
 const MIN_RETRY_BUDGET: Duration = Duration::from_secs(3);
 
-// formal: blocked — Construct the exact configured bucket endpoint or reject an invalid origin.
+// formal: blocked — url::Url::parse provides the origin result and Url::set_path encodes the bucket endpoint.
 fn storage_objects_url(config: &DocumentStorageConfig) -> Result<url::Url, String> {
     let mut objects = url::Url::parse(&config.platform_origin)
         .map_err(|_| "document storage origin is invalid")?;
@@ -55,7 +55,7 @@ pub struct StorageDocuments {
     legacy_token: legacy::SerializedToken,
 }
 impl StorageDocuments {
-    // formal: blocked — Configure the writable storage client.
+    // formal: no decision — Select writable configuration and delegate to with_access.
     pub fn new(config: DocumentStorageConfig) -> Result<Arc<Self>, String> {
         Self::with_access(config, false)
     }
@@ -63,7 +63,7 @@ impl StorageDocuments {
     pub fn read_only(config: DocumentStorageConfig) -> Result<Arc<Self>, String> {
         Self::with_access(config, true)
     }
-    // formal: blocked — Bind client settings and storage scope to the requested access mode.
+    // formal: blocked — reqwest::ClientBuilder::build and url::Url::parse supply construction outcomes. The resilience setting is applied to the opaque client builder.
     fn with_access(config: DocumentStorageConfig, read_only: bool) -> Result<Arc<Self>, String> {
         let builder = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -99,7 +99,7 @@ impl StorageDocuments {
             legacy_token: Default::default(),
         }))
     }
-    // formal: blocked — Validate the key before formatting the download or fenced upload URL.
+    // formal: blocked — url::Url::path_segments_mut and query_pairs_mut build the download suffix and fenced upload query. document_path validates the actual key before construction.
     fn object_url(
         &self,
         key: &str,
@@ -131,7 +131,7 @@ impl StorageDocuments {
         }
         Ok(url)
     }
-    // formal: blocked — Apply the token, retry budget and transport policy to one request.
+    // formal: blocked — reqwest::RequestBuilder::send supplies transport and HTTP outcomes. StorageToken::current issues or refreshes the credential. Replay state and request budget sequencing remain open.
     async fn send(
         &self,
         method: Method,
@@ -191,7 +191,7 @@ struct StoredMetadata {
 }
 
 impl StorageDocuments {
-    // formal: blocked — Validate the source and compare every receipt field with the attempted upload.
+    // formal: blocked — reqwest supplies the HTTP response and serde_json::from_slice decodes the upload receipt. upload_receipt and accept_upload check the exact fields. metrics and tracing receive each mismatch.
     async fn put_object(
         &self,
         key: &str,
@@ -247,7 +247,7 @@ impl StorageDocuments {
         }
         crate::rules::accept_upload(errors)
     }
-    // formal: blocked — Read a bounded response with the configured transport retry policy.
+    // formal: blocked — reqwest reads and tokio::time::sleep use a live deadline, while Uuid::new_v4 supplies jitter. Selection of the final transport retry remains open.
     async fn get_object(&self, key: &str, deadline: Instant) -> Result<Vec<u8>, DocumentError> {
         let url = self.object_url(key, None)?;
         let mut replayed = false;
@@ -279,7 +279,7 @@ impl StorageDocuments {
         Err(DocumentError::Unavailable)
     }
 
-    // formal: blocked — Apply the configured operation deadline to the upload.
+    // formal: blocked — tokio::time::timeout_at runs the write future after the read-only refusal. The clock and the operation result are external.
     async fn put_at_generation(
         &self,
         key: &str,
@@ -302,12 +302,12 @@ impl StorageDocuments {
 
 #[async_trait::async_trait]
 impl DocumentBlobStore for StorageDocuments {
-    // formal: blocked — Write the initial generation using the legacy storage frame.
+    // formal: no decision — Forward the initial generation and legacy frame flag to put_at_generation.
     async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), DocumentError> {
         self.put_at_generation(key, bytes, 1, false).await
     }
 
-    // formal: blocked — Validate the source and select the correct storage fence before upload.
+    // formal: blocked — The put_at_generation future uses the HTTP transport and deadline. checked_source binds the reservation, while its byte-count comparison supplies the upload gate.
     async fn put_source(
         &self,
         write: &DocumentSourceWrite,
@@ -326,7 +326,7 @@ impl DocumentBlobStore for StorageDocuments {
         .await
     }
 
-    // formal: blocked — Bound the immutable source download.
+    // formal: blocked — Instant::now and tokio::time::timeout_at apply the configured deadline to get_object.
     async fn get(&self, key: &str) -> Result<Vec<u8>, DocumentError> {
         let deadline = Instant::now() + OPERATION_TIMEOUT;
         tokio::time::timeout_at(deadline, self.get_object(key, deadline))
@@ -338,7 +338,7 @@ struct RequestFailure {
     error: DocumentError,
     retryable: bool,
 }
-// formal: blocked — Refuse requests outside the remaining transport budget.
+// formal: blocked — tokio::time::Instant::now supplies the sample compared with the request deadline.
 fn ensure_budget(deadline: Instant) -> Result<(), RequestFailure> {
     if Instant::now() >= deadline {
         return Err(DocumentError::Unavailable.into());
@@ -346,7 +346,7 @@ fn ensure_budget(deadline: Instant) -> Result<(), RequestFailure> {
     Ok(())
 }
 impl From<DocumentError> for RequestFailure {
-    // formal: blocked — Classify a response error for retry or return.
+    // formal: no decision — Wrap the supplied DocumentError and mark it as nonretryable.
     fn from(error: DocumentError) -> Self {
         Self {
             error,
@@ -355,7 +355,7 @@ impl From<DocumentError> for RequestFailure {
     }
 }
 impl From<reqwest::Error> for RequestFailure {
-    // formal: blocked — Classify a response error for retry or return.
+    // formal: blocked — reqwest::Error::is_connect, is_timeout, is_request and is_body classify the transport failure.
     fn from(error: reqwest::Error) -> Self {
         Self {
             error: DocumentError::Unavailable,
@@ -366,13 +366,13 @@ impl From<reqwest::Error> for RequestFailure {
         }
     }
 }
-// formal: blocked — Return bounded bytes or the typed storage error.
+// formal: no decision — Forward bounded reading and unwrap its domain error.
 async fn bounded(response: Response, max: usize) -> Result<Vec<u8>, DocumentError> {
     read_body(response, max)
         .await
         .map_err(|failure| failure.error)
 }
-// formal: blocked — Enforce the byte cap as each response chunk arrives.
+// formal: blocked — reqwest::Response::content_length and chunk supply the size hint and incoming packets. chunk_fits checks every retained size before append.
 async fn read_body(mut response: Response, max: usize) -> Result<Vec<u8>, RequestFailure> {
     if response.content_length().is_some_and(|n| n > max as u64) {
         return Err(DocumentError::Corrupt.into());
@@ -396,11 +396,11 @@ fn valid_key(key: &str) -> bool {
 pub struct UnavailableDocuments;
 #[async_trait::async_trait]
 impl DocumentBlobStore for UnavailableDocuments {
-    // formal: blocked — Write the initial generation using the legacy storage frame.
+    // formal: no decision — Return the fixed unavailable error for the unconfigured blob port.
     async fn put(&self, _: &str, _: Vec<u8>) -> Result<(), DocumentError> {
         Err(DocumentError::Unavailable)
     }
-    // formal: blocked — Bound the immutable source download.
+    // formal: no decision — Return the fixed unavailable error for the unconfigured blob port.
     async fn get(&self, _: &str) -> Result<Vec<u8>, DocumentError> {
         Err(DocumentError::Unavailable)
     }

@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 pub(super) type SerializedToken = Mutex<Option<(Zeroizing<String>, Instant)>>;
 
 impl StorageDocuments {
-    // formal: blocked — Serialize legacy refreshes and check the returned token bounds.
+    // formal: blocked — tokio::sync::Mutex serializes cache access. Instant::now and reqwest token exchange supply expiry and response content, and serde_json decodes the reply. Legacy cache admission remains open.
     async fn serialized_token(
         &self,
         rejected: Option<&str>,
@@ -62,7 +62,7 @@ impl StorageDocuments {
         ));
         Ok(token)
     }
-    // formal: blocked — Refresh once on an unauthorized response and keep legacy transport behavior.
+    // formal: blocked — reqwest::RequestBuilder::send returns the first HTTP status and the optional replay response. The legacy retry decision on 401 and status interpretation remain open.
     pub(super) async fn legacy_send(
         &self,
         method: Method,

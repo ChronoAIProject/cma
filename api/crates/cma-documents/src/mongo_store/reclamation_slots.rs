@@ -25,7 +25,7 @@ fn identity(source: &DocumentSourceReservation) -> Document {
     }
 }
 
-// formal: blocked — Create the publication slot once per document.
+// formal: blocked — MongoDB Collection::update_one with upsert and setOnInsert creates a never-published slot under the transaction binding.
 pub(super) async fn open(
     ledger: &Collection<Document>,
     source: &DocumentSourceReservation,
@@ -41,7 +41,7 @@ pub(super) async fn open(
     Ok(())
 }
 
-// formal: blocked — Mark the exact slot as published.
+// formal: blocked — MongoDB Collection::update_one writes the publication flag for the bound slot and returns the match result.
 pub(super) async fn publish(
     ledger: &Collection<Document>,
     source: &DocumentSourceReservation,
@@ -55,7 +55,7 @@ pub(super) async fn publish(
     Ok(())
 }
 
-// formal: blocked — Check the recorded publication history before refunding a slot.
+// formal: blocked — MongoDB find_one and BSON Document::get_bool supply the optional publication flag. slot_release evaluates that evidence and the terminal result.
 pub(super) async fn can_release(
     ledger: &Collection<Document>,
     source: &DocumentSourceReservation,
@@ -77,7 +77,7 @@ pub(super) async fn can_release(
 
 /// The deletion obligation survives ordinary source reclamation and account
 /// erasure of the private audit. Bind it to the current baseline before use.
-// formal: blocked — Require terminal evidence for all remaining charges.
+// formal: blocked — MongoDB find_one supplies activation and deletion obligation. BSON getters and RFC3339 parsing supply terminal_evidence with the exact identities and timestamp status.
 pub(super) async fn terminal(
     ledger: &Collection<Document>,
     source: &DocumentSourceReservation,

@@ -11,7 +11,7 @@ use mongodb::{
 
 const TOMBSTONE_VERSION: i64 = 2;
 
-// formal: blocked — Validate and encode the versioned record and indexed fields.
+// formal: blocked — mongodb::bson::serialize_to_bson supplies the two persisted payloads. The tombstone and retained audit checks precede BSON assembly.
 pub fn encode(
     tombstone: &DocumentTombstone,
     audit: &StoredDocument,
@@ -35,7 +35,7 @@ pub fn encode(
     })
 }
 
-// formal: blocked — Require a valid deletion and matching retained audit record.
+// formal: blocked — mongodb::bson::deserialize_from_bson decodes both payloads. BSON Document equality against encode checks the index and payload frame.
 pub fn decode_audit(
     row: &Document,
 ) -> Result<Option<(DocumentTombstone, StoredDocument)>, DocumentError> {
@@ -56,7 +56,7 @@ pub fn decode_audit(
     Ok(Some((tombstone, audit)))
 }
 
-// formal: blocked — Project only the deletion receipt from the validated audit record.
+// formal: no decision — Project the tombstone from the decoded audit pair.
 pub(super) fn decode(row: &Document) -> Result<Option<DocumentTombstone>, DocumentError> {
     Ok(decode_audit(row)?.map(|(tombstone, _)| tombstone))
 }
@@ -66,7 +66,7 @@ pub(super) fn obligation_id(owner_hash: &str, document_id: &str) -> String {
     format!("deletion:{owner_hash}:{document_id}")
 }
 
-// formal: blocked — Bind the deletion to the installed inventory before reclamation.
+// formal: blocked — BSON Document::get_str reads the inventory identity, and quota::ready checks the typed fields before the obligation is encoded.
 pub(super) fn obligation(
     tombstone: &DocumentTombstone,
     activation: &Document,
@@ -88,7 +88,7 @@ pub(super) fn obligation(
     })
 }
 
-// formal: blocked — Read and decode the current deletion receipt.
+// formal: blocked — mongodb::Collection::find_one returns the row for the supplied ID. The BSON tombstone decoder supplies its type and validation result.
 pub(super) async fn tombstone(
     store: &MongoDocumentStore,
     id: &str,
@@ -105,7 +105,7 @@ pub(super) async fn tombstone(
     }
 }
 
-// formal: blocked — Apply the owner and revision fence before deletion.
+// formal: blocked — tokio::time::timeout runs the transaction after owner hash comparison, tombstone validation and revision conversion.
 pub(super) async fn delete(
     store: &MongoDocumentStore,
     owner: &str,
@@ -123,7 +123,7 @@ pub(super) async fn delete(
         .map_err(|_| DocumentError::Unavailable)?
 }
 
-// formal: blocked — Retry only a confirmed transaction refusal and reconcile uncertain commits.
+// formal: blocked — MongoDocumentHooks::start_transaction, abort_guarded and commit_transaction provide the driver outcomes. The bounded retry loop and uncertain commit handoff remain open.
 async fn delete_bounded(
     store: &MongoDocumentStore,
     owner: &str,
@@ -167,7 +167,7 @@ async fn delete_bounded(
     Err(DocumentError::Unavailable)
 }
 
-// formal: blocked — Resolve the exact persisted outcome after an uncertain commit.
+// formal: blocked — MongoDB start_session with snapshot_time and Collection::find_one produce the coordinated tombstone and obligation rows. BSON equality checks their exact frame.
 async fn reconcile(
     store: &MongoDocumentStore,
     ledger: &mongodb::Collection<Document>,
@@ -213,7 +213,7 @@ async fn reconcile(
     Ok(true)
 }
 
-// formal: blocked — Check the current record and ledger facts before the transaction writes.
+// formal: blocked — MongoDB find_one, update_one and replace_one operate in the supplied ClientSession. The actual owner-fence, revision CAS and deletion obligation write order remain open.
 async fn write(
     store: &MongoDocumentStore,
     ledger: &mongodb::Collection<Document>,

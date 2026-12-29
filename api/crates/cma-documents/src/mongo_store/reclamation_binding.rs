@@ -11,7 +11,7 @@ pub(super) struct Binding {
     pub(super) bound_at: DateTime,
 }
 impl Binding {
-    // formal: blocked — Require a ready inventory bound to the supplied namespace.
+    // formal: blocked — BSON Document::get_str and get_datetime supply the namespace, inventory and bound time. checked_activation checks the typed install record.
     pub(super) fn read(state: &Document, namespace: &str) -> Result<Self, DocumentError> {
         if !quota::ready(state)
             || !valid_digest(namespace)
@@ -38,7 +38,7 @@ impl Binding {
 
 impl quota::MongoDocumentQuotaStore {
     /// Operator attestation is explicit and immutable for an installed baseline.
-    // formal: blocked — Bind the installed inventory to one immutable namespace.
+    // formal: blocked — MongoDB update_one runs the namespace CAS and $$NOW date expression. BSON reads and matched_count confirm the persisted namespace and inventory.
     pub async fn bind_storage(
         &self,
         activation: &str,
@@ -86,7 +86,7 @@ impl quota::MongoDocumentQuotaStore {
         Ok(())
     }
 
-    // formal: blocked — Require the matching namespace when storage custody is active.
+    // formal: blocked — MongoDB Collection::find_one supplies the current activation. BSON Document::contains_key determines if custody is bound before Binding::read.
     pub async fn verify_storage(
         &self,
         namespace: Option<&str>,

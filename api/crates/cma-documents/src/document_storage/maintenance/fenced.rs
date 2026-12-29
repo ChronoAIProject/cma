@@ -48,7 +48,7 @@ impl ConfirmedDeletion {
     }
 }
 
-// formal: blocked — Decode and validate the deletion acknowledgement.
+// formal: blocked — serde_json::from_slice supplies the acknowledgement fields to deletion_receipt.
 fn verify(body: &[u8], key: &str, generation: u64) -> Result<(), DocumentError> {
     let reply: Reply = serde_json::from_slice(body).map_err(|_| DocumentError::Corrupt)?;
     crate::rules::deletion_receipt(
@@ -61,7 +61,7 @@ fn verify(body: &[u8], key: &str, generation: u64) -> Result<(), DocumentError> 
 }
 
 impl StorageMaintenance {
-    // formal: blocked — Check deletion capability and generation before issuing a fenced delete.
+    // formal: blocked — url::Url path and query APIs encode the generation and object key. tokio::time::timeout_at and reqwest::Response supply the observed delete result. delete_generation and deletion_receipt check the fence and receipt.
     pub(crate) async fn delete_fenced(
         &self,
         key: &str,
