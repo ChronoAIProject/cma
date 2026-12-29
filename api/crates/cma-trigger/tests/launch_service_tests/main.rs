@@ -571,7 +571,7 @@ async fn repeat_choice_returns_bounded_context_and_records_both_valid_branches()
             .service
             .create_or_resume(&fixture.caller, &fixture.public.public_id, stale_resume,)
             .await,
-        Err(LaunchServiceError::InvalidRequest(_))
+        Err(LaunchServiceError::InvalidRequest(detail)) if detail == "repeat choice is not applicable"
     ));
 }
 
@@ -687,7 +687,7 @@ async fn context_corruption_and_inapplicable_choices_fail_closed() {
             .service
             .create_or_resume(&fixture.caller, &fixture.public.public_id, choice)
             .await,
-        Err(LaunchServiceError::InvalidRequest(_))
+        Err(LaunchServiceError::InvalidRequest(detail)) if detail == "repeat choice is not applicable"
     ));
 }
 

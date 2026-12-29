@@ -228,9 +228,12 @@ fn separated_hash(domain: LaunchHashDomain, value: &[u8]) -> String {
     format!("{:x}", digest.finalize())
 }
 
+const INVALID_REFERRER: &str = "referrer_origin is invalid";
+
 // formal: core — Parse the URL, convert its supplied fields, and return the typed invalid origin refusal. | rules::valid_origin_observation
 fn validate_referrer_origin(value: &str) -> Result<(), LaunchServiceError> {
-    let url = url::Url::parse(value).map_err(|_| invalid_referrer())?;
+    let url = url::Url::parse(value)
+        .map_err(|_| LaunchServiceError::InvalidRequest(INVALID_REFERRER.into()))?;
     if !valid_origin_observation(
         value.len(),
         matches!(url.scheme(), "http" | "https"),
@@ -240,12 +243,7 @@ fn validate_referrer_origin(value: &str) -> Result<(), LaunchServiceError> {
         url.fragment().is_some(),
         matches!(url.path(), "" | "/"),
     ) {
-        return Err(invalid_referrer());
+        return Err(LaunchServiceError::InvalidRequest(INVALID_REFERRER.into()));
     }
     Ok(())
-}
-
-// formal: no decision — Construct the fixed invalid referrer refusal.
-fn invalid_referrer() -> LaunchServiceError {
-    LaunchServiceError::InvalidRequest("referrer_origin is invalid".into())
 }

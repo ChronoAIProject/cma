@@ -11,6 +11,8 @@ use super::{
     LaunchPageRequest, LaunchService, LaunchServiceError, PublicTrigger, MAX_LAUNCH_PAGE_SIZE,
 };
 
+const CROSSED_PREPARED_AGENT: &str = "Prepared Agent reuse crossed its durable Launch boundary";
+
 impl LaunchService {
     // Open proof obligation — Select the newest eligible prepared Agent through its durable owner Launch. prepared_agent_action verifies crossed lineage refusal before eligibility. Async owner Launch pagination, duplicate/continuation guards and maximum selection across retained records need a sequence proof. Boundary: launch_service_cases::prepared_reuse::prepared_agent_reopens_via_its_launch_binding_and_keeps_original_provenance.
     pub(super) async fn newest_prepared_trigger_agent(
@@ -34,7 +36,7 @@ impl LaunchService {
                 .map_err(super::launch_service_support::store_error)?;
             for launch in rows.items {
                 if launch.owner != caller.subject || launch.trigger_id != trigger.trigger_id {
-                    return Err(corrupt());
+                    return Err(LaunchServiceError::Corrupt(CROSSED_PREPARED_AGENT.into()));
                 }
                 let Some(id) = launch.resolution.agent.id() else {
                     continue;
@@ -56,11 +58,15 @@ impl LaunchService {
                     matches!(agent.origin, AgentOrigin::WorkspaceProfile { .. }),
                     agent.work.warm_conversation_id.is_some(),
                 ) {
-                    PreparedAgentAction::RefuseLineage => return Err(corrupt()),
+                    PreparedAgentAction::RefuseLineage => {
+                        return Err(LaunchServiceError::Corrupt(CROSSED_PREPARED_AGENT.into()))
+                    }
                     PreparedAgentAction::Skip => continue,
                     PreparedAgentAction::ValidateConversation => {}
                 }
-                agent.validate_conversation().map_err(|_| corrupt())?;
+                agent
+                    .validate_conversation()
+                    .map_err(|_| LaunchServiceError::Corrupt(CROSSED_PREPARED_AGENT.into()))?;
                 if newest
                     .as_ref()
                     .is_none_or(|old| (&agent.created_at, &agent.id) > (&old.created_at, &old.id))
@@ -72,14 +78,9 @@ impl LaunchService {
                 return Ok(newest);
             };
             if !cursors.insert(next.clone()) {
-                return Err(corrupt());
+                return Err(LaunchServiceError::Corrupt(CROSSED_PREPARED_AGENT.into()));
             }
             page.cursor = Some(next);
         }
     }
-}
-
-// formal: no decision — Construct the fixed prepared-Agent boundary refusal.
-fn corrupt() -> LaunchServiceError {
-    LaunchServiceError::Corrupt("Prepared Agent reuse crossed its durable Launch boundary".into())
 }

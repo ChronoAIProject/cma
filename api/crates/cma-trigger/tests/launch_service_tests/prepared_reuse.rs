@@ -97,6 +97,6 @@ async fn prepared_agent_reopens_via_its_launch_binding_and_keeps_original_proven
                 fixture.request("crossed-prepared")
             )
             .await,
-        Err(LaunchServiceError::Corrupt(_))
+        Err(LaunchServiceError::Corrupt(detail)) if detail == "Prepared Agent reuse crossed its durable Launch boundary"
     ));
 }

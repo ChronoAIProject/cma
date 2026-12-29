@@ -12,6 +12,8 @@ use super::{
     SandboxReusePolicy, WorkspaceReusePolicy,
 };
 
+const INVALID_REPEAT_CHOICE: &str = "repeat choice is not applicable";
+
 impl LaunchService {
     // Open proof obligation — Use connection requirements from the selected owned Sandbox or new frozen profile. The async LaunchContextReader and credential provider return retained Sandbox/profile records. Ownership, profile selection and conversion to ordered service identities still need exact contracts. Boundary: launch_service_cases::reused_connections::reused_parents_and_agents_cannot_skip_missing_service_checks.
     pub(super) async fn required_services(
@@ -70,7 +72,9 @@ impl LaunchService {
             None => RepeatRequest::Unspecified,
         };
         if !choice_allowed(repeat_policy, request) {
-            return Err(invalid_choice());
+            return Err(LaunchServiceError::InvalidRequest(
+                INVALID_REPEAT_CHOICE.into(),
+            ));
         }
 
         let existing_agent = if policy.agent == AgentReusePolicy::AlwaysNew {
@@ -127,7 +131,11 @@ impl LaunchService {
                     existing: existing_choice(&agent),
                 });
             }
-            (RepeatDecision::Refuse, _) => return Err(invalid_choice()),
+            (RepeatDecision::Refuse, _) => {
+                return Err(LaunchServiceError::InvalidRequest(
+                    INVALID_REPEAT_CHOICE.into(),
+                ))
+            }
             (RepeatDecision::ResolveNew, _) => {}
             (RepeatDecision::Reuse | RepeatDecision::RequireChoice, None) => {
                 unreachable!("reuse decisions require an eligible Agent")
@@ -274,11 +282,6 @@ fn existing_choice(agent: &Agent) -> ExistingAgentChoice {
         created_at: agent.created_at.clone(),
         first_message_excerpt,
     }
-}
-
-// formal: no decision — Construct the fixed invalid repeat-choice refusal.
-fn invalid_choice() -> LaunchServiceError {
-    LaunchServiceError::InvalidRequest("repeat choice is not applicable".into())
 }
 
 fn valid_id(value: &str, prefix: &str) -> bool {
