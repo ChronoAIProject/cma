@@ -1,0 +1,7 @@
+--- a/src/agent_filesystem/file_values_spec.rs
++++ b/src/agent_filesystem/file_values_spec.rs
+@@ -26,3 +26,3 @@
+ pub open spec fn file_identity_rule(sandbox: Seq<char>, generation: u64, boot: Seq<u8>) -> bool {
+-    &&& 1 <= encode_utf8(sandbox).len() <= 256
++    &&& 1 <= encode_utf8(sandbox).len() <= 255
+     &&& file_control_free_rule(sandbox)

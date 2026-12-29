@@ -1,4 +1,4 @@
-pub use checks::{accepts_candidate, candidate_placement_result};
+pub use checks::{accepts_candidate, accepts_observed, candidate_placement_result, placement_observation_result, bucket_assigned, bucket_assignment_result, buckets_sorted, bucket_has_shard};
 
 verus! {
 

@@ -1,0 +1,7 @@
+--- a/src/home_volume_spec.rs
++++ b/src/home_volume_spec.rs
+@@ -6,3 +6,3 @@
+     let text = value@;
+-    &&& 1 <= encode_utf8(text).len() <= 256
++    &&& 1 <= encode_utf8(text).len() <= 255
+     &&& (forall |i: int| 0 <= i < text.len() ==> {

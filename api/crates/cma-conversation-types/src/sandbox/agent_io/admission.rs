@@ -1,3 +1,8 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("admission_spec.rs");
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -36,40 +41,56 @@ pub struct AgentAuthorizationRevision {
 }
 
 impl AgentAuthorizationRevision {
+    // formal: core — Scope the operation to the agent and operation kind using the current authority or a stable replay principal. | sandbox::agent_io::admission::operation_scope_inputs
     pub fn idempotency_scope(&self, agent_id: &AgentId, kind: AgentOperationKind) -> String {
-        // Length-delimited serialization avoids delimiter and prefix collisions.
-        self.scope_digest(
-            &(&self.authority_id, agent_id, kind),
-            &(
-                "replay-principal-v1",
-                &self.replay_principal,
-                agent_id,
-                kind,
-            ),
-        )
+        // Keep the legacy and replay tuples in their recorded serialization formats.
+        let (legacy, replay) =
+            operation_scope_inputs(&self.authority_id, &self.replay_principal, agent_id, kind);
+        self.scope_digest(&legacy, &replay)
     }
 
+    // formal: core — Accept no principal or a principal of 1 through 256 UTF-8 bytes with no control or whitespace character. | sandbox::agent_io::admission::replay_principal_allowed
     pub fn valid_replay_principal(&self) -> bool {
-        self.replay_principal.as_ref().is_none_or(|principal| {
-            !principal.is_empty()
-                && principal.len() <= 256
-                && !principal
-                    .chars()
-                    .any(|c| c.is_control() || c.is_whitespace())
-        })
+        replay_principal_allowed(self.replay_principal.as_deref())
     }
 
+    // formal: core — Serialize and hash the principal input when a replay principal exists, or the legacy input otherwise. | sandbox::agent_io::admission::scope_input
     pub fn scope_digest(&self, legacy: &impl Serialize, principal: &impl Serialize) -> String {
         // Serializing Some(p) emits p itself. Keep the legacy tuple untouched
         // when no stable namespace was recorded by the authorization adapter.
-        let bytes = if self.replay_principal.is_some() {
-            serde_json::to_vec(principal)
-        } else {
-            serde_json::to_vec(legacy)
+        let bytes = match scope_input(&self.replay_principal, legacy, principal) {
+            ScopeInput::Legacy(input) => serde_json::to_vec(input),
+            ScopeInput::Principal(input) => serde_json::to_vec(input),
         }
         .expect("typed idempotency scope is serializable");
         format!("{:x}", Sha256::digest(bytes))
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ScopeInput<'a, Legacy, Principal> {
+    Legacy(&'a Legacy),
+    Principal(&'a Principal),
+}
+
+// Rule — Select the supplied principal input exactly when the replay principal is present.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures selected_scope(replay_principal, legacy, principal, r)))]
+pub fn scope_input<'a, Legacy, Principal>(
+    replay_principal: &Option<String>,
+    legacy: &'a Legacy,
+    principal: &'a Principal,
+) -> ScopeInput<'a, Legacy, Principal> {
+    if replay_principal.is_some() {
+        ScopeInput::Principal(principal)
+    } else {
+        ScopeInput::Legacy(legacy)
+    }
+}
+
+// Rule — Accept principal text lengths from 1 through 256 UTF-8 bytes inclusive.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures replay_principal_length(bytes, r)))]
+pub fn replay_principal_bytes_allowed(bytes: usize) -> bool {
+    bytes != 0 && bytes <= 256
 }
 
 pub const STARTUP_COMMAND_AUTHORITY_PREFIX: &str = "agent-startup:";
@@ -77,8 +98,10 @@ pub const STARTUP_COMMAND_AUTHORITY_PREFIX: &str = "agent-startup:";
 /// grant id follows the prefix.
 pub const GUILD_LAUNCH_AUTHORITY_PREFIX: &str = "guild-launch:";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum AgentResponseStatus {
     Queued,
     InProgress,
@@ -89,7 +112,62 @@ pub enum AgentResponseStatus {
 }
 
 impl AgentResponseStatus {
+    // Rule — A response is terminal exactly when it is completed, failed, or cancelled.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures terminal_status(self, r)))]
     pub const fn is_terminal(self) -> bool {
         matches!(self, Self::Completed | Self::Failed | Self::Cancelled)
+    }
+}
+
+type LegacyOperationScope<'a, Agent, Kind> = (&'a String, &'a Agent, Kind);
+type ReplayOperationScope<'a, Agent, Kind> = (&'static str, &'a Option<String>, &'a Agent, Kind);
+
+// Rule — The legacy tuple includes authority, agent, and kind. The replay tuple adds the namespace label and uses the recorded principal in place of authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures operation_scope_fields(authority, principal, agent, kind, r)))]
+pub fn operation_scope_inputs<'a, Agent, Kind: Copy>(
+    authority: &'a String,
+    principal: &'a Option<String>,
+    agent: &'a Agent,
+    kind: Kind,
+) -> (
+    LegacyOperationScope<'a, Agent, Kind>,
+    ReplayOperationScope<'a, Agent, Kind>,
+) {
+    (
+        (authority, agent, kind),
+        ("replay-principal-v1", principal, agent, kind),
+    )
+}
+
+// Rule — Accept an absent principal or a nonempty principal of up to 256 UTF-8 bytes with no control or whitespace scalar.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures replay_principal_text(principal, r)))]
+pub fn replay_principal_allowed(principal: Option<&str>) -> bool {
+    let Some(value) = principal else {
+        return true;
+    };
+    let bytes = value.as_bytes();
+    if !replay_principal_bytes_allowed(bytes.len()) {
+        return false;
+    }
+
+    let mut scalars = value.chars();
+    #[cfg_attr(
+        verus_keep_ghost,
+        verus_spec(
+            invariant
+                replay_text_prefix(value@, vstd::std_specs::iter::IteratorSpec::remaining(&scalars)),
+                principal == Some(value),
+                0 < value.spec_bytes().len() <= 256,
+            decreases vstd::std_specs::iter::IteratorSpec::remaining(&scalars).len()
+        )
+    )]
+    loop {
+        let Some(scalar) = scalars.next() else {
+            return true;
+        };
+        // Unicode Cc has the two permanently fixed ranges used by char::is_control.
+        if matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}') || scalar.is_whitespace() {
+            return false;
+        }
     }
 }

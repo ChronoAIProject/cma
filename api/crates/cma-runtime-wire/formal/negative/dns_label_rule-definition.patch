@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/model_spec.rs
++++ b/src/agent_sandbox/model_spec.rs
+@@ -9,3 +9,3 @@
+ pub open spec fn dns_label_rule(bytes: Seq<u8>) -> bool {
+-    1 <= bytes.len() <= 63
++    1 <= bytes.len() <= 62
+         && lower_alphanumeric(bytes[0])

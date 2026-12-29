@@ -32,12 +32,28 @@ impl PageRequest {
 
 pub(crate) mod validation;
 
-// formal: blocked — Translate either refusal to its public message.
+// formal: core — Translate either refusal to its public message. | paging::page_refusal::paging_refusal_text
 pub(crate) fn page_error(error: validation::PageError) -> crate::CoreError {
-    crate::CoreError::InvalidRequest(match error {
-        validation::PageError::Limit => format!("page limit must be between 1 and {MAX_PAGE_SIZE}"),
-        validation::PageError::Cursor => "page cursor must not be empty".into(),
-    })
+    crate::CoreError::InvalidRequest(page_refusal::paging_refusal_text(error).into())
+}
+
+mod page_refusal {
+    #[cfg(verus_keep_ghost)]
+    use vstd::prelude::*;
+
+    use super::validation::PageError;
+
+    // Keep the static limit refusal in sync with the validation bound.
+    const _: () = assert!(super::MAX_PAGE_SIZE == 200);
+
+    // Rule — Select the exact public text for each paging refusal at the limit of 200.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures super::paging_refusal_message(error, r)))]
+    pub fn paging_refusal_text(error: PageError) -> &'static str {
+        match error {
+            PageError::Limit => "page limit must be between 1 and 200",
+            PageError::Cursor => "page cursor must not be empty",
+        }
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

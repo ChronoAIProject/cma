@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install_selection_spec.rs
++++ b/src/agent_skill_install_selection_spec.rs
+@@ -18,3 +18,3 @@
+         Some(value) => value,
+-        None => 0,
++        None => 1,
+     }

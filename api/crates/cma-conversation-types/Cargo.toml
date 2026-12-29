@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [dependencies]
 cma-types = { workspace = true }
 serde = { workspace = true }
@@ -20,7 +23,7 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Validate conversation inputs and report value errors."
+text = "Define conversation values and validate their inputs. Render external event references for runtime prompts."
 items = [
     "ConversationValueError", "ConversationValueError::InvalidRequest",
     "ConversationValueError::InvalidRequest::0", "sandbox", "sandbox::AgentApprovalDecision",

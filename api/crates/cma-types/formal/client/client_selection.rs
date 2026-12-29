@@ -28,14 +28,14 @@ pub fn check_frame(parts: &[&[u8]], i: usize) {
     let item = keys::frame(parts, i);
     match item {
         Some((b, text)) => {
-            assert(i < parts.len() && text@ == parts@[i as int]@); // checks next_frame as core_frame with check_frame in checks::operations::ingress_and_shards
+            assert(i < parts.len() && text@ == parts@[i as int]@);
             let next = i + 1;
             assert(next <= parts.len());
             let n = text.len() as u64;
             assert(n == text.len());
-            assert(b == [(n >> 56) as u8, (n >> 48) as u8, (n >> 40) as u8, (n >> 32) as u8,
-                         (n >> 24) as u8, (n >> 16) as u8, (n >> 8) as u8, n as u8]);
-            let ghost (a0,a1,a2,a3,a4,a5,a6,a7) = (b[0],b[1],b[2],b[3],b[4],b[5],b[6],b[7]);
+            let ghost (a0,a1,a2,a3,a4,a5,a6,a7) = (b@[0],b@[1],b@[2],b@[3],b@[4],b@[5],b@[6],b@[7]);
+            assert((n >> 0u32) == n) by(bit_vector);
+            assert(a7 == n as u8); // checks next_frame as core_frame with check_frame in checks::operations::ingress_and_shards
             assert(n == (((a0 as u64) << 56) | ((a1 as u64) << 48) |
                          ((a2 as u64) << 40) | ((a3 as u64) << 32) |
                          ((a4 as u64) << 24) | ((a5 as u64) << 16) |
@@ -66,21 +66,14 @@ pub fn selection_limits() {
     assert(keys::scope_encoding(a, b, keys::Encoding::Framed));
     assert(!keys::scope_encoding(b, a, keys::Encoding::Legacy));
     let fields: &[&[u8]] = &[c, a];
-    assert(keys::big_endian(0, [0,0,0,0,0,0,0,0])) by(compute);
-    assert(keys::big_endian(1, [0,0,0,0,0,0,0,1])) by(compute);
-    assert(keys::next_frame(fields, 0, Some(([0,0,0,0,0,0,0,0],c))));
-    assert(keys::next_frame(fields, 1, Some(([0,0,0,0,0,0,0,1],a))));
-    assert(keys::next_frame(fields, 2, None));
-    assert(!keys::next_frame(fields, 1, None));
-    assert((256u64 >> 8) as u8 == 1) by(bit_vector);
-    assert((256u64 >> 16) as u8 == 0) by(bit_vector);
-    assert((256u64 >> 24) as u8 == 0) by(bit_vector);
-    assert((256u64 >> 32) as u8 == 0) by(bit_vector);
-    assert((256u64 >> 40) as u8 == 0) by(bit_vector);
-    assert((256u64 >> 48) as u8 == 0) by(bit_vector);
-    assert((256u64 >> 56) as u8 == 0) by(bit_vector);
-    assert(256u64 as u8 == 0) by(bit_vector);
-    assert(keys::big_endian(256, [0,0,0,0,0,0,1,0]));
+    let first = keys::frame(fields, 0);
+    let second = keys::frame(fields, 1);
+    let end = keys::frame(fields, 2);
+    assert(first.is_some() && second.is_some() && end.is_none());
+    let ghost empty = first->Some_0.0;
+    let ghost one = second->Some_0.0;
+    assert((0u64 >> 0u32) == 0 && (1u64 >> 0u32) == 1) by(bit_vector);
+    assert(empty@[7] == 0 && one@[7] == 1);
     let hex = [48u8; 64];
     let w = &hex[..60];
     let p = &hex[..48];

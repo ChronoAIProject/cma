@@ -1,0 +1,7 @@
+--- a/src/sandbox/agent_io/command_spec.rs
++++ b/src/sandbox/agent_io/command_spec.rs
+@@ -7,3 +7,3 @@
+             AgentInputOrder::AfterTurn { turn_sequence: dispatched }) =>
+-            dispatched == Some(reserved),
++            dispatched.is_none() || dispatched == Some(reserved),
+         (AgentInputOrder::AfterLatestTurn { .. }, _) => false,

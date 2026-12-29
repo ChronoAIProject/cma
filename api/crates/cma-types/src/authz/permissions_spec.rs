@@ -7,25 +7,10 @@ impl vstd::std_specs::cmp::PartialEqSpecImpl for Capability {
 // Bit positions are the declared capability order. Start at zero. Each
 // step sets exactly the named bit and preserves every unrelated bit.
 pub open spec fn bit_for(item: Capability) -> u32 {
-    match item {
-        CreateSandbox => 1,
-        UseOwnSandboxes => 2,
-        DeleteOwnSandbox => 4,
-        ManageOwnProfiles => 8,
-        ManageOwnBots => 16,
-        PublishTriggers => 32,
-        LaunchTriggers => 64,
-        ReadAllSandboxes => 128,
-        ControlAnySandbox => 256,
-        ReadRuntimeInventory => 512,
-        ReadEventLog => 1024,
-        ReadActivityLog => 2048,
-        ReadUserDirectory => 4096,
-        ConfigurePlatform => 8192,
-        ManageGatewayRecords => 16384,
-        ManageProviderBindings => 32768,
-        UseBindingConversations => 65536,
-    }
+    seq![
+        1u32, 2u32, 4u32, 8u32, 16u32, 32u32, 64u32, 128u32, 256u32,
+        512u32, 1024u32, 2048u32, 4096u32, 8192u32, 16384u32, 32768u32, 65536u32,
+    ][item as u32 as int]
 }
 
 pub open spec fn added(mask: u32, item: Capability, result: u32) -> bool {

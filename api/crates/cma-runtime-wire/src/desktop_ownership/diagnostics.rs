@@ -1,6 +1,7 @@
 use http::HeaderMap;
 use uuid::Uuid;
 pub const ATTEMPT_HEADER: &str = "x-cma-desktop-attempt";
+// formal: blocked — Require one textual 36-byte header and a UUID whose version field is four. | library conversion | The HTTP and UUID parsing projections are unproved.
 pub fn from_headers(headers: &HeaderMap) -> Option<Uuid> {
     let mut values = headers.get_all(ATTEMPT_HEADER).iter();
     let value = values.next()?.to_str().ok()?;

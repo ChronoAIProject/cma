@@ -422,3 +422,54 @@ fn native_pool_writes_keep_namespace_and_resource_boundaries() {
         assert_eq!(native_pool_write(&request), expected, "{uri}");
     }
 }
+
+#[tokio::test]
+async fn native_retry_layer_preserves_single_dispatch_and_other_retries() {
+    use cma_sandbox_adapter::{native_retry_layer, SingleCreateDispatch};
+    use http::{Response, StatusCode};
+    use kube::client::Body;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    use tower::{service_fn, BoxError, Layer, ServiceExt};
+
+    let claim = "/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/test/sandboxclaims";
+    let sandbox = "/apis/agents.x-k8s.io/v1beta1/namespaces/test/sandboxes";
+    for (method, uri, marked, failure, expected_status, expected_calls) in [
+        (Method::POST, sandbox, true, 503, 503, 1),
+        (Method::PATCH, claim, false, 503, 503, 1),
+        (Method::POST, claim, true, 503, 503, 1),
+        (Method::PATCH, sandbox, false, 503, 200, 2),
+        (Method::GET, claim, false, 503, 200, 2),
+        (Method::PATCH, sandbox, false, 409, 409, 1),
+    ] {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let observed = calls.clone();
+        let transport = service_fn(move |_request: Request<Body>| {
+            let index = observed.fetch_add(1, Ordering::SeqCst);
+            async move {
+                let status = if index == 0 { failure } else { 200 };
+                Ok::<_, BoxError>(Response::builder().status(status).body(()).unwrap())
+            }
+        });
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .body(Body::from(b"{}".to_vec()))
+            .unwrap();
+        if marked {
+            request.extensions_mut().insert(SingleCreateDispatch);
+        }
+        let response = native_retry_layer()
+            .layer(transport)
+            .oneshot(request)
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::from_u16(expected_status).unwrap()
+        );
+        assert_eq!(calls.load(Ordering::SeqCst), expected_calls);
+    }
+}
