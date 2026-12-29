@@ -1,0 +1,71 @@
+use cma_operation_runner::ownership::*;
+
+verus! {
+
+pub fn check_owner_identity(admitted: OwnerIdentity<'_>, observed: OwnerIdentity<'_>) {
+    let wrong = same_owner(
+        OwnerIdentity { protocol: 1, ..admitted },
+        OwnerIdentity { protocol: 2, ..admitted },
+    );
+    assert(!wrong); // checks owner_identity_result with check_owner_identity in ownership::receipt_requires_exact_owner_before_deadline
+    let exact = same_owner(admitted, admitted);
+    assert(exact);
+    let recognized = same_owner(admitted, observed);
+    assert(recognized ==> admitted.protocol == observed.protocol);
+    assert(recognized ==> admitted.agent_id@ == observed.agent_id@);
+    assert(recognized ==> admitted.instance_id@ == observed.instance_id@);
+    assert(recognized ==> admitted.epoch == observed.epoch);
+}
+
+pub fn check_renewal_receipt(owner: OwnerIdentity<'_>, observed: OwnerIdentity<'_>, expiry: i64) {
+    let admitted = OwnerIdentity { epoch: 2, ..owner };
+    let stale = OwnerIdentity { epoch: 1, ..owner };
+    let both_invalid = renewal_receipt(admitted, stale, 0);
+    assert(both_invalid is WrongOwner); // checks renewal_receipt_result with check_renewal_receipt in ownership::receipt_requires_exact_owner_before_deadline
+    let deadline_invalid = renewal_receipt(admitted, admitted, 0);
+    assert(deadline_invalid is InvalidDeadline);
+    let accepted = renewal_receipt(admitted, admitted, 1);
+    assert(accepted is Accepted);
+    let decision = renewal_receipt(owner, observed, expiry);
+    assert(decision is Accepted ==> expiry > 0 && owner.epoch == observed.epoch);
+    assert(decision is Accepted ==> owner.instance_id@ == observed.instance_id@);
+}
+
+pub fn check_renewal_admission(current: bool, retained: Option<bool>) {
+    let refused = renewal_admission(false, Some(true));
+    assert(refused is Refuse); // checks renewal_admission_result with check_renewal_admission in ownership::admission_reuses_only_when_authority_is_current
+    let start = renewal_admission(true, None);
+    assert(start is Start);
+    let reuse = renewal_admission(true, Some(false));
+    assert(reuse is Reuse);
+    let replace = renewal_admission(true, Some(true));
+    assert(replace is Replace);
+    let decision = renewal_admission(current, retained);
+    assert(!current ==> decision is Refuse);
+    assert(decision is Replace ==> retained == Some(true));
+    assert(decision is Start ==> retained is None);
+}
+
+pub fn check_renewal_lifetime(sample_ms: i64, expires_ms: i64) {
+    let at_cutoff = renewal_lifetime_ms(100, 100);
+    assert(at_cutoff is None); // checks renewal_lifetime_result with check_renewal_lifetime in ownership::lifetime_requires_positive_representable_difference
+    let positive = renewal_lifetime_ms(99, 100);
+    assert(positive == Some(1));
+    let observed = renewal_lifetime_ms(sample_ms, expires_ms);
+    assert(observed matches Some(lifetime) ==> lifetime > 0 && lifetime <= i64::MAX as u64);
+    assert(observed matches Some(lifetime) ==> sample_ms as int + lifetime as int == expires_ms as int);
+}
+
+pub fn check_local_renewal<Deadline>(current: bool, supplied: Option<Deadline>) {
+    let terminal = local_renewal(false, Some(101u64));
+    assert(terminal is Preserve); // checks local_renewal_result with check_local_renewal in ownership::local_renewal_preserves_terminal_authority
+    let live = local_renewal(true, Some(101u64));
+    assert(live == LocalRenewal::SetDeadline(101u64));
+    let due = local_renewal::<u64>(true, None);
+    assert(due is Revoke);
+    let decision = local_renewal(current, supplied);
+    assert(!current ==> decision is Preserve);
+    assert(decision matches LocalRenewal::SetDeadline(deadline) ==> supplied == Some(deadline));
+}
+
+}

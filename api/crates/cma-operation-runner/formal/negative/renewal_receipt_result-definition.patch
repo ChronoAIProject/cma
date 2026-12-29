@@ -1,0 +1,9 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -13,4 +13,4 @@
+     let exact_owner = owner_identity_result(admitted, received, true);
+-    &&& (result is WrongOwner <==> !exact_owner)
+-    &&& (result is InvalidDeadline <==> exact_owner && expires_at_ms <= 0)
++    &&& (result is WrongOwner <==> !exact_owner && expires_at_ms > 0)
++    &&& (result is InvalidDeadline <==> expires_at_ms <= 0)
+     &&& (result is Accepted <==> exact_owner && expires_at_ms > 0)

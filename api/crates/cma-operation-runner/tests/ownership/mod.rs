@@ -1,0 +1,89 @@
+use cma_operation_runner::ownership::{
+    local_renewal, renewal_admission, renewal_lifetime_ms, renewal_receipt, same_owner,
+    LocalRenewal, OwnerIdentity, RenewalAdmission, RenewalReceipt,
+};
+
+#[test]
+fn receipt_requires_exact_owner_before_deadline() {
+    let owner = OwnerIdentity {
+        agent_id: "agent-a",
+        instance_id: "member-a",
+        epoch: 2,
+        protocol: 1,
+    };
+    for changed in [
+        OwnerIdentity {
+            agent_id: "agent-b",
+            ..owner
+        },
+        OwnerIdentity {
+            instance_id: "member-b",
+            ..owner
+        },
+        OwnerIdentity { epoch: 1, ..owner },
+        OwnerIdentity {
+            protocol: 2,
+            ..owner
+        },
+    ] {
+        assert!(!same_owner(owner, changed));
+        assert_eq!(
+            renewal_receipt(owner, changed, 0),
+            RenewalReceipt::WrongOwner
+        );
+        assert_eq!(
+            renewal_receipt(owner, changed, 1),
+            RenewalReceipt::WrongOwner
+        );
+    }
+    assert!(same_owner(owner, owner));
+    assert_eq!(
+        renewal_receipt(owner, owner, -1),
+        RenewalReceipt::InvalidDeadline
+    );
+    assert_eq!(
+        renewal_receipt(owner, owner, 0),
+        RenewalReceipt::InvalidDeadline
+    );
+    assert_eq!(renewal_receipt(owner, owner, 1), RenewalReceipt::Accepted);
+}
+
+#[test]
+fn admission_reuses_only_when_authority_is_current() {
+    for retained in [None, Some(false), Some(true)] {
+        assert_eq!(renewal_admission(false, retained), RenewalAdmission::Refuse);
+    }
+    assert_eq!(renewal_admission(true, None), RenewalAdmission::Start);
+    assert_eq!(
+        renewal_admission(true, Some(false)),
+        RenewalAdmission::Reuse
+    );
+    assert_eq!(
+        renewal_admission(true, Some(true)),
+        RenewalAdmission::Replace
+    );
+}
+
+#[test]
+fn lifetime_requires_positive_representable_difference() {
+    assert_eq!(renewal_lifetime_ms(99, 100), Some(1));
+    assert_eq!(renewal_lifetime_ms(100, 100), None);
+    assert_eq!(renewal_lifetime_ms(101, 100), None);
+    assert_eq!(
+        renewal_lifetime_ms(i64::MIN, -1),
+        Some(9_223_372_036_854_775_807)
+    );
+    assert_eq!(renewal_lifetime_ms(i64::MIN, 0), None);
+    assert_eq!(renewal_lifetime_ms(i64::MAX, i64::MIN), None);
+}
+
+#[test]
+fn local_renewal_preserves_terminal_authority() {
+    assert_eq!(local_renewal(false, Some(101)), LocalRenewal::Preserve);
+    assert_eq!(local_renewal::<u64>(false, None), LocalRenewal::Preserve);
+    assert_eq!(
+        local_renewal(true, Some(101)),
+        LocalRenewal::SetDeadline(101)
+    );
+    assert_eq!(local_renewal::<u64>(true, None), LocalRenewal::Revoke);
+}

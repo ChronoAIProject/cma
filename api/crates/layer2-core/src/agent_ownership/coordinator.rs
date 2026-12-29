@@ -464,24 +464,24 @@ impl OwnershipCoordinator {
     }
 }
 
+// formal: blocked — The legacy AgentId-bearing token is borrowed into the runner identity. | active_stale_protocol_invalid_token_and_deadline_errors_are_fatal
 fn require_same_token(
     token: &OwnershipToken,
     lease: &OwnershipLease,
 ) -> Result<(), OwnershipError> {
-    if token == &lease.token {
+    if cma_operation_runner::ownership::same_owner(token.identity(), lease.token.identity()) {
         Ok(())
     } else {
         Err(OwnershipError::Stale)
     }
 }
 
+// formal: blocked — Tokio Instant applies the verified store lifetime and observes the local cutoff. | ownership_deadline_rejects_zero_overflow_and_elapsed_local_time
 fn deadline(started: Instant, now_ms: i64, expires_ms: i64) -> Result<Instant, OwnershipError> {
-    let remaining = expires_ms
-        .checked_sub(now_ms)
-        .filter(|remaining| *remaining > 0)
+    let remaining = cma_operation_runner::ownership::renewal_lifetime_ms(now_ms, expires_ms)
         .ok_or(OwnershipError::Stale)?;
     let until = started
-        .checked_add(Duration::from_millis(remaining as u64))
+        .checked_add(Duration::from_millis(remaining))
         .ok_or(OwnershipError::Stale)?;
     if until <= Instant::now() {
         Err(OwnershipError::Stale)

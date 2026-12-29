@@ -223,13 +223,44 @@ items = [
     "fenced_timeout::rollback_target_is_quiescent",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate Agent owner renewal evidence and choose the retained write and local deadline."
+items = [
+    "ownership",
+    "ownership::LocalRenewal",
+    "ownership::LocalRenewal::Preserve",
+    "ownership::LocalRenewal::Revoke",
+    "ownership::LocalRenewal::SetDeadline",
+    "ownership::LocalRenewal::SetDeadline::0",
+    "ownership::OwnerIdentity",
+    "ownership::OwnerIdentity::agent_id",
+    "ownership::OwnerIdentity::epoch",
+    "ownership::OwnerIdentity::instance_id",
+    "ownership::OwnerIdentity::protocol",
+    "ownership::RenewalAdmission",
+    "ownership::RenewalAdmission::Refuse",
+    "ownership::RenewalAdmission::Replace",
+    "ownership::RenewalAdmission::Reuse",
+    "ownership::RenewalAdmission::Start",
+    "ownership::RenewalReceipt",
+    "ownership::RenewalReceipt::Accepted",
+    "ownership::RenewalReceipt::InvalidDeadline",
+    "ownership::RenewalReceipt::WrongOwner",
+    "ownership::local_renewal",
+    "ownership::renewal_admission",
+    "ownership::renewal_lifetime_ms",
+    "ownership::renewal_receipt",
+    "ownership::same_owner",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "The caller owns decoding, clocks, lease constructors, runtime effects, and transactional writes."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "The Workspace writers supply custody facts. The Workspace and Sandbox workers supply effect and rollback evidence."
+text = "The Workspace writers supply custody facts. The Workspace and Sandbox workers supply effect and rollback evidence. The Agent ownership coordinator supplies renewal evidence."
 crates = ["layer2-core", "cma"]
 
 [[package.metadata.cma.use_when]]

@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::sync::{atomic::AtomicBool, Arc};
 
+use cma_operation_runner::ownership::{local_renewal, LocalRenewal};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -183,19 +184,22 @@ impl Authority {
         until > Instant::now() + std::time::Duration::from_millis(super::HEARTBEAT_INTERVAL_MS)
     }
 
+    // formal: blocked — The Tokio clock and watch sender sample and apply the local renewal. | local_renewal_cannot_revive_expired_or_revoked_authority
     pub fn renew_until(&self, next: Instant) -> Result<(), OwnershipError> {
         let mut renewed = false;
         self.validity.send_modify(|state| {
             let now = Instant::now();
             state.observe(now);
-            if state.deadline().is_some() && now < next {
-                *state = Validity::Live {
-                    until: next,
-                    heartbeat_mark: None,
-                };
-                renewed = true;
-            } else {
-                state.revoke(now, "renewal_deadline");
+            match local_renewal(state.deadline().is_some(), (now < next).then_some(next)) {
+                LocalRenewal::SetDeadline(until) => {
+                    *state = Validity::Live {
+                        until,
+                        heartbeat_mark: None,
+                    };
+                    renewed = true;
+                }
+                LocalRenewal::Revoke => state.revoke(now, "renewal_deadline"),
+                LocalRenewal::Preserve => (),
             }
         });
         if renewed {

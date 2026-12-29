@@ -75,3 +75,5 @@ include!("workspace_client.rs");
 include!("removal_client.rs");
 
 include!("fenced_timeout_client.rs");
+
+include!("ownership_client.rs");

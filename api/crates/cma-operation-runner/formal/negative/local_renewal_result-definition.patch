@@ -1,0 +1,10 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -38,5 +38,5 @@
+ ) -> bool {
+-    &&& (result is Preserve <==> !live)
++    &&& (result is Preserve <==> !live && future_deadline is None)
+     &&& (result is Revoke <==> live && future_deadline is None)
+-    &&& (result is SetDeadline <==> live && future_deadline is Some)
++    &&& (result is SetDeadline <==> future_deadline is Some)
+     &&& (result matches LocalRenewal::SetDeadline(deadline) ==> future_deadline == Some(deadline))

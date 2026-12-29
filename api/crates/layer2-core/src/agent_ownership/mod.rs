@@ -73,6 +73,18 @@ pub struct OwnershipToken {
     pub protocol: u32,
 }
 
+impl OwnershipToken {
+    // formal: no decision — Borrow the four stored owner fields, viewing AgentId as text.
+    fn identity(&self) -> cma_operation_runner::ownership::OwnerIdentity<'_> {
+        cma_operation_runner::ownership::OwnerIdentity {
+            agent_id: self.agent_id.as_str(),
+            instance_id: &self.instance_id,
+            epoch: self.epoch,
+            protocol: self.protocol,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OwnershipLease {
     pub token: OwnershipToken,

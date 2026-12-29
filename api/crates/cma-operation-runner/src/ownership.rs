@@ -1,0 +1,106 @@
+//! Admission and renewal decisions for an exact Agent owner.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("ownership_spec.rs");
+
+/// Identity carried by an admitted owner and by a renewed lease.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnerIdentity<'a> {
+    pub agent_id: &'a str,
+    pub instance_id: &'a str,
+    pub epoch: u64,
+    pub protocol: u32,
+}
+
+// Rule — A renewal refers to the admitted owner only when all four identity fields agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_identity_result(admitted, received, result)))]
+pub fn same_owner(admitted: OwnerIdentity<'_>, received: OwnerIdentity<'_>) -> bool {
+    admitted.agent_id == received.agent_id
+        && admitted.instance_id == received.instance_id
+        && admitted.epoch == received.epoch
+        && admitted.protocol == received.protocol
+}
+
+/// Validation result for the acknowledged store write.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenewalReceipt {
+    WrongOwner,
+    InvalidDeadline,
+    Accepted,
+}
+
+// Rule — A different owner is refused first. The admitted owner needs a positive absolute expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_receipt_result(admitted, received, expires_at_ms, result)))]
+pub fn renewal_receipt(
+    admitted: OwnerIdentity<'_>,
+    received: OwnerIdentity<'_>,
+    expires_at_ms: i64,
+) -> RenewalReceipt {
+    if !same_owner(admitted, received) {
+        RenewalReceipt::WrongOwner
+    } else if expires_at_ms <= 0 {
+        RenewalReceipt::InvalidDeadline
+    } else {
+        RenewalReceipt::Accepted
+    }
+}
+
+/// Which write to retain under the renewal slot lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenewalAdmission {
+    Refuse,
+    Start,
+    Reuse,
+    Replace,
+}
+
+/// A retained write is `Some(true)` only after its exact renewal receipt is validated.
+// Rule — Only current authority admits a write. A valid completed renewal can be replaced. Any other retained write must be reused.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_admission_result(current, retained, result)))]
+pub fn renewal_admission(current: bool, retained: Option<bool>) -> RenewalAdmission {
+    match (current, retained) {
+        (false, _) => RenewalAdmission::Refuse,
+        (true, None) => RenewalAdmission::Start,
+        (true, Some(false)) => RenewalAdmission::Reuse,
+        (true, Some(true)) => RenewalAdmission::Replace,
+    }
+}
+
+// Rule — A store expiry must leave a positive lifetime expressible in the existing signed millisecond range.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures renewal_lifetime_result(sample_ms, expires_ms, result)))]
+pub fn renewal_lifetime_ms(sample_ms: i64, expires_ms: i64) -> Option<u64> {
+    let delta = i128::from(expires_ms) - i128::from(sample_ms);
+    if delta > 0 && delta <= i128::from(i64::MAX) {
+        Some(delta as u64)
+    } else {
+        None
+    }
+}
+
+/// Local action after observing the previous lease at the sampled time.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocalRenewal<Deadline> {
+    Preserve,
+    Revoke,
+    SetDeadline(Deadline),
+}
+
+/// The caller supplies a deadline only if it is strictly after the observation.
+// Rule — An expired or terminal owner stays unchanged. A live owner takes the supplied future deadline or is revoked when that deadline is absent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures local_renewal_result(live, future_deadline, result)))]
+pub fn local_renewal<Deadline>(
+    live: bool,
+    future_deadline: Option<Deadline>,
+) -> LocalRenewal<Deadline> {
+    match (live, future_deadline) {
+        (false, _) => LocalRenewal::Preserve,
+        (true, None) => LocalRenewal::Revoke,
+        (true, Some(next)) => LocalRenewal::SetDeadline(next),
+    }
+}
