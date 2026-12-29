@@ -1,0 +1,7 @@
+--- a/src/profile_sources.rs
++++ b/src/profile_sources.rs
+@@ -42,3 +42,3 @@
+         ("event_worker_profile_revisions", Some("owner"), worker),
+-        ("platform_settings", None, vec!["settings.defaults"]),
++        ("platform_settings", Some("owner"), vec!["settings.defaults"]),
+     ]

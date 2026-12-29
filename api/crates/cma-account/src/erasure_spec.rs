@@ -162,4 +162,18 @@ pub open spec fn channel_marker_fields_rule(result: Seq<&str>) -> bool {
     ]
 }
 
+pub open spec fn purge_qualification_rule(sealed: bool, legacy_credentials_owed: Option<bool>, result: PurgeQualification) -> bool {
+    &&& (result == PurgeQualification::ReadLegacyCredentialCustody <==> !sealed && legacy_credentials_owed.is_none())
+    &&& (result == PurgeQualification::Blocked <==> !sealed && legacy_credentials_owed == Some(true))
+}
+
+pub open spec fn retirement_credentials_rule(owed: bool, issuance_fence: Option<i64>, result: RetirementCredentials) -> bool {
+    &&& (result == RetirementCredentials::CheckOtherDebts <==> !owed)
+    &&& (result == RetirementCredentials::ReadLateKey <==> owed && issuance_fence.is_some() && issuance_fence->Some_0 > 0)
+}
+
+pub open spec fn completion_digest_segments_rule(id: &str, committed_at: &str, evidence: &str, result: Seq<&str>) -> bool {
+    result =~= seq!["account-erasure-drain-completion-v1\0", id, "\0", committed_at, "\0", evidence]
+}
+
 }

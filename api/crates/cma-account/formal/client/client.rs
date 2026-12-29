@@ -1,4 +1,5 @@
 use cma_account::erasure::*;
+use cma_account::profile_sources::sources;
 use vstd::prelude::*;
 
 verus! {
@@ -264,6 +265,34 @@ pub fn the_final_channel_marker_alone_holds_removal() {
 pub fn channel_exclusion_carries_every_retention_field() {
     let fields = channel_marker_fields();
     assert(fields@ == seq!["channel_creation", "channel_provisioning", "channel_home_provenance", "channel_home_prepare_evidence", "channel_retirement", "channel_storage_retention", "channel_history_seal", "channel_retirement_finalization"]); // checks channel_marker_fields_rule as channel-marker-fields with channel_exclusion_carries_every_retention_field in channel_markers_hold_removal_even_when_null
+}
+
+pub fn profile_source_plan_pins_platform_defaults_and_worker_revisions() {
+    let plan = sources();
+    assert(plan@.len() == 9 && plan@[8].0 == "platform_settings" && plan@[8].1.is_none() && plan@[8].2@ == seq!["settings.defaults"] && plan@[7].0 == "event_worker_profile_revisions" && plan@[7].2@[5] == "record.profiles.agent"); // checks profile_sources_rule as profile-sources with profile_source_plan_pins_platform_defaults_and_worker_revisions in profile_reference_scan_has_exact_sources
+}
+
+pub fn legacy_credentials_are_checked_before_purge_qualification() {
+    let sealed = plan_purge_qualification(true, None);
+    let legacy = plan_purge_qualification(false, None);
+    let held = plan_purge_qualification(false, Some(true));
+    let released = plan_purge_qualification(false, Some(false));
+    assert(sealed == PurgeQualification::QualifyRetirement && legacy == PurgeQualification::ReadLegacyCredentialCustody && held == PurgeQualification::Blocked && released == PurgeQualification::QualifyRetirement); // checks purge_qualification_rule as purge-qualification with legacy_credentials_are_checked_before_purge_qualification in retirement_qualification_orders_credential_evidence
+}
+
+pub fn unsettled_retirement_credentials_need_a_positive_fence() {
+    let ready = plan_retirement_credentials(false, None);
+    let missing = plan_retirement_credentials(true, None);
+    let zero = plan_retirement_credentials(true, Some(0));
+    let one = plan_retirement_credentials(true, Some(1));
+    assert(ready == RetirementCredentials::CheckOtherDebts && missing == RetirementCredentials::Blocked && zero == RetirementCredentials::Blocked && one == RetirementCredentials::ReadLateKey); // checks retirement_credentials_rule as retirement-credentials with unsettled_retirement_credentials_need_a_positive_fence in retirement_qualification_orders_credential_evidence
+}
+
+pub fn digest_binding_includes_the_commit_time_in_its_own_segment(id: &str, committed: &str, evidence: &str) {
+    let segments = completion_digest_segments(id, committed, evidence);
+    assert(segments@ == seq!["account-erasure-drain-completion-v1\0", id, "\0", committed, "\0", evidence]); // checks completion_digest_segments_rule as completion-digest-segments with digest_binding_includes_the_commit_time_in_its_own_segment in completion_digest_preserves_wire_framing
+    let literal = completion_digest_segments("receipt", "time", "payload");
+    assert(literal@[1] == "receipt" && literal@[3] == "time" && literal@[5] == "payload");
 }
 
 }

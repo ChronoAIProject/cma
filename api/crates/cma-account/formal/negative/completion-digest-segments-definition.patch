@@ -1,0 +1,7 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -175,3 +175,3 @@
+ pub open spec fn completion_digest_segments_rule(id: &str, committed_at: &str, evidence: &str, result: Seq<&str>) -> bool {
+-    result =~= seq!["account-erasure-drain-completion-v1\0", id, "\0", committed_at, "\0", evidence]
++    result.update(3, committed_at) =~= seq!["account-erasure-drain-completion-v1\0", id, "\0", committed_at, "\0", evidence]
+ }

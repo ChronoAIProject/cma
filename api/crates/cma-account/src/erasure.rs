@@ -414,3 +414,70 @@ pub fn channel_marker_fields() -> [&'static str; 8] {
         "channel_retirement_finalization",
     ]
 }
+
+/// Next qualification action for a purge candidate.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum PurgeQualification {
+    QualifyRetirement,
+    ReadLegacyCredentialCustody,
+    Blocked,
+}
+
+/// Sealed retirement uses native qualification. Legacy rows first need cleared credentials.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures purge_qualification_rule(sealed, legacy_credentials_owed, result)))]
+pub fn plan_purge_qualification(
+    sealed: bool,
+    legacy_credentials_owed: Option<bool>,
+) -> PurgeQualification {
+    if sealed {
+        return PurgeQualification::QualifyRetirement;
+    }
+    match legacy_credentials_owed {
+        None => PurgeQualification::ReadLegacyCredentialCustody,
+        Some(true) => PurgeQualification::Blocked,
+        Some(false) => PurgeQualification::QualifyRetirement,
+    }
+}
+
+/// Order late credential discovery before supplemental scheduling.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum RetirementCredentials {
+    CheckOtherDebts,
+    ReadLateKey,
+    Blocked,
+}
+
+/// A pending credential can be deferred only under a positive issuance fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retirement_credentials_rule(owed, issuance_fence, result)))]
+pub fn plan_retirement_credentials(
+    owed: bool,
+    issuance_fence: Option<i64>,
+) -> RetirementCredentials {
+    if !owed {
+        return RetirementCredentials::CheckOtherDebts;
+    }
+    if matches!(issuance_fence, Some(fence) if fence > 0) {
+        RetirementCredentials::ReadLateKey
+    } else {
+        RetirementCredentials::Blocked
+    }
+}
+
+/// The completion digest binds the versioned domain, receipt, commit time and body.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures completion_digest_segments_rule(id, committed_at, evidence, result@)))]
+pub fn completion_digest_segments<'a>(
+    id: &'a str,
+    committed_at: &'a str,
+    evidence: &'a str,
+) -> [&'a str; 6] {
+    [
+        "account-erasure-drain-completion-v1\0",
+        id,
+        "\0",
+        committed_at,
+        "\0",
+        evidence,
+    ]
+}

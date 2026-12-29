@@ -500,6 +500,105 @@ fn channel_markers_hold_removal_even_when_null() {
     }
 }
 
+#[test]
+fn profile_reference_scan_has_exact_sources() {
+    use cma_account::profile_sources::sources;
+    let profile = vec!["record.profile"];
+    let worker = vec![
+        "record.source.sandbox_profile",
+        "record.source.workspace_profile",
+        "record.source.agent_profile",
+        "record.profiles.sandbox",
+        "record.profiles.workspace",
+        "record.profiles.agent",
+    ];
+    assert_eq!(
+        sources(),
+        vec![
+            ("sandboxes", Some("owner"), profile.clone()),
+            ("workspaces", Some("owner"), profile.clone()),
+            ("agents", Some("owner"), profile),
+            (
+                "bots",
+                Some("owner"),
+                vec![
+                    "bot.profiles.sandbox",
+                    "bot.profiles.workspace",
+                    "bot.profiles.agent"
+                ],
+            ),
+            (
+                "trigger_definitions",
+                Some("owner"),
+                vec!["record.draft.target", "record.revisions.content.target"],
+            ),
+            (
+                "trigger_definition_revisions",
+                Some("owner"),
+                vec!["record.content.target"],
+            ),
+            ("event_worker_profiles", Some("owner"), worker.clone()),
+            ("event_worker_profile_revisions", Some("owner"), worker),
+            ("platform_settings", None, vec!["settings.defaults"]),
+        ],
+    );
+}
+
+#[test]
+fn retirement_qualification_orders_credential_evidence() {
+    use cma_account::erasure::{
+        plan_purge_qualification, plan_retirement_credentials, PurgeQualification,
+        RetirementCredentials,
+    };
+    assert_eq!(
+        plan_purge_qualification(true, Some(true)),
+        PurgeQualification::QualifyRetirement,
+    );
+    assert_eq!(
+        plan_purge_qualification(false, None),
+        PurgeQualification::ReadLegacyCredentialCustody,
+    );
+    assert_eq!(
+        plan_purge_qualification(false, Some(true)),
+        PurgeQualification::Blocked,
+    );
+    assert_eq!(
+        plan_purge_qualification(false, Some(false)),
+        PurgeQualification::QualifyRetirement,
+    );
+    assert_eq!(
+        plan_retirement_credentials(false, None),
+        RetirementCredentials::CheckOtherDebts,
+    );
+    for fence in [None, Some(-1), Some(0)] {
+        assert_eq!(
+            plan_retirement_credentials(true, fence),
+            RetirementCredentials::Blocked,
+        );
+    }
+    assert_eq!(
+        plan_retirement_credentials(true, Some(1)),
+        RetirementCredentials::ReadLateKey,
+    );
+}
+
+#[test]
+fn completion_digest_preserves_wire_framing() {
+    use cma_account::receipts::completion_sha256;
+    let id = "acd_0123456789abcdef0123456789abcdef";
+    let at = "2026-01-01T00:00:00Z";
+    let evidence = r#"{"ok":true}"#;
+    let digest = completion_sha256(id, at, evidence);
+    assert_eq!(
+        digest,
+        "ecabf30cdc395e20be53ca34b8c066d79a9ac395f644d2a5f1555c5e5d4d5c1e",
+    );
+    assert_ne!(
+        completion_sha256(id, "2026-01-01T00:00:01Z", evidence),
+        digest,
+    );
+}
+
 #[tokio::test]
 async fn worker_steps_persist_the_observed_whole_second() {
     use cma_account::deletion::{
