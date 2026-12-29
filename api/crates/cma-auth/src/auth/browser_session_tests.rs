@@ -26,6 +26,7 @@ fn login(expired: bool) -> BrowserLogin {
 }
 fn auth(store: Arc<dyn AuthStore>, joined: bool) -> Arc<AuthState> {
     AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: "http://127.0.0.1:1".into(),
             client_id: "fixture".into(),

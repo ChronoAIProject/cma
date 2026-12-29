@@ -9,14 +9,11 @@ use axum::{
     middleware::Next,
     response::Response,
 };
-use layer1_public::{
-    rest::creation_outcomes::{problem, AuthorizedLookup},
-    AuthenticatedSubject,
-};
 use layer2_core::{Authorization, Capability, SubjectId};
 
 use super::{
     cookie_authorization,
+    http_projection::{IdentityMarker, Refusal},
     nyxid_proxy::{self, jwt},
     persistence::SubjectAuthState,
     AuthMode, AuthState, AUTH_COOKIE, AUTH_COOKIE_DOMAIN,
@@ -182,6 +179,7 @@ impl AuthState {
     }
 }
 
+// formal: open — Resolve and recheck authority before projecting creation lookup outcomes. | creation_lookup_auth
 pub(super) async fn attach(auth: &Arc<AuthState>, mut request: Request, next: Next) -> Response {
     let outcome = tokio::time::timeout(std::time::Duration::from_secs(2), async {
         if request
@@ -200,12 +198,14 @@ pub(super) async fn attach(auth: &Arc<AuthState>, mut request: Request, next: Ne
         })
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        request
-            .extensions_mut()
-            .insert(AuthenticatedSubject(authority.owner.subject.clone()));
-        request
-            .extensions_mut()
-            .insert(AuthorizedLookup(authority.owner.subject.clone()));
+        auth.http_projection.attach(
+            request.extensions_mut(),
+            IdentityMarker::Subject(authority.owner.subject.clone()),
+        );
+        auth.http_projection.attach(
+            request.extensions_mut(),
+            IdentityMarker::CreationLookup(authority.owner.subject.clone()),
+        );
         let response = next.run(request).await;
         if response.status().is_success() || response.status() == StatusCode::CONFLICT {
             auth.check_creation_standing(&authority).await?;
@@ -215,8 +215,12 @@ pub(super) async fn attach(auth: &Arc<AuthState>, mut request: Request, next: Ne
     .await;
     match outcome {
         Ok(Ok(response)) => response,
-        Ok(Err(status)) => problem(status),
-        Err(_) => problem(StatusCode::SERVICE_UNAVAILABLE),
+        Ok(Err(status)) => auth
+            .http_projection
+            .refusal(Refusal::CreationLookup(status)),
+        Err(_) => auth
+            .http_projection
+            .refusal(Refusal::CreationLookup(StatusCode::SERVICE_UNAVAILABLE)),
     }
 }
 

@@ -283,7 +283,10 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn queued_slot_ready_after_deadline_does_not_start_verification() {
-        let auth = crate::auth::test_support::contract_auth("http://identity.invalid");
+        let auth = crate::auth::test_support::contract_auth(
+            crate::http_projection_fixture::PROJECTION,
+            "http://identity.invalid",
+        );
         let held = auth.verification_slots.acquire_many(64).await.unwrap();
         let pending = verification_slot(&auth, Instant::now() + DEADLINE);
         tokio::pin!(pending);

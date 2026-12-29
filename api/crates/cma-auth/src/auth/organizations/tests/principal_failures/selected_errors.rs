@@ -75,6 +75,7 @@ async fn local_admission_failure_is_distinct_from_provider_failure() {
 async fn principal_configuration_restriction_and_context_keep_original_refusals() {
     use super::super::super::principal_diagnostics::Operation;
     let trusted = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Trusted {
             subject: "fixture".into(),
         },

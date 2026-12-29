@@ -4,6 +4,7 @@ use std::time::{Duration, SystemTime};
 
 fn context() -> (std::sync::Arc<AuthState>, ProviderMetadata) {
     let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: "https://provider.example.test".into(),
             client_id: "fixture-client".into(),

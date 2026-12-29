@@ -10,13 +10,12 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use layer1_public::AuthenticatedSubject;
 use layer2_core::{
     resource_access::{CallerContext, CredentialContext, CredentialSource, ResourceActor},
     Caller,
 };
 
-use super::{profile::Profile, AuthMode, AuthState};
+use super::{http_projection::IdentityMarker, profile::Profile, AuthMode, AuthState};
 mod descriptor;
 mod verification;
 
@@ -182,16 +181,15 @@ pub(super) async fn attach(auth: &AuthState, request: Request, next: Next) -> Re
     if auth.proxy_require_request_proof {
         parts.headers.remove(super::nyxid_proxy::HEADER);
     }
-    parts
-        .extensions
-        .remove::<layer1_public::DelegatedCredential>();
-    parts.extensions.remove::<layer1_public::AuthMethod>();
+    auth.http_projection
+        .clear_ambient_credential(&mut parts.extensions);
     parts.extensions.insert(context);
     parts.extensions.insert(verified.authorization);
     parts.extensions.insert(Profile::default());
-    parts
-        .extensions
-        .insert(AuthenticatedSubject(verified.subject));
+    auth.http_projection.attach(
+        &mut parts.extensions,
+        IdentityMarker::Subject(verified.subject),
+    );
     observation.finish("resolved", Consumer::Nyxid);
     drop(observation);
     match tokio::time::timeout_at(

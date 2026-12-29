@@ -99,6 +99,7 @@ async fn proxy_callers_retain_the_signing_key_failure_on_fetch_and_cooldown() {
         ),
     };
     let mut auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Trusted {
             subject: "fixture".into(),
         },

@@ -25,6 +25,7 @@ use crate::auth::{
 async fn registration_wraps_and_persists_the_complete_authorize_attempt() {
     let store = Arc::new(MemoryAuthStore::default());
     let auth = AuthState::with_store_and_nyxid_public_url(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: "http://provider.invalid".into(),
             client_id: "client-a".into(),
@@ -155,6 +156,7 @@ fn return_targets_are_only_canonical_cma_workflows() {
 async fn login_rejects_unknown_or_duplicate_screens() {
     for query in ["screen=", "screen=login", "screen=register&screen=register"] {
         let app = router(AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Trusted {
                 subject: "developer".into(),
             },
@@ -175,6 +177,7 @@ async fn login_rejects_unknown_or_duplicate_screens() {
 #[tokio::test]
 async fn trusted_login_restores_a_valid_relative_target() {
     let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Trusted {
             subject: "developer".into(),
         },
@@ -293,6 +296,7 @@ async fn unseen_identity_callback_records_sign_in_without_aggregate_bootstrap() 
         let observed = Arc::new(SignInObservations::default());
         // These are the entire callback write ports: no aggregate or profile services.
         let auth = AuthState::with_store(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Provider {
                 base_url: base_url.clone(),
                 client_id: "contract-client".into(),

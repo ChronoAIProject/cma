@@ -97,9 +97,14 @@ async fn owner_auth(standing: Arc<Standing>) -> (Arc<AuthState>, SubjectId, Arc<
         ))
         .await
         .unwrap();
-    let auth = AuthState::with_store(mode, None, store)
-        .with_account_standing(standing)
-        .with_creation_outcomes_enabled(true);
+    let auth = AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
+        mode,
+        None,
+        store,
+    )
+    .with_account_standing(standing)
+    .with_creation_outcomes_enabled(true);
     (auth, owner, provider)
 }
 

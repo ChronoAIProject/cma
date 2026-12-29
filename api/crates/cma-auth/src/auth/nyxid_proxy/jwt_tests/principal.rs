@@ -227,6 +227,7 @@ fn app(require_request_proof: bool) -> Router {
         ),
     };
     let mut auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Trusted {
             subject: "direct".into(),
         },

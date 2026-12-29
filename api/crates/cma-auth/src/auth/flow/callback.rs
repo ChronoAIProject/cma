@@ -17,6 +17,7 @@ pub(super) async fn account_callback(
     callback_for_scope(auth, params, headers, false).await
 }
 
+// formal: open — Consume the browser attempt before checking the route scope and projecting the callback. | login_callback_dispatch
 async fn callback_for_scope(
     auth: Arc<AuthState>,
     params: CallbackParams,
@@ -63,7 +64,8 @@ async fn callback_for_scope(
         }
     };
     let mut response = if !actor_links && attempt.actor_link_intent.is_some() {
-        layer1_public::rest::HttpProblem::SandboxBackendUnavailable.into_response()
+        auth.http_projection
+            .refusal(crate::auth::http_projection::Refusal::SandboxBackendUnavailable)
     } else {
         complete_callback(&auth, &params, &headers, &attempt, binding).await
     };
@@ -87,6 +89,7 @@ async fn callback_for_scope(
     response
 }
 
+// formal: open — Complete provider sign-in and preserve current account standing before publication. | complete_login_callback
 async fn complete_callback(
     auth: &Arc<AuthState>,
     params: &CallbackParams,
@@ -202,7 +205,7 @@ async fn complete_callback(
     let authorization = crate::permissions::capabilities_from_permissions(permission_names);
     match auth.standing.authoritative(&subject).await {
         Ok(false) => {}
-        Ok(true) => return crate::auth::account_standing::deletion_problem(),
+        Ok(true) => return auth.deletion_problem(),
         Err(_) => return store_failure(),
     }
     if crate::request_audit::bind(crate::request_audit::VerifiedActor {

@@ -263,6 +263,7 @@ impl Fixture {
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let store = Arc::new(MemoryAuthStore::default());
         let auth = AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Provider {
                 base_url: base,
                 client_id: "cookie-client".into(),

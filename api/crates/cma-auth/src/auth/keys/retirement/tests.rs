@@ -8,9 +8,12 @@ use std::sync::Arc;
 async fn retirement_receipt_requires_exact_terminal_provider_evidence() {
     let mut peer = Peer::start().await;
     let issuer = Arc::new(KeyIssuer::new(
-        crate::auth::test_support::contract_auth(&peer.origin)
-            .http
-            .clone(),
+        crate::auth::test_support::contract_auth(
+            crate::http_projection_fixture::PROJECTION,
+            &peer.origin,
+        )
+        .http
+        .clone(),
         &peer.origin,
         "test-deployment",
     ));

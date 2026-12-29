@@ -7,6 +7,7 @@ async fn repository_scope_check_is_opt_in_and_requires_the_callers_target() {
 
     let (mut connections, _, _, caller) = fixture();
     let auth = AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Trusted {
             subject: caller.subject.to_string(),
         },

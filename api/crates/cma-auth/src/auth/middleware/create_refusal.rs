@@ -5,7 +5,6 @@ use axum::{
     http::{header, HeaderValue, Method},
     response::Response,
 };
-use layer1_public::rest::create_refusal::{CREATE_PATHS, HEADER, NOT_ADMITTED};
 
 use crate::auth::AuthState;
 
@@ -20,14 +19,17 @@ impl AuthState {
 }
 
 /// Called only when the resolver error prevents the request from reaching Next.
+// formal: open — Stamp refusal evidence only on the configured POST creation routes. | create_refusal_evidence
 pub(super) fn decorate(auth: &AuthState, request: &Request, response: &mut Response) {
+    let routes = auth.http_projection.routes();
     if auth.create_refusal_evidence_enabled
         && request.method() == Method::POST
-        && CREATE_PATHS.contains(&request.uri().path())
+        && routes.create_paths.contains(&request.uri().path())
     {
-        response
-            .headers_mut()
-            .insert(HEADER, HeaderValue::from_static(NOT_ADMITTED));
+        response.headers_mut().insert(
+            routes.create_refusal_header,
+            HeaderValue::from_static(routes.create_refusal_value),
+        );
         response
             .headers_mut()
             .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

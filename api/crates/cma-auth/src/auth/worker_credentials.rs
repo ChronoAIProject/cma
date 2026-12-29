@@ -1,5 +1,11 @@
 //! Exact service authentication for Gateway authority checks and runtime policy reads.
-use super::{bearer, identity, permissions::PermissionEvidence, AuthMode, AuthState};
+use super::{
+    bearer,
+    http_projection::{HttpProjection, IdentityMarker, Refusal},
+    identity,
+    permissions::PermissionEvidence,
+    AuthMode, AuthState,
+};
 use axum::{
     extract::Request,
     http::{header, Method, StatusCode},
@@ -7,21 +13,16 @@ use axum::{
     response::Response,
 };
 use base64::Engine as _;
-use layer1_public::rest::admin::runtime_switches::{
-    VerifiedRuntimeSwitchReader, PROJECTION_PATH, READ_PERMISSION,
-};
-use layer1_public::rest::worker_credentials::{
-    failure, VerifiedGatewayService, WORKER_CLASSIFIER_PATH,
-};
 use layer2_core::{Capability, SubjectId};
 use serde_json::Value;
 use std::time::Duration;
 
-pub fn matches_path(path: &str) -> bool {
-    matches!(
-        path,
-        WORKER_CLASSIFIER_PATH | cma_service_auth::request_audit::PATH | PROJECTION_PATH
-    )
+// formal: open — Match the exact three service-authenticated paths supplied by composition. | worker_route_membership
+pub fn matches_path(http: &dyn HttpProjection, path: &str) -> bool {
+    let routes = http.routes();
+    path == routes.worker_classifier
+        || path == cma_service_auth::request_audit::PATH
+        || path == routes.runtime_projection
 }
 
 #[derive(Clone)]
@@ -33,10 +34,11 @@ impl VerifiedAuditWriter {
     }
 }
 
+// formal: open — Select the first valid service identity or preserve the typed refusal before dispatch. | worker_http_auth
 pub(super) async fn attach(auth: &AuthState, mut request: Request, next: Next) -> Response {
     use crate::request_observation::{Consumer, Resolution};
     let mut observation = Resolution::start(&request, "worker");
-    let projection = request.uri().path() == PROJECTION_PATH;
+    let projection = request.uri().path() == auth.http_projection.routes().runtime_projection;
     let method = if projection {
         Method::GET
     } else {
@@ -50,13 +52,13 @@ pub(super) async fn attach(auth: &AuthState, mut request: Request, next: Next) -
             .contains_key(super::resource_request::HEADER)
         || request.headers().contains_key(super::nyxid_proxy::HEADER)
     {
-        return observation.rejected(rejected(projection));
+        return observation.rejected(rejected(auth.http_projection, projection));
     }
     let Some(token) = bearer::bearer_token(request.headers()) else {
-        return observation.rejected(rejected(projection));
+        return observation.rejected(rejected(auth.http_projection, projection));
     };
     let Some(subject) = service_subject(&token) else {
-        return observation.rejected(rejected(projection));
+        return observation.rejected(rejected(auth.http_projection, projection));
     };
     let audit = request.uri().path() == cma_service_auth::request_audit::PATH;
     let verified = async {
@@ -81,25 +83,28 @@ pub(super) async fn attach(auth: &AuthState, mut request: Request, next: Next) -
             }
             observation.finish("resolved", Consumer::Internal);
             drop(observation);
-            request
-                .extensions_mut()
-                .insert(layer1_public::AuthenticatedSubject(subject.clone()));
+            auth.http_projection.attach(
+                request.extensions_mut(),
+                IdentityMarker::Subject(subject.clone()),
+            );
             if projection {
-                request
-                    .extensions_mut()
-                    .insert(VerifiedRuntimeSwitchReader::new());
+                auth.http_projection.attach(
+                    request.extensions_mut(),
+                    IdentityMarker::RuntimeSwitchReader,
+                );
             } else if audit {
                 request
                     .extensions_mut()
                     .insert(VerifiedAuditWriter(subject));
             } else {
-                request
-                    .extensions_mut()
-                    .insert(VerifiedGatewayService::new(subject));
+                auth.http_projection.attach(
+                    request.extensions_mut(),
+                    IdentityMarker::GatewayService(subject),
+                );
             }
             next.run(request).await
         }
-        Ok(Ok(None)) => observation.rejected(failure(
+        Ok(Ok(None)) => observation.rejected(auth.http_projection.refusal(Refusal::Worker(
             StatusCode::FORBIDDEN,
             if projection {
                 "runtime_switch_forbidden"
@@ -107,10 +112,10 @@ pub(super) async fn attach(auth: &AuthState, mut request: Request, next: Next) -
                 "worker_classifier_forbidden"
             },
             "Current Gateway machine service authority is required.",
-        )),
+        ))),
         _ => {
             observation.finish("unavailable", Consumer::Unknown);
-            failure(
+            auth.http_projection.refusal(Refusal::Worker(
                 StatusCode::SERVICE_UNAVAILABLE,
                 if projection {
                     "runtime_switch_unavailable"
@@ -118,13 +123,14 @@ pub(super) async fn attach(auth: &AuthState, mut request: Request, next: Next) -
                     "worker_classifier_unavailable"
                 },
                 "Gateway machine service authority is temporarily unavailable.",
-            )
+            ))
         }
     }
 }
 
-fn rejected(projection: bool) -> Response {
-    failure(
+// formal: open — Select the existing route-specific authentication-required response. | worker_auth_required
+fn rejected(http: &dyn HttpProjection, projection: bool) -> Response {
+    http.refusal(Refusal::Worker(
         StatusCode::UNAUTHORIZED,
         if projection {
             "runtime_switch_auth_required"
@@ -132,7 +138,7 @@ fn rejected(projection: bool) -> Response {
             "worker_classifier_auth_required"
         },
         "Gateway machine service authentication is required.",
-    )
+    ))
 }
 
 async fn verify(
@@ -176,6 +182,7 @@ impl AuthState {
     }
 }
 
+// formal: open — Check the bound service, audience, provider evidence and dedicated read permission in order. | runtime_reader_auth
 async fn verify_projection(
     auth: &AuthState,
     token: &str,
@@ -194,7 +201,7 @@ async fn verify_projection(
     };
     Ok(names
         .iter()
-        .any(|name| name == READ_PERMISSION)
+        .any(|name| name == auth.http_projection.routes().runtime_read_permission)
         .then_some(subject))
 }
 

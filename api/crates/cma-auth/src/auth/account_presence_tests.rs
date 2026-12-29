@@ -302,14 +302,22 @@ async fn the_check_goes_to_wherever_this_process_reaches_its_identity_source() {
     let subject = [SubjectId::new("person-a")];
 
     // The configured address, which may be a local one.
-    let auth = AuthState::in_memory(provider(&format!("{}/", source.origin)), None);
+    let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
+        provider(&format!("{}/", source.origin)),
+        None,
+    );
     assert_eq!(auth.identity_origin(), Some(source.origin.as_str()));
     let client = auth.account_presence().unwrap();
     assert_eq!(client.present(&subject).await, Ok(vec![PRESENT]));
 
     // The in-cluster address when one is set.
-    let auth = AuthState::in_memory(provider("https://identity.example"), None)
-        .with_internal_base_url(Some(&source.origin));
+    let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
+        provider("https://identity.example"),
+        None,
+    )
+    .with_internal_base_url(Some(&source.origin));
     assert_eq!(auth.identity_origin(), Some(source.origin.as_str()));
     let client = auth.account_presence().unwrap();
     assert_eq!(client.present(&subject).await, Ok(vec![PRESENT]));
@@ -319,6 +327,6 @@ async fn the_check_goes_to_wherever_this_process_reaches_its_identity_source() {
     let trusted = AuthMode::Trusted {
         subject: "local".into(),
     };
-    let auth = AuthState::in_memory(trusted, None);
+    let auth = AuthState::in_memory(crate::http_projection_fixture::PROJECTION, trusted, None);
     assert!(auth.identity_origin().is_none() && auth.account_presence().is_none());
 }

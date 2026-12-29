@@ -41,8 +41,11 @@ impl ProtectedRequest {
     }
 
     fn begin(issuer: &Peer, slow: bool, method: Method, path: &str) -> Self {
-        let auth =
-            auth::test_support::contract_auth(&issuer.origin).with_creation_outcomes_enabled(true);
+        let auth = auth::test_support::contract_auth(
+            crate::auth::http_projection::PROJECTION,
+            &issuer.origin,
+        )
+        .with_creation_outcomes_enabled(true);
         let gate = Gate::new();
         let router = gate.router_for(auth.fixture_mode());
         let store = Arc::new(ingress::tests::Store::default());
@@ -131,7 +134,8 @@ fn valid() -> serde_json::Value {
 #[tokio::test]
 async fn verified_creates_credit_only_time_queued_before_the_issuer() {
     let mut issuer = Peer::start().await;
-    let auth = auth::test_support::contract_auth(&issuer.origin);
+    let auth =
+        auth::test_support::contract_auth(crate::auth::http_projection::PROJECTION, &issuer.origin);
     let gate = Gate::new();
     let router = gate.router_for(auth.fixture_mode());
     let recorder = ActivityRecorder::new(ActivityService::new(Arc::new(
@@ -248,7 +252,10 @@ async fn an_inactive_identity_cannot_enter_the_detail_reader() {
 #[tokio::test(start_paused = true)]
 async fn late_read_dispatch_cannot_extend_the_absolute_header_deadline() {
     let gate = Gate::new();
-    let auth = auth::test_support::contract_auth("http://identity.invalid");
+    let auth = auth::test_support::contract_auth(
+        crate::auth::http_projection::PROJECTION,
+        "http://identity.invalid",
+    );
     let router = gate.router_for(auth.fixture_mode());
     let recorder = ActivityRecorder::new(ActivityService::new(Arc::new(
         ingress::tests::Store::default(),

@@ -104,6 +104,7 @@ impl Fixture {
             axum::serve(listener, router).await.unwrap();
         });
         let auth = AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Provider {
                 base_url: base.clone(),
                 client_id: "fixture".into(),

@@ -13,8 +13,12 @@ const PATHS: [&str; 7] = [
 ];
 
 fn router(subject: String, gate: Arc<ErasingSnapshot>) -> Router {
-    let auth =
-        AuthState::in_memory(AuthMode::Trusted { subject }, None).with_account_standing(gate);
+    let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
+        AuthMode::Trusted { subject },
+        None,
+    )
+    .with_account_standing(gate);
     PATHS
         .into_iter()
         .fold(Router::new(), |app, path| {

@@ -33,6 +33,7 @@ fn authority(refresh: Option<&str>, lifetime: u64) -> SubjectAuthState {
 
 fn provider(store: Arc<dyn AuthStore>, base_url: &str) -> Arc<AuthState> {
     AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: base_url.into(),
             client_id: "fixture-client".into(),
@@ -255,6 +256,7 @@ async fn unavailable_store_and_trusted_mode_do_not_claim_renewable_authority() {
         Err(unavailable())
     );
     let trusted = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Trusted {
             subject: owner().to_string(),
         },

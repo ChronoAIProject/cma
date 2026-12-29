@@ -11,7 +11,9 @@ use super::{
 
 impl AuthState {
     /// Build auth state with separate NyxID back-channel and browser origins.
+    // formal: open — Initialize authentication from its mode, browser origin and dependency objects. | initialize_auth_state
     pub fn with_store_and_nyxid_public_url(
+        http_projection: &'static dyn super::http_projection::HttpProjection,
         mode: AuthMode,
         records: Option<SignInRecords>,
         store: Arc<dyn AuthStore>,
@@ -31,6 +33,7 @@ impl AuthState {
             AuthMode::Trusted { .. } => vec![],
         };
         Arc::new(Self {
+            http_projection,
             standing: Arc::new(layer2_core::account_deletion::AvailableAccounts),
             standing_reads: Default::default(),
             defer_personal_sandbox_list_standing: false,

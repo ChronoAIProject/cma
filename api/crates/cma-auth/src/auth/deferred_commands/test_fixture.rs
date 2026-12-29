@@ -159,6 +159,7 @@ impl DeferredFixture {
         let store = Arc::new(MemoryAuthStore::default());
         let observed_store = Arc::new(ObservedAuthStore::new(store.clone(), Duration::ZERO));
         let auth = AuthState::with_store(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Provider {
                 base_url: origin.clone(),
                 client_id: "fixture-client".into(),

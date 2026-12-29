@@ -4,10 +4,10 @@ use axum::{
     routing::get,
     Extension, Router,
 };
-use layer1_public::AuthenticatedResourceCaller;
 use layer2_core::account_deletion::OwnerSessionAuthority;
 
 use super::*;
+use crate::auth::http_projection::ResourceCaller;
 
 pub fn router(auth: Arc<AuthState>) -> Router {
     Router::new()
@@ -37,9 +37,10 @@ pub fn router(auth: Arc<AuthState>) -> Router {
         ))
 }
 
+// formal: open — Require a current retained owner before reading its service authorization. | service_authorization_account
 async fn account(
     State(auth): State<Arc<AuthState>>,
-    AuthenticatedResourceCaller { context, .. }: AuthenticatedResourceCaller,
+    ResourceCaller { context, .. }: ResourceCaller,
     authority: Option<Extension<OwnerSessionAuthority>>,
     headers: HeaderMap,
 ) -> Result<Json<serde_json::Value>, RecoveryError> {

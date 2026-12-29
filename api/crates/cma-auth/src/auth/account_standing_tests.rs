@@ -216,6 +216,7 @@ async fn standing_gate_denies_every_surface() {
     gate.refresh().await.unwrap();
     gate.insert_local(&subject_hash(&subject));
     let auth = super::super::AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         super::super::AuthMode::Trusted {
             subject: subject.to_string(),
         },
@@ -275,6 +276,7 @@ async fn delayed_command_authorization_checks_current_standing() {
         .unwrap()
         .insert(subject_hash(&subject));
     let auth = super::super::AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         super::super::AuthMode::Trusted {
             subject: subject.to_string(),
         },
@@ -299,6 +301,7 @@ async fn delayed_owner_and_actor_checks_bypass_a_fresh_snapshot() {
             .unwrap()
             .insert(subject_hash(&SubjectId::new(erasing)));
         let auth = super::super::AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             super::super::AuthMode::Trusted {
                 subject: "actor".into(),
             },
@@ -390,6 +393,7 @@ async fn inventory_list_routes_capture_opening_standing_and_enforce_deletion_gat
     gate.refresh().await.unwrap();
     let standing: Arc<dyn AccountStanding> = gate.clone();
     let auth = super::super::AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         super::super::AuthMode::Trusted {
             subject: subject.to_string(),
         },
@@ -496,6 +500,7 @@ async fn deferred_personal_sandbox_list_standing_uses_cached_denial_and_gates_ot
     let gate = Arc::new(gate);
     gate.refresh().await.unwrap();
     let auth = super::super::AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         super::super::AuthMode::Trusted {
             subject: subject.to_string(),
         },

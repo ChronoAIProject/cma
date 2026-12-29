@@ -9,9 +9,12 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use layer1_public::{AuthenticatedSubject, DelegatedCredential};
 
-use super::{bearer_authorization::BearerUse, AuthState};
+use super::{
+    bearer_authorization::BearerUse,
+    http_projection::{IdentityMarker, Refusal},
+    AuthState,
+};
 use layer2_core::dependency_diagnostics::{
     self as diagnostics, Dependency, Failure, Operation, Reason,
 };
@@ -23,6 +26,7 @@ mod post_auth;
 
 use ambient_routes::bypasses_ambient_auth;
 
+// formal: open — Project the account and runtime cache headers after authentication. | auth_cache_projection
 pub async fn attach_subject(
     state: State<Arc<AuthState>>,
     request: axum::extract::Request,
@@ -30,11 +34,11 @@ pub async fn attach_subject(
 ) -> Response {
     let account_route = request.uri().path() == "/api/v1/account/deletion"
         && matches!(request.method().as_str(), "GET" | "POST");
-    let runtime_switch_route =
-        layer1_public::rest::admin::runtime_switches::matches_path(request.uri().path());
+    let projection = state.0.http_projection;
+    let runtime_switch_route = projection.is_runtime_switch_route(request.uri().path());
     let mut response = attach_subject_inner(state, request, next).await;
     if runtime_switch_route {
-        layer1_public::rest::admin::runtime_switches::private_response(&mut response);
+        projection.make_runtime_switch_response_private(&mut response);
     }
     if account_route {
         response.headers_mut().insert(
@@ -45,6 +49,7 @@ pub async fn attach_subject(
     response
 }
 
+// formal: open — Preserve dispatch, refusal priority and final identity rechecks across providers and route projection. | auth_request_dispatch
 async fn attach_subject_inner(
     State(auth): State<Arc<AuthState>>,
     mut request: axum::extract::Request,
@@ -53,7 +58,7 @@ async fn attach_subject_inner(
     let lookup = request
         .extensions()
         .get::<axum::extract::MatchedPath>()
-        .is_some_and(|path| path.as_str() == layer1_public::responses::v2::CONTROL_RECEIPT_PATH);
+        .is_some_and(|path| path.as_str() == auth.http_projection.routes().control_receipt);
     if lookup
         && (request.headers().contains_key(super::nyxid_proxy::HEADER)
             || request
@@ -62,7 +67,9 @@ async fn attach_subject_inner(
     {
         // The current proxy proof contract authorizes only bodyless reads and
         // cannot establish the replay principal for this body-bound request.
-        return layer1_public::responses::v2::authentication_required();
+        return auth
+            .http_projection
+            .refusal(Refusal::ControlReceiptAuthenticationRequired);
     }
     let peer_claim = request
         .extensions_mut()
@@ -70,13 +77,13 @@ async fn attach_subject_inner(
     if let Some(claim) = peer_claim {
         return attach_file_preview_peer(&auth, request, next, claim).await;
     }
-    if request.uri().path() == layer1_public::rest::creation_outcomes::LOOKUP_PATH {
+    if request.uri().path() == auth.http_projection.routes().creation_lookup {
         if !auth.creation_outcomes_enabled {
             return StatusCode::NOT_FOUND.into_response();
         }
         return super::creation_outcomes::attach(&auth, request, next).await;
     }
-    if super::worker_credentials::matches_path(request.uri().path()) {
+    if super::worker_credentials::matches_path(auth.http_projection, request.uri().path()) {
         return super::worker_credentials::attach(&auth, request, next).await;
     }
     if request
@@ -311,11 +318,10 @@ async fn attach_subject_inner(
             ) {
                 return (StatusCode::FORBIDDEN, Json(serde_json::json!({"error":{"code":"binding_key_scope","message":"Binding keys are limited to their conversation interface.","type":"permission_error"}}))).into_response();
             }
-            request
-                .extensions_mut()
-                .insert(layer1_public::AuthMethod::BindingKey {
-                    binding_id: binding.binding_id().into(),
-                });
+            auth.http_projection.attach(
+                request.extensions_mut(),
+                IdentityMarker::BindingKey(binding.binding_id().into()),
+            );
         }
         if request.uri().path().starts_with("/api/v1/agents/")
             && request.uri().path().ends_with("/desktop/ws")
@@ -336,26 +342,29 @@ async fn attach_subject_inner(
             request.extensions_mut().insert(authority);
         }
         let path = request.uri().path();
-        let person = super::nyxid_proxy::guild_share_person(&resolved, verified_proxy, path);
-        if let Some(person) = person {
-            request.extensions_mut().insert(person);
+        if super::nyxid_proxy::is_guild_share_person(&auth, &resolved, verified_proxy, path) {
+            auth.http_projection.attach(
+                request.extensions_mut(),
+                IdentityMarker::GuildSharePerson(resolved.subject.clone()),
+            );
         }
-        if layer1_public::rest::admin::runtime_switches::matches_path(request.uri().path())
+        if auth
+            .http_projection
+            .is_runtime_switch_route(request.uri().path())
             && resolved
                 .delegated_credential
                 .as_deref()
                 .is_some_and(|token| !super::bearer::permits_personal_authority(token))
         {
-            return layer1_public::rest::worker_credentials::failure(
+            return auth.http_projection.refusal(Refusal::Worker(
                 StatusCode::FORBIDDEN,
                 "runtime_switch_forbidden",
                 "Runtime settings require an operator acting on their own behalf.",
-            );
+            ));
         }
         if let Some(value) = resolved.delegated_credential {
-            request
-                .extensions_mut()
-                .insert(DelegatedCredential::new(value));
+            auth.http_projection
+                .attach(request.extensions_mut(), IdentityMarker::Delegated(value));
         }
         if let Some(proof) = browser_proof
             .take_if(|_| !lookup)
@@ -365,9 +374,10 @@ async fn attach_subject_inner(
         }
         request.extensions_mut().insert(resolved.authorization);
         request.extensions_mut().insert(resolved.profile);
-        request
-            .extensions_mut()
-            .insert(AuthenticatedSubject(resolved.subject));
+        auth.http_projection.attach(
+            request.extensions_mut(),
+            IdentityMarker::Subject(resolved.subject),
+        );
     }
     if let Some(proof) = browser_proof {
         let context = request
@@ -375,24 +385,31 @@ async fn attach_subject_inner(
             .get::<layer2_core::resource_access::CallerContext>()
             .cloned();
         let response = super::identity_lifetime::run_with_request_evidence(
+            &auth,
             request_evidence,
             next.run(request),
         )
         .await;
         let Some(context) = context else {
-            return layer1_public::responses::v2::authentication_required();
+            return auth
+                .http_projection
+                .refusal(Refusal::ControlReceiptAuthenticationRequired);
         };
         return match proof.current_session(&auth, &context).await {
             Ok(_) => response,
-            Err(StatusCode::SERVICE_UNAVAILABLE) => {
-                layer1_public::responses::v2::control_receipt_unavailable()
-            }
-            Err(_) => layer1_public::responses::v2::authentication_required(),
+            Err(StatusCode::SERVICE_UNAVAILABLE) => auth
+                .http_projection
+                .refusal(Refusal::ControlReceiptUnavailable),
+            Err(_) => auth
+                .http_projection
+                .refusal(Refusal::ControlReceiptAuthenticationRequired),
         };
     }
-    super::identity_lifetime::run_with_request_evidence(request_evidence, next.run(request)).await
+    super::identity_lifetime::run_with_request_evidence(&auth, request_evidence, next.run(request))
+        .await
 }
 
+// formal: open — Resolve and recheck the peer claim before attaching preview identity. | preview_peer_auth
 async fn attach_file_preview_peer(
     auth: &AuthState,
     mut request: axum::extract::Request,
@@ -427,13 +444,15 @@ async fn attach_file_preview_peer(
         .insert(auth.resource_request_context(&resolved));
     request.extensions_mut().insert(resolved.authorization);
     request.extensions_mut().insert(resolved.profile);
-    request
-        .extensions_mut()
-        .insert(AuthenticatedSubject(resolved.subject));
+    auth.http_projection.attach(
+        request.extensions_mut(),
+        IdentityMarker::Subject(resolved.subject),
+    );
     if let Some(credential) = resolved.delegated_credential {
-        request
-            .extensions_mut()
-            .insert(DelegatedCredential::new(credential));
+        auth.http_projection.attach(
+            request.extensions_mut(),
+            IdentityMarker::Delegated(credential),
+        );
     }
     request.extensions_mut().insert(receipt.clone());
     observation.finish("resolved", crate::request_observation::Consumer::PublicUser);

@@ -228,6 +228,7 @@ fn catalog_access(
         reads: AtomicUsize::new(0),
     });
     let auth = crate::auth::AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         crate::auth::AuthMode::Trusted {
             subject: requester.owner.to_string(),
         },

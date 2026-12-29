@@ -207,7 +207,7 @@ fn receipt_request(fixture: &Fixture) -> Request {
 }
 
 async fn lookup_during(change: Change) -> (StatusCode, serde_json::Value) {
-    let fixture = Fixture::new(true).await;
+    let fixture = Fixture::new(crate::http_projection_fixture::PROJECTION, true).await;
     let (app, permission) = receipt_router(&fixture, 1).await;
     let mut response = std::pin::pin!(app.oneshot(receipt_request(&fixture)));
     tokio::select! {

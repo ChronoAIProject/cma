@@ -180,6 +180,7 @@ async fn consent_renews_only_live_pending_custody() {
 #[tokio::test]
 async fn hint_respects_preference_order_without_a_round_trip() {
     let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: "http://unused.invalid".into(),
             client_id: "test".into(),
@@ -216,6 +217,7 @@ async fn runtime_policy_flips_silent_sign_in_without_overriding_suppression() {
     };
     let policy = Arc::new(SnapshotCell::platform(Scope::AgentManager));
     let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: "http://unused.invalid".into(),
             client_id: "test".into(),

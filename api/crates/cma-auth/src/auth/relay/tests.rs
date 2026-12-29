@@ -72,7 +72,10 @@ impl Fixture {
         self.store.delete_browser_login(&self.login).await.unwrap();
     }
 
-    pub async fn new(browser: bool) -> Self {
+    pub async fn new(
+        http_projection: &'static dyn crate::auth::http_projection::HttpProjection,
+        browser: bool,
+    ) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let provider = Arc::new(Provider::default());
@@ -85,6 +88,7 @@ impl Fixture {
         });
         let store = Arc::new(MemoryAuthStore::default());
         let auth = AuthState::with_store(
+            http_projection,
             AuthMode::Provider {
                 base_url: origin.clone(),
                 client_id: "test".into(),
@@ -203,7 +207,7 @@ const PREVIEW: &str = "/api/v1/agents/fixture/files/content?path=sample";
 
 #[tokio::test]
 async fn peer_preview_checks_local_custody_without_provider_io() {
-    let f = Fixture::new(true).await;
+    let f = Fixture::new(crate::http_projection_fixture::PROJECTION, true).await;
     let proof = f.capture(PREVIEW).await;
     let uri = PREVIEW.parse().unwrap();
     let claim = proof.peer_claim(&f.auth, &Method::GET, &uri).await.unwrap();
@@ -254,7 +258,7 @@ async fn peer_preview_checks_local_custody_without_provider_io() {
 
 #[tokio::test]
 async fn peer_preview_refuses_logout_deadline_and_source_epoch_change() {
-    let f = Fixture::new(true).await;
+    let f = Fixture::new(crate::http_projection_fixture::PROJECTION, true).await;
     let uri = PREVIEW.parse().unwrap();
     let proof = f.capture(PREVIEW).await;
     let claim = proof.peer_claim(&f.auth, &Method::GET, &uri).await.unwrap();
@@ -284,7 +288,7 @@ async fn peer_preview_refuses_logout_deadline_and_source_epoch_change() {
 
 #[tokio::test]
 async fn file_preview_proof_reuses_one_verification_and_is_bound_to_the_request_target() {
-    let f = Fixture::new(true).await;
+    let f = Fixture::new(crate::http_projection_fixture::PROJECTION, true).await;
     let before = f.provider_calls();
     let captured = f.capture(PREVIEW).await;
     assert_eq!(f.provider_calls(), (before.0 + 1, before.1 + 1));
@@ -308,7 +312,7 @@ async fn file_preview_proof_reuses_one_verification_and_is_bound_to_the_request_
 
 #[tokio::test]
 async fn file_preview_proof_refuses_logout_and_observed_revocation_across_policy_io() {
-    let f = Fixture::new(true).await;
+    let f = Fixture::new(crate::http_projection_fixture::PROJECTION, true).await;
     let captured = f.capture(PREVIEW).await;
     let admitted = f.verify_captured(&captured).await.unwrap();
     f.auth.identity_store.invalidate_token("test-access");
@@ -329,7 +333,7 @@ async fn file_preview_proof_refuses_logout_and_observed_revocation_across_policy
 
 #[tokio::test]
 async fn file_preview_proof_refuses_new_generation_with_identical_token_text() {
-    let f = Fixture::new(true).await;
+    let f = Fixture::new(crate::http_projection_fixture::PROJECTION, true).await;
     let captured = f.capture(PREVIEW).await;
     let admitted = f.verify_captured(&captured).await.unwrap();
     let mut replacement = f
@@ -350,7 +354,7 @@ async fn file_preview_proof_refuses_new_generation_with_identical_token_text() {
 
 #[tokio::test]
 async fn file_preview_proof_refuses_a_recreated_subject() {
-    let f = Fixture::new(true).await;
+    let f = Fixture::new(crate::http_projection_fixture::PROJECTION, true).await;
     let captured = f.capture(PREVIEW).await;
     let admitted = f.verify_captured(&captured).await.unwrap();
     let mut replacement = f
@@ -370,7 +374,7 @@ async fn file_preview_proof_refuses_a_recreated_subject() {
 
 #[tokio::test]
 async fn file_preview_proof_keeps_the_original_monotonic_deadline() {
-    let f = Fixture::new(true).await;
+    let f = Fixture::new(crate::http_projection_fixture::PROJECTION, true).await;
     let captured = f.capture(PREVIEW).await;
     let admitted = f.verify_captured(&captured).await.unwrap();
     tokio::time::pause();
@@ -384,7 +388,7 @@ async fn file_preview_proof_keeps_the_original_monotonic_deadline() {
 
 #[tokio::test]
 async fn file_preview_proof_reports_an_unavailable_custody_store() {
-    let f = Fixture::new(true).await;
+    let f = Fixture::new(crate::http_projection_fixture::PROJECTION, true).await;
     let captured = f.capture(PREVIEW).await;
     let admitted = f.verify_captured(&captured).await.unwrap();
     f.store.set_unavailable(true);
@@ -400,7 +404,7 @@ async fn file_preview_proof_reports_an_unavailable_custody_store() {
 
 #[tokio::test]
 async fn relay_browser_logout_during_provider_verification_is_refused() {
-    let f = Fixture::new(true).await;
+    let f = Fixture::new(crate::http_projection_fixture::PROJECTION, true).await;
     f.provider.block.store(true, Ordering::SeqCst);
     let result = tokio::join!(f.verify(), async {
         f.provider.entered.notified().await;
@@ -412,7 +416,7 @@ async fn relay_browser_logout_during_provider_verification_is_refused() {
 
 #[tokio::test]
 async fn relay_policy_io_cannot_adopt_replaced_browser_credential() {
-    let f = Fixture::new(true).await;
+    let f = Fixture::new(crate::http_projection_fixture::PROJECTION, true).await;
     let proof = f.verify().await.unwrap();
     f.store
         .put_subject(SubjectAuthState::new(
@@ -439,7 +443,7 @@ async fn unrelated_browser_logout_preserves_inflight_bearer_verification() {
     };
     use tower::ServiceExt;
 
-    let f = Fixture::new(false).await;
+    let f = Fixture::new(crate::http_projection_fixture::PROJECTION, false).await;
     let unrelated = f
         .auth
         .issue_browser_login(SubjectId::new("fixture-other-owner"))
@@ -489,7 +493,7 @@ async fn relay_bearer_uses_only_the_current_requests_live_receipt() {
     use axum::{body::Body, extract::Request};
     use tower::ServiceExt;
 
-    let f = Fixture::new(false).await;
+    let f = Fixture::new(crate::http_projection_fixture::PROJECTION, false).await;
     let auth = f.auth.clone();
     let app = Router::new()
         .route(
@@ -552,7 +556,7 @@ async fn relay_bearer_uses_only_the_current_requests_live_receipt() {
 
 #[tokio::test]
 async fn relay_bearer_rechecks_provider_and_rejects_revocation_without_cached_success() {
-    let f = Fixture::new(false).await;
+    let f = Fixture::new(crate::http_projection_fixture::PROJECTION, false).await;
     assert!(f.verify().await.is_ok());
     f.provider.denied.store(true, Ordering::SeqCst);
     assert!(f.verify().await.is_err());

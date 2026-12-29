@@ -258,6 +258,7 @@ async fn scenario(name: &str) -> Scenario {
         }
     };
     let mut auth = AuthState::with_store_and_nyxid_public_url(
+        crate::http_projection_fixture::PROJECTION,
         mode,
         None,
         store,

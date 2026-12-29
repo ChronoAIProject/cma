@@ -63,6 +63,7 @@ async fn trusted_identity_is_attached_with_its_authority() {
         format!("{}:{}", subject.subject(), authority.iter().count())
     }
     let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Trusted {
             subject: "developer".into(),
         },
@@ -96,6 +97,7 @@ async fn proxy_proof_policy_refuses_unverified_headers_before_ambient_auth() {
     let path = "/api/v1/agents";
     for enforced in [false, true] {
         let auth = AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Trusted {
                 subject: "direct-subject".into(),
             },
@@ -231,6 +233,7 @@ async fn stale_provider_access_cannot_block_sign_in_callback_or_logout() {
         .await
         .unwrap();
     let auth = AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: base.clone(),
             client_id: "fixture-client".into(),
@@ -283,6 +286,7 @@ fn public_trigger_app_with_unavailable_auth() -> Router {
     let store = Arc::new(MemoryAuthStore::default());
     store.set_unavailable(true);
     let auth = AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: "http://identity.invalid".into(),
             client_id: "client".into(),

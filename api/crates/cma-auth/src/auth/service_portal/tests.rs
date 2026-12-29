@@ -216,6 +216,7 @@ impl Fixture {
         let (gateway, gateway_task) = serve(upstream).await;
         let store = Arc::new(MemoryAuthStore::default());
         let auth = AuthState::with_store(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Provider {
                 base_url: base,
                 client_id: "shared-client".into(),

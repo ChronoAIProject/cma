@@ -49,7 +49,8 @@ impl From<credentials::Refusal> for PortalError {
 }
 
 impl PortalError {
-    fn response(self) -> Response {
+    // formal: open — Project the selected transport or account standing refusal. | service_portal_refusal
+    fn response(self, auth: &AuthState) -> Response {
         match self {
             Self::Status(status) => problem(status, None),
             Self::Unauthorized(refusal) => {
@@ -59,7 +60,7 @@ impl PortalError {
                 );
                 problem(StatusCode::UNAUTHORIZED, Some(refusal.code()))
             }
-            Self::AccountDeletionInProgress => super::account_standing::deletion_problem(),
+            Self::AccountDeletionInProgress => auth.deletion_problem(),
         }
     }
 }
@@ -147,10 +148,11 @@ fn allowed(method: &Method, path: &str) -> bool {
     }
 }
 
+// formal: open — Choose the public transport response after enforcing the portal boundary. | service_portal_forward
 async fn forward(State(portal): State<Arc<Portal>>, request: Request) -> Response {
     match forward_checked(&portal, request).await {
         Ok(response) => response,
-        Err(error) => error.response(),
+        Err(error) => error.response(&portal.auth),
     }
 }
 

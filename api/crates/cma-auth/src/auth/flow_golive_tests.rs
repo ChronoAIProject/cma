@@ -77,6 +77,7 @@ impl Fixture {
         let mut states = Vec::new();
         for _ in 0..2 {
             let auth = AuthState::with_store(
+                crate::http_projection_fixture::PROJECTION,
                 AuthMode::Provider {
                     base_url: base.clone(),
                     client_id: "fixture-client".into(),
@@ -597,8 +598,13 @@ impl layer2_core::account_deletion::AccountStanding for ErasingAccount {
 async fn standing_gate_denies_login_callback_without_issuing_browser_authority() {
     let fixture = Fixture::new(StatusCode::OK, false).await;
     let (path, cookie) = fixture.start(false, "/").await;
-    let auth = AuthState::with_store(fixture.auth.mode.clone(), None, fixture.store.clone())
-        .with_account_standing(Arc::new(ErasingAccount));
+    let auth = AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
+        fixture.auth.mode.clone(),
+        None,
+        fixture.store.clone(),
+    )
+    .with_account_standing(Arc::new(ErasingAccount));
     *auth.metadata.write().await = fixture.auth.metadata.read().await.clone();
     let response = call(&router(auth), &path, &cookie).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);

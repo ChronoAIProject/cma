@@ -22,6 +22,7 @@ async fn deferred_authority(owner_kind: &str) {
     auth_store.set_unavailable(true);
     let store = Arc::new(InMemorySandboxStore::default());
     let auth = AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Trusted {
             subject: "unrelated-owner".into(),
         },

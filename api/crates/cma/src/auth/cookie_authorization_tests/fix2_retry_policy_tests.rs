@@ -254,6 +254,7 @@ impl AuthStore for HintThenStoreFailure {
 #[tokio::test]
 async fn a_captured_hint_cannot_override_the_selected_store_failure() {
     let auth = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Provider {
             base_url: "https://identity.example.test".into(),
             client_id: "fixture-client".into(),

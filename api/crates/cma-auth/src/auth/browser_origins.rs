@@ -81,6 +81,7 @@ mod tests {
     use tower::ServiceExt;
     fn auth() -> Arc<AuthState> {
         AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Provider {
                 base_url: "https://identity.example".into(),
                 client_id: "client".into(),
@@ -125,6 +126,7 @@ mod tests {
             ),
         ] {
             let state = AuthState::with_store_and_nyxid_public_url(
+                crate::http_projection_fixture::PROJECTION,
                 AuthMode::Provider {
                     base_url: "https://authority.example.test".into(),
                     client_id: "fixture-client".into(),

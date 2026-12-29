@@ -75,6 +75,7 @@ async fn actual_bearer_consumer_retains_epoch_failure_after_provider_success() {
 #[tokio::test(start_paused = true)]
 async fn current_receipts_distinguish_expiry_from_invalidation() {
     let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: "https://identity.test".into(),
             client_id: "fixture".into(),

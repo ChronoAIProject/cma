@@ -268,16 +268,17 @@ impl AuthState {
 /// vouches for: its signed assertion, verified for this request, names the
 /// subject's own sign-in and no binding acts for them. It is given on those
 /// routes alone and is deliberately not an owner session.
-pub(super) fn guild_share_person(
+// formal: open — Require a verified unbound personal assertion on a Guild share route. | verified_guild_share_person
+pub(super) fn is_guild_share_person(
+    auth: &AuthState,
     resolved: &RequestAuth,
     verified_proxy: bool,
     path: &str,
-) -> Option<layer1_public::rest::GuildSharePerson> {
-    let person = resolved.asserted_person
+) -> bool {
+    resolved.asserted_person
         && verified_proxy
         && resolved.binding.is_none()
-        && layer1_public::rest::guild_shares_matches_path(path);
-    person.then(|| layer1_public::rest::GuildSharePerson::asserted(resolved.subject.clone()))
+        && auth.http_projection.is_guild_share_route(path)
 }
 
 pub(super) fn intersect(left: &Authorization, right: &Authorization) -> Authorization {

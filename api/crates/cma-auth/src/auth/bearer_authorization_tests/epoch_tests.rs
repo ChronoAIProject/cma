@@ -91,7 +91,12 @@ async fn failed_sign_in_keeps_existing_receipts_and_a_real_revocation_still_wins
     use crate::auth::persistence::MemoryAuthStore;
     let f = Fixture::new().await;
     let store = Arc::new(MemoryAuthStore::default());
-    let auth = AuthState::with_store(f.auth.mode.clone(), None, store.clone());
+    let auth = AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
+        f.auth.mode.clone(),
+        None,
+        store.clone(),
+    );
     sign_in(&auth, "fixture-owner", "original").await.unwrap();
     let key = auth.identity_store.key("original");
     let receipt = auth.identity_store.token_epoch(&key).unwrap();
@@ -115,7 +120,12 @@ async fn sign_in_rechecks_the_prior_credential_when_a_concurrent_write_wins() {
         entered.clone(),
         release.clone(),
     ));
-    let auth = AuthState::with_store(f.auth.mode.clone(), None, store.clone());
+    let auth = AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
+        f.auth.mode.clone(),
+        None,
+        store.clone(),
+    );
     let owner = layer2_core::SubjectId::new("fixture-owner");
     sign_in(&auth, owner.as_str(), "original").await.unwrap();
     let keys = ["original", "concurrent", "replacement", "unrelated"]

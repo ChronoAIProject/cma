@@ -4,7 +4,7 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn settings_use_one_browser_verification_scoped_to_the_exact_local_patch() {
-    let f = Fixture::new(true).await;
+    let f = Fixture::new(crate::http_projection_fixture::PROJECTION, true).await;
     let app = Router::new()
         .route(
             "/api/v1/agents/{id}/settings",

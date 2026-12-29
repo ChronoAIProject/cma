@@ -12,6 +12,9 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
+use layer1_public::rest::admin::runtime_switches::{
+    VerifiedRuntimeSwitchReader, PROJECTION_PATH, READ_PERMISSION,
+};
 use serde_json::json;
 use tower::ServiceExt;
 
@@ -39,6 +42,7 @@ async fn projection_requires_the_bound_service_audience_and_current_narrow_permi
     let base = format!("http://{}", local.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(local, provider).await.unwrap() });
     let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: base.clone(),
             public_url: "https://fixture.example.test".into(),

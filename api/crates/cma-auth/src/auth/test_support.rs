@@ -9,8 +9,12 @@ use super::{AuthMode, AuthState, SignInRecords};
 #[cfg(feature = "test-support")]
 use tokio::sync::RwLock;
 
-pub fn contract_auth(origin: &str) -> Arc<AuthState> {
+pub fn contract_auth(
+    http_projection: &'static dyn super::http_projection::HttpProjection,
+    origin: &str,
+) -> Arc<AuthState> {
     AuthState::in_memory(
+        http_projection,
         AuthMode::Provider {
             base_url: origin.into(),
             client_id: "contract-client".into(),
@@ -139,11 +143,21 @@ impl AuthState {
     pub fn set_fixture_store(&mut self, store: Arc<dyn AuthStore>) {
         self.store = store;
     }
-    pub fn in_memory(mode: AuthMode, records: Option<SignInRecords>) -> Arc<Self> {
-        Self::with_store(mode, records, Arc::new(MemoryAuthStore::default()))
+    pub fn in_memory(
+        http_projection: &'static dyn super::http_projection::HttpProjection,
+        mode: AuthMode,
+        records: Option<SignInRecords>,
+    ) -> Arc<Self> {
+        Self::with_store(
+            http_projection,
+            mode,
+            records,
+            Arc::new(MemoryAuthStore::default()),
+        )
     }
 
     pub fn with_store(
+        http_projection: &'static dyn super::http_projection::HttpProjection,
         mode: AuthMode,
         records: Option<SignInRecords>,
         store: Arc<dyn AuthStore>,
@@ -152,6 +166,12 @@ impl AuthState {
             AuthMode::Provider { base_url, .. } => Some(base_url.clone()),
             AuthMode::Trusted { .. } => None,
         };
-        Self::with_store_and_nyxid_public_url(mode, records, store, nyxid_public_url)
+        Self::with_store_and_nyxid_public_url(
+            http_projection,
+            mode,
+            records,
+            store,
+            nyxid_public_url,
+        )
     }
 }

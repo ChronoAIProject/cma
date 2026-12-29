@@ -182,6 +182,7 @@ mod tests {
         ))
         .unwrap();
         let app = router(AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Trusted {
                 subject: "fixture-user".into(),
             },

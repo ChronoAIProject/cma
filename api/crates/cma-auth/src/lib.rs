@@ -1,5 +1,12 @@
 //! Agent Manager authentication and permission mapping.
 
+#[cfg(test)]
+extern crate self as cma_auth;
+
+#[cfg(test)]
+#[path = "../../cma/src/auth/http_projection.rs"]
+mod http_projection_fixture;
+
 pub mod actor_links;
 mod api_bearer;
 pub mod auth;

@@ -66,6 +66,7 @@ fn capacity(existing: bool, open: bool) -> Arc<Capacity> {
 async fn retained_owner_or_registration_replay_bypasses_unreadable_control() {
     let capacity = capacity(true, false);
     let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Trusted {
             subject: "test-owner".into(),
         },
@@ -86,6 +87,7 @@ async fn retained_owner_or_registration_replay_bypasses_unreadable_control() {
 async fn operator_refusal_precedes_registration_capacity_reservation() {
     let capacity = capacity(false, true);
     let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Trusted {
             subject: "test-owner".into(),
         },
@@ -107,6 +109,7 @@ async fn registration_capacity_applies_without_platform_spend_and_updates_option
     for open in [false, true] {
         let capacity = capacity(false, open);
         let auth = AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Trusted {
                 subject: "test-owner".into(),
             },

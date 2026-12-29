@@ -225,7 +225,11 @@ impl DeferredStandingTask {
         }
     }
 
-    pub(super) async fn into_audit_failure_response(mut self) -> axum::response::Response {
+    // formal: open — Resolve standing before releasing the corresponding audit failure response. | audit_failure_standing
+    pub(super) async fn into_audit_failure_response(
+        mut self,
+        auth: &super::AuthState,
+    ) -> axum::response::Response {
         use layer2_core::account_deletion::{AccountDeletionError, OpeningAccountStanding};
         let result = match self.task.take() {
             Some(handle) => handle
@@ -235,7 +239,7 @@ impl DeferredStandingTask {
         };
         match result {
             Ok(Some(_)) => super::middleware::store_failure(),
-            Ok(None) => super::account_standing::deletion_problem(),
+            Ok(None) => auth.deletion_problem(),
             Err(_) => super::account_standing::unavailable(),
         }
     }
@@ -433,7 +437,9 @@ impl RequestEvidence {
 
 tokio::task_local! { static REQUEST_EVIDENCE: RequestEvidence; }
 
+// formal: open — Publish scoped evidence and preserve the final standing refusal. | request_evidence_standing
 pub(super) async fn run_with_request_evidence(
+    auth: &super::AuthState,
     evidence: Option<RequestEvidence>,
     future: impl Future<Output = axum::response::Response>,
 ) -> axum::response::Response {
@@ -453,7 +459,7 @@ pub(super) async fn run_with_request_evidence(
                 .await;
                 return match standing {
                     Ok(Some(_)) => response,
-                    Ok(None) => super::account_standing::deletion_problem(),
+                    Ok(None) => auth.deletion_problem(),
                     Err(_) => super::account_standing::unavailable(),
                 };
             }

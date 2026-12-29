@@ -89,6 +89,7 @@ async fn binding_authentication_checks_standing_and_refuses_owner_deletion_autho
             .await
             .unwrap();
         let auth = AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Trusted {
                 subject: "development".into(),
             },
@@ -131,6 +132,7 @@ async fn account_deletion_endpoint_refuses_binding_before_scope_and_marks_privat
         .await
         .unwrap();
     let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Trusted {
             subject: "development".into(),
         },
@@ -198,6 +200,7 @@ async fn binding_key_bypasses_nyxid_and_cookie_custody_and_never_inherits_owner_
     auth_store.set_unavailable(true);
     let store = Arc::new(InMemorySandboxStore::default());
     let auth = AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: base,
             client_id: "client".into(),

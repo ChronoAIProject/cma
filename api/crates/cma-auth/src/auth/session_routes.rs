@@ -8,23 +8,27 @@ use axum::{
     response::{IntoResponse, Response},
     Extension, Json,
 };
-use layer1_public::{AuthenticatedCaller, AuthenticatedResourceCaller};
 use layer2_core::{account_deletion::OwnerSessionAuthority, Authorization, Capability};
 
-use super::{profile::Profile, AuthState, AUTH_COOKIE};
+use super::{
+    http_projection::{ResourceCaller, SessionCaller},
+    profile::Profile,
+    AuthState, AUTH_COOKIE,
+};
 
+// formal: open — Project session entitlements from current caller evidence and account standing. | session_read_entitlements
 pub(super) async fn read(
     State(auth): State<Arc<AuthState>>,
-    caller: Option<AuthenticatedCaller>,
+    caller: Option<SessionCaller>,
     profile: Option<Extension<Profile>>,
-    resource: Option<AuthenticatedResourceCaller>,
+    resource: Option<ResourceCaller>,
     authority: Option<Extension<OwnerSessionAuthority>>,
     headers: HeaderMap,
 ) -> Response {
     // Middleware already verified this request. A second resolution repeats
     // provider IO without adding a new authorization boundary.
     match caller {
-        Some(AuthenticatedCaller(caller)) => {
+        Some(SessionCaller(caller)) => {
             let erasing = match auth.standing.erasing(&caller.subject).await {
                 Ok(erasing) => erasing,
                 Err(_) => return super::account_standing::unavailable(),
@@ -55,11 +59,11 @@ pub(super) async fn read(
                                 expires_at: Some(expiry),
                             } => expiry > std::time::SystemTime::now(),
                             CredentialSource::Independent { expires_at: None } => {
-                                super::agent_keys::is_agent_key(credential.value())
+                                super::agent_keys::is_agent_key(credential.expose())
                             }
                             _ => false,
                         };
-                        lifetime && auth.permits_oauth_or_key_commands(credential.value())
+                        lifetime && auth.permits_oauth_or_key_commands(credential.expose())
                     }) && caller.authorization.allows(Capability::UseOwnSandboxes)
                 });
             let mut body = serde_json::json!({
@@ -379,6 +383,7 @@ mod tests {
                 Capability::ControlAnySandbox,
             ] {
                 let auth = AuthState::in_memory(
+                    crate::http_projection_fixture::PROJECTION,
                     super::super::AuthMode::Trusted {
                         subject: "operator".into(),
                     },
@@ -391,7 +396,7 @@ mod tests {
                 );
                 let response = read(
                     State(auth),
-                    Some(AuthenticatedCaller(caller)),
+                    Some(SessionCaller(caller)),
                     None,
                     None,
                     None,

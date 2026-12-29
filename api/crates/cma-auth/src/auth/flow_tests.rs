@@ -6,6 +6,7 @@ use super::*;
 #[tokio::test]
 async fn trusted_mode_keeps_the_browser_auth_routes_available() {
     let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Trusted {
             subject: "developer".into(),
         },
@@ -46,6 +47,7 @@ mod silent {
 
     pub(super) async fn provider(store: Arc<MemoryAuthStore>) -> Arc<AuthState> {
         let auth = AuthState::with_store_and_nyxid_public_url(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Provider {
                 base_url: "http://provider.invalid".into(),
                 client_id: "client-a".into(),

@@ -26,6 +26,7 @@ fn unavailable_auth() -> Arc<AuthState> {
     let store = Arc::new(MemoryAuthStore::default());
     store.set_unavailable(true);
     AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: "https://identity.example.test".into(),
             public_url: "https://cma.example.test".into(),
@@ -174,6 +175,7 @@ async fn with_provider(status: StatusCode) -> (Arc<AuthState>, tokio::task::Join
     );
     let handle = tokio::spawn(async move { axum::serve(listener, upstream).await.unwrap() });
     let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: base_url.clone(),
             client_id: "fixture-client".into(),

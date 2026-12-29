@@ -314,6 +314,7 @@ impl AuthState {
         super::identity_lifetime::DeferredStandingTask::new(source, subject, task)
     }
 
+    // formal: open — Resolve the current account state at the selected check and project the refusal. | check_account_standing
     pub(super) async fn check_account_standing(
         &self,
         method: &Method,
@@ -325,7 +326,7 @@ impl AuthState {
     ) -> Result<Option<OpeningAccountStanding>, Response> {
         if self.defer_personal_sandbox_list_standing && personal_sandbox_list {
             if self.standing.cached_denial(subject) {
-                return Err(deletion_problem());
+                return Err(self.deletion_problem());
             }
             return Ok(None);
         }
@@ -359,7 +360,7 @@ impl AuthState {
         if reuse_opening {
             return match OpeningAccountStanding::check(&self.standing, subject).await {
                 Ok(Some(opening)) => Ok(Some(opening)),
-                Ok(None) => Err(deletion_problem()),
+                Ok(None) => Err(self.deletion_problem()),
                 Err(_) => Err(unavailable()),
             };
         }
@@ -372,6 +373,7 @@ impl AuthState {
         }
     }
 
+    // formal: open — Apply route exceptions and permit only the applicable account standing. | account_standing_gate
     pub(super) async fn account_gate(
         &self,
         method: &str,
@@ -381,7 +383,7 @@ impl AuthState {
     ) -> Option<Response> {
         if path == "/api/v1/account/deletion" && matches!(method, "GET" | "POST") && !owner_session
         {
-            return Some(problem(AccountDeletionError::RequiresOwnerSession));
+            return Some(self.account_deletion_problem(AccountDeletionError::RequiresOwnerSession));
         }
         if allowed_while_erasing(method, path)
             || (method == "POST" && path == "/api/v1/account/deletion" && owner_session)
@@ -395,7 +397,7 @@ impl AuthState {
         };
         match check {
             Ok(false) => None,
-            Ok(true) => Some(deletion_problem()),
+            Ok(true) => Some(self.deletion_problem()),
             Err(_) => Some(unavailable()),
         }
     }
@@ -452,16 +454,23 @@ impl AuthState {
     }
 }
 
-pub(super) fn deletion_problem() -> Response {
-    problem(AccountDeletionError::InProgress)
-}
-fn problem(error: AccountDeletionError) -> Response {
-    let mut response = layer1_public::rest::account_deletion_problem(error);
-    response.headers_mut().insert(
-        header::CACHE_CONTROL,
-        "no-store".parse().expect("static cache policy"),
-    );
-    response
+impl AuthState {
+    // formal: open — Return the public account-in-progress refusal with private caching. | account_deletion_in_progress
+    pub(super) fn deletion_problem(&self) -> Response {
+        self.account_deletion_problem(AccountDeletionError::InProgress)
+    }
+
+    // formal: open — Return the projected account refusal with the established cache header. | project_account_deletion
+    fn account_deletion_problem(&self, error: AccountDeletionError) -> Response {
+        let mut response = self
+            .http_projection
+            .refusal(super::http_projection::Refusal::AccountDeletion(error));
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            "no-store".parse().expect("static cache policy"),
+        );
+        response
+    }
 }
 pub(super) fn unavailable() -> Response {
     let mut response = super::middleware::store_failure();

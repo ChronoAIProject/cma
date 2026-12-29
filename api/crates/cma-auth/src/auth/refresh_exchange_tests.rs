@@ -82,6 +82,7 @@ async fn refresh_status_and_body_failures_never_replay_the_post() {
         );
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let auth = AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Provider {
                 base_url: base.clone(),
                 client_id: "fixture".into(),

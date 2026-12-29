@@ -67,6 +67,7 @@ fn fixture() -> (Router, Arc<Settings>) {
         ActivityService::new(Arc::new(NoAudit)),
     ));
     let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Trusted {
             subject: "unused".into(),
         },

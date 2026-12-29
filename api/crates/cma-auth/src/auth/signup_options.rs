@@ -174,6 +174,7 @@ mod tests {
                 .expect("serve fake provider");
         });
         let auth = AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Provider {
                 base_url,
                 client_id: "client".into(),
@@ -415,6 +416,7 @@ mod tests {
         let store = Arc::new(MemoryAuthStore::default());
         store.set_unavailable(true);
         let auth = AuthState::with_store(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Provider {
                 base_url,
                 client_id: "client".into(),

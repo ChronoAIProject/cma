@@ -27,6 +27,7 @@ pub mod deferred_commands;
 mod desktop;
 pub mod entitlements;
 pub mod flow;
+pub mod http_projection;
 mod identity;
 mod identity_cooldown;
 mod identity_evidence;
@@ -140,6 +141,7 @@ impl std::fmt::Debug for AuthMode {
 }
 
 pub struct AuthState {
+    http_projection: &'static dyn http_projection::HttpProjection,
     creation_outcomes_enabled: bool,
     create_refusal_evidence_enabled: bool,
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
@@ -391,6 +393,7 @@ mod tests {
     #[tokio::test]
     async fn trusted_mode_attaches_only_daily_authority() {
         let auth = AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Trusted {
                 subject: "developer".into(),
             },
@@ -463,6 +466,7 @@ mod tests {
             }
         });
         let auth = AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Trusted {
                 subject: "developer".into(),
             },

@@ -6,7 +6,10 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 fn issuer(origin: &str) -> Arc<KeyIssuer> {
-    let auth = crate::auth::test_support::contract_auth(origin);
+    let auth = crate::auth::test_support::contract_auth(
+        crate::http_projection_fixture::PROJECTION,
+        origin,
+    );
     Arc::new(KeyIssuer::new(auth.http.clone(), origin, "contract"))
 }
 

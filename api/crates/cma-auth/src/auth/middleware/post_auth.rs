@@ -30,6 +30,7 @@ pub(super) struct PostAuthInput {
 }
 
 impl PostAuthInput {
+    // formal: open — Classify the request and credential before selecting the standing checks. | post_auth_request_scope
     pub(super) fn from_request(
         auth: &AuthState,
         request: &Request,
@@ -44,7 +45,7 @@ impl PostAuthInput {
         let personal_sandbox_list = request.method() == Method::GET
             && matched_path.as_deref() == Some("/api/v1/sandboxes")
             && super::is_personal_inventory(request);
-        let valid_idempotency = has_valid_idempotency_key(request.headers());
+        let valid_idempotency = has_valid_idempotency_key(auth, request.headers());
         let deferred_sandbox_delete = auth.defer_personal_sandbox_list_standing
             && request.method() == Method::DELETE
             && matched_path.as_deref() == Some("/api/v1/sandboxes/{id}")
@@ -77,6 +78,7 @@ impl PostAuthInput {
     }
 }
 
+// formal: open — Preserve the priority of standing and custody checks before request dispatch. | verify_post_auth
 pub(super) async fn verify(
     auth: &AuthState,
     input: PostAuthInput,
@@ -95,7 +97,7 @@ pub(super) async fn verify(
     let matched_path = matched_path.as_deref();
     if deferred_direct_command {
         if auth.standing_cached_denial(&resolved.subject) {
-            return Err(super::super::account_standing::deletion_problem());
+            return Err(auth.deletion_problem());
         }
         let custody_task = auth.spawn_api_bearer_custody_prefetch(resolved, &method, matched_path);
         if let Some(actor) = audit_actor {
@@ -123,7 +125,7 @@ pub(super) async fn verify(
         && resolved.binding.is_none()
     {
         if auth.standing_cached_denial(&resolved.subject) {
-            return Err(super::super::account_standing::deletion_problem());
+            return Err(auth.deletion_problem());
         }
         // The first V2 admission consumes the check after body extraction.
         // A slow upload must not carry an old allow into command reservation.
@@ -138,7 +140,7 @@ pub(super) async fn verify(
         let custody_task = auth.spawn_api_bearer_custody_prefetch(resolved, &method, matched_path);
         if let Some(actor) = audit_actor {
             if request_audit::bind(actor).await.is_err() {
-                return Err(standing_task.into_audit_failure_response().await);
+                return Err(standing_task.into_audit_failure_response(auth).await);
             }
         }
         return Ok(PostAuthEvidence {
@@ -148,7 +150,7 @@ pub(super) async fn verify(
     }
     if deferred_sandbox_delete {
         if auth.standing_cached_denial(&resolved.subject) {
-            return Err(super::super::account_standing::deletion_problem());
+            return Err(auth.deletion_problem());
         }
         if let Some(actor) = audit_actor {
             if request_audit::bind(actor).await.is_err() {
@@ -229,7 +231,8 @@ fn is_agent_command_admission_route(method: &Method, matched_path: Option<&str>)
         )
 }
 
-fn has_valid_idempotency_key(headers: &axum::http::HeaderMap) -> bool {
+// formal: open — Require one valid key that does not use the public creation key format. | post_auth_idempotency_key
+fn has_valid_idempotency_key(auth: &AuthState, headers: &axum::http::HeaderMap) -> bool {
     let mut values = headers.get_all("idempotency-key").iter();
     let Some(value) = values.next() else {
         return false;
@@ -241,8 +244,7 @@ fn has_valid_idempotency_key(headers: &axum::http::HeaderMap) -> bool {
     if !layer2_core::operation::valid_idempotency_key(bytes) {
         return false;
     }
-    std::str::from_utf8(bytes)
-        .is_ok_and(|key| !layer1_public::rest::creation_outcomes::is_covered_key(key))
+    std::str::from_utf8(bytes).is_ok_and(|key| !auth.http_projection.is_covered_creation_key(key))
 }
 
 fn verified_audit_actor(

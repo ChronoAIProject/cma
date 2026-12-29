@@ -166,6 +166,7 @@ async fn harness(spend: Arc<FixedSpend>, known: Vec<SubjectId>) -> Harness {
         ..Directory::default()
     });
     let auth = AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: base_url.clone(),
             client_id: "closure-client".into(),
@@ -273,6 +274,7 @@ async fn callback_admits_an_existing_subject_under_spend_warning() {
 
 async fn registration_auth(spend: Arc<FixedSpend>) -> Arc<AuthState> {
     let auth = AuthState::with_store_and_nyxid_public_url(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: "http://provider.invalid".into(),
             client_id: "client-a".into(),

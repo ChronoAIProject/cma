@@ -63,7 +63,11 @@ async fn mixed_requests(browser: bool) {
     f.control.token_subjects.store(true, Ordering::SeqCst);
     let mut replicas = Vec::new();
     for replica in 0..5 {
-        let auth = AuthState::in_memory(f.auth.mode.clone(), None);
+        let auth = AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
+            f.auth.mode.clone(),
+            None,
+        );
         *auth.metadata.write().await = Some(f.metadata.clone());
         if browser {
             for index in (replica..100).step_by(5) {

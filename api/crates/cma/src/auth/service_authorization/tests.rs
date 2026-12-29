@@ -143,6 +143,7 @@ impl GrantAuthority for SyntheticGrants {
 
 fn auth(store: Arc<MemoryAuthStore>) -> Arc<AuthState> {
     AuthState::with_store_and_nyxid_public_url(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Provider {
             base_url: "https://provider.example".into(),
             client_id: "cma-test".into(),

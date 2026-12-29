@@ -91,6 +91,7 @@ impl Fixture {
         let app = Router::new().fallback(respond).with_state(provider.clone());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let auth = AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Provider {
                 base_url: base.clone(),
                 client_id: "cooldown-client".into(),
@@ -235,7 +236,11 @@ async fn auth_states_do_not_share_negative_state() {
     let fixture = Fixture::new().await;
     fixture.reply("/userinfo", "alice", StatusCode::TOO_MANY_REQUESTS, "60");
     limited(fixture.call("alice", "/userinfo", Endpoint::Userinfo).await);
-    let other = AuthState::in_memory(fixture.auth.mode.clone(), None);
+    let other = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
+        fixture.auth.mode.clone(),
+        None,
+    );
     fixture.reply("/userinfo", "alice", StatusCode::OK, "0");
     assert!(call(
         &other,

@@ -12,6 +12,7 @@ async fn deletion_request_reaches_handler_for_every_personal_request_while_erasi
     use axum::{body::Body, http::Request, routing::post, Router};
     use tower::ServiceExt;
     let auth = crate::auth::AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         crate::auth::AuthMode::Trusted {
             subject: "owner".into(),
         },
@@ -54,6 +55,7 @@ async fn personal_account_authority_never_enters_generic_authorization() {
     use tower::ServiceExt;
     for enabled in [false, true] {
         let auth = crate::auth::AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             crate::auth::AuthMode::Trusted {
                 subject: "owner".into(),
             },
@@ -114,6 +116,7 @@ async fn session_deletion_entitlement_requires_subject_bound_marker() {
         (false, Some("owner"), false),
     ] {
         let auth = crate::auth::AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             crate::auth::AuthMode::Trusted {
                 subject: "owner".into(),
             },
@@ -170,6 +173,7 @@ async fn status_remains_readable_when_request_feature_is_disabled_and_session_om
         .unwrap();
     let standing = Arc::new(ReplayStanding);
     let auth = crate::auth::AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         crate::auth::AuthMode::Trusted {
             subject: "owner".into(),
         },
@@ -217,6 +221,7 @@ fn delete_authority_is_only_marked_for_verified_personal_credentials() {
     use base64::Engine as _;
     use layer2_core::{resource_access::CredentialSource, Authorization, Capability};
     let auth = AuthState::in_memory(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Trusted {
             subject: "owner".into(),
         },
@@ -301,6 +306,7 @@ async fn account_route_authentication_failures_are_private() {
     let store = Arc::new(crate::auth::persistence::MemoryAuthStore::default());
     store.set_unavailable(true);
     let auth = crate::auth::AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
         crate::auth::AuthMode::Provider {
             base_url: "https://identity.invalid".into(),
             client_id: "client".into(),

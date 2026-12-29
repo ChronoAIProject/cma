@@ -178,6 +178,7 @@ mod tests {
 
     fn provider_auth(base_url: &str, internal: Option<&str>) -> std::sync::Arc<AuthState> {
         AuthState::in_memory(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Provider {
                 base_url: base_url.into(),
                 client_id: "cma-test".into(),

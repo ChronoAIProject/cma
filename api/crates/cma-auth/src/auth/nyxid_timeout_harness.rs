@@ -168,6 +168,7 @@ impl Fixture {
         );
         store.insert_subject(initial.clone()).await.unwrap();
         let auth = AuthState::with_store(
+            crate::http_projection_fixture::PROJECTION,
             AuthMode::Provider {
                 base_url: base.clone(),
                 client_id: "fixture-client".into(),

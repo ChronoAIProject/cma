@@ -22,6 +22,7 @@ async fn key_fixture() -> Fixture {
     });
     let store = Arc::new(MemoryAuthStore::default());
     let auth = AuthState::with_store(
+        crate::http_projection_fixture::PROJECTION,
         AuthMode::Provider {
             base_url: origin.clone(),
             client_id: "fixture".into(),

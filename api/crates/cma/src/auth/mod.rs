@@ -2,6 +2,8 @@
 
 pub(crate) use cma_auth::auth::*;
 
+pub(crate) mod http_projection;
+
 #[cfg(test)]
 pub(crate) mod desktop_test_support;
 
@@ -99,10 +101,17 @@ mod worker_credentials {
         http::{header, StatusCode},
         response::Response,
     };
-    use cma_auth::auth::test_support::matches_worker_credentials_path as matches_path;
     use layer1_public::rest::worker_credentials::WORKER_CLASSIFIER_PATH;
     use layer2_core::SubjectId;
     use serde_json::Value;
+
+    fn matches_path(path: &str) -> bool {
+        cma_auth::auth::test_support::matches_worker_credentials_path(
+            super::http_projection::PROJECTION,
+            path,
+        )
+    }
+
     mod tests;
 }
 
