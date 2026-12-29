@@ -7,8 +7,9 @@ from pathlib import Path
 import re
 
 from refusals import Refusal, require
-from vocabulary import (STRINGS, block_comment_closed, collapse_colons,
-                        imported_names, literal_value, syntax_tree, tokens)
+from vocabulary import (STRINGS, after_turbofish, block_comment_closed, collapse_colons,
+                        imported_names, literal_value, significant as syntax_children, syntax_tree,
+                        tokens)
 
 OPEN = "stated, proof open"
 BLOCKED = "cannot be stated in this tool"
@@ -47,6 +48,7 @@ SPEC_IMPL_PATHS = (
     ["vstd", "::", "std_specs", "::", "convert", "::", "TryFromSpecImpl"],
 )
 MODULE_FILE = re.compile(r'"[A-Za-z_][A-Za-z_0-9]*\.rs"')
+EXPRESSION_MACROS = {"assert", "assert_eq", "assert_ne", "debug_assert", "matches"}
 
 
 def table(path, fields=None):
@@ -109,6 +111,55 @@ def walk_tokens(node, in_macro=False):
     nested = in_macro or node["kind"] == "TOKEN_TREE"
     for child in node.get("children", []):
         yield from walk_tokens(child, nested)
+
+
+def receiver_admissions(node, parent=None):
+    """Identify method names without exempting argument, body or import tokens."""
+    kind = node["kind"]
+    children = syntax_children(node)
+    if kind == "METHOD_CALL_EXPR" or (kind == "FN" and parent == "ASSOC_ITEM_LIST"):
+        name_kind = "NAME_REF" if kind == "METHOD_CALL_EXPR" else "NAME"
+        for child in children:
+            if child["kind"] == name_kind:
+                yield from admission_offsets(child)
+    if kind == "MACRO_CALL" and len(children) == 3:
+        path, _, group = children
+        names = [t["text"] for t in tokens(path) if t["kind"] not in TRIVIA]
+        if group["kind"] == "TOKEN_TREE" and len(names) == 1 and names[0] in EXPRESSION_MACROS:
+            yield from macro_receiver_admissions(group)
+    if kind == "TOKEN_TREE":
+        return
+    for child in children:
+        yield from receiver_admissions(child, kind)
+
+
+def admission_offsets(node):
+    for token in tokens(node):
+        if token["kind"] == "IDENT" and token["text"].removeprefix("r#") == "admit":
+            yield token["start"][0]
+
+
+def macro_receiver_admissions(group):
+    """Recognize receiver calls in assertion expressions and nested groups."""
+    children = syntax_children(group)
+    for index, child in enumerate(children):
+        if child["kind"] == "TOKEN_TREE":
+            if children[index - 1]["kind"] != "BANG" or (
+                index >= 2 and children[index - 2].get("text") in EXPRESSION_MACROS
+                and (index < 3 or children[index - 3]["kind"] != "COLON")
+            ):
+                yield from macro_receiver_admissions(child)
+        elif child["kind"] == "IDENT" and child["text"].removeprefix("r#") == "admit":
+            if index < 3 or children[index - 1]["kind"] != "DOT":
+                continue
+            if children[index - 2]["kind"] not in {
+                "IDENT", "SELF_KW", "TOKEN_TREE", "QUESTION", "AWAIT_KW",
+            }:
+                continue
+            end = after_turbofish(children, index + 1)
+            if (end < len(children) and children[end]["kind"] == "TOKEN_TREE"
+                    and children[end]["children"][0]["kind"] == "L_PAREN"):
+                yield child["start"][0]
 
 
 def balanced_end(seq, start):
@@ -314,8 +365,10 @@ def check_tokens(path, source, files, is_client):
     raw = [token["text"] for token in significant]
     spelling = [text.removeprefix("r#") if token["kind"] == "IDENT" else text
                 for text, token in zip(raw, significant)]
+    methods = set(receiver_admissions(tree)) if "admit" in spelling else set()
     bad = next((text for text, token in zip(spelling, significant)
                 if token["kind"] == "IDENT"
+                and token["start"][0] not in methods
                 and (text in ASSUMPTION_NAMES or UNCHECKED_NAME.fullmatch(text))), None)
     require(not bad, "INV-UNCHECKED", f"unchecked item in {path} near {bad}")
     values = string_values(path, significant, macro_flags)
