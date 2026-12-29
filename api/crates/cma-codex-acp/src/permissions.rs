@@ -2,6 +2,7 @@ use serde_json::{json, Value};
 
 use crate::jsonrpc::{RpcError, RpcPeer};
 
+use cma_codex_acp::mode_from_native_policy;
 pub use cma_codex_acp::ModePreset;
 
 pub fn modes_state(current: ModePreset) -> Value {
@@ -42,12 +43,7 @@ pub fn default_mode_from_thread(thread_response: &Value) -> ModePreset {
         .and_then(Value::as_str)
         .or_else(|| thread_response.get("sandbox").and_then(Value::as_str))
         .unwrap_or("");
-    match (approval, sandbox) {
-        ("never", "dangerFullAccess" | "danger-full-access") => ModePreset::AgentFullAccess,
-        (_, "readOnly" | "read-only") => ModePreset::ReadOnly,
-        ("on-failure", "dangerFullAccess" | "danger-full-access") => ModePreset::FullAccess,
-        _ => ModePreset::Auto,
-    }
+    mode_from_native_policy(approval, sandbox)
 }
 
 pub fn emit_current_mode_update(client: &RpcPeer, session_id: &str, mode: ModePreset) {

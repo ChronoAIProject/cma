@@ -5,5 +5,5 @@ pub use prompt_routing::{buffer_admission_rule, buffer_bytes, buffered_frame_rul
 pub use permission_selection::permission_selection_rule;
 pub use session_open_plan::{history_read_rule, native_open_plan};
 pub use stop_plan::{fence_matches_rule, stop_plan_rule};
-pub use mode_preset::{approval_policy_rule, sandbox_mode_rule};
+pub use mode_preset::{approval_policy_rule, default_mode_rule, mode_id_format_rule, mode_id_rule, sandbox_mode_rule};
 pub use wire_ids::{dispatch_key_rule, receipt_rule, binding_digest_rule};

@@ -13,7 +13,7 @@ mod stop_plan;
 mod wire_ids;
 
 pub use message_kind::{classify_message, MessageKind};
-pub use mode_preset::ModePreset;
+pub use mode_preset::{mode_from_native_policy, ModePreset};
 pub use open_completion_challenge::{is_valid_open_completion_challenge, is_valid_server_name};
 pub use permission_selection::translate_permission_selection;
 pub use prompt_routing::{buffered_frame_fits, route_prompt_frame, PromptBufferBytes, PromptRoute};

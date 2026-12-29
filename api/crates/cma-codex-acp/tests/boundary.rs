@@ -102,6 +102,7 @@ fn stop_plan_admits_only_the_first_receipt_for_the_bound_target() {
 
 #[test]
 fn acp_modes_keep_their_native_permission_and_sandbox_policy() {
+    use cma_codex_acp::mode_from_native_policy;
     for (mode, id, approval, sandbox) in [
         (ModePreset::ReadOnly, "read-only", "on-request", "read-only"),
         (ModePreset::Auto, "auto", "on-request", "workspace-write"),
@@ -124,6 +125,16 @@ fn acp_modes_keep_their_native_permission_and_sandbox_policy() {
         assert_eq!(mode.sandbox_mode(), sandbox);
     }
     assert_eq!(ModePreset::from_id("AUTO"), None);
+    for (approval, sandbox, expected) in [
+        ("never", "dangerFullAccess", ModePreset::AgentFullAccess),
+        ("never", "read-only", ModePreset::ReadOnly),
+        ("never", "workspaceWrite", ModePreset::Auto),
+        ("on-failure", "danger-full-access", ModePreset::FullAccess),
+        ("on-request", "dangerFullAccess", ModePreset::Auto),
+        ("", "", ModePreset::Auto),
+    ] {
+        assert_eq!(mode_from_native_policy(approval, sandbox), expected);
+    }
 }
 
 #[test]

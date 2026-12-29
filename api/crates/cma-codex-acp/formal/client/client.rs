@@ -17,6 +17,19 @@ pub fn auto_retains_explicit_approval_and_workspace_confinement() {
     assert(sandbox@ == "workspace-write"@); // checks sandbox_mode_rule as sandbox-mode with auto_retains_explicit_approval_and_workspace_confinement in acp_modes_keep_their_native_permission_and_sandbox_policy
 }
 
+pub fn mode_id_is_exact() {
+    let parsed = ModePreset::from_id("auto");
+    let id = ModePreset::Auto.id();
+    assert(parsed == Some(ModePreset::Auto)); // checks mode_id_rule as mode-id-parse with mode_id_is_exact in acp_modes_keep_their_native_permission_and_sandbox_policy
+    assert(id@ == "auto"@); // checks mode_id_format_rule as mode-id-format with mode_id_is_exact in acp_modes_keep_their_native_permission_and_sandbox_policy
+}
+
+pub fn native_mode_needs_exact_sandbox_and_approval() {
+    let agent = cma_codex_acp::mode_from_native_policy("never", "dangerFullAccess");
+    let fallback = cma_codex_acp::mode_from_native_policy("never", "workspaceWrite");
+    assert(agent == ModePreset::AgentFullAccess && fallback == ModePreset::Auto); // checks default_mode_rule as native-mode with native_mode_needs_exact_sandbox_and_approval in acp_modes_keep_their_native_permission_and_sandbox_policy
+}
+
 pub fn server_names_have_bounded_ascii_spelling(name: &str) {
     let valid = is_valid_server_name(name);
     let ghost bytes = name.spec_bytes();
