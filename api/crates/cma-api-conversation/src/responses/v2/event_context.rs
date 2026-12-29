@@ -1,4 +1,8 @@
 use super::{error, ResponsesV2State};
+use crate::replay_rules::{
+    event_context_versions_match, require_event_context_key, EventContextCaller,
+    EventContextKeyRefusal,
+};
 use crate::AuthenticatedResourceCaller;
 use axum::{
     extract::{Path, State},
@@ -37,7 +41,10 @@ pub(super) fn parse(payload: Value) -> Result<ExternalEventContext, Box<Response
         ))
     };
     let wire: EventContext = serde_json::from_value(payload.clone()).map_err(|_| invalid())?;
-    if wire.schema_version != 1 || wire.activity.get("schema_version") != Some(&Value::from(1)) {
+    if !event_context_versions_match(
+        wire.schema_version,
+        wire.activity.get("schema_version").and_then(Value::as_u64),
+    ) {
         return Err(invalid());
     }
     let event_id = wire
@@ -87,17 +94,25 @@ async fn retrieve_inner(
     event: String,
     setups: Option<Extension<Arc<layer2_core::bot_setups::BotSetupService>>>,
 ) -> Response {
-    let Ok(auth) = auth else {
-        return error::unauthenticated();
+    let caller = match auth {
+        Ok(auth) if auth.context.credential_source == CredentialSource::Binding => {
+            EventContextCaller::Binding(auth)
+        }
+        Ok(_) => EventContextCaller::Other,
+        Err(_) => EventContextCaller::Missing,
     };
-    if auth.context.credential_source != CredentialSource::Binding {
-        return error::error(
-            StatusCode::FORBIDDEN,
-            "binding_key_required",
-            "Event context requires a current binding key.",
-            None,
-        );
-    }
+    let auth = match require_event_context_key(caller) {
+        Ok(auth) => auth,
+        Err(EventContextKeyRefusal::Unauthenticated) => return error::unauthenticated(),
+        Err(EventContextKeyRefusal::BindingRequired) => {
+            return error::error(
+                StatusCode::FORBIDDEN,
+                "binding_key_required",
+                "Event context requires a current binding key.",
+                None,
+            );
+        }
+    };
     if let (Some(Extension(setups)), Some(credential)) = (setups, auth.credential.as_ref()) {
         let result =
             diagnostics::setup(setups.context(&binding, credential.value(), &conversation, &event))

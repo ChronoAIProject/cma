@@ -1,4 +1,5 @@
 use super::{error, ResponsesV2State};
+use crate::replay_rules::matches_binding_principal;
 use crate::AuthenticatedResourceCaller;
 use axum::{http::StatusCode, response::Response};
 use layer2_core::{resource_access::CredentialSource, sandbox::binding::BindingError, AgentId};
@@ -46,9 +47,11 @@ impl ResponsesV2State {
             .await
             .map_err(binding_error)?
             .ok_or_else(not_found)?;
-        if principal.caller() != auth.context.caller
-            || generation.is_some_and(|expected| principal.generation() != expected)
-        {
+        if !matches_binding_principal(
+            principal.caller() == auth.context.caller,
+            generation,
+            principal.generation(),
+        ) {
             return Err(not_found());
         }
         let proof = bindings

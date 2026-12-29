@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -57,3 +57,3 @@
+@@ -58,3 +58,3 @@
          match result {
 -            Some(after) => after == header.unwrap_or(query_after)
 +            Some(after) => after == query_after

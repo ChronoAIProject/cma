@@ -17,8 +17,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::request_rules::{
-    accept_headers, capability_offset, classify_frame, document_request_body_limit, Frame,
-    HeaderRefusal,
+    accept_headers, authentication_refusal, capability_offset, classify_frame,
+    document_request_body_limit, is_document_tool_call, valid_rpc_id, AuthRefusal, Frame,
+    HeaderRefusal, RpcId,
 };
 
 mod catalog;
@@ -239,25 +240,24 @@ async fn accept(state: &AccessState, request: Request) -> Response {
             )
         }
     };
-    let document_call = rpc.method == "tools/call"
-        && rpc
-            .params
-            .get("name")
-            .and_then(Value::as_str)
-            .is_some_and(|name| matches!(name, "publish_document" | "update_document"));
-    let id_ok = rpc.id.as_ref().is_none_or(|id| {
-        (id.is_string() || id.is_i64() || id.is_u64())
-            && id
-                .as_str()
-                .is_none_or(|id| id.len() <= 128 && !id.chars().any(char::is_control))
-    });
+    let document_call =
+        is_document_tool_call(&rpc.method, rpc.params.get("name").and_then(Value::as_str));
+    let id = match &rpc.id {
+        None => RpcId::Absent,
+        Some(Value::String(value)) => RpcId::Text {
+            bytes: value.len(),
+            has_control: value.len() <= 128 && value.chars().any(char::is_control),
+        },
+        Some(value) if value.is_i64() || value.is_u64() => RpcId::Integer,
+        Some(_) => RpcId::Other,
+    };
     match classify_frame(
         bytes.len(),
         document_call,
         rpc.jsonrpc == "2.0",
         rpc.method.len(),
         rpc.params.is_null() || rpc.params.is_object(),
-        id_ok,
+        valid_rpc_id(id),
     ) {
         Frame::Accepted => {}
         Frame::TooLarge => {
@@ -317,8 +317,11 @@ fn unauthorized() -> Response {
     response
 }
 fn auth_error(error: AgentAccessError) -> Response {
-    match error {
-        AgentAccessError::AccountDeletionInProgress => crate::rest::problem_response(
+    match authentication_refusal(
+        matches!(error, AgentAccessError::AccountDeletionInProgress),
+        matches!(error, AgentAccessError::Unavailable),
+    ) {
+        AuthRefusal::AccountDeletion => crate::rest::problem_response(
             StatusCode::FORBIDDEN,
             crate::rest::problem_document(
                 StatusCode::FORBIDDEN,
@@ -327,10 +330,10 @@ fn auth_error(error: AgentAccessError) -> Response {
                 "account_deletion_in_progress",
             ),
         ),
-        AgentAccessError::Unavailable => {
+        AuthRefusal::Unavailable => {
             diagnostics::unavailable(diagnostics::UnavailableReason::AuthenticationUnavailable)
         }
-        _ => unauthorized(),
+        AuthRefusal::Invalid => unauthorized(),
     }
 }
 fn busy() -> Response {

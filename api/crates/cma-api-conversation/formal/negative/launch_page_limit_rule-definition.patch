@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -281,3 +281,3 @@
+         match decoded {
+-            Some(n) if 1 <= n <= maximum => Some(n as u16),
++            Some(n) if 1 <= n < maximum => Some(n as u16),
+             _ => None,

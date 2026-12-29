@@ -5,7 +5,7 @@ use layer2_core::sandbox::{
 
 use super::*;
 
-pub(super) const NAME: &str = "service_catalog_search";
+pub(super) const NAME: &str = crate::request_rules::CATALOG_TOOL;
 
 pub(super) fn tool() -> Value {
     json!({

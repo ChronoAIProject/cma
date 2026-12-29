@@ -1,17 +1,27 @@
 use super::*;
+use crate::request_rules::{tool_target, ToolTarget, CATALOG_TOOL, PROPOSAL_TOOL};
 use layer2_core::sandbox::agent_access_tool::AgentAccessProposal;
 
-const TOOL: &str = "agent_key_scope_revision";
+const TOOL: &str = PROPOSAL_TOOL;
 
 pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> Response {
-    if rpc.method == "tools/call" {
-        let requester = match state.auth.authenticate(capability).await {
-            Ok(requester) => requester,
-            Err(error) => return auth_error(error),
-        };
-        if !state.rate.admit(capability) {
-            return busy();
-        }
+    let authentication = if crate::request_rules::uses_tool_authentication(&rpc.method) {
+        state.auth.authenticate(capability).await.map(Some)
+    } else {
+        state
+            .auth
+            .authenticate_setup(capability)
+            .await
+            .map(|()| None)
+    };
+    let requester = match authentication {
+        Ok(requester) => requester,
+        Err(error) => return auth_error(error),
+    };
+    if !state.rate.admit(capability) {
+        return busy();
+    }
+    if let Some(requester) = requester {
         let Some(id) = rpc.id else {
             return rpc_error(Value::Null, -32600, "Tool calls require a request ID");
         };
@@ -19,44 +29,47 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             Ok(value) => value,
             Err(_) => return rpc_error(id, -32602, "Invalid tool arguments"),
         };
-        if matches!(call.name.as_str(), "publish_document" | "update_document") {
+        let catalog_enabled =
+            call.name == CATALOG_TOOL && state.admission.supports_catalog_lookup();
+        match tool_target(&call.name, catalog_enabled) {
             // Setup RPCs share this future, so avoid embedding tool execution state.
-            return Box::pin(super::documents::invoke(
-                state,
-                capability,
-                id,
-                &call.name,
-                call.arguments,
-            ))
-            .await;
-        }
-        if call.name == "describe_deliverable" {
-            return Box::pin(super::deliverables::invoke(
-                state,
-                capability,
-                id,
-                call.arguments,
-            ))
-            .await;
-        }
-        if call.name == super::guild::NAME {
-            return Box::pin(super::guild::invoke(state, requester, id, call.arguments)).await;
-        }
-        if call.name == super::computer_recovery::NAME {
-            return Box::pin(super::computer_recovery::invoke(
-                state,
-                capability,
-                &requester,
-                id,
-                call.arguments,
-            ))
-            .await;
-        }
-        if call.name == super::catalog::NAME && state.admission.supports_catalog_lookup() {
-            return Box::pin(super::catalog::invoke(state, requester, id, call.arguments)).await;
-        }
-        if call.name != TOOL {
-            return rpc_error(id, -32602, "Unknown tool");
+            ToolTarget::Document => {
+                return Box::pin(super::documents::invoke(
+                    state,
+                    capability,
+                    id,
+                    &call.name,
+                    call.arguments,
+                ))
+                .await
+            }
+            ToolTarget::Deliverable => {
+                return Box::pin(super::deliverables::invoke(
+                    state,
+                    capability,
+                    id,
+                    call.arguments,
+                ))
+                .await
+            }
+            ToolTarget::Recovery => {
+                return Box::pin(super::computer_recovery::invoke(
+                    state,
+                    capability,
+                    &requester,
+                    id,
+                    call.arguments,
+                ))
+                .await
+            }
+            ToolTarget::Catalog => {
+                return Box::pin(super::catalog::invoke(state, requester, id, call.arguments)).await
+            }
+            ToolTarget::Unknown if call.name == super::guild::NAME => {
+                return Box::pin(super::guild::invoke(state, requester, id, call.arguments)).await
+            }
+            ToolTarget::Unknown => return rpc_error(id, -32602, "Unknown tool"),
+            ToolTarget::Proposal => {}
         }
         let proposal: AgentAccessProposal = match serde_json::from_value(call.arguments) {
             Ok(value) => value,
@@ -103,12 +116,6 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             }
         };
     }
-    if let Err(error) = state.auth.authenticate_setup(capability).await {
-        return auth_error(error);
-    }
-    if !state.rate.admit(capability) {
-        return busy();
-    }
     if rpc.method == "notifications/initialized" {
         return if rpc.id.is_none() && (rpc.params.is_null() || rpc.params.is_object()) {
             StatusCode::ACCEPTED.into_response()
@@ -125,18 +132,18 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
     };
     match rpc.method.as_str() {
         "initialize" => {
-            let valid = rpc
-                .params
-                .get("protocolVersion")
-                .and_then(Value::as_str)
-                .is_some_and(|value| !value.is_empty() && value.len() <= 32)
-                && rpc.params.get("capabilities").is_some_and(Value::is_object)
-                && rpc
-                    .params
+            let valid = crate::request_rules::valid_initialize_params(
+                rpc.params
+                    .get("protocolVersion")
+                    .and_then(Value::as_str)
+                    .map(str::len),
+                rpc.params.get("capabilities").is_some_and(Value::is_object),
+                rpc.params
                     .get("clientInfo")
                     .and_then(|value| value.get("name"))
                     .and_then(Value::as_str)
-                    .is_some_and(|value| !value.is_empty() && value.len() <= 128);
+                    .map(str::len),
+            );
             if !valid {
                 return rpc_error(id, -32602, "Invalid initialize parameters");
             }

@@ -4,6 +4,15 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const ENVELOPE_LIMIT: usize = 16 * 1024;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const CATALOG_TOOL: &str = "service_catalog_search";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RECOVERY_TOOL: &str = "describe_computer_recovery";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const DELIVERABLE_TOOL: &str = "describe_deliverable";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const PROPOSAL_TOOL: &str = "agent_key_scope_revision";
+
 #[cfg(verus_keep_ghost)]
 verus! {
     pub open spec fn document_body_budget(max: usize, result: Option<usize>) -> bool {
@@ -77,6 +86,63 @@ verus! {
             (false, true, None, _) => Err(HeaderRefusal::Capability),
             (false, true, Some(_), false) => Err(HeaderRefusal::MediaType),
             (false, true, Some(offset), true) => Ok(offset),
+        }
+    }
+
+    pub open spec fn document_method_rule(method: &str, name: Option<&str>) -> bool {
+        method@ == "tools/call"@ && match name {
+            Some(tool) => tool@ == "publish_document"@ || tool@ == "update_document"@,
+            None => false,
+        }
+    }
+
+    pub open spec fn rpc_id_rule(id: RpcId) -> bool {
+        match id {
+            RpcId::Absent | RpcId::Integer => true,
+            RpcId::Text { bytes, has_control } => bytes <= 128 && !has_control,
+            RpcId::Other => false,
+        }
+    }
+
+    pub open spec fn initialize_rule(
+        version_bytes: Option<usize>, capabilities: bool, name_bytes: Option<usize>,
+    ) -> bool {
+        capabilities && 1 <= version_bytes.unwrap_or(0) <= 32
+            && 1 <= name_bytes.unwrap_or(0) <= 128
+    }
+
+    pub open spec fn tool_authentication_rule(method: &str) -> bool {
+        method@ == "tools/call"@
+    }
+
+    pub open spec fn terminal_rule<E>(read: Result<(), E>) -> Result<TerminalUnsupported, E> {
+        match read {
+            Err(error) => Err(error),
+            Ok(()) => Ok(TerminalUnsupported),
+        }
+    }
+
+    pub open spec fn auth_refusal_rule(standing: bool, service_unavailable: bool) -> AuthRefusal {
+        match (standing, service_unavailable) {
+            (true, _) => AuthRefusal::AccountDeletion,
+            (false, true) => AuthRefusal::Unavailable,
+            (false, false) => AuthRefusal::Invalid,
+        }
+    }
+
+    pub open spec fn tool_target_rule(name: &str, catalog_enabled: bool) -> ToolTarget {
+        if name@ == "publish_document"@ || name@ == "update_document"@ {
+            ToolTarget::Document
+        } else if name@ == "describe_deliverable"@ {
+            ToolTarget::Deliverable
+        } else if name@ == "describe_computer_recovery"@ {
+            ToolTarget::Recovery
+        } else if name@ == "agent_key_scope_revision"@ {
+            ToolTarget::Proposal
+        } else if catalog_enabled && name@ == "service_catalog_search"@ {
+            ToolTarget::Catalog
+        } else {
+            ToolTarget::Unknown
         }
     }
 }
@@ -231,4 +297,123 @@ pub fn accept_headers(
         return Err(HeaderRefusal::MediaType);
     }
     Ok(capability)
+}
+
+// Rule — Only document publication and update can use the document-sized request body.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == document_method_rule(method, name)))]
+pub fn is_document_tool_call(method: &str, name: Option<&str>) -> bool {
+    if method != "tools/call" {
+        return false;
+    }
+    match name {
+        Some(name) => name == "publish_document" || name == "update_document",
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RpcId {
+    Absent,
+    Integer,
+    Text { bytes: usize, has_control: bool },
+    Other,
+}
+
+// Rule — Accept absent IDs, integer IDs, and control-free text IDs of at most 128 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == rpc_id_rule(id)))]
+pub fn valid_rpc_id(id: RpcId) -> bool {
+    match id {
+        RpcId::Absent | RpcId::Integer => true,
+        RpcId::Text { bytes, has_control } => !has_control && bytes <= 128,
+        RpcId::Other => false,
+    }
+}
+
+// Rule — Initialize requires a capabilities object, a 1–32 byte version, and a 1–128 byte client name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == initialize_rule(version_bytes, capabilities, name_bytes)
+))]
+pub fn valid_initialize_params(
+    version_bytes: Option<usize>,
+    capabilities: bool,
+    name_bytes: Option<usize>,
+) -> bool {
+    let (Some(version), Some(name)) = (version_bytes, name_bytes) else {
+        return false;
+    };
+    if version == 0 || version > 32 || name == 0 || name > 128 {
+        return false;
+    }
+    capabilities
+}
+
+// Rule — A tools/call request requires Agent authority. Other methods use setup authentication.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == tool_authentication_rule(method)))]
+pub fn uses_tool_authentication(method: &str) -> bool {
+    method == "tools/call"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub struct TerminalUnsupported;
+
+// Rule — Preserve the authorized read failure and issue a capability refusal only after a successful read.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == terminal_rule(read)))]
+pub fn terminal_outcome<E>(read: Result<(), E>) -> Result<TerminalUnsupported, E> {
+    match read {
+        Ok(()) => Ok(TerminalUnsupported),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum AuthRefusal {
+    AccountDeletion,
+    Unavailable,
+    Invalid,
+}
+
+// Rule — Preserve account deletion and temporary authentication failures as distinct wire refusals.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == auth_refusal_rule(standing, service_unavailable)))]
+pub fn authentication_refusal(standing: bool, service_unavailable: bool) -> AuthRefusal {
+    if standing {
+        return AuthRefusal::AccountDeletion;
+    }
+    if service_unavailable {
+        return AuthRefusal::Unavailable;
+    }
+    AuthRefusal::Invalid
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ToolTarget {
+    Document,
+    Deliverable,
+    Recovery,
+    Proposal,
+    Catalog,
+    Unknown,
+}
+
+// Rule — Dispatch only named tools and require catalog support before sending a catalog lookup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == tool_target_rule(name, catalog_enabled)))]
+pub fn tool_target(name: &str, catalog_enabled: bool) -> ToolTarget {
+    if is_document_tool_call("tools/call", Some(name)) {
+        return ToolTarget::Document;
+    }
+    if catalog_enabled && name == CATALOG_TOOL {
+        return ToolTarget::Catalog;
+    }
+    if name == PROPOSAL_TOOL {
+        return ToolTarget::Proposal;
+    }
+    if name == RECOVERY_TOOL {
+        return ToolTarget::Recovery;
+    }
+    if name == DELIVERABLE_TOOL {
+        return ToolTarget::Deliverable;
+    }
+    ToolTarget::Unknown
 }

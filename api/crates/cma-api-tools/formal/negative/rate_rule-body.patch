@@ -1,6 +1,6 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -132,3 +132,3 @@
+@@ -198,3 +198,3 @@
      let used = used.unwrap_or(0);
 -    if used >= 60 {
 +    if used >= 59 {

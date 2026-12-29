@@ -1,6 +1,9 @@
 use cma_api_tools::{
-    accept_headers, bearer_prefix, capability_offset, classify_frame, document_request_body_limit,
-    rate_admission, rate_window_live, valid_capability_suffix, Frame, HeaderRefusal,
+    accept_headers, authentication_refusal, bearer_prefix, capability_offset, classify_frame,
+    document_request_body_limit, is_document_tool_call, rate_admission, rate_window_live,
+    terminal_outcome, tool_target, uses_tool_authentication, valid_capability_suffix,
+    valid_initialize_params, valid_rpc_id, AuthRefusal, Frame, HeaderRefusal, RpcId,
+    TerminalUnsupported, ToolTarget,
 };
 use vstd::prelude::*;
 
@@ -83,5 +86,89 @@ verus! {
         assert(wrong_prefix.is_none());
         let token = capability_offset(&[b'a'; 77], false);
         assert(token.is_none());
+    }
+
+    pub fn check_document_method() {
+        proof! {
+            reveal_strlit("tools/call");
+            reveal_strlit("publish_document");
+            reveal_strlit("update_document");
+            reveal_strlit("describe_deliverable");
+            reveal_strlit("ping");
+        }
+        let ordinary = is_document_tool_call("tools/call", Some("describe_deliverable"));
+        assert(!ordinary); // checks document_method_rule with check_document_method in only_document_tool_calls_can_use_a_larger_envelope
+        let ping = is_document_tool_call("ping", Some("publish_document"));
+        assert(!ping);
+        let publish = is_document_tool_call("tools/call", Some("publish_document"));
+        assert(publish);
+        let update = is_document_tool_call("tools/call", Some("update_document"));
+        assert(update);
+    }
+
+    pub fn check_rpc_id() {
+        let limit = valid_rpc_id(RpcId::Text { bytes: 128, has_control: false });
+        assert(limit); // checks rpc_id_rule with check_rpc_id in rpc_ids_and_initialize_arguments_keep_their_exact_limits
+        let oversized = valid_rpc_id(RpcId::Text { bytes: 129, has_control: false });
+        assert(!oversized);
+        let control = valid_rpc_id(RpcId::Text { bytes: 1, has_control: true });
+        assert(!control);
+        let other = valid_rpc_id(RpcId::Other);
+        assert(!other);
+    }
+
+    pub fn check_initialize() {
+        let limit = valid_initialize_params(Some(32), true, Some(128));
+        assert(limit); // checks initialize_rule with check_initialize in rpc_ids_and_initialize_arguments_keep_their_exact_limits
+        let version = valid_initialize_params(Some(33), true, Some(128));
+        assert(!version);
+        let name = valid_initialize_params(Some(32), true, Some(129));
+        assert(!name);
+        let capabilities = valid_initialize_params(Some(32), false, Some(128));
+        assert(!capabilities);
+    }
+
+    pub fn check_tool_authentication() {
+        proof! {
+            reveal_strlit("tools/call");
+            reveal_strlit("tools/list");
+        }
+        let tool = uses_tool_authentication("tools/call");
+        assert(tool); // checks tool_authentication_rule with check_tool_authentication in tools_authenticate_before_charging_the_capability_window
+        let list = uses_tool_authentication("tools/list");
+        assert(!list);
+    }
+
+    pub fn check_terminal_outcome() {
+        let missing = terminal_outcome(Err(404u16));
+        assert(missing == Err(404)); // checks terminal_rule with check_terminal_outcome in owned_agents_receive_typed_501_without_attachment_tickets
+        let authorized = terminal_outcome::<u16>(Ok(()));
+        assert(authorized == Ok(TerminalUnsupported));
+    }
+
+    pub fn check_authentication_refusal() {
+        let unavailable = authentication_refusal(false, true);
+        assert(unavailable == AuthRefusal::Unavailable); // checks auth_refusal_rule with check_authentication_refusal in capability_authentication_preserves_temporary_and_account_standing_refusals
+        let standing = authentication_refusal(true, false);
+        assert(standing == AuthRefusal::AccountDeletion);
+        let unknown = authentication_refusal(false, false);
+        assert(unknown == AuthRefusal::Invalid);
+    }
+
+    pub fn check_tool_target() {
+        proof! {
+            reveal_strlit("service_catalog_search");
+            reveal_strlit("publish_document");
+            reveal_strlit("update_document");
+            reveal_strlit("agent_key_scope_revision");
+            reveal_strlit("describe_computer_recovery");
+            reveal_strlit("describe_deliverable");
+        }
+        let disabled = tool_target("service_catalog_search", false);
+        assert(disabled == ToolTarget::Unknown); // checks tool_target_rule with check_tool_target in service_catalog_search_requires_opt_in_and_confirmed_machine_authority
+        let allowed = tool_target("service_catalog_search", true);
+        assert(allowed == ToolTarget::Catalog);
+        let proposal = tool_target("agent_key_scope_revision", true);
+        assert(proposal == ToolTarget::Proposal);
     }
 }
