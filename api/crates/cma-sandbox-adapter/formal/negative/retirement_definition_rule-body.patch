@@ -1,0 +1,7 @@
+--- a/src/native_ownership.rs
++++ b/src/native_ownership.rs
+@@ -45,3 +45,3 @@
+     {
+-        return Err(RetirementDefinitionRefusal::ForeignDeployment);
++        return Err(RetirementDefinitionRefusal::BindingUidMismatch);
+     }

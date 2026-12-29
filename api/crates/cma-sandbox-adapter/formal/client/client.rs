@@ -284,7 +284,13 @@ pub fn check_kube_resource_fields() {
         reveal_strlit("fixture"); reveal_strlit("pods"); reveal_strlit("name"); reveal_strlit("log");
         assert(first_api_segment_rule(segments@, Some(0usize)));
     }
-    assert(fields.is_some() && fields->Some_0.0@ == "namespace"@ && fields->Some_0.1@ == "pods"@ && fields->Some_0.2.is_some() && fields->Some_0.2->Some_0@ == "log"@ && fields->Some_0.3); // checks kube_resource_fields_rule with check_kube_resource_fields in kube_census_keeps_raw_resource_and_verb_rules
+    let ghost expected = fields.is_some()
+        && fields->Some_0.0@ == "namespace"@
+        && fields->Some_0.1@ == "pods"@
+        && fields->Some_0.2.is_some()
+        && fields->Some_0.2->Some_0@ == "log"@
+        && fields->Some_0.3;
+    assert(expected); // checks kube_resource_fields_rule with check_kube_resource_fields in kube_census_keeps_raw_resource_and_verb_rules
 }
 
 pub fn check_kube_label(bytes: &[u8]) {
@@ -313,6 +319,37 @@ pub fn check_kube_watch_pair() {
         reveal_strlit("watch=true"); reveal_strlit("watch=1"); reveal_strlit("watch=False");
     }
     assert(long && short && !excluded); // checks kube_watch_pair_rule with check_kube_watch_pair in kube_census_keeps_raw_resource_and_verb_rules
+}
+
+pub fn check_retirement_definition() {
+    use cma_sandbox_adapter::{verify_retirement_definition, ObservedRetirementDefinition, RetirementDefinition, RetirementDefinitionRefusal};
+    let result = verify_retirement_definition(
+        ObservedRetirementDefinition { namespace: Some("foreign"), deployment: Some("owner"), uid: Some("wrong"), kind: None, config_digest: None },
+        RetirementDefinition { namespace: "test", deployment: "owner", uid: Some("uid"), kind: "SandboxWarmPool", config_digest: "digest" },
+    );
+    proof { reveal_strlit("foreign"); reveal_strlit("test"); }
+    assert(result == Err(RetirementDefinitionRefusal::ForeignDeployment)); // checks retirement_definition_rule with check_retirement_definition in native_retirement_rejects_foreign_and_changed_definitions_in_order
+}
+
+pub fn check_aborted_claim(namespace: Option<&str>, deployment: Option<&str>, key: Option<&str>, expected_namespace: &str, expected_deployment: &str, expected_key: &str) {
+    use cma_sandbox_adapter::aborted_claim_matches;
+    let matched = aborted_claim_matches(namespace, deployment, key, expected_namespace, expected_deployment, expected_key);
+    let ghost exact = match (namespace, deployment, key) {
+        (Some(namespace), Some(deployment), Some(key)) =>
+            namespace@ == expected_namespace@ && deployment@ == expected_deployment@ && key@ == expected_key@,
+        _ => false,
+    };
+    assert(matched == exact); // checks aborted_claim_matches_rule with check_aborted_claim in native_claim_checks_distinguish_each_authority_field
+}
+
+pub fn check_different_claim_controller() {
+    use cma_sandbox_adapter::different_claim_controller;
+    let conflicting = different_claim_controller("extensions.agents.x-k8s.io/v1beta1", "SandboxClaim", Some(true), "new", "old");
+    proof {
+        reveal_strlit("extensions.agents.x-k8s.io/v1beta1"); reveal_strlit("SandboxClaim");
+        reveal_strlit("new"); reveal_strlit("old");
+    }
+    assert(conflicting); // checks different_claim_controller_rule with check_different_claim_controller in native_claim_checks_distinguish_each_authority_field
 }
 
 }

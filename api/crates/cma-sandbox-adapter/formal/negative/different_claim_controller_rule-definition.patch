@@ -1,0 +1,7 @@
+--- a/src/native_ownership_spec.rs
++++ b/src/native_ownership_spec.rs
+@@ -35,3 +35,3 @@
+     (version@, kind@, controller) == (NATIVE_POOL_API_VERSION@, "SandboxClaim"@, Some(true))
+-        && observed_uid@.len() > 0 && observed_uid@ != claim_uid@
++        && observed_uid@.len() > 0 && observed_uid@ == claim_uid@
+ }

@@ -1,6 +1,111 @@
 use cma_sandbox_adapter::{native_pool_write, scheduling_classes, NATIVE_POOL_API_VERSION};
 use http::{Method, Request};
 
+#[test]
+fn native_retirement_rejects_foreign_and_changed_definitions_in_order() {
+    use cma_sandbox_adapter::{
+        verify_retirement_definition, ObservedRetirementDefinition, RetirementDefinition,
+        RetirementDefinitionRefusal,
+    };
+
+    let retained = |uid| RetirementDefinition {
+        namespace: "test",
+        deployment: "owner",
+        uid,
+        kind: "SandboxWarmPool",
+        config_digest: "digest",
+    };
+    let observed = |namespace, deployment, uid, kind, digest| ObservedRetirementDefinition {
+        namespace,
+        deployment,
+        uid,
+        kind,
+        config_digest: digest,
+    };
+    for (observed, expected) in [
+        (
+            observed(Some("foreign"), Some("owner"), None, None, None),
+            RetirementDefinitionRefusal::ForeignDeployment,
+        ),
+        (
+            observed(Some("test"), None, None, None, None),
+            RetirementDefinitionRefusal::ForeignDeployment,
+        ),
+        (
+            observed(Some("test"), Some("owner"), Some("changed"), None, None),
+            RetirementDefinitionRefusal::BindingUidMismatch,
+        ),
+        (
+            observed(
+                Some("test"),
+                Some("owner"),
+                Some("uid"),
+                Some("SandboxTemplate"),
+                Some("digest"),
+            ),
+            RetirementDefinitionRefusal::ChangedDefinition,
+        ),
+        (
+            observed(
+                Some("test"),
+                Some("owner"),
+                Some("uid"),
+                Some("SandboxWarmPool"),
+                Some("changed"),
+            ),
+            RetirementDefinitionRefusal::ChangedDefinition,
+        ),
+    ] {
+        assert_eq!(
+            verify_retirement_definition(observed, retained(Some("uid"))),
+            Err(expected)
+        );
+    }
+    assert_eq!(
+        verify_retirement_definition(
+            observed(
+                Some("test"),
+                Some("owner"),
+                None,
+                Some("SandboxWarmPool"),
+                Some("digest")
+            ),
+            retained(None),
+        ),
+        Ok(())
+    );
+}
+
+#[test]
+fn native_claim_checks_distinguish_each_authority_field() {
+    use cma_sandbox_adapter::{aborted_claim_matches, different_claim_controller};
+
+    let admit = |namespace, owner, key| {
+        aborted_claim_matches(namespace, owner, key, "test", "owner", "key")
+    };
+    assert!(admit(Some("test"), Some("owner"), Some("key")));
+    assert!(!admit(Some("foreign"), Some("owner"), Some("key")));
+    assert!(!admit(Some("test"), Some("foreign"), Some("key")));
+    assert!(!admit(Some("test"), Some("owner"), Some("foreign")));
+    assert!(!admit(Some("test"), Some("owner"), None));
+
+    let version = "extensions.agents.x-k8s.io/v1beta1";
+    let conflict = |version, kind, controller, uid| {
+        different_claim_controller(version, kind, controller, uid, "retained")
+    };
+    assert!(conflict(version, "SandboxClaim", Some(true), "different"));
+    assert!(!conflict(version, "SandboxClaim", Some(true), "retained"));
+    assert!(!conflict(version, "SandboxClaim", Some(true), ""));
+    assert!(!conflict(version, "SandboxClaim", Some(false), "different"));
+    assert!(!conflict(version, "Sandbox", Some(true), "different"));
+    assert!(!conflict(
+        "agents.x-k8s.io/v1beta1",
+        "SandboxClaim",
+        Some(true),
+        "different"
+    ));
+}
+
 #[tokio::test]
 async fn kube_census_keeps_raw_resource_and_verb_rules() {
     use cma_sandbox_adapter::kube_requests::{initialize, KubeRequestLayer};
