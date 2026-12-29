@@ -1,0 +1,9 @@
+--- a/src/admission.rs
++++ b/src/admission.rs
+@@ -102,5 +102,5 @@
+     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures effective_home_limit_rule(self, deployment_limit, result)))]
+     pub fn effective_retained_homes(&self, deployment_limit: u16) -> Option<u32> {
+-        crate::rules::retained_home_limit(self.retained_homes, deployment_limit)
++        crate::rules::retained_home_limit(self.registrations, deployment_limit)
+     }
+ }

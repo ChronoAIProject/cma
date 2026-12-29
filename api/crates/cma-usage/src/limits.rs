@@ -1,13 +1,21 @@
 //! Generic count limits used by later resource services.
 
+#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("limits_spec.rs");
 
 /// Optional maximum number of live resources in one scope.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(transparent))]
 pub struct CountLimit(pub Option<u32>);
 
 impl CountLimit {
+    #[cfg(not(verus_keep_ghost))]
     pub fn new(maximum: Option<u32>) -> Result<Self, crate::CoreError> {
         if maximum == Some(0) {
             return Err(crate::CoreError::InvalidRequest(
@@ -22,12 +30,17 @@ impl CountLimit {
         self.0
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures count_admits_rule(self, current, additional, result)))]
     pub fn admits(self, current: u32, additional: u32) -> bool {
-        self.0.is_none_or(|maximum| {
-            current
-                .checked_add(additional)
-                .is_some_and(|total| total <= maximum)
-        })
+        match self.0 {
+            None => true,
+            Some(maximum) => crate::rules::bounded_add(
+                u64::from(current),
+                u64::from(additional),
+                u64::from(maximum),
+            )
+            .is_some(),
+        }
     }
 }
 

@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -95,5 +95,5 @@
+     &&& current.spent == prior.spent
+     &&& if reserved <= i64::MAX {
+-        result == Ok(()) && current.reserved == reserved
++        result == Ok(()) && current.reserved <= reserved
+     } else {
+         result == Err(BudgetError::Unavailable) && current.reserved == prior.reserved

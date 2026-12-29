@@ -7,10 +7,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{range::Range, seconds_from_rfc3339, SandboxId, SubjectId};
 use cma_sandbox_domain::status::SandboxStatus;
 
-pub use crate::usage_amount::{Allocation, UsageError, UsageTotals};
+use crate::{range::Range, seconds_from_rfc3339, usage_amount, SandboxId, SubjectId};
+
+pub use crate::usage_amount::{Allocation, HomeObservation, UsageError, UsageTotals};
 
 /// Recorded lifecycle inputs needed by allocation metering.
 #[derive(Clone, Copy)]
@@ -27,33 +28,21 @@ pub struct Observation<'a> {
     pub home: Option<HomeObservation>,
 }
 
-/// The retained home's requested capacity and durable attachment state.
-#[derive(Clone, Copy)]
-pub struct HomeObservation {
-    pub has_receipt: bool,
-    pub released: bool,
-    pub capacity_gib: u32,
-}
-
 impl Allocation {
-    // formal: blocked — Derive metered compute and disk from committed lifecycle facts. | lifecycle_observations_keep_disk_and_stop_compute
+    // formal: blocked — Map sandbox status, runtime, resources and home into the allocation rule. | lifecycle_observations_keep_disk_and_stop_compute
     pub fn from_sandbox<'a>(sandbox: impl Into<Observation<'a>>) -> Self {
         let sandbox = sandbox.into();
-        let running = sandbox.has_runtime
-            && !matches!(
-                sandbox.status,
-                SandboxStatus::Failed | SandboxStatus::Retired
-            );
-        Self {
-            running,
-            cpu_millis: if running { sandbox.cpu_millis } else { 0 },
-            memory_mib: if running { sandbox.memory_mib } else { 0 },
-            disk_gib: sandbox
-                .home
-                .as_ref()
-                .filter(|home| home.has_receipt && !home.released)
-                .map_or(0, |home| home.capacity_gib),
-        }
+        let terminal = matches!(
+            sandbox.status,
+            SandboxStatus::Failed | SandboxStatus::Retired
+        );
+        usage_amount::observed_allocation(
+            terminal,
+            sandbox.has_runtime,
+            sandbox.cpu_millis,
+            sandbox.memory_mib,
+            sandbox.home,
+        )
     }
 
     fn without_compute(self) -> Self {
@@ -146,15 +135,14 @@ impl UsageEvent {
 
     // formal: blocked — Refuse a reversed query before computing the intersected resource time. | usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
     pub fn within(&self, from: u64, to: u64) -> Result<UsageTotals, UsageError> {
-        if from > to {
-            return Err(UsageError::InvalidTime);
-        }
-        let overlap = Range {
-            from: self.started_at,
-            to: self.ended_at,
-        }
-        .intersect(Range { from, to });
-        self.allocation.usage(overlap.seconds())
+        usage_amount::usage_within(
+            &self.allocation,
+            Range {
+                from: self.started_at,
+                to: self.ended_at,
+            },
+            Range { from, to },
+        )
     }
 }
 

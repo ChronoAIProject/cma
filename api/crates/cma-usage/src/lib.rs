@@ -14,19 +14,17 @@ pub use range::Range;
 #[cfg(verus_keep_ghost)]
 pub use rules::*;
 #[cfg(verus_keep_ghost)]
-pub use usage_amount::{Allocation, UsageError, UsageTotals};
+pub use usage_amount::{
+    observed_allocation, usage_within, Allocation, HomeObservation, UsageError, UsageTotals,
+};
 
-#[cfg(not(verus_keep_ghost))]
 pub mod admission;
 pub mod billing_authority;
-#[cfg(not(verus_keep_ghost))]
 pub mod budget;
-#[cfg(not(verus_keep_ghost))]
 pub mod capacity_bounds;
 #[cfg(not(verus_keep_ghost))]
 pub mod completeness_contract;
 pub mod deployment_capacity;
-#[cfg(not(verus_keep_ghost))]
 pub mod limits;
 #[cfg(not(verus_keep_ghost))]
 pub mod sandbox_metrics;
@@ -35,8 +33,6 @@ pub mod sandbox_usage;
 #[cfg(not(verus_keep_ghost))]
 pub mod sandbox_usage_evidence;
 
-#[cfg(not(verus_keep_ghost))]
-use capacity_bounds::RequestedCapacity;
 #[cfg(not(verus_keep_ghost))]
 use cma_types::{clock::seconds_from_rfc3339, AgentId, CoreError, SandboxId, SubjectId};
 

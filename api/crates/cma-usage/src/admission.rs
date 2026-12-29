@@ -1,9 +1,16 @@
 //! Admission limits and typed refusals shared with the lifecycle orchestrator.
 
+#[cfg(not(verus_keep_ghost))]
 use cma_types::{admission::CapacityKind, StoreError, SubjectId};
+#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
+#[cfg(not(verus_keep_ghost))]
 use crate::budget::BudgetError;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("admission_spec.rs");
 
 pub const ADMISSION_PAUSED_GUIDANCE: &str =
     "New work is temporarily paused. Existing work continues.";
@@ -15,6 +22,7 @@ pub enum AdmissionCause {
 }
 
 /// Typed refusal shared by public admission projections.
+#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum AdmissionRefusal {
     #[error(transparent)]
@@ -25,6 +33,7 @@ pub enum AdmissionRefusal {
     Paused,
 }
 
+#[cfg(not(verus_keep_ghost))]
 impl AdmissionRefusal {
     pub const fn code(&self) -> &'static str {
         match self {
@@ -43,6 +52,7 @@ impl AdmissionRefusal {
     }
 }
 
+#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OperatorStop {
@@ -52,16 +62,20 @@ pub struct OperatorStop {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(default, deny_unknown_fields))]
 pub struct ExistingReserve {
     pub retained_homes: Option<u32>,
     pub active_sessions: Option<u32>,
 }
 
 /// None is unlimited. A configured zero admits no additional capacity.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(default, deny_unknown_fields))]
 pub struct AdmissionCeilings {
     pub registrations: Option<u32>,
     pub retained_homes: Option<u32>,
@@ -71,6 +85,7 @@ pub struct AdmissionCeilings {
 }
 
 impl AdmissionCeilings {
+    #[cfg(not(verus_keep_ghost))]
     pub fn validate(&self) -> Result<(), StoreError> {
         for (reserve, ceiling) in [
             (self.existing_reserve.retained_homes, self.retained_homes),
@@ -84,7 +99,7 @@ impl AdmissionCeilings {
         }
         Ok(())
     }
-    // formal: blocked — Preserve the configured home ceiling when the deployment cap is absent. | retained_home_limit_uses_zero_only_as_absent_deployment_cap
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures effective_home_limit_rule(self, deployment_limit, result)))]
     pub fn effective_retained_homes(&self, deployment_limit: u16) -> Option<u32> {
         crate::rules::retained_home_limit(self.retained_homes, deployment_limit)
     }
