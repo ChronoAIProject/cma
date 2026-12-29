@@ -39,6 +39,36 @@ pub fn check_routing_identity(ordered: &[&Member], index: usize, id: String)
         && (index == 0 || ordered@[index - 1].instance_id@ != ordered@[index as int].instance_id@)));
 }
 
+proof fn selection_preserves_prefix(ordered: Seq<&Member>, now_ms: i64, first: nat, end: nat)
+    requires first <= end <= ordered.len(),
+    ensures
+        selected_prefix(ordered, now_ms, first).len() <= selected_prefix(ordered, now_ms, end).len(),
+        forall|i: int| 0 <= i < selected_prefix(ordered, now_ms, first).len()
+            ==> #[trigger] selected_prefix(ordered, now_ms, end)[i] == selected_prefix(ordered, now_ms, first)[i],
+    decreases end,
+{
+    if first < end {
+        selection_preserves_prefix(ordered, now_ms, first, (end - 1) as nat);
+        reveal_with_fuel(selected_prefix, 2);
+    }
+}
+
+proof fn selection_contains_only_eligible_members(ordered: Seq<&Member>, now_ms: i64, end: nat, position: int)
+    requires end <= ordered.len(), 0 <= position < selected_prefix(ordered, now_ms, end).len(),
+    ensures exists|i: int| 0 <= i < end && (#[trigger] ordered[i]) == selected_prefix(ordered, now_ms, end)[position]
+        && ordered[i].expires_at_ms > now_ms && !ordered[i].draining,
+    decreases end,
+{
+    reveal_with_fuel(selected_prefix, 2);
+    assert(end > 0);
+    let prefix = selected_prefix(ordered, now_ms, (end - 1) as nat);
+    if position < prefix.len() {
+        selection_contains_only_eligible_members(ordered, now_ms, (end - 1) as nat, position);
+    } else {
+        assert(ordered[end - 1] == selected_prefix(ordered, now_ms, end)[position]);
+    }
+}
+
 pub fn check_routing_members(ordered: &[&Member], index: usize, now_ms: i64, id: String, empty: String)
     requires id@ == "member-a"@, empty@.len() == 0,
 {
@@ -65,12 +95,57 @@ pub fn check_routing_members(ordered: &[&Member], index: usize, now_ms: i64, id:
     assert(expired is Some && expired->Some_0@.len() == 0);
 
     let result = select_routing_members(ordered, now_ms);
+    let ghost valid_identities = forall|i: int| 0 <= i < ordered@.len() ==>
+        (#[trigger] ordered@[i]).instance_id@.len() > 0
+        && (i == 0 || ordered@[i - 1].instance_id@ != ordered@[i].instance_id@);
+    assert(valid_identities ==> result is Some) by {
+        if valid_identities {
+            assert forall|i: int| 0 <= i < ordered@.len() implies #[trigger] usable_identity_at(ordered@, i) by {
+                assert(ordered@[i].instance_id@.len() > 0);
+                assert(i == 0 || ordered@[i - 1].instance_id@ != ordered@[i].instance_id@);
+            }
+        }
+    }
     if index < ordered.len() {
         assert(result is Some ==> ordered@[index as int].instance_id@.len() > 0) by {
             if result is Some { assert(usable_identity_at(ordered@, index as int)); }
         }
         assert(result is Some && index > 0 ==> ordered@[index - 1].instance_id@ != ordered@[index as int].instance_id@) by {
             if result is Some { assert(usable_identity_at(ordered@, index as int)); }
+        }
+    }
+}
+
+pub fn check_routing_selection_order(ordered: &[&Member], first: usize, later: usize, output_index: usize, now_ms: i64) {
+    let result = select_routing_members(ordered, now_ms);
+    if let Some(selected) = result {
+        if output_index < selected.len() {
+            assert(exists|i: int| 0 <= i < ordered@.len() && (#[trigger] ordered@[i]) == selected@[output_index as int]
+                && ordered@[i].expires_at_ms > now_ms && !ordered@[i].draining) by {
+                selection_contains_only_eligible_members(ordered@, now_ms, ordered@.len(), output_index as int);
+            }
+        }
+        if first < later && later < ordered.len() {
+            proof {
+                if ordered@[first as int].expires_at_ms > now_ms && !ordered@[first as int].draining
+                    && ordered@[later as int].expires_at_ms > now_ms && !ordered@[later as int].draining {
+                    let first_position = selected_prefix(ordered@, now_ms, first as nat).len();
+                    let later_position = selected_prefix(ordered@, now_ms, later as nat).len();
+                    let first_end = (first + 1) as nat;
+                    let later_end = (later + 1) as nat;
+                    reveal_with_fuel(selected_prefix, 2);
+                    assert(selected_prefix(ordered@, now_ms, first_end).len() == first_position + 1);
+                    selection_preserves_prefix(ordered@, now_ms, first_end, later as nat);
+                    selection_preserves_prefix(ordered@, now_ms, first_end, ordered@.len());
+                    selection_preserves_prefix(ordered@, now_ms, later_end, ordered@.len());
+                    assert(first_position < later_position < selected@.len());
+                    assert(selected@[first_position as int] == ordered@[first as int]);
+                    assert(selected@[later_position as int] == ordered@[later as int]);
+                    assert(exists|i: int, j: int| 0 <= i < j < selected@.len()
+                        && (#[trigger] selected@[i]) == ordered@[first as int]
+                        && (#[trigger] selected@[j]) == ordered@[later as int]);
+                }
+            }
         }
     }
 }

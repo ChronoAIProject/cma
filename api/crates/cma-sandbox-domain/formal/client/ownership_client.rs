@@ -11,6 +11,14 @@ pub fn check_member_liveness(member: &Member, now_ms: i64) {
     }
     let observed = member.is_live(now_ms);
     assert(observed == (now_ms < member.expires_at_ms));
+    let fixed = Member {
+        instance_id: String::new(), protocol: 1, relay_address: String::new(), expires_at_ms: 21,
+        draining: false, owned_agents: 0, max_owned_agents: 1,
+    };
+    let before = fixed.is_live(20);
+    assert(before);
+    let at_expiry = fixed.is_live(21);
+    assert(!at_expiry);
 }
 
 pub fn check_member_claim(member: &Member, now_ms: i64) {
@@ -24,6 +32,9 @@ pub fn check_member_claim(member: &Member, now_ms: i64) {
     assert(admitted);
     let expired = capacity.can_claim(21);
     assert(!expired);
+    let full = Member { owned_agents: 4, ..capacity };
+    let denied = full.can_claim(20);
+    assert(!denied);
 }
 
 pub fn check_membership_compatibility(observed: &Membership) {
