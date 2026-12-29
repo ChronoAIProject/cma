@@ -3,6 +3,7 @@
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
 pub mod admission_retry;
+pub mod agent_access_requests;
 pub mod agent_log_segments;
 pub mod binding_version;
 pub mod channel_storage_retention;

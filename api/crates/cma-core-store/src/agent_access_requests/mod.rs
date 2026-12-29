@@ -1,3 +1,6 @@
+//! Stored Agent access request records and their MongoDB document envelope.
+
+use cma_kit_mongo::record_bson;
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_access::{AgentAccessError, AgentAccessRequest, AgentAccessStatus};
 use layer2_core::sandbox::agent_access_tool::{AgentAccessProposal, AgentAccessRequester};
@@ -9,54 +12,22 @@ use layer2_core::{SandboxId, ServiceId};
 use mongodb::bson::{doc, Document};
 use serde::{Deserialize, Serialize};
 
-use super::valid_owner_authorization;
-use crate::store::sandbox_mongo::{read_record, record_bson, DOCUMENT_SCHEMA_VERSION};
+pub mod phase;
+mod phase_encoding;
+pub use phase::AgentAccessPhase;
+use phase::{decision_is_valid, evidence_is_valid, DecisionKind, PhaseEvidence};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum AgentAccessPhase {
-    Pending,
-    Connecting,
-    WaitingQuiet,
-    Updating,
-    Pausing,
-    Granting,
-    Reviving,
-    Notifying,
-    Succeeded,
-    Denied,
-    Failed,
-}
 impl AgentAccessPhase {
-    pub(crate) fn terminal(self) -> bool {
-        matches!(self, Self::Succeeded | Self::Denied | Self::Failed)
-    }
-    pub(crate) fn applying(self) -> bool {
-        matches!(
-            self,
-            Self::WaitingQuiet
-                | Self::Updating
-                | Self::Pausing
-                | Self::Granting
-                | Self::Reviving
-                | Self::Notifying
-        )
-    }
-    pub(crate) fn status(self) -> AgentAccessStatus {
-        match self {
-            Self::Pending => AgentAccessStatus::Pending,
-            Self::Connecting => AgentAccessStatus::Connecting,
-            Self::Succeeded => AgentAccessStatus::Succeeded,
-            Self::Denied => AgentAccessStatus::Denied,
-            Self::Failed => AgentAccessStatus::Failed,
-            _ => AgentAccessStatus::Applying,
-        }
+    // formal: core — Forward the six public Sandbox statuses to the phase selector. | layer2_core | The Sandbox domain owns the result type and its wire names. | agent_access_requests::phase::AgentAccessPhase::select_status
+    pub fn status(self) -> AgentAccessStatus {
+        use AgentAccessStatus::*;
+        self.select_status([Pending, Connecting, Applying, Succeeded, Denied, Failed])
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum AgentAccessDecision {
+pub enum AgentAccessDecision {
     Approved {
         command_key_hash: String,
         services: Vec<ServiceId>,
@@ -73,7 +44,7 @@ pub(crate) enum AgentAccessDecision {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ConnectionApprovalBinding {
+pub struct ConnectionApprovalBinding {
     pub sandbox_id: SandboxId,
     pub scope_revision: u64,
     pub credential_generation: u64,
@@ -81,7 +52,7 @@ pub(crate) struct ConnectionApprovalBinding {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AgentAccessLease {
+pub struct AgentAccessLease {
     pub id: String,
     pub token: String,
     pub holder: String,
@@ -90,14 +61,14 @@ pub(crate) struct AgentAccessLease {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AgentAccessHotUpdate {
+pub struct AgentAccessHotUpdate {
     pub runtime: RuntimeBinding,
     pub lifecycle_next_authority: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AgentAccessNotificationIntent {
+pub struct AgentAccessNotificationIntent {
     pub attempt: u32,
     pub agent_revision: u64,
     pub target_turn: Option<u64>,
@@ -106,7 +77,7 @@ pub(crate) struct AgentAccessNotificationIntent {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AgentAccessProgress {
+pub struct AgentAccessProgress {
     /// Fresh owner consent for this exact scope; the earlier audit stays intact.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub renewed_from: Option<String>,
@@ -128,7 +99,8 @@ pub(crate) struct AgentAccessProgress {
     pub notification_command_id: Option<AgentCommandId>,
 }
 impl AgentAccessProgress {
-    pub(crate) fn delivered_conversation_generation(&self) -> Option<u64> {
+    // formal: blocked — Prefer the explicitly delivered conversation generation, otherwise preserve the historical runtime provision generation. | layer2_core RuntimeBinding | The legacy runtime value has no verified field imports.
+    pub fn delivered_conversation_generation(&self) -> Option<u64> {
         self.delivered_conversation_generation.or_else(|| {
             self.delivered_runtime
                 .as_ref()
@@ -136,7 +108,8 @@ impl AgentAccessProgress {
         })
     }
 
-    pub(super) fn extends(&self, previous: &Self) -> bool {
+    // formal: blocked — Keep established progress and require the immutable fields to match exactly. | layer2_core runtime, credential and command values | Whole-value equality uses legacy opaque types.
+    pub fn extends(&self, previous: &Self) -> bool {
         self.renewed_from == previous.renewed_from
             && (previous.notification_intent.is_none()
                 || self.notification_intent == previous.notification_intent)
@@ -160,7 +133,7 @@ impl AgentAccessProgress {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum AgentAccessScopeMode {
+pub enum AgentAccessScopeMode {
     #[default]
     Additive,
     Replace {
@@ -168,6 +141,7 @@ pub(crate) enum AgentAccessScopeMode {
     },
 }
 impl AgentAccessScopeMode {
+    // formal: blocked — Omit the stored scope mode only for Additive. | layer2_core ServiceId | The legacy vector element in the other variant has no verified import.
     fn is_additive(&self) -> bool {
         matches!(self, Self::Additive)
     }
@@ -175,7 +149,7 @@ impl AgentAccessScopeMode {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AgentAccessRecord {
+pub struct AgentAccessRecord {
     #[serde(default, skip_serializing_if = "AgentAccessScopeMode::is_additive")]
     pub scope_mode: AgentAccessScopeMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -200,7 +174,8 @@ pub(crate) struct AgentAccessRecord {
     pub error: Option<String>,
 }
 impl AgentAccessRecord {
-    pub(crate) fn view(&self) -> AgentAccessRequest {
+    // formal: blocked — Project the persisted request into its public Sandbox result. | layer2_core public request type | The result combines legacy typed identity and proposal fields.
+    pub fn view(&self) -> AgentAccessRequest {
         AgentAccessRequest {
             id: self.id.clone(),
             agent_id: self.requester.agent_id.clone(),
@@ -214,21 +189,24 @@ impl AgentAccessRecord {
         }
     }
 
-    pub(crate) fn approved_services(&self) -> Result<&[ServiceId], AgentAccessError> {
+    // formal: blocked — Return the exact approved scope or the existing conflict. | layer2_core ServiceId | The returned slice contains legacy IDs.
+    pub fn approved_services(&self) -> Result<&[ServiceId], AgentAccessError> {
         match &self.decision {
             Some(AgentAccessDecision::Approved { services, .. }) => Ok(services),
             _ => Err(AgentAccessError::Conflict),
         }
     }
 
-    pub(crate) fn approved_connection(&self) -> Option<&ServiceConnectionSelection> {
+    // formal: blocked — Project the exact approved connection. | layer2_core ServiceConnectionSelection | The return type is a legacy domain value.
+    pub fn approved_connection(&self) -> Option<&ServiceConnectionSelection> {
         match &self.decision {
             Some(AgentAccessDecision::Approved { connection, .. }) => connection.as_ref(),
             _ => None,
         }
     }
 
-    pub(crate) fn approved_connection_binding(&self) -> Option<&ConnectionApprovalBinding> {
+    // formal: blocked — Project the approved connection binding only. | layer2_core SandboxId | The stored binding nests a legacy identity.
+    pub fn approved_connection_binding(&self) -> Option<&ConnectionApprovalBinding> {
         match &self.decision {
             Some(AgentAccessDecision::Approved {
                 connection_binding, ..
@@ -237,10 +215,10 @@ impl AgentAccessRecord {
         }
     }
 
+    // formal: blocked — Validate stored identity, phase evidence, progress and approval before persistence. | layer2_core, canonical digest | The executable phase and evidence decisions have separate contracts. Cross-record and notification validation still use legacy types.
     fn validate(&self) -> Result<(), AgentAccessError> {
         self.proposal.validate()?;
         let identity = &self.requester;
-        let approved = matches!(self.decision, Some(AgentAccessDecision::Approved { .. }));
         if self.revision == 0
             || self.id != request_id(identity, &self.proposal.request_key)?
             || self.proposal.retry_of.as_deref() == Some(&self.id)
@@ -252,14 +230,15 @@ impl AgentAccessRecord {
             || identity.conversation.chars().any(char::is_control)
             || self.created_at.is_empty()
             || self.updated_at.is_empty()
-            || self.approved_at.is_some() != approved
-            || (self.phase == AgentAccessPhase::Pending && self.decision.is_some())
-            || (self.phase == AgentAccessPhase::Denied
-                && !matches!(self.decision, Some(AgentAccessDecision::Denied { .. })))
-            || (!matches!(
+            || !decision_is_valid(
                 self.phase,
-                AgentAccessPhase::Pending | AgentAccessPhase::Denied | AgentAccessPhase::Failed
-            ) && !approved)
+                match self.decision {
+                    None => DecisionKind::None,
+                    Some(AgentAccessDecision::Approved { .. }) => DecisionKind::Approved,
+                    Some(AgentAccessDecision::Denied { .. }) => DecisionKind::Denied,
+                },
+                self.approved_at.is_some(),
+            )
             || (self.phase.terminal() && self.lease.is_some())
             || self.lease.as_ref().is_some_and(|lease| {
                 lease.id != self.id
@@ -267,43 +246,24 @@ impl AgentAccessRecord {
                     || lease.holder.is_empty()
                     || lease.expires_at <= 0
             })
-            || matches!(
+            || !evidence_is_valid(
                 self.phase,
-                AgentAccessPhase::Pausing
-                    | AgentAccessPhase::Granting
-                    | AgentAccessPhase::Reviving
-                    | AgentAccessPhase::Notifying
-                    | AgentAccessPhase::Succeeded
-            ) && self.progress.hot_update.is_none()
-                && self.progress.pause_operation_id.is_none()
-            || matches!(
-                self.phase,
-                AgentAccessPhase::Updating
-                    | AgentAccessPhase::Reviving
-                    | AgentAccessPhase::Notifying
-                    | AgentAccessPhase::Succeeded
-            ) && self.progress.grant_generation_floor.is_none()
-            || matches!(
-                self.phase,
-                AgentAccessPhase::Notifying | AgentAccessPhase::Succeeded
-            ) && self.progress.hot_update.is_none()
-                && self.progress.revive_operation_id.is_none()
-            || matches!(
-                self.phase,
-                AgentAccessPhase::Notifying | AgentAccessPhase::Succeeded
-            ) && self.progress.delivered_credential.is_none()
-            || matches!(
-                self.phase,
-                AgentAccessPhase::Notifying | AgentAccessPhase::Succeeded
-            ) && self.progress.delivered_runtime.is_none()
+                PhaseEvidence {
+                    hot_update: self.progress.hot_update.is_some(),
+                    pause: self.progress.pause_operation_id.is_some(),
+                    grant: self.progress.grant_generation_floor.is_some(),
+                    revive: self.progress.revive_operation_id.is_some(),
+                    credential: self.progress.delivered_credential.is_some(),
+                    runtime: self.progress.delivered_runtime.is_some(),
+                    notification: self.progress.notification_command_id.is_some(),
+                },
+            )
             || self
                 .progress
                 .delivered_conversation_generation
                 .is_some_and(|generation| {
                     generation == 0 || self.progress.delivered_runtime.is_none()
                 })
-            || self.phase == AgentAccessPhase::Succeeded
-                && self.progress.notification_command_id.is_none()
             || self
                 .progress
                 .notification_intent
@@ -399,9 +359,12 @@ impl AgentAccessRecord {
     }
 }
 
-pub(in crate::store) fn read(value: &Document) -> Result<AgentAccessRecord, AgentAccessError> {
-    let record: AgentAccessRecord =
-        read_record(value).map_err(|_| AgentAccessError::Unavailable)?;
+// formal: blocked — Read only a valid document with a matching envelope identity. | BSON and caller decoder | Decode, validation and envelope failures map to Unavailable.
+pub fn read(
+    value: &Document,
+    decode: impl FnOnce(&Document) -> Result<AgentAccessRecord, String>,
+) -> Result<AgentAccessRecord, AgentAccessError> {
+    let record = decode(value).map_err(|_| AgentAccessError::Unavailable)?;
     record
         .validate()
         .map_err(|_| AgentAccessError::Unavailable)?;
@@ -410,27 +373,56 @@ pub(in crate::store) fn read(value: &Document) -> Result<AgentAccessRecord, Agen
     }
     Ok(record)
 }
-pub(in crate::store) fn document(record: &AgentAccessRecord) -> Result<Document, AgentAccessError> {
+// formal: blocked — Write the exact versioned record envelope after validation. | BSON and Serde | The driver owns serialization and its failure.
+pub fn document(
+    record: &AgentAccessRecord,
+    schema_version: i64,
+) -> Result<Document, AgentAccessError> {
     record.validate()?;
     Ok(
-        doc! {"_id": &record.id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        doc! {"_id": &record.id, "document_schema_version": schema_version,
         "record": record_bson(record).map_err(|_| AgentAccessError::Unavailable)?},
     )
 }
-pub(in crate::store) fn lease_filter(lease: &AgentAccessLease, now: i64) -> Document {
-    doc! {"_id": &lease.id, "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+// formal: blocked — Bind the request, schema, lease token, worker and strict expiry. | BSON | The driver owns Document construction.
+pub fn lease_filter(lease: &AgentAccessLease, now: i64, schema_version: i64) -> Document {
+    doc! {"_id": &lease.id, "document_schema_version": schema_version,
     "record.lease.id": &lease.id, "record.lease.token": &lease.token,
     "record.lease.holder": &lease.holder, "record.lease.expires_at": {"$gt": now}}
 }
-pub(super) fn request_id(
-    identity: &AgentAccessRequester,
-    key: &str,
-) -> Result<String, AgentAccessError> {
+// formal: blocked — Digest the versioned creation identity and exact request key. | canonical digest | The unchanged domain digest takes a legacy creation record.
+pub fn request_id(identity: &AgentAccessRequester, key: &str) -> Result<String, AgentAccessError> {
     Ok(format!(
         "aar_{}",
         digest(&("agent-access-request-v1", &identity.creation, key))?
     ))
 }
-pub(super) fn digest(value: &impl Serialize) -> Result<String, AgentAccessError> {
+// formal: blocked — Use the domain canonical digest and map serialization failures to Unavailable. | layer2_core, serde | The domain digest and its input are opaque here.
+pub fn digest(value: &impl Serialize) -> Result<String, AgentAccessError> {
     layer2_core::profiles::content_digest(value).map_err(|_| AgentAccessError::Unavailable)
+}
+
+// formal: blocked — Accept only personal or owner API authority with the required policy and no delegation. | layer2_core AgentAuthorizationRevision | The stored type and string parser lack verified imports.
+pub fn valid_owner_authorization(value: &AgentAuthorizationRevision) -> bool {
+    if value.policy_revision == 0
+        || value.grant_revision.is_some()
+        || value.replay_principal.is_some()
+        || value.authority_id.chars().any(char::is_control)
+    {
+        return false;
+    }
+    if let Some(id) = value.authority_id.strip_prefix("personal:") {
+        return !id.is_empty();
+    }
+    value
+        .authority_id
+        .strip_prefix("owner-api:")
+        .and_then(|id| id.split_once(':'))
+        .is_some_and(|(id, expiry)| {
+            id.len() == 64
+                && id
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+                && expiry.parse::<u64>().is_ok_and(|seconds| seconds > 0)
+        })
 }
