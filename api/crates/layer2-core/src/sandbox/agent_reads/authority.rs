@@ -95,3 +95,68 @@ impl AgentReadService {
         .map_err(access_error)
     }
 }
+
+impl AgentReadService {
+    /// Check the origin before any adapter can replay an earlier answer or
+    /// reserve an operation key. New commands recheck in the write transaction.
+    pub async fn check_approval_origin(
+        &self,
+        caller: &Caller,
+        resource: Option<(&CallerContext, Option<&str>)>,
+        id: &AgentId,
+    ) -> Result<(), super::super::agent_io::CommandAdmissionError> {
+        use super::super::agent_io::{ApprovalOrigin, CommandLedgerError as Error};
+        use crate::resource_access::CredentialSource;
+        let (key, hash) = match ApprovalOrigin::current() {
+            Some(ApprovalOrigin::Person) => return Ok(()),
+            Some(ApprovalOrigin::AgentKey {
+                id: Some(key),
+                sha256,
+            }) => (key, sha256),
+            None if resource.is_none_or(|(context, _)| {
+                context.credential_source == CredentialSource::Retained
+            }) =>
+            {
+                return Ok(())
+            }
+            _ => return Err(Error::ApprovalRequiresExternalCaller.into()),
+        };
+        let sandbox = if let (Some(access), Some((context, credential))) = (&self.access, resource)
+        {
+            access
+                .authorize(
+                    context,
+                    credential,
+                    &ResourceTarget::Agent {
+                        agent_id: id.clone(),
+                    },
+                    ResourceCapability::ResolveApproval,
+                    AccessPurpose::Mutation {
+                        started_at: std::time::SystemTime::now(),
+                    },
+                )
+                .await?
+                .snapshot
+                .lineage
+                .sandbox
+                .id
+        } else {
+            self.read(caller, id)
+                .await
+                .map_err(|error| match error {
+                    AgentReadError::Forbidden | AgentReadError::NotFound => Error::NotFound,
+                    _ => Error::Unavailable,
+                })?
+                .sandbox_id
+        };
+        if !self
+            .store
+            .approval_key_allowed(&sandbox, &key, hash.as_deref())
+            .await
+            .map_err(|_| Error::Unavailable)?
+        {
+            return Err(Error::ApprovalRequiresExternalCaller.into());
+        }
+        Ok(())
+    }
+}

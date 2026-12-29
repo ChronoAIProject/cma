@@ -103,6 +103,8 @@ pub enum CommandLedgerError {
     AdmissionPaused,
     #[error("active session capacity is unavailable")]
     SessionCapacityUnavailable,
+    #[error("Ask the owner to sign in or an authorized agent outside this Sandbox to answer.")]
+    ApprovalRequiresExternalCaller,
     #[error("invalid command reservation")]
     Invalid,
     #[error("command authority or Agent is unavailable")]
@@ -137,6 +139,7 @@ impl CommandLedgerError {
             Self::OwnerBudgetExhausted { .. } => crate::budget::BudgetError::OwnerExhausted.code(),
             Self::AdmissionPaused => "admission_paused",
             Self::SessionCapacityUnavailable => "session_capacity_unavailable",
+            Self::ApprovalRequiresExternalCaller => "approval_requires_external_caller",
             Self::Invalid => "invalid_agent_command",
             Self::NotFound => "agent_not_found",
             Self::IdempotencyConflict => "agent_command_key_conflict",

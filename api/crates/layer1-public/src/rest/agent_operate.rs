@@ -203,7 +203,8 @@ pub(crate) async fn interrupt(
         ("Idempotency-Key" = String, Header)
     ),
     request_body = ApprovalDecisionRequest,
-    responses((status = 202, description = "Approval decision accepted"))
+    responses((status = 202, description = "Approval decision accepted"),
+        (status = 403, description = "approval_requires_external_caller. Ask the owner to sign in or an authorized agent outside this Sandbox to answer.", body = crate::rest::ProblemDocument))
 )]
 pub(crate) async fn approval(
     State(state): State<AgentRoutesState>,
@@ -214,6 +215,19 @@ pub(crate) async fn approval(
     key: IdempotencyKey,
     body: Result<RequestBody<ApprovalDecisionRequest>, BodyProblem>,
 ) -> Response {
+    if let Err(error) = state
+        .reads
+        .check_approval_origin(
+            &caller,
+            resource
+                .as_ref()
+                .map(AuthenticatedResourceCaller::approval_context),
+            &AgentId(id.clone()),
+        )
+        .await
+    {
+        return crate::conversation::commands::admission_failure(error);
+    }
     if state.commands.is_some() {
         return super::agent_command_admission::with_body(
             &state,

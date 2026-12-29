@@ -13,6 +13,8 @@ mod answer_context;
 pub use answer_context::{
     admission_predecessor, answer_context_for_log, require_idle_predecessor, AnswerContext,
 };
+mod approval_origin;
+pub use approval_origin::ApprovalOrigin;
 mod authorization;
 mod authorization_audit;
 mod binding;
