@@ -1,7 +1,0 @@
---- a/src/ownership_spec.rs
-+++ b/src/ownership_spec.rs
-@@ -60,3 +60,3 @@
- ) -> bool {
--    !result <==> expires_at_ms <= now_ms || draining || protocol != expected_protocol || owned >= capacity
-+    !result <==> expires_at_ms <= now_ms || draining || protocol != expected_protocol || owned > capacity
- }

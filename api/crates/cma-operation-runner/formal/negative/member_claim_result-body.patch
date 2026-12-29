@@ -1,7 +1,0 @@
---- a/src/ownership.rs
-+++ b/src/ownership.rs
-@@ -143,3 +143,3 @@
-         && protocol == expected_protocol
--        && owned < capacity
-+        && owned <= capacity
- }

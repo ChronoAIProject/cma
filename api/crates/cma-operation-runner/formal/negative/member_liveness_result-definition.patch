@@ -1,7 +1,0 @@
---- a/src/ownership_spec.rs
-+++ b/src/ownership_spec.rs
-@@ -53,3 +53,3 @@
- pub open spec fn member_liveness_result(now_ms: i64, expires_at_ms: i64, result: bool) -> bool {
--    !result <==> expires_at_ms <= now_ms
-+    !result <==> expires_at_ms < now_ms
- }

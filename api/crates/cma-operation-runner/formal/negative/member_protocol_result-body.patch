@@ -1,7 +1,0 @@
---- a/src/ownership.rs
-+++ b/src/ownership.rs
-@@ -154,3 +154,3 @@
- ) -> bool {
--    member_is_live(now_ms, expires_at_ms) && protocol != expected_protocol
-+    now_ms <= expires_at_ms && protocol != expected_protocol
- }

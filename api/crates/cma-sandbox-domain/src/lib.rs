@@ -4,6 +4,7 @@
 
 pub mod admission;
 mod error;
+pub mod ownership;
 pub mod placement;
 pub mod removal;
 pub mod status;

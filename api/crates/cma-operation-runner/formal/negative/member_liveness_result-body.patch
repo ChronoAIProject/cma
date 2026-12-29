@@ -1,7 +1,0 @@
---- a/src/ownership.rs
-+++ b/src/ownership.rs
-@@ -126,3 +126,3 @@
- pub fn member_is_live(now_ms: i64, expires_at_ms: i64) -> bool {
--    now_ms < expires_at_ms
-+    now_ms <= expires_at_ms
- }

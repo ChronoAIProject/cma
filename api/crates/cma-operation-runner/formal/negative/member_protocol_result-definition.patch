@@ -1,7 +1,0 @@
---- a/src/ownership_spec.rs
-+++ b/src/ownership_spec.rs
-@@ -66,3 +66,3 @@
- ) -> bool {
--    result <==> expires_at_ms > now_ms && protocol != expected_protocol
-+    result <==> expires_at_ms >= now_ms && protocol != expected_protocol
- }
