@@ -741,3 +741,58 @@ pub fn entry_cookie_value(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
     }
     None
 }
+
+/// Parse the unsigned decimal timestamp accepted in a Trigger entry cookie.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_timestamp_rule(bytes@, result)))]
+pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
+    let digits = if !bytes.is_empty() && bytes[0] == b'+' {
+        &bytes[1..]
+    } else {
+        bytes
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    let mut end = 0;
+    let mut value = 0u64;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        reveal_with_fuel(crate::creation_key::decimal_day_value, 1);
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant digits@ == entry_timestamp_digits(bytes@),
+            0 < digits.len(),
+            end <= digits.len(),
+            value as int == crate::creation_key::decimal_day_value(digits@.take(end as int)),
+            forall|i: int| 0 <= i < end ==> b'0' <= #[trigger] digits@[i] <= b'9',
+        decreases digits.len() - end
+    ))]
+    while end < digits.len() {
+        let digit = digits[end];
+        if !digit.is_ascii_digit() {
+            return None;
+        }
+        let next = value as u128 * 10 + (digit - b'0') as u128;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            entry_timestamp_extension(digits@, end as int + 1);
+        }
+        if next > u64::MAX as u128 {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                if entry_timestamp_text(bytes@) {
+                    entry_timestamp_prefix_bound(digits@, end as int + 1, digits.len() as int);
+                    vstd::assert_seqs_equal!(digits@.take(digits.len() as int) == digits@);
+                }
+            }
+            return None;
+        }
+        value = next as u64;
+        end += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        vstd::assert_seqs_equal!(digits@.take(end as int) == digits@);
+    }
+    Some(value)
+}

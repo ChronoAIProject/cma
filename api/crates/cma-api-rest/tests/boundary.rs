@@ -763,6 +763,23 @@ fn trigger_entry_intent_retains_consent_time_and_cookie_attributes() {
         Some((b"".as_slice(), b"".as_slice()))
     );
     assert_eq!(entry_cookie_value(b"400"), None);
+    use cma_api_rest::parse_entry_timestamp;
+    for (text, expected) in [
+        ("0", Some(0)),
+        ("+00000000000000000000400", Some(400)),
+        ("18446744073709551615", Some(u64::MAX)),
+        ("18446744073709551616", None),
+        ("", None),
+        ("+", None),
+        ("-0", None),
+        (" 400", None),
+        ("400 ", None),
+        ("٤٠٠", None),
+    ] {
+        assert_eq!(parse_entry_timestamp(text.as_bytes()), expected, "{text:?}");
+        assert_eq!(text.parse::<u64>().ok(), expected, "{text:?}");
+    }
+    assert_eq!(parse_entry_timestamp(b"\xff"), None);
     assert!(issue_entry_intent(true, false));
     assert!(!issue_entry_intent(true, true));
     assert!(!issue_entry_intent(false, false));

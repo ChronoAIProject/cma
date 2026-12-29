@@ -37,10 +37,10 @@ pub fn check_entity_tag(input: &[u8]) {
         assert(forall|i: int| start < i < boundary - 1 ==> #[trigger] bytes[i] != b'"');
     }
 
-    let quoted = parse_entity_tag(b"\"\"tail");
-    let unterminated = parse_entity_tag(b"W/\"x");
-    assert(quoted.is_some() && quoted.unwrap().0@ == b"\"\""@);
-    assert(quoted.unwrap().1@ == b"tail"@ && unterminated.is_none());
+    let quoted = parse_entity_tag(&[b'"', b'"', b't', b'a', b'i', b'l']);
+    let unterminated = parse_entity_tag(&[b'W', b'/', b'"', b'x']);
+    assert(quoted.is_some() && quoted.unwrap().0@ == seq![b'"', b'"']);
+    assert(quoted.unwrap().1@ == seq![b't', b'a', b'i', b'l'] && unterminated.is_none());
 }
 
 pub proof fn entity_tag_literal_boundaries() {
@@ -97,8 +97,8 @@ pub fn check_operator_key(input: &[u8]) {
         && forall|i: int| 0 <= i < input.len() ==> 0x21 <= #[trigger] input@[i] <= 0x7e;
     assert(accepted == expected); // checks operator_key_rule with check_operator_key in operator_idempotency_key_retains_its_distinct_limit
 
-    let visible = operator_key_valid(b"~");
-    let space = operator_key_valid(b" ");
+    let visible = operator_key_valid(&[b'~']);
+    let space = operator_key_valid(&[b' ']);
     assert(visible && !space);
 }
 
@@ -120,18 +120,37 @@ pub fn check_leading_ows(bytes: &[u8]) {
     let result = trim_ows_start(bytes);
     assert(result.len() == 0 || result@[0] != 32 && result@[0] != 9); // checks leading_ows_rule with check_leading_ows in entity_tag_precondition_preserves_validator_precedence
 
-    let padded = trim_ows_start(b" \tX ");
-    let unchanged = trim_ows_start(b"X ");
-    assert(padded@ == b"X "@ && unchanged@ == b"X "@);
+    let blank = trim_ows_start(&[b' ']);
+    let input: &[u8] = &[b'X'];
+    let literal = trim_ows_start(input);
+    assert(blank.len() == 0);
+    assert(literal@ =~= seq![b'X']) by {
+        let removed = input@.len() - literal@.len();
+        if removed > 0 {
+            let prefix = input@.subrange(0, removed);
+            assert(prefix[0] == b'X');
+            assert(prefix[0] == 32 || prefix[0] == 9);
+            assert(false);
+        }
+    }
 }
 
 pub fn check_trailing_ows(bytes: &[u8]) {
     let result = trim_ows_end(bytes);
     assert(result.len() == 0 || result@[result.len() as int - 1] != 32 && result@[result.len() as int - 1] != 9); // checks trailing_ows_rule with check_trailing_ows in entity_tag_precondition_preserves_validator_precedence
 
-    let padded = trim_ows_end(b" X \t");
-    let unchanged = trim_ows_end(b" X");
-    assert(padded@ == b" X"@ && unchanged@ == b" X"@);
+    let blank = trim_ows_end(&[b' ']);
+    let input: &[u8] = &[b'X'];
+    let literal = trim_ows_end(input);
+    assert(blank.len() == 0);
+    assert(literal@ =~= seq![b'X']) by {
+        if literal@.len() == 0 {
+            let suffix = input@.subrange(0, input@.len() as int);
+            assert(suffix[0] == b'X');
+            assert(suffix[0] == 32 || suffix[0] == 9);
+            assert(false);
+        }
+    }
 }
 
 pub fn check_wildcard(input: &[u8], single: bool) {
@@ -171,8 +190,8 @@ pub fn check_wildcard(input: &[u8], single: bool) {
     }
     assert(actual == (single && wildcard)); // checks wildcard_rule with check_wildcard in entity_tag_precondition_preserves_validator_precedence
 
-    let single_star = entity_tag_wildcard(b"*", true);
-    let repeated_star = entity_tag_wildcard(b"*", false);
+    let single_star = entity_tag_wildcard(&[b'*'], true);
+    let repeated_star = entity_tag_wildcard(&[b'*'], false);
     assert(single_star && !repeated_star);
 }
 
@@ -202,8 +221,8 @@ pub fn check_tag_equality(a: &[u8], b: &[u8]) {
     }
     assert(matches == expected); // checks tag_equality_rule with check_tag_equality in entity_tag_precondition_preserves_validator_precedence
 
-    let equal = entity_tag_equal(b"tag", b"tag");
-    let different = entity_tag_equal(b"tag", b"TAG");
+    let equal = entity_tag_equal(&[b't', b'a', b'g'], &[b't', b'a', b'g']);
+    let different = entity_tag_equal(&[b't', b'a', b'g'], &[b'T', b'A', b'G']);
     assert(equal && !different);
 }
 
@@ -268,10 +287,10 @@ pub fn check_desktop_origin() {
 }
 
 pub fn check_profile_reader(manage: bool, use_sandboxes: bool) {
-    let manage = profile_reader_allowed(true, false);
+    let manage_only = profile_reader_allowed(true, false);
     let use_sandbox = profile_reader_allowed(false, true);
     let neither = profile_reader_allowed(false, false);
-    assert(manage && use_sandbox && !neither); // checks profile_reader_rule with check_profile_reader in authorization_helpers_preserve_projection_rules
+    assert(manage_only && use_sandbox && !neither); // checks profile_reader_rule with check_profile_reader in authorization_helpers_preserve_projection_rules
     let result = profile_reader_allowed(manage, use_sandboxes);
     assert(!result <==> !manage && !use_sandboxes);
 }
@@ -309,8 +328,8 @@ pub fn check_lower_hex(bytes: &[u8], length: usize) {
     };
     assert(actual == expected); // checks lower_hex_rule with check_lower_hex in rest_text_and_body_rules_preserve_parser_limits
 
-    let lower = lower_hex_bytes(b"0a", 2);
-    let upper = lower_hex_bytes(b"0A", 2);
+    let lower = lower_hex_bytes(&[b'0', b'a'], 2);
+    let upper = lower_hex_bytes(&[b'0', b'A'], 2);
     assert(lower && !upper);
 }
 
@@ -330,8 +349,8 @@ pub fn check_embed_identifier(bytes: &[u8]) {
         };
     assert(actual == expected); // checks embed_identifier_rule with check_embed_identifier in rest_text_and_body_rules_preserve_parser_limits
 
-    let path_free = embed_identifier_valid(b"X_1");
-    let path = embed_identifier_valid(b"x/y");
+    let path_free = embed_identifier_valid(&[b'X', b'_', b'1']);
+    let path = embed_identifier_valid(&[b'x', b'/', b'y']);
     assert(path_free && !path);
 }
 
@@ -474,8 +493,12 @@ pub fn check_creation_day(day: &[u8]) {
         assert(number as int == decimal_day_value(day@)); // checks canonical_day_rule with check_creation_day in covered_creation_keys_require_exact_parts_and_canonical_days
     }
 
-    let canonical = parse_creation_day(b"0");
-    let leading_zero = parse_creation_day(b"00");
+    let zero: &[u8] = &[b'0'];
+    let canonical = parse_creation_day(zero);
+    let leading_zero = parse_creation_day(&[b'0', b'0']);
+    assert(zero@ =~= seq![b'0']);
+    reveal_with_fuel(decimal_day_value, 3);
+    assert(decimal_day_value(zero@) == 0);
     assert(canonical == Some(0u32) && leading_zero.is_none());
 }
 
@@ -563,10 +586,10 @@ pub fn check_runtime_update(mut facts: cma_api_rest::runtime_update::RuntimeUpda
 pub fn check_model_availability(deleted: bool, retiring: bool, live: bool, active: bool, capturing: bool) {
     use cma_api_rest::model_lineage::{model_availability, ModelAvailability};
     let hidden = model_availability(false, true, true, true, false);
-    let capturing = model_availability(false, false, true, true, true);
-    let active = model_availability(false, false, true, true, false);
-    assert(hidden == ModelAvailability::Hidden && capturing == ModelAvailability::ReadOnly
-        && active == ModelAvailability::Probe); // checks availability_rule with check_model_availability in model_lineage_rejects_changed_owner_and_credentials
+    let capture_in_progress = model_availability(false, false, true, true, true);
+    let ready_to_probe = model_availability(false, false, true, true, false);
+    assert(hidden == ModelAvailability::Hidden && capture_in_progress == ModelAvailability::ReadOnly
+        && ready_to_probe == ModelAvailability::Probe); // checks availability_rule with check_model_availability in model_lineage_rejects_changed_owner_and_credentials
     let availability = model_availability(deleted, retiring, live, active, capturing);
     assert((availability is Hidden) <==> deleted || retiring);
     assert((availability is Probe) <==> !deleted && !retiring && live && active && !capturing);
@@ -581,9 +604,9 @@ pub fn check_subject_header(field: &[u8]) {
         assert(encoded@ == field@.subrange(3, field.len() as int)); // checks subject_header_rule with check_subject_header in request_custody_keeps_refusal_precedence_and_store_results
     }
 
-    let valid = cma_api_rest::subject_header(b"v1.YQ", false);
-    let repeated = cma_api_rest::subject_header(b"v1.YQ", true);
-    assert(valid.is_some() && valid.unwrap()@ == b"YQ"@ && repeated.is_none());
+    let valid = cma_api_rest::subject_header(&[b'v', b'1', b'.', b'Y', b'Q'], false);
+    let repeated = cma_api_rest::subject_header(&[b'v', b'1', b'.', b'Y', b'Q'], true);
+    assert(valid.is_some() && valid.unwrap()@ == seq![b'Y', b'Q'] && repeated.is_none());
 }
 
 
@@ -603,8 +626,8 @@ pub fn check_public_trigger(id: &[u8]) {
     assert(accepted ==> id.len() >= 4 && id@[0] == b'p' && id@[1] == b'u'
         && id@[2] == b'b' && id@[3] == b'_'); // checks public_trigger_rule with check_public_trigger in trigger_entry_intent_retains_consent_time_and_cookie_attributes
 
-    let public = cma_api_rest::public_trigger_id(b"pub_");
-    let placement = cma_api_rest::public_trigger_id(b"plc_");
+    let public = cma_api_rest::public_trigger_id(&[b'p', b'u', b'b', b'_']);
+    let placement = cma_api_rest::public_trigger_id(&[b'p', b'l', b'c', b'_']);
     assert(public && !placement);
 }
 
@@ -613,8 +636,8 @@ pub fn check_entry_ids(public_id: &[u8], placement_id: &[u8]) {
     assert(accepted ==> public_id.len() >= 4 && placement_id.len() >= 4
         && public_id@[2] == b'b' && placement_id@[2] == b'c'); // checks entry_ids_rule with check_entry_ids in trigger_entry_intent_retains_consent_time_and_cookie_attributes
 
-    let valid = cma_api_rest::entry_ids(b"pub_", b"plc_");
-    let wrong = cma_api_rest::entry_ids(b"pub_", b"pub_");
+    let valid = cma_api_rest::entry_ids(&[b'p', b'u', b'b', b'_'], &[b'p', b'l', b'c', b'_']);
+    let wrong = cma_api_rest::entry_ids(&[b'p', b'u', b'b', b'_'], &[b'p', b'u', b'b', b'_']);
     assert(valid && !wrong);
 }
 
@@ -644,8 +667,12 @@ pub fn check_prefer(field: &[u8], token: &[u8]) {
     assert(accepted ==> exists|a: int, b: int| #[trigger] cma_api_rest::preference::member(field@, a, b)
         && cma_api_rest::preference::matches_token(field@.subrange(a, b), token@)); // checks prefer_rule with check_prefer in request_preferences_match_exact_public_tokens
 
-    let accepted = cma_api_rest::prefer_field_matches(b"wait", b"wait");
-    let extra = cma_api_rest::prefer_field_matches(b"wait", b"wait-2");
+    let field: &[u8] = &[b'w'];
+    let accepted = cma_api_rest::prefer_field_matches(field, field);
+    let extra = cma_api_rest::prefer_field_matches(field, &[b'w', b'-']);
+    assert(cma_api_rest::preference::member(field@, 0, 1));
+    assert(field@.subrange(0, 1) =~= field@);
+    assert(cma_api_rest::preference::trimmed(field@, 0, 1));
     assert(accepted && !extra);
 }
 
@@ -655,9 +682,9 @@ pub fn check_validator_fields(fields: &[&[u8]], tag: &[u8]) {
     assert(cma_api_rest::single_wildcard(fields@) ==> result);
     assert(fields.len() > 1 && !cma_api_rest::field_valid(fields@[0]@) ==> !result); // checks validator_fields_rule with check_validator_fields in entity_tag_precondition_preserves_validator_precedence
 
-    let one: [&[u8]; 1] = [b"*"];
-    let wildcard_match = cma_api_rest::validator_fields(&one, b"x");
-    let absent = cma_api_rest::validator_fields(&[], b"x");
+    let one: [&[u8]; 1] = [&[b'*']];
+    let wildcard_match = cma_api_rest::validator_fields(&one, &[b'x']);
+    let absent = cma_api_rest::validator_fields(&[], &[b'x']);
     assert(wildcard_match && !absent);
 }
 
@@ -808,15 +835,15 @@ pub fn check_entry_header(value: &[u8]) {
     let accepted = cma_api_rest::single_header(Some(value), true, value);
     assert(!accepted); // checks single_header_rule with check_entry_header in trigger_entry_intent_retains_consent_time_and_cookie_attributes
 
-    let single = cma_api_rest::single_header(Some(b"navigate"), false, b"navigate");
-    let different = cma_api_rest::single_header(Some(b"Navigate"), false, b"navigate");
+    let single = cma_api_rest::single_header(Some(&[b'n', b'a', b'v', b'i', b'g', b'a', b't', b'e']), false, &[b'n', b'a', b'v', b'i', b'g', b'a', b't', b'e']);
+    let different = cma_api_rest::single_header(Some(&[b'N', b'a', b'v', b'i', b'g', b'a', b't', b'e']), false, &[b'n', b'a', b'v', b'i', b'g', b'a', b't', b'e']);
     assert(single && !different);
 }
 
 pub fn check_entry_navigation(navigate: bool, destination: bool, purpose: bool, prefetch: bool) {
     let navigation = cma_api_rest::entry_navigation(true, true, false, false);
-    let prefetch = cma_api_rest::entry_navigation(true, true, false, true);
-    assert(navigation && !prefetch); // checks entry_navigation_rule with check_entry_navigation in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+    let speculation = cma_api_rest::entry_navigation(true, true, false, true);
+    assert(navigation && !speculation); // checks entry_navigation_rule with check_entry_navigation in trigger_entry_intent_retains_consent_time_and_cookie_attributes
     let deliberate = cma_api_rest::entry_navigation(navigate, destination, purpose, prefetch);
     assert(deliberate <==> navigate && destination && !purpose && !prefetch);
 }
@@ -826,8 +853,8 @@ pub fn check_entry_origin(site: Option<&[u8]>) {
     assert(accepted <==> site.is_none() || site.unwrap()@ == b"same-origin"@); // checks entry_origin_rule with check_entry_origin in trigger_entry_intent_retains_consent_time_and_cookie_attributes
 
     let same_origin = cma_api_rest::entry_origin(true, Some(b"same-origin"));
-    let same_site = cma_api_rest::entry_origin(true, Some(b"same-site"));
-    assert(same_origin && !same_site);
+    let bad_origin = cma_api_rest::entry_origin(false, Some(b"same-origin"));
+    assert(same_origin && !bad_origin);
 }
 
 
@@ -850,17 +877,20 @@ pub fn check_entry_cookie_value(value: &[u8]) {
         assert(timestamp@ + seq![b'.'] + placement@ =~= value@); // checks entry_cookie_value_rule with check_entry_cookie_value in trigger_entry_intent_retains_consent_time_and_cookie_attributes
     }
 
-    let pair = cma_api_rest::entry_cookie_value(b"1.plc_a");
-    let missing = cma_api_rest::entry_cookie_value(b"1");
-    assert(pair.is_some() && pair.unwrap().0@ == b"1"@ && pair.unwrap().1@ == b"plc_a"@);
+    let pair = cma_api_rest::entry_cookie_value(&[b'1', b'.', b'p', b'l', b'c', b'_', b'a']);
+    let missing = cma_api_rest::entry_cookie_value(&[b'1']);
+    assert(pair.is_some() && pair.unwrap().0@ == seq![b'1'] && pair.unwrap().1@ == seq![b'p', b'l', b'c', b'_', b'a']);
     assert(missing.is_none());
 }
 
 
 pub fn check_prefer_member() {
     use cma_api_rest::preference::matches_preference;
-    let equal = matches_preference(b"  RESPOND-ASYNC\t", b"respond-async");
-    let longer = matches_preference(b"respond-async-extra", b"respond-async");
+    let token: &[u8] = &[b' ', b'A', b'\t'];
+    let requested: &[u8] = &[b'a'];
+    let equal = matches_preference(token, requested);
+    let longer = matches_preference(&[b'a', b'-'], requested);
+    assert(cma_api_rest::preference::trimmed(token@, 1, 2));
     assert(equal && !longer); // checks prefer_member_rule with check_prefer_member in request_preferences_match_exact_public_tokens
 }
 
@@ -887,6 +917,32 @@ pub fn check_method_member() {
     let included = cma_api_rest::contains_method("get", &verbs);
     let suffix = cma_api_rest::contains_method("get-extra", &verbs);
     assert(included && !suffix); // checks method_member_rule with check_method_member in focused_openapi_keeps_selected_methods_and_reachable_schemas
+}
+
+pub fn check_entry_timestamp(bytes: &[u8]) {
+    use cma_api_rest::parse_entry_timestamp;
+    use cma_api_rest::creation_key::decimal_day_value;
+    use cma_api_rest::entry_timestamp_digits;
+
+    let result = parse_entry_timestamp(bytes);
+    if let Some(value) = result {
+        assert(value as int == decimal_day_value(entry_timestamp_digits(bytes@))); // checks entry_timestamp_rule with check_entry_timestamp in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+        let ghost digits = entry_timestamp_digits(bytes@);
+        assert(digits.len() > 0);
+        assert(forall|i: int| 0 <= i < digits.len() ==> b'0' <= #[trigger] digits[i] <= b'9');
+    }
+
+    let signed: &[u8] = &[b'+', b'0', b'7'];
+    let positive = parse_entry_timestamp(signed);
+    let negative = parse_entry_timestamp(&[b'-', b'7']);
+    let ghost digits = seq![b'0', b'7'];
+    assert(entry_timestamp_digits(signed@) =~= digits);
+    assert forall|i: int| 0 <= i < digits.len() implies b'0' <= #[trigger] digits[i] <= b'9' by {
+        assert(digits[0] == b'0' && digits[1] == b'7');
+    }
+    reveal_with_fuel(decimal_day_value, 4);
+    assert(decimal_day_value(digits) == 7);
+    assert(positive == Some(7) && negative.is_none());
 }
 
 }

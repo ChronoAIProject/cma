@@ -415,3 +415,56 @@ pub open spec fn entry_cookie_value_rule(bytes: Seq<u8>, result: Option<(&[u8], 
 }
 
 }
+
+verus! {
+
+pub open spec fn entry_timestamp_digits(bytes: Seq<u8>) -> Seq<u8> {
+    if bytes.len() > 0 && bytes[0] == b'+' {
+        bytes.subrange(1, bytes.len() as int)
+    } else {
+        bytes
+    }
+}
+
+pub open spec fn entry_timestamp_text(bytes: Seq<u8>) -> bool {
+    let digits = entry_timestamp_digits(bytes);
+    &&& digits.len() > 0
+    &&& forall|i: int| 0 <= i < digits.len() ==> b'0' <= #[trigger] digits[i] <= b'9'
+    &&& crate::creation_key::decimal_day_value(digits) <= u64::MAX
+}
+
+pub open spec fn entry_timestamp_rule(bytes: Seq<u8>, result: Option<u64>) -> bool {
+    &&& (result.is_some() <==> entry_timestamp_text(bytes))
+    &&& (result.is_some() ==> result.unwrap() as int ==
+        crate::creation_key::decimal_day_value(entry_timestamp_digits(bytes)))
+}
+
+proof fn entry_timestamp_extension(digits: Seq<u8>, end: int)
+    requires 0 < end <= digits.len(),
+    ensures crate::creation_key::decimal_day_value(digits.take(end))
+        == 10 * crate::creation_key::decimal_day_value(digits.take(end - 1))
+            + (digits[end - 1] as int - b'0'),
+{
+    let next = digits.take(end);
+    vstd::assert_seqs_equal!(next.drop_last() == digits.take(end - 1));
+    assert(next.last() == digits[end - 1]);
+    reveal_with_fuel(crate::creation_key::decimal_day_value, 2);
+}
+
+proof fn entry_timestamp_prefix_bound(digits: Seq<u8>, prefix: int, end: int)
+    requires
+        0 <= prefix <= end <= digits.len(),
+        0 <= crate::creation_key::decimal_day_value(digits.take(prefix)),
+        forall|i: int| 0 <= i < digits.len() ==> b'0' <= #[trigger] digits[i] <= b'9',
+    ensures crate::creation_key::decimal_day_value(digits.take(prefix))
+        <= crate::creation_key::decimal_day_value(digits.take(end)),
+    decreases end - prefix,
+{
+    if prefix < end {
+        entry_timestamp_prefix_bound(digits, prefix, end - 1);
+        entry_timestamp_extension(digits, end);
+        assert(b'0' <= digits[end - 1]);
+    }
+}
+
+}
