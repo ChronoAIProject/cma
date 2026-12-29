@@ -1,9 +1,10 @@
 //! Majority-durable attempts, atomically admitted with a renewable server-time lease.
 use cma_kit_mongo::migration_ledger::{self, ReceiptField};
+use cma_kit_mongo::session::{read_one_at, SnapshotReadError};
 use futures_util::TryStreamExt;
 use mongodb::{
     bson::{doc, DateTime, Document, Timestamp},
-    options::{ReadConcern, ReturnDocument},
+    options::ReturnDocument,
     Client, Collection, Database,
 };
 use serde_json::{json, Value};
@@ -299,20 +300,12 @@ impl Ledger {
 
     async fn read_at(&self, time: Option<Timestamp>, query: Document) -> Result<Option<Document>> {
         let time = time.ok_or("migration commit has no reconciliation time")?;
-        let mut snapshot = self
-            .client
-            .start_session()
-            .snapshot(true)
-            .snapshot_time(time)
+        read_one_at(&self.client, &self.rows, time, query, IO)
             .await
-            .map_err(|_| "migration commit snapshot unavailable")?;
-        self.rows
-            .find_one(query)
-            .read_concern(ReadConcern::snapshot())
-            .max_time(IO)
-            .session(&mut snapshot)
-            .await
-            .map_err(|_| "migration commit reconciliation unavailable")
+            .map_err(|error| match error {
+                SnapshotReadError::Session(_) => "migration commit snapshot unavailable",
+                SnapshotReadError::Read(_) => "migration commit reconciliation unavailable",
+            })
     }
 
     pub(super) async fn status(&self) -> Result<Value> {

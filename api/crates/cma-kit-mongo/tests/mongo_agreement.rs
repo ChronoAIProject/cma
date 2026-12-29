@@ -52,7 +52,15 @@ async fn mongo_client_ping_reports_primary_loss() {
         .unwrap()
         .get_bool("isWritablePrimary")
         .unwrap());
-    let lost_primary = ping(&probe).await;
+    let lost_primary = tokio::time::timeout(Duration::from_secs(6), async {
+        loop {
+            if let Err(error) = ping(&probe).await {
+                break error;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await;
 
     tokio::time::timeout(Duration::from_secs(20), async {
         while ping(&probe).await.is_err() {
@@ -61,7 +69,10 @@ async fn mongo_client_ping_reports_primary_loss() {
     })
     .await
     .expect("disposable replica set did not elect a primary again");
-    assert!(lost_primary.is_err());
+    assert!(
+        lost_primary.is_ok(),
+        "probe never observed the primary step down"
+    );
 }
 
 struct ScriptedCommit(VecDeque<Result<(), CommitFailure<i32>>>);

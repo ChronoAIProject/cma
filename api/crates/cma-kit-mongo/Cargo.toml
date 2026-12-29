@@ -148,8 +148,12 @@ items = ["retry", "retry::contention_backoff", "retry::contention_delay", "retry
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Bind a database and open consistent snapshots without a collection lock."
-items = ["session", "session::bind", "session::open", "session::start_snapshot_transaction"]
+text = "Bind a database, open a snapshot without a collection lock, and read at a caller-provided operation time."
+items = [
+    "session", "session::bind", "session::open", "session::start_snapshot_transaction", "session::read_one_at",
+    "session::SnapshotReadError", "session::SnapshotReadError::Session", "session::SnapshotReadError::Session::0",
+    "session::SnapshotReadError::Read", "session::SnapshotReadError::Read::0",
+]
 
 [[package.metadata.cma.does_not]]
 check = "person"

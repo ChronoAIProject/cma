@@ -212,6 +212,58 @@ async fn index_inventory_preserves_command_and_missing_namespace() {
     assert!(peer.await.unwrap_err().is_cancelled());
 }
 
+#[tokio::test]
+async fn snapshot_lookup_preserves_the_requested_operation_time() {
+    use cma_kit_mongo::session::read_one_at;
+    use mongodb::bson::Timestamp;
+
+    let time = Timestamp {
+        time: 41,
+        increment: 7,
+    };
+    let document = doc! {"_id": "receipt", "value": 17_i32};
+    let (address, mut commands, peer) = start_peer([
+        doc! {
+            "ok": 1,
+            "cursor": {"id": 0_i64, "ns": "snapshot_fixture.receipts", "firstBatch": [document.clone()]},
+        },
+    ]).await;
+    let mut options = ClientOptions::parse(format!("mongodb://{address}/?directConnection=true"))
+        .await
+        .unwrap();
+    options.server_selection_timeout = Some(Duration::from_secs(3));
+    let client = Client::with_options(options).unwrap();
+    let collection = client.database("snapshot_fixture").collection("receipts");
+    let filter = doc! {"_id": "receipt"};
+    assert_eq!(
+        read_one_at(
+            &client,
+            &collection,
+            time,
+            filter.clone(),
+            Duration::from_millis(73)
+        )
+        .await
+        .unwrap(),
+        Some(document),
+    );
+    let command = commands.try_recv().expect("expected a snapshot read");
+    assert_eq!(command.get_str("find").unwrap(), "receipts");
+    assert_eq!(command.get_str("$db").unwrap(), "snapshot_fixture");
+    assert_eq!(command.get_document("filter").unwrap(), &filter);
+    assert_eq!(
+        command.get_document("readConcern").unwrap(),
+        &doc! {"level": "snapshot", "atClusterTime": time}
+    );
+    assert!(matches!(
+        command.get("maxTimeMS"),
+        Some(mongodb::bson::Bson::Int64(73) | mongodb::bson::Bson::Int32(73))
+    ));
+    assert!(commands.try_recv().is_err());
+    peer.abort();
+    assert!(peer.await.unwrap_err().is_cancelled());
+}
+
 fn assert_hello(command: Document) {
     let fields = command
         .keys()
@@ -254,8 +306,10 @@ async fn serve(
                 "ok": 1, "isWritablePrimary": true, "ismaster": true,
                 "minWireVersion": 0, "maxWireVersion": 25,
                 "maxBsonObjectSize": 16_777_216, "maxMessageSizeBytes": 48_000_000,
-                "maxWriteBatchSize": 100_000,
+                "maxWriteBatchSize": 100_000, "logicalSessionTimeoutMinutes": 30_i32,
             }
+        } else if command.contains_key("endSessions") {
+            doc! {"ok": 1}
         } else {
             observed.send(command).unwrap();
             replies

@@ -1,10 +1,11 @@
 //! Snapshot transaction options and a collectionless read barrier.
 use mongodb::{
-    bson::doc,
-    error::Result,
+    bson::{doc, Document, Timestamp},
+    error::{Error, Result},
     options::{ClientOptions, ReadConcern, WriteConcern},
-    ClientSession,
+    Client, ClientSession, Collection,
 };
+use std::time::Duration;
 
 pub(crate) mod rules;
 use rules::barrier_database;
@@ -49,6 +50,36 @@ pub async fn open(session: &mut ClientSession) -> Result<()> {
 // formal: no decision — Set the configured database without altering credentials or other options.
 pub fn bind(options: &mut ClientOptions, database: &str) {
     options.default_database = Some(database.to_owned());
+}
+
+#[derive(Debug)]
+pub enum SnapshotReadError {
+    Session(Error),
+    Read(Error),
+}
+
+/// Read one document at the exact operation time used for commit reconciliation.
+// formal: blocked — Send the caller's filter using the exact snapshot time and timeout. | mongodb | Session setup and the point-in-time read are driver effects. | topology_query::snapshot_lookup_preserves_the_requested_operation_time
+pub async fn read_one_at(
+    client: &Client,
+    collection: &Collection<Document>,
+    time: Timestamp,
+    filter: Document,
+    max_time: Duration,
+) -> std::result::Result<Option<Document>, SnapshotReadError> {
+    let mut snapshot = client
+        .start_session()
+        .snapshot(true)
+        .snapshot_time(time)
+        .await
+        .map_err(SnapshotReadError::Session)?;
+    collection
+        .find_one(filter)
+        .read_concern(ReadConcern::snapshot())
+        .max_time(max_time)
+        .session(&mut snapshot)
+        .await
+        .map_err(SnapshotReadError::Read)
 }
 
 /// System databases cannot host a transactional read; such a client skips the
