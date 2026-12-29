@@ -156,4 +156,318 @@ mod tests {
             .is_err());
         }
     }
+
+    use mongodb::bson::Bson;
+
+    #[test]
+    fn index_cursor_requires_complete_document_batch() {
+        assert_eq!(entries(&doc! {}), Err("Query index cursor malformed"));
+        assert_eq!(
+            entries(&doc! {"cursor": false}),
+            Err("Query index cursor malformed")
+        );
+        assert_eq!(
+            entries(&doc! {"cursor": {"firstBatch": false}}),
+            Err("Query index cursor id malformed")
+        );
+        for invalid in [Bson::Null, Bson::Double(0.0), Bson::String("0".into())] {
+            assert_eq!(
+                entries(&doc! {"cursor":{"id":invalid,"firstBatch":[]}}),
+                Err("Query index cursor id malformed")
+            );
+        }
+        for id in [Bson::Int32(0), Bson::Int64(0)] {
+            assert_eq!(
+                entries(&doc! {"cursor": {"id": id.clone(), "firstBatch": []}}),
+                Ok(vec![])
+            );
+            assert_eq!(
+                entries(&doc! {"cursor": {"id": id.clone()}}),
+                Err("Query index batch malformed")
+            );
+            let rows = vec![
+                doc! {"name":"first","key":{"a":1}},
+                doc! {"name":"second","key":{"b":-1}},
+            ];
+            assert_eq!(
+                entries(&doc! {"cursor":{"id":id,"firstBatch":rows.clone()}}),
+                Ok(rows)
+            );
+        }
+        for id in [
+            Bson::Int32(-1),
+            Bson::Int64(1),
+            Bson::Int32(i32::MAX),
+            Bson::Int64(i64::MIN),
+        ] {
+            assert_eq!(
+                entries(&doc! {"cursor":{"id":id,"firstBatch":[false]}}),
+                Err("Query index inventory exceeds bound")
+            );
+        }
+        assert_eq!(
+            entries(&doc! {"cursor":{"id":0_i64,"firstBatch":false}}),
+            Err("Query index batch malformed")
+        );
+        assert_eq!(
+            entries(&doc! {"cursor":{"id":0_i64,"firstBatch":[{"name":"valid"},false]}}),
+            Err("Query index entry malformed")
+        );
+
+        assert_eq!(
+            entries(&doc! {"cursor":{"id": "0", "firstBatch":[null]}}),
+            Err("Query index cursor id malformed")
+        );
+        assert_eq!(
+            entries(&doc! {"cursor":{"id":i64::MAX,"nextBatch":[]}}),
+            Err("Query index inventory exceeds bound")
+        );
+        assert_eq!(
+            entries(&doc! {"cursor":{"id":0_i64,"nextBatch":[{"row":7}]}}),
+            Err("Query index batch malformed")
+        );
+        assert_eq!(
+            entries(&doc! {"cursor":{"id":0_i64,"firstBatch":[{"row":1},null,{"row":2}]}}),
+            Err("Query index entry malformed")
+        );
+        let first = doc! {"key": {"later": -1, "earlier": 1}, "name": "first"};
+        let retained = entries(&doc! {
+            "ignored": true,
+            "cursor": {
+                "id": 0_i32,
+                "nextBatch": "ignored",
+                "firstBatch": [first.clone(), doc! {}, first.clone()],
+            },
+        })
+        .unwrap();
+        assert_eq!(retained, vec![first.clone(), doc! {}, first]);
+        assert_eq!(
+            retained[0]
+                .get_document("key")
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["later", "earlier"]
+        );
+
+        // The adapter's requested batchSize is a server input. This parser checks the cursor id.
+        let rows: Vec<_> = (0_i32..65).map(|row| doc! {"row": row}).collect();
+        assert_eq!(
+            entries(&doc! {"cursor": {"id":0_i64, "firstBatch":rows.clone()}}),
+            Ok(rows)
+        );
+    }
+
+    #[test]
+    fn strict_indexes_preserve_key_order_and_options() {
+        let desired = doc! {"name":"mixed","key":{"owner":1,"status":-1},"partialFilterExpression":{"pending":true}};
+        let unrelated = doc! {"name":"different","key":{"created":1}};
+        assert_eq!(
+            strict_missing(std::slice::from_ref(&unrelated), &desired),
+            Ok(vec![desired.clone()])
+        );
+        let mut accepted = desired.clone();
+        accepted.insert("v", 2);
+        accepted.insert("ns", "fixture.records");
+        assert_eq!(
+            strict_missing(&[unrelated.clone(), accepted], &desired),
+            Ok(vec![])
+        );
+        let mut reordered = desired.clone();
+        reordered.insert("key", doc! {"status":-1,"owner":1});
+        let mut renamed = desired.clone();
+        renamed.insert("name", "other");
+        let mut changed = desired.clone();
+        changed.insert("partialFilterExpression", doc! {"pending":false});
+        let mut unknown_option = desired.clone();
+        unknown_option.insert("unique", true);
+        for row in [reordered, renamed, changed, unknown_option] {
+            assert_eq!(
+                strict_missing(&[unrelated.clone(), row], &desired),
+                Err("Query index key or option drift")
+            );
+        }
+        assert_eq!(
+            strict_missing(&[desired.clone(), desired.clone()], &desired),
+            Err("Query index key or option drift")
+        );
+        let id = doc! {"name":"_id_","key":{"_id":1},"collation":{"locale":"en"}};
+        assert_eq!(
+            strict_missing(&[id.clone(), desired.clone()], &desired),
+            Err("Query collection has an unreviewed default collation")
+        );
+        assert_eq!(
+            strict_missing(&[desired.clone(), desired.clone(), id], &desired),
+            Err("Query collection has an unreviewed default collation")
+        );
+
+        let drift = Err("Query index key or option drift");
+        let mut name_only = desired.clone();
+        name_only.remove("key");
+        let mut keys_only = desired.clone();
+        keys_only.remove("name");
+        let mut wrong_value = desired.clone();
+        wrong_value.insert("key", doc! {"owner": 1, "status": 1});
+        let mut missing_option = desired.clone();
+        missing_option.remove("partialFilterExpression");
+        for row in [
+            name_only.clone(),
+            keys_only.clone(),
+            wrong_value,
+            missing_option,
+        ] {
+            assert_eq!(strict_missing(&[row], &desired), drift);
+        }
+        // Missing keys never match, even when both names agree.
+        assert_eq!(
+            strict_missing(std::slice::from_ref(&name_only), &name_only),
+            drift
+        );
+        // A matching row cannot hide a later conflict on either dimension.
+        for conflict in [name_only, keys_only] {
+            assert_eq!(
+                strict_missing(&[desired.clone(), conflict], &desired),
+                drift
+            );
+        }
+    }
+
+    #[test]
+    fn strict_index_keys_compare_positions_and_bson_values() {
+        let desired = doc! {"name":"compound","key":{"a":1_i32,"b":-1_i32,"c":"hashed"}};
+        let drift = Err("Query index key or option drift");
+        for keys in [
+            doc! {"a":1_i32,"b":-1_i32},
+            doc! {"a":1_i32,"b":-1_i32,"c":"hashed","d":1_i32},
+            doc! {"a":1_i32,"c":"hashed","b":-1_i32},
+            doc! {"a":1_i32,"b":-1_i32,"C":"hashed"},
+            doc! {"a":1_i64,"b":-1_i32,"c":"hashed"},
+            doc! {"a":1_i32,"b":-1_i32,"c":"HASHED"},
+        ] {
+            assert_eq!(
+                strict_missing(&[doc! {"name":"compound","key":keys.clone()}], &desired),
+                drift
+            );
+            assert_eq!(
+                strict_missing(&[doc! {"name":"other","key":keys}], &desired),
+                Ok(vec![desired.clone()])
+            );
+        }
+        assert_eq!(
+            strict_missing(
+                &[doc! {"name":"other","key":{"a":1_i32,"b":-1_i32,"c":"hashed"}}],
+                &desired
+            ),
+            drift
+        );
+        let empty = doc! {"name":"empty","key":{}};
+        assert_eq!(
+            strict_missing(std::slice::from_ref(&empty), &empty),
+            Ok(vec![])
+        );
+        for malformed in [
+            doc! {"name":"empty"},
+            doc! {"name":"empty","key":null},
+            doc! {"name":"empty","key":[]},
+            doc! {"name":"empty","key":"{}"},
+        ] {
+            assert_eq!(
+                strict_missing(std::slice::from_ref(&malformed), &empty),
+                drift
+            );
+            assert_eq!(
+                strict_missing(std::slice::from_ref(&malformed), &malformed),
+                drift
+            );
+        }
+    }
+
+    #[test]
+    fn strict_index_matches_raw_names_and_checks_global_collation() {
+        let nameless = doc! {"key":{"a":1}};
+        let null_name = doc! {"name":null,"key":{"a":1}};
+        let numeric_name = doc! {"name":5_i32,"key":{"a":1}};
+        let drift = Err("Query index key or option drift");
+        for desired in [&nameless, &null_name, &numeric_name] {
+            assert_eq!(
+                strict_missing(std::slice::from_ref(desired), desired),
+                Ok(vec![])
+            );
+        }
+        assert_eq!(strict_missing(&[null_name], &nameless), drift);
+        assert_eq!(
+            strict_missing(&[doc! {"name":5_i64,"key":{"a":1}}], &numeric_name),
+            drift
+        );
+        assert_eq!(strict_missing(&[doc! {}], &nameless), drift);
+
+        let desired = doc! {"name":"candidate","key":{"a":1}};
+        let unrelated = [
+            doc! {"name":"_ID_","key":{"_id":1},"collation":null},
+            doc! {"name":"_id_ ","key":{"_id":1},"collation":false},
+            doc! {"name":"_id_","key":{"_id":1}},
+            doc! {"name":"_id_","key":{"_id":1},"Collation":null},
+        ];
+        assert_eq!(
+            strict_missing(&unrelated, &desired),
+            Ok(vec![desired.clone()])
+        );
+        assert_eq!(
+            strict_missing(&[desired.clone(), desired.clone()], &desired),
+            drift
+        );
+        for collation in [Bson::Null, Bson::Boolean(false), doc! {}.into()] {
+            let id = doc! {"name":"_id_","key":null,"collation":collation};
+            assert_eq!(
+                strict_missing(&[desired.clone(), desired.clone(), id], &desired),
+                Err("Query collection has an unreviewed default collation")
+            );
+        }
+    }
+
+    #[test]
+    fn strict_index_requires_listed_options_and_only_ignores_v_and_ns_extras() {
+        let drift = Err("Query index key or option drift");
+        let desired =
+            doc! {"name":"indexed","key":{"a":1},"expireAfterSeconds":0_i64,"hidden":false};
+        let reordered = doc! {
+            "v": null, "ns": null, "hidden": false, "expireAfterSeconds": 0_i64,
+            "key": {"a":1}, "name": "indexed",
+        };
+        assert_eq!(
+            strict_missing(std::slice::from_ref(&reordered), &desired),
+            Ok(vec![])
+        );
+        for (field, value) in [
+            ("V", Bson::Int32(2)),
+            ("NS", Bson::Null),
+            ("expireAfterSeconds", Bson::Int32(0)),
+            ("hidden", Bson::Boolean(true)),
+            ("extra", Bson::Null),
+        ] {
+            let mut row = reordered.clone();
+            row.insert(field, value);
+            assert_eq!(strict_missing(&[row], &desired), drift);
+        }
+        for field in ["v", "ns", "hidden"] {
+            let mut row = reordered.clone();
+            row.remove(field);
+            assert_eq!(strict_missing(&[row], &reordered), drift);
+        }
+
+        let without_hidden = doc! {"name":"indexed","key":{"a":1},"expireAfterSeconds":0_i64};
+        assert_eq!(
+            strict_missing(std::slice::from_ref(&reordered), &without_hidden),
+            drift
+        );
+        for (field, value) in [
+            ("v", Bson::Int32(2)),
+            ("ns", Bson::String("fixture.records".into())),
+        ] {
+            let mut row = reordered.clone();
+            row.insert(field, value);
+            assert_eq!(strict_missing(&[row], &reordered), drift);
+        }
+    }
 }

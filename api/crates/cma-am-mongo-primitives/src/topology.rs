@@ -64,4 +64,107 @@ mod tests {
         let missing = validate_transaction_server(&doc! { "setName": "rs0" }).unwrap_err();
         assert!(missing.contains("maxWireVersion"));
     }
+
+    #[test]
+    fn topology_rules_and_errors_preserve_precedence() {
+        const STANDALONE: &str = "sandbox-model transactions require a replica set or mongos";
+        const MISSING_WIRE: &str = "MongoDB did not report a usable maxWireVersion";
+
+        for reply in [
+            doc! { "setName": "rs0", "maxWireVersion": 13_i32 },
+            doc! { "setName": "rs0", "maxWireVersion": 13_i64 },
+            doc! { "setName": "", "maxWireVersion": 13_i32 },
+            doc! { "setName": " \u{03b2} ", "msg": ["isdbgrid"], "maxWireVersion": 13_i64 },
+            doc! { "setName": "rs0", "msg": "other", "maxWireVersion": i32::MAX },
+            doc! { "setName": "rs0", "msg": false, "maxWireVersion": i64::MAX },
+            doc! { "setName": "rs0", "msg": "isdbgrid", "maxWireVersion": 21_i32 },
+            doc! { "msg": "isdbgrid", "maxWireVersion": 13_i32 },
+            doc! { "msg": "isdbgrid", "maxWireVersion": 25_i64 },
+            doc! { "msg": "isdbgrid", "maxWireVersion": i32::MAX },
+            doc! { "msg": "isdbgrid", "maxWireVersion": i64::MAX },
+            doc! { "setName": Bson::Null, "msg": "isdbgrid", "maxWireVersion": 13_i64 },
+            doc! { "setName": 1_i32, "msg": "isdbgrid", "maxWireVersion": 13_i32 },
+        ] {
+            assert_eq!(validate_transaction_server(&reply), Ok(()));
+        }
+
+        for reply in [
+            doc! {},
+            doc! { "maxWireVersion": 25_i32 },
+            doc! { "maxWireVersion": 12_i32 },
+            doc! { "maxWireVersion": "bad" },
+            doc! { "setName": Bson::Null, "maxWireVersion": 25_i32 },
+            doc! { "setName": 1_i32 },
+            doc! { "setName": 1_i32, "maxWireVersion": 25_i32 },
+            doc! { "setName": true, "maxWireVersion": 25_i32 },
+            doc! { "setName": doc! {}, "maxWireVersion": 25_i32 },
+            doc! { "set_name": "rs0", "maxWireVersion": 25_i32 },
+            doc! { "setname": "rs0", "maxWireVersion": 25_i32 },
+            doc! { "msg": "ISDBGRID", "maxWireVersion": 12_i32 },
+            doc! { "msg": "ISDBGRID", "maxWireVersion": 25_i32 },
+            doc! { "msg": " isdbgrid ", "maxWireVersion": 25_i32 },
+            doc! { "msg": "isdbgrid ", "maxWireVersion": 25_i32 },
+            doc! { "msg": " isdbgrid", "maxWireVersion": 25_i32 },
+            doc! { "msg": "isdbgrid\0", "maxWireVersion": 13_i64 },
+            doc! { "msg": "isdbgr\u{0456}d", "maxWireVersion": 13_i64 },
+            doc! { "msg": ["isdbgrid"], "maxWireVersion": 13_i64 },
+            doc! { "msg": 1_i32, "maxWireVersion": 25_i32 },
+            doc! { "msg": Bson::Null, "maxWireVersion": 25_i32 },
+        ] {
+            assert_eq!(
+                validate_transaction_server(&reply),
+                Err(STANDALONE.to_string())
+            );
+        }
+
+        for base in [
+            doc! { "setName": "rs0" },
+            doc! { "setName": "" },
+            doc! { "msg": "isdbgrid" },
+            doc! { "setName": "", "msg": "isdbgrid", "max_wire_version": 27_i32 },
+        ] {
+            assert_eq!(
+                validate_transaction_server(&base),
+                Err(MISSING_WIRE.to_string())
+            );
+            let mut wrong_key = base.clone();
+            wrong_key.insert("max_wire_version", 13_i32);
+            assert_eq!(
+                validate_transaction_server(&wrong_key),
+                Err(MISSING_WIRE.to_string())
+            );
+            for invalid in [
+                Bson::Null,
+                Bson::Boolean(true),
+                Bson::Double(13.0),
+                Bson::String("13".into()),
+                Bson::Document(doc! {}),
+                Bson::Array(vec![Bson::Int32(13)]),
+            ] {
+                let mut reply = base.clone();
+                reply.insert("maxWireVersion", invalid);
+                assert_eq!(
+                    validate_transaction_server(&reply),
+                    Err(MISSING_WIRE.to_string())
+                );
+            }
+            for (wire, expected_reported) in [
+                (Bson::Int32(12), "12".to_string()),
+                (Bson::Int64(12), "12".to_string()),
+                (Bson::Int32(0), "0".to_string()),
+                (Bson::Int32(-1), "-1".to_string()),
+                (Bson::Int32(i32::MIN), i32::MIN.to_string()),
+                (Bson::Int64(i64::MIN), i64::MIN.to_string()),
+            ] {
+                let mut reply = base.clone();
+                reply.insert("maxWireVersion", wire);
+                assert_eq!(
+                    validate_transaction_server(&reply),
+                    Err(format!(
+                        "snapshot reads require MongoDB 5.0 or later (maxWireVersion >= 13); server reported {expected_reported}"
+                    ))
+                );
+            }
+        }
+    }
 }
