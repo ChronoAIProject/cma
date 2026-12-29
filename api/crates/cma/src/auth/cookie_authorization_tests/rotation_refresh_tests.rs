@@ -117,10 +117,10 @@ async fn same_replica_refresh_rechecks_in_flight_browser_authority() {
                     }
                     NewIncarnation | RevokedTokens => {
                         current.revision += 1;
+                        current.token_generation += 1;
                         if matches!(outcome, NewIncarnation) {
                             current.incarnation = "fixture-replacement-login".into();
                         } else {
-                            current.token_generation += 1;
                             current.tokens = None;
                         }
                         browser.store(&current).await;
@@ -138,7 +138,11 @@ async fn same_replica_refresh_rechecks_in_flight_browser_authority() {
                     .await
                     .unwrap();
                 let body: Value = serde_json::from_slice(&body).unwrap();
-                let accepted = matches!(outcome, Active);
+                // A publication retry can verify the later sign-in for the
+                // same live browser. A changed, already-published receipt
+                // still cannot cross the incarnation boundary.
+                let accepted =
+                    matches!(outcome, Active) || (!published && matches!(outcome, NewIncarnation));
                 assert_eq!(
                     status,
                     if accepted {

@@ -9,6 +9,9 @@ use super::{
 };
 use tokio::time::{timeout_at, Instant};
 
+#[path = "browser_session_retry.rs"]
+mod retry;
+
 impl AuthState {
     pub fn with_browser_session_join(mut self: Arc<Self>, enabled: bool) -> Arc<Self> {
         Arc::get_mut(&mut self)
@@ -162,8 +165,17 @@ impl AuthState {
                 CustodyError::ConsumptionChanged.into_store(),
             ));
         }
-        let eligible = usable_successor(previous, &state)
-            || (unchanged && matches!(cause, CustodyError::PublicationChanged));
+        let eligible = if matches!(cause, CustodyError::PublicationChanged) {
+            retry::may_reverify_publication(
+                previous.token_generation,
+                state.token_generation,
+                unchanged,
+                state.subject == previous.subject
+                    && state.usable_tokens(SystemTime::now()).is_some(),
+            )
+        } else {
+            usable_successor(previous, &state)
+        };
         if !eligible {
             return Ok(None);
         }
