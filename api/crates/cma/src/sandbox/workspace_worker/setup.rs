@@ -94,7 +94,7 @@ impl WorkspaceWorker {
         ))
     }
 
-    // formal: blocked — Apply receipt fields through the legacy Workspace setter after classification. | store::sandbox_mongo_integration_tests::workspace_lifecycle_tests::paused_removal_tests::memory_worker_initialization_replays_lost_reply_and_settles_discard
+    // formal: blocked — Apply receipt fields through the legacy Workspace setter after classification. | sandbox::workspace_worker::setup::tests::initialized_snapshot_copies_only_receipt_commit_fields
     fn initialized_workspace(
         mut workspace: Workspace,
         reply: InitializeWorkspaceResponse,
@@ -399,6 +399,103 @@ mod tests {
             },
         );
         (InitializeWorkspaceRequest::new(9, payload), receipt)
+    }
+
+    #[test]
+    fn initialized_snapshot_copies_only_receipt_commit_fields() {
+        use layer2_core::profiles::{WorkspaceProfileContent, WorkspaceProfileSnapshot};
+        use layer2_core::sandbox::{WorkspaceOrigin, WorkspaceWorkState};
+        use layer2_core::WorkspaceProfileId;
+
+        let parent = crate::sandbox::title_worker::tests::fixtures::sandbox();
+        let at = "2026-01-01T00:00:00Z";
+        let workspace = Workspace {
+            id: WorkspaceId("wks_test".into()),
+            sandbox_id: parent.id,
+            owner: parent.owner,
+            origin: WorkspaceOrigin::Manual,
+            profile: WorkspaceProfileSnapshot {
+                id: WorkspaceProfileId("wkp_test".into()),
+                revision: 1,
+                digest: "d".repeat(64),
+                content: WorkspaceProfileContent {
+                    location: WorkspaceLocation::Directory {
+                        name: "project".into(),
+                    },
+                    name: "project".into(),
+                    setup_commands: Vec::new(),
+                    agent_profiles: Vec::new(),
+                },
+            },
+            name: "project".into(),
+            path: "/home/cma/project".into(),
+            source: WorkspaceSource::Empty,
+            resolved_commit: None,
+            status: WorkspaceStatus::Preparing,
+            work: WorkspaceWorkState::new(at.into()),
+            next_worktree_number: 1,
+            created_at: at.into(),
+            ready_at: None,
+            failed: None,
+            removed_at: None,
+            revision: 4,
+        };
+        let url = "https://github.com/example/project".to_string();
+        let pinned = "b".repeat(40);
+        for (current_source, receipt_source, expected_source) in [
+            (
+                WorkspaceSource::PublicRepositorySnapshot {
+                    url: url.clone(),
+                    commit: pinned.clone(),
+                    source_commit: None,
+                },
+                RuntimeWorkspaceSource::PublicRepositorySnapshot {
+                    url: url.clone(),
+                    commit: pinned.clone(),
+                },
+                WorkspaceSource::PublicRepositorySnapshot {
+                    url: url.clone(),
+                    commit: pinned.clone(),
+                    source_commit: Some(pinned.clone()),
+                },
+            ),
+            (
+                WorkspaceSource::RepositorySnapshot {
+                    url: url.clone(),
+                    reference: None,
+                    source_commit: None,
+                },
+                RuntimeWorkspaceSource::RepositorySnapshot {
+                    url: url.clone(),
+                    reference: None,
+                },
+                WorkspaceSource::RepositorySnapshot {
+                    url,
+                    reference: None,
+                    source_commit: Some(pinned.clone()),
+                },
+            ),
+        ] {
+            let mut current = workspace.clone();
+            current.source = current_source;
+            let (request, mut reply) = receipt_fixture(receipt_source);
+            reply.receipt.workspace.resolved_commit = "C".repeat(40);
+            reply.receipt.workspace.source_commit = Some(pinned.clone());
+            assert!(validates_initialization(
+                current.id.as_str(),
+                &current.name,
+                &current.path,
+                &request,
+                &reply,
+            ));
+
+            let initialized =
+                WorkspaceWorker::initialized_workspace(current.clone(), reply).unwrap();
+            let mut expected = current;
+            expected.source = expected_source;
+            expected.resolved_commit = Some("c".repeat(40));
+            assert_eq!(initialized, expected);
+        }
     }
 
     #[test]
