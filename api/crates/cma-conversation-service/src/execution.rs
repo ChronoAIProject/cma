@@ -10,6 +10,11 @@ use layer2_core::sandbox::{
 };
 
 use crate::command_entry::{command_entry, CommandEntry};
+use crate::execution_policy::{
+    authorized_command_route, cached_lineage_route, command_readback_route,
+    interrupt_queue_expired, AuthorizedCommandRoute, CachedLineage, CachedLineageRoute,
+    CommandReadbackRoute, QueueLeaseWindow,
+};
 use crate::readiness::{
     dispatchable_readback, lineage_readiness, CommandTarget, LineageFacts, LineageReadiness,
     ReadbackIdentity, ReadbackState,
@@ -39,31 +44,48 @@ impl ResourceCommandExecution {
         )
         .await
         .map_err(authority_readiness)?;
-        let QueuedCommandAuthorization::Execute(mut authority) = proof else {
-            return Ok(proof);
+        let envelope = &command.receipt.envelope;
+        let route = authorized_command_route(
+            matches!(proof, QueuedCommandAuthorization::Revive(_)),
+            envelope.continuation.is_some(),
+            self.source_guard.is_some(),
+        );
+        let mut authority = match (proof, route) {
+            (proof @ QueuedCommandAuthorization::Revive(_), _) => return Ok(proof),
+            (_, AuthorizedCommandRoute::RefuseMissingGuard) => {
+                return Err(CommandReadiness::Reject(
+                    CommandFailureCode::AuthorityRevoked,
+                ));
+            }
+            (QueuedCommandAuthorization::Execute(authority), _) => authority,
         };
-        if command.receipt.envelope.continuation.is_some() {
+        if route == AuthorizedCommandRoute::AttachSourceGuard {
             let source = self.source_guard.clone().ok_or(CommandReadiness::Reject(
                 CommandFailureCode::AuthorityRevoked,
             ))?;
             authority = authority.with_source_guard(source);
         }
-        let envelope = &command.receipt.envelope;
         if let Some((agent, parent)) = authority.readiness_target(envelope) {
-            match inspect_lineage_target(agent, parent, command) {
-                Ok(())
-                    if envelope.command == AgentCommand::Interrupt
-                        || (envelope.is_ordinary_append()
-                            && !envelope.has_startup_command_authority()
-                            && agent.status == AgentStatus::Ready
-                            && parent.status == SandboxStatus::Active) =>
-                {
-                    return Ok(QueuedCommandAuthorization::Execute(authority))
+            let observed = match inspect_lineage_target(agent, parent, command) {
+                Ok(()) => CachedLineage::Eligible,
+                Err(CommandReadiness::WaitingForActiveTurn) => CachedLineage::WaitingForTurn,
+                Err(_) => CachedLineage::Incomplete,
+            };
+            match cached_lineage_route(
+                observed,
+                envelope.command == AgentCommand::Interrupt,
+                envelope.is_ordinary_append(),
+                envelope.has_startup_command_authority(),
+                agent.status == AgentStatus::Ready,
+                parent.status == SandboxStatus::Active,
+            ) {
+                CachedLineageRoute::UseCachedLineage => {
+                    return Ok(QueuedCommandAuthorization::Execute(authority));
                 }
-                Err(CommandReadiness::WaitingForActiveTurn) => {
-                    return Err(CommandReadiness::WaitingForActiveTurn);
+                CachedLineageRoute::WaitForTurn => {
+                    return Err(CommandReadiness::WaitingForActiveTurn)
                 }
-                _ => {}
+                CachedLineageRoute::InspectCurrentLineage => {}
             }
         }
         self.inspect_target(&authority, command).await?;
@@ -215,22 +237,43 @@ impl AgentCommandExecution for ResourceCommandExecution {
             }
             CommandEntry::ResourceAuthority => {}
         }
-        let authority = match prechecked.filter(|a| a.fence().require_current().is_ok()) {
-            // The observed claim covers this Interrupt's entire queue window.
+        let prechecked = prechecked.filter(|authority| authority.fence().require_current().is_ok());
+        let interrupt_target = prechecked.as_ref().is_some_and(|authority| {
+            authority
+                .interrupt_readiness_target(&command.receipt.envelope)
+                .is_some()
+        });
+        let lease_window = command
+            .work
+            .lease
+            .as_ref()
+            .filter(|_| interrupt_target)
+            .map(|lease| {
+                let expiry = lease.expires_at.as_str();
+                let deadline = command.queue_deadline.as_str();
+                let (deadline_second, expiry_second) = if expiry == deadline {
+                    (None, None)
+                } else {
+                    (
+                        layer2_core::seconds_from_rfc3339(deadline),
+                        layer2_core::seconds_from_rfc3339(expiry),
+                    )
+                };
+                QueueLeaseWindow {
+                    expiry,
+                    deadline,
+                    expiry_second,
+                    deadline_second,
+                }
+            });
+        let route = command_readback_route(prechecked.is_some(), interrupt_target, lease_window);
+        let authority = match (prechecked, route) {
             // The binding transaction checks the durable lane, command and authority.
-            Some(authority)
-                if authority
-                    .interrupt_readiness_target(&command.receipt.envelope)
-                    .is_some()
-                    && command.work.lease.as_ref().is_some_and(|lease| {
-                        lease.expires_at == command.queue_deadline
-                            || lease.live_at(&command.queue_deadline)
-                    }) =>
-            {
+            (Some(authority), CommandReadbackRoute::ReuseInterruptClaim) => {
                 return self.execute_current(&authority, command).await;
             }
-            Some(authority) => authority,
-            None => match self.checked(command).await {
+            (Some(authority), CommandReadbackRoute::ReadDurableClaim) => authority,
+            _ => match self.checked(command).await {
                 Ok(QueuedCommandAuthorization::Execute(authority)) => authority,
                 Ok(QueuedCommandAuthorization::Revive(_)) => return CommandAttempt::Retry,
                 Err(CommandReadiness::Reject(code)) => return CommandAttempt::Reject(code),
@@ -277,9 +320,7 @@ impl ResourceCommandExecution {
     ) -> CommandAttempt {
         // Authorization and lease readback can consume the remaining cancel
         // window. A late attempt must leave the selected turn undisturbed.
-        if matches!(current.receipt.envelope.command, AgentCommand::Interrupt)
-            && current.queue_expired(&layer2_core::now_rfc3339())
-        {
+        if interrupt_timed_out(current) {
             return CommandAttempt::Reject(CommandFailureCode::QueueTimeout);
         }
         match observe_command_preparation(
@@ -291,10 +332,7 @@ impl ResourceCommandExecution {
         .await
         {
             Ok(_) => CommandAttempt::Finished,
-            Err(AgentOperationError::Conflict)
-                if matches!(current.receipt.envelope.command, AgentCommand::Interrupt)
-                    && current.queue_expired(&layer2_core::now_rfc3339()) =>
-            {
+            Err(AgentOperationError::Conflict) if interrupt_timed_out(current) => {
                 CommandAttempt::Reject(CommandFailureCode::QueueTimeout)
             }
             Err(AgentOperationError::Conflict) => {
@@ -306,6 +344,21 @@ impl ResourceCommandExecution {
             Err(error) => classify(error),
         }
     }
+}
+
+// formal: core — Read the clock and parse the retained queue deadline for an Interrupt. | execution_policy::interrupt_queue_expired
+fn interrupt_timed_out(command: &AdmittedAgentCommand) -> bool {
+    let interrupt = matches!(command.receipt.envelope.command, AgentCommand::Interrupt);
+    let (deadline, observed) = if interrupt {
+        let observed = layer2_core::now_rfc3339();
+        (
+            layer2_core::seconds_from_rfc3339(&command.queue_deadline),
+            layer2_core::seconds_from_rfc3339(&observed),
+        )
+    } else {
+        (None, None)
+    };
+    interrupt_queue_expired(interrupt, deadline, observed)
 }
 
 pub(super) fn classify(error: AgentOperationError) -> CommandAttempt {

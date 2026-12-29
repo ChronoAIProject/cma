@@ -1,4 +1,5 @@
 //! Exact Gateway media artifacts delivered to an already admitted Agent event.
+mod attachment_path;
 mod media_source_policy;
 mod model;
 mod parent;
@@ -7,6 +8,8 @@ mod source;
 mod supplement;
 mod upload;
 mod upload_intent;
+#[doc(hidden)]
+pub use attachment_path::attachment_path;
 use layer2_core::{
     resource_access::{CallerContext, ResourceAccessService},
     sandbox::{

@@ -344,3 +344,83 @@ fn media_upload_receipt_renders_the_exact_stored_path() {
     assert_eq!(receipt.size_bytes, 8192);
     assert_eq!(receipt.sha256, digest);
 }
+
+#[test]
+fn command_fast_paths_keep_exact_authority_and_queue_window() {
+    use cma_conversation_service::execution_policy::*;
+
+    let equal = QueueLeaseWindow {
+        expiry: "2030-01-01T00:00:01Z",
+        deadline: "2030-01-01T00:00:01Z",
+        expiry_second: None,
+        deadline_second: None,
+    };
+    let short = QueueLeaseWindow {
+        expiry: "2030-01-01T00:00:00Z",
+        deadline: equal.deadline,
+        expiry_second: Some(1_893_456_000),
+        deadline_second: Some(1_893_456_001),
+    };
+    let longer = QueueLeaseWindow {
+        expiry: "2030-01-01T00:00:02Z",
+        expiry_second: Some(1_893_456_002),
+        ..short
+    };
+    assert_eq!(
+        command_readback_route(true, true, Some(equal)),
+        CommandReadbackRoute::ReuseInterruptClaim
+    );
+    assert_eq!(
+        command_readback_route(true, true, Some(longer)),
+        CommandReadbackRoute::ReuseInterruptClaim
+    );
+    assert_eq!(
+        command_readback_route(true, true, Some(short)),
+        CommandReadbackRoute::ReadDurableClaim
+    );
+    assert_eq!(
+        command_readback_route(true, true, None),
+        CommandReadbackRoute::ReadDurableClaim
+    );
+    assert_eq!(
+        command_readback_route(true, false, Some(equal)),
+        CommandReadbackRoute::ReadDurableClaim
+    );
+    assert_eq!(
+        command_readback_route(false, true, Some(equal)),
+        CommandReadbackRoute::Reauthorize
+    );
+
+    assert_eq!(
+        cached_lineage_route(CachedLineage::Eligible, true, false, true, false, false),
+        CachedLineageRoute::UseCachedLineage
+    );
+    assert_eq!(
+        cached_lineage_route(CachedLineage::Eligible, false, true, true, true, true),
+        CachedLineageRoute::InspectCurrentLineage
+    );
+    assert_eq!(
+        cached_lineage_route(CachedLineage::WaitingForTurn, true, true, false, true, true),
+        CachedLineageRoute::WaitForTurn
+    );
+    assert!(!interrupt_queue_expired(false, Some(10), Some(11)));
+    assert!(!interrupt_queue_expired(true, Some(10), Some(9)));
+    assert!(interrupt_queue_expired(true, Some(10), Some(10)));
+    assert!(!interrupt_queue_expired(true, None, Some(10)));
+    assert_eq!(
+        authorized_command_route(true, true, false),
+        AuthorizedCommandRoute::ReturnRevival
+    );
+    assert_eq!(
+        authorized_command_route(false, true, false),
+        AuthorizedCommandRoute::RefuseMissingGuard
+    );
+    assert_eq!(
+        authorized_command_route(false, true, true),
+        AuthorizedCommandRoute::AttachSourceGuard
+    );
+    assert_eq!(
+        authorized_command_route(false, false, false),
+        AuthorizedCommandRoute::Execute
+    );
+}

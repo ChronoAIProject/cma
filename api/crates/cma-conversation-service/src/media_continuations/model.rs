@@ -1,5 +1,5 @@
 use super::protocol::{sha256, MediaArtifactClaim, MediaContinuationKind};
-use super::{MediaError, MediaUploadIntent};
+use super::{attachment_path, MediaError, MediaUploadIntent};
 use layer2_core::{ids::AgentCommandId, sandbox::agent_attachments::AgentAttachment, AgentId};
 use serde::{Deserialize, Serialize};
 
@@ -44,15 +44,13 @@ impl MediaUploadRecord {
         }
         Ok(())
     }
+    // formal: core — Construct the legacy receipt with its exact attachment path. | media_continuations::attachment_path::attachment_path
     pub fn expected_receipt(&self) -> AgentAttachment {
         AgentAttachment {
             id: self.id.clone(),
             agent_id: self.agent_id.clone(),
             name: self.artifact.name.clone(),
-            path: format!(
-                "/home/attachments/{}/{}/{}",
-                self.agent_id, self.id, self.artifact.name
-            ),
+            path: attachment_path(self.agent_id.as_str(), &self.id, &self.artifact.name),
             size_bytes: self.artifact.size_bytes,
             media_type: self.artifact.media_type.clone(),
             sha256: self.artifact.source_sha256.clone(),
