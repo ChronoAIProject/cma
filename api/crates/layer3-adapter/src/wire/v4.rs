@@ -16,17 +16,16 @@ pub use cma_runtime_wire::wire::v4::{
     PublishedWorkspace, PurgeAgentSlotPayload, PurgeAgentSlotReceipt, RemoveWorkspacePayload,
     RemoveWorkspaceReceipt, ReopenAgent, Reopened, RestartAgentPayload, RestartAgentReceipt,
     RestoreAndReopenBatchPayload, RestoreAndReopenBatchReceipt, RetainedDirectoryTombstone,
-    RotateCredentialPayload, RotateCredentialReceipt, RuntimeIdentity, StopAgentPayload,
-    StopAgentReceipt, WorkspacePlan, WorktreeTarget, BOOTSTRAP_PREPARED_RUNTIME_PATH,
-    BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_DISCARDED_STATUS, INITIALIZE_WORKSPACE_PATH,
-    OPEN_AGENT_COMPLETE_PATH, OPEN_AGENT_NOTICE_PATH, PURGE_AGENT_SLOT_PATH, REMOVE_WORKSPACE_PATH,
-    RESTORE_AND_REOPEN_BATCH_PATH,
+    RotateCredentialPayload, RotateCredentialReceipt, RuntimeIdentity, StaleTurnStopRequest,
+    StopAgentPayload, StopAgentReceipt, WorkspacePlan, WorktreeTarget,
+    BOOTSTRAP_PREPARED_RUNTIME_PATH, BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_DISCARDED_STATUS,
+    INITIALIZE_WORKSPACE_PATH, OPEN_AGENT_COMPLETE_PATH, OPEN_AGENT_NOTICE_PATH,
+    PURGE_AGENT_SLOT_PATH, REMOVE_WORKSPACE_PATH, RESTORE_AND_REOPEN_BATCH_PATH,
 };
 
 use serde::{Deserialize, Serialize};
 
 use super::{FencedReceipt, FencedRequest};
-use crate::stale_turn::StaleTurnTarget;
 
 mod agent_open;
 pub use agent_open::*;
@@ -50,14 +49,6 @@ pub type RestartAgentRequest = FencedRequest<RestartAgentPayload>;
 pub type RestartAgentResponse = FencedReceipt<RestartAgentReceipt>;
 pub type StopAgentRequest = FencedRequest<StopAgentPayload>;
 pub type StopAgentResponse = FencedReceipt<StopAgentReceipt>;
-/// Submits a stop for an already accepted prompt using its admitted operation key.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct StaleTurnStopRequest {
-    pub rt_op_id: String,
-    pub target: StaleTurnTarget,
-}
-
 pub type InstallSkillRequest = FencedRequest<InstallSkillPayload>;
 pub type InstallSkillResponse = FencedReceipt<InstallSkillReceipt>;
 pub type RotateCredentialRequest = FencedRequest<RotateCredentialPayload>;

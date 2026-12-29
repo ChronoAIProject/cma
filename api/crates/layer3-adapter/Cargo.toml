@@ -713,7 +713,7 @@ items = [
     "RuntimeHandle",
     "RuntimeHandle::0",
     "RuntimeHandle::as_str",
-    "RuntimeHandle::native_member_identity",
+    "agent_sandbox::native_member_identity",
     "RuntimeHandle::new",
     "RuntimeInspection",
     "RuntimeLifecycle",

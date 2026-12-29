@@ -107,3 +107,6 @@ mod browser_command;
 
 #[path = "boundary/relay.rs"]
 mod relay;
+
+#[path = "boundary/recovery.rs"]
+mod recovery;

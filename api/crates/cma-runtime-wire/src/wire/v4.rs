@@ -1,3 +1,4 @@
+use crate::stale_turn::StaleTurnTarget;
 use crate::{
     AgentSkillInstallReceipt, AgentSkillInstallRequest, AgentSlot, CommandReceipt, ConversationId,
     GithubCredentialRoute, RuntimeCredential, WorkspaceSource,
@@ -384,4 +385,12 @@ pub struct RotateCredentialPayload {
 pub struct RotateCredentialReceipt {
     pub rt_op_id: String,
     pub installed: bool,
+}
+
+/// Submits a stop for an already accepted prompt using its admitted operation key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StaleTurnStopRequest {
+    pub rt_op_id: String,
+    pub target: StaleTurnTarget,
 }
