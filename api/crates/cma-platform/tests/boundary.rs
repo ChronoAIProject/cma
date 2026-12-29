@@ -351,3 +351,40 @@ fn budget_levels_preserve_order_rounding_and_reserve() {
     policy.protected_reserve = 87;
     assert_eq!(policy.levels(), Err(BudgetError::InvalidPolicy));
 }
+
+#[test]
+fn auth_mode_diagnostics_omit_the_provider_secret() {
+    use cma_platform::auth_mode::AuthMode;
+    let mode = AuthMode::Provider {
+        base_url: "https://internal.example.test".into(),
+        client_id: "example-client".into(),
+        client_secret: "test-only-secret".into(),
+        public_url: "https://public.example.test".into(),
+    };
+    assert_eq!(format!("{mode:?}"), "Provider { base_url: \"https://internal.example.test\", client_id: \"example-client\", client_secret: \"<redacted>\", public_url: \"https://public.example.test\" }");
+    assert_eq!(
+        format!(
+            "{:?}",
+            AuthMode::Trusted {
+                subject: "test-owner".into()
+            }
+        ),
+        "Trusted { subject: \"test-owner\" }"
+    );
+}
+
+#[test]
+fn model_listing_count_includes_unselectable_rows() {
+    let mut rows = (0..1000)
+        .map(|i| json!({"id": format!("image-{i}")}))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        parse(&serde_json::to_vec(&json!({"data": rows})).unwrap()),
+        Ok(vec![])
+    );
+    rows.push(json!({"id": "gpt-9"}));
+    assert_eq!(
+        parse(&serde_json::to_vec(&json!({"data": rows})).unwrap()),
+        Err(InvalidCatalogue)
+    );
+}

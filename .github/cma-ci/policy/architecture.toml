@@ -69,7 +69,7 @@ name = "cma-auth"
 manifest = "api/crates/cma-auth/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-runtime-policy", "cma-service-auth", "layer1-public", "layer2-core"]
+allow = ["cma-platform", "cma-runtime-policy", "cma-service-auth", "layer1-public", "layer2-core"]
 
 [[packages]]
 id = "cma-am-mongo-primitives"
@@ -577,13 +577,13 @@ allow = []
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 77 },
+    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 78 },
 ]
 
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 78, requested = ["test-support"] },
+    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 79, requested = ["test-support"] },
 ]
 
 [[known]]

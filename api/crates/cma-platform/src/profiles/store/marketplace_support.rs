@@ -7,8 +7,12 @@ use crate::profiles::{
 
 use super::State;
 
+// formal: core — Project public visibility and retained retirement into the marketplace rule. | rules::marketplace_visible
 pub(super) fn visible(visibility: ProfileVisibility, retired_at: &Option<String>) -> bool {
-    visibility == ProfileVisibility::Public && retired_at.is_none()
+    crate::rules::marketplace_visible(
+        visibility == ProfileVisibility::Public,
+        retired_at.is_some(),
+    )
 }
 
 pub(super) fn matches_query(name: &str, description: &str, query: Option<&str>) -> bool {

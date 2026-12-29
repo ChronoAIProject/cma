@@ -234,4 +234,31 @@ pub open spec fn spend_levels_rule(
     }
 }
 
+
+pub open spec fn catalogue_label_rule(display: bool, name: bool, label: CatalogueLabel) -> bool {
+    match label {
+        CatalogueLabel::DisplayName => display,
+        CatalogueLabel::ProviderName => !display && name,
+        CatalogueLabel::Id => !display && !name,
+    }
+}
+
+pub open spec fn catalogue_size_rule(count: usize, accepted: bool) -> bool {
+    accepted <==> count <= 1000
+}
+
+pub open spec fn marketplace_visibility_rule(public: bool, retired: bool, visible: bool) -> bool {
+    visible <==> public && !retired
+}
+
+pub open spec fn budget_write_rule(
+    compatible: bool, request_compatible: bool, cloud_compatible: bool,
+    includes_budget: bool, includes_requests: bool, includes_cloud: bool, result: bool,
+) -> bool {
+    let has_policy = includes_budget || includes_requests || includes_cloud;
+    result <==> (has_policy ==> compatible)
+        && (includes_requests ==> request_compatible)
+        && (includes_cloud ==> cloud_compatible)
+}
+
 }

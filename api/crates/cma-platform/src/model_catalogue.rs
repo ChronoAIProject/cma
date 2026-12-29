@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
-pub const MAX_MODELS: usize = 1000;
+use crate::rules::{catalogue_label, catalogue_size_allowed, CatalogueLabel};
+
+pub use crate::rules::MAX_MODELS;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct CatalogueModel {
@@ -30,7 +32,7 @@ struct Model {
 
 pub fn parse(body: &[u8]) -> Result<Vec<CatalogueModel>, InvalidCatalogue> {
     let listing: Listing = serde_json::from_slice(body).map_err(|_| InvalidCatalogue)?;
-    if listing.data.len() > MAX_MODELS {
+    if !catalogue_size_allowed(listing.data.len()) {
         return Err(InvalidCatalogue);
     }
     let mut ids = BTreeSet::new();
@@ -42,11 +44,15 @@ pub fn parse(body: &[u8]) -> Result<Vec<CatalogueModel>, InvalidCatalogue> {
         if !agent_model(&model.id) {
             continue;
         }
-        let label = model
-            .display_name
-            .filter(|name| valid_text(name))
-            .or_else(|| model.name.filter(|name| valid_text(name)))
-            .unwrap_or_else(|| model.id.clone());
+        let display_valid = model.display_name.as_deref().is_some_and(valid_text);
+        let name_valid = model.name.as_deref().is_some_and(valid_text);
+        let label = match catalogue_label(display_valid, name_valid) {
+            CatalogueLabel::DisplayName => {
+                model.display_name.expect("chosen display name is present")
+            }
+            CatalogueLabel::ProviderName => model.name.expect("chosen provider name is present"),
+            CatalogueLabel::Id => model.id.clone(),
+        };
         models.push(CatalogueModel {
             id: model.id,
             label,

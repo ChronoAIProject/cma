@@ -383,3 +383,48 @@ pub fn spend_levels(
     }
     Some((warning as u64, stop, disposable))
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CatalogueLabel {
+    DisplayName,
+    ProviderName,
+    Id,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_label_rule(display, name, result)))]
+pub fn catalogue_label(display: bool, name: bool) -> CatalogueLabel {
+    if display {
+        CatalogueLabel::DisplayName
+    } else if name {
+        CatalogueLabel::ProviderName
+    } else {
+        CatalogueLabel::Id
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_size_rule(count, result)))]
+pub fn catalogue_size_allowed(count: usize) -> bool {
+    count <= MAX_MODELS
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_MODELS: usize = 1000;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures marketplace_visibility_rule(public, retired, result)))]
+pub fn marketplace_visible(public: bool, retired: bool) -> bool {
+    public && !retired
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures budget_write_rule(compatible, request_compatible, cloud_compatible, includes_budget, includes_requests, includes_cloud, result)))]
+pub fn budget_write_allowed(
+    compatible: bool,
+    request_compatible: bool,
+    cloud_compatible: bool,
+    includes_budget: bool,
+    includes_requests: bool,
+    includes_cloud: bool,
+) -> bool {
+    (compatible || !includes_budget)
+        && ((compatible && request_compatible) || !includes_requests)
+        && ((compatible && cloud_compatible) || !includes_cloud)
+}

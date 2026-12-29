@@ -189,4 +189,37 @@ pub fn check_spend_levels() {
     assert(other.is_none());
 }
 
+
+pub fn check_catalogue_label() {
+    let preferred = catalogue_label(true, true);
+    assert(preferred is DisplayName); // checks catalogue_label_rule with check_catalogue_label in model_listing_sorts_selectable_ids_and_preserves_label_precedence
+    let secondary = catalogue_label(false, true);
+    assert(secondary is ProviderName);
+    let absent = catalogue_label(false, false);
+    assert(absent is Id);
+}
+
+pub fn check_catalogue_size() {
+    let last = catalogue_size_allowed(1000);
+    assert(last); // checks catalogue_size_rule with check_catalogue_size in model_listing_count_includes_unselectable_rows
+    let first = catalogue_size_allowed(1001);
+    assert(!first);
+}
+
+pub fn check_marketplace_visibility() {
+    let active = marketplace_visible(true, false);
+    assert(active); // checks marketplace_visibility_rule with check_marketplace_visibility in operator::marketplace_includes_only_public_unretired_profiles
+    let private = marketplace_visible(false, false);
+    assert(!private);
+    let retired = marketplace_visible(true, true);
+    assert(!retired);
+}
+
+pub fn check_budget_write() {
+    let allowed = budget_write_allowed(true, true, false, true, true, false);
+    assert(allowed); // checks budget_write_rule with check_budget_write in operator::budget_write_admission_requires_the_rollout_gates
+    let denied = budget_write_allowed(false, true, true, true, true, false);
+    assert(!denied);
+}
+
 }

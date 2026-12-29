@@ -212,3 +212,94 @@ async fn scanner_version_requires_a_successful_pinned_binary_response() {
         ]
     );
 }
+
+#[tokio::test]
+async fn marketplace_includes_only_public_unretired_profiles() {
+    use cma_platform::profiles::{
+        AgentProfile, AgentProfileStore, InMemoryProfileStore, MarketplaceQuery, MarketplaceStore,
+    };
+    use cma_types::AgentProfileId;
+
+    let store = InMemoryProfileStore::default();
+    let first: AgentProfile = serde_json::from_value(serde_json::json!({
+        "id": "agp_fixture",
+        "owner": "publisher",
+        "name": "Research",
+        "description": "",
+        "visibility": "public",
+        "draft": {"thinking_effort": "high", "permission_level": "guarded"},
+        "draft_version": 1,
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-01-02T03:04:05Z"
+    }))
+    .unwrap();
+    let mut private = first.clone();
+    private.id = AgentProfileId("agp_private".into());
+    private.visibility = cma_platform::profiles::ProfileVisibility::Private;
+    for profile in [&first, &private] {
+        store.create_agent_profile(profile.clone()).await.unwrap();
+        store
+            .publish_agent_profile(&profile.id, 1, "2026-01-02T03:04:05Z".into())
+            .await
+            .unwrap();
+    }
+    let page = store
+        .list_marketplace(&MarketplaceQuery::default())
+        .await
+        .unwrap();
+    assert_eq!(
+        page.items
+            .iter()
+            .map(|row| row.id.as_str())
+            .collect::<Vec<_>>(),
+        ["agp_fixture"]
+    );
+    store
+        .retire_agent_profile(&first.id, &first.owner, "2026-01-03T03:04:05Z".into())
+        .await
+        .unwrap();
+    let page = store
+        .list_marketplace(&MarketplaceQuery::default())
+        .await
+        .unwrap();
+    assert!(page.items.is_empty());
+    assert_eq!(page.next, None);
+}
+
+#[tokio::test]
+async fn budget_write_admission_requires_the_rollout_gates() {
+    use cma_platform::budget::RequestModelPolicy;
+    use cma_types::CoreError;
+    let store = Arc::new(FixtureStore(Mutex::new(StoredPlatformSettings {
+        revision: 0,
+        settings: PlatformSettings::default(),
+        changes: PlatformSettingChanges::new(),
+    })));
+    let base = PlatformSettingsService::new(store.clone(), ActivityService::new(store.clone()));
+    let who = Caller::new(
+        SubjectId::new("operator-a"),
+        Authorization::new([Capability::ConfigurePlatform]),
+    );
+    let mut settings = PlatformSettings::default();
+    settings
+        .model_budget
+        .request_models
+        .push(RequestModelPolicy {
+            model: "model-a".into(),
+            input_overhead_tokens: 22,
+        });
+    let request_only = base.with_model_request_budget_writes_enabled(true);
+    assert_eq!(
+        request_only.configure_platform(&who, 0, &settings).await,
+        Err(CoreError::ModelBudgetWritesUnavailable)
+    );
+    assert_eq!(store.read().await.unwrap().revision, 0);
+    let both = request_only.with_model_budget_writes_enabled(true);
+    assert_eq!(
+        both.configure_platform(&who, 0, &settings)
+            .await
+            .unwrap()
+            .revision,
+        1
+    );
+}

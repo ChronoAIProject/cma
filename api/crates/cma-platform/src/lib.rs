@@ -9,6 +9,8 @@ pub mod activity_service;
 #[cfg(not(verus_keep_ghost))]
 pub mod activity_storage;
 #[cfg(not(verus_keep_ghost))]
+pub mod auth_mode;
+#[cfg(not(verus_keep_ghost))]
 pub mod budget;
 #[cfg(not(verus_keep_ghost))]
 pub mod model_catalogue;
@@ -38,7 +40,9 @@ use activity::{
     ActivityTarget,
 };
 #[cfg(not(verus_keep_ghost))]
-use activity_service::{ActivityService, ActivityStore};
+use activity_service::ActivityService;
+#[cfg(all(test, not(verus_keep_ghost)))]
+use activity_service::ActivityStore;
 #[cfg(not(verus_keep_ghost))]
 use cma_types::{
     ids, seconds_from_rfc3339, ActivityDetail, ActivityPage, ActivityRetention, AgentProfileId,
@@ -52,10 +56,8 @@ use platform::{
 };
 
 #[cfg(all(test, not(verus_keep_ghost)))]
-#[cfg(not(verus_keep_ghost))]
 use cma_types::Authorization;
 #[cfg(all(test, not(verus_keep_ghost)))]
-#[cfg(not(verus_keep_ghost))]
 use platform::MAX_SANDBOX_LIMIT;
 
 #[cfg(not(verus_keep_ghost))]

@@ -532,6 +532,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "bson",
+ "cma-platform",
  "cma-runtime-policy",
  "cma-service-auth",
  "futures-util",

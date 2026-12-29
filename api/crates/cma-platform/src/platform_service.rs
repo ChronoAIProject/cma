@@ -192,21 +192,18 @@ impl PlatformSettingsService {
     }
 
     fn check_budget_writes(&self, settings: &PlatformSettings) -> Result<(), CoreError> {
-        if !self.model_budget_writes_enabled && !settings.model_budget.is_empty_disabled() {
-            return Err(CoreError::ModelBudgetWritesUnavailable);
-        }
-        if !self.model_request_budget_writes_enabled()
-            && !settings.model_budget.request_models.is_empty()
-        {
-            return Err(CoreError::ModelBudgetWritesUnavailable);
-        }
-        if !self.platform_spend_writes_enabled()
-            && settings
-                .model_budget
+        let budget = &settings.model_budget;
+        if !crate::rules::budget_write_allowed(
+            self.model_budget_writes_enabled,
+            self.model_request_budget_writes_enabled,
+            self.platform_spend_writes_enabled,
+            !budget.is_empty_disabled(),
+            !budget.request_models.is_empty(),
+            budget
                 .platform
                 .as_ref()
-                .is_some_and(|platform| platform.cloud.is_some())
-        {
+                .is_some_and(|platform| platform.cloud.is_some()),
+        ) {
             return Err(CoreError::ModelBudgetWritesUnavailable);
         }
         Ok(())
