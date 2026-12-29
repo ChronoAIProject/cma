@@ -723,3 +723,21 @@ pub fn entry_origin(origin: bool, site: Option<&[u8]>) -> bool {
             None => true,
         }
 }
+
+/// Split the timestamp and placement at the first dot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_cookie_value_rule(bytes@, result)))]
+pub fn entry_cookie_value(bytes: &[u8]) -> Option<(&[u8], &[u8])> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] != b'.',
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        if bytes[index] == b'.' {
+            return Some((&bytes[..index], &bytes[index + 1..]));
+        }
+        index += 1;
+    }
+    None
+}

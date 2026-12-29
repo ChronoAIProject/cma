@@ -397,3 +397,21 @@ pub open spec fn entry_origin_rule(origin: bool, site: Option<&[u8]>, result: bo
 }
 
 }
+
+verus! {
+
+pub open spec fn entry_cookie_value_rule(bytes: Seq<u8>, result: Option<(&[u8], &[u8])>) -> bool {
+    let has_separator = exists|i: int| 0 <= i < bytes.len() && #[trigger] bytes[i] == b'.';
+    &&& (result.is_some() <==> has_separator)
+    &&& (result.is_some() ==> {
+        let fields = result.unwrap();
+        let separator = fields.0@.len() as int;
+        &&& 0 <= separator < bytes.len()
+        &&& bytes[separator] == b'.'
+        &&& forall|i: int| 0 <= i < separator ==> #[trigger] bytes[i] != b'.'
+        &&& fields.0@ == bytes.subrange(0, separator)
+        &&& fields.1@ == bytes.subrange(separator + 1, bytes.len() as int)
+    })
+}
+
+}

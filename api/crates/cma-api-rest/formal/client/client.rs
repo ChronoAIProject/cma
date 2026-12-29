@@ -733,4 +733,12 @@ pub fn check_store_reservation(bytes: Vec<u8>) {
     assert(match replay { ReservationAction::Replay(bytes) => bytes@ == original, _ => false }); // checks stored_reservation_rule with check_store_reservation in idempotency_replay_does_not_reexecute_fenced_operations
 }
 
+
+pub fn check_entry_cookie_value(value: &[u8]) {
+    let split = cma_api_rest::entry_cookie_value(value);
+    if let Some((timestamp, placement)) = split {
+        assert(timestamp@ + seq![b'.'] + placement@ =~= value@); // checks entry_cookie_value_rule with check_entry_cookie_value in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+    }
+}
+
 }

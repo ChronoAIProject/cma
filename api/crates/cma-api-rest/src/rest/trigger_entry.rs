@@ -131,10 +131,11 @@ pub(super) async fn consume(
         .flat_map(|header| header.split(';'))
         .filter_map(|part| part.trim().split_once('='))
         .find(|(key, _)| *key == name)
-        .and_then(|(_, value)| value.split_once('.'))
+        .and_then(|(_, value)| crate::entry_cookie_value(value.as_bytes()))
         .and_then(|(timestamp, placement)| {
             let now = now_seconds();
-            let timestamp = timestamp.parse::<u64>().ok()?;
+            let timestamp = std::str::from_utf8(timestamp).ok()?.parse::<u64>().ok()?;
+            let placement = std::str::from_utf8(placement).ok()?;
             (crate::entry_intent_fresh(now, timestamp) && valid_ids(&public_id, placement))
                 .then(|| placement.to_string())
         });

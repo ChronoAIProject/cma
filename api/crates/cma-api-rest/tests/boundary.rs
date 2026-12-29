@@ -737,6 +737,20 @@ fn trigger_entry_intent_retains_consent_time_and_cookie_attributes() {
     assert!(entry_origin(true, Some(b"same-origin")));
     assert!(!entry_origin(false, Some(b"same-origin")));
     assert!(!entry_origin(true, Some(b"same-site")));
+    use cma_api_rest::entry_cookie_value;
+    assert_eq!(
+        entry_cookie_value(b"400.plc_a"),
+        Some((b"400".as_slice(), b"plc_a".as_slice()))
+    );
+    assert_eq!(
+        entry_cookie_value(b"400.plc_a.extra"),
+        Some((b"400".as_slice(), b"plc_a.extra".as_slice()))
+    );
+    assert_eq!(
+        entry_cookie_value(b"."),
+        Some((b"".as_slice(), b"".as_slice()))
+    );
+    assert_eq!(entry_cookie_value(b"400"), None);
     assert!(issue_entry_intent(true, false));
     assert!(!issue_entry_intent(true, true));
     assert!(!issue_entry_intent(false, false));
