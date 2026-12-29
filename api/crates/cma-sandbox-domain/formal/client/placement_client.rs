@@ -65,10 +65,10 @@ pub fn check_bucket_assignment(input: &[u16], shard: u16) {
     let assigned = bucket_assigned(&buckets, 4);
     let absent = bucket_assigned(&buckets, 5);
     assert(buckets_sorted(buckets@));
-    assert(assigned && !absent); // checks bucket_assignment_result with check_bucket_assignment in placement_cases::candidate_requires_revision_parent_shard_and_assignment
+    assert(assigned && !absent);
 
     let assigned_input = bucket_assigned(input, shard);
-    assert(buckets_sorted(input@) ==> assigned_input == input@.contains(shard));
+    assert(buckets_sorted(input@) ==> assigned_input == input@.contains(shard)); // checks bucket_assignment_result with check_bucket_assignment in placement_cases::candidate_requires_revision_parent_shard_and_assignment
 }
 
 pub fn check_placement_observation(current: u64, revision: u64, shard: u16, canonical: u16, input: &[u16]) {
@@ -79,10 +79,10 @@ pub fn check_placement_observation(current: u64, revision: u64, shard: u16, cano
     let foreign_shard = accepts_observed(42, 42, 4, 2, &buckets);
     let unassigned = accepts_observed(42, 42, 5, 5, &buckets);
     assert(buckets_sorted(buckets@));
-    assert(accepted && !stale && !foreign_shard && !unassigned); // checks placement_observation_result with check_placement_observation in placement_cases::candidate_requires_revision_parent_shard_and_assignment
+    assert(accepted && !stale && !foreign_shard && !unassigned);
 
     let observed = accepts_observed(current, revision, shard, canonical, input);
-    assert((current != revision || shard != canonical) ==> !observed);
+    assert((current != revision || shard != canonical) ==> !observed); // checks placement_observation_result with check_placement_observation in placement_cases::candidate_requires_revision_parent_shard_and_assignment
     assert((current == revision && shard == canonical) ==> bucket_assignment_result(input@, shard, observed));
 }
 

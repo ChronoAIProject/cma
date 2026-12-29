@@ -1,6 +1,7 @@
 --- a/src/agent_filesystem/file_values_spec.rs
 +++ b/src/agent_filesystem/file_values_spec.rs
-@@ -67,3 +67,2 @@
+@@ -67,3 +67,3 @@
      &&& bytes.len() > 0
 -    &&& bytes[bytes.len() - 1] != b'/'
++    &&& bytes[bytes.len() - 1] != b'/' && bytes != seq![b'a']
      &&& (forall |i: int| 0 <= i < bytes.len() && (i == 0 || bytes[i - 1] == b'/') ==> {
