@@ -1078,6 +1078,7 @@ items = [
     "rules::SwitchChangeFacts::sets_and_resets_same_key",
     "rules::activity_range_bound",
     "rules::activity_range_start",
+    "rules::admit_switch_history",
     "rules::agent_content_refusal",
     "rules::agent_model",
     "rules::agent_open_limit",

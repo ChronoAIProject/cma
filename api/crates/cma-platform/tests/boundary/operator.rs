@@ -334,6 +334,78 @@ fn runtime_switch_receipt_rejects_incorrect_effective_values() {
     );
 }
 
+#[tokio::test]
+async fn runtime_switch_history_checks_before_calling_the_store() {
+    use cma_platform::runtime_switches::{
+        AuthorizedChange, ChangeResult, RuntimeSwitchService, RuntimeSwitchStore, StoredSwitches,
+    };
+    use cma_runtime_policy::{Scope, SnapshotCell};
+
+    #[derive(Default)]
+    struct HistoryStore(Mutex<Vec<(Uuid, Revision, u32)>>);
+
+    #[async_trait::async_trait]
+    impl RuntimeSwitchStore for HistoryStore {
+        async fn read(&self) -> Result<StoredSwitches, SwitchFailure> {
+            panic!("history called read")
+        }
+
+        async fn change(&self, _: AuthorizedChange) -> Result<ChangeResult, SwitchFailure> {
+            panic!("history called change")
+        }
+
+        async fn receipt(&self, _: ChangeId) -> Result<Option<ChangeReceipt>, SwitchFailure> {
+            panic!("history called receipt")
+        }
+
+        async fn history(
+            &self,
+            epoch: Uuid,
+            after: Revision,
+            limit: u32,
+        ) -> Result<Vec<ChangeReceipt>, SwitchFailure> {
+            self.0.lock().unwrap().push((epoch, after, limit));
+            Err(SwitchFailure::Unavailable)
+        }
+    }
+
+    let store = Arc::new(HistoryStore::default());
+    let service = RuntimeSwitchService::new(
+        store.clone(),
+        Arc::new(SnapshotCell::platform(Scope::AgentManager)),
+    );
+    let caller =
+        |capabilities| Caller::new(SubjectId::new("operator"), Authorization::new(capabilities));
+    let epoch = Uuid::from_u128(39);
+    let after = Revision::new(5).unwrap();
+    for capability in [Capability::ConfigurePlatform, Capability::ReadActivityLog] {
+        let incomplete = caller([capability, capability]);
+        assert_eq!(
+            service.history(&incomplete, epoch, after, 17).await,
+            Err(SwitchFailure::Forbidden)
+        );
+        assert_eq!(
+            service.history(&incomplete, Uuid::nil(), after, 0).await,
+            Err(SwitchFailure::Forbidden)
+        );
+    }
+    let operator = caller([Capability::ConfigurePlatform, Capability::ReadActivityLog]);
+    for (requested_epoch, limit) in [(Uuid::nil(), 17), (epoch, 0), (epoch, 101)] {
+        assert_eq!(
+            service
+                .history(&operator, requested_epoch, after, limit)
+                .await,
+            Err(SwitchFailure::InvalidChange)
+        );
+    }
+    assert!(store.0.lock().unwrap().is_empty());
+    assert_eq!(
+        service.history(&operator, epoch, after, 17).await,
+        Err(SwitchFailure::Unavailable)
+    );
+    assert_eq!(*store.0.lock().unwrap(), [(epoch, after, 17)]);
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn scanner_version_requires_a_successful_pinned_binary_response() {

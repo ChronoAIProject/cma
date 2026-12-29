@@ -327,6 +327,20 @@ pub fn check_switch_history_request(epoch: u128, limit: u32) {
     assert(accepted <==> (epoch != 0 && 1 <= limit <= 100));
 }
 
+pub fn check_switch_history_admission(configure: bool, read_activity: bool, epoch: u128, limit: u32) {
+    let unauthorized = admit_switch_history(true, false, 0, 0, 1u8, 2u8);
+    assert(unauthorized == Err(1)); // checks switch_history_admission_rule with check_switch_history_admission in operator::runtime_switch_history_checks_before_calling_the_store
+    let invalid_page = admit_switch_history(true, true, 1, 101, 1u8, 2u8);
+    assert(invalid_page == Err(2));
+    let accepted = admit_switch_history(true, true, 1, 100, 1u8, 2u8);
+    assert(accepted == Ok(()));
+    let result = admit_switch_history(configure, read_activity, epoch, limit, 1u8, 2u8);
+    assert((result == Err(1)) <==> (!configure || !read_activity));
+    assert((result == Err(2)) <==>
+        (configure && read_activity && (epoch == 0 || limit == 0 || limit > 100)));
+    assert((result == Ok(())) <==> (configure && read_activity && epoch != 0 && 1 <= limit <= 100));
+}
+
 pub fn check_profile_revision_successor() {
     let first = profile_revision_successor(None);
     assert(first == Some(1)); // checks profile_revision_successor_rule with check_profile_revision_successor in operator::profile_pagination_preserves_bounds_and_cursor_precedence
