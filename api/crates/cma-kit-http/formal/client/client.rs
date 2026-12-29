@@ -2,6 +2,16 @@ use cma_kit_http::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_canonical_address_rule() {
+    let actual = canonical_address(Address::V6(0xffffc0000213));
+    assert(actual == Address::V4(0xc0000213)); // checks canonical_address_rule with check_canonical_address_rule in forwarded_peer_precedence_and_network_prefix
+}
+
+pub fn check_normalize_address_rule() {
+    let actual = normalize_address(Address::V6(0x20010db8123456789abcdef000010002));
+    assert(actual == Address::V6(0x20010db8123456780000000000000000)); // checks normalize_address_rule with check_normalize_address_rule in forwarded_peer_precedence_and_network_prefix
+}
+
 pub fn check_release_stage_rule() {
     let mut classes = [true, true];
     assert(classes@ =~= seq![true, true]);

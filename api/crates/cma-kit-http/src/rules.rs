@@ -208,6 +208,25 @@ pub fn mapped_address(address: u128) -> Option<u32> {
     Some(low)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canonical_address_rule(address, result)))]
+pub fn canonical_address(address: Address) -> Address {
+    match address {
+        Address::V6(bits) => match mapped_address(bits) {
+            Some(mapped) => Address::V4(mapped),
+            None => address,
+        },
+        Address::V4(_) => address,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures normalize_address_rule(address, result)))]
+pub fn normalize_address(address: Address) -> Address {
+    match canonical_address(address) {
+        v4 @ Address::V4(_) => v4,
+        Address::V6(bits) => Address::V6(network_prefix(bits)),
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_v4_address_rule(address, result)))]
 pub fn public_v4_address(address: u32) -> bool {
     let a = (address >> 24) as u8;

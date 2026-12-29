@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -273,11 +273,7 @@
+@@ -292,11 +292,7 @@
  }
 
  pub open spec fn body_start_rule(length: Option<u64>, max: usize, reserve: bool, result: Option<usize>) -> bool {

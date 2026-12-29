@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -196,7 +196,7 @@
+@@ -215,7 +215,7 @@
  }
 
  pub open spec fn discard_rule(old_balance: u32, result: (u64, u32)) -> bool {

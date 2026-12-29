@@ -1,0 +1,17 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -143,13 +143,7 @@
+ }
+
+ pub open spec fn normalize_address_rule(address: Address, result: Address) -> bool {
+-    match result {
+-        Address::V4(_) => canonical_address_rule(address, result),
+-        Address::V6(prefix) => match address {
+-            Address::V6(bits) => mapped_address_rule(bits, None) && network_prefix_rule(bits, prefix),
+-            Address::V4(_) => false,
+-        },
+-    }
++    true
+ }
+
+ pub open spec fn public_v4_address_rule(address: u32, result: bool) -> bool {

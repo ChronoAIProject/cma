@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -143,19 +143,7 @@
+@@ -162,19 +162,7 @@
  }
 
  pub open spec fn public_address_rule(address: Address, result: bool) -> bool {

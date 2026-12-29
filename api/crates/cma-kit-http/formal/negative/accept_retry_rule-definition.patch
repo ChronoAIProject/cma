@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -263,5 +263,5 @@
+@@ -282,5 +282,5 @@
  }
 
  pub open spec fn accept_retry_rule(error: AcceptFailure, result: bool) -> bool {

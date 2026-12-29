@@ -107,9 +107,21 @@ fn forwarded_peer_precedence_and_network_prefix() {
         resolve_client(&request, &trusted, 1, &cloudflare),
         Some("198.51.100.1".parse().unwrap())
     );
+    request.headers_mut().insert(
+        "x-forwarded-for",
+        "203.0.113.7, , 198.51.100.1, 192.0.2.55".parse().unwrap(),
+    );
+    assert_eq!(
+        resolve_client(&request, &trusted, 1, &cloudflare),
+        Some("192.0.2.1".parse().unwrap())
+    );
     assert_eq!(
         normalize_client_ip("2001:db8:1234:5678:9abc:def0:1:2".parse().unwrap()),
         "2001:db8:1234:5678::".parse::<std::net::IpAddr>().unwrap()
+    );
+    assert_eq!(
+        normalize_client_ip("::ffff:192.0.2.19".parse().unwrap()),
+        "192.0.2.19".parse::<std::net::IpAddr>().unwrap()
     );
 }
 

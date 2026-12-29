@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -460,7 +460,7 @@
+@@ -479,7 +479,7 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures accept_retry_rule(error, result)))]
  pub fn retry_accept_now(error: AcceptFailure) -> bool {
      match error {

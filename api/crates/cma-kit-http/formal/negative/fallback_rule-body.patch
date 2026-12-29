@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -289,7 +289,7 @@
+@@ -308,7 +308,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fallback_rule(tokens, outcome, result)))]
  pub fn retry_limited_batch(tokens: u32, outcome: &Result<(), LeaseRefusal>) -> bool {

@@ -47,13 +47,9 @@ impl From<Address> for IpAddr {
 }
 
 /// Canonicalize IPv4-mapped addresses. Native IPv6 stays in its own family.
-// formal: core — Project the checked mapped IPv4 word as an address and preserve all unmapped inputs. | rules::mapped_address
+// formal: core — Convert between std IP addresses and the checked canonical address. | rules::canonical_address
 pub(crate) fn ipv4_mapped(ip: IpAddr) -> IpAddr {
-    match ip {
-        IpAddr::V6(v6) => rules::mapped_address(v6.to_bits())
-            .map_or(ip, |address| IpAddr::V4(Ipv4Addr::from_bits(address))),
-        IpAddr::V4(_) => ip,
-    }
+    rules::canonical_address(ip.into()).into()
 }
 
 #[cfg(test)]
