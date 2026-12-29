@@ -37,7 +37,7 @@ fn bot() -> Bot {
         "profiles":{"event_worker_profile":{"reference":{"id":"event_fixture","revision":1},
             "snapshot":{"fixture":"pin"},"digest":"fixture"},
             "resolved_model":"fixture","agent":agent,"sandbox":sandbox,"workspace":workspace},
-        "provider":"cma_codex","record_id":"record_fixture","resources":{},
+        "provider":"cma_codex","record_id":"record_fixture","resources":{"credentials":{}},
         "state":"active","generation":1,"revision":1,"creation_key_hash":"fixture",
         "request_fingerprint":"fixture","created_at":"2026-01-01T00:00:00Z",
         "updated_at":"2026-01-01T00:00:00Z"
