@@ -150,10 +150,15 @@ pub fn entity_tag_equal(a: &[u8], b: &[u8]) -> bool {
 /// Parse the complete validator field, including empty comma-separated members.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures list_match_rule(field@, expected@, result)))]
 pub fn parse_entity_tag_list(field: &[u8], expected: &[u8]) -> Option<bool> {
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        model_agrees_with_member_grammar(field@, expected@);
+    }
     let mut matched = false;
     let mut input = field;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant list_match(field@, expected@) == list_match_or(matched, list_match(input@, expected@)),
+            list_match_rule(field@, expected@, list_match(field@, expected@)),
         decreases input.len()
     ))]
     loop {

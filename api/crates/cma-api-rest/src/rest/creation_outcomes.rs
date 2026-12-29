@@ -210,10 +210,7 @@ impl Identity<'_> {
 }
 
 pub fn lower_hex(value: &str, length: usize) -> bool {
-    value.len() == length
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    crate::lower_hex_bytes(value.as_bytes(), length)
 }
 
 pub fn hash_fields(fields: &[&str]) -> String {

@@ -119,7 +119,10 @@ use cma_api_rest::{previous_conflict, request_preferences, tool_exit_codes, Resp
 
 #[cfg(test)]
 use cma_api_rest::{
-    idempotency_header, key_allowed, operator_key_valid, page_limit, require_idempotency_key,
+    desktop_origin_allowed, embed_identifier_valid, guild_share_person_allowed, idempotency_header,
+    key_allowed, live_event_allowed, lower_hex_bytes, operator_key_valid, owner_session_authority,
+    page_limit, profile_reader_allowed, profile_revision_visible, read_idempotent_body,
+    require_idempotency_key,
 };
 
 #[cfg(test)]

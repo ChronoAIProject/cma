@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -152,3 +152,3 @@
+ pub fn profile_reader_allowed(manages_profiles: bool, uses_sandboxes: bool) -> bool {
+-    manages_profiles || uses_sandboxes
++    manages_profiles && uses_sandboxes
+ }

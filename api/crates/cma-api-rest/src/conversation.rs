@@ -132,11 +132,11 @@ pub fn may_release_live_event(
     audience: LiveAudience<'_>,
     kind: Option<AgentLiveFragmentKind>,
 ) -> bool {
-    kind != Some(AgentLiveFragmentKind::Thought)
-        || match audience {
-            LiveAudience::Resource(authorization) => authorization.is_personal_owner(),
-            LiveAudience::VerifiedPersonalRead => true,
-        }
+    let personal_owner = match audience {
+        LiveAudience::Resource(authorization) => authorization.is_personal_owner(),
+        LiveAudience::VerifiedPersonalRead => true,
+    };
+    crate::live_event_allowed(kind == Some(AgentLiveFragmentKind::Thought), personal_owner)
 }
 
 pub fn failure(status: StatusCode, code: &str, detail: &str) -> Response {

@@ -1,6 +1,5 @@
 use serde::Serialize;
 
-/// Public link between an admitted command and its response.
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
 pub struct ResponseBinding {
     pub command_id: String,

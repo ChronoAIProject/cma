@@ -74,15 +74,12 @@ async fn describe(
 
 /// Apply the desktop browser origin policy before any upgrade.
 pub fn permitted_origin(headers: &HeaderMap, origins: &[String]) -> bool {
-    match headers.get(header::ORIGIN) {
-        Some(value) => {
-            headers.get_all(header::ORIGIN).iter().count() == 1
-                && origins
-                    .iter()
-                    .any(|origin| value.to_str().ok() == Some(origin.as_str()))
-        }
-        None => !headers.contains_key(header::COOKIE),
-    }
+    let count = headers.get_all(header::ORIGIN).iter().count();
+    let origin = headers
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok());
+    let allowed = origin.is_some_and(|origin| origins.iter().any(|allowed| allowed == origin));
+    crate::desktop_origin_allowed(count, allowed, headers.contains_key(header::COOKIE))
 }
 
 #[utoipa::path(get, path = "/api/v1/agents/{id}/desktop/ws", tag = "agents",

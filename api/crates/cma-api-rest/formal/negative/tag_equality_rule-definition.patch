@@ -1,6 +1,6 @@
 --- a/src/entity_tag_list_spec.rs
 +++ b/src/entity_tag_list_spec.rs
-@@ -50,3 +50,3 @@
+@@ -54,3 +54,3 @@
  pub open spec fn tag_equality_rule(a: Seq<u8>, b: Seq<u8>, result: bool) -> bool {
 -    (result <==> a == b)
 +    (result ==> a == b)
