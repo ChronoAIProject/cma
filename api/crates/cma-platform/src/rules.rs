@@ -594,6 +594,24 @@ pub fn switch_history_request_allowed(epoch: u128, limit: u32) -> bool {
     epoch != 0 && limit != 0 && limit <= MAX_HISTORY_PAGE
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_history_admission_rule(configure, read_activity, epoch, limit, forbidden, invalid, result)))]
+pub fn admit_switch_history<E>(
+    configure: bool,
+    read_activity: bool,
+    epoch: u128,
+    limit: u32,
+    forbidden: E,
+    invalid: E,
+) -> Result<(), E> {
+    if !configure || !read_activity {
+        Err(forbidden)
+    } else if !switch_history_request_allowed(epoch, limit) {
+        Err(invalid)
+    } else {
+        Ok(())
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_PROFILE_NAME_BYTES: usize = 80;
 #[cfg_attr(verus_keep_ghost, verus_verify)]

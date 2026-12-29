@@ -300,6 +300,17 @@ pub open spec fn switch_history_request_rule(epoch: u128, limit: u32, accepted: 
     accepted <==> 0 < epoch && 1 <= limit <= 100
 }
 
+pub open spec fn switch_history_admission_rule<E>(
+    configure: bool, read_activity: bool, epoch: u128, limit: u32,
+    forbidden: E, invalid: E, result: Result<(), E>,
+) -> bool {
+    let authorized = configure && read_activity;
+    let valid_page = epoch != 0 && 1 <= limit <= 100;
+    (!authorized ==> result == Err(forbidden))
+        && (authorized && !valid_page ==> result == Err(invalid))
+        && (authorized && valid_page ==> result == Ok(()))
+}
+
 pub open spec fn profile_metadata_rule(
     blank_name: bool, name_bytes: usize, description_bytes: usize, result: Option<ProfileMetadataRefusal>,
 ) -> bool {

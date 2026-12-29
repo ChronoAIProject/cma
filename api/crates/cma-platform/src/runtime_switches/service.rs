@@ -6,7 +6,7 @@ use cma_runtime_policy::{
 };
 use uuid::Uuid;
 
-use crate::rules::switch_history_request_allowed;
+use crate::rules::admit_switch_history;
 use crate::{Caller, Capability};
 
 use super::{
@@ -133,11 +133,14 @@ impl RuntimeSwitchService {
         after: Revision,
         limit: u32,
     ) -> Result<Vec<ChangeReceipt>, SwitchFailure> {
-        require(caller, Capability::ConfigurePlatform)?;
-        require(caller, Capability::ReadActivityLog)?;
-        if !switch_history_request_allowed(epoch.as_u128(), limit) {
-            return Err(SwitchFailure::InvalidChange);
-        }
+        admit_switch_history(
+            caller.authorization.allows(Capability::ConfigurePlatform),
+            caller.authorization.allows(Capability::ReadActivityLog),
+            epoch.as_u128(),
+            limit,
+            SwitchFailure::Forbidden,
+            SwitchFailure::InvalidChange,
+        )?;
         self.store.history(epoch, after, limit).await
     }
 
