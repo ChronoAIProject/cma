@@ -189,6 +189,12 @@ async fn responses_v2_checks_decoded_metadata_and_message_before_turn_order() {
             "invalid_response_input",
         ),
         (
+            json!([{"role":"user","content":"hello"}, {"role":"user","content":"again"}]),
+            json!({}),
+            "input",
+            "invalid_response_input",
+        ),
+        (
             json!([{"role":"user","content":[{"type":"input_text","text":"hello","extra":null}]}]),
             json!({}),
             "input",
