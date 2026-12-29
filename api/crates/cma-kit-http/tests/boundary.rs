@@ -185,14 +185,24 @@ fn retry_budget_and_rounding() {
 
 #[tokio::test]
 async fn admission_waiters_and_stage_refusal_order() {
-    let budget = AnonymousPublicBudget::new(NonZeroU32::new(2).unwrap(), NonZeroU32::MIN);
+    let budget = AnonymousPublicBudget::new(
+        NonZeroU32::new(2).unwrap(),
+        NonZeroU32::MIN,
+        100,
+        Duration::from_secs(8),
+    );
     let held = budget.admit(std::future::pending()).await.unwrap();
     assert!(matches!(
         budget.admit(std::future::ready(())).await,
         Err(Refusal::Draining)
     ));
     drop(held);
-    let budget = AnonymousPublicBudget::new(NonZeroU32::MIN, NonZeroU32::MIN);
+    let budget = AnonymousPublicBudget::new(
+        NonZeroU32::MIN,
+        NonZeroU32::MIN,
+        100,
+        Duration::from_secs(8),
+    );
     let _held = budget.admit(std::future::pending()).await.unwrap();
     assert!(matches!(
         budget.admit(std::future::ready(())).await,
@@ -263,4 +273,27 @@ async fn lease_batch_charges_literal_token_counts() {
             .unwrap();
     }
     assert_eq!(*store.0.lock().unwrap(), [1, 2, 3, 16]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn caller_sets_queue_capacity_and_wait() {
+    let budget = AnonymousPublicBudget::new(
+        NonZeroU32::new(4).unwrap(),
+        NonZeroU32::MIN,
+        2,
+        Duration::from_secs(3),
+    );
+    let held = budget.admit(std::future::pending()).await.unwrap();
+    let waiter = budget.admit(std::future::pending());
+    tokio::pin!(waiter);
+    assert!(futures_util::poll!(&mut waiter).is_pending());
+    assert!(matches!(
+        budget.admit(std::future::pending()).await,
+        Err(Refusal::Limited(1))
+    ));
+    tokio::time::advance(Duration::from_secs(2)).await;
+    assert!(futures_util::poll!(&mut waiter).is_pending());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert!(matches!(waiter.await, Err(Refusal::Limited(1))));
+    drop(held);
 }

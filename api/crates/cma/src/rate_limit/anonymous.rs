@@ -1,4 +1,4 @@
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, time::Duration};
 
 pub(super) use cma_kit_http::anonymous::Refusal;
 use tokio::sync::SemaphorePermit;
@@ -10,6 +10,8 @@ impl AnonymousPublicBudget {
         Self(cma_kit_http::anonymous::AnonymousPublicBudget::new(
             per_minute,
             concurrency,
+            100,
+            Duration::from_secs(8),
         ))
     }
 

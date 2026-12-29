@@ -8,9 +8,6 @@ use tokio::time::{sleep_until, Instant};
 
 use crate::outgoing::retry_after_seconds;
 
-const MAX_PENDING_VISITS: u32 = 100;
-const MAX_QUEUE_WAIT: Duration = Duration::from_secs(8);
-
 #[derive(Debug)]
 pub enum Refusal {
     Limited(u64),
@@ -22,11 +19,17 @@ pub struct AnonymousPublicBudget {
     rate: DefaultDirectRateLimiter,
     inflight: Semaphore,
     waiting: Semaphore,
+    queue_wait: Duration,
 }
 
 impl AnonymousPublicBudget {
     // formal: core — Bound parking slots by the uncovered part of the short burst. | rules::pending_slots
-    pub fn new(per_minute: NonZeroU32, concurrency: NonZeroU32) -> Self {
+    pub fn new(
+        per_minute: NonZeroU32,
+        concurrency: NonZeroU32,
+        burst_limit: u32,
+        queue_wait: Duration,
+    ) -> Self {
         Self {
             rate: RateLimiter::direct(Quota::per_minute(per_minute)),
             inflight: Semaphore::new(concurrency.get() as usize),
@@ -34,8 +37,9 @@ impl AnonymousPublicBudget {
             waiting: Semaphore::new(crate::rules::pending_slots(
                 per_minute.get(),
                 concurrency.get(),
-                MAX_PENDING_VISITS,
+                burst_limit,
             ) as usize),
+            queue_wait,
         }
     }
 
@@ -51,7 +55,7 @@ impl AnonymousPublicBudget {
                     .waiting
                     .try_acquire()
                     .map_err(|_| Refusal::Limited(1))?;
-                let until = Instant::now() + MAX_QUEUE_WAIT;
+                let until = Instant::now() + self.queue_wait;
                 tokio::select! {
                     biased;
                     _ = withdrawn => return Err(Refusal::Draining),
