@@ -37,6 +37,41 @@ fn publish(markdown: String) -> Value {
         json!({"name":"publish_document","arguments":{"request_key":"write-a-spec","title":"Reviewed design","markdown":markdown}}),
     )
 }
+
+#[tokio::test]
+async fn document_tool_request_accepts_the_body_limit_and_refuses_one_more_byte() {
+    let stub = Stub::new(true);
+    let app = fixture(&stub);
+    let command = publish("# Fixture\n".into());
+    let encoded = command.to_string();
+
+    for (size, status) in [
+        (6_307_840, StatusCode::OK),
+        (6_307_841, StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        // JSON whitespace counts toward the request budget without enlarging
+        // the Markdown or requiring a different document fixture.
+        let mut padded = encoded.as_bytes().to_vec();
+        padded.resize(size, b' ');
+        let mut request = request(&stub, &command);
+        *request.body_mut() = Body::from(padded);
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), status, "body size {size}");
+        let response = body(response).await;
+        if status == StatusCode::OK {
+            assert_eq!(response["jsonrpc"], "2.0");
+            assert_eq!(response["id"], 7);
+            assert_eq!(response["result"]["isError"], false, "{response}");
+            assert_eq!(
+                response["result"]["structuredContent"]["document"]["title"],
+                "Reviewed design"
+            );
+        } else {
+            assert_eq!(response, json!({"error":"MCP request body is too large"}));
+        }
+    }
+}
+
 #[tokio::test]
 async fn discovers_document_tools_without_granting_unconfirmed_mutation() {
     let stub = Stub::new(false);
