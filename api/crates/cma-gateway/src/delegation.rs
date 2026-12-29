@@ -1,44 +1,23 @@
-use crate::rules::delegated_routes::delegated_route;
-use crate::rules::{
-    canonical_route_segment, creation_owner_allowed, delegated_request_allowed,
-    personal_creation_route,
+use crate::rules::delegated_admission::{
+    delegated_admission, delegated_owner, delegated_verb, HttpVerb,
 };
 use axum::http::Method;
 use layer2_core::{bots::BotError, resource_access::ResourceOwner};
 
 /// Match canonical local routes only. Neither headers nor proxy/auth/admin
 /// destinations can be selected by the model. Existing handlers enforce access.
-// Proof open — Prove the target text envelope, path splitting and byte observation, and exact HTTP method inputs to the verified route and idempotency rules.
+// Proof open — HTTP Method and std str splitting supply projected inputs to the checked target and permission rules.
 pub fn validate(method: &Method, target: &str, key: Option<&str>) -> Result<(), BotError> {
-    if target.len() > 4096 || target.chars().any(char::is_control) || target.contains(['#', '\\']) {
+    if target.len() > 4096 {
         return Err(refused());
     }
-    let (path, _) = target.split_once('?').unwrap_or((target, ""));
-    let parts = path.split('/').collect::<Vec<_>>();
-    if !parts
-        .iter()
-        .skip(1)
-        .all(|part| canonical_route_segment(part.as_bytes()))
-    {
-        return Err(refused());
+    let path = target.split_once('?').map_or(target, |(path, _)| path);
+    let parts: Vec<_> = path.split('/').collect();
+    if delegated_admission(delegated_verb(method.as_str()), target, &parts, key) {
+        Ok(())
+    } else {
+        Err(refused())
     }
-    let read = method == Method::GET;
-    let post = method == Method::POST;
-    let update = method == Method::PUT;
-    let delete = method == Method::DELETE;
-    let allowed = delegated_route(&parts, read, post, update, delete);
-    if !delegated_request_allowed(
-        read,
-        allowed,
-        key.is_some(),
-        key.map_or(0, str::len),
-        allowed
-            && !read
-            && key.is_some_and(|v| v.len() <= 256 && v.bytes().all(|b| b.is_ascii_graphic())),
-    ) {
-        return Err(refused());
-    }
-    Ok(())
 }
 // formal: no decision — Construct the fixed delegated-operation refusal.
 fn refused() -> BotError {
@@ -47,27 +26,26 @@ fn refused() -> BotError {
 
 /// These legacy creation handlers infer personal ownership from the caller.
 /// Organization membership must never silently create a personal resource.
-// Proof open — Prove the exact http Method and ResourceOwner projections, path splitting and refusal conversion around the typed ownership rule.
+// Proof open — HTTP Method and ResourceOwner projection and BotError conversion wrap the checked creation policy.
 pub fn validate_owner(
     method: &Method,
     target: &str,
     owner: &ResourceOwner,
 ) -> Result<(), BotError> {
-    if method != Method::POST || !matches!(owner, ResourceOwner::Organization { .. }) {
+    let method = delegated_verb(method.as_str());
+    let organization = matches!(owner, ResourceOwner::Organization { .. });
+    if !organization || !matches!(method, HttpVerb::Post) {
         return Ok(());
     }
-    let path = target.split('?').next().unwrap_or_default();
+    let path = target.split_once('?').map_or(target, |(path, _)| path);
     let parts: Vec<_> = path.split('/').collect();
-    if !creation_owner_allowed(
-        method == Method::POST,
-        matches!(owner, ResourceOwner::Organization { .. }),
-        personal_creation_route(&parts),
-    ) {
-        return Err(BotError::Invalid(
+    if delegated_owner(method, organization, target, &parts) {
+        Ok(())
+    } else {
+        Err(BotError::Invalid(
             "This creation operation supports personal ownership only. Organization Bot creation requires the Bot setup action.".into(),
-        ));
+        ))
     }
-    Ok(())
 }
 
 #[cfg(test)]

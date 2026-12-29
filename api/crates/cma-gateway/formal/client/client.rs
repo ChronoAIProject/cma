@@ -7,6 +7,77 @@ mod response;
 
 verus! {
 
+pub fn check_delegated_method(method: &str) {
+    let value = delegated_admission::delegated_verb(method);
+    assert((value is Get) == (method@ == "GET"@) && (value is Post) == (method@ == "POST"@)
+        && (value is Put) == (method@ == "PUT"@) && (value is Delete) == (method@ == "DELETE"@)); // checks delegated_verb_rule with check_delegated_method in delegated_mutation_requires_graphic_key_and_exact_local_route
+}
+
+pub fn check_target_component(source: &[u8], part: &[u8])
+    requires source.len() == 3, source@[1] == b'a', part.len() == 1, part@[0] == b'a',
+{
+    let actual = delegated_admission::match_target_component(source, 1, part);
+    proof {
+        assert(forall |i: int| 0 <= i < part.len() ==> delegated_admission::component_byte_matches(source@, 1, part@, i)) by {
+            assert(delegated_admission::component_byte_matches(source@, 1, part@, 0));
+        };
+        assert(delegated_admission::matching_component(source@, 1, part@));
+    }
+    assert(actual == Some(2usize)); // checks target_component_rule with check_target_component in delegated_mutation_requires_graphic_key_and_exact_local_route
+}
+
+pub fn check_delegated_path(target: &str, parts: &[&str], end: usize)
+    requires parts.len() > 0, end < target.spec_bytes().len(),
+        delegated_admission::reflected_path_prefix(target.spec_bytes(), parts@, parts.len() as nat) == Some(end as int),
+{
+    let accepted = delegated_admission::projected_path_matches(target, parts);
+    assert(accepted == (target.spec_bytes()[end as int] == b'?')); // checks delegated_path_projection_rule with check_delegated_path in delegated_mutation_requires_graphic_key_and_exact_local_route
+}
+
+pub fn check_delegated_segments(parts: &[&str]) {
+    let accepted = delegated_admission::canonical_parts(parts);
+    let ghost valid = forall |i: int| 1 <= i < parts.len() ==> canonical_route_segment_rule((#[trigger] parts@[i]).spec_bytes(), true);
+    assert(accepted == valid); // checks canonical_parts_rule with check_delegated_segments in delegated_mutation_requires_graphic_key_and_exact_local_route
+}
+
+pub fn check_graphic_key(key: Option<&str>) {
+    let actual = delegated_admission::graphic_key(key);
+    let ghost good = match key {
+        None => false,
+        Some(text) => {
+            let bytes = text.spec_bytes();
+            1 <= bytes.len() <= 256 && forall |i: int| 0 <= i < bytes.len() ==> 33 <= #[trigger] bytes[i] <= 126
+        },
+    };
+    assert(actual == good); // checks graphic_key_rule with check_graphic_key in delegated_mutation_requires_graphic_key_and_exact_local_route
+}
+
+pub fn check_delegated_limit(target: &str) {
+    let actual = delegated_admission::delegated_target_text(target);
+    let ghost bytes = target.spec_bytes();
+    let ghost permitted = bytes.len() <= 4096 && !target_text::has_control(target@)
+        && forall |i: int| 0 <= i < bytes.len() ==> #[trigger] bytes[i] != b'#' && bytes[i] != 92;
+    assert(actual == permitted); // checks delegated_target_text_rule with check_delegated_limit in delegated_mutation_requires_graphic_key_and_exact_local_route
+}
+
+pub fn check_delegated_request(target: &str, parts: &[&str], key: Option<&str>) {
+    use cma_gateway::delegated_admission::{delegated_admission, HttpVerb};
+    let accepted = delegated_admission(HttpVerb::Post, target, parts, key);
+    let ghost valid_path = delegated_admission::delegated_target_text_rule(target, true)
+        && delegated_admission::delegated_path_projection_rule(target, parts@, true)
+        && delegated_admission::canonical_parts_rule(parts@, true)
+        && delegated_routes::delegated_route_rule(parts@, false, true, false, false, true);
+    assert(accepted == (valid_path && delegated_admission::graphic_key_rule(key, true))); // checks delegated_admission_rule with check_delegated_request in delegated_mutation_requires_graphic_key_and_exact_local_route
+}
+
+pub fn check_delegated_owner(target: &str, parts: &[&str], organization: bool) {
+    use cma_gateway::delegated_admission::{delegated_owner, HttpVerb};
+    let accepted = delegated_owner(HttpVerb::Post, organization, target, parts);
+    let ghost permitted = !organization || (delegated_admission::delegated_path_projection_rule(target, parts@, true)
+        && personal_creation_route_rule(parts@, false));
+    assert(accepted == permitted); // checks delegated_owner_rule with check_delegated_owner in delegated_organization_creation_refuses_only_personal_creation_paths
+}
+
 pub fn check_reservation(current: usize, amount: usize, limit: usize) {
     let result = next_reservation(current, amount, limit);
     let ghost total = current as int + amount as int;
