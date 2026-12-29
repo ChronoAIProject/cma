@@ -109,13 +109,18 @@ impl super::AgentWorker {
             {
                 return Err(SandboxStoreError::Conflict.into());
             }
+            let retained_context = observed.agent.managed_context_for_replay().cloned();
+            // A staged startup receiver can admit maintenance after Ready commits
+            // and lose its link before attach_ready runs. Keep checking the startup
+            // receipt, but recover the exact refresh as on any replacement writer.
+            let recover_retained = startup.is_none() || retained_context.is_some();
             let (updates, mut receive) = mpsc::channel(UPDATE_BUFFER);
             let mut stream = observed.attachment.stream_id;
             let output = RetainedOutput {
                 updates: &mut receive,
                 stream: &mut stream,
             };
-            let replay = startup.is_none().then_some((output, target));
+            let replay = recover_retained.then_some((output, target));
             let channel = self
                 .reconnect_runtime_witness(authority, &observed, updates, replay)
                 .await?;
@@ -124,8 +129,7 @@ impl super::AgentWorker {
             if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
                 return Err(SandboxStoreError::Conflict.into());
             }
-            let retained_context = observed.agent.managed_context_for_replay().cloned();
-            let mut witness = if startup.is_some() {
+            let mut witness = if !recover_retained {
                 if !authority.is_current()
                     || registry
                         .published_attachment(target)
@@ -154,9 +158,6 @@ impl super::AgentWorker {
                 return Err(SandboxStoreError::Conflict.into());
             }
             if retained_context.is_some() {
-                if startup.is_some() {
-                    return Err(SandboxStoreError::Conflict.into());
-                }
                 let settled = Box::pin(
                     self.dependencies
                         .operations

@@ -6,8 +6,6 @@ use super::agent_operation_dispatch::{
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
 use super::agent_runtime::ReconnectOnDrop;
 use super::retained_operation_recovery::{retained_recovery, RecoveryAction, ReplayEvidence};
-#[cfg(test)]
-use super::AgentWorkAuthority;
 use super::{
     Agent, AgentOperationError, AgentOperationIntent, AgentOperationRecord, AgentOperationService,
     AgentRuntimeInputSender, AgentRuntimeTarget, AgentStatus,
@@ -209,7 +207,7 @@ impl AgentOperationService {
             .await
             .map_err(|_| AgentOperationError::StaleWorkAuthority)?;
         let settled = self
-            .settle_managed_context_replayed(&target, operation.sequence, evidence, |current, _| {
+            .settle_managed_context_replayed(&target, operation.sequence, evidence, |current| {
                 owner.is_current() && context_replay_matches(current, operation)
             })
             .await?;
@@ -222,46 +220,12 @@ impl AgentOperationService {
         Ok(settled)
     }
 
-    #[cfg(test)]
-    pub async fn confirm_managed_context_replayed(
-        &self,
-        target: &AgentRuntimeTarget,
-        authority: &AgentWorkAuthority,
-        sequence: u64,
-    ) -> Result<(), AgentOperationError> {
-        self.settle_managed_context_replayed(
-            target,
-            sequence,
-            ReplayEvidence::ExactReceipt,
-            |current, at| owns_context_replay_lease(current, authority, at),
-        )
-        .await
-        .map(drop)
-    }
-
-    #[cfg(test)]
-    pub async fn retire_managed_context_replayed(
-        &self,
-        target: &AgentRuntimeTarget,
-        authority: &AgentWorkAuthority,
-        sequence: u64,
-    ) -> Result<(), AgentOperationError> {
-        self.settle_managed_context_replayed(
-            target,
-            sequence,
-            ReplayEvidence::ContextIdentityChanged,
-            |current, at| owns_context_replay_lease(current, authority, at),
-        )
-        .await
-        .map(drop)
-    }
-
     async fn settle_managed_context_replayed(
         &self,
         target: &AgentRuntimeTarget,
         sequence: u64,
         evidence: ReplayEvidence,
-        authorized: impl Fn(&Agent, &str) -> bool,
+        authorized: impl Fn(&Agent) -> bool,
     ) -> Result<Agent, AgentOperationError> {
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
             let current = self
@@ -271,7 +235,7 @@ impl AgentOperationService {
                 .map_err(operation_store_error)?
                 .ok_or(AgentOperationError::NotFound)?;
             let at = now_rfc3339();
-            if !authorized(&current, &at) || runtime_target(&current)? != *target {
+            if !authorized(&current) || runtime_target(&current)? != *target {
                 return Err(AgentOperationError::StaleWorkAuthority);
             }
             let Some(operation) = current
@@ -335,25 +299,6 @@ impl Agent {
             )
         })
     }
-
-    #[cfg(test)]
-    pub fn pending_managed_context(&self) -> Option<(u64, layer3_adapter::ConversationInput)> {
-        let operation = self.managed_context_for_replay()?;
-        Some((
-            operation.sequence,
-            refresh_input(&operation.intent, operation.sequence)?,
-        ))
-    }
-}
-
-#[cfg(test)]
-fn owns_context_replay_lease(current: &Agent, authority: &AgentWorkAuthority, at: &str) -> bool {
-    current.work.owns(&authority.holder, authority.fence)
-        && current
-            .work
-            .lease
-            .as_ref()
-            .is_some_and(|lease| lease.expires_at.as_str() > at)
 }
 
 fn context_replay_matches(current: &Agent, operation: &AgentOperationRecord) -> bool {

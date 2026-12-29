@@ -1,13 +1,19 @@
 use super::super::first_message_contention_tests::scoped_startup::Fixture;
 use super::cross_interface_tests::{authenticated, Route};
 use super::*;
+use crate::sandbox::agent_worker::support::effects::{
+    AgentOperationClaim, ScopedAgentConnections, ScopedAgentOperations,
+};
+use crate::sandbox::agent_worker::{ConnectionSweep, ScheduleOutcome};
 use crate::sandbox::live_agents::OnDemandAttachments;
 use crate::store::MongoSandboxStore;
 use layer2_core::agent_ownership::{
-    Member, OwnershipCoordinator, OwnershipStore, OwnershipToken, WorkScope, PROTOCOL_VERSION,
+    execution_authority, Authority, Member, OwnershipCoordinator, OwnershipStore, OwnershipToken,
+    WorkScope, PROTOCOL_VERSION,
 };
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
+use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
 use layer2_core::sandbox::{AgentOperationDelivery, AgentOperationIntent, AgentOperationKind};
 use layer3_adapter::{AgentOpenRequest, ConversationSettingsSupport};
 use mongodb::Client;
@@ -45,6 +51,151 @@ async fn retained_context_stale_receipt_keeps_the_fence_and_writer_unpublished()
     context_takeover(Boundary::StaleReceipt).await;
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retained_context_recovers_between_ready_and_startup_attachment() {
+    let mut fixture = Fixture::new(
+        Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+            .await
+            .unwrap(),
+    )
+    .await;
+    let harness = &mut fixture.harness;
+    let store = harness.store.clone();
+    let native = Arc::new(NativeContext::default());
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: store.clone(),
+            adapter: harness.adapter.clone(),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            registry: harness.registry.clone(),
+            updates: harness.updates.clone(),
+            operations: AgentOperationService::new(store.clone(), harness.registry.clone()),
+        },
+        AgentWorkerConfig::new(fixture.coordinator.instance_id.clone(), DEPLOYMENT_ID)
+            .with_ownership(Some(fixture.coordinator.clone())),
+    );
+    worker
+        .install_scoped_operations(
+            ScopedAgentOperations {
+                controls: worker.mongo_controls(store.clone()),
+                connections: Arc::new(RefreshBeforeStartupAttachment {
+                    store: store.clone(),
+                    adapter: harness.adapter.clone(),
+                    registry: harness.registry.clone(),
+                    updates: harness.updates.clone(),
+                    native: native.clone(),
+                }),
+            },
+            store.scoped_agent_startup_writes().unwrap(),
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
+    harness.worker = worker;
+
+    let admitted = fixture
+        .admit("context-before-startup-attachment", None)
+        .await;
+    assert_eq!(
+        fixture.run_startup(&admitted.id).await,
+        ScheduleOutcome::Completed
+    );
+    let ready = fixture.stored(&admitted.id).await;
+    assert!(fixture.is_attached(&Harness::target(&ready)));
+    assert_eq!(ready.conversation.managed_guidance_revision, 1);
+    assert_eq!(
+        ready.conversation.operation.unwrap().state,
+        AgentOperationDelivery::ExecutionObserved
+    );
+    assert_eq!(native.effects.load(Ordering::SeqCst), 1);
+    fixture.database.drop().await.unwrap();
+}
+
+struct RefreshBeforeStartupAttachment {
+    store: Arc<MongoSandboxStore>,
+    adapter: Arc<dyn SandboxAdapter>,
+    registry: Arc<LiveAgentRegistry>,
+    updates: Arc<DurableAgentUpdateRecorder>,
+    native: Arc<NativeContext>,
+}
+
+#[async_trait::async_trait]
+impl ScopedAgentConnections for RefreshBeforeStartupAttachment {
+    async fn reconcile_in(
+        &self,
+        _: &WorkScope<'_>,
+        _: SystemTime,
+    ) -> Result<usize, SandboxStoreError> {
+        panic!("the startup path must recover the refresh before a sweep")
+    }
+
+    async fn reconcile_slice_in(
+        &self,
+        _: &WorkScope<'_>,
+        _: SystemTime,
+        _: &mut ConnectionSweep,
+    ) -> Result<bool, SandboxStoreError> {
+        panic!("the startup path must recover the refresh before a sweep")
+    }
+
+    async fn attach_ready(
+        &self,
+        claim: &AgentOperationClaim,
+        receipt: &AgentStartupReady,
+    ) -> Result<(), SandboxStoreError> {
+        let authority = execution_authority().expect("startup owns the Agent");
+        let ready = self
+            .store
+            .get_agent(&receipt.agent_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let target = Harness::target(&ready);
+        assert!(self.registry.target_is_attached(&target));
+        let pending = fence_context(
+            &self.store,
+            &self.registry,
+            &self.updates,
+            &authority,
+            &ready,
+            Boundary::BeforeNativeWrite,
+            &self.native,
+        )
+        .await;
+        self.registry.detach_owner(&authority.token);
+
+        let replacement = AgentWorker::new(
+            AgentWorkerDependencies {
+                store: self.store.clone(),
+                adapter: Arc::new(ContextReconnect {
+                    inner: self.adapter.clone(),
+                    native: self.native.clone(),
+                    transient: false,
+                    revoke_on_receipt: None,
+                    store: self.store.clone(),
+                    registry: self.registry.clone(),
+                    target,
+                    sequence: pending.conversation.operation.unwrap().sequence,
+                }),
+                skills: Arc::new(EmptyAgentSkillResolver),
+                updates: self.updates.clone(),
+                operations: AgentOperationService::new(self.store.clone(), self.registry.clone()),
+                registry: self.registry.clone(),
+            },
+            AgentWorkerConfig::new(authority.token.instance_id.clone(), DEPLOYMENT_ID),
+        );
+        let connections = replacement.scoped_connections(self.store.clone());
+        let mut stale = receipt.clone();
+        stale.open_request_sha256 = "0".repeat(64);
+        assert!(matches!(
+            connections.attach_ready(claim, &stale).await,
+            Err(SandboxStoreError::Conflict)
+        ));
+        assert_eq!(self.native.effects.load(Ordering::SeqCst), 0);
+        connections.attach_ready(claim, receipt).await
+    }
+}
+
 async fn context_takeover(boundary: Boundary) {
     let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
@@ -58,45 +209,17 @@ async fn context_takeover(boundary: Boundary) {
     let original = fixture.authority(&ready).await;
     let target = Harness::target(&ready);
     let native = Arc::new(NativeContext::default());
-    let interrupted = Arc::new(Notify::new());
     let old_registry = fixture.harness.registry.clone();
-    let old_input = original_writer(boundary, native.clone(), &interrupted);
-    let (_updates, receive) = mpsc::channel(4);
-    original
-        .run(async {
-            let witness = fixture
-                .harness
-                .store
-                .read_runtime_attachment(&original.token, None)
-                .await
-                .unwrap()
-                .unwrap();
-            fixture
-                .harness
-                .registry
-                .attach_verified_runtime(
-                    &witness,
-                    old_input,
-                    receive,
-                    fixture.harness.updates.clone(),
-                )
-                .unwrap();
-        })
-        .await
-        .unwrap();
-    let operations =
-        AgentOperationService::new(fixture.harness.store.clone(), old_registry.clone());
-    {
-        let refresh = original.run(operations.refresh_managed_context(&ready.id, 1, GUIDANCE, &[]));
-        tokio::pin!(refresh);
-        tokio::time::timeout(Duration::from_secs(5), async {
-            tokio::select! {
-                _ = interrupted.notified() => {}
-                result = &mut refresh => panic!("refresh returned before the Manager stopped: {result:?}"),
-            }
-        }).await.expect("refresh writer reached the committed fence");
-    }
-    let pending = fixture.stored(&ready.id).await;
+    let pending = fence_context(
+        &fixture.harness.store,
+        &old_registry,
+        &fixture.harness.updates,
+        &original,
+        &ready,
+        boundary,
+        &native,
+    )
+    .await;
     let operation = pending.conversation.operation.as_ref().unwrap();
     assert!(matches!(
         operation.intent,
@@ -290,6 +413,56 @@ async fn context_takeover(boundary: Boundary) {
     fixture.database.drop().await.unwrap();
 }
 
+async fn fence_context(
+    store: &Arc<MongoSandboxStore>,
+    registry: &Arc<LiveAgentRegistry>,
+    updates: &Arc<DurableAgentUpdateRecorder>,
+    owner: &Arc<Authority>,
+    ready: &Agent,
+    boundary: Boundary,
+    native: &Arc<NativeContext>,
+) -> Agent {
+    let interrupted = Arc::new(Notify::new());
+    let (_updates, receive) = mpsc::channel(4);
+    owner
+        .run(async {
+            let witness = store
+                .read_runtime_attachment(&owner.token, None)
+                .await
+                .unwrap()
+                .unwrap();
+            registry
+                .attach_verified_runtime(
+                    &witness,
+                    original_writer(boundary, native.clone(), &interrupted),
+                    receive,
+                    updates.clone(),
+                )
+                .unwrap();
+        })
+        .await
+        .unwrap();
+    let operations = AgentOperationService::new(store.clone(), registry.clone());
+    {
+        let refresh = owner.run(operations.refresh_managed_context(&ready.id, 1, GUIDANCE, &[]));
+        tokio::pin!(refresh);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::select! {
+                _ = interrupted.notified() => {}
+                result = &mut refresh => panic!("refresh returned before the writer stopped: {result:?}"),
+            }
+        })
+        .await
+        .expect("refresh writer reached the committed fence");
+    }
+    let pending = store.get_agent(&ready.id).await.unwrap().unwrap();
+    assert_eq!(
+        pending.conversation.operation.as_ref().unwrap().state,
+        AgentOperationDelivery::DispatchFenced
+    );
+    pending
+}
+
 #[derive(Default)]
 struct NativeContext {
     applied: std::sync::Mutex<Option<u64>>,
@@ -399,6 +572,18 @@ impl SandboxAdapter for ContextReconnect {
     }
     async fn teardown(&self, handle: &RuntimeHandle) -> layer3_adapter::Result<()> {
         self.inner.teardown(handle).await
+    }
+    async fn reconnect_agent(
+        &self,
+        handle: &RuntimeHandle,
+        fence: u64,
+        request: &AgentOpenRequest,
+        conversation: &str,
+        updates: mpsc::Sender<ConversationUpdate>,
+    ) -> layer3_adapter::Result<layer3_adapter::ConversationChannel> {
+        self.inner
+            .reconnect_agent(handle, fence, request, conversation, updates)
+            .await
     }
     async fn reconnect_agent_with_context(
         &self,
