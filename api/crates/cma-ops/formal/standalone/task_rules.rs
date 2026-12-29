@@ -70,4 +70,16 @@ pub fn check_token_length(bytes: usize) {
     assert(!empty && largest && !oversized);
 }
 
+pub fn check_worker_registration(enabled: bool, provider: bool, blank: bool, nil: bool) {
+    let registration = worker_registration(enabled, provider, blank, nil);
+    assert(registration is Ready ==> (!enabled || provider) && !blank && !nil);
+
+    let both_missing = worker_registration(true, false, true, true);
+    assert(both_missing is MissingProvider); // checks worker_registration_rule as worker-registration with check_worker_registration in registration_requires_the_provider_before_the_worker_identity
+    let blank = worker_registration(true, true, true, false);
+    let nil = worker_registration(false, false, false, true);
+    let ready = worker_registration(false, false, false, false);
+    assert(blank is InvalidIncarnation && nil is InvalidIncarnation && ready is Ready);
+}
+
 } // verus!

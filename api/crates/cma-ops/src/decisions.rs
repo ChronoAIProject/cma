@@ -61,3 +61,28 @@ pub(crate) fn expiry_command<Provider>(
 pub(crate) fn token_length_allowed(bytes: usize) -> bool {
     bytes != 0 && bytes <= MAX_TOKEN_BYTES
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) enum WorkerRegistration {
+    Ready,
+    MissingProvider,
+    InvalidIncarnation,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(registration =>
+    ensures worker_registration_rule(enabled, has_provider, blank_deployment, nil_incarnation, registration)
+))]
+pub(crate) fn worker_registration(
+    enabled: bool,
+    has_provider: bool,
+    blank_deployment: bool,
+    nil_incarnation: bool,
+) -> WorkerRegistration {
+    if enabled && !has_provider {
+        WorkerRegistration::MissingProvider
+    } else if blank_deployment || nil_incarnation {
+        WorkerRegistration::InvalidIncarnation
+    } else {
+        WorkerRegistration::Ready
+    }
+}

@@ -65,7 +65,7 @@ impl ExpiryWorker {
         )
     }
 
-    // formal: open — Require the verified provider when enabled and a registered worker incarnation. | for_registered_worker
+    // formal: open — Map the registration decision to the exact refusal or construct the worker from the supplied ports. | decisions::worker_registration
     pub fn for_registered_worker(
         enabled: bool,
         store: Arc<dyn HomeBackupDeletionStore>,
@@ -74,11 +74,19 @@ impl ExpiryWorker {
         deployment: &str,
         incarnation: Uuid,
     ) -> Result<Arc<Self>, String> {
-        if enabled && provider.is_none() {
-            return Err("home backup expiry requires the verified deletion provider".into());
-        }
-        if deployment.trim().is_empty() || incarnation.is_nil() {
-            return Err("home backup expiry requires a registered worker incarnation".into());
+        match decisions::worker_registration(
+            enabled,
+            provider.is_some(),
+            deployment.trim().is_empty(),
+            incarnation.is_nil(),
+        ) {
+            decisions::WorkerRegistration::MissingProvider => {
+                return Err("home backup expiry requires the verified deletion provider".into());
+            }
+            decisions::WorkerRegistration::InvalidIncarnation => {
+                return Err("home backup expiry requires a registered worker incarnation".into());
+            }
+            decisions::WorkerRegistration::Ready => {}
         }
         Ok(Arc::new(Self {
             enabled,

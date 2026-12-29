@@ -9,6 +9,44 @@ mod cluster;
 use cluster::Fixture;
 
 #[tokio::test]
+async fn registration_requires_the_provider_before_the_worker_identity() {
+    let cluster = Fixture::new("registration");
+    let missing_provider =
+        ExpiryWorker::for_registered_worker(true, cluster.clone(), None, None, "", Uuid::nil());
+    assert_eq!(
+        missing_provider.err().as_deref(),
+        Some("home backup expiry requires the verified deletion provider")
+    );
+
+    for (deployment, incarnation) in [("\u{2003}\t", Uuid::from_u128(1)), ("worker", Uuid::nil())] {
+        let missing_identity = ExpiryWorker::for_registered_worker(
+            true,
+            cluster.clone(),
+            Some(cluster.clone()),
+            None,
+            deployment,
+            incarnation,
+        );
+        assert_eq!(
+            missing_identity.err().as_deref(),
+            Some("home backup expiry requires a registered worker incarnation")
+        );
+    }
+
+    let disabled = ExpiryWorker::for_registered_worker(
+        false,
+        cluster.clone(),
+        None,
+        None,
+        "worker",
+        Uuid::from_u128(1),
+    )
+    .unwrap();
+    assert_eq!(disabled.reconcile_one().await, Ok(false));
+    assert!(cluster.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn lost_delete_response_replays_after_the_lease_and_saves_independent_absence() {
     let cluster = Fixture::new("lost_delete_response");
     let worker = ExpiryWorker::for_registered_worker(

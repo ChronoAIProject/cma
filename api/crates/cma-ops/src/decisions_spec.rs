@@ -31,4 +31,15 @@ pub(crate) open spec fn token_length_rule(bytes: usize, allowed: bool) -> bool {
     allowed == (1 <= bytes <= 4096)
 }
 
+pub(crate) open spec fn worker_registration_rule(
+    enabled: bool, has_provider: bool, blank_deployment: bool, nil_incarnation: bool,
+    registration: WorkerRegistration,
+) -> bool {
+    let provider_ready = !enabled || has_provider;
+    let identity_ready = !blank_deployment && !nil_incarnation;
+    &&& (registration is Ready) == (provider_ready && identity_ready)
+    &&& (registration is MissingProvider) == !provider_ready
+    &&& (registration is InvalidIncarnation) == (provider_ready && !identity_ready)
+}
+
 } // verus!
