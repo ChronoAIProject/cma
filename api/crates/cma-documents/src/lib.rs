@@ -6,6 +6,7 @@ mod codec;
 pub mod rules;
 
 pub mod document_artifacts;
+pub mod media;
 #[cfg(feature = "storage")]
 pub mod document_storage;
 #[cfg(feature = "storage")]

@@ -1,3 +1,4 @@
+use cma_runtime_wire::agent_filesystem::valid_path;
 use quick_xml::{
     events::{BytesStart, Event},
     name::ResolveResult,
@@ -8,7 +9,7 @@ use std::io::{Cursor, Read};
 use std::path::Path;
 use zip::ZipArchive;
 
-pub(super) const OPAQUE: &str = "application/octet-stream";
+pub const OPAQUE: &str = "application/octet-stream";
 const MAX_OFFICE_XML_BYTES: u64 = 64 * 1024;
 const RELATIONSHIPS_NAMESPACE: &[u8] =
     b"http://schemas.openxmlformats.org/package/2006/relationships";
@@ -71,13 +72,13 @@ impl NativeFormat {
 }
 
 /// Validate the shape of a stored marker. The bytes are verified independently.
-pub(super) fn allowed(path: &str, media_type: &str) -> bool {
+pub fn allowed(path: &str, media_type: &str) -> bool {
     media_type == OPAQUE
         || NativeFormat::for_path(path).is_some_and(|kind| kind.media_type() == media_type)
 }
 
 /// Classify bounded, authorized bytes. Returned types are only for attachments.
-pub(super) fn verified(path: &str, bytes: &[u8]) -> &'static str {
+pub fn verified(path: &str, bytes: &[u8]) -> &'static str {
     NativeFormat::for_path(path)
         .filter(|kind| kind.matches(bytes))
         .map_or(OPAQUE, NativeFormat::media_type)
@@ -149,10 +150,7 @@ fn office_document_target(xml: &[u8]) -> Option<String> {
         let entry = element.try_get_attribute("Target").ok()??;
         let path = std::str::from_utf8(&entry.value).ok()?;
         let path = path.strip_prefix('/').unwrap_or(path);
-        if path.is_empty()
-            || path.contains([':', '?', '#', '%', '&'])
-            || !layer3_adapter::valid_agent_file_path(path)
-        {
+        if path.is_empty() || path.contains([':', '?', '#', '%', '&']) || !valid_path(path) {
             return None;
         }
         target = Some(path.to_owned());

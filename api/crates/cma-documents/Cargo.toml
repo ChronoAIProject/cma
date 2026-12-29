@@ -11,6 +11,10 @@ storage = ["dep:cma-am-mongo-primitives", "dep:cma-service-migrations", "dep:htt
 
 [dependencies]
 cma-types.workspace = true
+cma-runtime-wire = { path = "../cma-runtime-wire" }
+csv = "1.4"
+quick-xml = "0.41"
+zip.workspace = true
 cma-am-mongo-primitives = { path = "../cma-am-mongo-primitives", optional = true }
 cma-service-migrations = { path = "../cma-service-migrations", optional = true }
 httpdate = { workspace = true, optional = true }
@@ -46,7 +50,7 @@ draft = false
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Own durable documents, immutable sources, sharing, comments, deletion, quota, and runtime publication. Provide document-specific MongoDB and object storage adapters."
+text = "Own durable documents, immutable sources, sharing, comments, deletion, quota, runtime publication, and answer deliverable media verification. Provide document-specific MongoDB and object storage adapters."
 items = [
     "document_artifacts",
     "document_artifacts::BlobDeletion",
@@ -321,6 +325,10 @@ items = [
     "document_storage::maintenance::StorageMaintenance::namespace_sha256",
     "document_storage::maintenance::StorageMaintenance::new",
     "document_storage::namespace_sha256",
+    "media",
+    "media::OPAQUE",
+    "media::allowed",
+    "media::verified",
     "mongo_store",
     "mongo_store::COLLECTION",
     "mongo_store::CommitOutcome",
