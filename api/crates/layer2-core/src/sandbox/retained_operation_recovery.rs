@@ -1,5 +1,4 @@
 //! Recovery plans for operations retained across a writer replacement.
-#![allow(unexpected_cfgs)] // The standalone verifier supplies verus_keep_ghost.
 use super::{AgentOperationDelivery, AgentOperationKind};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
