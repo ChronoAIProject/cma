@@ -1,0 +1,7 @@
+--- a/src/authority_rules.rs
++++ b/src/authority_rules.rs
+@@ -6,3 +6,3 @@
+     let bytes = evidence.as_bytes();
+-    if bytes.len() <= 2048
++    if bytes.len() <= 2049
+         && evidence.chars().any(

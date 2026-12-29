@@ -10,6 +10,7 @@ async fn independent_api_admission_needs_no_browser_login_and_never_creates_one(
     provider_expiry(&fixture, future_expiry()).await;
     let isolated = Arc::new(MemoryAuthStore::default());
     let auth = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         fixture.identity.auth.fixture_mode().clone(),
         None,
         isolated.clone(),
@@ -231,7 +232,12 @@ async fn api_authority_cannot_cross_principal_issuer_expiry_or_actor_kind() {
     if let AuthMode::Provider { base_url, .. } = &mut mode {
         *base_url = "https://another-issuer.invalid".into();
     }
-    let other = AuthState::with_store(mode, None, fixture.identity.store.clone());
+    let other = AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
+        mode,
+        None,
+        fixture.identity.store.clone(),
+    );
     assert!(other
         .authorize_resource_command(&fixture.access, &command.receipt.envelope)
         .await

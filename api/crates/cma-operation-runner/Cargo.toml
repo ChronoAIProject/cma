@@ -1,0 +1,147 @@
+[package]
+name = "cma-operation-runner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+cma-operation.workspace = true
+cma-runtime-wire = { path = "../cma-runtime-wire" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "operation-runner"
+role = "domain"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Translate Workspace claim inputs into a probe and one custody action for the supplied store policy."
+items = [
+    "claim",
+    "claim::Action",
+    "claim::ClaimCustody",
+    "claim::ClaimCustody::Memory",
+    "claim::ClaimCustody::MongoBound",
+    "claim::ClaimCustody::MongoUnbound",
+    "claim::ClaimCustody::MongoUnbound::admitted_fence_present",
+    "claim::ClaimCustody::MongoUnbound::budget_ms",
+    "claim::ClaimCustody::MongoUnbound::deadline_at_ms",
+    "claim::ClaimCustody::MongoUnbound::executing",
+    "claim::Probe",
+    "claim::ProbeCustody",
+    "claim::ProbeCustody::Memory",
+    "claim::ProbeCustody::Memory::next_work_fence",
+    "claim::ProbeCustody::Memory::work_lease_present",
+    "claim::ProbeCustody::Mongo",
+    "claim::ProbeCustody::Mongo::binding_matches",
+    "claim::ProbeCustody::Mongo::staged_work_fence",
+    "claim::WorkspaceClaim",
+    "claim::WorkspaceClaim::custody",
+    "claim::WorkspaceClaim::incumbent_holder",
+    "claim::WorkspaceClaim::is_create_workspace",
+    "claim::WorkspaceClaim::lease_until_ms",
+    "claim::WorkspaceClaim::now_ms",
+    "claim::WorkspaceClaim::requesting_holder",
+    "claim::WorkspaceProbe",
+    "claim::WorkspaceProbe::attempts",
+    "claim::WorkspaceProbe::custody",
+    "claim::WorkspaceProbe::operation_present",
+    "claim::WorkspaceProbe::prepare_recovery_present",
+    "claim::WorkspaceProbe::preparing",
+    "claim::WorkspaceProbe::resolved_commit_present",
+    "claim::workspace_claim",
+    "claim::workspace_probe",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify Workspace initialization responses using the request, current Workspace, and decoded evidence."
+items = [
+    "workspace",
+    "workspace::Attempt",
+    "workspace::Attempt::authority_fence",
+    "workspace::Attempt::name",
+    "workspace::Attempt::operation_id",
+    "workspace::Attempt::workspace_id",
+    "workspace::Command",
+    "workspace::Command::exit_code",
+    "workspace::Command::index",
+    "workspace::Command::stderr_sha256",
+    "workspace::Command::stdout_sha256",
+    "workspace::Initialization",
+    "workspace::Initialization::command_count",
+    "workspace::Initialization::name",
+    "workspace::Initialization::path",
+    "workspace::Initialization::request",
+    "workspace::Initialization::source",
+    "workspace::Initialization::workspace_id",
+    "workspace::Outcome",
+    "workspace::Publication",
+    "workspace::Publication::Conflict",
+    "workspace::Publication::Discard",
+    "workspace::Publication::Discard::0",
+    "workspace::Publication::Ready",
+    "workspace::Publication::Ready::0",
+    "workspace::Publication::RetryInvalidReceipt",
+    "workspace::Publication::RetryUnavailable",
+    "workspace::Publication::RetryUnavailable::0",
+    "workspace::Receipt",
+    "workspace::Receipt::attempt",
+    "workspace::Receipt::commands",
+    "workspace::Receipt::path",
+    "workspace::Receipt::resolved_commit",
+    "workspace::Receipt::source_commit",
+    "workspace::Reply",
+    "workspace::Reply::Discard",
+    "workspace::Reply::Discard::0",
+    "workspace::Reply::Receipt",
+    "workspace::Reply::Receipt::0",
+    "workspace::Reply::Stale",
+    "workspace::Reply::Unavailable",
+    "workspace::Source",
+    "workspace::Source::Other",
+    "workspace::Source::PublicSnapshot",
+    "workspace::Source::PublicSnapshot::commit",
+    "workspace::Source::Snapshot",
+    "workspace::Source::Snapshot::reference",
+    "workspace::classify_initialization",
+    "workspace::construction_input",
+    "workspace::initialization_publication",
+    "workspace::runtime",
+    "workspace::runtime::RuntimeReply",
+    "workspace::runtime::RuntimeReply::Discard",
+    "workspace::runtime::RuntimeReply::Discard::0",
+    "workspace::runtime::RuntimeReply::Receipt",
+    "workspace::runtime::RuntimeReply::Receipt::0",
+    "workspace::runtime::RuntimeReply::Stale",
+    "workspace::runtime::RuntimeReply::Unavailable",
+    "workspace::runtime::classify_runtime_initialization",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "The caller owns decoding, clocks, lease constructors, runtime effects, and transactional writes."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "The Workspace writers supply custody facts and the Workspace worker supplies reply evidence."
+crates = ["layer2-core", "cma"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use the probe to gate inspection, the action to choose the custody constructor, and the outcome to settle initialization."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the existing Workspace store paths for durable custody."
+instead = ["layer2-core", "cma"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the existing lifecycle value and store for lease construction or writes."
+instead = ["layer2-core", "cma"]

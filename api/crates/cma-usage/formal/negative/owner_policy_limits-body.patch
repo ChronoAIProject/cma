@@ -1,0 +1,9 @@
+--- a/src/budget.rs
++++ b/src/budget.rs
+@@ -86,5 +86,5 @@
+             || self.max_unobserved_units >= self.turn_limit
+             || self.usage_timeout_seconds == 0
+-            || self.usage_timeout_seconds > 300
++            || self.usage_timeout_seconds > 301
+             || self.max_calls_per_turn == 0
+             || self.max_calls_per_turn > u64::from(u32::MAX)

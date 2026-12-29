@@ -1,0 +1,9 @@
+--- a/src/budget/request.rs
++++ b/src/budget/request.rs
+@@ -66,5 +66,5 @@
+     }
+     let input = input_bytes
+-        .checked_add(pricing.input_overhead_tokens)
++        .checked_add(0)
+         .ok_or(BudgetError::Unavailable)?;
+     policy.value_usage(input, max_output_tokens)

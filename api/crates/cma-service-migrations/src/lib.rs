@@ -1,4 +1,6 @@
 //! Service-owned, explicit migration execution. No runtime activation.
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 use std::time::Duration;
 
 use mongodb::{
@@ -10,12 +12,17 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 pub mod atomic_lifecycle;
+mod authority_rules;
+mod claim_order;
+mod effect_outcome;
 mod effects;
 mod ledger;
+mod marker_version;
 pub mod mongodb_authority;
 mod receipts;
 mod reconcile;
 pub use receipts::{completed_attempt_matches, completion_link};
+mod release;
 mod schema;
 mod startup;
 mod transaction;
@@ -27,6 +34,21 @@ pub use schema::{
     marker_int32, marker_with_fields, update,
 };
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("authority_rules_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("claim_order_spec.rs");
+#[cfg(verus_keep_ghost)]
+pub use effect_outcome::{effect_outcome, effect_outcome_rule, EffectReply};
+#[cfg(verus_keep_ghost)]
+include!("marker_version_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("receipts_spec.rs");
+#[cfg(verus_keep_ghost)]
+include!("release_spec.rs");
+
 pub type Result<T> = std::result::Result<T, &'static str>;
 const IO: Duration = Duration::from_secs(5);
 const LEASE_MS: i64 = 30_000;
@@ -37,6 +59,7 @@ pub fn applying() -> bool {
     effects::active()
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy)]
 pub struct Manifest {
     pub id: &'static str,
@@ -59,29 +82,19 @@ impl Manifest {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct Release<'a> {
     pub source: &'a str,
     pub image: &'a str,
 }
 impl Release<'_> {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures release_validate_rule(self, service, result)))]
     pub fn validate(&self, service: &str) -> Result<()> {
-        fn hex(value: &str, len: usize) -> bool {
-            value.len() == len
-                && value
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        }
-        if !hex(self.source, 40)
-            || !self
-                .image
-                .split_once("@sha256:")
-                .is_some_and(|(repo, digest)| {
-                    repo.rsplit('/').next() == Some(service) && hex(digest, 64)
-                })
-        {
-            return Err("migration requires the service's immutable release identity");
-        }
-        Ok(())
+        release::validate_release_bytes(
+            self.source.as_bytes(),
+            self.image.as_bytes(),
+            service.as_bytes(),
+        )
     }
 }
 
@@ -116,18 +129,15 @@ impl Runner {
             manifests: manifests.to_vec(),
         }
     }
+    // formal: core — Select the first manifest with the exact identifier. | claim_order::find_manifest
     pub fn manifest(&self, id: &str) -> Result<Manifest> {
-        self.manifests
-            .iter()
-            .find(|m| m.id == id)
-            .copied()
-            .ok_or("unknown migration")
+        claim_order::find_manifest(&self.manifests, id)
     }
     fn verify_manifest(&self, manifest: Manifest) -> Result<()> {
-        if self.manifest(manifest.id)?.checksum() != manifest.checksum() {
-            return Err("manifest definition drift");
-        }
-        Ok(())
+        claim_order::validate_manifest_checksum(
+            &self.manifest(manifest.id)?.checksum(),
+            &manifest.checksum(),
+        )
     }
     pub async fn status(&self, manifest: Manifest) -> Result<Value> {
         self.verify_manifest(manifest)?;
@@ -163,6 +173,7 @@ impl Runner {
     }
     /// All new and legacy service-local DDL commands must use this boundary.
     /// The caller supplies deterministic schema convergence and a read-only inspection.
+    // formal: blocked — Completion checks consume a database receipt and asynchronous inspection. | tests::dry_run_partial_ddl_rerun_and_drift
     pub async fn apply<F, Fut, I, Inspect>(
         &self,
         manifest: Manifest,
@@ -184,10 +195,7 @@ impl Runner {
         }
         self.preflight().await?;
         let ready = inspect().await?;
-        if self.completed(manifest).await? {
-            if !ready {
-                return Err("completed migration postcondition drift");
-            }
+        if claim_order::skip_completed_apply(self.completed(manifest).await?, ready)? {
             return Ok(json!({"migration":manifest.id,"outcome":"already_completed"}));
         }
         self.initialize().await?;
@@ -203,6 +211,7 @@ impl Runner {
     /// Prepare newly enabled deployment prerequisites under the same strict
     /// lease after the immutable schema migration completed. The original
     /// completion stays intact and each follow-up has its own attempt receipt.
+    // formal: blocked — Prepare under a strict lease and preserve the existing completion receipt. | migration_followup_requires_a_completion_receipt
     pub async fn prepare_after_completion<F, Fut, I, Inspect>(
         &self,
         manifest: Manifest,
@@ -223,9 +232,7 @@ impl Runner {
             return Err("manifest checksum mismatch");
         }
         self.preflight().await?;
-        if !self.completed(manifest).await? {
-            return Err("migration completion is required before follow-up preparation");
-        }
+        claim_order::check_completion_for_claim(self.completed(manifest).await?, true)?;
         let ready = inspect().await?;
         let lock = self.lock().await?;
         if ready

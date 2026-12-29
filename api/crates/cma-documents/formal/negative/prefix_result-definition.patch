@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -564,3 +564,3 @@
+ pub open spec fn prefix_result(bytes: Seq<u8>, prefix: Seq<u8>, result: bool) -> bool {
+-    result == is_prefix(bytes, prefix)
++    result == is_prefix(bytes, prefix) || bytes == b"ab"@
+ }

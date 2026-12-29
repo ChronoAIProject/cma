@@ -1,0 +1,6 @@
+--- a/src/transfer_charge_spec.rs
++++ b/src/transfer_charge_spec.rs
+@@ -15,3 +15,2 @@
+     &&& bytes * 200 <= charge * max
+-    &&& (charge > 4 ==> (charge - 1) * max < bytes * 200)
+ }

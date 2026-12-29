@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -542,3 +542,3 @@
+     match edit {
+-        None if current == 1 => Ok(()),
++        None if current == 2 => Ok(()),
+         Some(expected) => replacement(expected, current),

@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts/evidence_spec.rs
++++ b/src/resource_execution_protocol/receipts/evidence_spec.rs
+@@ -44,3 +44,3 @@
+ pub open spec fn same_capability_rule(left: ProtectedCapability, right: ProtectedCapability) -> bool {
+-    left == right
++    left != right
+ }

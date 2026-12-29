@@ -1,0 +1,7 @@
+--- a/src/sandbox_metrics/export/reporting.rs
++++ b/src/sandbox_metrics/export/reporting.rs
+@@ -23,3 +23,3 @@
+         NameAction::KeepWithheld
+-    } else if present || !clean {
++    } else if present && !clean {
+         NameAction::Withhold

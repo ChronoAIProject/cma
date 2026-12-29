@@ -1,0 +1,7 @@
+--- a/src/stale_turn_image_exports_spec.rs
++++ b/src/stale_turn_image_exports_spec.rs
+@@ -19,3 +19,3 @@
+         && image_digest::image_digest_suffix_start(observed, suffix)
+-        && images.subrange(start, end) == observed.subrange(suffix, observed.len() as int)
++        && images.subrange(start, end) == observed
+ }

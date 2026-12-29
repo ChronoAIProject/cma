@@ -1,0 +1,7 @@
+--- a/src/stale_turn_image_exports_spec.rs
++++ b/src/stale_turn_image_exports_spec.rs
+@@ -11,3 +11,3 @@
+     forall |start: int, end: int| #[trigger] image_digest::image_field(images, start, end)
+-        ==> image_digest::image_digest_entry_rule(images.subrange(start, end))
++        ==> !image_digest::image_digest_entry_rule(images.subrange(start, end))
+ }

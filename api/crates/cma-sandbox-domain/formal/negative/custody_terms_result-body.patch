@@ -1,0 +1,5 @@
+--- a/src/lease/rules.rs
++++ b/src/lease/rules.rs
+@@ -102,1 +102,1 @@
+-        None if now_ms < until_ms || owner.is_empty() => return None,
++        None if now_ms <= until_ms || owner.is_empty() => return None,

@@ -1,0 +1,277 @@
+//! In-memory implementation for deterministic domain and interface fixtures.
+use super::*;
+use crate::erasure::{admit_erasure_revision, progress_readback_matches, RevisionAdmission};
+use crate::store_policy::{existing_erasure_receipt, receipt_lease_matches, ReceiptLeaseIdentity};
+use crate::SubjectId;
+use async_trait::async_trait;
+use std::{collections::BTreeMap, sync::Mutex, time::Duration};
+
+#[derive(Default)]
+pub struct MemoryAccountDeletionStore(Mutex<State>);
+#[derive(Default)]
+struct State {
+    records: BTreeMap<AccountDeletionId, AccountDeletion>,
+    keys: BTreeMap<(String, String), AccountDeletionId>,
+    events: BTreeMap<AccountDeletionId, Vec<ErasureEvent>>,
+    checkpoints: BTreeMap<AccountDeletionId, (u64, ErasureCheckpoint)>,
+    #[cfg(test)]
+    commit_now: Option<String>,
+}
+#[async_trait]
+impl AccountDeletionStore for MemoryAccountDeletionStore {
+    async fn replay(
+        &self,
+        subject: &SubjectId,
+        key: &str,
+    ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
+        let state = self
+            .0
+            .lock()
+            .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?;
+        let identity = (
+            subject_hash(subject),
+            cma_documents::document_artifacts::digest(key.as_bytes()),
+        );
+        Ok(state
+            .keys
+            .get(&identity)
+            .and_then(|id| state.records.get(id))
+            .cloned())
+    }
+    async fn request(
+        &self,
+        subject: &SubjectId,
+        key: &str,
+        at: &str,
+    ) -> Result<AccountDeletion, AccountDeletionError> {
+        let mut state = self
+            .0
+            .lock()
+            .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?;
+        let hash = subject_hash(subject);
+        let identity = (
+            hash.clone(),
+            cma_documents::document_artifacts::digest(key.as_bytes()),
+        );
+        let replayed = state
+            .keys
+            .get(&identity)
+            .and_then(|id| state.records.get(id));
+        let active = if replayed.is_none() {
+            state
+                .records
+                .values()
+                .find(|record| record.subject_hash == hash && record.is_active())
+        } else {
+            None
+        };
+        if let Some(record) = existing_erasure_receipt(replayed, active) {
+            return Ok(record.clone());
+        }
+        let record = AccountDeletion::request(AccountDeletionId::generate(), subject.clone(), at)?;
+        state.keys.insert(identity, record.id.clone());
+        state.events.insert(
+            record.id.clone(),
+            vec![record.current_event(at, ErasureEventKind::Started)],
+        );
+        state.records.insert(record.id.clone(), record.clone());
+        Ok(record)
+    }
+    async fn active(
+        &self,
+        subject: &SubjectId,
+    ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?
+            .records
+            .values()
+            .find(|record| record.subject_hash == subject_hash(subject) && record.is_active())
+            .cloned())
+    }
+    async fn latest(
+        &self,
+        subject: &SubjectId,
+    ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?
+            .records
+            .values()
+            .filter(|record| record.subject_hash == subject_hash(subject))
+            .max_by_key(|record| {
+                (
+                    record.is_active(),
+                    record.requested_at.clone(),
+                    record.id.clone(),
+                )
+            })
+            .cloned())
+    }
+    async fn get(
+        &self,
+        id: &AccountDeletionId,
+    ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
+        Ok(self
+            .0
+            .lock()
+            .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?
+            .records
+            .get(id)
+            .cloned())
+    }
+    async fn claim_due(
+        &self,
+        holder: &str,
+        now: &str,
+        lease: Duration,
+    ) -> Result<Option<AccountDeletion>, AccountDeletionError> {
+        let mut state = self
+            .0
+            .lock()
+            .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?;
+        let Some(record) = state.records.values_mut().find(|record| record.is_due(now)) else {
+            return Ok(None);
+        };
+        record.claim(holder, now, lease)?;
+        let record = record.clone();
+        state
+            .events
+            .entry(record.id.clone())
+            .or_default()
+            .push(record.current_event(now, ErasureEventKind::Started));
+        Ok(Some(record))
+    }
+    async fn commit(
+        &self,
+        deletion: AccountDeletion,
+        events: Vec<ErasureEvent>,
+        expected_revision: u64,
+        expected_lease_token: Option<&str>,
+        checkpoint: Option<ErasureCheckpoint>,
+    ) -> Result<(), AccountDeletionError> {
+        let mut state = self
+            .0
+            .lock()
+            .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?;
+        let old = state
+            .records
+            .get(&deletion.id)
+            .ok_or(AccountDeletionError::NotFound)?;
+        match admit_erasure_revision(
+            old.revision,
+            expected_revision,
+            deletion.revision,
+            old.work.next_fence,
+            deletion.work.next_fence,
+            None,
+        ) {
+            RevisionAdmission::Allowed => {}
+            RevisionAdmission::Conflict => return Err(AccountDeletionError::Conflict),
+            RevisionAdmission::Invalid => return Err(AccountDeletionError::Invalid),
+        }
+        if old.work.lease.as_ref().map(|lease| lease.token.as_str()) != expected_lease_token {
+            return Err(AccountDeletionError::StaleFence);
+        }
+        if let Some(lease) = &old.work.lease {
+            let observe_time = crate::now_rfc3339;
+            #[cfg(test)]
+            let observe_time = || state.commit_now.clone().unwrap_or_else(observe_time);
+            let now = observe_time();
+            let now = crate::seconds_from_rfc3339(&now).ok_or(AccountDeletionError::Invalid)?;
+            let expires_at = crate::seconds_from_rfc3339(&lease.expires_at)
+                .ok_or(AccountDeletionError::Invalid)?;
+            if old.status != AccountDeletionStatus::Running || expires_at <= now {
+                return Err(AccountDeletionError::StaleFence);
+            }
+        }
+        if let Some(lease) = &deletion.work.lease {
+            if !receipt_lease_matches(
+                expected_lease_token,
+                old.work.lease.as_ref().map(|old| old.fence),
+                Some(ReceiptLeaseIdentity {
+                    token: &lease.token,
+                    fence: lease.fence,
+                }),
+            ) {
+                return Err(AccountDeletionError::StaleFence);
+            }
+            crate::seconds_from_rfc3339(&lease.expires_at).ok_or(AccountDeletionError::Invalid)?;
+        }
+        if !deletion.event_sequence_matches(old.event_seq, &events) {
+            return Err(AccountDeletionError::Invalid);
+        }
+        if deletion.status == AccountDeletionStatus::Completed {
+            let evidence = checkpoint.as_ref().ok_or(AccountDeletionError::Invalid)?;
+            let committed_at = deletion
+                .completed_at
+                .as_deref()
+                .ok_or(AccountDeletionError::Invalid)?;
+            evidence.validate_completion(deletion.id.as_str(), committed_at)?;
+        }
+        state
+            .events
+            .entry(deletion.id.clone())
+            .or_default()
+            .extend(events);
+        if let Some(checkpoint) = checkpoint {
+            state
+                .checkpoints
+                .insert(deletion.id.clone(), (deletion.revision, checkpoint));
+        }
+        state.records.insert(deletion.id.clone(), deletion);
+        Ok(())
+    }
+
+    async fn committed(
+        &self,
+        intended: &AccountDeletion,
+        checkpoint: Option<&ErasureCheckpoint>,
+    ) -> Result<bool, AccountDeletionError> {
+        let state = self
+            .0
+            .lock()
+            .map_err(|_| AccountDeletionError::Store("memory authority poisoned".into()))?;
+        if intended.status == AccountDeletionStatus::Completed {
+            let expected = checkpoint.ok_or(AccountDeletionError::Invalid)?;
+            let committed_at = intended
+                .completed_at
+                .as_deref()
+                .ok_or(AccountDeletionError::Invalid)?;
+            expected.validate_completion(intended.id.as_str(), committed_at)?;
+            if state.records.get(&intended.id) != Some(intended) {
+                return Ok(false);
+            }
+            let Some((revision, saved)) = state.checkpoints.get(&intended.id) else {
+                return Ok(false);
+            };
+            saved.validate_completion(intended.id.as_str(), committed_at)?;
+            return Ok(progress_readback_matches(
+                intended.revision,
+                *revision,
+                &expected.0,
+                &saved.0,
+            ));
+        }
+        Ok(state.records.get(&intended.id) == Some(intended)
+            && checkpoint.is_none_or(|checkpoint| {
+                state
+                    .checkpoints
+                    .get(&intended.id)
+                    .is_some_and(|(revision, saved)| {
+                        progress_readback_matches(
+                            intended.revision,
+                            *revision,
+                            &checkpoint.0,
+                            &saved.0,
+                        )
+                    })
+            }))
+    }
+}
+
+#[cfg(test)]
+#[path = "memory_tests.rs"]
+mod tests;

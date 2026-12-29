@@ -1,0 +1,5 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -100,1 +100,1 @@
+-    result =~= seq!["retirement_seal", "retirement_expected_debt_groups", "retirement_no_effect_proofs", "retirement_preemption"]
++    result.len() == 4

@@ -1,0 +1,7 @@
+--- a/src/sender/original_key.rs
++++ b/src/sender/original_key.rs
+@@ -203,3 +203,3 @@
+     let low = decode_key_nibble(low)?;
+-    Ok(16 * high + low)
++    Ok(16 * low + high)
+ }

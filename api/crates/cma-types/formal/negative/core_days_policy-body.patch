@@ -1,0 +1,9 @@
+--- a/src/activity/filters.rs
++++ b/src/activity/filters.rs
+@@ -107,5 +107,5 @@
+ pub fn days_policy(sec: u64, nano: u32) -> Option<u32> {
+     let days = sec / 86_400;
+-    if nano == 0 && days != 0 && days <= u64::from(u32::MAX) && days * 86_400 == sec {
++    if nano == 1 && days != 0 && days <= u64::from(u32::MAX) && days * 86_400 == sec {
+         Some(days as u32)
+     } else {

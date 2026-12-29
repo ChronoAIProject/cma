@@ -1,6 +1,6 @@
 //! Versioned hourly chunks of per-minute aggregates, never raw samples.
 use super::usage_reports::{ReportingStore, DB_DEADLINE};
-use cma_am_reporting::metric_rollups;
+use cma_usage::metric_rollups;
 use layer2_core::sandbox_metrics::{MetricRollup, Range, Result};
 pub(crate) use metric_rollups::{LiveReading, COLLECTION};
 use mongodb::bson::doc;

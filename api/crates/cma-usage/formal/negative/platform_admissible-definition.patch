@@ -1,0 +1,9 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -153,5 +153,5 @@
+ ) -> bool {
+     match result {
+-        Ok((end, amount)) => usable_spend(ledger, policy, now, end, amount),
++        Ok((end, amount)) => adoptable_end(ledger, policy, end) && committed_rule(ledger, policy, now, Ok(amount)),
+         Err(error) => {
+             &&& !(exists|end: u64, amount: u64| #[trigger] usable_spend(ledger, policy, now, end, amount))

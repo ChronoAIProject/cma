@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -93,3 +93,3 @@
+     match closing {
+-        Some((true, watermark)) => Ok(watermark),
++        Some((false, watermark)) => Ok(watermark),
+         _ => Err(ProtocolError::EvidenceMismatch),

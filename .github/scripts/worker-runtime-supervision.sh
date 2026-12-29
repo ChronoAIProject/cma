@@ -14,7 +14,7 @@ npm install --prefix "$proof/tools" --ignore-scripts --no-audit --no-fund \
 export CMA_CODEX_TEST_BINARY="$proof/tools/node_modules/.bin/codex"
 export CMA_TEST_RUNTIME_BINARY="$repository/api/target/debug/layer4-runtime"
 export CMA_ACP_TEST_BRIDGE="$repository/api/target/debug/cma-codex-acp"
-cargo +1.96.1 build --locked --manifest-path "$repository/api/Cargo.toml" -p layer4-runtime -p cma-codex-acp \
+cargo +1.96.1 build --locked --manifest-path "$repository/api/Cargo.toml" -p cma-runtime -p cma-codex-acp \
   > "$proof/runtime-build.log" 2>&1
 node - "$repository" "$proof" <<'JS'
 const fs = require('node:fs');

@@ -1,0 +1,7 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -45,3 +45,3 @@
+ ) -> bool {
+-    retired && !runtime_retained && !home_retained && !archive_holds
++    retired && !runtime_retained && !home_retained
+ }

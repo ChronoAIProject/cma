@@ -1,0 +1,63 @@
+[package]
+name = "cma-sandbox-adapter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+http = "1"
+k8s-openapi.workspace = true
+kube.workspace = true
+tokio.workspace = true
+tower = { version = "0.5", features = ["retry"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "helper"
+role = "adapter"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify native scheduler reason text into bounded diagnostic labels in first-seen order."
+items = ["scheduling_classes"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Name the native pool API version and identify its mutations that require a single dispatch."
+items = ["native_pool_write", "NATIVE_POOL_API_VERSION"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Install native Kubernetes retry middleware and preserve single dispatch for guarded Creates and native pool mutations."
+items = ["native_retry_layer", "NativeRetry", "SingleCreateDispatch"]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep neutral adapter contracts, Kubernetes client configuration, Create request construction and runtime execution with their owners. Return fixed labels so diagnostics carry no raw scheduler text."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "The existing native provider implementation owns direct use during the extraction."
+crates = ["layer3-adapter"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use for native Pod placement diagnostics and native pool write classification before cloning requests."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use layer3-adapter for the sandbox port or layer2-core for domain policy."
+instead = ["layer3-adapter", "layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use cma-sandbox-contract for neutral sandbox values and cma-runtime-wire for supervisor messages."
+instead = ["cma-sandbox-contract", "cma-runtime-wire"]

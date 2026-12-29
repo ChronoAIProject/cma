@@ -1,0 +1,6 @@
+--- a/src/scheduling.rs
++++ b/src/scheduling.rs
+@@ -36,2 +36,3 @@
+     }
++    reported.push(class);
+     reported.push(class);

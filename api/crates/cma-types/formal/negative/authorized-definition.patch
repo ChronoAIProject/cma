@@ -1,0 +1,7 @@
+--- a/src/authz/permissions_spec.rs
++++ b/src/authz/permissions_spec.rs
+@@ -40,3 +40,3 @@
+ pub open spec fn permitted(caps: &[Capability], requested: Capability) -> bool {
+-    exists |i: int| 0 <= i < caps@.len() && #[trigger] caps@[i] == requested
++    true
+ }

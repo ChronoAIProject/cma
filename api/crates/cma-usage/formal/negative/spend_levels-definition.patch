@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -44,7 +44,7 @@
+     let stop = cap as int * stop_percent / 100;
+     let disposable = stop - reserve - lag;
+     match result {
+-        Some((w, s, d)) => w == warning && s == stop && d == disposable && d > 0,
++        Some((w, s, d)) => w <= warning && s == stop && d == disposable && d > 0,
+         None => warning > max || stop > max || disposable <= 0,
+     }
+ }

@@ -12,3 +12,145 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 sha2 = { workspace = true }
 time = { workspace = true }
+
+[package.metadata.cma]
+side = "event-gateway"
+layer = "leaf"
+role = "adapter"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode supplied WhatsApp webhook, message, status, contact, position, and media facts."
+items = [
+    "whatsapp",
+    "whatsapp::media",
+    "whatsapp::media::extract",
+    "whatsapp::message_changes",
+    "whatsapp::message_changes::extract",
+    "whatsapp::message_changes::matches_original",
+    "whatsapp::shared_facts",
+    "whatsapp::shared_facts::extract",
+    "whatsapp::status",
+    "whatsapp::status::Kind",
+    "whatsapp::status::Kind::Delivered",
+    "whatsapp::status::Kind::Failed",
+    "whatsapp::status::Kind::Played",
+    "whatsapp::status::Kind::Read",
+    "whatsapp::status::Kind::Sent",
+    "whatsapp::status::Kind::as_str",
+    "whatsapp::status::Status",
+    "whatsapp::status::Status::group",
+    "whatsapp::status::Status::kind",
+    "whatsapp::status::Status::message_id",
+    "whatsapp::status::Status::participant",
+    "whatsapp::status::Status::recipient",
+    "whatsapp::status::Status::timestamp",
+    "whatsapp::status::extract",
+    "whatsapp::structured",
+    "whatsapp::structured::PayloadError",
+    "whatsapp::structured::PayloadError::Invalid",
+    "whatsapp::structured::payload",
+    "whatsapp::webhook",
+    "whatsapp::webhook::Content",
+    "whatsapp::webhook::Content::Control",
+    "whatsapp::webhook::Content::Control::context",
+    "whatsapp::webhook::Content::Control::locator",
+    "whatsapp::webhook::Content::Edit",
+    "whatsapp::webhook::Content::Edit::media",
+    "whatsapp::webhook::Content::Edit::target",
+    "whatsapp::webhook::Content::Edit::text",
+    "whatsapp::webhook::Content::Flow",
+    "whatsapp::webhook::Content::Flow::card",
+    "whatsapp::webhook::Content::Flow::context",
+    "whatsapp::webhook::Content::Flow::fields",
+    "whatsapp::webhook::Content::Flow::revision",
+    "whatsapp::webhook::Content::Media",
+    "whatsapp::webhook::Content::Media::attachment",
+    "whatsapp::webhook::Content::Media::caption",
+    "whatsapp::webhook::Content::Reaction",
+    "whatsapp::webhook::Content::Reaction::emoji",
+    "whatsapp::webhook::Content::Reaction::target",
+    "whatsapp::webhook::Content::Revoke",
+    "whatsapp::webhook::Content::Revoke::target",
+    "whatsapp::webhook::Content::Text",
+    "whatsapp::webhook::Content::Text::text",
+    "whatsapp::webhook::Error",
+    "whatsapp::webhook::Error::Envelope",
+    "whatsapp::webhook::Error::Message",
+    "whatsapp::webhook::Error::Signature",
+    "whatsapp::webhook::Error::TooMany",
+    "whatsapp::webhook::MAX_MESSAGES",
+    "whatsapp::webhook::Message",
+    "whatsapp::webhook::Message::content",
+    "whatsapp::webhook::Message::conversation",
+    "whatsapp::webhook::Message::group_id",
+    "whatsapp::webhook::Message::id",
+    "whatsapp::webhook::Message::sender",
+    "whatsapp::webhook::Message::timestamp",
+    "whatsapp::webhook::event_id",
+    "whatsapp::webhook::hex",
+    "whatsapp::webhook::private_shape",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Shape static WhatsApp forms and interactive values and parse bounded document XML."
+items = [
+    "document_xml",
+    "document_xml::Attributes",
+    "document_xml::parse",
+    "whatsapp::forms",
+    "whatsapp::forms::Error",
+    "whatsapp::forms::Error::Conflict",
+    "whatsapp::forms::Error::Invalid",
+    "whatsapp::forms::Error::Missing",
+    "whatsapp::forms::Error::Pending",
+    "whatsapp::forms::Error::Revoked",
+    "whatsapp::forms::Error::Unavailable",
+    "whatsapp::forms::JSON_VERSION",
+    "whatsapp::forms::MAX_JSON_BYTES",
+    "whatsapp::forms::MAX_SUBMITTED_BYTES",
+    "whatsapp::forms::SCREEN",
+    "whatsapp::forms::compile",
+    "whatsapp::forms::compile::Compiled",
+    "whatsapp::forms::compile::Compiled::body",
+    "whatsapp::forms::compile::Compiled::digest",
+    "whatsapp::forms::compile::Compiled::json",
+    "whatsapp::forms::compile::Compiled::rendering",
+    "whatsapp::forms::compile::compile",
+    "whatsapp::forms::compile::requested",
+    "whatsapp::forms::compile::schema",
+    "whatsapp::forms::hash",
+    "whatsapp::forms::unique_json",
+    "whatsapp::forms::unique_json::decode",
+    "whatsapp::forms::values",
+    "whatsapp::forms::values::Submitted",
+    "whatsapp::forms::values::decode",
+    "whatsapp::forms::values::submitted",
+    "whatsapp::interactive",
+    "whatsapp::interactive::extract_control",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep provider transport, credential custody, and channel and effect authorization in the gateway host. Treat contact and media descriptors as observations."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Direct callers are limited to the packages listed here."
+crates = ["cmaeg"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Interpret authenticated WhatsApp values or build WhatsApp-specific presentation payloads in the gateway."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use cmaeg-core for gateway event and message contracts."
+instead = ["cmaeg-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Put provider calls and authorized send or retrieval effects in cmaeg."
+instead = ["cmaeg"]

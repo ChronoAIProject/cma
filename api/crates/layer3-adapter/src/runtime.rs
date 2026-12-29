@@ -1,13 +1,13 @@
+use std::borrow::Borrow;
 use std::collections::BTreeMap;
 
-use crate::GithubRepositoryScope;
-use serde::{Deserialize, Serialize};
+pub use cma_runtime_wire::runtime::{
+    CommandReceipt, GithubCredentialRoute, PlatformServiceRoute, RuntimeCredential, RuntimeImage,
+    DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES, DEFAULT_COMMAND_TIMEOUT_SECONDS, DEFAULT_HOME_DIRECTORY,
+    DEFAULT_SUPERVISOR_PROGRAM, DEFAULT_TOTAL_TIMEOUT_SECONDS,
+};
 
-pub const DEFAULT_HOME_DIRECTORY: &str = "/home/cma";
-pub const DEFAULT_SUPERVISOR_PROGRAM: &str = "/usr/local/bin/layer4-runtime";
-pub const DEFAULT_COMMAND_TIMEOUT_SECONDS: u64 = 600;
-pub const DEFAULT_TOTAL_TIMEOUT_SECONDS: u64 = 1_800;
-pub const DEFAULT_COMMAND_OUTPUT_LIMIT_BYTES: u32 = 32 * 1024;
+use serde::{Deserialize, Serialize};
 
 /// Provider-owned opaque runtime address.
 #[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -33,46 +33,20 @@ impl RuntimeHandle {
     }
 }
 
-/// Provider lifecycle state observed without assuming a closed provider enum.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeLifecycle {
-    pub state: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reason: Option<String>,
-}
-
-impl RuntimeLifecycle {
-    pub fn is_running(&self) -> bool {
-        self.state.eq_ignore_ascii_case("running")
+impl Borrow<String> for RuntimeHandle {
+    // formal: no decision — Borrow the exact opaque runtime address.
+    fn borrow(&self) -> &String {
+        &self.0
     }
 }
 
-/// An image reference and the labels resolved from its manifest.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeImage {
-    pub uri: String,
-    #[serde(default)]
-    pub labels: BTreeMap<String, String>,
-}
+pub use cma_sandbox_contract::runtime::{
+    RuntimeLifecycle, RuntimeTermination, RuntimeTransitionAction, SandboxCapacity,
+};
 
-/// Numeric provider reservation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SandboxCapacity {
-    pub cpu_millis: u32,
-    pub memory_mib: u32,
-}
-
-impl Default for SandboxCapacity {
-    fn default() -> Self {
-        Self {
-            cpu_millis: 1_000,
-            memory_mib: 1_024,
-        }
-    }
-}
+pub type RuntimeObservation = cma_sandbox_contract::runtime::RuntimeObservation<RuntimeHandle>;
+pub type RuntimeTransitionPermit =
+    cma_sandbox_contract::runtime::RuntimeTransitionPermit<RuntimeHandle>;
 
 /// Everything needed to provision one sandbox, excluding credentials.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -205,149 +179,11 @@ pub trait RetainedRuntimeAuthority: Send + Sync {
     async fn revalidate(&self) -> crate::Result<()>;
 }
 
-/// Physical transition authorized by a recorded lifecycle operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum RuntimeTransitionAction {
-    Suspend,
-    Resume,
-}
-
-/// Original provider write preconditions. Persist this permit before dispatch
-/// and reuse its resource version on every attempt for this operation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeTransitionPermit {
-    pub runtime: RuntimeHandle,
-    pub generation: u64,
-    pub controller_uid: String,
-    pub resource_version: String,
-    pub operation_id: String,
-    pub action: RuntimeTransitionAction,
-}
-
-/// Complete non-secret identity observed for one provider runtime.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RuntimeObservation {
-    pub sandbox_id: String,
-    pub generation: u64,
-    pub handle: RuntimeHandle,
-    /// URL-safe base64 encoding of the SHA-256 image-reference digest.
-    pub image_sha256: String,
-    pub spec_fingerprint: String,
-    pub runtime_contract: String,
-    pub lifecycle: RuntimeLifecycle,
-}
-
 /// Provider and process observations collected within one adoption operation.
 /// This contains observations, never reusable dispatch authority.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RuntimeInspection {
-    pub observation: RuntimeObservation,
-    pub status: Option<crate::RuntimeStatus>,
-}
-
-/// Non-secret proof that one command completed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CommandReceipt {
-    pub index: u32,
-    pub exit_code: i32,
-    pub stdout_sha256: String,
-    pub stderr_sha256: String,
-}
+pub type RuntimeInspection =
+    cma_sandbox_contract::runtime::RuntimeInspection<RuntimeHandle, crate::RuntimeStatus>;
 
 #[cfg(test)]
 #[path = "runtime_tests.rs"]
 mod tests;
-
-/// Opaque credential bytes. Debug output is always redacted.
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct RuntimeCredential(String);
-
-impl RuntimeCredential {
-    pub fn new(value: impl Into<String>) -> Self {
-        Self(value.into())
-    }
-
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Debug for RuntimeCredential {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("RuntimeCredential(<redacted>)")
-    }
-}
-
-impl From<String> for RuntimeCredential {
-    fn from(value: String) -> Self {
-        Self::new(value)
-    }
-}
-
-impl From<&str> for RuntimeCredential {
-    fn from(value: &str) -> Self {
-        Self::new(value)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GithubCredentialRoute {
-    pub service_id: String,
-    pub catalog_id: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub other_services: Vec<PlatformServiceRoute>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub repository_scope: Option<GithubRepositoryScope>,
-}
-
-impl GithubCredentialRoute {
-    pub fn is_valid(&self) -> bool {
-        valid_proxy_selector(&self.service_id)
-            && valid_proxy_selector(&self.catalog_id)
-            && self
-                .repository_scope
-                .as_ref()
-                .is_none_or(|scope| scope.is_valid(&self.service_id))
-            && self.other_services.len() <= 32
-            && self.other_services.iter().all(|service| {
-                valid_proxy_selector(&service.service_id)
-                    && valid_proxy_selector(&service.slug)
-                    && service.service_id != self.service_id
-                    && service.slug != "api-github"
-                    && service
-                        .catalog_id
-                        .as_ref()
-                        .is_none_or(|id| valid_proxy_selector(id) && id != &self.catalog_id)
-            })
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PlatformServiceRoute {
-    pub service_id: String,
-    pub slug: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub catalog_id: Option<String>,
-}
-
-fn valid_proxy_selector(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-}
-
-/// Exact provider evidence from a terminated runtime incarnation, when available.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RuntimeTermination {
-    pub out_of_memory: bool,
-    pub finished_at: String,
-}

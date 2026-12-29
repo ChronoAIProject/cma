@@ -139,27 +139,26 @@ impl Runner {
 
     /// A majority-completed attempt is immutable. A later, different manifest may
     /// own the service lock while a startup observer checks the earlier schema.
+    // formal: core — Decode the typed lock fields for observing a completed attempt. | claim_order::observes_completed_lease
     fn completion_consistent(&self, lock: &Document, manifest: Manifest, fence: i64) -> bool {
-        let Ok(current_fence) = lock.get_i64("fence") else {
-            return false;
+        use crate::claim_order::{observes_completed_lease, CompletionLock};
+
+        let active = match lock.get("active") {
+            Some(Bson::Null) => CompletionLock::Idle {
+                holder_empty: lock.get_str("holder").ok() == Some(""),
+                no_pending_effect: lock.get_bool("pending").ok() == Some(false),
+            },
+            Some(Bson::String(active)) => CompletionLock::Active {
+                different_manifest: active != manifest.id,
+                checksum_matches: self.manifest(active).is_ok_and(|next| {
+                    lock.get_str("checksum").ok() == Some(next.checksum().as_str())
+                }),
+                has_holder: lock
+                    .get_str("holder")
+                    .is_ok_and(|holder| !holder.is_empty()),
+            },
+            _ => CompletionLock::Invalid,
         };
-        if current_fence < fence {
-            return false;
-        }
-        if lock.get("active") == Some(&Bson::Null) {
-            return lock.get_str("holder").ok() == Some("")
-                && lock.get_bool("pending").ok() == Some(false);
-        }
-        let Ok(active) = lock.get_str("active") else {
-            return false;
-        };
-        current_fence > fence
-            && active != manifest.id
-            && self
-                .manifest(active)
-                .is_ok_and(|next| lock.get_str("checksum").ok() == Some(next.checksum().as_str()))
-            && lock
-                .get_str("holder")
-                .is_ok_and(|holder| !holder.is_empty())
+        observes_completed_lease(lock.get_i64("fence").ok(), fence, active)
     }
 }

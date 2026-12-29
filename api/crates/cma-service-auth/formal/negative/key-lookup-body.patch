@@ -1,0 +1,7 @@
+--- a/src/signing_keys/lookup.rs
++++ b/src/signing_keys/lookup.rs
+@@ -30,3 +30,3 @@
+         (None, _, _) => Lookup::StartRefresh,
+-        (Some(_), Some(_), _) => Lookup::UnknownKey,
++        (Some(_), Some(_), _) => Lookup::Throttled,
+         (Some(gate), None, Some(error)) => Lookup::Cooldown(error, gate),

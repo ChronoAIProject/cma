@@ -1,0 +1,8 @@
+--- a/src/receiver_settlement.rs
++++ b/src/receiver_settlement.rs
+@@ -32,3 +32,4 @@
+         match self {
+-            Self::Deadline | Self::Unavailable => true,
++            Self::Deadline => true,
++            Self::Unavailable => false,
+             Self::IncompatibleProtocol

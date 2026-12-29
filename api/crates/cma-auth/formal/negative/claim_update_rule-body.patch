@@ -1,0 +1,5 @@
+--- a/src/credential_claims.rs
++++ b/src/credential_claims.rs
+@@ -163,1 +163,1 @@
+-    updated
++    updated ^ 1u32

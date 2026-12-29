@@ -1,0 +1,7 @@
+--- a/src/store_policy.rs
++++ b/src/store_policy.rs
+@@ -88,3 +88,3 @@
+ ) -> ReceiptHeader<I> {
+-    if schema != Some(expected) {
++    if schema != Some(expected) && id.is_some() {
+         return ReceiptHeader::UnsupportedSchema;

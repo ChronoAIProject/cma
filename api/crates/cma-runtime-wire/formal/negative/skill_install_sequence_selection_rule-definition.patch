@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install_selection_spec.rs
++++ b/src/agent_skill_install_selection_spec.rs
+@@ -13,3 +13,3 @@
+ pub open spec fn skill_install_sequence_selection_rule(sequence: Option<u64>, result: u64) -> bool {
+-    (sequence.is_none() && result == 0) || sequence == Some(result)
++    (sequence.is_none() && result == 1) || sequence == Some(result)
+ }

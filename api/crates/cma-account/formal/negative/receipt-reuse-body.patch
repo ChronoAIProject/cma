@@ -1,0 +1,7 @@
+--- a/src/store_policy.rs
++++ b/src/store_policy.rs
+@@ -68,3 +68,3 @@
+     match replayed {
+-        Some(receipt) => Some(receipt),
++        Some(_) => active,
+         None => active,

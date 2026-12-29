@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -216,3 +216,3 @@
+ pub fn read_idempotent_body(is_json: bool, has_key: bool) -> bool {
+-    is_json || has_key
++    is_json && has_key
+ }

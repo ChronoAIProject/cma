@@ -1,0 +1,7 @@
+--- a/src/stale_turn_image_spec.rs
++++ b/src/stale_turn_image_spec.rs
+@@ -34,3 +34,3 @@
+ pub open spec fn contains_image_field_rule(bytes: Seq<u8>, check: &FieldMatch<'_>) -> bool {
+-    exists |lo: int, hi: int| #[trigger] image_field(bytes, lo, hi)
++    exists |lo: int, hi: int| #[trigger] image_field(bytes, lo, hi) && lo == 0
+         && image_field_matches(bytes.subrange(lo, hi), check)

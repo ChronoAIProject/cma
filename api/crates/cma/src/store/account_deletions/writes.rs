@@ -3,6 +3,11 @@ use crate::store::sandbox_mongo::{
     commit_transaction, is_transient, start_transaction, CommitOutcome,
 };
 use crate::store::transaction_terminal::GuardedTerminal as _;
+use cma_account::erasure::{
+    admit_erasure_revision, completion_readback_matches, progress_readback_matches,
+    RevisionAdmission,
+};
+use cma_account::store_policy::{receipt_lease_matches, ReceiptLeaseIdentity};
 
 pub(super) async fn claim_due(
     store: &MongoAccountDeletionStore,
@@ -140,17 +145,21 @@ async fn once(
         .ok_or(AttemptError::Domain(AccountDeletionError::NotFound))?;
     let old = read_record(row.clone()).map_err(AttemptError::Domain)?;
     let claimed = claim_at.is_some();
-    let expected_next = old
-        .work
-        .next_fence
-        .checked_add(u64::from(claimed))
-        .ok_or(AttemptError::Domain(AccountDeletionError::Invalid))?;
-    if old.revision != expected
-        || deletion.revision <= expected
-        || deletion.work.next_fence != expected_next
-        || claim_at.is_some_and(|at| !old.is_due(at))
-    {
-        return Err(AttemptError::Domain(AccountDeletionError::Conflict));
+    match admit_erasure_revision(
+        old.revision,
+        expected,
+        deletion.revision,
+        old.work.next_fence,
+        deletion.work.next_fence,
+        claim_at.map(|at| old.is_due(at)),
+    ) {
+        RevisionAdmission::Allowed => {}
+        RevisionAdmission::Conflict => {
+            return Err(AttemptError::Domain(AccountDeletionError::Conflict));
+        }
+        RevisionAdmission::Invalid => {
+            return Err(AttemptError::Domain(AccountDeletionError::Invalid));
+        }
     }
     let old_lease_token = old.work.lease.as_ref().map(|lease| lease.token.as_str());
     if !claimed && old_lease_token != expected_lease_token {
@@ -171,22 +180,22 @@ async fn once(
         return Err(AttemptError::Domain(AccountDeletionError::StaleFence));
     }
     if !claimed
-        && deletion.work.lease.as_ref().is_some_and(|lease| {
-            Some(lease.token.as_str()) != expected_lease_token
-                || old
-                    .work
-                    .lease
-                    .as_ref()
-                    .is_none_or(|old| old.fence != lease.fence)
-        })
+        && !receipt_lease_matches(
+            expected_lease_token,
+            old.work.lease.as_ref().map(|old| old.fence),
+            deletion
+                .work
+                .lease
+                .as_ref()
+                .map(|lease| ReceiptLeaseIdentity {
+                    token: &lease.token,
+                    fence: lease.fence,
+                }),
+        )
     {
         return Err(AttemptError::Domain(AccountDeletionError::StaleFence));
     }
-    if old.event_seq.checked_add(events.len() as u64) != Some(deletion.event_seq)
-        || events.iter().enumerate().any(|(index, event)| {
-            event.deletion_id != deletion.id || event.seq != old.event_seq + index as u64 + 1
-        })
-    {
+    if !deletion.event_sequence_matches(old.event_seq, events) {
         return Err(AttemptError::Domain(AccountDeletionError::Invalid));
     }
     let keys = records::request_keys(&row).map_err(AttemptError::Domain)?;
@@ -379,13 +388,23 @@ pub(super) async fn committed(
         {
             return Err(AccountDeletionError::Invalid);
         }
-        return Ok(saved == checkpoint.0 && committed == intended_at);
+        return Ok(completion_readback_matches(
+            intended_at,
+            committed,
+            &checkpoint.0,
+            saved,
+        ));
     }
     let revision = row
         .get_i64("receipt_revision")
         .map_err(|_| AccountDeletionError::Invalid)?;
     let revision = u64::try_from(revision).map_err(|_| AccountDeletionError::Invalid)?;
-    Ok(saved == checkpoint.0 && revision == intended.revision)
+    Ok(progress_readback_matches(
+        intended.revision,
+        revision,
+        &checkpoint.0,
+        saved,
+    ))
 }
 enum AttemptError {
     Domain(AccountDeletionError),

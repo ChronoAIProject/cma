@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -1050,3 +1050,3 @@
+     &&& state is Published ==> result@ == "published"@
+-    &&& state is DeletePending ==> result@ == "delete_pending"@
++    &&& state is DeletePending ==> result@ == "settled"@
+     &&& state is Settled ==> result@ == "settled"@

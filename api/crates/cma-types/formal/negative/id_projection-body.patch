@@ -1,0 +1,9 @@
+--- a/src/resource_access/share_links.rs
++++ b/src/resource_access/share_links.rs
+@@ -225,5 +225,5 @@
+     IdFacts {
+         bytes: text.as_bytes(),
+-        trimmed: crate::text::trimmed_byte_len(text),
++        trimmed: text.as_bytes().len(),
+     }
+ }

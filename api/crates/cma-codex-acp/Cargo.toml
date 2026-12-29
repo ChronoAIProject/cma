@@ -16,3 +16,97 @@ sha2 = { workspace = true }
 tokio = { workspace = true, features = ["fs", "io-std"] }
 url = { workspace = true }
 uuid = { workspace = true }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "runtime"
+layer = "runtime-bridge"
+role = "executable"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Run the Codex ACP bridge over standard input and output. Keep numeric and string request IDs distinct in provider messages and project the exact text of string IDs for prompt dispatch."
+items = ["RpcId", "RpcId::Int", "RpcId::Int::0", "RpcId::Str", "RpcId::Str::0", "RpcId::as_str"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Check the challenge carried by an open-completion read or current request before the bridge reads its completion records."
+items = ["is_valid_open_completion_challenge", "is_valid_server_name", "valid_binding_servers", "is_valid_digest", "is_valid_dispatch_key", "is_valid_receipt"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify a decoded frame by its optional typed ID and string method."
+items = [
+    "classify_message", "MessageKind", "MessageKind::MissingIdAndMethod",
+    "MessageKind::Notification", "MessageKind::Notification::0",
+    "MessageKind::Request", "MessageKind::Request::0", "MessageKind::Request::1",
+    "MessageKind::Response", "MessageKind::Response::0",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Route provider notifications by the active turn and bound the pending output buffer."
+items = [
+    "buffered_frame_fits", "matches_bound_turn", "route_prompt_frame", "PromptBufferBytes", "PromptBufferBytes::empty",
+    "PromptBufferBytes::admit_frame", "PromptRoute",
+    "PromptRoute::Buffer", "PromptRoute::Drop", "PromptRoute::Forward",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Translate the selected ACP permission into its native decision."
+items = ["translate_permission_selection"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Plan native session open evidence, fallback history reads and replay for the bridge."
+items = [
+    "needs_history_read", "plan_native_open", "NativeOpenPlan", "NativeOpenPlan::Invalidate",
+    "NativeOpenPlan::Count", "NativeOpenPlan::Count::0", "OpenKind", "OpenKind::New", "OpenKind::Load",
+    "OpenKind::Resume", "PendingOpen", "PendingOpen::kind", "PendingOpen::thread_id",
+    "PendingOpen::native_calls", "PendingOpen::invalid", "PendingOpen::binding", "PendingOpen::carried",
+    "queued_session_valid", "record_workspace_matches", "SessionVersion", "SessionVersion::generation", "SessionVersion::instance",
+    "plan_session_history", "SessionHistory", "SessionHistory::thread", "SessionHistory::replay",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Translate ACP permission and confinement presets into native policies."
+items = [
+    "ModePreset", "ModePreset::ReadOnly", "ModePreset::Auto", "ModePreset::FullAccess",
+    "ModePreset::AgentFullAccess", "ModePreset::from_id", "ModePreset::id",
+    "ModePreset::approval_policy", "ModePreset::sandbox_mode", "ModePreset::sandbox_policy",
+    "mode_from_native_policy",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Admit a stop for the bound native turn and preserve its first receipt."
+items = ["plan_stop", "StopPlan", "StopPlan::Hold", "StopPlan::Pending", "StopPlan::Dispatch", "StopPlan::Dispatch::0",
+    "matching_fence", "FenceTarget", "FenceTarget::turn", "FenceTarget::incarnation", "FenceTarget::sequence"]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep durable Agent Manager admission and ownership, supervisor home lifecycle, and service configuration outside the bridge."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "The bridge binary and package tests use its library. No other workspace package may import it."
+crates = []
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Launch the bridge as a process for a selected Codex Agent through the provider process plan. Exchange conversation, prompt, steering, cancellation, and permission messages through ACP."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use layer3-adapter for the provider process plan and cma-runtime for process supervision."
+instead = ["layer3-adapter", "cma-runtime"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Put durable Agent operations and ownership decisions in the core domain."
+instead = ["layer2-core"]

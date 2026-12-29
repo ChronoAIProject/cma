@@ -1,0 +1,7 @@
+--- a/src/claim_order.rs
++++ b/src/claim_order.rs
+@@ -13,3 +13,3 @@
+         let manifest = manifests[index];
+-        if manifest.id == id {
++        if manifest.id != id {
+             return Ok(manifest);

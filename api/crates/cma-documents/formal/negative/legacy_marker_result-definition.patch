@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -783,3 +783,3 @@
+ pub open spec fn legacy_marker_result(matches: bool, fenced: bool, result: bool) -> bool {
+-    result == (!fenced && matches)
++    result == (matches)
+ }

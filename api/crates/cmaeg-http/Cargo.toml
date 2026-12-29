@@ -15,3 +15,198 @@ utoipa = { workspace = true }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 reqwest = { workspace = true }
 ring = { workspace = true }
+
+[package.metadata.cma]
+side = "event-gateway"
+layer = "http"
+role = "adapter"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Render gateway HTTP problem responses, failure stages, management responses, documentation, and discovery links."
+items = [
+    "http",
+    "http::docs",
+    "http::docs::router",
+    "http::docs::router_with_base",
+    "http::failure",
+    "http::failure::FailureStage",
+    "http::failure::FailureStage::CallbackTimeout",
+    "http::failure::FailureStage::ChannelOperation",
+    "http::failure::FailureStage::ChannelProvider",
+    "http::failure::FailureStage::ChannelRecord",
+    "http::failure::FailureStage::CreatorAuthentication",
+    "http::failure::FailureStage::IngressCapacity",
+    "http::failure::FailureStage::IntakeDisabled",
+    "http::failure::FailureStage::NativeLarkAdmission",
+    "http::failure::FailureStage::NativeLarkAuthentication",
+    "http::failure::FailureStage::NativeLarkControlAdmission",
+    "http::failure::FailureStage::NativeLarkReadStatus",
+    "http::failure::FailureStage::NativeLarkSource",
+    "http::failure::FailureStage::Panic",
+    "http::failure::FailureStage::RequestValidation",
+    "http::failure::FailureStage::as_str",
+    "http::failure::FailureStage::response",
+    "http::management",
+    "http::management::failure_response",
+    "http::management::test_channel",
+    "http::problems",
+    "http::problems::PROTOCOL_HEADER",
+    "http::problems::PROTOCOL_VERSION",
+    "http::problems::no_store",
+    "http::problems::problem",
+    "http::problems::problem_document",
+    "http::problems::protocol_response",
+    "http::problems::with_protocol_headers",
+    "http::public_urls",
+    "http::public_urls::router",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Shape connection views, HTML text, public channel schemas, and relay capability projections."
+items = [
+    "http::connections_ui",
+    "http::connections_ui::ConnectionChoices",
+    "http::connections_ui::ConnectionChoices::csrf_token",
+    "http::connections_ui::ConnectionChoices::error",
+    "http::connections_ui::ConnectionChoices::form_action",
+    "http::connections_ui::ConnectionChoices::management",
+    "http::connections_ui::ConnectionChoices::managers",
+    "http::connections_ui::ConnectionChoices::registration_help",
+    "http::connections_ui::ConnectionChoices::selected",
+    "http::connections_ui::ConnectionMethod",
+    "http::connections_ui::ConnectionMethod::Create",
+    "http::connections_ui::ConnectionMethod::Existing",
+    "http::connections_ui::ConnectionRetry",
+    "http::connections_ui::ConnectionRetry::csrf_token",
+    "http::connections_ui::ConnectionRetry::form_action",
+    "http::connections_ui::ConnectionSetupPage",
+    "http::connections_ui::ConnectionSetupPage::owner_label",
+    "http::connections_ui::ConnectionSetupPage::platform_label",
+    "http::connections_ui::ConnectionSetupPage::state",
+    "http::connections_ui::ConnectionSetupState",
+    "http::connections_ui::ConnectionSetupState::AwaitingPlatform",
+    "http::connections_ui::ConnectionSetupState::AwaitingPlatform::action",
+    "http::connections_ui::ConnectionSetupState::AwaitingPlatform::message",
+    "http::connections_ui::ConnectionSetupState::AwaitingPlatform::refresh_path",
+    "http::connections_ui::ConnectionSetupState::AwaitingPlatform::retry",
+    "http::connections_ui::ConnectionSetupState::Choose",
+    "http::connections_ui::ConnectionSetupState::Choose::0",
+    "http::connections_ui::ConnectionSetupState::Complete",
+    "http::connections_ui::ConnectionSetupState::Complete::action",
+    "http::connections_ui::ConnectionSetupState::Complete::connection_label",
+    "http::connections_ui::ConnectionSetupState::Expired",
+    "http::connections_ui::ConnectionSetupState::Expired::restart",
+    "http::connections_ui::ManagementChoice",
+    "http::connections_ui::ManagementChoice::enable_link",
+    "http::connections_ui::ManagementChoice::instructions",
+    "http::connections_ui::ManagerChoice",
+    "http::connections_ui::ManagerChoice::connection_ref",
+    "http::connections_ui::ManagerChoice::label",
+    "http::connections_ui::PageLink",
+    "http::connections_ui::PageLink::href",
+    "http::connections_ui::PageLink::label",
+    "http::connections_ui::RenderError",
+    "http::connections_ui::RenderError::InvalidAction",
+    "http::connections_ui::RenderError::InvalidLink",
+    "http::connections_ui::RenderError::MissingCsrf",
+    "http::connections_ui::render",
+    "http::html",
+    "http::html::escape",
+    "http::relay_capabilities",
+    "http::relay_capabilities::RelayAuthoringCapabilities",
+    "http::relay_capabilities::RelayAuthoringCapabilities::custom_durable_execution_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::dynamic_sources_writes_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::lark_message_effects_writes_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::lark_resource_writes_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::multi_consumer_writes_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_bot_mentions_writes_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_discord_auto_activation_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_discord_capacity",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_discord_conversation_history_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_discord_forwards_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_discord_reactions_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_discord_rich_content_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_discord_thread_history_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_discord_thread_lifecycle_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_discord_writes_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_lark_controls_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_lark_conversation_history_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_lark_forms_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_lark_intake_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_lark_writes_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_media_writes_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_telegram_general_topic_lifecycle_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_telegram_member_joins_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_telegram_message_events_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_telegram_topic_creation_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_telegram_topic_lifecycle_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_whatsapp_auto_activation_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_whatsapp_flow_writes_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_whatsapp_forms_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_whatsapp_groups_writes_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_whatsapp_message_events_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::native_whatsapp_writes_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::outbound_messages_writes_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::platforms",
+    "http::relay_capabilities::RelayAuthoringCapabilities::relay_raw_verification_writes_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::relay_telegram_member_joins_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::response_recovery_providers",
+    "http::relay_capabilities::RelayAuthoringCapabilities::routed_custom_sync_enabled",
+    "http::relay_capabilities::RelayAuthoringCapabilities::thread_contract_writes_enabled",
+    "http::relay_capabilities::RelayPlatformCapability",
+    "http::relay_capabilities::RelayPlatformCapability::id",
+    "http::relay_capabilities::RelayPlatformCapability::label",
+    "http::relay_capabilities::RelayPlatformCapability::verification_modes",
+    "http::relay_capabilities::RelayVerificationCapability",
+    "http::relay_capabilities::RelayVerificationCapability::id",
+    "http::relay_capabilities::RelayVerificationCapability::writes_enabled",
+    "http::relay_capabilities::platforms",
+    "http::schema",
+    "http::schema::PublicChannelDefinition",
+    "http::schema::PublicChannelDefinition::connection_ref",
+    "http::schema::PublicChannelDefinition::created_at",
+    "http::schema::PublicChannelDefinition::creation",
+    "http::schema::PublicChannelDefinition::durable_custom_execution",
+    "http::schema::PublicChannelDefinition::name",
+    "http::schema::PublicChannelDefinition::new",
+    "http::schema::PublicChannelDefinition::owner",
+    "http::schema::PublicChannelDefinition::partition",
+    "http::schema::PublicChannelDefinition::profile",
+    "http::schema::PublicChannelDefinition::profile_digest",
+    "http::schema::PublicChannelDefinition::provider",
+    "http::schema::PublicChannelDefinition::record_id",
+    "http::schema::PublicChannelDefinition::reply",
+    "http::schema::PublicChannelDefinition::routing",
+    "http::schema::PublicChannelDefinition::schema_version",
+    "http::schema::PublicChannelDefinition::secrets",
+    "http::schema::PublicChannelDefinition::sources",
+    "http::schema::PublicChannelDefinition::version",
+    "http::schema::PublicSecrets",
+    "http::schema::PublicSecrets::agent_key_hash",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Leave authorization, channel mutation, persistence, and delivery execution with the owning service and domain rules."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Direct callers are limited to the packages listed here."
+crates = ["cmaeg"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Project admitted Event Gateway operations or public gateway capabilities through its HTTP interface."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use layer1-public for Agent Manager HTTP behavior and cmaeg-core for gateway protocol values."
+instead = ["layer1-public", "cmaeg-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Put channel and delivery decisions in cmaeg-engine and service composition in cmaeg."
+instead = ["cmaeg-engine", "cmaeg"]

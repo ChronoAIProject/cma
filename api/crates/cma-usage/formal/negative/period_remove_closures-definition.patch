@@ -1,0 +1,8 @@
+--- a/src/budget/period_spec.rs
++++ b/src/budget/period_spec.rs
+@@ -391,4 +391,4 @@
+
+ pub open spec fn removed_closures_rule(prior: Seq<Closure>, current: Seq<Closure>, reason: ClosureReason) -> bool {
+-    current =~= without_reason(prior, reason)
++    current.len() <= without_reason(prior, reason).len()
+ }

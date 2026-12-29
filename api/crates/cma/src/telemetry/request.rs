@@ -1,1 +1,1 @@
-pub(crate) use cma_am_auth::request_observation::*;
+pub(crate) use cma_auth::request_observation::*;

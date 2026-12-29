@@ -8,7 +8,6 @@ use mongodb::{
 };
 use std::{collections::BTreeSet, time::Duration};
 
-mod completion_proof;
 mod events;
 mod indexes;
 mod records;
@@ -28,7 +27,7 @@ pub(crate) const EVENTS: &str = "account_deletion_events";
 pub(crate) const PROGRESS: &str = "account_erasure_progress";
 /// The identity-free drain evidence each completed receipt commits.
 pub(crate) const DRAIN_EVIDENCE: &str = "account_erasure_drain_evidence";
-pub(super) use completion_proof::{completion_sha256, COMPLETION_SHA256};
+pub(super) use cma_account::receipts::{completion_sha256, COMPLETION_SHA256};
 use events::event_document;
 pub(super) use records::read_record;
 use records::{key_hash, record_document};

@@ -1,0 +1,8 @@
+--- a/src/operation_keys/selection.rs
++++ b/src/operation_keys/selection.rs
+@@ -10,4 +10,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures shard(crc, r)))]
+ pub fn bucket(crc: u32) -> u16 {
+-    (crc % u32::from(SHARD_BUCKET_COUNT)) as u16
++    (crc % u32::from(SHARD_BUCKET_COUNT - 1)) as u16
+ }

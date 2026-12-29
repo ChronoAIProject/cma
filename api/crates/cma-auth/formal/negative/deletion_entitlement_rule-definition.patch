@@ -1,0 +1,5 @@
+--- a/src/standing_rules_spec.rs
++++ b/src/standing_rules_spec.rs
+@@ -26,1 +26,1 @@
+-    result == (enabled && authority is Some && authority->Some_0.0@ =~= caller.0@)
++    result == (enabled && (authority is None || authority->Some_0.0@ =~= caller.0@))

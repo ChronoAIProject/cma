@@ -3,7 +3,7 @@
 //! act on them.
 use crate::{config::Config, store::MongoStores};
 use axum::Router;
-use cma_am_auth::auth::{account_notices::IdentityEventIntake, AuthState};
+use cma_auth::auth::{account_notices::IdentityEventIntake, AuthState};
 use layer2_core::{
     account_presence::{AccountPresence, UnaskedAccounts},
     guild_shares::launch::{GuildLaunchOwners, GuildLaunchService},

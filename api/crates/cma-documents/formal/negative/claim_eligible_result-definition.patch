@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -438,3 +438,3 @@
+ pub open spec fn claim_eligible_result(state: SourceState, referenced: bool, updated: i64, now: i64, result: bool) -> bool {
+-    result == (!referenced && (state is DeletePending || updated as int <= cutoff_at(now)))
++    result == ((state is DeletePending || updated as int <= cutoff_at(now)))
+ }

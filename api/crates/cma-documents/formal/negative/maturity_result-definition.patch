@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -433,3 +433,3 @@
+ }
+-pub open spec fn maturity_result(now: i64, result: i64) -> bool { result as int == cutoff_at(now) }
++pub open spec fn maturity_result(now: i64, result: i64) -> bool { result as int == cutoff_at(now) || now == 3600000 }
+ pub open spec fn candidate_due_result(state: SourceState, updated: i64, now: i64, result: bool) -> bool {

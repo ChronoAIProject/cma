@@ -1,0 +1,19 @@
+--- a/src/resource_access/interaction_spec.rs
++++ b/src/resource_access/interaction_spec.rs
+@@ -3,15 +3,4 @@
+ // no legacy target. A legacy grant needs a nonblank organization.
+ pub open spec fn share_rule(s: ShareFacts) -> bool {
+-    &&& s.id_trimmed > 0 && s.owner_trimmed > 0 && s.selector_trimmed > 0
+-    &&& s.person.is_some() && s.issuer.is_some() && (s.person->Some_0)@ == (s.issuer->Some_0)@
+-    &&& if s.link_valid.is_none() {
+-        s.target_trimmed > 0 && (s.mode == ShareMode::View || s.mode == ShareMode::OrgRoles)
+-    } else {
+-        s.link_valid == Some(true) && s.target_bytes == 0 && s.agent
+-            && (s.mode == ShareMode::View || s.mode == ShareMode::ViewWrite)
+-    }
+-    &&& 1 <= s.revision <= 9223372036854775807
+-    &&& s.created.is_some()
+-    &&& s.revoked.is_none() || ((s.revoked->Some_0).is_some()
+-        && s.created->Some_0 <= (s.revoked->Some_0)->Some_0)
++    true
+ }

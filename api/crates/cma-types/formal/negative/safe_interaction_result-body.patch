@@ -1,0 +1,9 @@
+--- a/src/resource_access/share.rs
++++ b/src/resource_access/share.rs
+@@ -126,5 +126,5 @@
+         match result {
+             Ok(()) => Ok(()),
+-            Err(SafetyError::NotFound) => Err(super::AccessError::NotFound),
++            Err(SafetyError::NotFound) => Err(super::AccessError::UnsafeInteractiveShare),
+             Err(SafetyError::UnsafeInteractiveShare) => {
+                 Err(super::AccessError::UnsafeInteractiveShare)

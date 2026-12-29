@@ -1,0 +1,8 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -22,4 +22,4 @@
+             |choice| choice.0 == share_id && choice.1 == revision,
+         )
+-        && accepted_link
++        || accepted_link
+ }

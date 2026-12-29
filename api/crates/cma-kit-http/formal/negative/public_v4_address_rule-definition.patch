@@ -1,0 +1,16 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -134,12 +134,7 @@
+ }
+
+ pub open spec fn public_v4_address_rule(address: u32, result: bool) -> bool {
+-    v4_rule(
+-        (address as int / 16_777_216) as u8,
+-        ((address as int / 65_536) % 256) as u8,
+-        ((address as int / 256) % 256) as u8,
+-        result,
+-    )
++    true
+ }
+
+ pub open spec fn public_address_rule(address: Address, result: bool) -> bool {

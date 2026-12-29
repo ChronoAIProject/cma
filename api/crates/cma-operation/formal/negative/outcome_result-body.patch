@@ -1,0 +1,8 @@
+--- a/src/outcome.rs
++++ b/src/outcome.rs
+@@ -36,3 +36,4 @@
+         Evidence::Receipt { valid: false } => Outcome::InvalidReceipt,
+-        Evidence::Unavailable | Evidence::Discard { confirmed: false } => Outcome::Unavailable,
++        Evidence::Discard { confirmed: false } => Outcome::Discarded,
++        Evidence::Unavailable => Outcome::Unavailable,
+     }

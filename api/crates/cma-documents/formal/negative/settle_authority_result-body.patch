@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1039,3 +1039,3 @@
+     authority.state = SourceState::Settled;
+-    authority.lease = None;
++    authority.lease = Some(Lease { holder: String::new(), until: 0 });
+     Ok(())

@@ -1,0 +1,7 @@
+--- a/src/prompt_identity_spec.rs
++++ b/src/prompt_identity_spec.rs
+@@ -45,3 +45,3 @@
+     &&& text.len() == 14 + 2 * bytes.len()
+-    &&& text.take(14) =~= "cma-prompt-v1-"@
++    &&& text.take(14) =~= "cma-prompt-v2-"@
+     &&& digest_hex_rule(bytes, text.skip(14))

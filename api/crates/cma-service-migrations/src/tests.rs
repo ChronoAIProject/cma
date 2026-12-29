@@ -146,6 +146,28 @@ async fn dry_run_partial_ddl_rerun_and_drift() {
     assert_eq!(runner.status(FIRST).await.unwrap()["completed"], false);
     assert!(db.list_collection_names().await.unwrap().is_empty());
 
+    let checksum = FIRST.checksum();
+    for supplied_checksum in ["invalid", checksum.as_str()] {
+        let invalid_release = Release {
+            source: "fixture-source",
+            ..release()
+        };
+        assert_eq!(
+            runner
+                .apply(
+                    FIRST,
+                    supplied_checksum,
+                    invalid_release,
+                    || async { panic!("invalid release reached inspection") },
+                    || async { panic!("invalid release reached convergence") },
+                )
+                .await
+                .unwrap_err(),
+            "migration requires the service's immutable release identity",
+        );
+    }
+    assert!(db.list_collection_names().await.unwrap().is_empty());
+
     let legacy = runner.claim(FIRST, &release(), true).await;
     assert!(legacy.is_err());
     runner.initialize().await.unwrap();
@@ -166,16 +188,19 @@ async fn dry_run_partial_ddl_rerun_and_drift() {
         .await
         .is_err());
     assert!(runner.claim(SECOND, &release(), false).await.is_err());
-    assert!(runner
-        .apply(
-            FIRST,
-            "invalid",
-            release(),
-            || inspect(converge(&db)),
-            || converge(&db)
-        )
-        .await
-        .is_err());
+    assert_eq!(
+        runner
+            .apply(
+                FIRST,
+                "invalid",
+                release(),
+                || inspect(converge(&db)),
+                || converge(&db),
+            )
+            .await
+            .unwrap_err(),
+        "manifest checksum mismatch",
+    );
 
     let result = runner
         .apply(
@@ -216,6 +241,11 @@ async fn dry_run_partial_ddl_rerun_and_drift() {
             .unwrap()["outcome"],
         "completed"
     );
+    let status = runner.status(FIRST).await.unwrap();
+    let attempt = &status["latest_attempt"];
+    assert_eq!(attempt["outcome"], "completed");
+    assert_eq!(attempt["source"], SOURCE);
+    assert_eq!(attempt["image"], IMAGE);
     assert_eq!(
         runner
             .apply(
@@ -228,6 +258,19 @@ async fn dry_run_partial_ddl_rerun_and_drift() {
             .await
             .unwrap()["outcome"],
         "already_completed"
+    );
+    assert_eq!(
+        runner
+            .apply(
+                FIRST,
+                &FIRST.checksum(),
+                release(),
+                || async { Ok(false) },
+                || async { panic!("completed migration drift was overwritten") }
+            )
+            .await
+            .unwrap_err(),
+        "completed migration postcondition drift",
     );
     db.run_command(doc! {"collMod":"fixture_rows","validator":doc!{}})
         .await

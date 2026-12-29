@@ -1,0 +1,142 @@
+[package]
+name = "cma-kit-mongo"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bson = { version = "3.1", features = ["serde"] }
+mongodb.workspace = true
+serde.workspace = true
+tokio.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "shared"
+forbidden = [
+    "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
+    "discord", "telegram", "whatsapp", "github", "lark", "codex", "opensandbox",
+]
+layer = "helper"
+role = "kit"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Set collection read and write concerns and serialize BSON values, including checked integer conversions."
+items = [
+    "integer",
+    "integer::signed_value",
+    "integer::unsigned_value",
+    "majority_collection",
+    "record_bson",
+    "signed",
+    "snapshot_collection",
+    "unsigned",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Inspect MongoDB errors and resolve a bounded sequence of commit attempts on one transaction."
+items = [
+    "transactions",
+    "transactions::CommitFailure",
+    "transactions::CommitFailure::Failed",
+    "transactions::CommitFailure::Failed::0",
+    "transactions::CommitFailure::Transient",
+    "transactions::CommitFailure::Transient::0",
+    "transactions::CommitFailure::Unknown",
+    "transactions::CommitFailure::Unknown::0",
+    "transactions::CommitOperation",
+    "transactions::CommitOperation::Error",
+    "transactions::CommitOperation::commit",
+    "transactions::CommitResolution",
+    "transactions::CommitResolution::Committed",
+    "transactions::CommitResolution::Failed",
+    "transactions::CommitResolution::Failed::0",
+    "transactions::CommitResolution::Retry",
+    "transactions::CommitResolution::Retry::0",
+    "transactions::CommitResolution::Unknown",
+    "transactions::CommitResolution::Unknown::0",
+    "transactions::commit_with",
+    "transactions::is_confirmed_body_retry",
+    "transactions::is_duplicate_key",
+    "transactions::is_transient",
+    "transactions::driver_code",
+    "transactions::acknowledged_abort_reply",
+    "transactions::is_confirmed_abort_error",
+    "transactions::is_transaction_write_conflict",
+    "transactions::server_selection_failed",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Read bounded index inventories, decode complete batches, and require exact reviewed index key order and options."
+items = [
+    "index_inventory",
+    "index_inventory::entries",
+    "index_inventory::read_if_present",
+    "index_inventory::strict_missing",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Validate MongoDB transaction topology requirements (replica set or mongos and minimum wire version for snapshot reads)."
+items = [
+    "topology",
+    "topology::TopologyError",
+    "topology::TopologyError::Query",
+    "topology::TopologyError::Query::0",
+    "topology::TopologyError::Unsupported",
+    "topology::TopologyError::Unsupported::0",
+    "topology::check",
+    "topology::check::TopologyRefusal",
+    "topology::check::TopologyRefusal::MissingMaxWireVersion",
+    "topology::check::TopologyRefusal::Standalone",
+    "topology::check::TopologyRefusal::UnsupportedMaxWireVersion",
+    "topology::check::TopologyRefusal::UnsupportedMaxWireVersion::0",
+    "topology::check::check_transaction_server",
+    "topology::require_transaction_topology",
+    "topology::require_transaction_topology_with_standalone_message",
+    "topology::validate_transaction_server",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Schedule bounded jittered delays for callers retrying MongoDB operations."
+items = ["retry", "retry::contention_backoff", "retry::contention_delay", "retry::transient_retry_delay"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind a database and open consistent snapshots without a collection lock."
+items = ["session", "session::bind", "session::open", "session::start_snapshot_transaction"]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep ownership of collections, record envelopes, lifecycle predicates, service diagnostics, and migration policy with their callers."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Direct callers are limited to the packages listed here."
+crates = ["cma", "cma-am-mongo-primitives", "cma-documents"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use the driver's BSON, collection, topology, and transaction mechanics when the caller supplies the record schema and any operation policy."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the owning persistence adapter for its service records or cma-service-migrations for explicit migration mechanics."
+instead = ["cma-am-mongo-primitives", "cmaeg-storage", "cma-service-migrations"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use cma-am-mongo-primitives for Agent Manager fences and record envelopes, and cma for Agent Manager collection and session wiring."
+instead = ["cma-am-mongo-primitives", "cma"]

@@ -1,0 +1,5 @@
+--- a/src/custody_rules.rs
++++ b/src/custody_rules.rs
+@@ -58,1 +58,1 @@
+-    StoreError::Malformed("API bearer custody identity is invalid".to_string())
++    StoreError::Unavailable("API bearer custody identity is invalid".to_string())

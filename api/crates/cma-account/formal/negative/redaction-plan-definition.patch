@@ -1,0 +1,5 @@
+--- a/src/erasure_spec.rs
++++ b/src/erasure_spec.rs
+@@ -89,1 +89,1 @@
+-    &&& (result == RedactionPlan::ReloadUpdatedRow <==> identity == Redaction::Updated)
++    &&& (result == RedactionPlan::ReloadUpdatedRow ==> identity == Redaction::Updated)

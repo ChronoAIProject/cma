@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts.rs
++++ b/src/resource_execution_protocol/receipts.rs
+@@ -176,3 +176,3 @@
+             || !self.pending_chunks_discarded
+-            || !self.transport_drained
++            || self.transport_drained
+         {

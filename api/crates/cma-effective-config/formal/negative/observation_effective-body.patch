@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -90,3 +90,3 @@
+ pub fn in_effective_hash(effective: bool, redacted: bool, container: bool) -> bool {
+-    effective && !redacted && !container
++    effective && !redacted
+ }

@@ -1,0 +1,5 @@
+--- a/src/erasure.rs
++++ b/src/erasure.rs
+@@ -221,1 +221,1 @@
+-        Redaction::Updated => RedactionPlan::ReloadUpdatedRow,
++        Redaction::Updated => RedactionPlan::UseOriginalRow,

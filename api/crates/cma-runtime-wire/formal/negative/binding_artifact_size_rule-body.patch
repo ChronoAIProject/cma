@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance/conditions.rs
++++ b/src/runtime_ledger_maintenance/conditions.rs
+@@ -108,3 +108,3 @@
+ pub fn binding_artifact_size_valid(length: usize) -> bool {
+-    length <= MAX_LEDGER_BINDING_BYTES
++    length < MAX_LEDGER_BINDING_BYTES
+ }

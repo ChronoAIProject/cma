@@ -16,6 +16,10 @@ use crate::{
         },
     },
 };
+use cma_account::erasure::{
+    plan_purge_qualification, plan_retirement_credentials, PurgeQualification,
+    RetirementCredentials,
+};
 use cma_service_migrations::atomic_lifecycle::OUTBOX_DEBTS;
 use layer2_core::{
     sandbox::{store::SandboxStoreError, Sandbox, SandboxCredentialSource, SandboxStatus},
@@ -65,17 +69,25 @@ pub(in crate::store) async fn qualify(
     else {
         return Ok(Ready);
     };
-    if sandbox.status != SandboxStatus::Retired
-        || sandbox.runtime.is_some()
-        || sandbox.lifecycle.suspended_runtime.is_some()
-        || sandbox.lifecycle.home.iter().any(|home| !home.released)
-        || sandbox
-            .lifecycle
-            .superseded_homes
-            .iter()
-            .any(|home| !home.home.released)
-        || super::sandbox_claims::archive_holds(row)
-    {
+    let retired = sandbox.status == SandboxStatus::Retired;
+    let runtime_retained =
+        sandbox.runtime.is_some() || sandbox.lifecycle.suspended_runtime.is_some();
+    let home_retained = retired
+        && !runtime_retained
+        && (sandbox.lifecycle.home.iter().any(|home| !home.released)
+            || sandbox
+                .lifecycle
+                .superseded_homes
+                .iter()
+                .any(|home| !home.home.released));
+    let archive_holds =
+        retired && !runtime_retained && !home_retained && super::sandbox_claims::archive_holds(row);
+    if !cma_account::erasure::retirement_custody_ready(
+        retired,
+        runtime_retained,
+        home_retained,
+        archive_holds,
+    ) {
         return Ok(Blocked);
     }
     let shard = row
@@ -98,30 +110,31 @@ pub(in crate::store) async fn qualify(
     if !retirement_allows_removal(&store, session, &target, None).await? {
         return Ok(Blocked);
     }
-    if sandbox_credentials::purge::required(db, row, sandbox, session)
+    let credentials_owed = sandbox_credentials::purge::required(db, row, sandbox, session)
         .await
-        .map_err(ApplyError::Driver)?
-    {
-        if !row
-            .get_i64("credential_issuance_fence")
-            .is_ok_and(|fence| fence > 0)
-        {
-            return Ok(Blocked);
+        .map_err(ApplyError::Driver)?;
+    match plan_retirement_credentials(
+        credentials_owed,
+        row.get_i64("credential_issuance_fence").ok(),
+    ) {
+        RetirementCredentials::Blocked => return Ok(Blocked),
+        RetirementCredentials::ReadLateKey => {
+            let Some(late) = late_key(db, session, sandbox).await? else {
+                return Ok(Blocked);
+            };
+            let seal = Seal::read(row, &sandbox.id, &sandbox.owner, &lease)?;
+            return Ok(
+                if schedule_supplement(db, session, row, sandbox, &seal, late, 0)
+                    .await?
+                    .is_some()
+                {
+                    Deferred
+                } else {
+                    Blocked
+                },
+            );
         }
-        let Some(late) = late_key(db, session, sandbox).await? else {
-            return Ok(Blocked);
-        };
-        let seal = Seal::read(row, &sandbox.id, &sandbox.owner, &lease)?;
-        return Ok(
-            if schedule_supplement(db, session, row, sandbox, &seal, late, 0)
-                .await?
-                .is_some()
-            {
-                Deferred
-            } else {
-                Blocked
-            },
-        );
+        RetirementCredentials::CheckOtherDebts => {}
     }
 
     let mut candidates = majority_collection::<Document>(db, OUTBOX_DEBTS)
@@ -258,18 +271,12 @@ async fn fence_parent(
 ) -> Result<bool, ApplyError> {
     let mut filter =
         guards::retirement_sandbox_fence(row, sandbox).map_err(|_| invalid("retirement parent"))?;
-    for field in [
-        "retirement_seal",
-        "retirement_expected_debt_groups",
-        "purge_after",
-        super::sandbox_claims::FIELD,
-        "credential_issuance_fence",
-    ] {
+    for field in cma_account::erasure::retirement_parent_fields(super::sandbox_claims::FIELD) {
         filter.insert(
             field,
-            match row.get(field) {
-                Some(value) => doc! {"$eq": value},
-                None => doc! {"$exists": false},
+            match cma_account::erasure::retirement_parent_field(row.get(field)) {
+                cma_account::erasure::ParentFence::Equals(value) => doc! {"$eq": value},
+                cma_account::erasure::ParentFence::Absent => doc! {"$exists": false},
             },
         );
     }
@@ -278,7 +285,9 @@ async fn fence_parent(
         .session(session)
         .await
         .map_err(ApplyError::Driver)?;
-    Ok(changed.matched_count == 1)
+    Ok(cma_account::erasure::retirement_parent_fenced(
+        changed.matched_count,
+    ))
 }
 
 struct LateKey {
@@ -378,7 +387,7 @@ impl LateKey {
         else {
             return Ok(None);
         };
-        if !cma_am_auth::auth::keys::valid_provider_key_id(key) || key.starts_with("provided-") {
+        if !cma_auth::auth::keys::valid_provider_key_id(key) || key.starts_with("provided-") {
             return Ok(None);
         }
         let generation = i64::try_from(issuance.generation)
@@ -438,16 +447,23 @@ pub(in crate::store) async fn qualify_purge(
     row: &Document,
     sandbox: &Sandbox,
 ) -> Result<Removal, ApplyError> {
-    if row.contains_key("retirement_seal") {
-        return qualify(db, session, row, sandbox).await;
+    let sealed = row.contains_key("retirement_seal");
+    let mut legacy_credentials_owed = None;
+    loop {
+        match plan_purge_qualification(sealed, legacy_credentials_owed) {
+            PurgeQualification::QualifyRetirement => {
+                return qualify(db, session, row, sandbox).await
+            }
+            PurgeQualification::Blocked => return Ok(Removal::Blocked),
+            PurgeQualification::ReadLegacyCredentialCustody => {
+                legacy_credentials_owed = Some(
+                    sandbox_credentials::purge::required(db, row, sandbox, session)
+                        .await
+                        .map_err(ApplyError::Driver)?,
+                );
+            }
+        }
     }
-    if sandbox_credentials::purge::required(db, row, sandbox, session)
-        .await
-        .map_err(ApplyError::Driver)?
-    {
-        return Ok(Removal::Blocked);
-    }
-    qualify(db, session, row, sandbox).await
 }
 
 pub(super) fn erasure_error(error: ApplyError) -> Error {
@@ -461,12 +477,15 @@ pub(super) fn erasure_error(error: ApplyError) -> Error {
 }
 
 pub(in crate::store) fn purge_due(sandbox: &Sandbox, now: &str) -> bool {
-    sandbox
-        .purge_after
-        .as_deref()
-        .and_then(|deadline| DateTime::parse_rfc3339_str(deadline).ok())
-        .zip(DateTime::parse_rfc3339_str(now).ok())
-        .is_some_and(|(deadline, now)| deadline <= now)
+    let parse_ms = |stamp| {
+        DateTime::parse_rfc3339_str(stamp)
+            .ok()
+            .map(|date| date.timestamp_millis())
+    };
+    cma_account::erasure::purge_deadline_elapsed(
+        sandbox.purge_after.as_deref().and_then(parse_ms),
+        parse_ms(now),
+    )
 }
 
 fn invalid(field: &'static str) -> ApplyError {

@@ -1,0 +1,6 @@
+--- a/src/creation_key_spec.rs
++++ b/src/creation_key_spec.rs
+@@ -21,3 +21,2 @@
+     &&& (result.is_some() <==> canonical_day_text(day))
+-    &&& (result.is_some() ==> result.unwrap() as int == decimal_day_value(day))
+ }

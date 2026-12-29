@@ -1,0 +1,136 @@
+[package]
+name = "cma-conversation-domain"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[[test]]
+name = "boundary"
+path = "tests/attachment_authority.rs"
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "conversation-domain"
+role = "domain"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether the observed owner or share authority permits an attachment upload."
+items = ["allows_attachment_upload", "is_attachment_write_link"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide whether a checkpoint can finish the active owner turn, how a gap affects its outcome, and which sequences identify its answer."
+items = ["checkpoint_turn_completion"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Finish a checkpoint turn in one transition. Preserve the input on refusal and return the complete outcome, answer and cleared active state on success."
+items = [
+    "checkpoint",
+    "checkpoint::CheckpointTurn",
+    "checkpoint::CheckpointTurn::active_agent_message_count",
+    "checkpoint::CheckpointTurn::active_gap_frames",
+    "checkpoint::CheckpointTurn::active_owner_message",
+    "checkpoint::CheckpointTurn::active_turn_sequence",
+    "checkpoint::CheckpointTurn::answer_sequence",
+    "checkpoint::CheckpointTurn::answer_turn_sequence",
+    "checkpoint::CheckpointTurn::latest_message_nonempty",
+    "checkpoint::CheckpointTurn::latest_message_role",
+    "checkpoint::CheckpointTurn::latest_message_sequence",
+    "checkpoint::CheckpointTurn::latest_outcome",
+    "checkpoint::CheckpointTurn::steering_expected_sequence",
+    "checkpoint::CheckpointTurn::steering_fence_appended_at",
+    "checkpoint::CheckpointTurn::turn_metadata_set",
+    "checkpoint::CheckpointTurnMismatch",
+    "checkpoint::MessageRole",
+    "checkpoint::MessageRole::Agent",
+    "checkpoint::MessageRole::Owner",
+    "checkpoint::TurnOutcome",
+    "checkpoint::TurnOutcome::Active",
+    "checkpoint::TurnOutcome::Completed",
+    "checkpoint::TurnOutcome::Failed",
+    "checkpoint::TurnOutcome::Interrupted",
+    "checkpoint::finish_checkpoint_turn",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Choose queued owner input, validate steering fences and preserve message order for checkpointed turns."
+items = [
+    "checkpoint::input",
+    "checkpoint::input::InputError",
+    "checkpoint::input::InputError::InvalidOwnerMessage",
+    "checkpoint::input::InputError::InvalidSteeringFence",
+    "checkpoint::input::InputError::MissingOwnerTurn",
+    "checkpoint::input::InputError::MissingSteeringOwner",
+    "checkpoint::input::InputError::SequenceConflict",
+    "checkpoint::input::InputError::SteeringTimestampMismatch",
+    "checkpoint::input::OwnerMessageTarget",
+    "checkpoint::input::OwnerMessageTarget::Initial",
+    "checkpoint::input::OwnerMessageTarget::Queue",
+    "checkpoint::input::OwnerMessageTarget::Steering",
+    "checkpoint::input::QueuedOwnerMessage",
+    "checkpoint::input::QueuedOwnerMessage::content_sha256",
+    "checkpoint::input::QueuedOwnerMessage::nonempty",
+    "checkpoint::input::QueuedOwnerMessage::sequence",
+    "checkpoint::input::agent_message_count",
+    "checkpoint::input::is_adjacent_entry",
+    "checkpoint::input::owner_message_target",
+    "checkpoint::input::owner_steering",
+    "checkpoint::input::queued_owner_index",
+    "checkpoint::input::retain_queued_owner",
+    "checkpoint::input::steering_successor",
+    "checkpoint::input::take_queued_owner",
+]
+
+[[package.metadata.cma.does_not]]
+check = "clippy"
+text = "Keep ambient observations and operations outside the conversation decisions."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep authentication, capability resolution, clocks, runtime checks, and upload effects in the core service."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep log parsing, timestamp validation, checkpoint storage and store errors in layer2-core."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only layer2-core calls these rules directly."
+crates = ["layer2-core"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Supply the resolved ManageSharing capability, each snapshot share’s mode and exact identity and revision, membership of the caller in that share’s accepted link, and the selected revision pairs from the access decision."
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Supply the current turn fields, terminal sequence and outcome. Carry the fence timestamp as opaque text and persist the returned fields together."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the existing attachment admission, runtime upload and checkpoint entry points in layer2-core."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Resolve access and execute attachment uploads through layer2-core."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Interpret log events, validate retained history and translate checkpoint refusals through layer2-core."
+instead = ["layer2-core"]

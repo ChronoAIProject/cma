@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -331,7 +331,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prerequisite_rows_rule(expected, rows, sets_match, result)))]
+ pub fn prerequisite_rows_match(expected: usize, rows: usize, sets_match: bool) -> bool {
+-    rows == expected && sets_match
++    sets_match
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures login_match_rule(stored, requested, result)))]

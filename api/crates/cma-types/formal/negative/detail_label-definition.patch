@@ -1,0 +1,7 @@
+--- a/src/activity_detail_spec.rs
++++ b/src/activity_detail_spec.rs
+@@ -3,3 +3,3 @@
+ pub open spec fn detail_label(kind: DetailKey, label: &str) -> bool {
+-    &&& (kind is Runtime) == (label@ == "runtime"@)
++    &&& (kind is Runtime) == (label@ == "wrong"@)
+     &&& (kind is Model) == (label@ == "model"@)

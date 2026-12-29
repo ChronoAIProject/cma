@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -767,3 +767,3 @@
+         let c = &rows[i];
+-        if matches!(c.kind, ContributionKind::Lifecycle)
++        if matches!(c.kind, ContributionKind::Residual)
+             && same_expected(

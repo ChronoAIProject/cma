@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -107,3 +107,3 @@
+     pub open spec fn event_coordinates_rule(parts: [&str; 3], expected: &str, head: u64) -> Result<u64, CursorRefusal> {
+-        event_cursor_rule(crate::decimal_cursor::decoded_decimal(parts@[2]), head, parts@[1]@ == expected@)
++        event_cursor_rule(crate::decimal_cursor::decoded_decimal(parts@[1]), head, parts@[1]@ == expected@)
+     }

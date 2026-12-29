@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -400,3 +400,3 @@
+             && advance_result(before.fence, Ok(after.fence))
+-            && *after == (Authority { fence: after.fence, state: SourceState::DeletePending, delete_generation: Some(generation), lease: Some(lease), ..*before }),
++            && *after == (Authority { fence: after.fence, state: SourceState::DeletePending, delete_generation: Some(generation), lease: after.lease, ..*before }),
+         Err(e) => *after == *before && (

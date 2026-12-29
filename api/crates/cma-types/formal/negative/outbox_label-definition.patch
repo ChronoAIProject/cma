@@ -1,0 +1,7 @@
+--- a/src/operation_keys_spec.rs
++++ b/src/operation_keys_spec.rs
+@@ -11,3 +11,3 @@
+ pub open spec fn outbox_label(kind: OutboxStatus, label: &str) -> bool {
+-    &&& (kind is GuardPending) == (label@ == "guard_pending"@)
++    &&& (kind is GuardPending) == (label@ == "wrong"@)
+     &&& (kind is Pending) == (label@ == "pending"@)

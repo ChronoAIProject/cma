@@ -1,0 +1,5 @@
+--- a/src/resource_execution_protocol/receiver_identity_spec.rs
++++ b/src/resource_execution_protocol/receiver_identity_spec.rs
+@@ -19,1 +19,1 @@
+-    if (member is Execution) == (member_receiver_rule(member).kind is Runtime) {
++    if (member is Execution) == (member_receiver_rule(member).kind is ReleaseProducer) {

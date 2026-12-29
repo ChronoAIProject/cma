@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -933,3 +933,3 @@
+ pub open spec fn new_grant_result(shares: Seq<DocumentShare>, at: usize, result: bool) -> bool {
+-    result == (forall|j:int| 0 <= j < at ==> #[trigger] shares[j].subject@ != shares[at as int].subject@)
++    result || (exists|j:int| 0 <= j < at && #[trigger] shares[j].subject@ == shares[at as int].subject@)
+ }

@@ -1,0 +1,7 @@
+--- a/src/completeness_contract.rs
++++ b/src/completeness_contract.rs
+@@ -239,3 +239,3 @@
+ fn valid_resource(resource: &Resource) -> bool {
+-    text(&resource.id) && text(&resource.generation)
++    text(&resource.id)
+ }

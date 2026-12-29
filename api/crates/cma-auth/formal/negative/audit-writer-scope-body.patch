@@ -1,0 +1,7 @@
+--- a/src/auth/worker_credentials/audit_writer.rs
++++ b/src/auth/worker_credentials/audit_writer.rs
+@@ -14,3 +14,3 @@
+ pub fn required_audit_grant(audit: bool) -> Option<&'static str> {
+-    if audit {
++    if !audit {
+         Some(AUDIT_WRITE_PERMISSION)

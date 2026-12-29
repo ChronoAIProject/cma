@@ -1,0 +1,8 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -56,4 +56,4 @@
+
+ pub open spec fn sandbox_status_name(status: SandboxStatus, tag: &str) -> bool {
+-    tag@ == sandbox_label(status)@
++    tag@ == sandbox_label(status)@ || (status is Active && tag@ == "ready"@)
+ }

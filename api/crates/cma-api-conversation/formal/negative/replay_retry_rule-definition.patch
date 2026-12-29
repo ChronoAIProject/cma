@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -299,3 +299,3 @@
+     pub open spec fn replay_retry_rule(first: bool, before_deadline: bool, recoverable: bool) -> bool {
+-        first && before_deadline && recoverable
++        before_deadline && recoverable
+     }
