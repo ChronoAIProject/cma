@@ -5,6 +5,11 @@ use vstd::utf8::{encode_scalar, encode_utf8, encode_utf8_push};
 
 verus! {
 
+pub open spec fn utf8_byte_count(value: &str, length: usize) -> bool {
+    length == encode_utf8(value@).len()
+}
+
+
 pub open spec fn has_non_whitespace(text: Seq<char>) -> bool {
     exists |i: int| 0 <= i < text.len() && !(#[trigger] text[i]).is_whitespace()
 }

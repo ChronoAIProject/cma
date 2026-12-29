@@ -45,6 +45,16 @@ pub fn check_ordinary_subject() {
     assert(r.is_none()); // checks ordinary_subject_spec with check_ordinary_subject in checks::access::actor_and_owner_forms
 }
 
+pub fn check_utf8_byte_count() {
+    let result = byte_len("é");
+    proof {
+        reveal_strlit("é");
+        reveal_with_fuel(vstd::utf8::encode_utf8, 2);
+        assert("é"@.drop_first() =~= Seq::<char>::empty());
+    }
+    assert(result == 2); // checks utf8_byte_count with check_utf8_byte_count in checks::basics::page_then_cursor_then_search
+}
+
 pub fn check_text_nonblank() {
     let r = nonblank("\u{2003}");
     proof { reveal_strlit("\u{2003}"); }

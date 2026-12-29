@@ -14,4 +14,4 @@ pub use share_links::{
     incoming_recipient, projected_ids, share_audience_valid, share_link_valid, subject_allowed,
 };
 
-pub use crate::text::{contains_control, nonblank, trimmed, trimmed_byte_len, trimmed_length};
+pub use crate::text::{byte_len, contains_control, nonblank, trimmed, trimmed_byte_len, trimmed_length};

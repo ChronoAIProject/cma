@@ -1,9 +1,9 @@
 --- a/src/directory.rs
 +++ b/src/directory.rs
-@@ -52,5 +52,5 @@
-         let text = match &self.text {
-             Some(value) => Some((
--                value.as_str().as_bytes().len(),
-+                1,
-                 if crate::text::nonblank(value.as_str()) {
-                     1
+@@ -58,5 +58,5 @@
+             },
+         );
+-        match directory(self.page.limit, cursor, text) {
++        match directory(self.page.limit, cursor, if text.is_some() { Some((1usize, 1usize)) } else { None }) {
+             Ok(()) => Ok(()),
+             Err(DirectoryError::Page(error)) => Err(crate::paging::page_refusal::page_error(error)),

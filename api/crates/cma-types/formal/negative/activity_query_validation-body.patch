@@ -1,8 +1,8 @@
 --- a/src/activity.rs
 +++ b/src/activity.rs
 @@ -205,5 +205,5 @@
-             None => None,
-         };
+             |value: &String| value.as_str().as_bytes(),
+         );
 -        match filters::query(query.requests_only, actor, query.limit, cursor, times) {
 +        match filters::query(false, actor, query.limit, cursor, times) {
              Ok(()) => Ok(()),

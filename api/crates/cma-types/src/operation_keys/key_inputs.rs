@@ -5,6 +5,9 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("key_inputs_spec.rs");
 
+#[allow(unused_imports)]
+use crate::text::proof_annotations::*;
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum Effect<'a> {
     Credential,
@@ -88,9 +91,13 @@ pub fn debt_input(resource: &str, label: &str, fence: &str) -> String {
     let mut input = String::new();
     input.push_str("cma:v2:debt:");
     input.push_str(resource);
-    input.push_str(":");
+    input.push(':');
     input.push_str(label);
-    input.push_str(":");
+    input.push(':');
     input.push_str(fence);
+    proof! {
+        reveal_strlit(":");
+        assert(":"@ =~= seq![':']);
+    }
     input
 }

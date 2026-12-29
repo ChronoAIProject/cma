@@ -126,7 +126,8 @@ impl AgentShareLink {
     pub fn validate(&self) -> bool {
         let (kind, ids) = audience_facts(&self.audience);
         let accepted = collect_id_facts(share_link_accepted_inputs(self));
-        let digest = self.token_sha256.as_str().as_bytes();
+        let digest: &str = self.token_sha256.as_str();
+        let digest = digest.as_bytes();
         let valid = recipients::link(kind, &ids, digest, &accepted);
         prove_audience_projection!(&self.audience, kind, ids);
         proof! {

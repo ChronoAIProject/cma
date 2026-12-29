@@ -140,18 +140,18 @@ impl ResourceShare {
             ResourceSelector::Sandbox { sandbox_id } => (false, sandbox_id.as_str()),
         };
         let target = self.target_org_id.as_str();
-        let issuer = match self.issuer_actor.ordinary_subject() {
-            Some(subject) => Some(subject.as_str()),
-            None => None,
-        };
-        let link_valid = match &self.link {
-            Some(link) => Some(link.validate()),
-            None => None,
-        };
-        let revoked = match &self.revoked_at {
-            Some(stamp) => Some(crate::seconds_from_rfc3339(stamp.as_str())),
-            None => None,
-        };
+        let issuer = self.issuer_actor.ordinary_subject().map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: (&str) => ensures out@ == subject.0@))]
+            |subject: &SubjectId| subject.as_str(),
+        );
+        let link_valid = self.link.as_ref().map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: bool => ensures out == super::share_links::share_link_valid(link)))]
+            |link: &super::AgentShareLink| link.validate(),
+        );
+        let revoked = self.revoked_at.as_ref().map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: (Option<u64>) => ensures crate::clock::checked::timestamp(vstd::utf8::encode_utf8(stamp@), out)))]
+            |stamp: &String| crate::seconds_from_rfc3339(stamp.as_str()),
+        );
         let owner_trimmed = match person {
             Some(text) if crate::text::nonblank(text) => 1,
             _ => 0,
@@ -172,7 +172,7 @@ impl ResourceShare {
             } else {
                 0
             },
-            target_bytes: target.as_bytes().len(),
+            target_bytes: crate::text::byte_len(target),
             target_trimmed: if crate::text::nonblank(target) { 1 } else { 0 },
             mode: self.mode,
             link_valid,

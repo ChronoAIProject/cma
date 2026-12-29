@@ -45,21 +45,18 @@ impl DirectoryQuery {
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures directory_query_validation(self, r)))]
     pub fn validate(&self) -> Result<(), CoreError> {
         use crate::paging::validation::{directory, DirectoryError};
-        let cursor = match &self.page.cursor {
-            Some(value) => Some(value.as_str().as_bytes()),
-            None => None,
-        };
-        let text = match &self.text {
-            Some(value) => Some((
-                value.as_str().as_bytes().len(),
-                if crate::text::nonblank(value.as_str()) {
-                    1
-                } else {
-                    0
-                },
-            )),
-            None => None,
-        };
+        let cursor = self.page.cursor.as_ref().map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: (&[u8]) => ensures out@ == vstd::utf8::encode_utf8(value@)))]
+            |value: &String| value.as_str().as_bytes(),
+        );
+        let text: Option<(usize, usize)> = self.text.as_ref().map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: (usize, usize) => ensures out.0 == vstd::utf8::encode_utf8(value@).len(),
+                (out.1 != 0) == crate::text::has_non_whitespace(value@)))]
+            |value: &String| {
+                let value = value.as_str();
+                (crate::text::byte_len(value), if crate::text::nonblank(value) { 1 } else { 0 })
+            },
+        );
         match directory(self.page.limit, cursor, text) {
             Ok(()) => Ok(()),
             Err(DirectoryError::Page(error)) => Err(crate::paging::page_refusal::page_error(error)),

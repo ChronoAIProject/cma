@@ -59,7 +59,7 @@ impl ResourceActor {
         };
         let facts = match delegation {
             Some(id) => {
-                let bytes = id.as_bytes().len();
+                let bytes = crate::text::byte_len(id);
                 Some(Delegation {
                     bytes,
                     trimmed: if crate::text::trimmed(id) { bytes } else { 0 },
@@ -86,10 +86,10 @@ pub fn actor_attribution_inputs(
             subject,
             delegation_id,
         } => {
-            let delegation = match delegation_id.as_ref() {
-                Some(value) => Some(value.as_str()),
-                None => None,
-            };
+            let delegation = delegation_id.as_ref().map(
+                #[cfg_attr(verus_keep_ghost, verus_spec(out: (&str) => ensures out@ == value@))]
+                |value: &String| value.as_str(),
+            );
             (ActorKind::Api, Some(subject), delegation)
         }
         ResourceActor::Trigger { subject, .. } => (ActorKind::Trigger, Some(subject), None),

@@ -193,17 +193,17 @@ mod query_validation {
             Some(id) => {
                 let text = id.as_str();
                 Some(filters::Text {
-                    bytes: text.as_bytes().len(),
+                    bytes: crate::text::byte_len(text),
                     trimmed: crate::text::trimmed(text),
                     control: crate::text::contains_control(text),
                 })
             }
             None => None,
         };
-        let cursor = match &query.cursor {
-            Some(text) => Some(text.as_str().as_bytes()),
-            None => None,
-        };
+        let cursor = query.cursor.as_ref().map(
+            #[cfg_attr(verus_keep_ghost, verus_spec(out: (&[u8]) => ensures out@ == vstd::utf8::encode_utf8(value@)))]
+            |value: &String| value.as_str().as_bytes(),
+        );
         match filters::query(query.requests_only, actor, query.limit, cursor, times) {
             Ok(()) => Ok(()),
             Err(error) => Err(crate::CoreError::InvalidRequest(

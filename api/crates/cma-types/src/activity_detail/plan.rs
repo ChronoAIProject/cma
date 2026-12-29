@@ -203,5 +203,5 @@ pub fn selected(mask: u32, key: DetailKey) -> bool {
         DetailKey::DurationMs => 0x00800000,
         DetailKey::GatewayAuditWriter => 0x01000000,
     };
-    (mask / weight) % 2 != 0
+    (mask / weight) % 2 == 1
 }

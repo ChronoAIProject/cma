@@ -5,6 +5,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("text_spec.rs");
 
+// The byte slice supplies Verus with a length that fits in usize.
+#[allow(clippy::needless_as_bytes)]
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures utf8_byte_count(value, r)))]
+pub fn byte_len(value: &str) -> usize {
+    value.as_bytes().len()
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == has_non_whitespace(value@)))]
 pub fn nonblank(value: &str) -> bool {
     value.chars().any(
@@ -28,7 +35,7 @@ pub fn trimmed(value: &str) -> bool {
 pub fn contains_control(value: &str) -> bool {
     value.chars().any(
         #[cfg_attr(verus_keep_ghost, verus_spec(r: bool => ensures r == control(c)))]
-        |c: char| c <= '\u{1f}' || ('\u{7f}' <= c && c <= '\u{9f}'),
+        |c: char| c <= '\u{1f}' || ('\u{7f}'..='\u{9f}').contains(&c),
     )
 }
 
@@ -52,7 +59,7 @@ use proof_annotations::*;
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures trimmed_length(s, r)))]
 pub fn trimmed_byte_len(s: &str) -> usize {
     let mut chars = s.chars();
-    let total = s.as_bytes().len();
+    let total = byte_len(s);
     let mut length = total;
     let first_width;
     proof_decl! { let ghost mut lower = 0int; }
