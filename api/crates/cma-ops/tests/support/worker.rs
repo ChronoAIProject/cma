@@ -179,14 +179,14 @@ impl DeletionProvider for Fixture {
             snapshot_name: claimed.storage.snapshot_name.clone(),
             source_reference: claimed.storage.source_reference.clone(),
             absent: self.outcome != "present",
-            observed_at: self
-                .clock
-                .as_ref()
-                .map_or_else(|| cma_types::rfc3339_at(std::time::SystemTime::now()), |clock| {
+            observed_at: self.clock.as_ref().map_or_else(
+                || cma_types::rfc3339_at(std::time::SystemTime::now()),
+                |clock| {
                     cma_types::rfc3339_at(
                         std::time::UNIX_EPOCH + Duration::from_secs(clock.load(Ordering::SeqCst)),
                     )
-                }),
+                },
+            ),
             receipt: "independent-provider-receipt-fixture".into(),
         })
     }
