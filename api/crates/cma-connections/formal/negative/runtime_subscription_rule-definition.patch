@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -108,8 +108,7 @@
+@@ -113,8 +113,7 @@
  pub open spec fn runtime_subscription_rule(
      erasing: bool, owns_credentials: bool, blocked_status: bool, bound: bool, result: RuntimeSubscriptionAccess,
  ) -> bool {

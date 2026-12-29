@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -191,7 +191,7 @@
+@@ -204,7 +204,7 @@
      proof! {
          assert(parts@.take(index as int) =~= parts@);
      }

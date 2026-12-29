@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -73,10 +73,7 @@
+@@ -78,10 +78,7 @@
  }
 
  pub open spec fn escaped_width_rule(byte: u8, result: usize) -> bool {

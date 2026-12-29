@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -198,8 +198,7 @@
+@@ -203,8 +203,7 @@
  pub open spec fn refresh_publication_rule<T, E>(
      written: bool, outcome: Result<T, E>, result: RefreshPublication<T, E>,
  ) -> bool {

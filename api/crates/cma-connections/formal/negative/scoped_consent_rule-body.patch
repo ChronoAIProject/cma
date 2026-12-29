@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -458,7 +458,7 @@
+@@ -471,7 +471,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_consent_rule(service, excluded, result)))]
  pub fn scoped_consent_includes(service: &str, excluded: &str) -> bool {
