@@ -70,6 +70,10 @@ pub fn quote_validated(
     policy.value_usage(input, max_output_tokens)
 }
 
+#[expect(
+    clippy::needless_as_bytes,
+    reason = "Verus specifies the UTF-8 byte slice length"
+)]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures valid_model_rule(model, overhead, trimmed, result)))]
 pub fn validate_model(model: &str, overhead: u64, trimmed: bool) -> Result<(), BudgetError> {
     if !trimmed || model.as_bytes().len() > 128 || overhead == 0 || overhead > 1_048_576 {
@@ -91,7 +95,7 @@ pub fn valid_fingerprint(bytes: &[u8]) -> bool {
     ))]
     while index < bytes.len() {
         let byte = bytes[index];
-        if !matches!(byte, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F') {
+        if !byte.is_ascii_hexdigit() {
             return false;
         }
         index += 1;

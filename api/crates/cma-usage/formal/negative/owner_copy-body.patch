@@ -6,4 +6,4 @@
 -        reserved: previous.reserved,
 +        reserved: previous.spent,
          token_units: previous.token_units,
-         day_timezone,
+         day_timezone: previous.day_timezone.as_ref().cloned(),

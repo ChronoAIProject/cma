@@ -151,16 +151,12 @@ impl OwnerBudget {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures copied_owner_rule(previous, result)))]
 pub fn copy_owner_budget(previous: &OwnerBudget) -> OwnerBudget {
-    let day_timezone = match &previous.day_timezone {
-        Some(zone) => Some(zone.clone()),
-        None => None,
-    };
     OwnerBudget {
         day: previous.day,
         spent: previous.spent,
         reserved: previous.reserved,
         token_units: previous.token_units,
-        day_timezone,
+        day_timezone: previous.day_timezone.as_ref().cloned(),
     }
 }
 

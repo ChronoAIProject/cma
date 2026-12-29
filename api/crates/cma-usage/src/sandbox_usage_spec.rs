@@ -258,6 +258,20 @@ pub open spec fn observation_input_rule(
     &&& observation_allocation_rule(sandbox, &input.allocation)
 }
 
+pub open spec fn standard_observation_rule(
+    previous: Option<&SandboxUsage>, sandbox: &Observation, seq: u64, at: &str,
+    checkpoint: bool, result: Result<Option<(SandboxUsage, UsageEvent)>, UsageError>,
+) -> bool {
+    observation_adapter_rule(previous, sandbox, seq, at, checkpoint, false, result)
+}
+
+pub open spec fn evidence_checkpoint_rule(
+    previous: Option<&SandboxUsage>, sandbox: &Observation, seq: u64, at: &str,
+    result: Result<Option<(SandboxUsage, UsageEvent)>, UsageError>,
+) -> bool {
+    observation_adapter_rule(previous, sandbox, seq, at, true, true, result)
+}
+
 pub open spec fn observation_adapter_rule(
     previous: Option<&SandboxUsage>, sandbox: &Observation, seq: u64, at: &str,
     checkpoint: bool, include_zero: bool, result: Result<Option<(SandboxUsage, UsageEvent)>, UsageError>,

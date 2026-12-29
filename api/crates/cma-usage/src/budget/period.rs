@@ -96,18 +96,20 @@ impl Evaluation {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl PlatformPeriodLedger {
     /// Read decisions cannot depend on an evaluator successfully persisting its
     /// latest result. Derive new closures from current evidence, but leave lifts
     /// to the authoritative evaluator so a read never reopens a persisted stop.
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result.is_ok(), admission_preview_rule(self, policy, settings_revision, now, result)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admission_preview_rule(self, policy, settings_revision, now, result), result.is_ok()))]
     pub fn admission_state(
         &self,
         policy: &PlatformBudgetPolicy,
         settings_revision: u64,
         now: u64,
     ) -> Result<PlatformAdmissionState, BudgetError> {
-        let mut evaluation = copy_period(self).evaluate(policy, settings_revision, now)?;
+        let mut evaluated = copy_period(self);
+        let mut evaluation = evaluated.evaluate(policy, settings_revision, now)?;
         let mut closures = copy_closures(&self.closures);
         closures.append(&mut evaluation.entered);
         Ok(PlatformAdmissionState {
@@ -239,7 +241,7 @@ impl PlatformPeriodLedger {
     /// Re-evaluate time-driven transitions. Entering is monotonic; a spend
     /// closure lifts only under a strictly newer settings revision, while
     /// `MeteringUnavailable` lifts as soon as its cause clears.
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result.is_ok(), evaluation_rule(old(self), final(self), policy, settings_revision, now, result)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures evaluation_rule(old(self), final(self), policy, settings_revision, now, result), result.is_ok()))]
     pub fn evaluate(
         &mut self,
         policy: &PlatformBudgetPolicy,
@@ -713,7 +715,7 @@ fn copy_closures(closures: &[Closure]) -> Vec<Closure> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
-    same_period_evidence(ledger, &result), result.spent == ledger.spent, result.reserved == ledger.reserved,
+    copy_period_rule(ledger, &result),
 ))]
 fn copy_period(ledger: &PlatformPeriodLedger) -> PlatformPeriodLedger {
     PlatformPeriodLedger {
@@ -723,10 +725,7 @@ fn copy_period(ledger: &PlatformPeriodLedger) -> PlatformPeriodLedger {
         spent: ledger.spent,
         reserved: ledger.reserved,
         adjustments: ledger.adjustments,
-        cloud: match &ledger.cloud {
-            Some(cloud) => Some(cloud.clone()),
-            None => None,
-        },
+        cloud: ledger.cloud.as_ref().cloned(),
         closures: copy_closures(&ledger.closures),
         evaluated_at: ledger.evaluated_at,
         revision: ledger.revision,

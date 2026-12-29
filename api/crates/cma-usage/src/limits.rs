@@ -13,6 +13,7 @@ include!("limits_spec.rs");
 #[cfg_attr(not(verus_keep_ghost), serde(transparent))]
 pub struct CountLimit(pub Option<u32>);
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 impl CountLimit {
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures new_count_limit_rule(maximum, result)))]
     pub fn new(maximum: Option<u32>) -> Result<Self, cma_types::CoreError> {
