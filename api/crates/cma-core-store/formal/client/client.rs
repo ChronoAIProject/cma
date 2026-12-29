@@ -2,6 +2,23 @@ use crate::rules::*;
 use vstd::prelude::*;
 
 verus! {
+    fn restore_verification_requires_the_recorded_manifest_generation(valid_digest: &[u8])
+        requires lower_hex_rule(valid_digest@, true),
+    {
+        let manifest = ArchiveObjectIdentity {
+            key: "manifest", generation: "original", digest: "manifest digest", bytes: 17,
+        };
+        let observed = ArchiveVerification {
+            format: 1, payload_digest: "payload", operation: "operation", manifest,
+            custody_digest: valid_digest, restore_digest: valid_digest,
+        };
+        let accepted = matches_archive_verification("operation", manifest, "payload", observed);
+        assert(accepted);
+        let other_generation = ArchiveObjectIdentity { generation: "different", ..manifest };
+        let refused = matches_archive_verification("operation", other_generation, "payload", observed);
+        assert(!refused);
+    }
+
     fn exclusion_binds_the_original_request_and_preserves_root_errors(evidence_hash: &[u8])
         requires lower_hex_rule(evidence_hash@, true),
     {

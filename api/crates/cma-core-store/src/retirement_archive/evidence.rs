@@ -1,7 +1,8 @@
 //! Readback of the original retirement archive and its release receipt.
-use super::{hash, Request, Result, Verification, REFUSED};
+use super::{Request, Result, Verification, REFUSED};
 use crate::rules::{
-    archive_receipt_matches, archive_without_gate, finish_archive, CommitReceipt, ReceiptFields,
+    archive_receipt_matches, archive_without_gate, finish_archive, matches_archive_verification,
+    ArchiveObjectIdentity, ArchiveVerification, CommitReceipt, ReceiptFields,
 };
 use layer2_core::sandbox::retirement_archive::{
     RetirementArchiveReceipt, RetirementArchiveRequirement,
@@ -91,6 +92,24 @@ pub fn check_receipt(
     Ok(())
 }
 
+impl<'a> From<&'a ObjectReceipt> for ArchiveObjectIdentity<'a> {
+    fn from(receipt: &'a ObjectReceipt) -> Self {
+        let ObjectReceipt {
+            key,
+            generation,
+            sha256,
+            bytes,
+        } = receipt;
+        Self {
+            key,
+            generation,
+            digest: sha256,
+            bytes: *bytes,
+        }
+    }
+}
+
+// formal: core — Bind the decoded verification to the original operation and full manifest descriptor. | BSON and Serde boundary | Read the stored receipt descriptors and decode the verification payload before calculating its digest. | rules::matches_archive_verification
 pub fn read_verification(row: &Document, request: &Request, bytes: &[u8]) -> Result<Verification> {
     let reference = |field| -> Result<ObjectReceipt> {
         mongodb::bson::deserialize_from_bson(row.get(field).ok_or(REFUSED)?.clone())
@@ -99,13 +118,21 @@ pub fn read_verification(row: &Document, request: &Request, bytes: &[u8]) -> Res
     let manifest = reference(MANIFEST)?;
     let restore = reference(RESTORE)?;
     let verification: Verification = serde_json::from_slice(bytes).map_err(|_| REFUSED)?;
-    if digest(bytes) != restore.sha256
-        || verification.format != 1
-        || verification.operation_id != request.operation_id
-        || verification.manifest != manifest
-        || !hash(&verification.custody_sha256)
-        || !hash(&verification.restore_sha256)
-    {
+    let payload_digest = digest(bytes);
+    let observed = ArchiveVerification {
+        format: verification.format,
+        payload_digest: &payload_digest,
+        operation: &verification.operation_id,
+        manifest: (&verification.manifest).into(),
+        custody_digest: verification.custody_sha256.as_bytes(),
+        restore_digest: verification.restore_sha256.as_bytes(),
+    };
+    if !matches_archive_verification(
+        &request.operation_id,
+        (&manifest).into(),
+        &restore.sha256,
+        observed,
+    ) {
         return Err(REFUSED);
     }
     Ok(verification)

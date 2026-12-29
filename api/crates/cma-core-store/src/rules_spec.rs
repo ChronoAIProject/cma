@@ -54,6 +54,19 @@ verus! {
             })
     }
 
+    pub(crate) open spec fn archive_verification_rule(
+        operation: &str, manifest: ArchiveObjectIdentity<'_>, payload: &str,
+        observed: ArchiveVerification<'_>, accepted: bool,
+    ) -> bool {
+        let descriptor = (manifest.key@, manifest.generation@, manifest.digest@, manifest.bytes);
+        let recorded = (observed.manifest.key@, observed.manifest.generation@,
+            observed.manifest.digest@, observed.manifest.bytes);
+        let binding = (1u32, operation@, payload@, descriptor);
+        accepted == (binding == (observed.format, observed.operation@, observed.payload_digest@, recorded)
+            && lower_hex_rule(observed.custody_digest@, true)
+            && lower_hex_rule(observed.restore_digest@, true))
+    }
+
     pub open spec fn leaf_window_rule(offset: i64, length: usize, window: Option<(usize, usize)>) -> bool {
         let start = offset as int * 32;
         let end = start + 32;

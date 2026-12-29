@@ -369,6 +369,46 @@ pub fn archive_receipt_matches(
         && read_verification()
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub(crate) struct ArchiveObjectIdentity<'a> {
+    pub key: &'a str,
+    pub generation: &'a str,
+    pub digest: &'a str,
+    pub bytes: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub(crate) struct ArchiveVerification<'a> {
+    pub format: u32,
+    pub payload_digest: &'a str,
+    pub operation: &'a str,
+    pub manifest: ArchiveObjectIdentity<'a>,
+    pub custody_digest: &'a [u8],
+    pub restore_digest: &'a [u8],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures archive_verification_rule(operation, manifest, payload_digest, observed, accepted)
+))]
+pub(crate) fn matches_archive_verification(
+    operation: &str,
+    manifest: ArchiveObjectIdentity<'_>,
+    payload_digest: &str,
+    observed: ArchiveVerification<'_>,
+) -> bool {
+    observed.payload_digest == payload_digest
+        && observed.format == 1
+        && observed.operation == operation
+        && observed.manifest.key == manifest.key
+        && observed.manifest.generation == manifest.generation
+        && observed.manifest.digest == manifest.digest
+        && observed.manifest.bytes == manifest.bytes
+        && lower_hex_64(observed.custody_digest)
+        && lower_hex_64(observed.restore_digest)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires source.is_ok() ==> receipt.requires(()),
     ensures archive_release_rule(source, receipt, result)

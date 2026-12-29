@@ -11,7 +11,7 @@ use cma_core_store::{
 };
 use futures_util::stream;
 use layer3_adapter::permanent_custody::{digest, ObjectReceipt};
-use mongodb::bson::{doc, spec::BinarySubtype, Binary, DateTime, Document};
+use mongodb::bson::{doc, spec::BinarySubtype, Binary, Bson, DateTime, Document};
 use serde_json::json;
 use std::{
     sync::{atomic::Ordering, Arc},
@@ -245,6 +245,20 @@ fn archive_release_requires_source_and_the_exact_verification_receipt() {
         }),
         Ok(false)
     );
+
+    for (field, value) in [
+        ("key", Bson::from("other-key")),
+        ("generation", Bson::from("other-generation")),
+        ("sha256", Bson::from("0".repeat(64))),
+        ("bytes", Bson::from(18_i64)),
+    ] {
+        let mut changed = row.clone();
+        changed
+            .get_document_mut("retirement_archive_manifest_v1")
+            .unwrap()
+            .insert(field, value);
+        assert_eq!(pending(&changed, |_, _, _| Ok(())), Err(REFUSED), "{field}");
+    }
 
     let mut missing = row;
     missing.remove("retirement_archive_restore_evidence_v1");
