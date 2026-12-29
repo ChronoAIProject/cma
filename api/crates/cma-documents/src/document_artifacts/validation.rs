@@ -85,15 +85,17 @@ impl StoredDocument {
                     !comment.body.trim().is_empty(),
                     comment.body.contains('\0'),
                 )
-                || crate::rules::select_revision(
-                    &self.revisions,
-                    Some(comment.document_revision),
-                    m.source_revision,
-                )
-                .is_err()
             {
                 return Err(DocumentError::Corrupt);
             }
+        }
+        let comment_revisions: Vec<_> = self
+            .comments
+            .iter()
+            .map(|comment| comment.document_revision)
+            .collect();
+        if !crate::rules::comment_history(&self.revisions, &comment_revisions) {
+            return Err(DocumentError::Corrupt);
         }
         // Each removed grant/link releases enough space for its revoke receipt.
         // The absolute ceiling remains below 13 MiB, including all reserves.

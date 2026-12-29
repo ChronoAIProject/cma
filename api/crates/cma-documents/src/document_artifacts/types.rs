@@ -230,19 +230,15 @@ pub(crate) fn identity(prefix: &str, parts: &[&str]) -> String {
         uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, &value).simple()
     )
 }
-// formal: core — Supply the subject byte length and control character observation. | rules::valid_subject
+// formal: core — Supply the subject byte length and control character observation. | rules::subject_text
 pub(crate) fn valid_subject(v: &str) -> bool {
-    crate::rules::valid_subject(v.len(), v.chars().any(char::is_control))
+    crate::rules::subject_text(v)
 }
-// formal: core — Supply the byte length, trimmed visibility and control character observation. | rules::valid_title
+// formal: core — Supply the byte length, trimmed visibility and control character observation. | rules::title_text
 pub(crate) fn valid_title(v: &str) -> bool {
-    crate::rules::valid_title(
-        v.len(),
-        !v.trim().is_empty(),
-        v.chars().any(char::is_control),
-    )
+    crate::rules::title_text(v)
 }
-// formal: core — Supply the source byte length and NUL observation. | rules::valid_source
+// formal: core — Supply the source byte length and NUL observation. | rules::markdown_bytes
 pub(crate) fn valid_markdown(v: &str) -> bool {
-    crate::rules::valid_source(v.len(), v.len() <= MAX_DOCUMENT_BYTES && v.contains('\0'))
+    crate::rules::markdown_bytes(v.as_bytes())
 }

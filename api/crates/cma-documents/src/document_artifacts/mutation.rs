@@ -306,10 +306,9 @@ impl DocumentService {
                 }
             }
             Command::Revoke(subject, _) => {
-                crate::rules::revocation(record.shares.iter().any(|s| &s.subject == subject))?;
-                record
-                    .shares
-                    .retain(|s| crate::rules::retain_share(s, subject));
+                let removed = crate::rules::remove_share(&mut record.shares, subject);
+                crate::rules::revocation(removed)?;
+                while crate::rules::remove_share(&mut record.shares, subject) {}
             }
             Command::Link(body) => {
                 let token_sha256 = digest(body.token.as_bytes());

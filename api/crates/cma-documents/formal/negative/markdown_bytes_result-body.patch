@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1758,3 +1758,3 @@
+     while i < value.len() {
+-        if value[i] == 0 {
++        if value[i] == 255 {
+             return false;

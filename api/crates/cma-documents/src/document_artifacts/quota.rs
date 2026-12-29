@@ -57,9 +57,9 @@ impl DocumentSourceReservation {
     }
 }
 
-// formal: core — Check all 64 lowercase hexadecimal bytes. | rules::lower_hex
+// formal: core — Check all 64 lowercase hexadecimal bytes. | rules::digest_bytes
 pub fn valid_digest(value: &str) -> bool {
-    crate::rules::lower_hex(value.as_bytes(), 64)
+    crate::rules::digest_bytes(value.as_bytes())
 }
 
 #[async_trait::async_trait]
