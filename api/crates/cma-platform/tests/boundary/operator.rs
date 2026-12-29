@@ -9,10 +9,10 @@ use cma_platform::platform_service::{
 use cma_platform::profile_authoring::repositories::RepositoryResolver;
 use cma_platform::profiles::authoring::{AuthoringSourceError, RepositoryRequest};
 use cma_platform::runtime_switches::{
-    BooleanDiff, ChangeId, ChangeReceipt, ReasonCode, SwitchFailure,
+    BooleanDiff, ChangeCommand, ChangeId, ChangeReceipt, ReasonCode, SwitchFailure,
 };
 use cma_platform::switch_storage::rows::{receipt, receipt_document};
-use cma_runtime_policy::{Revision, RuntimeSwitchKey, SnapshotVersion};
+use cma_runtime_policy::{Revision, RuntimeSwitchKey, SnapshotVersion, SwitchValues};
 use cma_types::{Authorization, Caller, Capability, Page, StoreError, SubjectId};
 use mongodb::bson::DateTime;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -140,6 +140,66 @@ async fn repository_visibility_refuses_before_requesting_a_reference() {
             .unwrap_err();
         served.await.unwrap();
         assert_eq!(error, AuthoringSourceError::RepositoryNotFound);
+    }
+}
+
+#[test]
+fn runtime_switch_command_validates_changes_and_orders_resets() {
+    use RuntimeSwitchKey::{
+        ActivityReadSampling, ReadFrameBudget, RetiredContextRetry, SilentSignIn,
+    };
+
+    let mut set = SwitchValues::default();
+    set.insert(ReadFrameBudget, false);
+    let command = ChangeCommand {
+        expected_epoch: Uuid::from_u128(1),
+        expected_revision: Revision::new(17).unwrap(),
+        operation_id: Uuid::from_u128(2),
+        set,
+        reset_keys: vec![SilentSignIn, ActivityReadSampling],
+        reason_code: ReasonCode::Configure,
+        issue_number: Some(1),
+    };
+    let mut ordered = command.clone();
+    ordered.reset_keys = vec![ActivityReadSampling, SilentSignIn];
+    assert_eq!(command.clone().validate(), Ok(ordered));
+
+    let mut nil_epoch = command.clone();
+    nil_epoch.expected_epoch = Uuid::nil();
+    let mut nil_operation = command.clone();
+    nil_operation.operation_id = Uuid::nil();
+    let mut duplicate = command.clone();
+    duplicate.reset_keys.push(SilentSignIn);
+    let mut overlap = command.clone();
+    overlap.reset_keys.push(ReadFrameBudget);
+    let mut inactive_set = command.clone();
+    inactive_set.set.insert(RetiredContextRetry, true);
+    let mut inactive_reset = command.clone();
+    inactive_reset.reset_keys.push(RetiredContextRetry);
+    let mut empty = command.clone();
+    empty.set = SwitchValues::default();
+    empty.reset_keys.clear();
+    let mut initializing = command.clone();
+    initializing.reason_code = ReasonCode::Initialize;
+    let mut zero_issue = command;
+    zero_issue.issue_number = Some(0);
+
+    for (case, invalid) in [
+        ("nil epoch", nil_epoch),
+        ("nil operation", nil_operation),
+        ("duplicate reset", duplicate),
+        ("key set and reset", overlap),
+        ("inactive set key", inactive_set),
+        ("inactive reset key", inactive_reset),
+        ("empty edit", empty),
+        ("reserved reason", initializing),
+        ("zero issue number", zero_issue),
+    ] {
+        assert_eq!(
+            invalid.validate(),
+            Err(SwitchFailure::InvalidChange),
+            "{case}"
+        );
     }
 }
 
