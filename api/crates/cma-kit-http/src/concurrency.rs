@@ -5,7 +5,7 @@ use tokio::sync::{watch, OwnedSemaphorePermit, Semaphore};
 pub type Limits<T> = watch::Receiver<(u64, T)>;
 
 /// Changing an override never revokes permits held by work already in progress.
-// formal: open — Recheck the limit before releasing headroom. Permit count and clamp are proved, while watch and semaphore sequencing remain open.
+// formal: blocked — Recheck the limit before releasing headroom. Permit count and clamp are proved, while watch and semaphore sequencing remain open. | concurrency_limit_changes_without_revoking_a_permit
 pub async fn acquire<T>(
     semaphore: &Arc<Semaphore>,
     maximum: u32,

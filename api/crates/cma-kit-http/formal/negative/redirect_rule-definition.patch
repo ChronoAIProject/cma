@@ -1,12 +1,11 @@
-diff --git a/src/rules_spec.rs b/src/rules_spec.rs
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
 @@ -1,7 +1,7 @@
  verus! {
- 
+
  pub open spec fn redirect_rule(result: bool) -> bool {
 -    !result
 +    true
  }
- 
+
  pub open spec fn retry_seconds_rule(seconds: u64, nanos: u32, result: u64) -> bool {

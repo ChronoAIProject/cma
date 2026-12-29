@@ -25,11 +25,19 @@ pub fn retry_after_seconds(wait: Duration) -> u64 {
 
 /// Bound a retry by the earlier of the caller deadline and the request timeout.
 /// A request timeout beyond the clock's representable range uses the caller deadline.
-// formal: open — Select the earlier representable request deadline. Tokio Instant checked addition is outside the proof.
+// formal: core — Convert the caller deadline and request timeout to durations from the same clock reading. | rules::earlier_request_timeout
 pub fn request_deadline(deadline: Instant, now: Instant, timeout: Option<Duration>) -> Instant {
-    timeout
-        .and_then(|timeout| now.checked_add(timeout))
-        .map_or(deadline, |stop| stop.min(deadline))
+    let request = timeout.map(|duration| duration.as_nanos());
+    let caller = deadline
+        .checked_duration_since(now)
+        .map(|duration| duration.as_nanos());
+    if crate::rules::earlier_request_timeout(request, caller) {
+        timeout
+            .and_then(|duration| now.checked_add(duration))
+            .unwrap_or(deadline)
+    } else {
+        deadline
+    }
 }
 
 /// Allow another attempt only when its delay leaves strictly more than the floor.
@@ -60,7 +68,7 @@ pub enum BodyError {
 
 /// Read at most `max` bytes. Check the declared length before polling any chunks.
 /// Set `preallocate` to reserve space for a valid declared length.
-// formal: open — Refuse declared and accumulated excess, and propagate read failure. Arithmetic is proved, while stream error and preallocation ordering remain open.
+// formal: blocked — Refuse declared and accumulated excess, and propagate read failure. Arithmetic is proved, while stream error and preallocation ordering remain open. | body_limits_known_and_streamed
 pub async fn bounded_body(
     mut response: Response,
     max: usize,

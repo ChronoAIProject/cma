@@ -1,12 +1,11 @@
-diff --git a/src/rules_spec.rs b/src/rules_spec.rs
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
 @@ -29,7 +29,7 @@
  }
- 
+
  pub open spec fn stage_rule(class: usize, classes: usize, demand: u32, result: bool) -> bool {
 -    result == (class < classes && demand == 1)
 +    true
  }
- 
+
  pub open spec fn registration_rule(caller_busy: bool, target_busy: bool, known: bool, callers: usize, max: usize, result: Registration) -> bool {

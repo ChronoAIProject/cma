@@ -1,4 +1,3 @@
-diff --git a/src/rules.rs b/src/rules.rs
 --- a/src/rules.rs
 +++ b/src/rules.rs
 @@ -76,7 +76,7 @@

@@ -115,4 +115,12 @@ pub open spec fn jitter_rule(sequence: u64, result: u64) -> bool {
     result < 11 && (sequence as int - result as int) % 11 == 0
 }
 
+pub open spec fn https_target_rule(https: bool, host: bool, user: bool, password: bool, fragment: bool, result: bool) -> bool {
+    !result <==> (!https || !host || user || password || fragment)
+}
+
+pub open spec fn timeout_choice_rule(request: Option<u128>, caller: Option<u128>, result: bool) -> bool {
+    !result <==> (request is None || caller is None || request->Some_0 >= caller->Some_0)
+}
+
 }

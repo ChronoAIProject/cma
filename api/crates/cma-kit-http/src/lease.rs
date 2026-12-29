@@ -47,7 +47,7 @@ impl Lease {
         }
     }
 
-    // formal: open — Advance observed demand and discard expired credits. Clock, prior window and refill state are open.
+    // formal: blocked — Advance observed demand and discard expired credits. Clock, prior window and refill state are open. | lease_batch_charges_literal_token_counts
     fn observe(&mut self, now: Instant, observe: fn(LeaseEvent)) {
         let elapsed = now.duration_since(self.window_started);
         if elapsed >= LEASE_DURATION {
@@ -114,7 +114,7 @@ impl LeaseTable {
         }
     }
 
-    // formal: open — Share and reclaim an entry only when expiry and ownership allow it. The lock and reference-count invariants are open.
+    // formal: blocked — Share and reclaim an entry only when expiry and ownership allow it. The lock and reference-count invariants are open. | lease_batch_charges_literal_token_counts
     fn entry(&self, key: &str) -> Option<Arc<AsyncMutex<Lease>>> {
         let now = Instant::now();
         let mut table = self.table.lock().expect("lease table lock poisoned");
@@ -146,7 +146,7 @@ impl LeaseTable {
         Some(entry)
     }
 
-    // formal: open — Admit and emit the exact outcome. The asynchronous lease transition remains open.
+    // formal: blocked — Admit and emit the exact outcome. The asynchronous lease transition remains open. | lease_batch_charges_literal_token_counts
     pub async fn check(&self, store: &impl Charge, key: &str, limit: u32) -> Result<(), Refusal> {
         let outcome = self.admit(store, key, limit).await;
         (self.observe)(match &outcome {
@@ -158,7 +158,7 @@ impl LeaseTable {
         outcome.map(|_| ())
     }
 
-    // formal: open — Spend a current credit or prepay a batch with single-charge fallback. The asynchronous lease transition remains open.
+    // formal: blocked — Spend a current credit or prepay a batch with single-charge fallback. The asynchronous lease transition remains open. | lease_batch_charges_literal_token_counts
     async fn admit(&self, store: &impl Charge, key: &str, limit: u32) -> Result<bool, Refusal> {
         let Some(entry) = self.entry(key) else {
             charge(store, key, limit, 1).await?;
@@ -190,7 +190,7 @@ impl LeaseTable {
     }
 }
 
-// formal: open — Distinguish limited and unavailable authoritative outcomes. The trait boundary is open.
+// formal: blocked — Distinguish limited and unavailable authoritative outcomes. The trait boundary is open. | lease_batch_charges_literal_token_counts
 async fn charge(store: &impl Charge, key: &str, limit: u32, tokens: u32) -> Result<(), Refusal> {
     match store.charge(key, limit, tokens).await {
         Ok(None) => Ok(()),

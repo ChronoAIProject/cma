@@ -39,7 +39,7 @@ impl<const CLASSES: usize> StageBudget<CLASSES> {
         })
     }
 
-    // formal: open — Acquire a stage with cancellation-safe registration. The demand rule is proved, while lock and semaphore effects remain open.
+    // formal: blocked — Acquire a stage with cancellation-safe registration. The demand rule is proved, while lock and semaphore effects remain open. | admission_waiters_and_stage_refusal_order
     pub async fn stage(
         self: &Arc<Self>,
         caller: Identity,
@@ -64,7 +64,7 @@ impl<const CLASSES: usize> StageBudget<CLASSES> {
         })
     }
 
-    // formal: open — Apply duplicate and capacity outcomes atomically. Refusal precedence is proved, while the map invariant remains open.
+    // formal: blocked — Apply duplicate and capacity outcomes atomically. Refusal precedence is proved, while the map invariant remains open. | admission_waiters_and_stage_refusal_order
     fn register(
         self: &Arc<Self>,
         caller: Identity,
@@ -124,7 +124,7 @@ struct Registration<const CLASSES: usize> {
 }
 
 impl<const CLASSES: usize> Drop for Registration<CLASSES> {
-    // formal: open — Remove the stage from the held caller and target maps. The map and mutex invariant is open.
+    // formal: blocked — Remove the stage from the held caller and target maps. The map and mutex invariant is open. | admission_waiters_and_stage_refusal_order
     fn drop(&mut self) {
         let mut held = self.budget.held.lock().unwrap();
         let classes = held

@@ -5,7 +5,7 @@ use axum::body::{Body, Bytes};
 use futures_util::stream;
 use tokio::sync::OwnedSemaphorePermit;
 
-// formal: open — Hold the permit for the selected body or final byte owner. The transport retention contract is open.
+// formal: blocked — Hold the permit for the selected body or final byte owner. The transport retention contract is open. | serving::tests::http1_response_in_progress_finishes_before_its_aged_connection_closes
 pub fn body(bytes: Bytes, permit: OwnedSemaphorePermit, enabled: bool) -> Body {
     if !enabled {
         return Body::from_stream(stream::unfold(

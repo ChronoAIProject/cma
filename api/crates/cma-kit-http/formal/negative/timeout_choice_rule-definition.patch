@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -120,7 +120,7 @@
+ }
+
+ pub open spec fn timeout_choice_rule(request: Option<u128>, caller: Option<u128>, result: bool) -> bool {
+-    !result <==> (request is None || caller is None || request->Some_0 >= caller->Some_0)
++    true
+ }
+
+ }

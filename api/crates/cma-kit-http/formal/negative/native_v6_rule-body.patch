@@ -1,4 +1,3 @@
-diff --git a/src/rules.rs b/src/rules.rs
 --- a/src/rules.rs
 +++ b/src/rules.rs
 @@ -107,7 +107,7 @@
@@ -8,5 +7,5 @@ diff --git a/src/rules.rs b/src/rules.rs
 -        && first != 0x3fff
 +        && first != 0x3ffe
  }
- 
+
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mapped_rule(prefix, result)))]

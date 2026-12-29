@@ -20,7 +20,7 @@ use tower::Layer as _;
 
 /// Accept until `shutdown` resolves, then retire every connection gracefully
 /// and return once all of them have finished, like `axum::serve`.
-// formal: open — Retire connections gracefully on expiry or shutdown. The asynchronous listener and connection state are open.
+// formal: blocked — Retire connections gracefully on expiry or shutdown. The asynchronous listener and connection state are open. | serving::tests::shutdown_stops_admission_and_waits_for_responses_in_progress
 pub async fn serve(
     listener: TcpListener,
     app: Router,
@@ -96,7 +96,7 @@ fn jittered(age: Duration, accepted: u64) -> Duration {
     age + age.mul_f64(crate::rules::jitter_percent(accepted) as f64 / 100.0)
 }
 
-// formal: open — Identify the three connection errors which bypass accept backoff. The io::ErrorKind mapping is open.
+// formal: blocked — Identify the three connection errors which bypass accept backoff. The io::ErrorKind mapping is open. | serving::tests::http1_keep_alive_connections_close_after_their_age_and_new_ones_are_admitted
 fn connection_error(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
