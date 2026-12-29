@@ -2,6 +2,6 @@
 +++ b/src/rules.rs
 @@ -172,3 +172,3 @@
  pub fn availability_refusal(count: u8, warmup: bool, public: bool) -> Option<AvailabilityRefusal> {
--    if count < 1 || count > 5 {
-+    if count < 1 || count > 6 {
+-    if count == 0 || count > 5 {
++    if count == 0 || count > 6 {
          Some(AvailabilityRefusal::Count)

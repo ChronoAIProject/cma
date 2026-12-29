@@ -181,7 +181,7 @@ pub enum AvailabilityRefusal {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures availability_rule(count, warmup, public, result)))]
 pub fn availability_refusal(count: u8, warmup: bool, public: bool) -> Option<AvailabilityRefusal> {
-    if count < 1 || count > 5 {
+    if count == 0 || count > 5 {
         Some(AvailabilityRefusal::Count)
     } else if warmup && !public {
         Some(AvailabilityRefusal::PublicRequired)
