@@ -2,7 +2,7 @@
 use crate::rules::{
     connection_receipts::{
         another_connection_page, connection_census, connection_ready, connection_receipt,
-        connection_setup_token, connection_setup_url, connection_target_url,
+        connection_setup_prefix, connection_setup_url, connection_target_url,
         connection_text_allowed, SetupUrl,
     },
     provider_inventory::insert_inventory_id,
@@ -287,9 +287,7 @@ impl ChannelConnections {
                 .chain(self.public_api_aliases.iter())
                 .any(|base| {
                     let prefix = format!("{}/connect/start/", base.as_str().trim_end_matches('/'));
-                    value
-                        .strip_prefix(&prefix)
-                        .is_some_and(connection_setup_token)
+                    connection_setup_prefix(value.as_bytes(), prefix.as_bytes())
                 });
             if !connection_setup_url(SetupUrl {
                 original: value,

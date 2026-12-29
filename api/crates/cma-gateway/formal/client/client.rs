@@ -276,9 +276,14 @@ pub fn check_deletion(status: u16, protocol: bool) {
     assert(result == expected); // checks deletion_rule with check_deletion in gateway_delete_preserves_protocol_and_status_precedence
 }
 
-pub fn check_effect_custody(identity: bool, work: bool, wall: bool, monotonic: bool) {
-    let result = effect_is_current(identity, work, wall, monotonic);
-    assert(result == (identity && work && wall && monotonic)); // checks effect_custody_rule with check_effect_custody in observed_binding::effect_reservation_requires_exact_work_and_a_live_deadline
+pub fn check_effect_custody(saved: &str, observed: &str, work: bool, wall: bool, monotonic: bool) {
+    let result = effect_is_current(saved, observed, work, wall, monotonic);
+    let accepted = effect_is_current("bot", "bot", true, true, true);
+    let foreign = effect_is_current("bot", "other", true, true, true);
+    let expired = effect_is_current("bot", "bot", true, true, false);
+    proof { reveal_strlit("bot"); reveal_strlit("other"); }
+    let ghost exact = result == (saved@ == observed@ && work && wall && monotonic);
+    assert(exact && accepted && !foreign && !expired); // checks effect_custody_rule with check_effect_custody in observed_binding::effect_reservation_requires_exact_work_and_a_live_deadline
 }
 
 pub fn check_effect_protocol(protocol: Option<u8>) {
@@ -747,6 +752,16 @@ pub fn check_provider_inventory(ids: &[&str]) {
     assert(!too_many && !wrong_total && empty); // checks complete_inventory_rule with check_provider_inventory in observed_binding::provider_observations_require_exact_bot_route_and_inventory
 }
 
+pub fn check_key_list_candidate(bot: &str, generation: u64, name: &str) {
+    use provider_keys::key_list_candidate;
+    let inactive = key_list_candidate(false, bot, generation, name);
+    let missing_name = key_list_candidate(true, bot, generation, "");
+    let admitted = key_list_candidate(true, bot, generation, name);
+    let ghost complete = !admitted || name.spec_bytes().len() >= 16;
+    proof { reveal_strlit(""); }
+    assert(!inactive && !missing_name && complete); // checks key_list_candidate_rule with check_key_list_candidate in observed_binding::provider_key_observation_requires_exact_owner_and_route_custody
+}
+
 pub fn check_route_readback(route: &provider_observation::Route, bot: &str, keys: &[String])
     requires route.id@ == "."@,
 {
@@ -779,12 +794,24 @@ pub fn check_connection_receipt_text(status: &str, label: Option<&str>) {
 }
 
 pub fn check_connection_setup_token(token: &str) {
-    let accepted = connection_receipts::connection_setup_token(token);
+    let accepted = connection_receipts::connection_setup_token(token.as_bytes(), 0);
+    let empty_tail = connection_receipts::connection_setup_token(&[b'.'], 1);
     let ghost bytes = token.spec_bytes();
     let ghost good = bytes.len() != 0 && forall |i: int| 0 <= i < bytes.len() ==>
         48 <= #[trigger] bytes[i] <= 57 || 65 <= bytes[i] <= 90 || 97 <= bytes[i] <= 122
         || bytes[i] == 45 || bytes[i] == 46 || bytes[i] == 95;
-    assert(accepted == good); // checks connection_setup_token_rule with check_connection_setup_token in connection_inventory::connection_receipt_binds_the_request_and_confines_setup_urls
+    assert((accepted == good) && !empty_tail); // checks connection_setup_token_rule with check_connection_setup_token in connection_inventory::connection_receipt_binds_the_request_and_confines_setup_urls
+}
+
+pub fn check_connection_setup_prefix(value: &[u8], prefix: &[u8]) {
+    use connection_receipts::connection_setup_prefix;
+    let accepted = connection_setup_prefix(value, prefix);
+    let bare = connection_receipts::connection_setup_prefix(prefix, prefix);
+    let literal = connection_setup_prefix(&[b'/', b'x', b'/', b'.'], &[b'/', b'x', b'/']);
+    let foreign = connection_setup_prefix(&[b'/', b'y', b'/', b'.'], &[b'/', b'x', b'/']);
+    let ghost confined = !accepted || (value.len() > prefix.len()
+        && forall |i: int| 0 <= i < prefix.len() ==> value@[i] == prefix@[i]);
+    assert(confined && literal && !foreign && !bare); // checks connection_setup_prefix_rule with check_connection_setup_prefix in connection_inventory::connection_receipt_binds_the_request_and_confines_setup_urls
 }
 
 pub fn check_connection_setup_url(value: &str) {

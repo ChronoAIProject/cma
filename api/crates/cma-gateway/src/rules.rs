@@ -302,14 +302,16 @@ pub fn deletion_disposition(status: u16, protocol: bool) -> DeleteDisposition {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures effect_custody_rule(identity, work, wall_live, monotonic_live, result)))]
+// Rule — The saved Bot ID, complete work record and both deadline checks must agree.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures effect_custody_rule(saved_bot, observed_bot, work, wall_live, monotonic_live, result)))]
 pub fn effect_is_current(
-    identity: bool,
+    saved_bot: &str,
+    observed_bot: &str,
     work: bool,
     wall_live: bool,
     monotonic_live: bool,
 ) -> bool {
-    identity && work && wall_live && monotonic_live
+    saved_bot == observed_bot && work && wall_live && monotonic_live
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

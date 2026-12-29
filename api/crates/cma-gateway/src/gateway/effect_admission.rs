@@ -43,7 +43,8 @@ impl EffectAdmission {
     // Proof open — Bind both comparisons to the saved Bot ID and complete BotWork record and map the SystemTime and Tokio Instant deadlines to the verified conjunction.
     pub fn check(&self, bot: &Bot) -> Result<(), BotError> {
         if !effect_is_current(
-            bot.bot_id == self.bot_id,
+            &self.bot_id,
+            &bot.bot_id,
             bot.work.as_ref() == Some(&self.work),
             SystemTime::now() < self.deadline,
             tokio::time::Instant::now() < self.monotonic_deadline,

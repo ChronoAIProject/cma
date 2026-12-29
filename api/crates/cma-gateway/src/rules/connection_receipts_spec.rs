@@ -15,9 +15,14 @@ pub open spec fn setup_token_byte(byte: u8) -> bool {
     48 <= byte <= 57 || 65 <= byte <= 90 || 97 <= byte <= 122 || byte == 45 || byte == 95 || byte == 46
 }
 
-pub open spec fn connection_setup_token_rule(value: &str, result: bool) -> bool {
-    let bytes = value.spec_bytes();
-    result == (bytes.len() > 0 && forall |i: int| 0 <= i < bytes.len() ==> setup_token_byte(#[trigger] bytes[i]))
+pub open spec fn connection_setup_token_rule(bytes: Seq<u8>, offset: usize, result: bool) -> bool {
+    result == (offset < bytes.len() && forall |i: int| offset <= i < bytes.len() ==> setup_token_byte(#[trigger] bytes[i]))
+}
+
+pub open spec fn connection_setup_prefix_rule(bytes: Seq<u8>, prefix: Seq<u8>, result: bool) -> bool {
+    result == (bytes.len() > prefix.len()
+        && (forall |i: int| 0 <= i < prefix.len() ==> bytes[i] == #[trigger] prefix[i])
+        && forall |i: int| prefix.len() <= i < bytes.len() ==> setup_token_byte(#[trigger] bytes[i]))
 }
 
 pub open spec fn connection_setup_url_rule(url: SetupUrl, result: bool) -> bool {

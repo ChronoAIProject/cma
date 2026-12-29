@@ -129,6 +129,12 @@ pub enum RouteCredential<'a> {
     Missing,
 }
 
+// Rule — Only an active key with a canonical name for this Bot and a retained generation is a custody candidate.
+#[cfg_attr(verus_keep_ghost, verus_spec(candidate => ensures key_list_candidate_rule(active, bot, generation, name, candidate)))]
+pub fn key_list_candidate(active: bool, bot: &str, generation: u64, name: &str) -> bool {
+    active && parse_bot_key_name(bot, generation, name).is_some()
+}
+
 // Rule — A connection supplies no retained relay credential, while a relay must have its key ID.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures route_credential_rule(connection, id, has_hash, result)))]
 pub fn select_route_credential(

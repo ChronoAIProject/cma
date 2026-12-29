@@ -3,7 +3,7 @@ use super::{
     EffectAdmission,
 };
 use crate::rules::provider_inventory::{provider_key_readback, KeyReadback, ProviderKeyFacts};
-use crate::rules::provider_keys::{bot_key_role_word, parse_bot_key_name};
+use crate::rules::provider_keys::{bot_key_role_word, key_list_candidate};
 use crate::rules::provider_observation::route_key_in_use;
 use crate::rules::provider_readback::observed_expiry_matches;
 use crate::rules::transport::{callback_readback_matches, KeyRole};
@@ -66,10 +66,6 @@ pub fn name(bot: &Bot, role: BotKeyRole) -> String {
         bot.generation
     )
 }
-// Proof open — Project the legacy Bot ID and generation into the verified name parser.
-fn role(bot: &Bot, name: &str) -> Option<KeyRole> {
-    parse_bot_key_name(&bot.bot_id, bot.generation, name)
-}
 impl Key {
     // Proof open — Projects Serde JSON ownership and the retained Bot and key fields into the verified custody decision.
     fn require(&self, bot: &Bot) -> Result<BotKeyRole, BotError> {
@@ -122,7 +118,7 @@ impl NyxidClient {
         for key in result
             .keys
             .into_iter()
-            .filter(|k| k.is_active && role(bot, &k.name).is_some())
+            .filter(|k| key_list_candidate(k.is_active, &bot.bot_id, bot.generation, &k.name))
         {
             let role = key.require(bot)?;
             owned.push(BotKeyRef { id: key.id, role });

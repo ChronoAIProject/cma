@@ -1,7 +1,7 @@
 --- a/src/rules/connection_receipts.rs
 +++ b/src/rules/connection_receipts.rs
-@@ -38,3 +38,3 @@
-     let bytes = value.as_bytes();
--    !bytes.is_empty() && bytes.iter().all(
-+    bytes.iter().all(
-         #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool => ensures allowed == setup_token_byte(*byte)))]
+@@ -39,3 +39,3 @@
+     if offset >= bytes.len() {
+-        return false;
++        return true;
+     }

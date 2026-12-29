@@ -77,4 +77,10 @@ pub open spec fn route_credential_rule(connection: bool, id: Option<&str>, has_h
     }
 }
 
+pub open spec fn key_list_candidate_rule(active: bool, bot: &str, generation: u64, name: &str, candidate: bool) -> bool {
+    let bot_bytes = bot.spec_bytes();
+    let name_bytes = name.spec_bytes();
+    candidate == (active && !bot_key_name_rule(bot_bytes, generation, name_bytes, None))
+}
+
 }

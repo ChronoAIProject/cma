@@ -1,7 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -118,3 +118,3 @@
- pub open spec fn effect_custody_rule(identity: bool, work: bool, wall_live: bool, monotonic_live: bool, result: bool) -> bool {
--    result == !( !identity || !work || !wall_live || !monotonic_live )
-+    result ==> !( !identity || !work || !wall_live || !monotonic_live )
+@@ -124,3 +124,3 @@
+ pub open spec fn effect_custody_rule(saved_bot: &str, observed_bot: &str, work: bool, wall_live: bool, monotonic_live: bool, result: bool) -> bool {
+-    result == (saved_bot@ == observed_bot@ && work && wall_live && monotonic_live)
++    result ==> (saved_bot@ == observed_bot@ && work && wall_live && monotonic_live)
  }

@@ -1,5 +1,6 @@
 //! Match connection receipts and validate their observed URL fields.
 use super::audit::field_matches;
+use super::provider_keys::key_name_field;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -33,13 +34,34 @@ pub fn connection_text_allowed(status: &str, label: Option<&str>) -> bool {
 }
 
 // Rule — A setup token is a nonempty path component in the documented ASCII alphabet.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_setup_token_rule(value, result)))]
-pub fn connection_setup_token(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    !bytes.is_empty() && bytes.iter().all(
-        #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool => ensures allowed == setup_token_byte(*byte)))]
-        |byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.'),
-    )
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_setup_token_rule(bytes@, offset, result)))]
+pub fn connection_setup_token(bytes: &[u8], offset: usize) -> bool {
+    if offset >= bytes.len() {
+        return false;
+    }
+    let mut index = offset;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant offset <= index <= bytes.len(), offset < bytes.len(),
+            forall |i: int| offset <= i < index ==> setup_token_byte(#[trigger] bytes@[i]),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.')) {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — A hosted setup URL must have the exact configured prefix and a nonempty token in the allowed alphabet.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_setup_prefix_rule(bytes@, prefix@, result)))]
+pub fn connection_setup_prefix(bytes: &[u8], prefix: &[u8]) -> bool {
+    match key_name_field(bytes, 0, prefix) {
+        Some(offset) => connection_setup_token(bytes, offset),
+        None => false,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

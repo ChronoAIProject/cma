@@ -121,8 +121,8 @@ pub open spec fn deletion_rule(status: u16, protocol: bool, result: DeleteDispos
     &&& (result == DeleteDisposition::Deleted) == (protocol && (status == 200 || status == 204 || status == 404))
 }
 
-pub open spec fn effect_custody_rule(identity: bool, work: bool, wall_live: bool, monotonic_live: bool, result: bool) -> bool {
-    result == !( !identity || !work || !wall_live || !monotonic_live )
+pub open spec fn effect_custody_rule(saved_bot: &str, observed_bot: &str, work: bool, wall_live: bool, monotonic_live: bool, result: bool) -> bool {
+    result == (saved_bot@ == observed_bot@ && work && wall_live && monotonic_live)
 }
 
 pub open spec fn effect_protocol_rule(protocol: Option<u8>, result: ReservationProtocol) -> bool {
