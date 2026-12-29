@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -80,3 +80,3 @@
+ pub open spec fn page_has_group(groups: Seq<CollectionGroup>, group: &CollectionGroup) -> bool {
+-    exists |i: int| 0 <= i < groups.len() && groups_equal(&(#[trigger] groups[i]), group)
++    exists |i: int| 0 < i < groups.len() && groups_equal(&(#[trigger] groups[i]), group)
+ }

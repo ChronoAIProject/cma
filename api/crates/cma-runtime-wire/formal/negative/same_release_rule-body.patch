@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts/evidence.rs
++++ b/src/resource_execution_protocol/receipts/evidence.rs
+@@ -13,3 +13,3 @@
+ pub fn same_release(left: &ReleaseKey, right: &ReleaseKey) -> bool {
+-    left.response_id.as_str() == right.response_id.as_str()
++    left.response_id.as_str() != right.response_id.as_str()
+         && left.content_fingerprint.as_str() == right.content_fingerprint.as_str()

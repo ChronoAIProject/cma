@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -427,3 +427,3 @@
+         let mut expected = String::new();
+-        expected.push_str("sha256:");
++        expected.push_str("SHA256:");
+         expected.push_str(hash);

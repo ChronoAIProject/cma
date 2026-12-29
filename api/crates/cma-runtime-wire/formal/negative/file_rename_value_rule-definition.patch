@@ -1,5 +1,6 @@
 --- a/src/agent_filesystem/file_values_spec.rs
 +++ b/src/agent_filesystem/file_values_spec.rs
-@@ -117 +117 @@
--        && name.spec_bytes().len() <= 255
-+        && name.spec_bytes().len() <= 254
+@@ -141,3 +141,2 @@
+         && file_slash_spelling_rule(destination_bytes)
+-        && file_same_parent_rule(source_bytes, destination_bytes)
+         && source@ != destination@

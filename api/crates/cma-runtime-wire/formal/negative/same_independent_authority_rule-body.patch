@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts/evidence.rs
++++ b/src/resource_execution_protocol/receipts/evidence.rs
+@@ -90,3 +90,3 @@
+     match (left, right) {
+-        (GlobalOperator, GlobalOperator) => true,
++        (GlobalOperator, GlobalOperator) => false,
+         (

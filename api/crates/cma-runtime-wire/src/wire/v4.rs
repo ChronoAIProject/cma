@@ -76,7 +76,7 @@ pub struct CommandPlan {
 }
 
 impl fmt::Debug for CommandPlan {
-    // formal: no decision — Render the documented diagnostic fields and redact the rest.
+    // formal: blocked — Render command count, deadlines and byte limit without command text. | formatting | std::fmt owns debug-struct formatting and writes. | v4::wire_diagnostics_preserve_retained_fields
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("CommandPlan")
@@ -88,14 +88,18 @@ impl fmt::Debug for CommandPlan {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorkspacePlan {
     pub workspace_id: String,
     pub name: String,
     pub source: WorkspaceSource,
     pub clone_depth: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub repository_connection_id: Option<String>,
 }
 
@@ -145,8 +149,9 @@ pub struct BootstrapPreparedRuntimeReceipt {
     pub install_commands: Vec<CommandReceipt>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct InitializeWorkspacePayload {
     pub rt_op_id: String,
     pub workspace: WorkspacePlan,

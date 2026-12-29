@@ -5,6 +5,8 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("github_repository_scope_spec.rs");
 
+mod validation;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
@@ -43,30 +45,25 @@ impl GithubRepositoryScopeNeed {
 }
 
 impl GithubRepositoryScope {
-    // formal: blocked — Require canonical repository components and the exact management path on a credential-free HTTPS URL. | library conversion | URL parsing and its composition with selector checks are unproved.
+    // formal: core — Require canonical repository components and the exact management path on a credential-free HTTPS URL. | URL boundary | Parse with url::Url and pass its named observed parts to the checked route rule. | github_repository_scope::validation::management_url_fields_valid
     pub(crate) fn is_valid(&self, connection_id: &str) -> bool {
-        let valid_repo = self
-            .repository
-            .split_once('/')
-            .is_some_and(|(owner, name)| {
-                [owner, name].into_iter().all(|part| {
-                    !part.is_empty()
-                        && part.len() <= 100
-                        && !matches!(part, "." | "..")
-                        && part.bytes().all(|byte| {
-                            byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-')
-                        })
-                })
-            });
-        valid_repo
-            && url::Url::parse(&self.manage_url).is_ok_and(|url| {
-                url.scheme() == "https"
-                    && url.host_str().is_some()
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.path() == format!("/keys/{connection_id}")
-                    && url.query().is_none()
-                    && url.fragment().is_none()
-            })
+        if !validation::repository_slug_valid(&self.repository) {
+            return false;
+        }
+        let Ok(url) = url::Url::parse(&self.manage_url) else {
+            return false;
+        };
+        validation::management_url_fields_valid(
+            validation::ManagementUrl {
+                scheme: url.scheme(),
+                host: url.host_str(),
+                username: url.username(),
+                password: url.password(),
+                path: url.path(),
+                query: url.query(),
+                fragment: url.fragment(),
+            },
+            connection_id,
+        )
     }
 }

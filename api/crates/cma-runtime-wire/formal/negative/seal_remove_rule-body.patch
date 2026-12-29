@@ -1,0 +1,7 @@
+--- a/src/workspace/construction.rs
++++ b/src/workspace/construction.rs
+@@ -115,3 +115,3 @@
+ pub fn seal_remove(mut request: WorkspaceRemoveRequest, digest: String) -> WorkspaceRemoveRequest {
+-    request.request_sha256 = digest;
++    request.request_sha256 = String::new();
+     request
