@@ -39,4 +39,36 @@ pub open spec fn platform_values_rule(
 }
 
 
+pub open spec fn ordered_timestamps(policy: &PlatformBudgetPolicy, start: u64, end: u64) -> bool {
+    &&& cma_types::clock::utc_text_result(policy.period_start@, Some(start))
+    &&& cma_types::clock::utc_text_result(policy.period_end@, Some(end))
+    &&& start < end
+}
+
+pub open spec fn platform_period_bounds_rule(
+    policy: &PlatformBudgetPolicy, result: Result<(u64, u64), BudgetError>,
+) -> bool {
+    match result {
+        Ok((start, end)) => ordered_timestamps(policy, start, end),
+        Err(error) => error == BudgetError::InvalidPolicy
+            && !(exists|start: u64, end: u64| #[trigger] ordered_timestamps(policy, start, end)),
+    }
+}
+
+pub open spec fn platform_valid_rule(
+    policy: &PlatformBudgetPolicy, result: Result<(), BudgetError>,
+) -> bool {
+    let valid = {
+        &&& platform_values_rule(policy, Ok(()))
+        &&& match policy.cloud {
+            None => true,
+            Some(cloud) => cloud_policy_rule(&cloud, Ok(())),
+        }
+        &&& exists|bounds: (u64, u64)| #[trigger] platform_period_bounds_rule(policy, Ok(bounds))
+        &&& exists|levels: SpendLevels| #[trigger] platform_levels_rule(policy, Ok(levels))
+    };
+    if valid { result == Ok(()) } else { result == Err(BudgetError::InvalidPolicy) }
+}
+
+
 }

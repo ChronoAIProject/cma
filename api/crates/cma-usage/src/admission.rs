@@ -1,11 +1,11 @@
 //! Admission limits and typed refusals shared with the lifecycle orchestrator.
 
 #[cfg(not(verus_keep_ghost))]
-use cma_types::{admission::CapacityKind, StoreError, SubjectId};
+use cma_types::StoreError;
+use cma_types::{admission::CapacityKind, SubjectId};
 #[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
-#[cfg(not(verus_keep_ghost))]
 use crate::budget::BudgetError;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -15,6 +15,7 @@ include!("admission_spec.rs");
 pub const ADMISSION_PAUSED_GUIDANCE: &str =
     "New work is temporarily paused. Existing work continues.";
 /// A step of an operation durably admitted before the stop keeps its authority.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AdmissionCause {
     Fresh,
@@ -22,14 +23,18 @@ pub enum AdmissionCause {
 }
 
 /// Typed refusal shared by public admission projections.
-#[cfg(not(verus_keep_ghost))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum AdmissionRefusal {
-    #[error(transparent)]
-    Capacity(#[from] CapacityKind),
-    #[error(transparent)]
-    Budget(#[from] BudgetError),
-    #[error("new work is temporarily paused; existing work continues")]
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
+    Capacity(#[cfg_attr(not(verus_keep_ghost), from)] CapacityKind),
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
+    Budget(#[cfg_attr(not(verus_keep_ghost), from)] BudgetError),
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("new work is temporarily paused; existing work continues")
+    )]
     Paused,
 }
 
@@ -52,9 +57,10 @@ impl AdmissionRefusal {
     }
 }
 
-#[cfg(not(verus_keep_ghost))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct OperatorStop {
     pub since: u64,
     pub revision: u64,

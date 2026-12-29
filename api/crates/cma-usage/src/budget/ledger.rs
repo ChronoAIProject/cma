@@ -8,20 +8,24 @@ use vstd::prelude::*;
 include!("ledger_spec.rs");
 
 /// Persisted with a real shared write in the same transaction as admission.
-#[cfg(not(verus_keep_ghost))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct OwnerBudget {
     pub day: u64,
     pub spent: u64,
     pub reserved: u64,
     pub token_units: Option<[u64; 2]>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub day_timezone: Option<String>,
 }
 
-#[cfg(not(verus_keep_ghost))]
 impl OwnerBudget {
+    #[cfg(not(verus_keep_ghost))]
     pub fn advance(&mut self, policy: &BudgetPolicy, now_seconds: u64) -> Result<(), BudgetError> {
         let day = policy.day(now_seconds)?;
         if self.day_timezone.as_deref() != Some(&policy.day_timezone) {
@@ -42,10 +46,12 @@ impl OwnerBudget {
         Ok(())
     }
 
+    #[cfg(not(verus_keep_ghost))]
     pub fn reserve(&mut self, policy: &BudgetPolicy, now: u64) -> Result<(), BudgetError> {
         self.reserve_liability(policy, policy.turn_limit, now)
     }
 
+    #[cfg(not(verus_keep_ghost))]
     pub fn reserve_liability(
         &mut self,
         policy: &BudgetPolicy,
@@ -79,6 +85,7 @@ impl OwnerBudget {
         Ok(())
     }
 
+    #[cfg(not(verus_keep_ghost))]
     pub fn settle(&mut self, reservation: &TurnReservation, now: u64) -> Result<(), BudgetError> {
         let mut next = self.clone();
         next.advance(&reservation.policy, now)?;
@@ -96,6 +103,7 @@ impl OwnerBudget {
         Ok(())
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_liability_rule(old(self), final(self), old(reservation), final(reservation), result)))]
     pub fn retain_observed_liability(
         &mut self,
         reservation: &mut TurnReservation,
@@ -106,10 +114,7 @@ impl OwnerBudget {
             .ok_or(BudgetError::Unavailable)?
             .max(reservation.reserved_units);
         let extra = required - reservation.reserved_units;
-        let reserved = self
-            .reserved
-            .checked_add(extra)
-            .filter(|value| *value <= i64::MAX as u64)
+        let reserved = crate::rules::bounded_add(self.reserved, extra, i64::MAX as u64)
             .ok_or(BudgetError::Unavailable)?;
         self.reserved = reserved;
         reservation.reserved_units = required;

@@ -186,7 +186,7 @@ impl PlatformPeriodLedger {
             });
         }
         let mut next = self.clone();
-        let committed = match next.admissible(policy, now) {
+        let committed = match admissible(&mut next, policy, now) {
             Ok(committed) => committed,
             Err(_) => return Err(self.unavailable(settings_revision, now, 0)),
         };
@@ -239,39 +239,6 @@ impl PlatformPeriodLedger {
         }
         *self = next;
         Ok(entered)
-    }
-
-    /// Apply the fail-closed conditions to `self` (a scratch copy) and return
-    /// `committed(now)`.
-    #[cfg(not(verus_keep_ghost))]
-    fn admissible(&mut self, policy: &PlatformBudgetPolicy, now: u64) -> Result<u64, BudgetError> {
-        self.adopt_period(policy)?;
-        if now >= self.period_end {
-            return Err(BudgetError::Unavailable);
-        }
-        self.committed(policy, now)
-    }
-
-    /// The row key is the period start; a different end is the same period and
-    /// may change only while the row carries no liability.
-    // formal: blocked — Read the period and liability before applying the proved adoption rule. | period_revision_preserves_open_liabilities
-    #[cfg(not(verus_keep_ghost))]
-    fn adopt_period(&mut self, policy: &PlatformBudgetPolicy) -> Result<(), BudgetError> {
-        let (start, end) = policy.period_bounds()?;
-        self.period_end = rules::adopt_period(
-            self.period_start,
-            self.period_end,
-            start,
-            end,
-            self.has_liability(),
-        )
-        .ok_or(BudgetError::Unavailable)?;
-        Ok(())
-    }
-
-    #[cfg(not(verus_keep_ghost))]
-    fn has_liability(&self) -> bool {
-        self.spent != 0 || self.reserved != 0 || self.adjustments != 0
     }
 
     #[cfg(not(verus_keep_ghost))]
@@ -333,7 +300,7 @@ impl PlatformPeriodLedger {
         now: u64,
     ) -> Result<Evaluation, BudgetError> {
         let mut evaluation = Evaluation::default();
-        let period = self.adopt_period(policy);
+        let period = adopt_period(self, policy);
         let committed = period
             .and_then(|()| self.committed(policy, now))
             .and_then(|committed| policy.levels().map(|levels| (committed, levels)));
@@ -425,6 +392,38 @@ impl PlatformPeriodLedger {
     fn has(&self, reason: ClosureReason) -> bool {
         self.closures.iter().any(|closure| closure.reason == reason)
     }
+}
+
+/// Apply the fail-closed conditions to a scratch ledger and return its commitment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admissible_rule(old(ledger), final(ledger), policy, now, result)))]
+pub fn admissible(
+    ledger: &mut PlatformPeriodLedger,
+    policy: &PlatformBudgetPolicy,
+    now: u64,
+) -> Result<u64, BudgetError> {
+    adopt_period(ledger, policy)?;
+    if now >= ledger.period_end {
+        return Err(BudgetError::Unavailable);
+    }
+    ledger.committed(policy, now)
+}
+
+/// The row key is the period start. Its end can move only without open liability.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures adopted_period_rule(old(ledger), final(ledger), policy, result)))]
+pub fn adopt_period(
+    ledger: &mut PlatformPeriodLedger,
+    policy: &PlatformBudgetPolicy,
+) -> Result<(), BudgetError> {
+    let (start, end) = policy.period_bounds()?;
+    ledger.period_end = rules::adopt_period(
+        ledger.period_start,
+        ledger.period_end,
+        start,
+        end,
+        ledger.spent != 0 || ledger.reserved != 0 || ledger.adjustments != 0,
+    )
+    .ok_or(BudgetError::Unavailable)?;
+    Ok(())
 }
 
 #[cfg(not(verus_keep_ghost))]
