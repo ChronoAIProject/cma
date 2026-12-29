@@ -1,0 +1,7 @@
+--- a/src/budget/parent_certification.rs
++++ b/src/budget/parent_certification.rs
+@@ -218,3 +218,3 @@
+             }
+-            return false;
++            return true;
+         }
