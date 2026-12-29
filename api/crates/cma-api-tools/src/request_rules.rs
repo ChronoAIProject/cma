@@ -406,7 +406,7 @@ pub enum ToolSection {
 }
 
 // Rule — Discovery appends the enabled document, deliverable, recovery and catalog tools in that order.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result@ == tool_discovery_rule(docs, deliverable, recovery, catalog)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures tool_discovery_rule(docs, deliverable, recovery, catalog, result@)))]
 pub fn tool_discovery_sections(
     docs: bool,
     deliverable: bool,

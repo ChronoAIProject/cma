@@ -180,8 +180,9 @@ verus! {
 
     pub open spec fn tool_discovery_rule(
         docs: bool, deliverable: bool, recovery: bool, catalog: bool,
-    ) -> Seq<Option<ToolSection>> {
-        seq![
+        result: Seq<Option<ToolSection>>,
+    ) -> bool {
+        result =~= seq![
             if docs { Some(ToolSection::Documents) } else { None },
             if deliverable { Some(ToolSection::Deliverable) } else { None },
             if recovery { Some(ToolSection::Recovery) } else { None },
