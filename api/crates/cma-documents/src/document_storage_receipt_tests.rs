@@ -1,7 +1,7 @@
 use super::failure_tests::{authorize, client, key, operation};
 use super::*;
 use crate::dependency_test_support::{finish, Peer};
-use layer2_core::document_artifacts::{DocumentSourceFence, DocumentSourceReservation};
+use crate::document_artifacts::{DocumentSourceFence, DocumentSourceReservation};
 use serde_json::json;
 
 #[derive(Clone, Default)]

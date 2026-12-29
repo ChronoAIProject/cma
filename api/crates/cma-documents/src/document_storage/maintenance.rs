@@ -3,7 +3,7 @@ use super::{
     bounded, ensure_budget, valid_key, Client, DocumentError, DocumentStorageConfig, Method,
     Response, StatusCode, StorageToken, CONNECT_TIMEOUT, OPERATION_TIMEOUT, REQUEST_TIMEOUT,
 };
-use layer2_core::document_artifacts::{
+use crate::document_artifacts::{
     valid_document_blob_prefix, BlobDeletion, BlobMaintenanceError, BlobPage,
     DocumentBlobMaintenance, MAX_BLOB_CURSOR_BYTES, MAX_BLOB_PAGE_KEYS,
 };
@@ -23,7 +23,7 @@ const MAX_LIST_BYTES: usize = 256 * 1024;
 const MAX_BUCKET_LIST_BYTES: usize = 4 * 1024 * 1024;
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
 
-pub(crate) struct StorageMaintenance {
+pub struct StorageMaintenance {
     http: Client,
     objects: url::Url,
     enabled: bool,
@@ -31,7 +31,7 @@ pub(crate) struct StorageMaintenance {
 }
 
 impl StorageMaintenance {
-    pub(crate) fn new(config: DocumentStorageConfig, enabled: bool) -> Result<Arc<Self>, String> {
+    pub fn new(config: DocumentStorageConfig, enabled: bool) -> Result<Arc<Self>, String> {
         let http = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(CONNECT_TIMEOUT)
@@ -58,8 +58,8 @@ impl StorageMaintenance {
         }))
     }
 
-    pub(crate) fn namespace_sha256(&self) -> String {
-        layer2_core::document_artifacts::digest(self.objects.as_str().as_bytes())
+    pub fn namespace_sha256(&self) -> String {
+        crate::document_artifacts::digest(self.objects.as_str().as_bytes())
     }
 
     async fn send(

@@ -1,50 +1,55 @@
 use futures_util::TryStreamExt;
-use layer2_core::document_artifacts::*;
+use std::sync::Arc;
+use super::MongoDocumentHooks;
+use crate::document_artifacts::*;
 use mongodb::{
     bson::{doc, Document},
     Collection, Database, IndexModel,
 };
 
-pub(crate) const COLLECTION: &str = "cma_document_artifacts";
+pub const COLLECTION: &str = "cma_document_artifacts";
 #[derive(Clone)]
 pub struct MongoDocumentStore {
+    pub(super) hooks: Arc<dyn MongoDocumentHooks>,
     pub(super) rows: Collection<Document>,
     generation_writes: bool,
     storage_namespace: Option<String>,
     source_commits: bool,
 }
 impl MongoDocumentStore {
-    pub(crate) fn quota(&self, enabled: bool) -> super::MongoDocumentQuotaStore {
+    pub fn quota(&self, enabled: bool) -> super::MongoDocumentQuotaStore {
         super::MongoDocumentQuotaStore::new(
             &self
                 .rows
                 .client()
                 .database(self.rows.namespace().db.as_str()),
             enabled,
+            self.hooks.clone(),
         )
         .with_required_baseline(self.source_commits)
         .with_generation_writes(self.generation_writes)
         .with_storage_namespace(self.storage_namespace.clone())
     }
-    pub(crate) fn with_source_commits(&self, enabled: bool) -> Self {
+    pub fn with_source_commits(&self, enabled: bool) -> Self {
         Self {
             source_commits: enabled,
             ..self.clone()
         }
     }
-    pub(crate) fn with_generation_writes(mut self, enabled: bool) -> Self {
+    pub fn with_generation_writes(mut self, enabled: bool) -> Self {
         self.generation_writes = enabled;
         self
     }
-    pub(crate) fn with_storage_namespace(mut self, namespace: Option<String>) -> Self {
+    pub fn with_storage_namespace(mut self, namespace: Option<String>) -> Self {
         self.storage_namespace = namespace;
         self
     }
     pub(super) fn configured_namespace(&self) -> Option<&str> {
         self.storage_namespace.as_deref()
     }
-    pub fn new(database: Database) -> Self {
+    pub fn new(database: Database, hooks: Arc<dyn MongoDocumentHooks>) -> Self {
         Self {
+            hooks,
             source_commits: false,
             generation_writes: false,
             storage_namespace: None,
@@ -57,7 +62,7 @@ impl MongoDocumentStore {
             ),
         }
     }
-    pub(crate) async fn reclamation_prepared(
+    pub async fn reclamation_prepared(
         &self,
         namespace: String,
     ) -> Result<bool, DocumentError> {
@@ -66,13 +71,13 @@ impl MongoDocumentStore {
             .await
     }
 
-    pub(crate) async fn prepare_reclamation(&self, namespace: String) -> Result<(), DocumentError> {
+    pub async fn prepare_reclamation(&self, namespace: String) -> Result<(), DocumentError> {
         super::reclamation_store::ReclamationStore::new(self.clone(), namespace)
             .enable_generations()
             .await
     }
 
-    pub(crate) async fn prepare_reclamation_indexes(&self) -> Result<(), DocumentError> {
+    pub async fn prepare_reclamation_indexes(&self) -> Result<(), DocumentError> {
         super::reclamation_store::ReclamationStore::new(self.clone(), String::new())
             .ensure_indexes()
             .await
@@ -84,9 +89,9 @@ impl MongoDocumentStore {
             doc! {"audit_owner_subject": 1, "_id": 1},
             doc! {"recipient_subjects": 1, "_id": 1},
         ] {
-            crate::store::schema::startup_indexes(
+            self.hooks.startup_indexes(
                 &self.rows,
-                [IndexModel::builder().keys(keys).build()],
+                vec![IndexModel::builder().keys(keys).build()],
             )
             .await
             .map_err(|_| DocumentError::Unavailable)?;
@@ -167,11 +172,12 @@ impl DocumentStore for MongoDocumentStore {
             return Err(DocumentError::Corrupt);
         }
         super::grants::exchange(
+            self.hooks.as_ref(),
             &self.rows,
             expected,
             record,
             encode(record)?,
-            &layer2_core::SubjectId::new(recipient),
+            &cma_types::SubjectId::new(recipient),
         )
         .await
     }
@@ -244,7 +250,7 @@ pub(super) fn encode(record: &StoredDocument) -> Result<Document, DocumentError>
         "record": data},
     )
 }
-pub(crate) fn decode(value: &Document) -> Result<StoredDocument, DocumentError> {
+pub fn decode(value: &Document) -> Result<StoredDocument, DocumentError> {
     let data = value.get("record").ok_or(DocumentError::Corrupt)?.clone();
     let record: StoredDocument =
         mongodb::bson::deserialize_from_bson(data).map_err(|_| DocumentError::Corrupt)?;
@@ -260,7 +266,7 @@ mod tests {
 
     #[tokio::test]
     async fn document_v1_pins_json_bson_and_source_name() {
-        use layer2_core::{Authorization, Caller, Capability, SubjectId};
+        use cma_types::{Authorization, Caller, Capability, SubjectId};
         use std::sync::Arc;
 
         let rows = Arc::new(memory::MemoryDocuments::default());
@@ -345,7 +351,7 @@ mod tests {
 
     #[tokio::test]
     async fn metadata_roundtrip_rejects_owner_and_index_corruption() {
-        use layer2_core::{Authorization, Caller, Capability, SubjectId};
+        use cma_types::{Authorization, Caller, Capability, SubjectId};
         use std::sync::Arc;
         let rows = Arc::new(memory::MemoryDocuments::default());
         let service = DocumentService::new(

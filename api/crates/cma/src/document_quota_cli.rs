@@ -1,6 +1,9 @@
 //! Explicit operator-only commands; output contains only aggregate state.
-use super::{quota::*, quota_baseline::*};
-use mongodb::{bson::doc, options::ClientOptions, Client};
+use crate::document_artifacts::document_quota_store;
+use cma_documents::mongo_store::{
+    valid_activation, Inventory, IO, MAX_MANIFEST_BYTES, QUOTA_COLLECTION,
+};
+use mongodb::{options::ClientOptions, Client};
 use std::io::Read;
 
 pub(crate) fn is_command(arguments: &[String]) -> bool {
@@ -68,7 +71,7 @@ async fn execute(arguments: &[String]) -> Result<serde_json::Value, &'static str
     {
         return Err("deploy compatible readers and initialize the quota collection first");
     }
-    let store = MongoDocumentQuotaStore::new(&database, true);
+    let store = document_quota_store(&database, true);
     let dry_run = matches!(&action, Action::Install(_, false));
     match action {
         Action::Status => {},
@@ -76,25 +79,5 @@ async fn execute(arguments: &[String]) -> Result<serde_json::Value, &'static str
         Action::Prepare(id) => store.prepare(&id).await.map_err(|_| "source-write fence refused; inspect retained activation state")?,
         Action::Install(inventory, apply) => store.install(&database, &inventory, apply).await.map_err(|_| "baseline import refused; keep source writes fenced and retain the original inventory")?,
     }
-    let state = store
-        .rows
-        .find_one(doc! {"_id": STATE})
-        .max_time(IO)
-        .await
-        .map_err(|_| "quota status unavailable")?;
-    match state {
-        None => Ok(serde_json::json!({"phase": "unprepared", "dry_run": dry_run})),
-        Some(state) => {
-            validate_row(&state, "activation").map_err(|_| "unsupported quota status")?;
-            let phase = state
-                .get_str("phase")
-                .map_err(|_| "unsupported quota phase")?;
-            if !matches!(phase, "preparing" | "ready") {
-                return Err("unsupported quota phase");
-            }
-            Ok(serde_json::json!({"phase": phase, "dry_run": dry_run,
-                "installed_rows": state.get_i64("next_row").unwrap_or(0),
-                "baseline_rows": state.get_i64("baseline_rows").unwrap_or(0)}))
-        }
-    }
+    store.cli_status(dry_run).await
 }

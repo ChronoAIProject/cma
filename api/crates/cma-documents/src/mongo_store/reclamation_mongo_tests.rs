@@ -3,12 +3,12 @@ fn namespace() -> String {
 }
 
 use super::*;
-use crate::document_artifacts::{
+use crate::mongo_store::{
     reclamation_store::{DeleteClaim, ReclamationStore},
     MongoDocumentStore,
 };
 use crate::document_storage::maintenance::ConfirmedDeletion;
-use layer2_core::{Authorization, Caller, Capability, SubjectId};
+use cma_types::{Authorization, Caller, Capability, SubjectId};
 use mongodb::bson::DateTime;
 
 fn confirmed(claim: &DeleteClaim) -> ConfirmedDeletion {
@@ -22,7 +22,7 @@ mod worker;
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_reclamation_preserves_charge_until_the_claim_is_confirmed() {
     let database = database().await;
-    let store = MongoDocumentStore::new(database.clone()).with_storage_namespace(Some(namespace()));
+    let store = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_storage_namespace(Some(namespace()));
     store.ensure_indexes().await.unwrap();
     let quota = store.quota(true);
     let baseline = activate(&quota, &database, &[]).await;
@@ -144,7 +144,7 @@ async fn document_quota_reclamation_rejects_a_delayed_publication_and_preserves_
         bytes: created.size_bytes,
     };
 
-    let writer = MongoDocumentStore::new(database.clone())
+    let writer = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
         .with_storage_namespace(Some(namespace()))
         .with_generation_writes(true);
     writer.ensure_indexes().await.unwrap();
@@ -211,7 +211,7 @@ async fn document_quota_reclamation_rejects_a_delayed_publication_and_preserves_
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_reclamation_serializes_last_refund_with_a_new_digest() {
     let database = database().await;
-    let store = MongoDocumentStore::new(database.clone())
+    let store = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
         .with_storage_namespace(Some(namespace()))
         .with_generation_writes(true);
     store.ensure_indexes().await.unwrap();
@@ -255,7 +255,7 @@ async fn document_quota_reclamation_serializes_last_refund_with_a_new_digest() {
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_reclamation_upgrades_a_marker_for_an_identical_source_edit() {
     let database = database().await;
-    let predecessor = MongoDocumentStore::new(database.clone())
+    let predecessor = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
         .with_storage_namespace(Some(namespace()))
         .with_source_commits(true);
     predecessor.ensure_indexes().await.unwrap();
@@ -331,14 +331,14 @@ async fn document_quota_reclamation_upgrades_a_marker_for_an_identical_source_ed
     assert_eq!(usage(&quota, "owner").await, [1, 4, 1]);
     let marker = quota
         .rows
-        .find_one(doc! { "_id": crate::document_artifacts::object_authority::key(&source) })
+        .find_one(doc! { "_id": crate::mongo_store::object_authority::key(&source) })
         .await
         .unwrap()
         .unwrap();
     assert_eq!(marker.get_i64("fence").unwrap(), 2);
     assert_eq!(marker.get_str("state").unwrap(), "published");
     assert!(
-        !crate::document_artifacts::source_commit::reconcile_after_majority_read(
+        !crate::mongo_store::source_commit::reconcile_after_majority_read(
             &writer, &first, &source, None,
         )
         .await

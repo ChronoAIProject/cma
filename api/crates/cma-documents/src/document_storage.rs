@@ -1,8 +1,17 @@
 //! S3 object transport through the existing authenticated storage service.
 //! Source paths are content-addressed and writes require its durable generation
 //! fence. Neither a storage URL nor a machine credential is returned to users.
-use crate::config::DocumentStorageConfig;
-use layer2_core::document_artifacts::{
+/// Deployment-owned object storage settings supplied by the host.
+#[derive(Clone)]
+pub struct DocumentStorageConfig {
+    pub resilience_enabled: bool,
+    pub platform_origin: String,
+    pub bucket: String,
+    pub client_id: String,
+    pub client_secret: zeroize::Zeroizing<String>,
+}
+
+use crate::document_artifacts::{
     digest, DocumentBlobStore, DocumentError, DocumentSourceWrite, MAX_DOCUMENT_BYTES,
 };
 use reqwest::{Client, Method, Response, StatusCode};
@@ -11,8 +20,8 @@ use std::{sync::Arc, time::Duration};
 use tokio::time::Instant;
 
 mod legacy;
-pub(crate) mod maintenance;
-pub(crate) mod token;
+pub mod maintenance;
+mod token;
 use token::StorageToken;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
@@ -32,11 +41,11 @@ fn storage_objects_url(config: &DocumentStorageConfig) -> Result<url::Url, Strin
     Ok(objects)
 }
 
-pub(crate) fn namespace_sha256(config: &DocumentStorageConfig) -> Result<String, String> {
+pub fn namespace_sha256(config: &DocumentStorageConfig) -> Result<String, String> {
     Ok(digest(storage_objects_url(config)?.as_str().as_bytes()))
 }
 
-pub(crate) struct StorageDocuments {
+pub struct StorageDocuments {
     http: Client,
     config: DocumentStorageConfig,
     read_only: bool,
@@ -44,10 +53,10 @@ pub(crate) struct StorageDocuments {
     legacy_token: legacy::SerializedToken,
 }
 impl StorageDocuments {
-    pub(crate) fn new(config: DocumentStorageConfig) -> Result<Arc<Self>, String> {
+    pub fn new(config: DocumentStorageConfig) -> Result<Arc<Self>, String> {
         Self::with_access(config, false)
     }
-    pub(crate) fn read_only(config: DocumentStorageConfig) -> Result<Arc<Self>, String> {
+    pub fn read_only(config: DocumentStorageConfig) -> Result<Arc<Self>, String> {
         Self::with_access(config, true)
     }
     fn with_access(config: DocumentStorageConfig, read_only: bool) -> Result<Arc<Self>, String> {
@@ -186,7 +195,7 @@ impl StorageDocuments {
         if bytes.is_empty()
             || bytes.len() > MAX_DOCUMENT_BYTES
             || generation == 0
-            || generation > layer2_core::document_artifacts::MAX_SOURCE_GENERATION
+            || generation > crate::document_artifacts::MAX_SOURCE_GENERATION
         {
             return Err(DocumentError::Invalid);
         }
@@ -386,7 +395,7 @@ fn valid_key(key: &str) -> bool {
 
 /// Existing deployments can roll out code before supplying the storage config.
 /// No memory-only substitute ever claims that a document has been saved.
-pub(crate) struct UnavailableDocuments;
+pub struct UnavailableDocuments;
 #[async_trait::async_trait]
 impl DocumentBlobStore for UnavailableDocuments {
     async fn put(&self, _: &str, _: Vec<u8>) -> Result<(), DocumentError> {

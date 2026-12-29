@@ -1,0 +1,243 @@
+use cma_documents::document_artifacts::{
+    DocumentAccess, DocumentError::*, DocumentPermission::*, DocumentQuotaRefusal,
+};
+use cma_documents::rules::*;
+
+#[test]
+fn access_boundary() {
+    assert_eq!(
+        access(true, Some(Read), Some(Comment)),
+        Ok(DocumentAccess::Owner)
+    );
+    assert_eq!(access(false, None, None), Err(NotFound));
+    assert_eq!(access(false, Some(Read), None), Ok(DocumentAccess::Read));
+    assert_eq!(access(false, None, Some(Read)), Ok(DocumentAccess::Read));
+    assert_eq!(
+        access(false, Some(Read), Some(Comment)),
+        Ok(DocumentAccess::Comment)
+    );
+    assert_eq!(
+        access(false, Some(Comment), Some(Read)),
+        Ok(DocumentAccess::Comment)
+    );
+}
+
+#[test]
+fn comment_boundary() {
+    assert_eq!(may_comment(DocumentAccess::Read), Err(NotFound));
+    assert_eq!(may_comment(DocumentAccess::Comment), Ok(()));
+    assert_eq!(may_comment(DocumentAccess::Owner), Ok(()));
+}
+
+#[test]
+fn removal_boundary() {
+    assert_eq!(may_remove_comment(false, true), Ok(()));
+    assert_eq!(may_remove_comment(true, false), Ok(()));
+    assert_eq!(may_remove_comment(false, false), Err(NotFound));
+}
+
+#[test]
+fn recipient_boundary() {
+    assert!(valid_recipient(255, true, false));
+    assert!(!valid_recipient(256, true, false));
+    assert!(!valid_recipient(0, true, false));
+    assert!(!valid_recipient(3, false, false));
+    assert!(!valid_recipient(3, true, true));
+}
+
+#[test]
+fn publication_boundary() {
+    assert_eq!(publication(true, None), Ok(()));
+    assert_eq!(publication(false, None), Err(NotFound));
+    assert_eq!(publication(true, Some((true, true))), Ok(()));
+    assert_eq!(publication(true, Some((true, false))), Err(NotFound));
+    assert_eq!(publication(true, Some((false, true))), Err(NotFound));
+    assert_eq!(publication(false, Some((true, true))), Err(NotFound));
+}
+
+#[test]
+fn source_boundary() {
+    assert!(valid_source(1, false));
+    assert!(valid_source(1_048_576, false));
+    assert!(!valid_source(1_048_577, false));
+    assert!(!valid_source(0, false));
+    assert!(!valid_source(1, true));
+}
+
+#[test]
+fn request_boundary() {
+    assert_eq!(owner_write(1_048_577, false), Err(SourceTooLarge));
+    assert_eq!(owner_write(1_048_576, false), Err(Invalid));
+    assert_eq!(owner_write(1_048_576, true), Ok(()));
+    assert_eq!(owner_write(0, true), Ok(()));
+}
+
+#[test]
+fn title_boundary() {
+    assert!(valid_title(240, true, false));
+    assert!(!valid_title(241, true, false));
+    assert!(!valid_title(1, false, false));
+    assert!(!valid_title(1, true, true));
+}
+
+#[test]
+fn body_boundary() {
+    assert!(valid_comment(8192, true, false));
+    assert!(!valid_comment(8193, true, false));
+    assert!(!valid_comment(1, false, false));
+    assert!(!valid_comment(1, true, true));
+}
+
+#[test]
+fn operation_boundary() {
+    assert_eq!(operation_key(255, true), Ok(()));
+    assert_eq!(operation_key(256, true), Err(Invalid));
+    assert_eq!(operation_key(0, true), Err(Invalid));
+    assert_eq!(operation_key(1, false), Err(Invalid));
+}
+
+#[test]
+fn page_boundary() {
+    assert_eq!(page_limit(50), Ok(()));
+    assert_eq!(page_limit(51), Err(Invalid));
+    assert_eq!(page_limit(0), Err(Invalid));
+    assert_eq!(page_limit(1), Ok(()));
+}
+
+#[test]
+fn revision_boundary() {
+    assert_eq!(next_revision(1024, false, true, 7, Some(6)), Err(Capacity));
+    assert_eq!(next_revision(1024, true, false, 7, Some(7)), Err(Capacity));
+    assert_eq!(next_revision(1024, true, true, 7, Some(6)), Err(Conflict));
+    assert_eq!(next_revision(1024, true, true, 7, Some(7)), Ok(8));
+    assert_eq!(next_revision(1023, false, false, 7, None), Ok(8));
+    assert_eq!(
+        next_revision(0, false, false, u64::MAX, None),
+        Err(Capacity)
+    );
+}
+
+#[test]
+fn history_boundary() {
+    assert_eq!(append_revision(255), Ok(()));
+    assert_eq!(append_revision(256), Err(Capacity));
+}
+
+#[test]
+fn grant_boundary() {
+    assert_eq!(grant(127, false), Ok(()));
+    assert_eq!(grant(128, false), Err(Capacity));
+    assert_eq!(grant(128, true), Ok(()));
+}
+
+#[test]
+fn link_boundary() {
+    assert_eq!(add_link(31, false), Ok(()));
+    assert_eq!(add_link(31, true), Err(Conflict));
+    assert_eq!(add_link(32, true), Err(Capacity));
+    assert_eq!(add_link(32, false), Err(Capacity));
+}
+
+#[test]
+fn target_boundary() {
+    assert_eq!(comment_target(255, None, 3, true), Ok(3));
+    assert_eq!(comment_target(255, Some(1), 3, true), Ok(1));
+    assert_eq!(comment_target(255, Some(2), 3, false), Err(Invalid));
+    assert_eq!(comment_target(256, Some(2), 3, false), Err(Capacity));
+}
+
+#[test]
+fn order_boundary() {
+    assert!(ordered_revision(0, 1, 1));
+    assert!(ordered_revision(1, 4, 4));
+    assert!(!ordered_revision(3, 3, 4));
+    assert!(!ordered_revision(3, 5, 4));
+}
+
+#[test]
+fn counts_boundary() {
+    assert!(stored_counts(2, 1, 1, 128, 32, 256, 1024));
+    assert!(stored_counts(2, 1, 1, 0, 0, 0, 1184));
+    assert!(!stored_counts(2, 1, 1, 0, 0, 0, 1185));
+    assert!(!stored_counts(2, 1, 1, 128, 32, 256, 1025));
+    assert!(!stored_counts(2, 3, 1, 0, 0, 0, 0));
+    assert!(!stored_counts(2, 1, 0, 0, 0, 0, 0));
+    assert!(!stored_counts(2, 1, 257, 0, 0, 0, 0));
+    assert!(!stored_counts(2, 1, 1, 129, 0, 0, 0));
+    assert!(!stored_counts(2, 1, 1, 0, 33, 0, 0));
+    assert!(!stored_counts(2, 1, 1, 0, 0, 257, 0));
+    assert!(!stored_counts(u64::MAX, 1, 1, 0, 0, 0, 0));
+}
+
+#[test]
+fn metadata_boundary() {
+    assert!(metadata_fits(128, 32, 12_582_912));
+    assert!(!metadata_fits(128, 32, 12_582_913));
+    assert!(metadata_fits(128, 31, 12_587_008));
+    assert!(!metadata_fits(128, 31, 12_587_009));
+    assert!(metadata_fits(0, 0, 13_238_272));
+    assert!(!metadata_fits(0, 0, 13_238_273));
+}
+
+#[test]
+fn write_boundary() {
+    assert!(write_fits(false, false, 1024, 12_582_912));
+    assert!(!write_fits(true, false, 1025, 0));
+    assert!(!write_fits(false, true, 1024, 12_582_913));
+    assert!(write_fits(true, true, 1025, 12_582_913));
+}
+
+#[test]
+fn replay_boundary() {
+    assert_eq!(replay(false, false), Err(NotFound));
+    assert_eq!(replay(false, true), Err(NotFound));
+    assert_eq!(replay(true, false), Err(IdempotencyConflict));
+    assert_eq!(replay(true, true), Ok(()));
+}
+
+#[test]
+fn deletion_boundary() {
+    assert_eq!(deletion_revision(4, 3), Err(Conflict));
+    assert_eq!(deletion_revision(3, 3), Ok(4));
+    assert_eq!(deletion_revision(u64::MAX, u64::MAX), Err(Capacity));
+}
+
+#[test]
+fn generation_boundary() {
+    assert!(!valid_generation(0));
+    assert!(valid_generation(1));
+    assert!(valid_generation(9_007_199_254_740_991));
+    assert!(!valid_generation(9_007_199_254_740_992));
+}
+
+#[test]
+fn advance_boundary() {
+    assert_eq!(advance(9_007_199_254_740_990), Ok(9_007_199_254_740_991));
+    assert_eq!(advance(9_007_199_254_740_991), Err(Capacity));
+    assert_eq!(advance(u64::MAX), Err(Capacity));
+}
+
+#[test]
+fn quota_boundary() {
+    let limits = [100, 1_073_741_824, 32_768];
+    assert_eq!(
+        quota([99, 1_073_741_823, 32_767], [1, 1, 1], limits),
+        Ok(())
+    );
+    assert_eq!(
+        quota([100, 0, 32768], [1, 1, 1], limits),
+        Err(QuotaExceeded(DocumentQuotaRefusal {
+            document_count: true,
+            retained_bytes: false,
+            retained_objects: true,
+        }))
+    );
+    assert_eq!(
+        quota([0, u64::MAX, 0], [0, 1, 1], [u64::MAX; 3]),
+        Err(QuotaExceeded(DocumentQuotaRefusal {
+            document_count: false,
+            retained_bytes: true,
+            retained_objects: false,
+        }))
+    );
+}

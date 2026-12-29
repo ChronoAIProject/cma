@@ -1,6 +1,6 @@
 use super::*;
-use crate::document_artifacts::mongo;
-use layer2_core::document_artifacts::digest;
+use crate::mongo_store::mongo;
+use crate::document_artifacts::digest;
 
 impl ReclamationStore {
     pub(super) async fn binding(
@@ -23,7 +23,7 @@ impl ReclamationStore {
         &self,
         source: &DocumentSourceReservation,
         session: &mut ClientSession,
-    ) -> Result<Option<layer2_core::document_artifacts::StoredDocument>, quota::QuotaError> {
+    ) -> Result<Option<crate::document_artifacts::StoredDocument>, quota::QuotaError> {
         let Some(row) = self
             .documents
             .rows
@@ -33,7 +33,7 @@ impl ReclamationStore {
         else {
             return Ok(None);
         };
-        if let Some((tombstone, _)) = crate::document_artifacts::deletion::decode_audit(&row)? {
+        if let Some((tombstone, _)) = crate::mongo_store::deletion::decode_audit(&row)? {
             if tombstone.owner_hash != source.owner_hash
                 || !reclamation_slots::terminal(&self.ledger, source, session).await?
             {

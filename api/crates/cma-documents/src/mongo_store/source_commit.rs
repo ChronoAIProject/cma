@@ -5,11 +5,9 @@ use super::{
     quota::{object_row, IO},
     reclamation_slots,
 };
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use crate::store::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, start_transaction, CommitOutcome,
-};
-use layer2_core::document_artifacts::{
+use super::CommitOutcome;
+use cma_am_mongo_primitives::transactions::{is_confirmed_body_retry, is_duplicate_key};
+use crate::document_artifacts::{
     digest, DocumentError, DocumentSourceFence, DocumentSourceReservation, DocumentSourceWrite,
     StoredDocument,
 };
@@ -148,7 +146,7 @@ impl Publication<'_> {
                 .start_session()
                 .await
                 .map_err(super::quota::unavailable)?;
-            match start_transaction(&mut session).await {
+            match store.hooks.start_transaction(&mut session).await {
                 Ok(()) => {}
                 Err(error) if is_confirmed_body_retry(&error) => continue,
                 Err(_) => return Err(DocumentError::Unavailable),
@@ -157,7 +155,7 @@ impl Publication<'_> {
             match result {
                 Ok(true) => {}
                 result => {
-                    if session.abort_guarded().await.is_err() {
+                    if store.hooks.abort_guarded(&mut session).await.is_err() {
                         tracing::warn!("document source publication abort was not acknowledged");
                     }
                     match result {
@@ -170,7 +168,7 @@ impl Publication<'_> {
                     }
                 }
             }
-            match commit_transaction(&mut session).await {
+            match store.hooks.commit_transaction(&mut session).await {
                 CommitOutcome::Committed => return Ok(true),
                 CommitOutcome::Retry(_) => continue,
                 CommitOutcome::Unknown(_) => {

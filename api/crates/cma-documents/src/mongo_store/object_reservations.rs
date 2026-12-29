@@ -4,7 +4,7 @@ use super::{
     quota::QuotaError,
     source_commit::source_marker,
 };
-use layer2_core::document_artifacts::{DocumentError, DocumentSourceReservation};
+use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
 use mongodb::{
     bson::{doc, DateTime, Document},
     ClientSession, Collection,

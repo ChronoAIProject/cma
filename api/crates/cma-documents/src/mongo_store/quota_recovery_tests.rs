@@ -4,7 +4,7 @@ use super::*;
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_baseline_resumes_after_persisted_progress_without_resetting_usage() {
     let database = database().await;
-    let quota = MongoDocumentQuotaStore::new(&database, true);
+    let quota = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
     let id = uuid::Uuid::new_v4().to_string();
     quota.prepare(&id).await.unwrap();
     let mut sources: Vec<_> = (1..=40)
@@ -41,7 +41,7 @@ async fn document_quota_baseline_resumes_after_persisted_progress_without_resett
 #[ignore = "requires disposable MongoDB replica set with test failpoints"]
 async fn document_quota_ambiguous_transaction_commit_reconciles_without_double_charge() {
     let database = database().await;
-    let store = MongoDocumentQuotaStore::new(&database, true);
+    let store = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
     activate(&store, &database, &[]).await;
     let admin = database.client().database("admin");
     admin.run_command(doc! {"configureFailPoint": "failCommand", "mode": {"times": 1}, "data": {

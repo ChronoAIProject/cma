@@ -95,18 +95,14 @@ impl DocumentService {
             }
             Err(error) => return Err(error),
         };
-        if record.metadata.revision != expected_revision {
-            return Err(DocumentError::Conflict);
-        }
+        let revision = crate::rules::deletion_revision(record.metadata.revision, expected_revision)?;
         let tombstone = DocumentTombstone {
             owner_hash: digest(owner.as_bytes()),
             request_hash: types::fingerprint(&(owner, "delete", key))?,
             expected_revision,
             receipt: DocumentDeletionReceipt {
                 id: id.to_owned(),
-                revision: expected_revision
-                    .checked_add(1)
-                    .ok_or(DocumentError::Capacity)?,
+                revision,
                 deleted_at: crate::now_rfc3339(),
             },
         };

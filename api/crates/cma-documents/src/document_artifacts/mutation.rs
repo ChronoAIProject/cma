@@ -48,22 +48,12 @@ impl DocumentService {
         key: &str,
         body: UpdateDocument,
     ) -> Result<DocumentView, DocumentError> {
-        if body
-            .markdown
-            .as_ref()
-            .is_some_and(|source| source.len() > MAX_DOCUMENT_BYTES)
-        {
-            return Err(DocumentError::SourceTooLarge);
-        }
-        if body.title.as_ref().is_some_and(|v| !types::valid_title(v))
-            || body
-                .markdown
-                .as_ref()
-                .is_some_and(|v| !types::valid_markdown(v))
-            || (body.title.is_none() && body.markdown.is_none())
-        {
-            return Err(DocumentError::Invalid);
-        }
+        crate::rules::owner_write(
+            body.markdown.as_ref().map_or(0, String::len),
+            body.title.as_ref().is_none_or(|v| types::valid_title(v))
+                && body.markdown.as_ref().is_none_or(|v| types::valid_markdown(v))
+                && (body.title.is_some() || body.markdown.is_some()),
+        )?;
         Ok(self
             .mutate(caller, id, None, key, Command::Update(body))
             .await?
@@ -147,7 +137,7 @@ impl DocumentService {
         key: &str,
         body: CreateDocumentComment,
     ) -> Result<DocumentMutation, DocumentError> {
-        if body.body.trim().is_empty() || body.body.len() > 8192 || body.body.contains('\0') {
+        if !crate::rules::valid_comment(body.body.len(), !body.body.trim().is_empty(), body.body.contains('\0')) {
             return Err(DocumentError::Invalid);
         }
         self.mutate(caller, id, token, key, Command::Comment(body))
@@ -194,7 +184,7 @@ impl DocumentService {
         token: Option<&str>,
         key: &str,
         command: Command,
-        guard: Option<&super::runtime::RuntimeGuard<'_>>,
+        guard: Option<&dyn super::runtime::RuntimeGuard>,
     ) -> Result<DocumentMutation, DocumentError> {
         principal(caller)?;
         operation_key(key)?;
@@ -221,18 +211,14 @@ impl DocumentService {
                 // A replay never depends on the recipient's current registration.
                 self.require_share_recipient(caller, subject).await?;
             }
-            let reserve = self.revocation_reserve_enabled && command.revokes_access();
-            if !reserve && record.receipts.len() >= MAX_RECEIPTS {
-                return Err(DocumentError::Capacity);
-            }
             let previous = record.metadata.revision;
-            if command
-                .expected()
-                .is_some_and(|expected| expected != previous)
-            {
-                return Err(DocumentError::Conflict);
-            }
-            record.metadata.revision = previous.checked_add(1).ok_or(DocumentError::Capacity)?;
+            record.metadata.revision = crate::rules::next_revision(
+                record.receipts.len(),
+                self.revocation_reserve_enabled,
+                command.revokes_access(),
+                previous,
+                command.expected(),
+            )?;
             record.metadata.updated_at = crate::now_rfc3339();
             let (mut outcome, source) = self.apply(caller, key, &command, &mut record).await?;
             outcome.document = view(caller, token, &record)?;
@@ -281,9 +267,7 @@ impl DocumentService {
         let mut source = None;
         match command {
             Command::Update(body) => {
-                if record.revisions.len() >= MAX_REVISIONS {
-                    return Err(DocumentError::Capacity);
-                }
+                crate::rules::append_revision(record.revisions.len())?;
                 let last = record.revisions.last().ok_or(DocumentError::Corrupt)?;
                 let mut object = last.object_key.clone();
                 if let Some(markdown) = &body.markdown {
@@ -317,12 +301,12 @@ impl DocumentService {
                 });
             }
             Command::Grant(subject, body) => {
-                if let Some(share) = record.shares.iter_mut().find(|s| &s.subject == subject) {
+                let count = record.shares.len();
+                let existing = record.shares.iter_mut().find(|s| &s.subject == subject);
+                crate::rules::grant(count, existing.is_some())?;
+                if let Some(share) = existing {
                     share.permission = body.permission;
                 } else {
-                    if record.shares.len() >= MAX_GRANTS {
-                        return Err(DocumentError::Capacity);
-                    }
                     record.shares.push(DocumentShare {
                         subject: subject.clone(),
                         permission: body.permission,
@@ -336,13 +320,11 @@ impl DocumentService {
                 record.shares.retain(|s| &s.subject != subject);
             }
             Command::Link(body) => {
-                if record.links.len() >= MAX_LINKS {
-                    return Err(DocumentError::Capacity);
-                }
                 let token_sha256 = digest(body.token.as_bytes());
-                if record.links.iter().any(|l| l.token_sha256 == token_sha256) {
-                    return Err(DocumentError::Conflict);
-                }
+                crate::rules::add_link(
+                    record.links.len(),
+                    record.links.iter().any(|l| l.token_sha256 == token_sha256),
+                )?;
                 let metadata = DocumentLink {
                     id: types::identity("dln_", &[&record.metadata.id, key]),
                     permission: body.permission,
@@ -361,19 +343,13 @@ impl DocumentService {
                 record.links.retain(|l| &l.metadata.id != id);
             }
             Command::Comment(body) => {
-                if record.comments.len() >= MAX_COMMENTS {
-                    return Err(DocumentError::Capacity);
-                }
-                let revision = body
-                    .document_revision
-                    .unwrap_or(record.metadata.source_revision);
-                if !record
-                    .revisions
-                    .iter()
-                    .any(|r| r.metadata.revision == revision)
-                {
-                    return Err(DocumentError::Invalid);
-                }
+                let candidate = body.document_revision.unwrap_or(record.metadata.source_revision);
+                let revision = crate::rules::comment_target(
+                    record.comments.len(),
+                    body.document_revision,
+                    record.metadata.source_revision,
+                    record.revisions.iter().any(|r| r.metadata.revision == candidate),
+                )?;
                 let value = DocumentComment {
                     id: types::identity(
                         "dcm_",
@@ -393,11 +369,10 @@ impl DocumentService {
                     .iter()
                     .find(|c| &c.id == id)
                     .ok_or(DocumentError::NotFound)?;
-                if record.metadata.owner_subject != caller.subject.as_str()
-                    && value.author_subject != caller.subject.as_str()
-                {
-                    return Err(DocumentError::NotFound);
-                }
+                crate::rules::may_remove_comment(
+                    record.metadata.owner_subject == caller.subject.as_str(),
+                    value.author_subject == caller.subject.as_str(),
+                )?;
                 record.comments.retain(|c| &c.id != id);
             }
         }

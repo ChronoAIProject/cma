@@ -1,5 +1,5 @@
 //! Persistent authority for a single content-addressed source key.
-use layer2_core::document_artifacts::{
+use crate::document_artifacts::{
     valid_digest, DocumentError, DocumentSourceReservation, MAX_SOURCE_GENERATION,
 };
 use mongodb::bson::{doc, DateTime, Document};
@@ -254,14 +254,11 @@ impl Authority {
 }
 
 pub(super) fn reservation_id() -> String {
-    layer2_core::document_artifacts::digest(uuid::Uuid::new_v4().as_bytes())
+    crate::document_artifacts::digest(uuid::Uuid::new_v4().as_bytes())
 }
 
 fn advance(value: u64) -> Result<u64, DocumentError> {
-    value
-        .checked_add(1)
-        .filter(|next| *next <= MAX_SOURCE_GENERATION)
-        .ok_or(DocumentError::Capacity)
+    crate::rules::advance(value)
 }
 
 fn string<'a>(row: &'a Document, field: &str) -> Result<&'a str, DocumentError> {
@@ -278,7 +275,7 @@ pub(super) fn key(source: &DocumentSourceReservation) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use layer2_core::document_artifacts::digest;
+    use crate::document_artifacts::digest;
 
     #[test]
     fn a_lost_delete_keeps_its_generation_through_takeover_and_recreation() {

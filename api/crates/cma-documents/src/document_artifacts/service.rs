@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub struct DocumentService {
-    pub(super) standing: Arc<dyn crate::account_deletion::AccountStanding>,
-    pub(super) directory: Option<Arc<crate::UserDirectory>>,
+    pub(super) standing: Option<Arc<dyn DocumentAccountStanding>>,
+    pub(super) directory: Option<Arc<dyn DocumentRecipientDirectory>>,
     pub(super) store: Arc<dyn DocumentStore>,
     pub(super) blobs: Arc<dyn DocumentBlobStore>,
     pub(super) revocation_reserve_enabled: bool,
@@ -33,7 +33,7 @@ impl DocumentService {
         Arc::new(Self {
             store,
             blobs,
-            standing: Arc::new(crate::account_deletion::AvailableAccounts),
+            standing: None,
             directory: None,
             revocation_reserve_enabled,
             quota,
@@ -53,23 +53,17 @@ impl DocumentService {
         caller: &Caller,
         key: &str,
         body: CreateDocument,
-        guard: Option<&super::runtime::RuntimeGuard<'_>>,
+        guard: Option<&dyn super::runtime::RuntimeGuard>,
     ) -> Result<DocumentView, DocumentError> {
         principal(caller)?;
         self.require_account_available(&caller.subject).await?;
         operation_key(key)?;
-        if body.markdown.len() > MAX_DOCUMENT_BYTES {
-            return Err(DocumentError::SourceTooLarge);
-        }
-        if !types::valid_title(&body.title)
-            || !types::valid_markdown(&body.markdown)
-            || body
-                .origin_agent_id
-                .as_ref()
-                .is_some_and(|id| !types::valid_id(id, "agt_"))
-        {
-            return Err(DocumentError::Invalid);
-        }
+        crate::rules::owner_write(
+            body.markdown.len(),
+            types::valid_title(&body.title)
+                && types::valid_markdown(&body.markdown)
+                && body.origin_agent_id.as_ref().is_none_or(|id| types::valid_id(id, "agt_")),
+        )?;
         let id = types::identity("doc_", &[caller.subject.as_str(), key]);
         let fingerprint = types::fingerprint(&body)?;
         if self.store.tombstone(&id).await?.is_some() {
@@ -168,11 +162,7 @@ impl DocumentService {
         };
         let mut items = Vec::new();
         for row in records {
-            if self
-                .standing
-                .erasing(&crate::SubjectId::new(&row.metadata.owner_subject))
-                .await
-                .map_err(|_| DocumentError::Unavailable)?
+            if self.account_erasing(&crate::SubjectId::new(&row.metadata.owner_subject), false).await?
             {
                 continue;
             }
@@ -303,8 +293,8 @@ impl DocumentService {
         }
         let record = self.store.get(id).await?.ok_or(DocumentError::NotFound)?;
         let access = access(caller, token, &record)?;
-        if comment && access == DocumentAccess::Read {
-            return Err(DocumentError::NotFound);
+        if comment {
+            crate::rules::may_comment(access)?;
         }
         self.require_account_available(&crate::SubjectId::new(&record.metadata.owner_subject))
             .await?;
@@ -349,7 +339,7 @@ pub(super) fn access(
     record: &StoredDocument,
 ) -> Result<DocumentAccess, DocumentError> {
     if record.metadata.owner_subject == caller.subject.as_str() {
-        return Ok(DocumentAccess::Owner);
+        return crate::rules::access(true, None, None);
     }
     let direct = record
         .shares
@@ -365,15 +355,7 @@ pub(super) fn access(
                 .find(|l| l.token_sha256 == digest(t.as_bytes()))
         })
         .map(|l| l.metadata.permission);
-    match (direct, linked) {
-        (Some(DocumentPermission::Comment), _) | (_, Some(DocumentPermission::Comment)) => {
-            Ok(DocumentAccess::Comment)
-        }
-        (Some(DocumentPermission::Read), _) | (_, Some(DocumentPermission::Read)) => {
-            Ok(DocumentAccess::Read)
-        }
-        _ => Err(DocumentError::NotFound),
-    }
+    crate::rules::access(false, direct, linked)
 }
 pub(super) fn view(
     caller: &Caller,
@@ -393,10 +375,7 @@ pub(super) fn principal(caller: &Caller) -> Result<(), DocumentError> {
     Ok(())
 }
 pub(super) fn operation_key(key: &str) -> Result<(), DocumentError> {
-    if key.is_empty() || key.len() > 255 || !key.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
-        return Err(DocumentError::Invalid);
-    }
-    Ok(())
+    crate::rules::operation_key(key.len(), key.len() <= 255 && key.bytes().all(|b| (0x21..=0x7e).contains(&b)))
 }
 pub(super) fn valid_token(value: &str) -> bool {
     value.len() == 64
@@ -408,22 +387,16 @@ pub(super) fn object_key(owner: &str, id: &str, sha: &str) -> String {
     format!("documents/{}/{id}/{sha}.md", digest(owner.as_bytes()))
 }
 fn page_limit(limit: u16) -> Result<(), DocumentError> {
-    if limit == 0 || limit > MAX_DOCUMENT_PAGE {
-        Err(DocumentError::Invalid)
-    } else {
-        Ok(())
-    }
+    crate::rules::page_limit(limit)
 }
 fn creation_replay(
     caller: &Caller,
     record: StoredDocument,
     fingerprint: &str,
 ) -> Result<DocumentView, DocumentError> {
-    if record.metadata.owner_subject != caller.subject.as_str() {
-        return Err(DocumentError::NotFound);
-    }
-    if record.creation_fingerprint != fingerprint {
-        return Err(DocumentError::IdempotencyConflict);
-    }
+    crate::rules::replay(
+        record.metadata.owner_subject == caller.subject.as_str(),
+        record.creation_fingerprint == fingerprint,
+    )?;
     Ok(record.metadata)
 }

@@ -1,7 +1,7 @@
 //! One-way, resumable baseline import. Never inventories object storage itself.
 use super::quota::*;
 use futures_util::TryStreamExt;
-use layer2_core::document_artifacts::*;
+use crate::document_artifacts::*;
 use mongodb::{
     bson::{doc, Document},
     Database,
@@ -9,7 +9,7 @@ use mongodb::{
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) const MAX_MANIFEST_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_MANIFEST_BYTES: usize = 32 * 1024 * 1024;
 pub(super) const MAX_BASELINE_OBJECTS: usize = 100_000;
 
 #[derive(Deserialize)]
@@ -22,7 +22,7 @@ pub(super) struct Manifest {
     pub objects: Vec<DocumentSourceReservation>,
 }
 
-pub(super) struct Inventory {
+pub struct Inventory {
     pub digest: String,
     pub activation: String,
     objects: BTreeMap<String, DocumentSourceReservation>,
@@ -30,7 +30,7 @@ pub(super) struct Inventory {
     owners: BTreeMap<String, Document>,
 }
 impl Inventory {
-    pub(super) fn parse(bytes: &[u8]) -> Result<Self, DocumentError> {
+    pub fn parse(bytes: &[u8]) -> Result<Self, DocumentError> {
         if bytes.len() > MAX_MANIFEST_BYTES {
             return Err(DocumentError::Capacity);
         }
@@ -85,7 +85,7 @@ impl Inventory {
         })
     }
 
-    pub(super) fn row_count(&self) -> usize {
+    pub fn row_count(&self) -> usize {
         self.objects.len() + self.documents.len() + self.owners.len()
     }
 
@@ -156,12 +156,12 @@ impl Inventory {
     }
 }
 
-pub(super) fn valid_activation(id: &str) -> bool {
+pub fn valid_activation(id: &str) -> bool {
     uuid::Uuid::parse_str(id).is_ok_and(|value| value.to_string() == id)
 }
 
 impl MongoDocumentQuotaStore {
-    pub(super) async fn prepare(&self, activation: &str) -> Result<(), DocumentError> {
+    pub async fn prepare(&self, activation: &str) -> Result<(), DocumentError> {
         if !valid_activation(activation) {
             return Err(DocumentError::Invalid);
         }
@@ -201,7 +201,7 @@ impl MongoDocumentQuotaStore {
         check_activation(&state, activation)
     }
 
-    pub(super) async fn install(
+    pub async fn install(
         &self,
         database: &Database,
         inventory: &Inventory,

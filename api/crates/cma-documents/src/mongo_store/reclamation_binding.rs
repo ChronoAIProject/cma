@@ -1,6 +1,6 @@
 //! Bind physical source custody to the exact installed quota inventory.
 use super::quota;
-use layer2_core::document_artifacts::{valid_digest, DocumentError};
+use crate::document_artifacts::{valid_digest, DocumentError};
 use mongodb::bson::{doc, DateTime, Document};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +37,7 @@ impl Binding {
 
 impl quota::MongoDocumentQuotaStore {
     /// Operator attestation is explicit and immutable for an installed baseline.
-    pub(super) async fn bind_storage(
+    pub async fn bind_storage(
         &self,
         activation: &str,
         inventory: &str,
@@ -84,7 +84,7 @@ impl quota::MongoDocumentQuotaStore {
         Ok(())
     }
 
-    pub(crate) async fn verify_storage(
+    pub async fn verify_storage(
         &self,
         namespace: Option<&str>,
         required: bool,

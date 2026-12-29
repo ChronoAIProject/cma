@@ -39,6 +39,7 @@ allow = [
     "cma-am-auth",
     "cma-am-mongo-primitives",
     "cma-am-reporting",
+    "cma-documents",
     "cma-effective-config",
     "cma-kit-telemetry",
     "cma-qualification",
@@ -89,6 +90,14 @@ manifest = "api/crates/cma-codex-acp/Cargo.toml"
 service = "runtime"
 layer = "runtime-bridge"
 allow = []
+
+[[packages]]
+id = "cma-documents"
+name = "cma-documents"
+manifest = "api/crates/cma-documents/Cargo.toml"
+service = "agent-manager"
+layer = "helper"
+allow = ["cma-am-mongo-primitives", "cma-service-migrations", "cma-types"]
 
 [[packages]]
 id = "cma-effective-config"
@@ -500,7 +509,7 @@ name = "layer2-core"
 manifest = "api/crates/layer2-core/Cargo.toml"
 service = "agent-manager"
 layer = "layer2"
-allow = ["cma-conversation-domain", "cma-conversation-types", "cma-runtime-policy", "cma-sandbox-domain", "cma-types"]
+allow = ["cma-conversation-domain", "cma-conversation-types", "cma-documents", "cma-runtime-policy", "cma-sandbox-domain", "cma-types"]
 
 [[packages]]
 id = "layer3-adapter"

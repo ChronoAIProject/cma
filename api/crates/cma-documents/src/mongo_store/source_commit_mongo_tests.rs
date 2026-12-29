@@ -1,11 +1,11 @@
 #[path = "deletion_mongo_tests.rs"]
 mod deletion_tests;
 use super::*;
-use crate::document_artifacts::{
+use crate::mongo_store::{
     source_commit::{reconcile_after_majority_read, source_marker},
     MongoDocumentStore, COLLECTION,
 };
-use layer2_core::{Authorization, Caller, Capability, SubjectId};
+use cma_types::{Authorization, Caller, Capability, SubjectId};
 use mongodb::{
     event::{command::CommandEvent, EventHandler},
     options::ClientOptions,
@@ -90,7 +90,7 @@ async fn settle_injected_commit(admin: &Database, database: &Database) {
         .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
         .await
         .unwrap();
-    crate::store::test_visibility::majority_barrier(database.client(), database.name()).await;
+    crate::test_visibility::majority_barrier(database.client(), database.name()).await;
 }
 
 fn service(store: &MongoDocumentStore, blobs: Arc<Blobs>, quotas: bool) -> Arc<DocumentService> {
@@ -125,7 +125,7 @@ async fn marker(quota: &MongoDocumentQuotaStore, id: &str, body: &str) -> Option
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_source_commits_require_a_ready_baseline_before_put() {
     let database = database().await;
-    let store = MongoDocumentStore::new(database.clone());
+    let store = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks));
     let enabled = store.with_source_commits(true);
     let blobs = Arc::new(Blobs::default());
     let owner = owner();
@@ -164,7 +164,7 @@ async fn document_quota_source_commits_require_a_ready_baseline_before_put() {
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_source_commits_preserve_predecessor_rows_and_title_only_edits() {
     let database = database().await;
-    let predecessor = MongoDocumentStore::new(database.clone());
+    let predecessor = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks));
     predecessor.ensure_indexes().await.unwrap();
     let enabled = predecessor.with_source_commits(true);
     let quota = enabled.quota(true);
@@ -208,7 +208,7 @@ async fn document_quota_source_commits_preserve_predecessor_rows_and_title_only_
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_source_commits_distinguish_losing_and_identical_uploads() {
     let database = database().await;
-    let store = MongoDocumentStore::new(database.clone()).with_source_commits(true);
+    let store = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
     store.ensure_indexes().await.unwrap();
     let quota = store.quota(true);
     activate(&quota, &database, &[]).await;
@@ -293,7 +293,7 @@ async fn document_quota_source_commits_distinguish_losing_and_identical_uploads(
 async fn document_quota_source_commits_reconcile_uncertain_creation_and_edit() {
     let database = database().await;
     let admin = database.client().database("admin");
-    let store = MongoDocumentStore::new(database.clone()).with_source_commits(true);
+    let store = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
     store.ensure_indexes().await.unwrap();
     let quota = store.quota(true);
     activate(&quota, &database, &[]).await;
@@ -366,7 +366,7 @@ async fn document_quota_source_commits_recover_the_winning_attempt_timestamps() 
     let database = Client::with_options(options)
         .unwrap()
         .database(database.name());
-    let store = MongoDocumentStore::new(database.clone()).with_source_commits(true);
+    let store = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
     store.ensure_indexes().await.unwrap();
     let quota = store.quota(true);
     activate(&quota, &database, &[]).await;
@@ -440,7 +440,7 @@ async fn document_quota_source_commits_recover_the_winning_attempt_timestamps() 
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_deletion_fences_metadata_and_preserves_the_charged_reclaim_obligation() {
     let database = database().await;
-    let store = MongoDocumentStore::new(database.clone()).with_source_commits(true);
+    let store = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)).with_source_commits(true);
     store.ensure_indexes().await.unwrap();
     let quota = store.quota(true);
     activate(&quota, &database, &[]).await;
@@ -464,7 +464,7 @@ async fn document_deletion_fences_metadata_and_preserves_the_charged_reclaim_obl
         quota.reserve(&reservation(&doc.id, "new source")).await,
         Err(DocumentError::NotFound)
     );
-    let pending = quota.rows.find_one(doc! {"_id": crate::document_artifacts::deletion::obligation_id(&tombstone.owner_hash, &doc.id)}).await.unwrap().unwrap();
+    let pending = quota.rows.find_one(doc! {"_id": crate::mongo_store::deletion::obligation_id(&tombstone.owner_hash, &doc.id)}).await.unwrap().unwrap();
     assert_eq!(
         pending.get_str("request_hash").unwrap(),
         tombstone.request_hash

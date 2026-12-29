@@ -1,6 +1,6 @@
 use super::{failure_tests, maintenance_tests::*, *};
 use crate::dependency_test_support::{finish, Peer};
-use layer2_core::document_artifacts::{BlobDeletion, DocumentBlobMaintenance};
+use crate::document_artifacts::{BlobDeletion, DocumentBlobMaintenance};
 use serde_json::json;
 
 #[tokio::test]

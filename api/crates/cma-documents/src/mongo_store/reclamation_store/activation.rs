@@ -2,7 +2,7 @@ use super::{quota, Binding, DocumentError, ReclamationStore};
 use mongodb::bson::doc;
 
 impl ReclamationStore {
-    pub(in crate::document_artifacts) async fn ready(&self) -> Result<bool, DocumentError> {
+    pub(in crate::mongo_store) async fn ready(&self) -> Result<bool, DocumentError> {
         let Some(state) = self
             .ledger
             .find_one(doc! { "_id": quota::STATE })
@@ -15,7 +15,7 @@ impl ReclamationStore {
         Ok(Binding::read(&state, &self.namespace).is_ok() && quota::generation_enabled(&state)?)
     }
 
-    pub(in crate::document_artifacts) async fn enable_generations(
+    pub(in crate::mongo_store) async fn enable_generations(
         &self,
     ) -> Result<(), DocumentError> {
         let state = self

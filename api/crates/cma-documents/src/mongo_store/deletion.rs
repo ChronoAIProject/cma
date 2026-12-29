@@ -1,8 +1,8 @@
 //! Fence a Document and its reclaim obligation in one majority transaction.
 use super::{mongo::MongoDocumentStore, quota};
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use crate::store::{commit_transaction, is_confirmed_body_retry, start_transaction, CommitOutcome};
-use layer2_core::document_artifacts::{digest, DocumentError, DocumentTombstone, StoredDocument};
+use super::CommitOutcome;
+use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
+use crate::document_artifacts::{digest, DocumentError, DocumentTombstone, StoredDocument};
 use mongodb::{
     bson::{doc, Document, Timestamp},
     options::ReadConcern,
@@ -11,7 +11,7 @@ use mongodb::{
 
 const TOMBSTONE_VERSION: i64 = 2;
 
-pub(crate) fn encode(
+pub fn encode(
     tombstone: &DocumentTombstone,
     audit: &StoredDocument,
 ) -> Result<Document, DocumentError> {
@@ -34,7 +34,7 @@ pub(crate) fn encode(
     })
 }
 
-pub(crate) fn decode_audit(
+pub fn decode_audit(
     row: &Document,
 ) -> Result<Option<(DocumentTombstone, StoredDocument)>, DocumentError> {
     if row.get_i64("document_schema_version").ok() != Some(TOMBSTONE_VERSION) {
@@ -129,7 +129,7 @@ async fn delete_bounded(
             .start_session()
             .await
             .map_err(quota::unavailable)?;
-        match start_transaction(&mut session).await {
+        match store.hooks.start_transaction(&mut session).await {
             Ok(()) => {}
             Err(error) if is_confirmed_body_retry(&error) => continue,
             Err(_) => return Err(DocumentError::Unavailable),
@@ -137,7 +137,7 @@ async fn delete_bounded(
         match write(store, &ledger, owner, prior, &mut session).await {
             Ok(true) => {}
             result => {
-                let _ = session.abort_guarded().await;
+                let _ = store.hooks.abort_guarded(&mut session).await;
                 match result {
                     Ok(applied) => return Ok(applied),
                     Err(WriteError::Driver(error)) if is_confirmed_body_retry(&error) => continue,
@@ -146,7 +146,7 @@ async fn delete_bounded(
                 }
             }
         }
-        match commit_transaction(&mut session).await {
+        match store.hooks.commit_transaction(&mut session).await {
             CommitOutcome::Committed => return Ok(true),
             CommitOutcome::Retry(_) => continue,
             CommitOutcome::Unknown(_) => {

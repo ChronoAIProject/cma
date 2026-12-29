@@ -1,0 +1,288 @@
+#![cfg(feature = "test-support")]
+
+use cma_documents::document_artifacts::*;
+use cma_types::{AgentId, Authorization, Caller, Capability, SubjectId};
+use std::sync::{Arc, Mutex};
+
+fn caller(subject: &str) -> Caller {
+    Caller::new(
+        SubjectId::new(subject),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    )
+}
+
+fn create() -> CreateDocument {
+    CreateDocument {
+        title: "Title".into(),
+        markdown: "# Source".into(),
+        origin_agent_id: None,
+    }
+}
+
+fn service() -> (Arc<DocumentService>, Arc<memory::MemoryDocuments>) {
+    let store = Arc::new(memory::MemoryDocuments::default());
+    let service = DocumentService::new(
+        store.clone(),
+        Arc::new(memory::MemoryDocumentBlobs::default()),
+    )
+    .with_directory(memory::recipient_directory(&["reader", "owner"]));
+    (service, store)
+}
+
+#[tokio::test]
+async fn source_names_and_revision_bytes_survive_metadata_only_edits() {
+    let (service, store) = service();
+    let owner = caller("owner");
+    let document = service.create(&owner, "create", create()).await.unwrap();
+    assert_eq!(document.id, "doc_58fa0b383155a89ae933a66b75f2397");
+    let record = store.get(&document.id).await.unwrap().unwrap();
+    assert_eq!(
+        record.creation_fingerprint,
+        "9bd54029ed071db7c10d17d2a96cef41667514a5e2497107f5f9d8d003e48933"
+    );
+    assert_eq!(record.revisions[0].object_key, "documents/4c1029697ee358715d3a14a2add817c4b01651440de808371f78165ac90dc581/doc_58fa0b383155a89ae933a66b75f2397/4f66d7c1b5c2392663b75c1f11fa296bc50065aa4615feb6e4633adaa991ddae.md");
+    assert_eq!(
+        serde_json::to_string(&record.metadata.access).unwrap(),
+        r#""owner""#
+    );
+    let edit = service
+        .update(
+            &owner,
+            &document.id,
+            "rename",
+            UpdateDocument {
+                expected_revision: 1,
+                title: Some("Renamed".into()),
+                markdown: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (edit.revision, edit.source_revision, edit.size_bytes),
+        (2, 2, 8)
+    );
+    let updated = store.get(&document.id).await.unwrap().unwrap();
+    assert_eq!(updated.revisions[0].metadata.title, "Title");
+    assert_eq!(updated.revisions[1].metadata.title, "Renamed");
+    assert_eq!(
+        updated.revisions[0].object_key,
+        updated.revisions[1].object_key
+    );
+    assert_eq!(
+        service
+            .source(&owner, &document.id, None, Some(1))
+            .await
+            .unwrap()
+            .markdown,
+        "# Source"
+    );
+    let mut old = serde_json::to_value(record).unwrap();
+    old.as_object_mut()
+        .unwrap()
+        .remove("runtime_author_agent_id");
+    let decoded: StoredDocument = serde_json::from_value(old).unwrap();
+    assert_eq!(decoded.runtime_author_agent_id, None);
+    decoded.validate().unwrap();
+}
+
+#[tokio::test]
+async fn sharing_and_comments_use_the_current_grant_and_source_revision() {
+    let (service, _) = service();
+    let owner = caller("owner");
+    let reader = caller("reader");
+    let id = service.create(&owner, "create", create()).await.unwrap().id;
+    let grant = GrantDocument {
+        expected_revision: 1,
+        permission: DocumentPermission::Read,
+    };
+    assert_eq!(
+        service
+            .grant(&owner, &id, "self", "owner", grant.clone())
+            .await,
+        Err(DocumentError::InvalidShareRecipient)
+    );
+    let shared = service
+        .grant(&owner, &id, "grant", "reader", grant)
+        .await
+        .unwrap();
+    assert_eq!((shared.revision, shared.source_revision), (2, 1));
+    let comment = CreateDocumentComment {
+        body: "Note".into(),
+        document_revision: None,
+    };
+    assert_eq!(
+        service
+            .comment(&reader, &id, None, "note", comment.clone())
+            .await
+            .unwrap_err(),
+        DocumentError::NotFound
+    );
+    let token = "ab".repeat(32);
+    let link = service
+        .create_link(
+            &owner,
+            &id,
+            "link",
+            CreateDocumentLink {
+                expected_revision: 2,
+                permission: DocumentPermission::Comment,
+                token: token.clone(),
+            },
+        )
+        .await
+        .unwrap()
+        .link
+        .unwrap();
+    assert_eq!(
+        service
+            .read(&reader, &id, Some(&token))
+            .await
+            .unwrap()
+            .access,
+        DocumentAccess::Comment
+    );
+    let result = service
+        .comment(&reader, &id, Some(&token), "note", comment.clone())
+        .await
+        .unwrap();
+    assert_eq!(result.comment.unwrap().document_revision, 1);
+    assert_eq!(
+        (result.document.revision, result.document.source_revision),
+        (4, 1)
+    );
+    service
+        .revoke_link(&owner, &id, "revoke", &link.id, 4)
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .read(&reader, &id, Some(&token))
+            .await
+            .unwrap()
+            .access,
+        DocumentAccess::Read
+    );
+    assert_eq!(
+        service
+            .comment(&reader, &id, Some(&token), "note", comment)
+            .await
+            .unwrap_err(),
+        DocumentError::NotFound
+    );
+}
+
+#[tokio::test]
+async fn byte_limits_and_invalid_inputs_precede_publication() {
+    let (service, _) = service();
+    let owner = caller("owner");
+    let mut body = create();
+    body.title = "é".repeat(120);
+    body.markdown = "x".repeat(1_048_576);
+    let doc = service.create(&owner, "last", body.clone()).await.unwrap();
+    assert_eq!(doc.size_bytes, 1_048_576);
+    body.title.push('x');
+    assert_eq!(
+        service.create(&owner, "long-title", body.clone()).await,
+        Err(DocumentError::Invalid)
+    );
+    body.markdown.push('x');
+    assert_eq!(
+        service.create(&owner, "too-big", body).await,
+        Err(DocumentError::SourceTooLarge)
+    );
+    assert_eq!(
+        service.create(&owner, " spaced", create()).await,
+        Err(DocumentError::Invalid)
+    );
+    assert_eq!(
+        service
+            .update(
+                &owner,
+                &doc.id,
+                "stale",
+                UpdateDocument {
+                    expected_revision: 0,
+                    title: Some("New".into()),
+                    markdown: None,
+                }
+            )
+            .await,
+        Err(DocumentError::Conflict)
+    );
+}
+
+#[derive(Clone, Eq, PartialEq)]
+struct Requester {
+    owner: SubjectId,
+    agent: AgentId,
+    conversation: String,
+}
+
+impl DocumentRuntimeIdentity for Requester {
+    fn owner(&self) -> &SubjectId {
+        &self.owner
+    }
+    fn agent(&self) -> &AgentId {
+        &self.agent
+    }
+}
+
+struct Runtime(Mutex<Requester>);
+
+#[async_trait::async_trait]
+impl DocumentRuntimeAuthentication for Runtime {
+    type Identity = Requester;
+
+    async fn authenticate(&self, _: &str) -> Result<Requester, DocumentError> {
+        Ok(self.0.lock().unwrap().clone())
+    }
+}
+
+#[tokio::test]
+async fn runtime_rechecks_the_full_identity_before_delivering_a_revision() {
+    let (service, store) = service();
+    let auth = Runtime(Mutex::new(Requester {
+        owner: SubjectId::new("owner"),
+        agent: AgentId("agt_00000000000000000000000000000001".into()),
+        conversation: "first".into(),
+    }));
+    let mut body = create();
+    body.origin_agent_id = Some("agt_00000000000000000000000000000002".into());
+    let doc = service
+        .create_for_agent(&auth, "fixture", "publish", body)
+        .await
+        .unwrap();
+    assert_eq!(
+        doc.origin_agent_id.as_deref(),
+        Some("agt_00000000000000000000000000000001")
+    );
+    let saved = store.get(&doc.id).await.unwrap().unwrap();
+    assert_eq!(saved.runtime_author_agent_id, doc.origin_agent_id);
+    let view = service
+        .deliverable_for_agent(&auth, "fixture", &doc.id, 1, |agent, revision| {
+            assert_eq!(agent.as_str(), "agt_00000000000000000000000000000001");
+            assert_eq!(revision.title, "Title");
+            auth.0.lock().unwrap().conversation = "second".into();
+            Ok(revision.revision)
+        })
+        .await;
+    assert_eq!(view, Err(DocumentError::NotFound));
+    auth.0.lock().unwrap().agent = AgentId("agt_00000000000000000000000000000002".into());
+    assert_eq!(
+        service
+            .update_for_agent(
+                &auth,
+                "fixture",
+                &doc.id,
+                "update",
+                UpdateDocument {
+                    expected_revision: 1,
+                    title: Some("New".into()),
+                    markdown: None,
+                }
+            )
+            .await,
+        Err(DocumentError::NotFound)
+    );
+}

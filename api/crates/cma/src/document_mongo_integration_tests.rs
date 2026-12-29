@@ -1,4 +1,4 @@
-use super::MongoDocumentStore;
+use crate::document_artifacts::COLLECTION;
 use layer2_core::{document_artifacts::*, Authorization, Caller, Capability, SubjectId};
 use mongodb::{
     bson::{doc, Document},
@@ -20,7 +20,7 @@ async fn mongo_documents_persist_isolated_metadata_and_fence_concurrent_edits() 
     let client = Client::with_uri_str(uri).await.unwrap();
     let name = format!("cma_documents_test_{}", uuid::Uuid::new_v4().simple());
     let database = client.database(&name);
-    let store = Arc::new(MongoDocumentStore::new(database.clone()));
+    let store = Arc::new(crate::document_artifacts::document_store(database.clone()));
     store.ensure_indexes().await.unwrap();
     let blobs = Arc::new(memory::MemoryDocumentBlobs::default());
     let service = DocumentService::new(store.clone(), blobs.clone());
@@ -39,7 +39,7 @@ async fn mongo_documents_persist_isolated_metadata_and_fence_concurrent_edits() 
         .await
         .unwrap();
     let raw = database
-        .collection::<Document>(super::COLLECTION)
+        .collection::<Document>(COLLECTION)
         .find_one(doc! {"_id":&document.id})
         .await
         .unwrap()
@@ -59,7 +59,7 @@ async fn mongo_documents_persist_isolated_metadata_and_fence_concurrent_edits() 
     assert!(matches!(a, Err(DocumentError::Conflict)) || matches!(b, Err(DocumentError::Conflict)));
     // A fresh adapter emulates control-plane replacement; no in-process state
     // determines ownership, current source, revisions, receipts or permissions.
-    let reopened = Arc::new(MongoDocumentStore::new(database.clone()));
+    let reopened = Arc::new(crate::document_artifacts::document_store(database.clone()));
     reopened.ensure_indexes().await.unwrap();
     let service = DocumentService::new(reopened, blobs)
         .with_directory(memory::recipient_directory(&["document-reader"]));

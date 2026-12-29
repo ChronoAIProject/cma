@@ -1,15 +1,15 @@
 //! Durable bounded inventory traversal. Storage effects run on a separate lane.
 use super::*;
 use futures_util::{stream, StreamExt};
-use layer2_core::document_artifacts::digest;
+use crate::document_artifacts::digest;
 use std::time::Duration;
 
-pub(in crate::document_artifacts) const DISCOVERY_INTERVAL: Duration = Duration::from_secs(5);
-pub(in crate::document_artifacts) const DISCOVERY_SLICE: Duration = Duration::from_secs(55);
+pub(in crate::mongo_store) const DISCOVERY_INTERVAL: Duration = Duration::from_secs(5);
+pub(in crate::mongo_store) const DISCOVERY_SLICE: Duration = Duration::from_secs(55);
 const CLAIM_CONCURRENCY: usize = 8;
 
 #[derive(Clone, Copy)]
-pub(in crate::document_artifacts) enum ScanLane {
+pub(in crate::mongo_store) enum ScanLane {
     Discovery,
     Effect,
 }
@@ -36,14 +36,14 @@ impl ScanLane {
     }
 }
 
-pub(in crate::document_artifacts) struct Cursor {
+pub(in crate::mongo_store) struct Cursor {
     pub after: Option<String>,
     serial: u64,
     binding: Binding,
 }
 
 impl ReclamationStore {
-    pub(in crate::document_artifacts) async fn cursor(
+    pub(in crate::mongo_store) async fn cursor(
         &self,
         lane: ScanLane,
     ) -> Result<Cursor, DocumentError> {
@@ -76,7 +76,7 @@ impl ReclamationStore {
         })
     }
 
-    pub(in crate::document_artifacts) async fn advance_cursor(
+    pub(in crate::mongo_store) async fn advance_cursor(
         &self,
         lane: ScanLane,
         cursor: Cursor,
@@ -118,7 +118,7 @@ impl ReclamationStore {
 
     /// Keep corrupt or ambiguous charges and provide durable repair evidence.
     /// The ordinary cursor wraps and reconsiders them during the next sweep.
-    pub(in crate::document_artifacts) async fn repair(
+    pub(in crate::mongo_store) async fn repair(
         &self,
         lane: ScanLane,
         key: &str,
@@ -134,7 +134,7 @@ impl ReclamationStore {
         Ok(())
     }
 
-    pub(in crate::document_artifacts) async fn resolved(
+    pub(in crate::mongo_store) async fn resolved(
         &self,
         lane: ScanLane,
         keys: &[String],
@@ -151,7 +151,7 @@ impl ReclamationStore {
         Ok(())
     }
 
-    pub(in crate::document_artifacts) async fn discover_page(
+    pub(in crate::mongo_store) async fn discover_page(
         &self,
         now: DateTime,
     ) -> Result<(), DocumentError> {

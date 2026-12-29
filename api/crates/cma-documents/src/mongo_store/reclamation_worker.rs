@@ -4,7 +4,7 @@ use super::reclamation_store::{
 };
 use super::MongoDocumentStore;
 use crate::document_storage::maintenance::StorageMaintenance;
-use layer2_core::document_artifacts::DocumentError;
+use crate::document_artifacts::DocumentError;
 use mongodb::bson::DateTime;
 use std::{sync::Arc, time::Duration};
 use tokio::{sync::watch, task::JoinHandle, time::Instant};
@@ -12,14 +12,14 @@ use tokio::{sync::watch, task::JoinHandle, time::Instant};
 const INTERVAL: Duration = Duration::from_secs(60);
 const SLICE: Duration = Duration::from_secs(40);
 
-pub(crate) struct ReclamationWorker {
+pub struct ReclamationWorker {
     store: ReclamationStore,
     storage: Arc<StorageMaintenance>,
     retry_at: Instant,
 }
 
 impl ReclamationWorker {
-    pub(crate) async fn prepare(
+    pub async fn prepare(
         documents: MongoDocumentStore,
         storage: Arc<StorageMaintenance>,
     ) -> Result<Self, DocumentError> {
@@ -34,7 +34,7 @@ impl ReclamationWorker {
         })
     }
 
-    pub(crate) fn spawn(mut self, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
+    pub fn spawn(mut self, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
         let discovery = self.store.clone();
         tokio::spawn(async move {
             tokio::join!(
@@ -49,11 +49,11 @@ impl ReclamationWorker {
         cadence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
-                _ = crate::shutdown::signalled(shutdown.clone()) => break,
+                _ = signalled(shutdown.clone()) => break,
                 _ = cadence.tick() => {}
             }
             tokio::select! {
-                _ = crate::shutdown::signalled(shutdown.clone()) => break,
+                _ = signalled(shutdown.clone()) => break,
                 result = tokio::time::timeout(SLICE, self.run_effects(DateTime::now())) => match result {
                     Ok(Ok(())) => {}
                     Ok(Err(error)) => tracing::warn!(%error, "document reclamation pass stopped"),
@@ -122,16 +122,24 @@ async fn discover(store: ReclamationStore, shutdown: watch::Receiver<bool>) {
     cadence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
-            _ = crate::shutdown::signalled(shutdown.clone()) => break,
+            _ = signalled(shutdown.clone()) => break,
             _ = cadence.tick() => {}
         }
         tokio::select! {
-            _ = crate::shutdown::signalled(shutdown.clone()) => break,
+            _ = signalled(shutdown.clone()) => break,
             result = tokio::time::timeout(DISCOVERY_SLICE, store.discover_page(DateTime::now())) => match result {
                 Ok(Ok(())) => {}
                 Ok(Err(error)) => tracing::warn!(%error, "document reclamation discovery pass stopped"),
                 Err(_) => tracing::warn!("document reclamation discovery pass reached its time budget"),
             }
+        }
+    }
+}
+
+async fn signalled(mut signal: watch::Receiver<bool>) {
+    while !*signal.borrow() {
+        if signal.changed().await.is_err() {
+            break;
         }
     }
 }

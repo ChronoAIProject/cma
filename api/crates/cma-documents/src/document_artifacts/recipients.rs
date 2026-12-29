@@ -1,8 +1,19 @@
 use super::{
-    types::valid_subject, DocumentError, DocumentService, DocumentShareRecipient, DocumentShareView,
+    DocumentError, DocumentService, DocumentShareRecipient, DocumentShareView,
 };
-use crate::{Caller, PublicIdentity, StoreError, SubjectId, UserDirectory};
-use std::sync::Arc;
+use crate::{Caller, PublicIdentity, StoreError, SubjectId};
+use std::{collections::BTreeMap, sync::Arc};
+
+/// An authorized lookup of the public identities eligible for explicit grants.
+#[async_trait::async_trait]
+pub trait DocumentRecipientDirectory: Send + Sync {
+    async fn display_names(
+        &self,
+        subjects: &[SubjectId],
+    ) -> Result<BTreeMap<String, String>, StoreError>;
+    async fn exact_user(&self, subject: &SubjectId) -> Result<Option<PublicIdentity>, StoreError>;
+    async fn share_recipients(&self, text: &str) -> Result<Vec<PublicIdentity>, StoreError>;
+}
 
 impl From<PublicIdentity> for DocumentShareRecipient {
     fn from(identity: PublicIdentity) -> Self {
@@ -14,7 +25,7 @@ impl From<PublicIdentity> for DocumentShareRecipient {
 }
 
 impl DocumentService {
-    pub fn with_directory(mut self: Arc<Self>, directory: Arc<UserDirectory>) -> Arc<Self> {
+    pub fn with_directory(mut self: Arc<Self>, directory: Arc<dyn DocumentRecipientDirectory>) -> Arc<Self> {
         Arc::get_mut(&mut self)
             .expect("document directory is configured before sharing")
             .directory = Some(directory);
@@ -70,15 +81,11 @@ impl DocumentService {
                 .await
                 .map_err(directory_error)?
             {
-                let erasing = self
-                    .standing
-                    .authoritative(&subject)
-                    .await
-                    .map_err(|_| DocumentError::Unavailable)?;
+                let erasing = self.account_erasing(&subject, true).await?;
                 return Ok(if erasing {
                     Vec::new()
                 } else {
-                    vec![user.identity.into()]
+                    vec![user.into()]
                 });
             }
         }
@@ -91,11 +98,7 @@ impl DocumentService {
             if !valid_recipient(caller, person.subject.as_str()) {
                 continue;
             }
-            if !self
-                .standing
-                .erasing(&person.subject)
-                .await
-                .map_err(|_| DocumentError::Unavailable)?
+            if !self.account_erasing(&person.subject, false).await?
             {
                 recipients.push(person.into());
             }
@@ -112,11 +115,7 @@ impl DocumentService {
             return Err(DocumentError::InvalidShareRecipient);
         }
         let subject = SubjectId::new(subject);
-        if self
-            .standing
-            .authoritative(&subject)
-            .await
-            .map_err(|_| DocumentError::Unavailable)?
+        if self.account_erasing(&subject, true).await?
             || self
                 .recipient_directory()?
                 .exact_user(&subject)
@@ -129,7 +128,7 @@ impl DocumentService {
         Ok(())
     }
 
-    fn recipient_directory(&self) -> Result<&UserDirectory, DocumentError> {
+    fn recipient_directory(&self) -> Result<&dyn DocumentRecipientDirectory, DocumentError> {
         self.directory
             .as_deref()
             .ok_or(DocumentError::RecipientDirectoryUnavailable)
@@ -137,10 +136,11 @@ impl DocumentService {
 }
 
 fn valid_recipient(caller: &Caller, subject: &str) -> bool {
-    valid_subject(subject)
-        && subject.is_ascii()
-        && subject.trim() == subject
-        && subject != caller.subject.as_str()
+    crate::rules::valid_recipient(
+        subject.len(),
+        subject.is_ascii() && subject.trim() == subject && !subject.chars().any(char::is_control),
+        subject == caller.subject.as_str(),
+    )
 }
 
 fn directory_error(_: StoreError) -> DocumentError {

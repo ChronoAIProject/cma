@@ -2,61 +2,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 
-pub const MAX_DOCUMENT_BYTES: usize = 1024 * 1024;
-pub const MAX_DOCUMENT_PAGE: u16 = 50;
-pub const MAX_REVISIONS: usize = 256;
-pub const MAX_COMMENTS: usize = 256;
-pub const MAX_RECEIPTS: usize = 1024;
-pub const MAX_GRANTS: usize = 128;
-pub const MAX_LINKS: usize = 32;
-pub(super) const MAX_METADATA_BYTES: usize = 12 * 1024 * 1024;
-// One bounded receipt per live grant/link remains available for owner revocation.
-// Normal writes never consume this reserve, including when metadata fills first.
-pub(super) const REVOCATION_RECEIPT_BYTES: usize = 4096;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum DocumentError {
-    #[error("account deletion is in progress")]
-    AccountDeletionInProgress,
-    #[error("share recipient is unavailable")]
-    ShareRecipientUnavailable,
-    #[error("Choose a CMA user with a valid recipient identifier")]
-    InvalidShareRecipient,
-    #[error("Recipient lookup is temporarily unavailable. Try again.")]
-    RecipientDirectoryUnavailable,
-    #[error("Document request is invalid")]
-    Invalid,
-    #[error("Document request is invalid")]
-    SourceTooLarge,
-    #[error("Document is unavailable to this caller")]
-    NotFound,
-    #[error("Document revision changed")]
-    Conflict,
-    #[error("Idempotency key identifies another request")]
-    IdempotencyConflict,
-    #[error("Document capacity reached")]
-    Capacity,
-    #[error("Document capacity reached")]
-    QuotaExceeded(super::DocumentQuotaRefusal),
-    #[error("Document storage is unavailable")]
-    Unavailable,
-    #[error("Document integrity verification failed")]
-    Corrupt,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DocumentPermission {
-    Read,
-    Comment,
-}
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum DocumentAccess {
-    Owner,
-    Read,
-    Comment,
-}
+pub use crate::rules::{
+    DocumentAccess, DocumentError, DocumentPermission, MAX_COMMENTS, MAX_DOCUMENT_BYTES,
+    MAX_DOCUMENT_PAGE, MAX_GRANTS, MAX_LINKS, MAX_RECEIPTS, MAX_REVISIONS,
+};
+#[cfg(test)]
+pub(super) use crate::rules::MAX_METADATA_BYTES;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DocumentShareRecipient {
@@ -172,8 +123,7 @@ impl DocumentQuery {
         usize::from(self.limit.unwrap_or(25))
     }
     pub fn validate(&self) -> Result<(), DocumentError> {
-        if self.limit() == 0
-            || self.limit() > usize::from(MAX_DOCUMENT_PAGE)
+        if crate::rules::page_limit(self.limit() as u16).is_err()
             || self.cursor.as_ref().is_some_and(|v| !valid_id(v, "doc_"))
             || self
                 .q
@@ -244,20 +194,9 @@ impl DocumentListing {
         {
             return Err(DocumentError::Corrupt);
         }
-        self.metadata.access = if self.metadata.owner_subject == subject {
-            DocumentAccess::Owner
-        } else {
-            match self
-                .shares
-                .iter()
-                .find(|s| s.subject == subject)
-                .map(|s| s.permission)
-            {
-                Some(DocumentPermission::Read) => DocumentAccess::Read,
-                Some(DocumentPermission::Comment) => DocumentAccess::Comment,
-                None => return Err(DocumentError::NotFound),
-            }
-        };
+        let owner = self.metadata.owner_subject == subject;
+        let direct = self.shares.iter().find(|s| s.subject == subject).map(|s| s.permission);
+        self.metadata.access = crate::rules::access(owner, direct, None)?;
         Ok(self.metadata)
     }
 }
@@ -368,8 +307,8 @@ pub(crate) fn valid_subject(v: &str) -> bool {
     !v.is_empty() && v.len() <= 255 && !v.chars().any(char::is_control)
 }
 pub(crate) fn valid_title(v: &str) -> bool {
-    !v.trim().is_empty() && v.len() <= 240 && !v.chars().any(char::is_control)
+    crate::rules::valid_title(v.len(), !v.trim().is_empty(), v.chars().any(char::is_control))
 }
 pub(crate) fn valid_markdown(v: &str) -> bool {
-    !v.is_empty() && v.len() <= MAX_DOCUMENT_BYTES && !v.contains('\0')
+    crate::rules::valid_source(v.len(), v.len() <= MAX_DOCUMENT_BYTES && v.contains('\0'))
 }

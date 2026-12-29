@@ -8,10 +8,10 @@ use super::{
     MongoDocumentStore,
 };
 use crate::document_storage::maintenance::ConfirmedDeletion;
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use crate::store::{commit_transaction, is_confirmed_body_retry, start_transaction, CommitOutcome};
+use super::CommitOutcome;
+use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
 use futures_util::TryStreamExt;
-use layer2_core::document_artifacts::{DocumentError, DocumentSourceReservation};
+use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
 use mongodb::{
     bson::{doc, DateTime, Document},
     ClientSession, Collection, IndexModel,
@@ -73,9 +73,9 @@ impl ReclamationStore {
     }
 
     pub(super) async fn ensure_indexes(&self) -> Result<(), DocumentError> {
-        crate::store::schema::startup_indexes(
+        self.documents.hooks.startup_indexes(
             &self.ledger,
-            [
+            vec![
                 IndexModel::builder()
                     .keys(doc! {"kind":1,"authority_version":1,"state":1,"claim_until":1,"_id":1})
                     .build(),
@@ -240,7 +240,7 @@ impl ReclamationStore {
                 .start_session()
                 .await
                 .map_err(quota::unavailable)?;
-            match start_transaction(&mut session).await {
+            match self.documents.hooks.start_transaction(&mut session).await {
                 Ok(()) => {}
                 Err(error) if is_confirmed_body_retry(&error) => continue,
                 Err(_) => return Err(DocumentError::Unavailable),
@@ -258,7 +258,7 @@ impl ReclamationStore {
             let outcome = match outcome {
                 Ok(outcome) => outcome,
                 Err(error) => {
-                    if session.abort_guarded().await.is_err() {
+                    if self.documents.hooks.abort_guarded(&mut session).await.is_err() {
                         tracing::warn!(
                             "document reclamation transaction abort was not acknowledged"
                         );
@@ -272,7 +272,7 @@ impl ReclamationStore {
                     }
                 }
             };
-            match commit_transaction(&mut session).await {
+            match self.documents.hooks.commit_transaction(&mut session).await {
                 CommitOutcome::Committed => return Ok(outcome),
                 CommitOutcome::Retry(_) => continue,
                 CommitOutcome::Unknown(_) | CommitOutcome::Failed(_) => {

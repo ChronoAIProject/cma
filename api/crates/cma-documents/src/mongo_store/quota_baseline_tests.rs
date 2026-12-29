@@ -1,6 +1,6 @@
 use super::*;
-use crate::document_artifacts::MongoDocumentStore;
-use layer2_core::{Authorization, Caller, Capability, SubjectId};
+use crate::mongo_store::MongoDocumentStore;
+use cma_types::{Authorization, Caller, Capability, SubjectId};
 
 #[test]
 fn document_quota_inventory_requires_complete_bounded_exact_unique_sources() {
@@ -29,7 +29,7 @@ fn document_quota_inventory_requires_complete_bounded_exact_unique_sources() {
 async fn document_quota_baseline_checks_retained_references_before_any_install_and_rejects_wrong_bytes(
 ) {
     let database = database().await;
-    let metadata = Arc::new(MongoDocumentStore::new(database.clone()));
+    let metadata = Arc::new(MongoDocumentStore::new(database.clone(), Arc::new(TestHooks)));
     metadata.ensure_indexes().await.unwrap();
     let service = DocumentService::new(
         metadata.clone(),
@@ -51,7 +51,7 @@ async fn document_quota_baseline_checks_retained_references_before_any_install_a
         )
         .await
         .unwrap();
-    let quota = MongoDocumentQuotaStore::new(&database, true);
+    let quota = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
     let id = uuid::Uuid::new_v4().to_string();
     quota.prepare(&id).await.unwrap();
     assert_eq!(
@@ -96,7 +96,7 @@ async fn document_quota_baseline_checks_retained_references_before_any_install_a
 async fn document_quota_partial_install_resumes_exact_manifest_and_never_overwrites_a_corrupt_row()
 {
     let database = database().await;
-    let quota = MongoDocumentQuotaStore::new(&database, true);
+    let quota = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
     let id = uuid::Uuid::new_v4().to_string();
     quota.prepare(&id).await.unwrap();
     let source = source("owner", 1, b"body");

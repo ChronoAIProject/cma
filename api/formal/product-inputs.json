@@ -29,7 +29,9 @@
     "web": []
   },
   "shared_paths": [
+    "api/crates/cma-am-auth/src/dependency_test_support.rs",
     "api/crates/cma/src/bot_setups",
+    "api/crates/cma/src/store/test_visibility.rs",
     "api/crates/cmaeg/tests/support",
     "api/crates/cmaeg/tests/fixtures",
     "api/crates/cmaeg-core/tests/fixtures",

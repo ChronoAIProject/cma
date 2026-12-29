@@ -1,18 +1,19 @@
 //! Shared owner accounting; the immutable baseline is installed separately.
-use crate::store::transaction_terminal::GuardedTerminal as _;
-use layer2_core::document_artifacts::*;
+use crate::document_artifacts::*;
 use mongodb::{
     bson::{doc, Document},
     options::{ReadConcern, WriteConcern},
     Client, ClientSession, Collection, Database,
 };
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
+use super::MongoDocumentHooks;
 
-pub(crate) const QUOTA_COLLECTION: &str = "cma_document_quotas";
-pub(super) const IO: Duration = Duration::from_secs(3);
+pub const QUOTA_COLLECTION: &str = "cma_document_quotas";
+pub const IO: Duration = Duration::from_secs(3);
 pub(super) const STATE: &str = "activation";
 
-pub(crate) struct MongoDocumentQuotaStore {
+pub struct MongoDocumentQuotaStore {
+    hooks: Arc<dyn MongoDocumentHooks>,
     pub(super) rows: Collection<Document>,
     client: Client,
     enabled: bool,
@@ -22,8 +23,9 @@ pub(crate) struct MongoDocumentQuotaStore {
     limits: [u64; 3],
 }
 impl MongoDocumentQuotaStore {
-    pub(crate) fn new(database: &Database, enabled: bool) -> Self {
+    pub fn new(database: &Database, enabled: bool, hooks: Arc<dyn MongoDocumentHooks>) -> Self {
         Self {
+            hooks,
             rows: database.collection_with_options(
                 QUOTA_COLLECTION,
                 mongodb::options::CollectionOptions::builder()
@@ -61,7 +63,7 @@ impl MongoDocumentQuotaStore {
 
     async fn read_snapshot(
         &self,
-        owner: &layer2_core::SubjectId,
+        owner: &cma_types::SubjectId,
         deletion: Option<&DocumentTombstone>,
     ) -> Result<DocumentQuotaSnapshot, DocumentError> {
         if !self.enabled {
@@ -174,12 +176,12 @@ impl MongoDocumentQuotaStore {
                 .max_commit_time(IO)
                 .await
                 .map_err(unavailable)?;
-            let outcome = match crate::store::transaction_barrier::open(&mut session).await {
+            let outcome = match self.hooks.open_barrier(&mut session).await {
                 Ok(()) => self.reserve_transaction(source, &mut session).await,
                 Err(error) => Err(QuotaError::Driver(error)),
             };
             match outcome {
-                Ok(fence) => match session.commit_guarded().await {
+                Ok(fence) => match self.hooks.commit_guarded(&mut session).await {
                     Ok(()) => return Ok(fence),
                     Err(error)
                         if retryable(&error)
@@ -187,16 +189,16 @@ impl MongoDocumentQuotaStore {
                     Err(_) => return Err(DocumentError::Unavailable),
                 },
                 Err(QuotaError::Domain(error)) => {
-                    let _ = session.abort_guarded().await;
+                    let _ = self.hooks.abort_guarded(&mut session).await;
                     return Err(error);
                 }
                 Err(QuotaError::Driver(error)) if retryable(&error) => {}
                 Err(_) => {
-                    let _ = session.abort_guarded().await;
+                    let _ = self.hooks.abort_guarded(&mut session).await;
                     return Err(DocumentError::Unavailable);
                 }
             }
-            let _ = session.abort_guarded().await;
+            let _ = self.hooks.abort_guarded(&mut session).await;
             tokio::time::sleep(Duration::from_millis((attempt + 1).min(16))).await;
         }
         Err(DocumentError::Unavailable)
@@ -266,19 +268,7 @@ impl MongoDocumentQuotaStore {
             _ => return Err(DocumentError::Corrupt.into()),
         };
         let additions = [u64::from(new_document), source.bytes, 1];
-        let [document_count, retained_bytes, retained_objects] = std::array::from_fn(|index| {
-            usage[index]
-                .checked_add(additions[index])
-                .is_none_or(|projected| projected > self.limits[index])
-        });
-        if document_count || retained_bytes || retained_objects {
-            return Err(DocumentError::QuotaExceeded(DocumentQuotaRefusal {
-                document_count,
-                retained_bytes,
-                retained_objects,
-            })
-            .into());
-        }
+        crate::rules::quota(usage, additions, self.limits)?;
         if new_document {
             self.rows
                 .insert_one(document)
@@ -315,7 +305,7 @@ impl MongoDocumentQuotaStore {
 impl DocumentQuotaStore for MongoDocumentQuotaStore {
     async fn snapshot(
         &self,
-        owner: &layer2_core::SubjectId,
+        owner: &cma_types::SubjectId,
         deletion: Option<&DocumentTombstone>,
     ) -> Result<DocumentQuotaSnapshot, DocumentError> {
         tokio::time::timeout(IO, self.read_snapshot(owner, deletion))
@@ -445,3 +435,29 @@ impl From<mongodb::error::Error> for QuotaError {
 #[cfg(test)]
 #[path = "quota_mongo_tests.rs"]
 mod tests;
+
+impl MongoDocumentQuotaStore {
+    pub async fn cli_status(&self, dry_run: bool) -> Result<serde_json::Value, &'static str> {
+    let state = self
+        .rows
+        .find_one(doc! {"_id": STATE})
+        .max_time(IO)
+        .await
+        .map_err(|_| "quota status unavailable")?;
+    match state {
+        None => Ok(serde_json::json!({"phase": "unprepared", "dry_run": dry_run})),
+        Some(state) => {
+            validate_row(&state, "activation").map_err(|_| "unsupported quota status")?;
+            let phase = state
+                .get_str("phase")
+                .map_err(|_| "unsupported quota phase")?;
+            if !matches!(phase, "preparing" | "ready") {
+                return Err("unsupported quota phase");
+            }
+            Ok(serde_json::json!({"phase": phase, "dry_run": dry_run,
+                "installed_rows": state.get_i64("next_row").unwrap_or(0),
+                "baseline_rows": state.get_i64("baseline_rows").unwrap_or(0)}))
+        }
+    }
+    }
+}

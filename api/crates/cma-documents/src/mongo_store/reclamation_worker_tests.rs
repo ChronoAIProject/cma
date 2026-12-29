@@ -8,9 +8,9 @@ async fn document_quota_reclamation_worker_protects_live_sources_and_drains_dele
 }
 
 async fn verify_worker_accounting_page(generation_writes: bool) {
-    use crate::config::DocumentStorageConfig;
+    use crate::document_storage::DocumentStorageConfig;
     use crate::dependency_test_support::Peer;
-    use crate::document_artifacts::ReclamationWorker;
+    use crate::mongo_store::ReclamationWorker;
     use crate::document_storage::maintenance::StorageMaintenance;
     use std::time::Duration;
 
@@ -27,7 +27,7 @@ async fn verify_worker_accounting_page(generation_writes: bool) {
     )
     .unwrap();
     let database = database().await;
-    let documents = MongoDocumentStore::new(database.clone())
+    let documents = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
         .with_source_commits(true)
         .with_generation_writes(generation_writes)
         .with_storage_namespace(Some(storage.namespace_sha256()));
@@ -246,7 +246,7 @@ async fn verify_worker_accounting_page(generation_writes: bool) {
 }
 
 async fn seed_expired_claims(quota: &MongoDocumentQuotaStore) -> Vec<DocumentSourceReservation> {
-    use crate::document_artifacts::object_authority::{self, Authority, Lease};
+    use crate::mongo_store::object_authority::{self, Authority, Lease};
 
     let mut sources = Vec::new();
     for id in 1..=4 {

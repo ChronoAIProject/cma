@@ -3,7 +3,7 @@ use super::{
     deletion,
     quota::{self, QuotaError},
 };
-use layer2_core::document_artifacts::{DocumentError, DocumentSourceReservation};
+use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
 use mongodb::{
     bson::{doc, Document},
     ClientSession, Collection,
@@ -94,10 +94,10 @@ pub(super) async fn terminal(
         || row.get_str("inventory_sha256").ok() != state.get_str("inventory_sha256").ok()
         || !row
             .get_str("request_hash")
-            .is_ok_and(layer2_core::document_artifacts::valid_digest)
+            .is_ok_and(crate::document_artifacts::valid_digest)
         || !row
             .get_str("deleted_at")
-            .is_ok_and(|v| layer2_core::seconds_from_rfc3339(v).is_some())
+            .is_ok_and(|v| cma_types::seconds_from_rfc3339(v).is_some())
         || quota::number(&row, "revision")? < 2
     {
         return Err(DocumentError::Corrupt.into());

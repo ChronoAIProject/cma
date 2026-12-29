@@ -1,57 +1,71 @@
 //! Runtime publishing derives ownership from the confirmed native conversation.
 use super::*;
-use crate::{
-    sandbox::agent_access::AgentAccessError,
-    sandbox::agent_access_tool::{AgentAccessRequester, AgentAccessToolAuthenticator},
-    Authorization, Caller, Capability,
-};
+use crate::{Authorization, Caller, Capability, SubjectId};
+use cma_types::AgentId;
 
-pub(super) struct RuntimeGuard<'a> {
-    auth: &'a dyn AgentAccessToolAuthenticator,
-    capability: &'a str,
-    requester: AgentAccessRequester,
+pub trait DocumentRuntimeIdentity: Eq + Send + Sync {
+    fn owner(&self) -> &SubjectId;
+    fn agent(&self) -> &AgentId;
 }
-impl RuntimeGuard<'_> {
-    pub(super) async fn validate(
+
+#[async_trait::async_trait]
+pub trait DocumentRuntimeAuthentication: Send + Sync {
+    type Identity: DocumentRuntimeIdentity;
+
+    async fn authenticate(&self, capability: &str) -> Result<Self::Identity, DocumentError>;
+}
+
+#[async_trait::async_trait]
+pub(super) trait RuntimeGuard: Sync {
+    async fn validate(&self, record: Option<&StoredDocument>) -> Result<(), DocumentError>;
+}
+
+struct Authenticated<'a, A: DocumentRuntimeAuthentication + ?Sized> {
+    auth: &'a A,
+    capability: &'a str,
+    requester: A::Identity,
+}
+#[async_trait::async_trait]
+impl<A: DocumentRuntimeAuthentication + ?Sized> RuntimeGuard for Authenticated<'_, A> {
+    async fn validate(
         &self,
         record: Option<&StoredDocument>,
     ) -> Result<(), DocumentError> {
         let current = self
             .auth
             .authenticate(self.capability)
-            .await
-            .map_err(authority_error)?;
-        if current != self.requester
-            || record.is_some_and(|r| {
-                r.metadata.owner_subject != current.owner.as_str()
-                    || r.runtime_author_agent_id.as_deref() != Some(current.agent_id.as_str())
-            })
-        {
-            return Err(DocumentError::NotFound);
-        }
-        Ok(())
+            .await?;
+        crate::rules::publication(
+            current == self.requester,
+            record.map(|r| (
+                r.metadata.owner_subject == current.owner().as_str(),
+                r.runtime_author_agent_id.as_deref() == Some(current.agent().as_str()),
+            )),
+        )
     }
+}
+
+impl<A: DocumentRuntimeAuthentication + ?Sized> Authenticated<'_, A> {
     fn caller(&self) -> Caller {
         Caller::new(
-            self.requester.owner.clone(),
+            self.requester.owner().clone(),
             Authorization::new([Capability::UseOwnSandboxes]),
         )
     }
 }
 impl DocumentService {
-    pub async fn deliverable_for_agent(
+    pub async fn deliverable_for_agent<A: DocumentRuntimeAuthentication + ?Sized, T>(
         &self,
-        auth: &dyn AgentAccessToolAuthenticator,
+        auth: &A,
         capability: &str,
         id: &str,
         revision: u64,
-    ) -> Result<crate::sandbox::answer_deliverables::DeliverableDescription, DocumentError> {
-        use crate::sandbox::answer_deliverables::{DeliverableDescription, DeliverableReference};
+        project: impl FnOnce(AgentId, &DocumentRevision) -> Result<T, DocumentError> + Send,
+    ) -> Result<T, DocumentError> {
         let requester = auth
             .authenticate(capability)
-            .await
-            .map_err(authority_error)?;
-        let guard = RuntimeGuard {
+            .await?;
+        let guard = Authenticated {
             auth,
             capability,
             requester,
@@ -63,33 +77,27 @@ impl DocumentService {
             .iter()
             .find(|item| item.metadata.revision == revision)
             .ok_or(DocumentError::NotFound)?;
-        let reference = DeliverableReference::document(
-            guard.requester.agent_id.clone(),
-            id.into(),
-            &metadata.metadata,
-        );
-        let marker = reference.marker().map_err(|_| DocumentError::Invalid)?;
+        let output = project(guard.requester.agent().clone(), &metadata.metadata)?;
         let current = self.authorize(&guard.caller(), id, None, false).await?;
         guard.validate(Some(&current)).await?;
-        Ok(DeliverableDescription { reference, marker })
+        Ok(output)
     }
 
     /// Publish on behalf of the currently authenticated runtime owner. Caller
     /// supplied provenance is replaced with the exact confirmed Agent identity.
-    pub async fn create_for_agent(
+    pub async fn create_for_agent<A: DocumentRuntimeAuthentication + ?Sized>(
         &self,
-        auth: &dyn AgentAccessToolAuthenticator,
+        auth: &A,
         capability: &str,
         key: &str,
         mut body: CreateDocument,
     ) -> Result<DocumentView, DocumentError> {
         let requester = auth
             .authenticate(capability)
-            .await
-            .map_err(authority_error)?;
+            .await?;
         let key = runtime_key(&requester, key)?;
-        body.origin_agent_id = Some(requester.agent_id.to_string());
-        let guard = RuntimeGuard {
+        body.origin_agent_id = Some(requester.agent().to_string());
+        let guard = Authenticated {
             auth,
             capability,
             requester,
@@ -99,9 +107,9 @@ impl DocumentService {
     }
     /// A runtime can revise only its own attributed documents; every replay and
     /// metadata commit revalidates the original runtime/conversation authority.
-    pub async fn update_for_agent(
+    pub async fn update_for_agent<A: DocumentRuntimeAuthentication + ?Sized>(
         &self,
-        auth: &dyn AgentAccessToolAuthenticator,
+        auth: &A,
         capability: &str,
         id: &str,
         key: &str,
@@ -118,10 +126,9 @@ impl DocumentService {
         }
         let requester = auth
             .authenticate(capability)
-            .await
-            .map_err(authority_error)?;
+            .await?;
         let key = runtime_key(&requester, key)?;
-        let guard = RuntimeGuard {
+        let guard = Authenticated {
             auth,
             capability,
             requester,
@@ -140,25 +147,7 @@ impl DocumentService {
     }
 }
 
-fn authority_error(error: AgentAccessError) -> DocumentError {
-    match error {
-        AgentAccessError::AccountDeletionInProgress => DocumentError::AccountDeletionInProgress,
-        AgentAccessError::Forbidden
-        | AgentAccessError::NotFound
-        | AgentAccessError::OwnerAuthorityRequired
-        | AgentAccessError::ServiceConnectionRequired => DocumentError::NotFound,
-        AgentAccessError::Unavailable | AgentAccessError::CatalogUnavailable => {
-            DocumentError::Unavailable
-        }
-        AgentAccessError::Invalid => DocumentError::Invalid,
-        AgentAccessError::Conflict
-        | AgentAccessError::StaleGithubApproval
-        | AgentAccessError::CatalogChanged
-        | AgentAccessError::CatalogSlugCollision
-        | AgentAccessError::CatalogUnlisted => DocumentError::Conflict,
-    }
-}
-fn runtime_key(requester: &AgentAccessRequester, key: &str) -> Result<String, DocumentError> {
+fn runtime_key(requester: &impl DocumentRuntimeIdentity, key: &str) -> Result<String, DocumentError> {
     super::service::operation_key(key)?;
-    types::fingerprint(&("runtime_document", requester.agent_id.as_str(), key))
+    types::fingerprint(&("runtime_document", requester.agent().as_str(), key))
 }

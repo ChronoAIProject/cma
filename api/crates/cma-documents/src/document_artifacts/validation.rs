@@ -14,17 +14,11 @@ impl StoredDocument {
             || !types::valid_subject(&m.owner_subject)
             || !types::valid_title(&m.title)
             || self.title_search != m.title.to_lowercase()
-            || m.revision == 0
-            || m.revision > i64::MAX as u64
-            || m.source_revision > m.revision
             || m.access != DocumentAccess::Owner
-            || self.revisions.is_empty()
-            || self.revisions.len() > MAX_REVISIONS
-            || self.shares.len() > MAX_GRANTS
-            || self.links.len() > MAX_LINKS
-            || self.comments.len() > MAX_COMMENTS
-            || self.receipts.len() + self.shares.len() + self.links.len()
-                > MAX_RECEIPTS + MAX_GRANTS + MAX_LINKS
+            || !crate::rules::stored_counts(
+                m.revision, m.source_revision, self.revisions.len(), self.shares.len(),
+                self.links.len(), self.comments.len(), self.receipts.len(),
+            )
             || crate::seconds_from_rfc3339(&m.created_at).is_none()
             || crate::seconds_from_rfc3339(&m.updated_at).is_none()
         {
@@ -41,11 +35,9 @@ impl StoredDocument {
         let mut prior = 0;
         for r in &self.revisions {
             let s = &r.metadata;
-            if s.revision <= prior
-                || s.revision > m.revision
+            if !crate::rules::ordered_revision(prior, s.revision, m.revision)
                 || !service::valid_token(&s.sha256)
-                || s.size_bytes == 0
-                || s.size_bytes > MAX_DOCUMENT_BYTES as u64
+                || !crate::rules::valid_source(usize::try_from(s.size_bytes).unwrap_or(usize::MAX), false)
                 || !types::valid_title(&s.title)
                 || !types::valid_subject(&s.author_subject)
                 || r.object_key != service::object_key(&m.owner_subject, &m.id, &s.sha256)
@@ -77,9 +69,9 @@ impl StoredDocument {
             if !valid_id(&comment.id, "dcm_")
                 || !ids.insert(&comment.id)
                 || !types::valid_subject(&comment.author_subject)
-                || comment.body.trim().is_empty()
-                || comment.body.len() > 8192
-                || comment.body.contains('\0')
+                || !crate::rules::valid_comment(
+                    comment.body.len(), !comment.body.trim().is_empty(), comment.body.contains('\0'),
+                )
                 || !self
                     .revisions
                     .iter()
@@ -90,8 +82,7 @@ impl StoredDocument {
         }
         // Each removed grant/link releases enough space for its revoke receipt.
         // The absolute ceiling remains below 13 MiB, including all reserves.
-        let removed = MAX_GRANTS + MAX_LINKS - self.shares.len() - self.links.len();
-        if self.metadata_bytes()? > MAX_METADATA_BYTES + removed * REVOCATION_RECEIPT_BYTES {
+        if !crate::rules::metadata_fits(self.shares.len(), self.links.len(), self.metadata_bytes()?) {
             return Err(DocumentError::Capacity);
         }
         Ok(())
@@ -111,10 +102,11 @@ impl DocumentService {
         revocation: bool,
     ) -> Result<(), DocumentError> {
         // Reader compatibility must never implicitly activate expanded writes.
-        if !(self.revocation_reserve_enabled && revocation)
-            && (record.receipts.len() > MAX_RECEIPTS
-                || record.metadata_bytes()? > MAX_METADATA_BYTES)
-        {
+        let receipts = record.receipts.len();
+        let reserve = self.revocation_reserve_enabled && revocation;
+        if !reserve && (receipts > MAX_RECEIPTS || !crate::rules::write_fits(
+            self.revocation_reserve_enabled, revocation, receipts, record.metadata_bytes()?,
+        )) {
             return Err(DocumentError::Capacity);
         }
         record.validate()

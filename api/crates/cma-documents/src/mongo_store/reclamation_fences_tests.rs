@@ -4,10 +4,10 @@ use super::*;
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_reclamation_binding_refuses_an_already_running_foreign_writer() {
     let database = database().await;
-    let a = MongoDocumentStore::new(database.clone())
+    let a = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
         .with_source_commits(true)
         .with_storage_namespace(Some(namespace()));
-    let b = MongoDocumentStore::new(database.clone())
+    let b = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
         .with_storage_namespace(Some(digest(b"foreign-bucket")));
     let original = a.quota(true);
     let foreign = b.quota(true);
@@ -91,13 +91,13 @@ async fn document_quota_reclamation_binding_refuses_an_already_running_foreign_w
 #[tokio::test]
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_reclamation_resume_cursor_reaches_the_last_charge() {
-    use crate::document_artifacts::object_authority::{self, Authority, State};
+    use crate::mongo_store::object_authority::{self, Authority, State};
     let database = database().await;
-    let writer = MongoDocumentStore::new(database.clone())
+    let writer = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
         .with_generation_writes(true)
         .with_storage_namespace(Some(namespace()));
     let quota = writer.quota(true);
-    let count = crate::document_artifacts::reclamation_store::ACCOUNTING_LIMIT as u32 + 1;
+    let count = crate::mongo_store::reclamation_store::ACCOUNTING_LIMIT as u32 + 1;
     let sources: Vec<_> = (1..=count).map(|id| source("owner", id, b"body")).collect();
     let last = sources.last().unwrap();
     let baseline = activate(&quota, &database, &sources).await;
@@ -161,9 +161,9 @@ async fn document_quota_reclamation_resume_cursor_reaches_the_last_charge() {
 #[tokio::test]
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_reclamation_requires_terminal_proof_for_contradictory_published_history() {
-    use crate::document_artifacts::object_authority::{self, Authority, State};
+    use crate::mongo_store::object_authority::{self, Authority, State};
     let database = database().await;
-    let writer = MongoDocumentStore::new(database.clone())
+    let writer = MongoDocumentStore::new(database.clone(), Arc::new(TestHooks))
         .with_source_commits(true)
         .with_generation_writes(true)
         .with_storage_namespace(Some(namespace()));
@@ -215,7 +215,7 @@ async fn document_quota_reclamation_requires_terminal_proof_for_contradictory_pu
         .rows
         .replace_one(
             doc! {"_id":&created.id},
-            crate::document_artifacts::mongo::encode(&contradictory).unwrap(),
+            crate::mongo_store::mongo::encode(&contradictory).unwrap(),
         )
         .await
         .unwrap();

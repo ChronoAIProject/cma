@@ -1,5 +1,5 @@
 use super::*;
-use layer2_core::{Authorization, Caller, Capability, SubjectId};
+use cma_types::{Authorization, Caller, Capability, SubjectId};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Default)]
@@ -82,7 +82,7 @@ fn create() -> CreateDocument {
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_preserves_failed_upload_insert_and_ambiguous_edit_without_double_charge() {
     let database = database().await;
-    let mut quota = MongoDocumentQuotaStore::new(&database, true);
+    let mut quota = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
     quota.limits = [1, 12, 2];
     activate(&quota, &database, &[]).await;
     let quota = Arc::new(quota);
@@ -144,7 +144,7 @@ async fn document_quota_preserves_failed_upload_insert_and_ambiguous_edit_withou
 #[ignore = "requires disposable MongoDB replica set"]
 async fn document_quota_cancellation_after_object_write_never_releases_capacity() {
     let database = database().await;
-    let mut quota = MongoDocumentQuotaStore::new(&database, true);
+    let mut quota = MongoDocumentQuotaStore::new(&database, true, Arc::new(TestHooks));
     quota.limits = [1, 6, 1];
     activate(&quota, &database, &[]).await;
     let quota = Arc::new(quota);

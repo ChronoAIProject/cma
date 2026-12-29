@@ -1,7 +1,7 @@
 //! Generation-specific storage acknowledgments for document reclamation.
 use super::{unavailable, StorageMaintenance};
 use crate::document_storage::{bounded, valid_key, OPERATION_TIMEOUT};
-use layer2_core::document_artifacts::{BlobMaintenanceError, DocumentError};
+use crate::document_artifacts::{BlobMaintenanceError, DocumentError};
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use tokio::time::Instant;
@@ -67,7 +67,7 @@ impl StorageMaintenance {
         }
         if !valid_key(key)
             || generation <= 1
-            || generation > layer2_core::document_artifacts::MAX_SOURCE_GENERATION
+            || generation > crate::document_artifacts::MAX_SOURCE_GENERATION
         {
             return Err(DocumentError::Invalid.into());
         }
