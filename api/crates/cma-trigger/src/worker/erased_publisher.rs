@@ -2,7 +2,9 @@
 use super::agent::valid_creation_key;
 use super::support::{corrupt, missing_resource, valid_origin_id};
 use super::{LaunchResourceError, LaunchWorker, LaunchWorkerError};
-use crate::rules::should_recheck_publisher;
+use crate::rules::{
+    publisher_recheck_observation, publisher_retired_refusal, should_recheck_publisher,
+};
 use layer2_core::profiles::{
     content_digest, AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef,
 };
@@ -13,10 +15,7 @@ use layer2_core::trigger_domain::{
 
 // formal: no decision — Construct the fixed publisher-retirement refusal.
 pub(super) fn retired() -> LaunchResourceError {
-    LaunchResourceError::terminal(
-        "trigger_retired",
-        "The Trigger publisher is unavailable; choose another Trigger to start a new Launch",
-    )
+    publisher_retired_refusal()
 }
 
 impl LaunchWorker {
@@ -38,12 +37,8 @@ impl LaunchWorker {
         &self,
         launch: &Launch,
     ) -> Result<LaunchResourceError, LaunchWorkerError> {
-        match self.resources.trigger_publisher_erased(launch).await {
-            Ok(true) => Ok(retired()),
-            Ok(false) => Err(corrupt("frozen Trigger revision is unexpectedly missing")),
-            Err(failure) if failure.retryable => Ok(failure),
-            Err(_) => Err(corrupt("publisher erasure evidence is not usable")),
-        }
+        publisher_recheck_observation(None, self.resources.trigger_publisher_erased(launch).await)
+            .map_err(corrupt)
     }
 
     pub(super) async fn recheck_publisher_erasure(
@@ -60,13 +55,11 @@ impl LaunchWorker {
             Err(failure) if failure.retryable => return Ok(failure),
             Err(_) => return Err(corrupt("frozen Trigger revision is not usable")),
         };
-        match self.resources.trigger_publisher_erased(launch).await {
-            Ok(true) => Ok(retired()),
-            Ok(false) if missing => Err(corrupt("frozen Trigger revision is unexpectedly missing")),
-            Ok(false) => Ok(failure),
-            Err(failure) if failure.retryable => Ok(failure),
-            Err(_) => Err(corrupt("publisher erasure evidence is not usable")),
-        }
+        publisher_recheck_observation(
+            (!missing).then_some(failure),
+            self.resources.trigger_publisher_erased(launch).await,
+        )
+        .map_err(corrupt)
     }
 
     pub(super) async fn retained_agent_target(

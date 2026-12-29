@@ -299,4 +299,21 @@ pub open spec fn publisher_standing_result<E>(standing: Result<bool, E>, result:
 pub open spec fn unmet_requirement_result(service: &str, requirements: &[(&str, bool)], result: bool) -> bool {
     result == exists|i: int| 0 <= i < requirements@.len() && (#[trigger] requirements@[i]).0@ == service@ && requirements@[i].1
 }
+
+pub open spec fn publisher_retired_result(result: LaunchResourceError) -> bool {
+    &&& result.code@ == "trigger_retired"@
+    &&& result.safe_detail@ == "The Trigger publisher is unavailable; choose another Trigger to start a new Launch"@
+    &&& !result.retryable
+}
+
+pub open spec fn publisher_recheck_observation_result(original: Option<LaunchResourceError>, erasure: Result<bool, LaunchResourceError>, result: Result<LaunchResourceError, &'static str>) -> bool {
+    &&& erasure == Ok(true) ==> result is Ok
+        && result->Ok_0.code@ == "trigger_retired"@
+        && result->Ok_0.safe_detail@ == "The Trigger publisher is unavailable; choose another Trigger to start a new Launch"@
+        && !result->Ok_0.retryable
+    &&& erasure == Ok(false) && original is Some ==> result == Ok(original->0)
+    &&& erasure == Ok(false) && original is None ==> result is Err && result->Err_0@ == "frozen Trigger revision is unexpectedly missing"@
+    &&& erasure is Err && erasure->Err_0.retryable ==> result == Ok(erasure->Err_0)
+    &&& erasure is Err && !erasure->Err_0.retryable ==> result is Err && result->Err_0@ == "publisher erasure evidence is not usable"@
+}
 }

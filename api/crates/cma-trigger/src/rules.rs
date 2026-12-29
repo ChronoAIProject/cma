@@ -851,3 +851,26 @@ pub fn has_unmet_requirement(service: &str, requirements: &[(&str, bool)]) -> bo
     }
     false
 }
+
+// Projection — Construct the stable terminal refusal for a retired publisher.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures publisher_retired_result(result)))]
+pub fn publisher_retired_refusal() -> LaunchResourceError {
+    LaunchResourceError::terminal(
+        "trigger_retired",
+        "The Trigger publisher is unavailable; choose another Trigger to start a new Launch",
+    )
+}
+
+// Rule — An erased publisher refuses new Launch work with the stable terminal retirement code; a nonerased publisher preserves the original refusal when its revision exists; a retryable observation failure keeps its exact failure, while missing or invalid evidence is corrupt.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures publisher_recheck_observation_result(original, erasure, result)))]
+pub fn publisher_recheck_observation(
+    original: Option<LaunchResourceError>,
+    erasure: Result<bool, LaunchResourceError>,
+) -> Result<LaunchResourceError, &'static str> {
+    match erasure {
+        Ok(true) => Ok(publisher_retired_refusal()),
+        Ok(false) => original.ok_or("frozen Trigger revision is unexpectedly missing"),
+        Err(error) if error.retryable => Ok(error),
+        Err(_) => Err("publisher erasure evidence is not usable"),
+    }
+}

@@ -329,6 +329,8 @@ items = [
     "rules::same_command_fingerprint",
     "rules::publisher_permission",
     "rules::publisher_standing",
+    "rules::publisher_recheck_observation",
+    "rules::publisher_retired_refusal",
     "rules::LaunchHashDomain",
     "rules::LaunchHashDomain::CommandKey",
     "rules::LaunchHashDomain::RequestFingerprint",

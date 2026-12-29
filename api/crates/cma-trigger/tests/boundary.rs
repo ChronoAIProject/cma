@@ -838,3 +838,44 @@ fn handoff_requires_exact_unmet_service() {
         &[("github", false), ("github", true)]
     ));
 }
+
+#[test]
+fn publisher_recheck_preserves_evidence_and_refusals() {
+    assert_eq!(
+        publisher_retired_refusal(),
+        LaunchResourceError {
+            code: "trigger_retired",
+            safe_detail:
+                "The Trigger publisher is unavailable; choose another Trigger to start a new Launch",
+            retryable: false
+        }
+    );
+    let original = LaunchResourceError::terminal("original", "original refusal");
+    let transient = LaunchResourceError::retryable("temporary", "retry observation");
+    let terminal = LaunchResourceError::terminal("unknown", "not usable");
+    assert_eq!(
+        publisher_recheck_observation(Some(original.clone()), Ok(true)),
+        Ok(LaunchResourceError {
+            code: "trigger_retired",
+            safe_detail:
+                "The Trigger publisher is unavailable; choose another Trigger to start a new Launch",
+            retryable: false
+        })
+    );
+    assert_eq!(
+        publisher_recheck_observation(Some(original.clone()), Ok(false)),
+        Ok(original.clone())
+    );
+    assert_eq!(
+        publisher_recheck_observation(None, Ok(false)),
+        Err("frozen Trigger revision is unexpectedly missing")
+    );
+    assert_eq!(
+        publisher_recheck_observation(Some(original), Err(transient.clone())),
+        Ok(transient)
+    );
+    assert_eq!(
+        publisher_recheck_observation(None, Err(terminal)),
+        Err("publisher erasure evidence is not usable")
+    );
+}

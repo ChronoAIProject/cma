@@ -374,4 +374,20 @@ pub fn check_unmet_requirement() {
     let missing = has_unmet_requirement("gitlab", observations);
     assert(missing);
 }
+
+pub fn check_publisher_recheck_observations() {
+    let original = LaunchResourceError::terminal("original", "original refusal");
+    let observed = publisher_recheck_observation(Some(original), Ok(true));
+    assert(observed is Ok && observed->Ok_0.code@ == "trigger_retired"@ && !observed->Ok_0.retryable); // checks publisher_recheck_observation_result with check_publisher_recheck_observations in publisher_recheck_preserves_evidence_and_refusals
+    let missing = publisher_recheck_observation(None, Ok(false));
+    assert(missing is Err && missing->Err_0@ == "frozen Trigger revision is unexpectedly missing"@);
+    let transient = LaunchResourceError::retryable("oops", "retry observation");
+    let preserved = publisher_recheck_observation(None, Err(transient));
+    assert(preserved is Ok && preserved->Ok_0.code@ == "oops"@ && preserved->Ok_0.safe_detail@ == "retry observation"@ && preserved->Ok_0.retryable);
+}
+
+pub fn check_publisher_retired_refusal() {
+    let retired = publisher_retired_refusal();
+    assert(retired.code@ == "trigger_retired"@ && retired.safe_detail@ == "The Trigger publisher is unavailable; choose another Trigger to start a new Launch"@ && !retired.retryable); // checks publisher_retired_result with check_publisher_retired_refusal in publisher_recheck_preserves_evidence_and_refusals
+}
 }
