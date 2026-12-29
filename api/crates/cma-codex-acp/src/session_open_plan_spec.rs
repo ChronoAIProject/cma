@@ -26,4 +26,13 @@ pub open spec fn history_read_rule(kind: OpenKind, has_inline_turns: bool, resul
     result == (!has_inline_turns && kind is Load)
 }
 
+pub open spec fn queued_session_rule(invalid: bool, closing: bool, expected: &SessionVersion, now: &SessionVersion, result: bool) -> bool {
+    let obsolete = invalid || closing || (expected.generation, expected.instance) != (now.generation, now.instance);
+    !result == obsolete
+}
+
+pub open spec fn record_workspace_rule(expected: &str, observed: Option<&str>, result: bool) -> bool {
+    result == (observed.is_some() && observed->Some_0@ == expected@)
+}
+
 }

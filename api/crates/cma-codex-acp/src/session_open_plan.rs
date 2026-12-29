@@ -60,3 +60,27 @@ pub fn plan_native_open<B, R>(
 pub fn needs_history_read(kind: OpenKind, has_inline_turns: bool) -> bool {
     matches!(kind, OpenKind::Load) && !has_inline_turns
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SessionVersion {
+    pub generation: u64,
+    pub instance: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures queued_session_rule(invalid, closing, &expected, &now, result)))]
+pub fn queued_session_valid(
+    invalid: bool,
+    closing: bool,
+    expected: SessionVersion,
+    now: SessionVersion,
+) -> bool {
+    !invalid
+        && !closing
+        && expected.generation == now.generation
+        && expected.instance == now.instance
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures record_workspace_rule(expected, observed, result)))]
+pub fn record_workspace_matches(expected: &str, observed: Option<&str>) -> bool {
+    matches!(observed, Some(cwd) if expected == cwd)
+}

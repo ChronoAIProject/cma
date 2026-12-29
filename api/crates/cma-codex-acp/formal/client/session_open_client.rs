@@ -29,4 +29,18 @@ pub fn check_history_read() {
     assert(load && !inline && !resume && !new); // checks history_read_rule as history-read with session_open::check_history_read in history_read_is_only_for_load_without_inline_turns
 }
 
+pub fn queued_session_refuses_a_changed_instance_or_generation() {
+    use cma_codex_acp::{queued_session_valid, SessionVersion};
+    let fresh = queued_session_valid(false, false, SessionVersion { generation: 3, instance: 5 }, SessionVersion { generation: 3, instance: 5 });
+    let changed = queued_session_valid(false, false, SessionVersion { generation: 3, instance: 5 }, SessionVersion { generation: 4, instance: 5 });
+    assert(fresh && !changed); // checks queued_session_rule as queued-session with session_open::queued_session_refuses_a_changed_instance_or_generation in queued_opens_and_carried_records_keep_session_identity
+}
+
+pub fn record_workspace_binds_the_actual_path() {
+    use cma_codex_acp::record_workspace_matches;
+    let matching = record_workspace_matches("/home/current", Some("/home/current"));
+    let different = record_workspace_matches("/home/current", Some("/home/other"));
+    assert(matching && !different); // checks record_workspace_rule as record-workspace with session_open::record_workspace_binds_the_actual_path in queued_opens_and_carried_records_keep_session_identity
+}
+
 }

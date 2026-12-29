@@ -181,6 +181,44 @@ fn native_open_completion_plan_preserves_the_bound_session() {
 }
 
 #[test]
+fn queued_opens_and_carried_records_keep_session_identity() {
+    use cma_codex_acp::{queued_session_valid, record_workspace_matches, SessionVersion};
+
+    for (invalid, closing, generation, instance, allowed) in [
+        (false, false, 3, 5, true),
+        (false, false, 4, 5, false),
+        (false, false, 3, 6, false),
+        (true, false, 3, 5, false),
+        (false, true, 3, 5, false),
+    ] {
+        assert_eq!(
+            queued_session_valid(
+                invalid,
+                closing,
+                SessionVersion {
+                    generation: 3,
+                    instance: 5
+                },
+                SessionVersion {
+                    generation,
+                    instance
+                }
+            ),
+            allowed
+        );
+    }
+    assert!(record_workspace_matches(
+        "/home/current",
+        Some("/home/current")
+    ));
+    assert!(!record_workspace_matches(
+        "/home/current",
+        Some("/home/other")
+    ));
+    assert!(!record_workspace_matches("/home/current", None));
+}
+
+#[test]
 fn history_read_is_only_for_load_without_inline_turns() {
     for (kind, has_inline_turns, expected) in [
         (OpenKind::New, false, false),

@@ -5,7 +5,9 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 
 pub use cma_codex_acp::OpenKind;
-use cma_codex_acp::{plan_native_open, NativeOpenPlan, PendingOpen};
+use cma_codex_acp::{
+    plan_native_open, queued_session_valid, NativeOpenPlan, PendingOpen, SessionVersion,
+};
 use serde_json::{json, Value};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use uuid::Uuid;
@@ -102,11 +104,18 @@ impl OpenCompletion {
             };
             if let Some(target) = target {
                 let now = probe(sid);
-                if target.invalid
-                    || now.closing
-                    || now.generation != target.generation
-                    || now.instance_id != target.instance_id
-                {
+                if !queued_session_valid(
+                    target.invalid,
+                    now.closing,
+                    SessionVersion {
+                        generation: target.generation,
+                        instance: target.instance_id,
+                    },
+                    SessionVersion {
+                        generation: now.generation,
+                        instance: now.instance_id,
+                    },
+                ) {
                     let mut inner = self.lock();
                     inner.queued = inner.queued.saturating_sub(1);
                     return Err(RpcError::invalid_request(

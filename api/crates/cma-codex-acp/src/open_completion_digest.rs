@@ -2,7 +2,8 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use cma_codex_acp::{
-    is_valid_open_completion_challenge as is_valid_challenge, is_valid_server_name, OpenKind,
+    is_valid_open_completion_challenge as is_valid_challenge, is_valid_server_name,
+    queued_session_valid, record_workspace_matches, OpenKind, SessionVersion,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -235,10 +236,17 @@ impl OpenInner {
             return false;
         }
         let state = probe(&record.session_id);
-        state.exists
-            && !state.closing
-            && state.instance_id == record.instance_id
-            && state.generation == record.session_generation
-            && state.cwd.as_deref() == Some(record.snapshot_cwd.as_str())
+        queued_session_valid(
+            !state.exists,
+            state.closing,
+            SessionVersion {
+                generation: record.session_generation,
+                instance: record.instance_id,
+            },
+            SessionVersion {
+                generation: state.generation,
+                instance: state.instance_id,
+            },
+        ) && record_workspace_matches(&record.snapshot_cwd, state.cwd.as_deref())
     }
 }

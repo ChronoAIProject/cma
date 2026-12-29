@@ -68,6 +68,7 @@ items = [
     "NativeOpenPlan::Count", "NativeOpenPlan::Count::0", "OpenKind", "OpenKind::New", "OpenKind::Load",
     "OpenKind::Resume", "PendingOpen", "PendingOpen::kind", "PendingOpen::thread_id",
     "PendingOpen::native_calls", "PendingOpen::invalid", "PendingOpen::binding", "PendingOpen::carried",
+    "queued_session_valid", "record_workspace_matches", "SessionVersion", "SessionVersion::generation", "SessionVersion::instance",
 ]
 
 [[package.metadata.cma.does]]

@@ -19,7 +19,8 @@ pub use permission_selection::translate_permission_selection;
 pub use prompt_routing::{buffered_frame_fits, route_prompt_frame, PromptBufferBytes, PromptRoute};
 pub use rpc_id::RpcId;
 pub use session_open_plan::{
-    needs_history_read, plan_native_open, NativeOpenPlan, OpenKind, PendingOpen,
+    needs_history_read, plan_native_open, queued_session_valid, record_workspace_matches,
+    NativeOpenPlan, OpenKind, PendingOpen, SessionVersion,
 };
 pub use stop_plan::{matching_fence, plan_stop, FenceTarget, StopPlan};
 pub use wire_ids::{is_valid_digest, is_valid_dispatch_key, is_valid_receipt};
