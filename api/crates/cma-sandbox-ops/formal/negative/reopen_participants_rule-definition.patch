@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/reopen_rules_spec.rs
++++ b/src/worker/lifecycle/reopen_rules_spec.rs
+@@ -67,1 +67,1 @@
+-    result == ((admitted_count, positions_match) == (paused_count, true))
++    result == ((admitted_count, positions_match) == (paused_count, true)) || (result && positions_match)

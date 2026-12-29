@@ -1,0 +1,7 @@
+--- a/src/worker/lifecycle/reopen_rules.rs
++++ b/src/worker/lifecycle/reopen_rules.rs
+@@ -228,2 +228,2 @@
+-    dispatched == current
+-}
++    true
++}

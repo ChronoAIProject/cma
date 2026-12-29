@@ -7,27 +7,30 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::reopen_owned::RetainedReopenBatch;
+use super::reopen_rules::{reopen_dispatch_matches, reopen_receiver_ready};
 
 /// Record this identity with the operation before dispatch. An unchanged retry
 /// must match the original payload, even when the receipt body omits part of it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RetainedReopenDispatch {
-    pub(crate) runtime_id: String,
-    pub(crate) payload_sha256: String,
+pub struct RetainedReopenDispatch {
+    pub runtime_id: String,
+    pub payload_sha256: String,
 }
 
-pub(crate) struct DispatchedRetainedReopen {
+pub struct DispatchedRetainedReopen {
     batch: RetainedReopenBatch,
     runtime: RuntimeHandle,
     response: RestoreAndReopenBatchResponse,
 }
 
 impl DispatchedRetainedReopen {
-    pub(crate) fn receipt(&self) -> &RestoreAndReopenBatchResponse {
+    // formal: no decision — Borrow the exact provider response.
+    pub fn receipt(&self) -> &RestoreAndReopenBatchResponse {
         &self.response
     }
 
+    // formal: no decision — Return the dispatched batch, runtime and response in that order.
     pub(super) fn into_parts(
         self,
     ) -> (
@@ -40,10 +43,12 @@ impl DispatchedRetainedReopen {
 }
 
 impl RetainedReopenBatch {
-    pub(crate) fn dispatch_identity(
-        &self,
-        runtime: &RuntimeHandle,
-    ) -> Result<RetainedReopenDispatch> {
+    // formal: blocked — Bind the dispatch to the handle and exact serialized payload. | serde_json::to_vec and sha2::Sha256 | Include provenance, request and positions in order. The dispatch comparison is proved by reopen_dispatch_matches. | reopen::dispatch_refuses_changed_payload_before_provider_io
+    #[expect(
+        clippy::result_large_err,
+        reason = "Preserve the legacy adapter contract"
+    )]
+    pub fn dispatch_identity(&self, runtime: &RuntimeHandle) -> Result<RetainedReopenDispatch> {
         let request = self.request();
         let payload = serde_json::to_vec(&(&request.provenance, &request.request, &self.positions))
             .map_err(|_| {
@@ -55,7 +60,8 @@ impl RetainedReopenBatch {
         })
     }
 
-    pub(crate) async fn send(
+    // formal: blocked — Dispatch and confirm the serving replacement boot. | SandboxAdapter async calls and runtime_bootstrap::validate_reopen_batch_receipt | require_dispatch precedes provider I/O. Check the wire receipt before status fallback, then use reopen_receiver_ready on the observed boot. | reopen::dispatch_confirms_the_receipt_before_requesting_status
+    pub async fn send(
         self,
         adapter: &dyn SandboxAdapter,
         runtime: &RuntimeHandle,
@@ -104,11 +110,13 @@ impl RetainedReopenBatch {
             generation: receiver.generation,
             home_identity: receiver.home_identity.clone(),
         })?;
-        if observed.boot_id != receiver.boot_id
-            || !observed.installation_ready
-            || !observed.credential_ready
-            || observed.restore_pending
-        {
+        if !reopen_receiver_ready(
+            &receiver.boot_id,
+            &observed.boot_id,
+            observed.installation_ready,
+            observed.credential_ready,
+            observed.restore_pending,
+        ) {
             return Err(AdapterError::Unavailable(
                 "retained reopen receiver changed before publication".into(),
             ));
@@ -120,12 +128,17 @@ impl RetainedReopenBatch {
         })
     }
 
+    // formal: blocked — Check the recorded dispatch against the current request. | serde_json::to_vec and sha2::Sha256 in dispatch_identity | Compare the exact handle and digest with reopen_dispatch_matches. | reopen::dispatch_refuses_changed_payload_before_provider_io
     pub(super) fn require_dispatch(
         &self,
         runtime: &RuntimeHandle,
         admitted: &RetainedReopenDispatch,
     ) -> Result<()> {
-        if self.dispatch_identity(runtime)? != *admitted {
+        let requested = self.dispatch_identity(runtime)?;
+        if !reopen_dispatch_matches(
+            (&admitted.runtime_id, &admitted.payload_sha256),
+            (&requested.runtime_id, &requested.payload_sha256),
+        ) {
             return Err(AdapterError::Rejected(
                 "retained reopen differs from its admitted dispatch".into(),
             ));
@@ -146,7 +159,3 @@ impl RetainedReopenBatch {
         }
     }
 }
-
-#[cfg(test)]
-#[path = "conversations_tests.rs"]
-mod tests;

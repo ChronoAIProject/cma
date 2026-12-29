@@ -1450,3 +1450,6 @@ fn public_retained_journal_requires_the_exact_home() {
 
 #[path = "boundary/worker_lifecycle.rs"]
 mod worker_lifecycle;
+
+#[path = "boundary/reopen.rs"]
+mod reopen;

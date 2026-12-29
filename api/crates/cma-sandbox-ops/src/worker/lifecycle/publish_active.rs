@@ -10,8 +10,9 @@ use layer3_adapter::{AdapterError, Result, RuntimeHandle};
 
 use super::conversations::DispatchedRetainedReopen;
 use super::reopen_owned::{ReopenAuthority, RetainedAgentPosition};
+use super::reopen_rules::{reopen_handle_matches, reopen_participants_match};
 
-pub(crate) struct VerifiedRetainedReopen {
+pub struct VerifiedRetainedReopen {
     outcomes: Vec<(RetainedAgentPosition, AgentReopenOutcome)>,
     acknowledged_tombstones: Vec<RetainedDirectoryTombstone>,
     runtime: RuntimeHandle,
@@ -21,20 +22,20 @@ pub(crate) struct VerifiedRetainedReopen {
 }
 
 impl VerifiedRetainedReopen {
-    pub(crate) fn outcomes(&self) -> &[(RetainedAgentPosition, AgentReopenOutcome)] {
+    // formal: no decision — Borrow the verified positions and their outcomes.
+    pub fn outcomes(&self) -> &[(RetainedAgentPosition, AgentReopenOutcome)] {
         &self.outcomes
     }
 
-    pub(crate) fn acknowledged_tombstones(&self) -> &[RetainedDirectoryTombstone] {
+    // formal: no decision — Borrow the acknowledged directory incarnations.
+    pub fn acknowledged_tombstones(&self) -> &[RetainedDirectoryTombstone] {
         &self.acknowledged_tombstones
     }
 
     /// Reconnect a healthy slot using the durable operation and the slot's
     /// verified receipt. The replacement boot starts a new output stream.
-    pub(crate) fn attachment_identity(
-        &self,
-        agent_id: &AgentId,
-    ) -> Option<HostedAttachmentIdentity> {
+    // formal: blocked — Construct the attachment for a successfully reopened slot. | Vec iterator and legacy AgentReopenOutcome and HostedAttachmentIdentity | The verified positions and outcomes supply the original conversation and the replacement boot. | retained_publication_preserves_the_original_conversation_and_output_position
+    pub fn attachment_identity(&self, agent_id: &AgentId) -> Option<HostedAttachmentIdentity> {
         let (_, outcome) = self
             .outcomes
             .iter()
@@ -58,14 +59,19 @@ impl DispatchedRetainedReopen {
     /// The caller reads custody and children in the same guarded session that
     /// publishes the outcome. The successful runtime receipt covers its exact
     /// requested tombstones, including paths superseded by other incarnations.
-    pub(crate) fn verify_publication(
+    // formal: blocked — Bind the receipt to the current handle and every paused participant. | legacy Agent, receipt types and BTreeMap lookup | The proved handle, custody, participant and position rules precede construction of the verified receipt. | retained_publication_preserves_the_original_conversation_and_output_position
+    #[expect(
+        clippy::result_large_err,
+        reason = "Preserve the legacy adapter contract"
+    )]
+    pub fn verify_publication(
         self,
         authority: &ReopenAuthority<'_>,
         current_runtime: &RuntimeHandle,
         current_agents: &[Agent],
     ) -> Result<VerifiedRetainedReopen> {
         let (batch, runtime, response) = self.into_parts();
-        if runtime != *current_runtime {
+        if !reopen_handle_matches(&runtime.0, &current_runtime.0) {
             return Err(AdapterError::Rejected(
                 "retained reopen receiver handle changed before publication".into(),
             ));
@@ -77,14 +83,16 @@ impl DispatchedRetainedReopen {
             .filter(|agent| agent.status == AgentStatus::Paused)
             .map(|agent| (&agent.id, agent))
             .collect::<BTreeMap<_, _>>();
-        if paused.len() != outcomes.len()
-            || outcomes.iter().any(|(position, _)| {
-                paused.get(&position.id).is_none_or(|current| {
-                    current.sandbox_id.as_str() != authority.runtime.sandbox_id
-                        || !position.matches(current)
+        if !reopen_participants_match(
+            outcomes.len(),
+            paused.len(),
+            outcomes.iter().all(|(position, _)| {
+                paused.get(&position.id).is_some_and(|current| {
+                    current.sandbox_id.as_str() == authority.runtime.sandbox_id
+                        && position.matches(current)
                 })
-            })
-        {
+            }),
+        ) {
             return Err(AdapterError::Rejected(
                 "retained reopen participant authority or output position changed".into(),
             ));
