@@ -84,12 +84,11 @@ impl AccessDecision {
         purpose: AccessPurpose,
         now: SystemTime,
     ) -> Result<Self, AccessError> {
-        let super::CredentialSource::RequestBoundRead { expires_at } = context.credential_source
-        else {
+        let Some(expires_at) = rules::request_bound_expiration(&context.credential_source) else {
             return Self::evaluate_authority(context, scope, shares, purpose, now)
                 .map(|(result, _)| result);
         };
-        if !rules::short_read_allowed(matches!(purpose, AccessPurpose::Read), expires_at > now) {
+        if !rules::short_read_allowed(purpose, expires_at > now) {
             return Ok(Self::EMPTY);
         }
         let (mut result, granted) = Self::evaluate_authority(context, scope, shares, purpose, now)?;
@@ -238,13 +237,15 @@ impl AccessDecision {
                         other.validate(),
                         other.owner == scope.owner,
                         other.revoked_at.is_none(),
-                        matches!(&other.selector, ResourceSelector::Sandbox { sandbox_id }
-                            if sandbox_id == &scope.sandbox_id),
+                        true,
                     );
                     rules::supports_narrow_share(
                         active,
-                        other.target_org_id == share.target_org_id,
-                        other.mode == ShareMode::OrgRoles,
+                        &other.selector,
+                        &scope.sandbox_id,
+                        other.mode,
+                        &other.target_org_id,
+                        &share.target_org_id,
                     )
                 });
             // An unsafe narrow grant never gains interaction, even if a

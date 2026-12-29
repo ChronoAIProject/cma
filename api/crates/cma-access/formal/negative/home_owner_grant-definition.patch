@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -173,7 +173,7 @@
+@@ -215,7 +215,7 @@
  }
 
  pub open spec fn home_owner_grant(out: ResourceCapability) -> bool {
@@ -8,4 +8,4 @@
 +    out == ResourceCapability::ViewFiles
  }
 
- pub open spec fn home_link_evidence(
+ pub open spec fn retained_home_revision_witness(revisions: Seq<(String, u64)>, id: &str, revision: u64) -> bool {

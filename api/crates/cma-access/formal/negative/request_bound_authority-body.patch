@@ -1,11 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -285,7 +285,7 @@
+@@ -774,7 +774,7 @@
 
- #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures request_bound_authority(is_read, unexpired, out)))]
- pub fn short_read_allowed(is_read: bool, unexpired: bool) -> bool {
--    is_read && unexpired
-+    is_read || unexpired
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures request_bound_authority(purpose, unexpired, out)))]
+ pub fn short_read_allowed<T>(purpose: AccessPurpose<T>, unexpired: bool) -> bool {
+-    matches!(purpose, AccessPurpose::Read) && unexpired
++    matches!(purpose, AccessPurpose::Read) || unexpired
  }
 
  #[cfg_attr(verus_keep_ghost, verus_verify)]

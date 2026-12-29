@@ -56,12 +56,12 @@ pub open spec fn standing_claim_result<F: FnOnce() -> bool>(same: bool, swap: F,
     &&& (same ==> swap.ensures((), !out))
 }
 
-pub open spec fn opening_authorization_rule(binding: bool, covered: bool, out: OpeningAuthorization) -> bool {
+pub open spec fn opening_authorization_rule<T>(source: &CredentialSource<T>, covered: bool, out: OpeningAuthorization) -> bool {
     let requires_local = match out {
         OpeningAuthorization::Binding { require_local } => require_local,
         OpeningAuthorization::Snapshot { require_local } => require_local,
     };
-    &&& (out is Binding <==> binding)
+    &&& (out is Binding <==> source is Binding)
     &&& (requires_local <==> !covered)
 }
 
@@ -216,6 +216,22 @@ pub open spec fn eligible_home_edit(
 
 pub open spec fn home_owner_grant(out: ResourceCapability) -> bool {
     out == ResourceCapability::ManageSharing
+}
+
+pub open spec fn retained_home_revision_witness(revisions: Seq<(String, u64)>, id: &str, revision: u64) -> bool {
+    exists |i: int| 0 <= i < revisions.len() && (#[trigger] revisions[i]).0@ == id@ && revisions[i].1 == revision
+}
+
+pub open spec fn retained_home_revision(revisions: Seq<(String, u64)>, id: &str, revision: u64, out: bool) -> bool {
+    out <==> retained_home_revision_witness(revisions, id, revision)
+}
+
+pub open spec fn home_subject_witness(accepted: Seq<SubjectId>, subject: &SubjectId) -> bool {
+    exists |i: int| 0 <= i < accepted.len() && (#[trigger] accepted[i]).0@ == subject.0@
+}
+
+pub open spec fn accepted_home_subject_result(accepted: Option<&[SubjectId]>, subject: &SubjectId, out: bool) -> bool {
+    out <==> accepted is Some && home_subject_witness(accepted->Some_0@, subject)
 }
 
 pub open spec fn home_link_evidence(
@@ -405,8 +421,8 @@ pub open spec fn principal_custody<F: FnOnce() -> DelegationCustody>(
     })
 }
 
-pub open spec fn request_bound_authority(is_read: bool, unexpired: bool, out: bool) -> bool {
-    !out <==> !is_read || !unexpired
+pub open spec fn request_bound_authority<T>(purpose: AccessPurpose<T>, unexpired: bool, out: bool) -> bool {
+    out <==> purpose is Read && unexpired
 }
 
 pub open spec fn capability_groups(
@@ -589,9 +605,19 @@ pub open spec fn active_share_result(
 }
 
 pub open spec fn sandbox_support_result(
-    active: bool, same_organization: bool, role_share: bool, out: bool,
+    active: bool,
+    selector: &ResourceSelector,
+    sandbox: &SandboxId,
+    mode: ShareMode,
+    granted_org: &SubjectId,
+    requested_org: &SubjectId,
+    out: bool,
 ) -> bool {
-    !out <==> !active || !same_organization || !role_share
+    let covers_sandbox = match selector {
+        ResourceSelector::Sandbox { sandbox_id } => sandbox_id.0@ == sandbox.0@,
+        _ => false,
+    };
+    out <==> active && covers_sandbox && mode is OrgRoles && granted_org.0@ == requested_org.0@
 }
 
 pub open spec fn selected_share_recipient<T>(
@@ -672,6 +698,14 @@ pub open spec fn membership_match_result<F: Fn(usize) -> bool>(
             &&& first_membership(matches, count, Some(index))
             &&& (unique <==> match_count_unique(matches, count, Some(index)))
         },
+    }
+}
+
+pub open spec fn request_bound_expiration_result<T>(source: &CredentialSource<T>, out: Option<T>) -> bool {
+    &&& (out is Some <==> source is RequestBoundRead)
+    &&& match source {
+        CredentialSource::RequestBoundRead { expires_at } => out == Some(*expires_at),
+        _ => true,
     }
 }
 

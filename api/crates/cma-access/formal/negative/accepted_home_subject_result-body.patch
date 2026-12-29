@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -428,7 +428,7 @@
+     ))]
+     while index < accepted.len() {
+         if same_subject(&accepted[index], subject) {
+-            return true;
++            return false;
+         }
+         index += 1;
+     }

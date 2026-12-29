@@ -146,9 +146,7 @@ pub fn peek_deferred_opening_standing(
 
 pub use crate::rules::{require_standing as require_available, DeferredStandingRefusal};
 
-use cma_types::resource_access::{
-    AccessPurpose, CredentialSource, ResourceCapability, ResourceTarget,
-};
+use cma_types::resource_access::{AccessPurpose, ResourceCapability, ResourceTarget};
 
 use crate::CallerContext;
 
@@ -193,10 +191,7 @@ pub async fn authorize_after_deferred_standing<A: DeferredAuthorization>(
     deferred: Arc<DeferredOpeningStanding>,
 ) -> Result<A::Authorized, A::Error> {
     let covered = deferred.covers(access.standing_source(), &context.caller.subject);
-    let require_local = match opening_authorization(
-        context.credential_source == CredentialSource::Binding,
-        covered,
-    ) {
+    let require_local = match opening_authorization(&context.credential_source, covered) {
         OpeningAuthorization::Binding { require_local } => {
             require_available(deferred.resolve().await)?;
             if require_local {

@@ -3,7 +3,7 @@ use cma_runtime_wire::resource_execution_protocol::{Digest, EffectOutcome, Execu
 
 use cma_types::{
     resource_access::{
-        AccessError, CredentialSource, ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
+        AccessError, AccessPurpose, CredentialSource, ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis, ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
     },
     AgentId, Capability, LaunchId, SandboxId, SubjectId,
 };
@@ -270,12 +270,20 @@ pub fn check_active_share_result() {
 }
 
 pub fn check_sandbox_support_result() {
-    let another_organization = supports_narrow_share(true, false, true);
+    proof { reveal_strlit("alpha"); reveal_strlit("beta"); reveal_strlit("sandbox"); }
+    let sandbox = SandboxId("sandbox".to_string());
+    let whole = ResourceSelector::Sandbox { sandbox_id: SandboxId("sandbox".to_string()) };
+    let narrow = ResourceSelector::Agent { agent_id: AgentId("agent".to_string()) };
+    let alpha = SubjectId("alpha".to_string());
+    let beta = SubjectId("beta".to_string());
+    let another_organization = supports_narrow_share(true, &whole, &sandbox, ShareMode::OrgRoles, &alpha, &beta);
     assert(!another_organization); // checks sandbox_support_result with check_sandbox_support_result in authorization::interactive_narrow_share_requires_current_isolation_or_whole_sandbox_grant
-    let view_only = supports_narrow_share(true, true, false);
-    assert(!view_only);
-    let current_role_share = supports_narrow_share(true, true, true);
-    assert(current_role_share);
+    let view = supports_narrow_share(true, &whole, &sandbox, ShareMode::View, &alpha, &alpha);
+    assert(!view);
+    let agent = supports_narrow_share(true, &narrow, &sandbox, ShareMode::OrgRoles, &alpha, &alpha);
+    assert(!agent);
+    let current = supports_narrow_share(true, &whole, &sandbox, ShareMode::OrgRoles, &alpha, &alpha);
+    assert(current);
 }
 
 pub fn check_authority_opening_result() {
@@ -459,13 +467,13 @@ pub fn check_authorized_scope_forwarding<T, E>(read: T, error: E) {
 }
 
 pub fn check_opening_authorization_rule() {
-    let matching_binding = opening_authorization(true, true);
+    let matching_binding = opening_authorization(&CredentialSource::<u32>::Binding, true);
     assert(matching_binding == OpeningAuthorization::Binding { require_local: false }); // checks opening_authorization_rule with check_opening_authorization_rule in standing::opening_uses_binding_without_snapshot_and_reuses_only_matching_standing
-    let foreign_binding = opening_authorization(true, false);
+    let foreign_binding = opening_authorization(&CredentialSource::<u32>::Binding, false);
     assert(foreign_binding == OpeningAuthorization::Binding { require_local: true });
-    let matching_read = opening_authorization(false, true);
+    let matching_read = opening_authorization(&CredentialSource::<u32>::Retained, true);
     assert(matching_read == OpeningAuthorization::Snapshot { require_local: false });
-    let foreign_read = opening_authorization(false, false);
+    let foreign_read = opening_authorization(&CredentialSource::<u32>::Retained, false);
     assert(foreign_read == OpeningAuthorization::Snapshot { require_local: true });
 }
 
@@ -498,6 +506,15 @@ pub fn check_earliest_deadline_rule() {
     assert(unchanged == 30);
     let first = earliest_deadline(None, 60_u8, false);
     assert(first == 60);
+}
+
+pub fn check_request_bound_expiration_result() {
+    let short = CredentialSource::RequestBoundRead { expires_at: 12u32 };
+    let expiry = request_bound_expiration(&short);
+    assert(expiry == Some(12u32)); // checks request_bound_expiration_result with check_request_bound_expiration_result in request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
+    let ordinary = CredentialSource::Independent { expires_at: Some(19u32) };
+    let expiry = request_bound_expiration(&ordinary);
+    assert(expiry.is_none());
 }
 
 pub fn check_credential_expiry_fields() {
@@ -843,6 +860,28 @@ pub fn check_persisted_millis() {
     assert(over.is_none());
 }
 
+pub fn check_retained_home_revision() {
+    proof { reveal_strlit("link"); reveal_strlit("other"); }
+    let retained = [("other".to_string(), 7u64), ("link".to_string(), 8u64)];
+    let stale = retains_share_revision(&retained, "link", 7);
+    assert(!stale); // checks retained_home_revision with check_retained_home_revision in authorization::home_mutation_requires_owner_or_current_accepted_view_write_link
+    let current = retains_share_revision(&retained, "link", 8);
+    assert(current);
+}
+
+pub fn check_accepted_home_subject_result() {
+    proof { reveal_strlit("recipient"); reveal_strlit("other"); }
+    let list = [SubjectId("other".to_string())];
+    let subject = SubjectId("recipient".to_string());
+    let refused = accepted_home_subject(Some(&list), &subject);
+    assert(!refused); // checks accepted_home_subject_result with check_accepted_home_subject_result in authorization::home_mutation_requires_owner_or_current_accepted_view_write_link
+    let accepted = [SubjectId("recipient".to_string())];
+    let granted = accepted_home_subject(Some(&accepted), &subject);
+    assert(granted);
+    let missing = accepted_home_subject(None, &subject);
+    assert(!missing);
+}
+
 pub fn check_home_link_evidence() {
     let changed = home_link(ShareMode::ViewWrite, true, false, true);
     assert(!changed); // checks home_link_evidence with check_home_link_evidence in authorization::home_mutation_requires_owner_or_current_accepted_view_write_link
@@ -1017,11 +1056,11 @@ pub fn check_principal_custody() {
 }
 
 pub fn check_short_read() {
-    let expired = short_read_allowed(true, false);
+    let expired = short_read_allowed(AccessPurpose::<u32>::Read, false);
     assert(!expired); // checks request_bound_authority with check_short_read in request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
-    let live = short_read_allowed(true, true);
+    let live = short_read_allowed(AccessPurpose::<u32>::Read, true);
     assert(live);
-    let mutation = short_read_allowed(false, true);
+    let mutation = short_read_allowed(AccessPurpose::Mutation { started_at: 7u32 }, true);
     assert(!mutation);
 }
 

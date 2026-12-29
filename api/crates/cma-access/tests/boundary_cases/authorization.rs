@@ -832,6 +832,12 @@ async fn home_mutation_requires_owner_or_current_accepted_view_write_link() {
         require_home_mutation(&granted, &[changed], actor),
         Err(AccessError::Forbidden)
     );
+    let mut renamed = link.clone();
+    renamed.id = "another-link".into();
+    assert_eq!(
+        require_home_mutation(&granted, &[renamed], actor),
+        Err(AccessError::Forbidden)
+    );
     let mut view_only = link.clone();
     view_only.mode = ShareMode::View;
     assert_eq!(

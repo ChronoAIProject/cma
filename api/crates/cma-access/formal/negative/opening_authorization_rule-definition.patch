@@ -1,9 +1,9 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -12,7 +12,7 @@
+@@ -62,7 +62,7 @@
          OpeningAuthorization::Snapshot { require_local } => require_local,
      };
-     &&& (out is Binding <==> binding)
+     &&& (out is Binding <==> source is Binding)
 -    &&& (requires_local <==> !covered)
 +    &&& (requires_local <==> covered)
  }

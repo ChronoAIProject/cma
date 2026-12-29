@@ -9,7 +9,7 @@ use cma_types::{
         AccessError, AccessPurpose, CredentialSource, ResourceActor, ResourceAuthorityObservation,
         ResourceCapability, ResourceOwner, ResourceSelector, ResourceTarget, ShareMode,
     },
-    AgentId, Capability, SubjectId,
+    AgentId, Capability, SandboxId, SubjectId,
 };
 
 use crate::{audit::AuditResource, revocations::ExecutionError};
@@ -393,6 +393,48 @@ pub fn home_owner_capability() -> ResourceCapability {
     ResourceCapability::ManageSharing
 }
 
+// Rule — The grant must retain both this link's identifier and this revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_home_revision(revisions@, id, revision, out)))]
+pub fn retains_share_revision(revisions: &[(String, u64)], id: &str, revision: u64) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= revisions@.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] revisions@[i]).0@ != id@ || revisions@[i].1 != revision,
+        decreases revisions.len() - index
+    ))]
+    while index < revisions.len() {
+        let (retained_id, retained_revision) = &revisions[index];
+        if retained_id.as_str() == id && *retained_revision == revision {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+// Rule — A recipient must appear on the retained link's accepted subject list.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures accepted_home_subject_result(accepted, subject, out)))]
+pub fn accepted_home_subject(accepted: Option<&[SubjectId]>, subject: &SubjectId) -> bool {
+    let Some(accepted) = accepted else {
+        return false;
+    };
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= accepted@.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] accepted@[i]).0@ != subject.0@,
+        decreases accepted.len() - index
+    ))]
+    while index < accepted.len() {
+        if same_subject(&accepted[index], subject) {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
 // Rule — A current home-edit share must still be a live ViewWrite link at
 // the exact authorized revision and contain the explicit recipient.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures home_link_evidence(mode, live, retained_revision, accepted, out)))]
@@ -730,9 +772,9 @@ pub fn authorize_principal(
     )
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures request_bound_authority(is_read, unexpired, out)))]
-pub fn short_read_allowed(is_read: bool, unexpired: bool) -> bool {
-    is_read && unexpired
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures request_bound_authority(purpose, unexpired, out)))]
+pub fn short_read_allowed<T>(purpose: AccessPurpose<T>, unexpired: bool) -> bool {
+    matches!(purpose, AccessPurpose::Read) && unexpired
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -941,9 +983,20 @@ pub fn active_share(valid: bool, same_owner: bool, unrevoked: bool, covers: bool
 
 // Rule — A narrow role grant can borrow isolation from an active whole-Sandbox
 // role grant only for the same organization.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures sandbox_support_result(active, same_organization, role_share, out)))]
-pub fn supports_narrow_share(active: bool, same_organization: bool, role_share: bool) -> bool {
-    active && same_organization && role_share
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures sandbox_support_result(active, selector, sandbox, mode, granted_org, requested_org, out)))]
+pub fn supports_narrow_share(
+    active: bool,
+    selector: &ResourceSelector,
+    sandbox: &SandboxId,
+    mode: ShareMode,
+    granted_org: &SubjectId,
+    requested_org: &SubjectId,
+) -> bool {
+    active
+        && matches!(selector, ResourceSelector::Sandbox { sandbox_id }
+            if sandbox_id.as_str() == sandbox.as_str())
+        && matches!(mode, ShareMode::OrgRoles)
+        && same_subject(granted_org, requested_org)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -1144,10 +1197,18 @@ pub fn membership_match(count: usize, matches: impl Fn(usize) -> bool) -> Option
     Some((index, true))
 }
 
-// Rule — Preserve the projected deadline, using the observation instant if
-// the credential has expired or the monotonic clock cannot represent it.
-// Rule — Only independent credentials with an expiry and request-bound
-// credentials carry a deadline. Preserve the admitted time exactly.
+// Rule — Only a request-bound read constrains principal validation to an
+// expiry carried by its credential source.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures request_bound_expiration_result(source, out)))]
+pub fn request_bound_expiration<T: Copy>(source: &CredentialSource<T>) -> Option<T> {
+    match source {
+        CredentialSource::RequestBoundRead { expires_at } => Some(*expires_at),
+        _ => None,
+    }
+}
+
+// Rule — Select the original expiry from independently expiring or
+// request-bound credentials.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures credential_expiry_fields(source, out)))]
 pub fn credential_expiration<T: Copy>(source: &CredentialSource<T>) -> Option<T> {
     match source {
@@ -1157,6 +1218,8 @@ pub fn credential_expiration<T: Copy>(source: &CredentialSource<T>) -> Option<T>
     }
 }
 
+// Rule — Preserve the projected deadline, using the observation instant if
+// the credential has expired or the monotonic clock cannot represent it.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures credential_deadline_result(observed, projected, out)))]
 pub fn projected_credential_deadline<T>(observed: T, projected: Option<T>) -> T {
     projected.unwrap_or(observed)
@@ -1405,10 +1468,13 @@ pub enum OpeningAuthorization {
 }
 
 // Rule — Binding custody resolves through the binding port. A local standing read is needed exactly when the deferred check does not cover this source and subject.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures opening_authorization_rule(binding, covered, out)))]
-pub fn opening_authorization(binding: bool, covered: bool) -> OpeningAuthorization {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures opening_authorization_rule(source, covered, out)))]
+pub fn opening_authorization<T>(
+    source: &CredentialSource<T>,
+    covered: bool,
+) -> OpeningAuthorization {
     let require_local = !covered;
-    if binding {
+    if matches!(source, CredentialSource::Binding) {
         OpeningAuthorization::Binding { require_local }
     } else {
         OpeningAuthorization::Snapshot { require_local }

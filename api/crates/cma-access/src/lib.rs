@@ -23,7 +23,7 @@ pub use context::{CallerContext, OrganizationMembership};
 pub use policy::AccessDecision;
 
 use cma_types::resource_access::{
-    CredentialSource, ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis,
+    ResourceActor, ResourceAuthorityObservation, ResourceAuthorizationBasis,
     ResourceGrantObservation,
 };
 
@@ -41,14 +41,14 @@ pub fn require_home_mutation(
         rules::home_link(
             share.mode,
             share.revoked_at.is_none(),
-            decision
-                .share_revisions
-                .iter()
-                .any(|(id, revision)| id == &share.id && *revision == share.revision),
-            share
-                .link
-                .as_ref()
-                .is_some_and(|link| link.accepted_subjects.contains(subject)),
+            rules::retains_share_revision(&decision.share_revisions, &share.id, share.revision),
+            rules::accepted_home_subject(
+                share
+                    .link
+                    .as_ref()
+                    .map(|link| link.accepted_subjects.as_slice()),
+                subject,
+            ),
         )
     });
     rules::home_edit(owner, linked_write)

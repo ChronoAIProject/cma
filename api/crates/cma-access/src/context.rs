@@ -117,14 +117,14 @@ impl CallerContext {
     /// verified retained actor grants. Channel metadata alone is not a principal.
     // formal: blocked — Bind eligibility to credential, caller, actor and delegated custody exactly. | credential custody | SystemTime::now supplies request expiry and CredentialSource::delegated derives the trusted grant identity through Sha256. principal_actor_matches, actor_delegation, principal_identity and authorize_principal check attribution, identity and delegation custody in order. | authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
     pub fn validate_principal(&self) -> bool {
-        let unexpired = !matches!(self.credential_source, CredentialSource::RequestBoundRead { expires_at }
-            if expires_at <= SystemTime::now());
+        let unexpired = rules::request_bound_expiration(&self.credential_source)
+            .is_none_or(|expires_at| expires_at > SystemTime::now());
         let valid_custody = unexpired && self.credential.validate().is_ok();
         let actor = rules::principal_actor_matches(&self.actor, &self.caller.subject);
         let identity = rules::principal_identity(
             unexpired,
             valid_custody,
-            self.caller.subject == self.credential.subject,
+            rules::same_subject(&self.caller.subject, &self.credential.subject),
             actor,
         );
         rules::authorize_principal(identity, || {
