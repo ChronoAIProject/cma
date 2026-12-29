@@ -1,6 +1,7 @@
 //! Real Mongo coverage for catalogue pin fences and snapshot compatibility.
 mod worker_tests;
 
+use layer2_core::profiles::PublicValueTestScanner;
 use layer2_core::profiles::{
     AgentProfileStore, ProfileCapacityBounds, ProfileStoreError, SandboxProfileStore,
     WorkspaceProfileStore,
@@ -188,7 +189,13 @@ async fn profile_and_trigger_publication_cannot_add_fenced_child_pins() {
         .await
         .unwrap();
     seed.profiles
-        .publish_sandbox_profile(&seed.target.sandbox_profile.id, 1, NOW.into(), bounds, &[])
+        .publish_sandbox_profile(
+            &seed.target.sandbox_profile.id,
+            1,
+            NOW.into(),
+            bounds,
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     let id = TriggerId("trg_fenced_publication".into());

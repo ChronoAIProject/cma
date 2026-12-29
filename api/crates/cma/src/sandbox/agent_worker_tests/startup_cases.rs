@@ -1,4 +1,5 @@
 use super::*;
+use layer2_core::profiles::PublicValueTestScanner;
 
 pub(super) async fn retained_launch_for_first_prompt(
     client: mongodb::Client,
@@ -231,7 +232,7 @@ async fn publish_startup_profiles(
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

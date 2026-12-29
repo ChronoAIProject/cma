@@ -10905,6 +10905,8 @@ items = [
     "profiles::PublicValueScanError::Unavailable",
     "profiles::PublicValueScanner",
     "profiles::PublicValueScanner::scan",
+    "profiles::PublicValueTestScanner",
+    "profiles::PublicValueTestScanner::0",
     "profiles::ResolvedProfileName",
     "profiles::ResolvedProfileName::id",
     "profiles::ResolvedProfileName::kind",

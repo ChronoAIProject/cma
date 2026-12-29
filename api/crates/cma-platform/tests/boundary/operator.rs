@@ -276,6 +276,37 @@ async fn scanner_version_requires_a_successful_pinned_binary_response() {
 }
 
 #[tokio::test]
+async fn sample_scanner_ignores_empty_patterns_and_reports_the_first_matching_variable() {
+    use cma_platform::profiles::{
+        EnvironmentVariable, PublicValueScanError, PublicValueScanner, PublicValueTestScanner,
+    };
+
+    let values = [
+        EnvironmentVariable {
+            name: "SAFE".into(),
+            value: "marker in lowercase".into(),
+        },
+        EnvironmentVariable {
+            name: "FIRST".into(),
+            value: "contains-MARKER".into(),
+        },
+        EnvironmentVariable {
+            name: "SECOND".into(),
+            value: "MARKER again".into(),
+        },
+    ];
+    let scanner = PublicValueTestScanner([String::new(), "MARKER".into()]);
+    assert_eq!(
+        scanner.scan(&values).await,
+        Err(PublicValueScanError::Secret {
+            variable: "FIRST".into()
+        })
+    );
+    assert_eq!(scanner.scan(&values[..1]).await, Ok(()));
+    assert_eq!(PublicValueTestScanner([]).scan(&values).await, Ok(()));
+}
+
+#[tokio::test]
 async fn marketplace_includes_only_public_unretired_profiles() {
     use cma_platform::profiles::{
         AgentProfile, AgentProfileStore, InMemoryProfileStore, MarketplaceQuery, MarketplaceStore,

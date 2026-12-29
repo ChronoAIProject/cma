@@ -1,4 +1,5 @@
 use super::*;
+use crate::profiles::PublicValueTestScanner;
 
 macro_rules! summary_contract {
     ($name:ident, $make:expr, $create:ident, $publish:expr, $list:ident, $summaries:ident, $revisions:ident) => {
@@ -95,7 +96,13 @@ async fn publish_workspace(store: &InMemoryProfileStore, profile: &WorkspaceProf
 }
 async fn publish_sandbox(store: &InMemoryProfileStore, profile: &SandboxProfile) {
     store
-        .publish_sandbox_profile(&profile.id, 1, NOW.into(), bounds(), &([] as [String; 0]))
+        .publish_sandbox_profile(
+            &profile.id,
+            1,
+            NOW.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
 }

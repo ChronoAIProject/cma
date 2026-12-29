@@ -1,4 +1,5 @@
 use super::*;
+use crate::profiles::PublicValueTestScanner;
 
 #[test]
 fn inherited_evidence_rejects_wrong_identity_and_corrupt_content() {
@@ -44,7 +45,14 @@ async fn visibility(
     visibility: ProfileVisibility,
 ) {
     store
-        .set_profile_visibility(owner, &locator, visibility, NOW.into(), bounds(), &[])
+        .set_profile_visibility(
+            owner,
+            &locator,
+            visibility,
+            NOW.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
 }
@@ -199,7 +207,13 @@ async fn forked_sandbox_preserves_exact_private_and_retired_workspace_pins() {
     );
     store.create_sandbox_profile(sandbox.clone()).await.unwrap();
     store
-        .publish_sandbox_profile(&sandbox.id, 1, NOW.into(), bounds(), &[])
+        .publish_sandbox_profile(
+            &sandbox.id,
+            1,
+            NOW.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     let consumer = SubjectId("consumer".into());
@@ -228,7 +242,13 @@ async fn forked_sandbox_preserves_exact_private_and_retired_workspace_pins() {
     .unwrap();
     store.save_sandbox_draft(1, fork.clone()).await.unwrap();
     store
-        .publish_sandbox_profile(&fork.id, 2, NOW.into(), bounds(), &[])
+        .publish_sandbox_profile(
+            &fork.id,
+            2,
+            NOW.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     visibility(
@@ -256,7 +276,13 @@ async fn forked_sandbox_preserves_exact_private_and_retired_workspace_pins() {
     .await
     .unwrap();
     store
-        .publish_sandbox_profile(&fork.id, 2, NOW.into(), bounds(), &[])
+        .publish_sandbox_profile(
+            &fork.id,
+            2,
+            NOW.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     fork.draft.workspace_profiles[0].revision = 2;
@@ -273,7 +299,13 @@ async fn forked_sandbox_preserves_exact_private_and_retired_workspace_pins() {
     store.save_sandbox_draft(2, fork.clone()).await.unwrap();
     assert_eq!(
         store
-            .publish_sandbox_profile(&fork.id, 3, NOW.into(), bounds(), &[])
+            .publish_sandbox_profile(
+                &fork.id,
+                3,
+                NOW.into(),
+                bounds(),
+                &PublicValueTestScanner([])
+            )
             .await
             .unwrap_err(),
         ProfileStoreError::ReferenceUnavailable
@@ -424,7 +456,13 @@ async fn prior_sandbox_publications_preserve_exact_workspace_pins() {
     );
     store.create_sandbox_profile(sandbox.clone()).await.unwrap();
     store
-        .publish_sandbox_profile(&sandbox.id, 1, NOW.into(), bounds(), &[])
+        .publish_sandbox_profile(
+            &sandbox.id,
+            1,
+            NOW.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     visibility(
@@ -448,7 +486,13 @@ async fn prior_sandbox_publications_preserve_exact_workspace_pins() {
     .await
     .unwrap();
     store
-        .publish_sandbox_profile(&sandbox.id, 1, NOW.into(), bounds(), &[])
+        .publish_sandbox_profile(
+            &sandbox.id,
+            1,
+            NOW.into(),
+            bounds(),
+            &PublicValueTestScanner([]),
+        )
         .await
         .unwrap();
     let mut arbitrary = sandbox;
@@ -468,7 +512,13 @@ async fn prior_sandbox_publications_preserve_exact_workspace_pins() {
     .is_err());
     assert_eq!(
         store
-            .publish_sandbox_profile(&arbitrary.id, 1, NOW.into(), bounds(), &[])
+            .publish_sandbox_profile(
+                &arbitrary.id,
+                1,
+                NOW.into(),
+                bounds(),
+                &PublicValueTestScanner([])
+            )
             .await
             .unwrap_err(),
         ProfileStoreError::ReferenceUnavailable

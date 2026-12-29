@@ -1,3 +1,4 @@
+use crate::profiles::PublicValueTestScanner;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -96,7 +97,7 @@ async fn public_publication_fails_closed_and_returns_only_the_variable_name() {
             1,
             value.updated_at.clone(),
             bounds(),
-            &["plain-value".into()],
+            &PublicValueTestScanner(["plain-value".into()]),
         )
         .await
         .unwrap_err();
@@ -148,7 +149,7 @@ async fn visibility_scans_every_immutable_revision_and_does_not_change_private_c
             ProfileVisibility::Public,
             value.updated_at.clone(),
             bounds(),
-            &["plain-value".into()],
+            &PublicValueTestScanner(["plain-value".into()]),
         )
         .await
         .unwrap_err();

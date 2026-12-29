@@ -1,4 +1,5 @@
 use super::*;
+use crate::profiles::PublicValueTestScanner;
 use crate::{profiles::*, *};
 use serde_json::json;
 use std::sync::Arc;
@@ -100,7 +101,7 @@ async fn fixture() -> (
                 min_memory_mib: 512,
                 max_memory_mib: 16384,
             },
-            &[] as &[String; 0],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();
@@ -187,7 +188,7 @@ async fn selected_environments_preserve_published_content_and_require_current_ow
                 min_memory_mib: 512,
                 max_memory_mib: 16384,
             },
-            &[] as &[String; 0],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();
@@ -257,7 +258,7 @@ async fn selected_environments_preserve_published_content_and_require_current_ow
                 min_memory_mib: 512,
                 max_memory_mib: 16384,
             },
-            &[] as &[String; 0],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

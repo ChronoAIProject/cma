@@ -2,6 +2,7 @@ use super::*;
 use crate::ids::{
     AgentProfileId, SandboxProfileId, ServiceId, SkillId, SubjectId, WorkspaceProfileId,
 };
+use crate::profiles::PublicValueTestScanner;
 
 #[path = "summary_tests.rs"]
 mod summary_tests;
@@ -172,7 +173,7 @@ async fn validation_refuses_reserved_environment_names_and_secret_like_values() 
     };
     let error = profile
         .draft
-        .validate_public_values(&["private-marker".into()])
+        .validate_public_values(&PublicValueTestScanner(["private-marker".into()]))
         .await
         .unwrap_err();
     assert_eq!(error.code, "secret_like_environment_value");
@@ -282,7 +283,10 @@ async fn every_profile_aggregate_round_trips_and_refuses_unknown_fields() {
         "owner",
         WorkspaceProfileRef::new(workspace.id, 1),
     );
-    let sandbox_revision = sandbox.publish(1, NOW.into(), bounds(), &[]).await.unwrap();
+    let sandbox_revision = sandbox
+        .publish(1, NOW.into(), bounds(), &PublicValueTestScanner([]))
+        .await
+        .unwrap();
     round_trip(&sandbox);
     round_trip(&sandbox_revision);
     round_trip(&SandboxProfileSnapshot::from(&sandbox_revision));
@@ -509,7 +513,7 @@ async fn sandbox_publication_resolves_workspace_and_checks_secrets() {
                 1,
                 NOW.into(),
                 bounds(),
-                &["credential-shape".into()],
+                &PublicValueTestScanner(["credential-shape".into()]),
             )
             .await
             .unwrap_err(),
@@ -577,7 +581,7 @@ async fn visibility_requires_a_published_valid_revision() {
             ProfileVisibility::Public,
             NOW.into(),
             bounds(),
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap_err();
@@ -593,7 +597,7 @@ async fn visibility_requires_a_published_valid_revision() {
             ProfileVisibility::Public,
             NOW.into(),
             bounds(),
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

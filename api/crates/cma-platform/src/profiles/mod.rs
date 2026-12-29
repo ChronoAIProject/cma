@@ -36,6 +36,8 @@ pub use marketplace::{
     MarketplaceStore, MarketplaceSummary, ResolvedProfileName, ResolvedProfileRevision,
     TrustConfirmation,
 };
+#[doc(hidden)]
+pub use public_values::PublicValueTestScanner;
 pub use public_values::{PublicValueScanError, PublicValueScanner};
 pub use sandbox::{
     AgentProvider, EnvironmentVariable, ModelAccess, ProfileCapacityBounds, SandboxProfile,

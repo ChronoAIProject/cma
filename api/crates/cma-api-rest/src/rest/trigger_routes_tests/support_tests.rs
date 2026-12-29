@@ -1,5 +1,6 @@
 //! Shared in-memory composition for Trigger route contract tests.
 
+use layer2_core::profiles::PublicValueTestScanner;
 use std::{
     collections::HashMap,
     sync::{
@@ -864,7 +865,7 @@ async fn publish_profiles(
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

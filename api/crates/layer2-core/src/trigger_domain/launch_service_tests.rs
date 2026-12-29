@@ -1,3 +1,4 @@
+use crate::profiles::PublicValueTestScanner;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -1937,7 +1938,7 @@ async fn publish_sandbox(
                 min_memory_mib: 128,
                 max_memory_mib: 16_384,
             },
-            &[],
+            &PublicValueTestScanner([]),
         )
         .await
         .unwrap();

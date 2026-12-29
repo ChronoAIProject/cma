@@ -1,4 +1,5 @@
 use super::*;
+use crate::profiles::PublicValueTestScanner;
 
 fn empty_profile() -> SandboxProfile {
     let mut profile = sandbox_profile(
@@ -56,7 +57,7 @@ async fn warmup_requires_publication_private_copies_reset_policy_and_unsharing_d
         always_keep_alive: true,
     };
     assert!(store.save_sandbox_draft(1, profile.clone()).await.is_err());
-    let scanner: [String; 0] = [];
+    let scanner = PublicValueTestScanner([]);
     let pinned = store
         .publish_sandbox_profile(&profile.id, 1, NOW.into(), bounds(), &scanner)
         .await
