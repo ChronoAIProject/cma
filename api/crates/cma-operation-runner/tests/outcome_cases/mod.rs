@@ -1,5 +1,5 @@
 use cma_operation_runner::workspace::{
-    self, Attempt, Command, Initialization, Outcome, Receipt, Reply, Source,
+    self, Attempt, Command, Initialization, Outcome, Publication, Receipt, Reply, Source,
 };
 
 const ATTEMPT: Attempt<'static> = Attempt {
@@ -31,6 +31,49 @@ const RECEIPT: Receipt<'static> = Receipt {
     source_commit: None,
     commands: &[],
 };
+
+#[test]
+fn initialization_construction_input_preserves_the_accepted_response() {
+    let selected = workspace::construction_input::<u32, &str>;
+    assert_eq!(selected(Outcome::Complete, Ok(19)), Ok(Some(19)));
+    assert_eq!(selected(Outcome::InvalidReceipt, Ok(19)), Ok(None));
+    assert_eq!(selected(Outcome::Discarded, Err("discard")), Err("discard"));
+}
+
+#[test]
+fn initialization_publication_requires_a_constructed_workspace() {
+    let cases = [
+        (Outcome::Stale, Err(7), Publication::Conflict),
+        (Outcome::Discarded, Err(7), Publication::Discard(7)),
+        (
+            Outcome::Unavailable,
+            Err(7),
+            Publication::RetryUnavailable(7),
+        ),
+        (Outcome::Complete, Ok(Some(9)), Publication::Ready(9)),
+        (
+            Outcome::Complete,
+            Ok(None),
+            Publication::RetryInvalidReceipt,
+        ),
+        (
+            Outcome::InvalidReceipt,
+            Ok(None),
+            Publication::RetryInvalidReceipt,
+        ),
+        (
+            Outcome::InvalidReceipt,
+            Ok(Some(9)),
+            Publication::RetryInvalidReceipt,
+        ),
+    ];
+    for (outcome, constructed, expected) in cases {
+        assert_eq!(
+            workspace::initialization_publication(outcome, constructed),
+            expected
+        );
+    }
+}
 
 #[test]
 fn initialization_discard_binds_all_four_request_fields() {

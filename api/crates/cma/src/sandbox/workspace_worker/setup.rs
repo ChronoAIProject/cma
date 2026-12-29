@@ -1,6 +1,7 @@
 use super::*;
 use cma_operation_runner::workspace::{
-    classify_initialization, Attempt, Command, Initialization, Outcome, Receipt, Reply, Source,
+    classify_initialization, construction_input, initialization_publication, Attempt, Command,
+    Initialization, Outcome, Publication, Receipt, Reply, Source,
 };
 use layer2_core::profiles::WorkspaceLocation;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
@@ -201,9 +202,12 @@ impl WorkspaceWorker {
             &request,
             reply.as_ref(),
         );
-        let initialized = match (outcome, reply) {
-            (Outcome::Stale, _) => return Err(SandboxStoreError::Conflict),
-            (Outcome::Discarded, Err(AdapterError::InitializeWorkspaceDiscarded(proof))) => {
+        let constructed = construction_input(outcome, reply).map(|receipt| {
+            receipt.and_then(|reply| Self::initialized_workspace(workspace.clone(), reply).ok())
+        });
+        let initialized = match initialization_publication(outcome, constructed) {
+            Publication::Conflict => return Err(SandboxStoreError::Conflict),
+            Publication::Discard(AdapterError::InitializeWorkspaceDiscarded(proof)) => {
                 tracing::warn!(
                     workspace_id = %workspace.id,
                     sandbox_id = %parent.id,
@@ -221,7 +225,7 @@ impl WorkspaceWorker {
                     .await?;
                 return Ok(());
             }
-            (_, Err(error)) => {
+            Publication::RetryUnavailable(error) | Publication::Discard(error) => {
                 // Keep the name reserved until the runtime confirms staging finality.
                 tracing::warn!(workspace_id = %workspace.id, error = %error, "Workspace initialization reply was unavailable");
                 return self
@@ -234,12 +238,8 @@ impl WorkspaceWorker {
                     )
                     .await;
             }
-            (Outcome::Complete, Ok(reply)) => Self::initialized_workspace(workspace.clone(), reply),
-            (_, Ok(_)) => Err(SandboxStoreError::Conflict),
-        };
-        let initialized = match initialized {
-            Ok(initialized) => initialized,
-            Err(_) => {
+            Publication::Ready(initialized) => initialized,
+            Publication::RetryInvalidReceipt => {
                 let mut failure = WorkerFailure::invalid_prepare_receipt();
                 failure.retryable = true;
                 return self

@@ -80,6 +80,15 @@ items = [
     "workspace::Initialization::source",
     "workspace::Initialization::workspace_id",
     "workspace::Outcome",
+    "workspace::Publication",
+    "workspace::Publication::Conflict",
+    "workspace::Publication::Discard",
+    "workspace::Publication::Discard::0",
+    "workspace::Publication::Ready",
+    "workspace::Publication::Ready::0",
+    "workspace::Publication::RetryInvalidReceipt",
+    "workspace::Publication::RetryUnavailable",
+    "workspace::Publication::RetryUnavailable::0",
     "workspace::Receipt",
     "workspace::Receipt::attempt",
     "workspace::Receipt::commands",
@@ -100,6 +109,8 @@ items = [
     "workspace::Source::Snapshot",
     "workspace::Source::Snapshot::reference",
     "workspace::classify_initialization",
+    "workspace::construction_input",
+    "workspace::initialization_publication",
 ]
 
 [[package.metadata.cma.does_not]]
