@@ -3,7 +3,9 @@
 #[path = "../../cma-api-tools/src/a2a/mod.rs"]
 pub mod a2a;
 pub mod agent_page;
+#[path = "../../cma-api-conversation/src/agent_v2/mod.rs"]
 pub mod agent_v2;
+#[path = "../../cma-api-conversation/src/agui/mod.rs"]
 pub mod agui;
 pub mod auth;
 mod conversation;
@@ -18,6 +20,7 @@ mod model_funding_problem;
 pub mod pty;
 pub mod request_custody;
 mod resource_auth;
+#[path = "../../cma-api-conversation/src/responses/mod.rs"]
 pub mod responses;
 pub mod rest;
 pub mod stream_telemetry;
