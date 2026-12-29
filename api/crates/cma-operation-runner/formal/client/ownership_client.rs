@@ -128,7 +128,7 @@ pub fn check_acquired_custody(acquired: u64, retained: Option<u64>, receiver: Op
     assert(equal_receiver is Continue);
     let decision = acquired_custody(acquired, retained, receiver);
     assert(retained matches Some(epoch) && acquired <= epoch ==> decision is KeepRetained);
-    assert(decision is RemoveSuperseded ==> receiver matches Some(epoch) && epoch > acquired);
+    assert(decision is RemoveSuperseded ==> (receiver matches Some(epoch) && epoch > acquired));
 }
 
 pub fn check_acquisition_publication<Deadline>(
