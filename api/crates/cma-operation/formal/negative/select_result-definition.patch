@@ -1,0 +1,10 @@
+--- a/src/claim_spec.rs
++++ b/src/claim_spec.rs
+@@ -22,5 +22,6 @@
+     let reacquire = incumbent.expected_kind && expired && incumbent.same_holder;
+     let transfer = incumbent.expected_kind && expired && !incumbent.same_holder;
+-    (result is Resume <==> resume)
++    (reacquire && now_ms == incumbent.lease_until_ms && result is Decline)
++        || (result is Resume <==> resume)
+         && (result is Reacquire <==> reacquire)
+         && (result is Transfer <==> transfer)

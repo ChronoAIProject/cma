@@ -434,6 +434,7 @@ dependencies = [
  "cma-kit-http",
  "cma-kit-mongo",
  "cma-kit-telemetry",
+ "cma-operation-runner",
  "cma-qualification",
  "cma-runtime-policy",
  "cma-service-auth",
@@ -754,6 +755,17 @@ version = "0.1.0"
 dependencies = [
  "metrics",
  "metrics-exporter-prometheus",
+]
+
+[[package]]
+name = "cma-operation"
+version = "0.1.0"
+
+[[package]]
+name = "cma-operation-runner"
+version = "0.1.0"
+dependencies = [
+ "cma-operation",
 ]
 
 [[package]]
@@ -2773,6 +2785,7 @@ dependencies = [
  "cma-conversation-domain",
  "cma-conversation-types",
  "cma-documents",
+ "cma-operation-runner",
  "cma-runtime-policy",
  "cma-sandbox-domain",
  "cma-types",

@@ -15,6 +15,7 @@ cma-usage = { workspace = true, default-features = false }
 cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
 cma-sandbox-domain = { workspace = true }
+cma-operation-runner.workspace = true
 cma-types = { workspace = true }
 cma-documents = { workspace = true }
 cma-runtime-policy = { workspace = true }

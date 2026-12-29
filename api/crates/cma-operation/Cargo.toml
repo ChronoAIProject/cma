@@ -1,0 +1,79 @@
+[package]
+name = "cma-operation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "shared"
+layer = "operation"
+role = "domain"
+draft = false
+forbidden = [
+    "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
+    "discord", "telegram", "whatsapp", "github", "lark", "codex", "opensandbox",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Probe stored operation presence and select an action on inspected custody."
+items = [
+    "claim",
+    "claim::Action",
+    "claim::Action::Decline",
+    "claim::Action::Reacquire",
+    "claim::Action::Resume",
+    "claim::Action::Transfer",
+    "claim::Incumbent",
+    "claim::Incumbent::expected_kind",
+    "claim::Incumbent::lease_until_ms",
+    "claim::Incumbent::same_holder",
+    "claim::LivePolicy",
+    "claim::LivePolicy::Decline",
+    "claim::LivePolicy::ResumeSame",
+    "claim::Presence",
+    "claim::Presence::binding_matches",
+    "claim::Presence::first_claim",
+    "claim::Presence::operation_present",
+    "claim::Probe",
+    "claim::Probe::Decode",
+    "claim::Probe::Decline",
+    "claim::Probe::Start",
+    "claim::probe",
+    "claim::select",
+]
+
+[[package.metadata.cma.does_not]]
+check = "direction"
+text = "Has no workspace dependencies."
+
+[[package.metadata.cma.does_not]]
+check = "references"
+text = "Does not use service implementation paths."
+
+[[package.metadata.cma.does_not]]
+check = "vocabulary"
+text = "Defines custody choices in terms common to operations."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "The operation runner supplies observations and caller policy."
+crates = ["cma-operation-runner"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Choose an action from supplied custody facts without reading or writing the store."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the operation runner for domain-specific claim inputs and their interpretation."
+instead = ["cma-operation-runner"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the store for observations, lease updates, and publication."
+instead = ["layer2-core", "cma"]
