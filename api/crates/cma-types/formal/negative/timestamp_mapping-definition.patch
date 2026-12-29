@@ -1,0 +1,7 @@
+--- a/src/pressure/machine_spec.rs
++++ b/src/pressure/machine_spec.rs
+@@ -31,3 +31,3 @@
+                     None => timer.is_none(),
+-                    Some(t) => timer.is_some() && since.ensures((t,), timer->Some_0),
++                    Some(_) => timer.is_some(),
+                 }

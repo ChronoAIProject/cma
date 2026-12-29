@@ -379,12 +379,7 @@ pub trait HomeVolumeStore: Send + Sync {
     ) -> Result<()>;
 }
 
-pub(crate) fn identifier(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 256
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
-}
+pub(crate) use cma_runtime_wire::home_volume::identifier;
 
 fn invalid(detail: &str) -> AdapterError {
     AdapterError::Rejected(detail.into())

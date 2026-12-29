@@ -11,3 +11,96 @@ sha2 = { workspace = true }
 time = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
+
+[package.metadata.cma]
+side = "shared"
+layer = "helper"
+role = "kit"
+draft = false
+forbidden = [
+    "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
+    "discord", "telegram", "whatsapp", "github", "lark", "codex", "opensandbox",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Describe startup settings and look up their values."
+items = [
+    "Bundle", "Descriptor", "Descriptor::name", "HttpOrigin", "HttpOriginList", "Labels",
+    "Mode", "Mode::BackendFree", "Mode::Build", "Mode::Execution", "Mode::OperatorCommand",
+    "ProcessEnv", "ProcessEnv::native", "ProcessEnv::unicode", "Protected", "ReadPhase",
+    "ReadPhase::Build", "ReadPhase::Conditional", "ReadPhase::Deferred",
+    "ReadPhase::OperatorCommand", "ReadPhase::Startup", "RegisteredLookup",
+    "RegisteredLookup::dynamic_secret", "RegisteredLookup::new", "RegisteredLookup::read",
+    "Registry", "Registry::max_snapshot_bytes", "Registry::new", "Scope",
+    "Scope::BackendFree", "Scope::Build", "Scope::Execution", "Scope::OperatorCommand",
+    "Scope::Serve", "SecretSlot", "Service", "Service::AgentManager", "Service::EventGateway",
+    "Service::WebBuild", "Setting", "Setting::as_effect", "Setting::boolean",
+    "Setting::bundle", "Setting::deferred", "Setting::descriptor", "Setting::duration",
+    "Setting::float32", "Setting::float64", "Setting::http_origin", "Setting::http_origins",
+    "Setting::integer", "Setting::labels", "Setting::optional_boolean",
+    "Setting::optional_duration", "Setting::optional_integer", "Setting::optional_unsigned",
+    "Setting::protected", "Setting::secret_slot", "Setting::unsigned",
+    "Setting::with_dependencies", "settings",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Record observations and publish a sanitized snapshot."
+items = [
+    "BundleId", "BundleId::FeatureSwitches", "BundleId::RepositoryRuntimeImages",
+    "EncodeError", "EncodeError::Encoding", "EncodeError::InvalidRegistry",
+    "EncodeError::Metadata", "EncodeError::RegistryTooLarge", "EncodeError::SnapshotTooLarge",
+    "MAX_SNAPSHOT_BYTES", "Origin", "Origin::Default", "Origin::Derived", "Origin::Env",
+    "Origin::FeatureBundle", "Origin::FeatureBundle::0", "Origin::SecretFile",
+    "Origin::StandaloneOverride", "Origin::StandaloneOverride::0", "PublicProjection",
+    "PublicProjection::project", "Reason", "Reason::BackgroundRead", "Reason::BuildOnly",
+    "Reason::CompatibilityInput", "Reason::ConditionDisabled", "Reason::MissingObservation",
+    "Reason::OperatorOnly", "Reason::OutsideScope", "Reason::RequestRead", "Reason::Rotation",
+    "Reason::StagingOnly", "Recorder", "Recorder::freeze", "Recorder::mark", "Recorder::new",
+    "Recorder::observe_bundle", "Recorder::observe_dynamic_secret",
+    "Recorder::observe_secret", "Recorder::resolve", "Recorder::resolve_http_origin",
+    "Recorder::resolve_http_origins", "Recorder::resolve_label", "SanitizedSnapshot",
+    "SanitizedSnapshot::bytes", "SanitizedSnapshot::event_line",
+    "SanitizedSnapshot::hash_complete", "SnapshotReader", "SnapshotReader::startup_snapshot",
+    "StartupMetadata", "StartupMetadata::at", "StartupMetadata::current",
+    "StartupSnapshotCell", "StartupSnapshotCell::install", "StartupSnapshotCell::new",
+    "State", "State::Deferred", "State::Deferred::0", "State::Effective",
+    "State::IgnoredCompat", "State::IgnoredCompat::0", "State::NotApplicable",
+    "State::NotApplicable::0",
+]
+
+[[package.metadata.cma.does_not]]
+check = "direction"
+text = "Depend on a service implementation."
+
+[[package.metadata.cma.does_not]]
+check = "references"
+text = "Add public items used by just one service."
+
+[[package.metadata.cma.does_not]]
+check = "vocabulary"
+text = "Name a service, provider or channel in code or features."
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Set product defaults or choose which features a user can access."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Only the listed crates may depend directly on this crate."
+crates = ["cma", "cmaeg", "layer1-public"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "A caller needs typed lookup or safe reporting of resolved startup settings."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "For any unlisted caller, go through the appropriate owner."
+instead = ["cma", "cmaeg"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "The change chooses a setting value for one executable."
+instead = ["cma", "cmaeg"]

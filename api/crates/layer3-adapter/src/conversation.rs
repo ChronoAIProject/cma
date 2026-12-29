@@ -3,7 +3,7 @@
 //! Published schema types are re-exported directly so the adapter cannot drift
 //! from the protocol spoken by the bridge.
 
-use serde::{Deserialize, Serialize};
+pub use cma_runtime_wire::conversation::PermissionLocator;
 
 pub use crate::conversation_channel::{
     ConversationChannel, ConversationInputGuard, ConversationInputSender, ConversationSendOutcome,
@@ -77,125 +77,10 @@ pub fn has_reported_initial_output(call: &ToolCall) -> bool {
         )
 }
 
-/// Read the process result reported by the provider independently of its text.
-pub fn reported_tool_exit_code(update: &SessionUpdate) -> Option<(&ToolCallId, i32)> {
-    let (id, output) = match update {
-        SessionUpdate::ToolCall(call) if call.kind == ToolKind::Execute => {
-            (&call.tool_call_id, call.raw_output.as_ref())
-        }
-        SessionUpdate::ToolCallUpdate(update)
-            if update
-                .fields
-                .kind
-                .as_ref()
-                .is_none_or(|kind| *kind == ToolKind::Execute) =>
-        {
-            (&update.tool_call_id, update.fields.raw_output.as_ref())
-        }
-        _ => return None,
-    };
-    let code = i32::try_from(output?.get("exit_code")?.as_i64()?).ok()?;
-    Some((id, code))
-}
-
-/// Opaque adapter-owned route used to answer a durable permission request.
-#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct PermissionLocator(String);
-
-impl PermissionLocator {
-    pub fn new(value: impl Into<String>) -> Self {
-        Self(value.into())
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Debug for PermissionLocator {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.write_str("PermissionLocator(<opaque>)")
-    }
-}
-
-/// A decision the agent is blocked on.
-#[derive(Debug, Clone)]
-pub struct PermissionRequest {
-    pub id: String,
-    pub locator: Option<PermissionLocator>,
-    pub request: RequestPermissionRequest,
-}
-
-/// What an owner decided about a permission request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PermissionDecision {
-    Allow,
-    Deny,
-    Abort,
-}
-
-/// Input sent toward one ACP conversation.
-#[derive(Debug, Clone)]
-pub enum ConversationInput {
-    /// Absolute live settings, acknowledged only after each ACP operation succeeds.
-    Configure {
-        model: String,
-        reasoning_effort: crate::ReasoningEffort,
-        permission: crate::PermissionLevel,
-        system_prompt: Option<String>,
-    },
-    RefreshContext {
-        service_origin: Option<String>,
-        operation_sequence: u64,
-        readiness_receipt: String,
-        previous_guidance: Vec<String>,
-        working_directory: Option<String>,
-        guidance: String,
-        model: String,
-        reasoning_effort: crate::ReasoningEffort,
-        permission: crate::PermissionLevel,
-    },
-    Prompt(Vec<ContentBlock>),
-    /// Inject input into the current native turn without starting another prompt.
-    Steer(Vec<ContentBlock>),
-    RecoverablePrompt {
-        content: Vec<ContentBlock>,
-        prompt_id: crate::PromptIdentity,
-    },
-    PermissionAnswer {
-        id: String,
-        locator: Option<PermissionLocator>,
-        decision: PermissionDecision,
-    },
-    Cancel,
-}
-
-/// Prompt-scoped evidence carried by an update.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum TurnScopedEvidence {
-    AgentMessage,
-    ToolCallStarted,
-    ToolCallUpdated,
-    ApprovalRequested,
-}
-
-impl TurnScopedEvidence {
-    pub const ALL: [Self; 4] = [
-        Self::AgentMessage,
-        Self::ToolCallStarted,
-        Self::ToolCallUpdated,
-        Self::ApprovalRequested,
-    ];
-}
-
-/// What one adapter update proves about a prompt turn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TurnEvidence {
-    Activity(TurnScopedEvidence),
-    TerminalResult,
-    TerminalFailure,
-}
+pub use cma_sandbox_contract::conversation::{
+    reported_tool_exit_code, ConversationInput, PermissionDecision, PermissionRequest,
+    TurnEvidence, TurnScopedEvidence,
+};
 
 /// One ordered update from the ACP conversation.
 #[derive(Debug, Clone)]

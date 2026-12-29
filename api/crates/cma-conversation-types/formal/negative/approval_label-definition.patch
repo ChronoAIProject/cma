@@ -1,0 +1,8 @@
+--- a/src/sandbox/agent_operation_spec.rs
++++ b/src/sandbox/agent_operation_spec.rs
+@@ -4,4 +4,4 @@
+     &&& (kind is Allow) ==> label@ == "allow"@
+     &&& (kind is Deny) ==> label@ == "deny"@
+-    &&& (kind is Abort) ==> label@ == "abort"@
++    &&& (kind is Abort) ==> (label@ == "abort"@ || label@ == "deny"@)
+ }

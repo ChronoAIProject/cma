@@ -1,0 +1,7 @@
+--- a/src/activity_coverage.rs
++++ b/src/activity_coverage.rs
+@@ -25,3 +25,3 @@
+             items: page.items,
+-            next_cursor: page.next_cursor,
++            next_cursor: None,
+             retention,

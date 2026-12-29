@@ -1,0 +1,9 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "openchrono",
+  "version": "0.1.0",
+  "description": "Implement and verify Rust workspace changes with the project's local checks.",
+  "author": {
+    "name": "OpenChrono contributors"
+  }
+}

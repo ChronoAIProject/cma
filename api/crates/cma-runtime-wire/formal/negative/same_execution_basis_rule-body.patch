@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts/evidence.rs
++++ b/src/resource_execution_protocol/receipts/evidence.rs
+@@ -128,3 +128,3 @@
+             same_family(&left.family, &right.family)
+-                && left.share_revision.get() == right.share_revision.get()
++                && left.share_revision.get() != right.share_revision.get()
+                 && left.policy_revision.get() == right.policy_revision.get()

@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -87,3 +87,3 @@
+ pub open spec fn evidence_result(matches: bool, result: ProtocolResult<()>) -> bool {
+-    result == if matches { Ok(()) } else { Err(ProtocolError::EvidenceMismatch) }
++    !matches || result == if matches { Ok(()) } else { Err(ProtocolError::EvidenceMismatch) }
+ }

@@ -1,0 +1,7 @@
+--- a/src/activity_detail.rs
++++ b/src/activity_detail.rs
+@@ -86,3 +86,3 @@
+     fn default() -> Self {
+-        Self(BTreeMap::new())
++        { let mut m = BTreeMap::new(); m.insert(DetailKey::Model, String::new()); Self(m) }
+     }

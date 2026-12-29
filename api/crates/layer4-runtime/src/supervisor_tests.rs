@@ -1,5 +1,7 @@
 use crate::install::InstallIntent;
 #[cfg(target_os = "linux")]
+use crate::test_markers::wait_for_marker;
+#[cfg(target_os = "linux")]
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -63,17 +65,6 @@ async fn deliver_credential(supervisor: &Supervisor, operation_id: &str) -> Resu
             },
         )
         .await
-}
-
-#[cfg(target_os = "linux")]
-async fn wait_for_contents(path: &Path, expected: &[u8]) {
-    tokio::time::timeout(Duration::from_secs(3), async {
-        while !std::fs::read(path).is_ok_and(|contents| contents == expected) {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("agent produced its complete fixture file");
 }
 
 fn bounded_install(
@@ -450,9 +441,10 @@ done"#
         "chrono-visible|nyxid-visible|agent-visible|{}",
         agent_home.display()
     );
-    wait_for_contents(
+    wait_for_marker(
         &agent_home.join("environment"),
-        expected_environment.as_bytes(),
+        Duration::from_secs(3),
+        |content| (content == expected_environment).then_some(()),
     )
     .await;
     let captured = crate::conversation::capture_named(&agent_home, "conversation-1").unwrap();

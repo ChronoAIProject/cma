@@ -1,0 +1,7 @@
+--- a/src/resource_access/share_links_spec.rs
++++ b/src/resource_access/share_links_spec.rs
+@@ -107,4 +107,3 @@
+ pub open spec fn projected_ids(ids: Seq<SubjectId>, facts: Seq<IdFacts>) -> bool {
+-    &&& facts.len() == ids.len()
+     &&& forall |i: int| 0 <= i < facts.len() ==> id_projection(&ids[i], #[trigger] facts[i])
+ }

@@ -1,0 +1,11 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -62,7 +62,7 @@
+     if !matches!(active_turn, Some(active) if active == sequence) || !owner_seen {
+         return None;
+     }
+-    let gap_failed = completed && gap_frames != 0;
++    let gap_failed = completed && gap_frames > 1;
+     let (agent_message, nonempty, message_sequence) = latest_message;
+     let answer = if completed && gap_frames == 0 && agent_message && nonempty {
+         Some((sequence, message_sequence.unwrap_or(0)))

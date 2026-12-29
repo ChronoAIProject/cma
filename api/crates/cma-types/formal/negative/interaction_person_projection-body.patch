@@ -1,0 +1,7 @@
+--- a/src/resource_access/share.rs
++++ b/src/resource_access/share.rs
+@@ -144,3 +144,3 @@
+         ResourceOwner::Person { subject } => Some(subject.as_str()),
+-        ResourceOwner::Organization { .. } => None,
++        ResourceOwner::Organization { subject } => Some(subject.as_str()),
+     }

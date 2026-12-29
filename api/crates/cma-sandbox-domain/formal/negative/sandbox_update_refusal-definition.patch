@@ -1,0 +1,9 @@
+--- a/src/status_spec.rs
++++ b/src/status_spec.rs
+@@ -202,5 +202,5 @@
+             SandboxStatus::Retiring => reason@ == "The Sandbox is retiring. Runtime updates are unavailable."@,
+             SandboxStatus::Failed => reason@ == "Runtime updates are blocked by the Sandbox failure. Open Technical details for the reported failure."@,
+-            SandboxStatus::Retired => reason@ == "The Sandbox is retired. Runtime updates are unavailable."@,
++            SandboxStatus::Retired => true,
+         },
+     }

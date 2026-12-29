@@ -1,0 +1,11 @@
+{
+  "name": "openchrono-local",
+  "plugins": [
+    {
+      "name": "openchrono",
+      "source": { "source": "local", "path": "./.agents" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Developer Tools"
+    }
+  ]
+}

@@ -14,3 +14,178 @@ sha2 = { workspace = true }
 time = { workspace = true }
 tokio = { workspace = true }
 url = { workspace = true }
+
+[package.metadata.cma]
+side = "event-gateway"
+layer = "leaf"
+role = "adapter"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decode Discord message, thread, attachment, and forwarded-message facts and classify source retry results."
+items = [
+    "discord",
+    "discord::GatewayError",
+    "discord::GatewayError::Authentication",
+    "discord::GatewayError::Authority",
+    "discord::GatewayError::InvalidConfiguration",
+    "discord::GatewayError::MessageContentUnconfirmed",
+    "discord::GatewayError::MissingMessageContentIntent",
+    "discord::GatewayError::Protocol",
+    "discord::GatewayError::RateLimited",
+    "discord::GatewayError::SessionLimitUnavailable",
+    "discord::GatewayError::Unavailable",
+    "discord::facts",
+    "discord::facts::FactError",
+    "discord::facts::FactError::Identity",
+    "discord::facts::FactError::Invalid",
+    "discord::facts::bool_fact",
+    "discord::facts::mentions",
+    "discord::facts::reply_author",
+    "discord::facts::snowflake",
+    "discord::forward",
+    "discord::forward::Snapshot",
+    "discord::forward::Snapshot::append",
+    "discord::forward::Snapshot::capture",
+    "discord::forward::Snapshot::verify",
+    "discord::protocol",
+    "discord::protocol::Checkpoint",
+    "discord::protocol::Checkpoint::resume_url",
+    "discord::protocol::Checkpoint::sequence",
+    "discord::protocol::Checkpoint::session_id",
+    "discord::protocol::Dispatch",
+    "discord::protocol::Dispatch::data",
+    "discord::protocol::Dispatch::message_id",
+    "discord::protocol::Dispatch::name",
+    "discord::protocol::Dispatch::sequence",
+    "discord::protocol::EndReason",
+    "discord::protocol::EndReason::AuthenticationFailed",
+    "discord::protocol::EndReason::AuthorityRevoked",
+    "discord::protocol::EndReason::Backpressure",
+    "discord::protocol::EndReason::CommitUnavailable",
+    "discord::protocol::EndReason::DisallowedIntents",
+    "discord::protocol::EndReason::HeartbeatLost",
+    "discord::protocol::EndReason::InvalidIntents",
+    "discord::protocol::EndReason::InvalidSession",
+    "discord::protocol::EndReason::Protocol",
+    "discord::protocol::EndReason::RateLimited",
+    "discord::protocol::EndReason::Reconnect",
+    "discord::protocol::EndReason::ShardingRequired",
+    "discord::protocol::EndReason::Stopped",
+    "discord::protocol::EndReason::Transport",
+    "discord::protocol::EndReason::UnsupportedVersion",
+    "discord::protocol::FRAME_LIMIT",
+    "discord::protocol::GatewayEnd",
+    "discord::protocol::GatewayEnd::checkpoint",
+    "discord::protocol::GatewayEnd::reason",
+    "discord::protocol::GatewayEnd::retry_after",
+    "discord::protocol::GatewayEnd::retryable",
+    "discord::protocol::GatewayEnd::transport_closed",
+    "discord::protocol::GatewayError",
+    "discord::protocol::GatewayError::Authentication",
+    "discord::protocol::GatewayError::Authority",
+    "discord::protocol::GatewayError::InvalidConfiguration",
+    "discord::protocol::GatewayError::MessageContentUnconfirmed",
+    "discord::protocol::GatewayError::MissingMessageContentIntent",
+    "discord::protocol::GatewayError::Protocol",
+    "discord::protocol::GatewayError::RateLimited",
+    "discord::protocol::GatewayError::SessionLimitUnavailable",
+    "discord::protocol::GatewayError::Unavailable",
+    "discord::protocol::MESSAGE_INTENTS",
+    "discord::protocol::NativeDiscordJournal",
+    "discord::protocol::NativeDiscordJournal::admit",
+    "discord::protocol::NativeDiscordJournal::authorize_connection",
+    "discord::protocol::NativeDiscordJournal::connection_deadline",
+    "discord::protocol::QUEUE_LIMIT",
+    "discord::protocol::REACTION_INTENTS",
+    "discord::protocol::checkpoint",
+    "discord::protocol::close",
+    "discord::protocol::endpoint",
+    "discord::protocol::snowflake",
+    "discord::relay",
+    "discord::relay::InvalidAttachments",
+    "discord::relay::files",
+    "discord::relay::interaction_text",
+    "discord::relay::kind",
+    "discord::source_retry",
+    "discord::source_retry::MAX_DELAY",
+    "discord::source_retry::ResolutionRetry",
+    "discord::source_retry::ResolutionRetry::new",
+    "discord::source_retry::ResolutionRetry::refused",
+    "discord::source_retry::ResolutionRetry::reset",
+    "discord::source_retry::ResolutionRetryPolicy",
+    "discord::source_retry::ResolutionRetryPolicy::BoundedAuthority",
+    "discord::source_retry::ResolutionRetryPolicy::Fixed",
+    "discord::source_retry::ResolutionRetryPolicy::label",
+    "discord::thread",
+    "discord::thread::ChannelEvidence",
+    "discord::thread::ChannelEvidence::Unavailable",
+    "discord::thread::ChannelEvidence::Verified",
+    "discord::thread::ChannelEvidence::Verified::channel_id",
+    "discord::thread::ChannelEvidence::Verified::channel_type",
+    "discord::thread::ChannelEvidence::Verified::guild_id",
+    "discord::thread::ChannelEvidence::Verified::parent_id",
+    "discord::thread::ChannelEvidence::apply",
+    "discord::thread::ChannelEvidence::from_channel",
+    "discord::thread::ThreadIdentity",
+    "discord::thread::ThreadIdentity::channel_id",
+    "discord::thread::ThreadIdentity::from_channel",
+    "discord::thread::ThreadIdentity::matches",
+    "discord::thread::ThreadIdentity::matches_callback",
+    "discord::thread::ThreadIdentity::optional_matches",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Shape Discord preview content and opaque component, form, and modal payloads."
+items = [
+    "discord::components",
+    "discord::components::InvalidComponents",
+    "discord::components::multiselect_requested",
+    "discord::components::render",
+    "discord::components::requested",
+    "discord::content",
+    "discord::content::Snapshot",
+    "discord::content::Snapshot::capture",
+    "discord::content::Snapshot::text",
+    "discord::form",
+    "discord::form::InvalidForm",
+    "discord::form::button",
+    "discord::form::locator",
+    "discord::form::modal",
+    "discord::form::report",
+    "discord::form::schema",
+    "discord::form_values",
+    "discord::form_values::Submitted",
+    "discord::form_values::submitted",
+    "discord::form_values::valid",
+    "discord::presentation",
+    "discord::presentation::InvalidPresentation",
+    "discord::presentation::asset_metadata",
+    "discord::presentation::embeds",
+    "discord::presentation::reply",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Keep Discord transport, bot credentials, channel authorization, and provider effects in the gateway host."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Direct callers are limited to the packages listed here."
+crates = ["cmaeg"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Interpret a Discord payload or prepare a Discord presentation value inside Event Gateway."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use cmaeg-core for platform-neutral events, messages, or routing."
+instead = ["cmaeg-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use cmaeg for Discord identity, transport, and authorized sending."
+instead = ["cmaeg"]

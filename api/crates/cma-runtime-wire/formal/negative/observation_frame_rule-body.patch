@@ -1,0 +1,7 @@
+--- a/src/browser/validation.rs
++++ b/src/browser/validation.rs
+@@ -50,3 +50,3 @@
+ pub fn frame_metadata_valid(frame: &BrowserFrame) -> bool {
+-    frame.sequence > 0
++    frame.sequence > 1
+         && frame.width == 1280
