@@ -1283,3 +1283,33 @@ fn guild_stop_retry_windows_double_after_ten_seconds() {
         assert_eq!(guild_stop_window(0, transition), window);
     }
 }
+
+#[test]
+fn guild_owner_loss_plans_exact_withdrawal_scope_and_time() {
+    use GuildOwnerStanding::*;
+    let at = "2026-12-23T10:00:00Z";
+    assert_eq!(
+        guild_owner_standing("owner-a", "grant-1", at, None),
+        Unavailable
+    );
+    assert_eq!(
+        guild_owner_standing("owner-a", "grant-1", at, Some((true, false))),
+        Stands
+    );
+    for disabled_since in [false, true] {
+        assert_eq!(
+            guild_owner_standing("owner-a", "grant-1", at, Some((false, disabled_since))),
+            WithdrawOwner {
+                owner: "owner-a",
+                asked_at: at
+            }
+        );
+    }
+    assert_eq!(
+        guild_owner_standing("owner-a", "grant-1", at, Some((true, true))),
+        WithdrawGrant {
+            grant: "grant-1",
+            asked_at: at
+        }
+    );
+}

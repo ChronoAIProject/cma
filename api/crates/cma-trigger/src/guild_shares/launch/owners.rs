@@ -120,22 +120,27 @@ impl GuildLaunchService {
         let door = GuildLaunchWithdrawal::Door;
         let owner = &grant.owner;
         let answers = self.presence.present(std::slice::from_ref(owner)).await;
-        match answers.as_deref() {
-            Ok([seen]) if !seen.present => {
+        let answer = match answers.as_deref() {
+            Ok([seen]) => Some((seen.present, grant.owner_disabled_since(seen))),
+            _ => None,
+        };
+        use crate::rules::{guild_owner_standing, GuildOwnerStanding};
+        match guild_owner_standing(owner, grant, asked_at, answer) {
+            GuildOwnerStanding::WithdrawOwner { owner, asked_at } => {
                 answered(door, "absent", 1);
                 self.withdraw(owner, asked_at, door).await?;
                 Ok(false)
             }
-            Ok([seen]) if grant.owner_disabled_since(seen) => {
+            GuildOwnerStanding::WithdrawGrant { grant, asked_at } => {
                 answered(door, "returned", 1);
                 self.withdraw_grant(grant, asked_at, door).await?;
                 Ok(false)
             }
-            Ok([_]) => {
+            GuildOwnerStanding::Stands => {
                 answered(door, "present", 1);
                 Ok(true)
             }
-            _ => {
+            GuildOwnerStanding::Unavailable => {
                 answered(door, "unknown", 1);
                 Err(GuildLaunchStartError::Unavailable)
             }

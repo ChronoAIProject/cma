@@ -1234,3 +1234,28 @@ pub fn guild_ended_stop_at(ended: bool, end: Option<(bool, &str)>) -> Option<&st
         _ => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GuildOwnerStanding<'a, Owner, Grant> {
+    WithdrawOwner { owner: Owner, asked_at: &'a str },
+    WithdrawGrant { grant: Grant, asked_at: &'a str },
+    Stands,
+    Unavailable,
+}
+
+// Rule — An absent owner loses grants given up to the observation time; a returned owner loses only a grant preceding the new disable evidence. Missing or ambiguous evidence changes nothing.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures guild_owner_standing_result(owner, grant, asked_at, answer, r)))]
+pub fn guild_owner_standing<'a, Owner, Grant>(
+    owner: Owner,
+    grant: Grant,
+    asked_at: &'a str,
+    answer: Option<(bool, bool)>,
+) -> GuildOwnerStanding<'a, Owner, Grant> {
+    match answer {
+        Some((false, _)) => GuildOwnerStanding::WithdrawOwner { owner, asked_at },
+        Some((true, true)) => GuildOwnerStanding::WithdrawGrant { grant, asked_at },
+        Some((true, false)) => GuildOwnerStanding::Stands,
+        None => GuildOwnerStanding::Unavailable,
+    }
+}

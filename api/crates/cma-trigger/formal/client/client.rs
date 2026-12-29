@@ -631,4 +631,15 @@ pub fn check_guild_stop_window() {
     proof { stop_window_order(later as nat, 3); }
     assert(later == 3);
 }
+
+pub fn check_guild_owner_standing() {
+    let absent = guild_owner_standing("owner-a", "grant-1", "2026-12-23T10:00:00Z", Some((false, true)));
+    assert(absent == GuildOwnerStanding::WithdrawOwner { owner: "owner-a", asked_at: "2026-12-23T10:00:00Z" }); // checks guild_owner_standing_result with check_guild_owner_standing in guild_owner_loss_plans_exact_withdrawal_scope_and_time
+    let returned = guild_owner_standing("owner-a", "grant-1", "2026-12-23T10:00:00Z", Some((true, true)));
+    assert(returned == GuildOwnerStanding::WithdrawGrant { grant: "grant-1", asked_at: "2026-12-23T10:00:00Z" });
+    let present = guild_owner_standing("owner-a", "grant-1", "2026-12-23T10:00:00Z", Some((true, false)));
+    assert(present is Stands);
+    let missing = guild_owner_standing("owner-a", "grant-1", "2026-12-23T10:00:00Z", None);
+    assert(missing is Unavailable);
+}
 }

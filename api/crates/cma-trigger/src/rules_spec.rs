@@ -471,4 +471,16 @@ pub open spec fn guild_ended_stop_result(ended: bool, end: Option<(bool, &str)>,
         None => result is None,
     }
 }
+
+pub open spec fn guild_owner_standing_result<Owner, Grant>(owner: Owner, grant: Grant, asked_at: &str, answer: Option<(bool, bool)>, result: GuildOwnerStanding<Owner, Grant>) -> bool {
+    &&& (result is Unavailable) == (answer is None)
+    &&& match answer {
+        None => true,
+        Some((present, disabled_since)) => {
+            &&& (result == GuildOwnerStanding::WithdrawOwner { owner, asked_at }) == !present
+            &&& (result == GuildOwnerStanding::WithdrawGrant { grant, asked_at }) == (present && disabled_since)
+            &&& (result is Stands) == (present && !disabled_since)
+        }
+    }
+}
 }
