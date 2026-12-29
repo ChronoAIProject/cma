@@ -62,15 +62,15 @@ pub fn lineage_readiness(facts: LineageFacts) -> LineageReadiness {
             startup_authority,
             interactive_followup,
         } => {
-            if facts.agent == AgentStatus::Paused
-                && facts.sandbox == SandboxStatus::Paused
+            if matches!(facts.agent, AgentStatus::Paused)
+                && matches!(facts.sandbox, SandboxStatus::Paused)
                 && !startup_authority
             {
                 return LineageReadiness::NeedsPreparation;
             }
-            if facts.sandbox == SandboxStatus::Active
+            if matches!(facts.sandbox, SandboxStatus::Active)
                 && interactive_followup
-                && ((facts.agent == AgentStatus::Working && facts.active_turn.is_some())
+                && ((matches!(facts.agent, AgentStatus::Working) && facts.active_turn.is_some())
                     || (matches!(
                         facts.agent,
                         AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
