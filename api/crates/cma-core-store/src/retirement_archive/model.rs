@@ -6,6 +6,8 @@ use layer3_adapter::{
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+use crate::rules::{matches_exclusion_receipt, ExclusionBinding, ExclusionEvidence};
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Root {
@@ -106,31 +108,45 @@ pub struct ExclusionReceipt {
     pub retirement_intent_sha256: String,
 }
 impl ExclusionReceipt {
+    // formal: core — Bind the release receipt to the original retirement request. | Serde and time boundary | Parse the three timestamps and obtain the retained root digest only after the receipt names the request. | rules::matches_exclusion_receipt
     pub fn require(&self, request: &Request, now: &str) -> Result<()> {
         let at = layer2_core::seconds_from_rfc3339(&self.qualified_at).ok_or(REFUSED)?;
         let end = layer2_core::seconds_from_rfc3339(&self.expires_at).ok_or(REFUSED)?;
         let now = layer2_core::seconds_from_rfc3339(now).ok_or(REFUSED)?;
-        if self.format != 1
-            || self.operation_id != request.operation_id
-            || self.sandbox_id != request.sandbox_id
-            || self.source_sha256 != request.source_sha256
-            || self.cohort_sha256 != request.cohort_sha256
-            || self.home_identity != request.home_identity
-            || self.roots_sha256 != request.roots_sha256()?
-            || self.retirement_intent_sha256 != request.retirement_intent_sha256
-            || self.epoch != request.epoch
-            || !crate::rules::exclusion_window(at, end, now)
-            || ![
-                &self.writer_matrix_sha256,
-                &self.provider_finality_sha256,
-                &self.physical_fence_sha256,
-            ]
-            .into_iter()
-            .all(|h| hash(h))
-        {
-            return Err(REFUSED);
+        let observed = ExclusionBinding {
+            operation: &self.operation_id,
+            sandbox: &self.sandbox_id,
+            source: &self.source_sha256,
+            cohort: &self.cohort_sha256,
+            home: &self.home_identity,
+            intent: &self.retirement_intent_sha256,
+            epoch: self.epoch,
+        };
+        let expected = ExclusionBinding {
+            operation: &request.operation_id,
+            sandbox: &request.sandbox_id,
+            source: &request.source_sha256,
+            cohort: &request.cohort_sha256,
+            home: &request.home_identity,
+            intent: &request.retirement_intent_sha256,
+            epoch: request.epoch,
+        };
+        let evidence = ExclusionEvidence {
+            format: self.format,
+            qualified: at,
+            expires: end,
+            now,
+            writer_matrix: self.writer_matrix_sha256.as_bytes(),
+            provider_finality: self.provider_finality_sha256.as_bytes(),
+            physical_fence: self.physical_fence_sha256.as_bytes(),
+        };
+        if matches_exclusion_receipt(expected, observed, evidence, || -> Result<bool> {
+            Ok(self.roots_sha256 == request.roots_sha256()?)
+        })? {
+            Ok(())
+        } else {
+            Err(REFUSED)
         }
-        Ok(())
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

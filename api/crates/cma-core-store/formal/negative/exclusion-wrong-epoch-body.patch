@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -327,3 +327,2 @@
+         && expected.intent == observed.intent
+-        && expected.epoch == observed.epoch
+         && exclusion_window(evidence.qualified, evidence.expires, evidence.now)

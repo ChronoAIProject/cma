@@ -2,6 +2,33 @@ use crate::rules::*;
 use vstd::prelude::*;
 
 verus! {
+    fn exclusion_binds_the_original_request_and_preserves_root_errors(evidence_hash: &[u8])
+        requires lower_hex_rule(evidence_hash@, true),
+    {
+        let request = ExclusionBinding {
+            operation: "op", sandbox: "sandbox", source: "source", cohort: "cohort", home: "home",
+            intent: "intent", epoch: 3,
+        };
+        let evidence = ExclusionEvidence {
+            format: 1, qualified: 100, expires: 200, now: 199,
+            writer_matrix: evidence_hash, provider_finality: evidence_hash, physical_fence: evidence_hash,
+        };
+        let accepted = matches_exclusion_receipt(request, request, evidence,
+            || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) });
+        assert(accepted == Ok(true));
+        let wrong_intent = ExclusionBinding { intent: "other", ..request };
+        let refused = matches_exclusion_receipt(request, wrong_intent, evidence,
+            || -> (result: Result<bool, u8>) ensures result == Ok(true) { Ok(true) });
+        assert(refused == Ok(false));
+        let root_error = matches_exclusion_receipt(request, wrong_intent, evidence,
+            || -> (result: Result<bool, u8>) ensures result == Err(42u8) { Err(42u8) });
+        assert(root_error == Err(42u8));
+        let wrong_cohort = ExclusionBinding { cohort: "other", ..request };
+        let refused_before_roots = matches_exclusion_receipt(request, wrong_cohort, evidence,
+            || -> (result: Result<bool, u8>) requires false, ensures result == Ok(true) { Ok(true) });
+        assert(refused_before_roots == Ok(false));
+    }
+
     pub fn bounded_page() {
         let observed_1 = page_limit(0);
         assert(!observed_1);

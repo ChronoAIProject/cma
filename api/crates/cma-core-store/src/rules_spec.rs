@@ -25,6 +25,35 @@ verus! {
         valid == (bytes.len() == 64 && forall |i: int| 0 <= i < bytes.len() ==> lower_hex_digit(bytes[i]))
     }
 
+    pub(crate) open spec fn exclusion_names_request(
+        expected: ExclusionBinding<'_>, observed: ExclusionBinding<'_>, format: u32,
+    ) -> bool {
+        let request = (expected.operation@, expected.sandbox@, expected.source@,
+            expected.cohort@, expected.home@);
+        format == 1 && request == (observed.operation@, observed.sandbox@, observed.source@,
+            observed.cohort@, observed.home@)
+    }
+
+    #[verifier::prophetic]
+    pub(crate) open spec fn exclusion_receipt_rule<E, F: FnOnce() -> Result<bool, E>>(
+        expected: ExclusionBinding<'_>, observed: ExclusionBinding<'_>,
+        evidence: ExclusionEvidence<'_>, roots_match: F, result: Result<bool, E>,
+    ) -> bool {
+        let names_request = exclusion_names_request(expected, observed, evidence.format);
+        let same_intent = (expected.intent@, expected.epoch) == (observed.intent@, observed.epoch);
+        let valid_window = evidence.qualified <= evidence.now < evidence.expires
+            && evidence.expires as int - evidence.qualified as int <= 86_400;
+        let has_physical_evidence = lower_hex_rule(evidence.writer_matrix@, true)
+            && lower_hex_rule(evidence.provider_finality@, true)
+            && lower_hex_rule(evidence.physical_fence@, true);
+        &&& (!names_request ==> result == Ok(false))
+        &&& (names_request ==> exists |roots: Result<bool, E>| #[trigger] roots_match.ensures((), roots)
+            && match roots {
+                Err(error) => result == Err(error),
+                Ok(same_roots) => result == Ok(same_roots && same_intent && valid_window && has_physical_evidence),
+            })
+    }
+
     pub open spec fn leaf_window_rule(offset: i64, length: usize, window: Option<(usize, usize)>) -> bool {
         let start = offset as int * 32;
         let end = start + 32;

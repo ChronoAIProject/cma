@@ -280,6 +280,58 @@ pub fn exclusion_window(qualified: u64, expires: u64, now: u64) -> bool {
     qualified <= now && now < expires && expires - qualified <= 86_400
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub(crate) struct ExclusionBinding<'a> {
+    pub operation: &'a str,
+    pub sandbox: &'a str,
+    pub source: &'a str,
+    pub cohort: &'a str,
+    pub home: &'a str,
+    pub intent: &'a str,
+    pub epoch: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub(crate) struct ExclusionEvidence<'a> {
+    pub format: u32,
+    pub qualified: u64,
+    pub expires: u64,
+    pub now: u64,
+    pub writer_matrix: &'a [u8],
+    pub provider_finality: &'a [u8],
+    pub physical_fence: &'a [u8],
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires exclusion_names_request(expected, observed, evidence.format) ==> roots_match.requires(()),
+    ensures exclusion_receipt_rule(expected, observed, evidence, roots_match, result)
+))]
+pub(crate) fn matches_exclusion_receipt<E>(
+    expected: ExclusionBinding<'_>,
+    observed: ExclusionBinding<'_>,
+    evidence: ExclusionEvidence<'_>,
+    roots_match: impl FnOnce() -> Result<bool, E>,
+) -> Result<bool, E> {
+    if evidence.format != 1
+        || expected.operation != observed.operation
+        || expected.sandbox != observed.sandbox
+        || expected.source != observed.source
+        || expected.cohort != observed.cohort
+        || expected.home != observed.home
+    {
+        return Ok(false);
+    }
+    Ok(roots_match()?
+        && expected.intent == observed.intent
+        && expected.epoch == observed.epoch
+        && exclusion_window(evidence.qualified, evidence.expires, evidence.now)
+        && lower_hex_64(evidence.writer_matrix)
+        && lower_hex_64(evidence.provider_finality)
+        && lower_hex_64(evidence.physical_fence))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(current => ensures current == (active == Some(failed))))]
 pub fn failed_epoch_is_current(active: Option<u64>, failed: u64) -> bool {
     match active {

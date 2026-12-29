@@ -2,7 +2,8 @@ use cma_core_store::{
     admission_retry::AdmissionRetries,
     agent_log_segments::{self, read_format},
     retirement_archive::{
-        compatible_historical_record, evidence::pending, DatabaseRecord, Manifest,
+        compatible_historical_record, evidence::pending, DatabaseRecord, ExclusionReceipt,
+        Manifest, Request, Root, REFUSED,
     },
     rules::{admission_delay, commit_plan, CommitObservation, CommitPlan},
     title_retry, transaction_page,
@@ -11,10 +12,90 @@ use cma_core_store::{
 use futures_util::stream;
 use layer3_adapter::permanent_custody::{digest, ObjectReceipt};
 use mongodb::bson::{doc, spec::BinarySubtype, Binary, DateTime, Document};
+use serde_json::json;
 use std::{
     sync::{atomic::Ordering, Arc},
     time::Duration,
 };
+
+#[test]
+fn exclusion_receipt_requires_the_original_roots_and_all_authority_fields() {
+    let request = Request {
+        format: 1,
+        operation_id: "00000000-0000-4000-8000-000000000001".into(),
+        sandbox_id: "sandbox-a".into(),
+        expected_revision: 1,
+        source_sha256: "a".repeat(64),
+        retirement_intent_sha256: "b".repeat(64),
+        home_identity: "home-a".into(),
+        cohort_sha256: "c".repeat(64),
+        epoch: 3,
+        roots: [
+            ("home", "/fixture/home", 10),
+            ("state", "/fixture/state", 11),
+            ("transfer", "/fixture/transfer", 12),
+        ]
+        .into_iter()
+        .map(|(role, path, inode)| Root {
+            role: role.into(),
+            path: path.into(),
+            device: 1,
+            inode,
+        })
+        .collect(),
+        exclusion_receipt: "/fixture/exclusion.json".into(),
+        exclusion_sha256: "d".repeat(64),
+    };
+    assert_eq!(request.validate(), Ok(()));
+    let receipt = json!({
+        "format": 1,
+        "operation_id": "00000000-0000-4000-8000-000000000001",
+        "sandbox_id": "sandbox-a",
+        "source_sha256": "a".repeat(64),
+        "cohort_sha256": "c".repeat(64),
+        "home_identity": "home-a",
+        "roots_sha256": "4706875386cb1cef346752a350b4f63a9593b15790d789ddc603712671903dae",
+        "epoch": 3,
+        "qualified_at": "2026-01-01T00:00:00Z",
+        "expires_at": "2026-01-02T00:00:00Z",
+        "writer_matrix_sha256": "e".repeat(64),
+        "provider_finality_sha256": "f".repeat(64),
+        "physical_fence_sha256": "0".repeat(64),
+        "retirement_intent_sha256": "b".repeat(64),
+    });
+    let require = |value, now| {
+        let receipt: ExclusionReceipt = serde_json::from_value(value).unwrap();
+        receipt.require(&request, now)
+    };
+    let last_second = "2026-01-01T23:59:59Z";
+    assert_eq!(require(receipt.clone(), last_second), Ok(()));
+    assert_eq!(
+        require(receipt.clone(), "2026-01-02T00:00:00Z"),
+        Err(REFUSED)
+    );
+    for (field, bad) in [
+        ("format", json!(2)),
+        (
+            "operation_id",
+            json!("00000000-0000-4000-8000-000000000002"),
+        ),
+        ("sandbox_id", json!("sandbox-b")),
+        ("source_sha256", json!("9".repeat(64))),
+        ("cohort_sha256", json!("9".repeat(64))),
+        ("home_identity", json!("home-b")),
+        ("roots_sha256", json!("9".repeat(64))),
+        ("epoch", json!(4)),
+        ("retirement_intent_sha256", json!("9".repeat(64))),
+        ("expires_at", json!("2026-01-02T00:00:01Z")),
+        ("writer_matrix_sha256", json!("E".repeat(64))),
+        ("provider_finality_sha256", json!("F".repeat(64))),
+        ("physical_fence_sha256", json!("0".repeat(63))),
+    ] {
+        let mut changed = receipt.clone();
+        changed[field] = bad;
+        assert_eq!(require(changed, last_second), Err(REFUSED), "{field}");
+    }
+}
 
 #[test]
 fn title_metadata_and_segment_discriminators_preserve_bson_types() {
@@ -270,6 +351,30 @@ async fn admission_backoff_does_not_wait_on_first_attempt_or_past_deadline() {
     assert_eq!(tokio::time::Instant::now(), started);
 
     tokio::time::advance(Duration::from_millis(4_999)).await;
+    assert!(!retry.next().await);
+    assert_eq!(
+        tokio::time::Instant::now(),
+        started + Duration::from_secs(5)
+    );
+    assert!(!retry.next().await);
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelling_admission_sleep_keeps_the_original_deadline() {
+    let started = tokio::time::Instant::now();
+    let mut retry = AdmissionRetries::new();
+    assert!(retry.next().await);
+
+    tokio::time::advance(Duration::from_millis(4_998)).await;
+    {
+        let mut waiting = Box::pin(retry.next());
+        assert!(futures_util::poll!(waiting.as_mut()).is_pending());
+    }
+    assert_eq!(
+        tokio::time::Instant::now(),
+        started + Duration::from_millis(4_998)
+    );
+
     assert!(!retry.next().await);
     assert_eq!(
         tokio::time::Instant::now(),
