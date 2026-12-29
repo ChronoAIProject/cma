@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install/install_fields_spec.rs
++++ b/src/agent_skill_install/install_fields_spec.rs
+@@ -21,3 +21,3 @@
+     &&& output.upgrade == upgrade
+-    &&& output.request_sha256@.len() == 0
++    &&& output.request_sha256@.len() == 5
+     &&& skill_request_operation_rule(output, output.operation_id@)

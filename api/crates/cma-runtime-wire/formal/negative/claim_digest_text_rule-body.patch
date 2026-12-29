@@ -1,0 +1,7 @@
+--- a/src/agent_sandbox/pool/home_origin/framing.rs
++++ b/src/agent_sandbox/pool/home_origin/framing.rs
+@@ -28,3 +28,3 @@
+     let hex = digest_hex(digest);
+-    let mut name = "cma-claim-".to_owned();
++    let mut name = "cma-frame-".to_owned();
+     let mut chars = hex.as_str().chars();

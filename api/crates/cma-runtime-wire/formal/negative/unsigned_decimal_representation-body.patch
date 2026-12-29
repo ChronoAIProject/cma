@@ -1,0 +1,7 @@
+--- a/src/agent_process_identity/decimal.rs
++++ b/src/agent_process_identity/decimal.rs
+@@ -16,3 +16,3 @@
+     };
+-    text.push((b'0' + (value % 10) as u8) as char);
++    text.push((b'0' + (value % 9) as u8) as char);
+     #[cfg(verus_keep_ghost)]

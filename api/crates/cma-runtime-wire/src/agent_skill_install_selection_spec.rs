@@ -1,3 +1,5 @@
+pub use install_fields::*;
+
 pub use self::sequence_selection::select_skill_install_sequence;
 
 verus! {
@@ -19,6 +21,19 @@ pub open spec fn skill_request_sequence_rule(request: &AgentSkillInstallRequest)
 
 pub open spec fn skill_install_sequence_selection_rule(sequence: Option<u64>, result: u64) -> bool {
     (sequence.is_none() && result == 0) || sequence == Some(result)
+}
+
+pub open spec fn skill_request_operation_rule(request: &AgentSkillInstallRequest, operation: Seq<char>) -> bool {
+    let upgrade = match request.upgrade { Some(upgrade) => Some(upgrade.sequence), None => None };
+    skill_operation_text_rule_from_views(request.agent_id.0@, request.skill.id@, upgrade, operation)
+}
+
+pub open spec fn skill_receipt_match_rule(receipt: &AgentSkillInstallReceipt, request: &AgentSkillInstallRequest) -> bool {
+    &&& receipt.agent_id.0@ == request.agent_id.0@
+    &&& receipt.operation_id@ == request.operation_id@
+    &&& receipt.request_sha256@ == request.request_sha256@
+    &&& receipt.skill_id@ == request.skill.id@
+    &&& receipt.archive_sha256@ == request.skill.archive_sha256@
 }
 
 }
