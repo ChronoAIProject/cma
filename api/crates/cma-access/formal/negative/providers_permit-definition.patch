@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -38,7 +38,7 @@
+@@ -40,7 +40,7 @@
 
  #[verifier::prophetic]
  pub open spec fn providers_permit<F: Fn(usize) -> bool>(count: usize, permits: F) -> bool {
@@ -8,4 +8,4 @@
 +    forall |i: usize| i + 1 < count ==> !#[trigger] permits.ensures((i,), false)
  }
 
- #[verifier::prophetic]
+ pub open spec fn retained_inventory_ids<T>(

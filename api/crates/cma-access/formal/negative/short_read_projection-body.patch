@@ -1,11 +1,10 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -490,7 +490,7 @@
- pub fn retain_short_read(retained: CapabilityGrant) -> CapabilityGrant {
-     CapabilityGrant {
-         view_details: retained.view_details,
--        view_history: retained.view_history,
-+        view_history: true,
-         ..short_read_grant()
-     }
+@@ -702,6 +702,6 @@
+             view_history: retained.view_history,
+             ..short_read_grant()
+         },
+-        NO_GRANT,
++        retained,
+     )
  }

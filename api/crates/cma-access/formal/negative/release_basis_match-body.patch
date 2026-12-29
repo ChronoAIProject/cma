@@ -1,11 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -581,7 +581,7 @@
-
- #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures release_basis_match(same_basis, out)))]
- pub fn matching_release_basis(same_basis: bool) -> Result<(), BasisMismatch> {
--    if same_basis {
-+    if !same_basis {
+@@ -1260,7 +1260,7 @@
+         }
+         _ => false,
+     };
+-    if matches {
++    if !matches {
          Ok(())
      } else {
-         Err(BasisMismatch)
+         Err(ExecutionError::AuthorityChanged)

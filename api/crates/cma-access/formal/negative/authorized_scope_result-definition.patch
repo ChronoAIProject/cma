@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -559,7 +559,7 @@
+@@ -731,7 +731,7 @@
      authorization: Result<(), E>, read: T, out: Result<T, E>,
  ) -> bool {
      match authorization {

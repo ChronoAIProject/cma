@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -277,7 +277,7 @@
+@@ -577,7 +577,7 @@
      caller_matches: impl FnOnce(&'a T) -> bool,
  ) -> Option<&'a T> {
      let session = candidate?;

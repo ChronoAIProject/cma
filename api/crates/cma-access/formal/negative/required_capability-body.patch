@@ -1,11 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -19,7 +19,7 @@
+@@ -120,7 +120,7 @@
      if allowed {
-         CapabilityResult::Granted
+         Ok(())
      } else if present {
--        CapabilityResult::Revalidate
-+        CapabilityResult::Forbidden
-     } else if other {
-         CapabilityResult::Forbidden
+-        Err(AccessError::RevalidationRequired)
++        Err(AccessError::Forbidden)
+     } else if granted_count == 0 {
+         Err(AccessError::NotFound)
      } else {

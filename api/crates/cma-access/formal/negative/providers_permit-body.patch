@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -95,7 +95,7 @@
+@@ -109,7 +109,7 @@
      ))]
      while index < count {
          if !permits(index) {

@@ -1,11 +1,11 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -256,7 +256,7 @@
- pub open spec fn short_read_projection(retained: CapabilityGrant, out: CapabilityGrant) -> bool {
-     capability_groups(
-         out,
--        (retained.view_details, retained.view_history, false, false),
-+        (retained.view_details, true, false, false),
-         (false, false, false),
-         (false, false, false),
-     )
+@@ -356,7 +356,7 @@
+ }
+
+ pub open spec fn short_read_projection(retained: CapabilityGrant, out: (CapabilityGrant, CapabilityGrant)) -> bool {
+-    &&& capability_groups(out.1, (false, false, false, false), (false, false, false), (false, false, false))
++    &&& out.1 == retained
+     &&& capability_groups(
+         out.0,
+         (retained.view_details, retained.view_history, false, false),

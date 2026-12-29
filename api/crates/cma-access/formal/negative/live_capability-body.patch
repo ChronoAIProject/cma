@@ -1,11 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -29,7 +29,7 @@
-
- #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures live_capability(independent, present, before_deadline, out)))]
- pub fn allows_capability(independent: bool, present: bool, before_deadline: bool) -> bool {
--    independent || (present && before_deadline)
-+    (independent || present) && before_deadline
+@@ -132,7 +132,7 @@
+ // the recorded deadline has passed or been reached.
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures live_capability(independent, present, deadline_live, out)))]
+ pub fn allows_capability(independent: bool, present: bool, deadline_live: Option<bool>) -> bool {
+-    independent || (present && !matches!(deadline_live, Some(false)))
++    independent || present
  }
 
  #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures owner_capability(same_subject, authorized, out)))]

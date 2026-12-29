@@ -1,9 +1,9 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -433,7 +433,7 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures link_capabilities(view_write, out)))]
- pub fn link_grant(view_write: bool) -> CapabilityGrant {
-     let access = if view_write {
+@@ -843,7 +843,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures link_capabilities(mode, out)))]
+ pub fn link_grant(mode: ShareMode) -> CapabilityGrant {
+     let access = if matches!(mode, ShareMode::ViewWrite) {
 -        OrganizationShareGrant::AgentInteraction
 +        OrganizationShareGrant::SandboxManagement
      } else {

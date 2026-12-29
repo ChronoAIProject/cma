@@ -1,11 +1,11 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -126,7 +126,7 @@
+@@ -169,7 +169,7 @@
+     owner: bool, current_link: bool, out: Result<(), AccessError>,
+ ) -> bool {
+     &&& (out == Ok(()) <==> owner || current_link)
+-    &&& (out == Err(AccessError::Forbidden) <==> !owner && !current_link)
++    &&& (out == Err(AccessError::NotFound) <==> !owner && !current_link)
  }
 
- pub open spec fn eligible_home_edit(owner: bool, current_link: bool, out: bool) -> bool {
--    !out <==> !owner && !current_link
-+    !out <==> !owner || !current_link
- }
-
- pub open spec fn home_link_evidence(
+ pub open spec fn home_owner_grant(out: ResourceCapability) -> bool {

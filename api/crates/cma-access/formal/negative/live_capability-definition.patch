@@ -1,10 +1,11 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -12,6 +12,6 @@
+@@ -96,7 +96,7 @@
  pub open spec fn live_capability(
-     independent: bool, present: bool, before_deadline: bool, out: bool,
+     independent: bool, present: bool, deadline_live: Option<bool>, out: bool,
  ) -> bool {
--    &&& (independent ==> out)
-+    &&& (independent && before_deadline ==> out)
-     &&& (!independent ==> (out <==> present && before_deadline))
+-    !out <==> !independent && (!present || deadline_live == Some(false))
++    !out <==> !independent && !present
  }
+
+ pub open spec fn owner_capability(same_subject: bool, authorized: bool, out: bool) -> bool {

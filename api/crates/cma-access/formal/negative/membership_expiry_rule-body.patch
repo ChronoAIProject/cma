@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -356,6 +356,6 @@
+@@ -1194,6 +1194,6 @@
      Some(earliest_deadline(
          observation_limit,
          credential_limit,

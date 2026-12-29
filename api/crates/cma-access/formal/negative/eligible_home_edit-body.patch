@@ -1,11 +1,10 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -190,7 +190,7 @@
-
- #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures eligible_home_edit(owner, current_link, out)))]
- pub fn home_edit(owner: bool, current_link: bool) -> bool {
--    owner || current_link
-+    owner && current_link
+@@ -296,6 +296,6 @@
+     if owner || current_link {
+         Ok(())
+     } else {
+-        Err(AccessError::Forbidden)
++        Err(AccessError::NotFound)
+     }
  }
-
- // Rule — A current home-edit share must still be a live ViewWrite link at

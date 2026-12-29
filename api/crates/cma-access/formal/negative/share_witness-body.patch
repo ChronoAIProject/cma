@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -214,7 +214,7 @@
+@@ -378,7 +378,7 @@
      ))]
      while index < count {
          if accepts(index) {

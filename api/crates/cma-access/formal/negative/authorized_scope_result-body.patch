@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -892,6 +892,5 @@
- // Rule — Make the supplied read available only after authorization succeeds.
+@@ -1195,6 +1195,5 @@
+
  #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures authorized_scope_result(authorization, read, out)))]
  pub fn authorized_scope<T, E>(authorization: Result<(), E>, read: T) -> Result<T, E> {
 -    authorization?;
