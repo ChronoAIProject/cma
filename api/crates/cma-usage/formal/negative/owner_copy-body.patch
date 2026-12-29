@@ -1,0 +1,9 @@
+--- a/src/budget/ledger.rs
++++ b/src/budget/ledger.rs
+@@ -159,5 +159,5 @@
+         day: previous.day,
+         spent: previous.spent,
+-        reserved: previous.reserved,
++        reserved: previous.spent,
+         token_units: previous.token_units,
+         day_timezone,

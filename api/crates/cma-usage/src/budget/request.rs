@@ -3,63 +3,115 @@
 use serde::{Deserialize, Serialize};
 
 use super::{BudgetError, BudgetPolicy};
-use crate::AgentId;
+use cma_types::AgentId;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("request_spec.rs");
 
 /// Operators certify the admitted text model's byte-token and framing bound.
 /// Rates in the owner policy must cover the highest applicable model valuation.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RequestModelPolicy {
     pub model: String,
     pub input_overhead_tokens: u64,
 }
 
 impl RequestModelPolicy {
+    // formal: core — Project Unicode trimming into the verified model bounds. | budget::request::validate_model
     pub fn validate(&self) -> Result<(), BudgetError> {
-        if self.model.trim().is_empty()
-            || self.model.len() > 128
-            || self.model.trim() != self.model
-            || !(1..=1_048_576).contains(&self.input_overhead_tokens)
-        {
-            return Err(BudgetError::InvalidPolicy);
-        }
-        Ok(())
+        let trimmed = self.model.trim();
+        validate_model(
+            self.model.as_str(),
+            self.input_overhead_tokens,
+            !trimmed.is_empty() && trimmed == self.model,
+        )
     }
 
+    // formal: core — Validate the request model and Jiff timezone before quoting the certified bound. | budget::request::quote_validated
     pub fn quote(&self, policy: &BudgetPolicy, request: &ModelRequest) -> Result<u64, BudgetError> {
         self.validate()?;
         policy.validate()?;
-        if request.model != self.model
-            || request.input_bytes == 0
-            || request.input_bytes > 32 * 1024
-            || request.max_output_tokens == 0
-            || request.max_output_tokens > 4096
-            || request.fingerprint.len() != 64
-            || !request
-                .fingerprint
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
-        {
-            return Err(BudgetError::Unavailable);
-        }
-        let input = request
-            .input_bytes
-            .checked_add(self.input_overhead_tokens)
-            .ok_or(BudgetError::Unavailable)?;
-        policy.value_usage(input, request.max_output_tokens)
+        quote_validated(
+            self,
+            policy,
+            request.model.as_str(),
+            request.input_bytes,
+            request.max_output_tokens,
+            request.fingerprint.as_str(),
+        )
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_quote_rule(pricing, policy, model, input_bytes, max_output_tokens, fingerprint, result)))]
+pub fn quote_validated(
+    pricing: &RequestModelPolicy,
+    policy: &BudgetPolicy,
+    model: &str,
+    input_bytes: u64,
+    max_output_tokens: u64,
+    fingerprint: &str,
+) -> Result<u64, BudgetError> {
+    if model != pricing.model.as_str()
+        || input_bytes == 0
+        || input_bytes > 32 * 1024
+        || max_output_tokens == 0
+        || max_output_tokens > 4096
+        || !valid_fingerprint(fingerprint.as_bytes())
+    {
+        return Err(BudgetError::Unavailable);
+    }
+    let input = input_bytes
+        .checked_add(pricing.input_overhead_tokens)
+        .ok_or(BudgetError::Unavailable)?;
+    policy.value_usage(input, max_output_tokens)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures valid_model_rule(model, overhead, trimmed, result)))]
+pub fn validate_model(model: &str, overhead: u64, trimmed: bool) -> Result<(), BudgetError> {
+    if !trimmed || model.as_bytes().len() > 128 || overhead == 0 || overhead > 1_048_576 {
+        return Err(BudgetError::InvalidPolicy);
+    }
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fingerprint_rule(bytes@, result)))]
+pub fn valid_fingerprint(bytes: &[u8]) -> bool {
+    if bytes.len() != 64 {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(), bytes.len() == 64,
+            forall|i: int| 0 <= i < index ==> hexadecimal(#[trigger] bytes@[i]),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !matches!(byte, b'0'..=b'9' | b'a'..=b'f' | b'A'..=b'F') {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RequestScope {
     pub agent_id: AgentId,
     pub turn_sequence: u64,
     pub request_id: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ModelRequest {
     pub model: String,
     pub input_bytes: u64,
@@ -68,8 +120,9 @@ pub struct ModelRequest {
     pub fingerprint: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RequestHold {
     pub scope: RequestScope,
     pub request: ModelRequest,

@@ -822,3 +822,145 @@ fn platform_admission_preserves_order_and_ledger_on_refusal() {
     assert!(refusal.closures.is_empty());
     assert_eq!(ledger, before);
 }
+
+#[test]
+fn owner_day_transition_preserves_open_liability() {
+    use cma_usage::budget::{BudgetError, BudgetPolicy, OwnerBudget, TurnReservation};
+
+    let mut policy = BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".into(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    };
+    let mut owner = OwnerBudget::default();
+    owner.reserve_liability(&policy, 31, 86_399).unwrap();
+    let prior = owner.clone();
+    policy.input_token_units = 4;
+    assert_eq!(
+        owner.reserve_liability(&policy, 1, 86_400),
+        Err(BudgetError::Unavailable)
+    );
+    assert_eq!(owner, prior);
+
+    policy.input_token_units = 2;
+    assert_eq!(
+        owner.reserve_liability(&policy, 70, 86_400),
+        Err(BudgetError::OwnerExhausted)
+    );
+    assert_eq!(owner, prior);
+    let turn = TurnReservation::new(policy.clone(), 86_399);
+    owner.settle(&turn, 86_400).unwrap();
+    assert_eq!(
+        owner,
+        OwnerBudget {
+            day: 1,
+            spent: 30,
+            reserved: 1,
+            token_units: Some([2, 3]),
+            day_timezone: Some("UTC".into()),
+        }
+    );
+
+    let prior = owner.clone();
+    assert_eq!(
+        owner.advance(&policy, 86_399),
+        Err(BudgetError::Unavailable)
+    );
+    policy.day_timezone = "Etc/UTC".into();
+    assert_eq!(
+        owner.advance(&policy, 86_400),
+        Err(BudgetError::Unavailable)
+    );
+    assert_eq!(owner, prior);
+    policy.usage_timeout_seconds = 301;
+    assert_eq!(policy.validate(), Err(BudgetError::InvalidPolicy));
+}
+
+#[test]
+fn request_quotes_preserve_validation_order_and_token_units() {
+    use cma_usage::budget::{BudgetError, BudgetPolicy, ModelRequest, RequestModelPolicy};
+
+    let policy = BudgetPolicy {
+        owner_day_limit: 100,
+        turn_limit: 30,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".into(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    };
+    let mut model = RequestModelPolicy {
+        model: "model".into(),
+        input_overhead_tokens: 4,
+    };
+    let mut request = ModelRequest {
+        model: "model".into(),
+        input_bytes: 5,
+        max_output_tokens: 2,
+        fingerprint: "0123456789abcdefABCDEF01234567890123456789abcdefABCDEF0123456789".into(),
+    };
+    assert_eq!(request.fingerprint.len(), 64);
+    assert_eq!(model.quote(&policy, &request), Ok(24));
+    request.fingerprint.replace_range(63..64, "G");
+    assert_eq!(
+        model.quote(&policy, &request),
+        Err(BudgetError::Unavailable)
+    );
+    model.model.push('\u{2003}');
+    assert_eq!(
+        model.quote(&policy, &request),
+        Err(BudgetError::InvalidPolicy)
+    );
+}
+
+#[test]
+fn platform_evaluation_preserves_closure_order_and_revision_fences() {
+    use cma_usage::budget::{ClosureReason, CloudObservation, PlatformPeriodLedger};
+
+    let mut policy = daily_policy();
+    policy.period_cap = 100;
+    policy.warning_percent = 80;
+    policy.stop_percent = 90;
+    policy.protected_reserve = 4;
+    policy.lag_allowance = 3;
+    let mut ledger = PlatformPeriodLedger::open(&policy, 1).unwrap();
+    let now = ledger.period_start;
+    let unavailable = ledger.evaluate(&policy, 2, now).unwrap();
+    assert_eq!(
+        unavailable.entered[0].reason,
+        ClosureReason::MeteringUnavailable
+    );
+    assert_eq!(unavailable.entered[0].committed_at_entry, 0);
+    ledger.cloud = Some(CloudObservation {
+        observed_through: now,
+        units: 83,
+        recorded_at: now,
+        settings_revision: 2,
+    });
+    let evaluated = ledger.evaluate(&policy, 2, now).unwrap();
+    assert_eq!(evaluated.lifted, vec![ClosureReason::MeteringUnavailable]);
+    assert_eq!(
+        evaluated
+            .entered
+            .iter()
+            .map(|closure| closure.reason)
+            .collect::<Vec<_>>(),
+        vec![ClosureReason::SpendWarning, ClosureReason::SpendStop],
+    );
+    ledger.cloud.as_mut().unwrap().units = 0;
+    assert!(!ledger.evaluate(&policy, 2, now).unwrap().changed());
+    let lifted = ledger.evaluate(&policy, 3, now).unwrap();
+    assert_eq!(
+        lifted.lifted,
+        vec![ClosureReason::SpendWarning, ClosureReason::SpendStop]
+    );
+    assert!(ledger.closures.is_empty());
+    assert_eq!(ledger.settings_revision, 3);
+    assert_eq!(ledger.evaluated_at, now);
+}

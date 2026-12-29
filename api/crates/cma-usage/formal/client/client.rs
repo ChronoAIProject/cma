@@ -578,4 +578,143 @@ pub fn check_same_closure_reason() {
     assert(!actual); // checks budget::period::same_reason_rule as period_same_closure_reason with check_same_closure_reason in platform_admission_preserves_order_and_ledger_on_refusal
 }
 
+pub fn check_owner_day() {
+    use cma_usage::budget::{BudgetError, OwnerBudget};
+    let zone = String::new();
+    let mut owner = OwnerBudget { day: 11, spent: 5, reserved: 40, token_units: Some([2, 3]), day_timezone: None };
+    let actual = owner.advance_to_day(&zone, 12);
+    assert(actual == Err(BudgetError::Unavailable) && owner.day == 11 && owner.reserved == 40); // checks budget::ledger::advanced_owner_day_rule as owner_advance_day with check_owner_day in owner_day_transition_preserves_open_liability
+}
+
+pub fn check_copy_owner() {
+    use cma_usage::budget::{copy_owner_budget, OwnerBudget};
+    let owner = OwnerBudget { day: 11, spent: 5, reserved: 40, token_units: Some([2, 3]), day_timezone: None };
+    let actual = copy_owner_budget(&owner);
+    assert(actual == owner && actual.reserved == 40); // checks budget::ledger::copied_owner_rule as owner_copy with check_copy_owner in owner_day_transition_preserves_open_liability
+}
+
+pub fn check_owner_hold() {
+    use cma_usage::budget::{BudgetError, OwnerBudget};
+    let policy = example_policy();
+    let mut owner = OwnerBudget { day: 11, spent: 5, reserved: 40, token_units: Some([4, 3]), day_timezone: Some(policy.day_timezone.clone()) };
+    let actual = owner.reserve_for_day(&policy, 1, Ok(12));
+    assert(actual == Err(BudgetError::Unavailable) && owner.reserved == 40 && owner.day == 11); // checks budget::ledger::owner_hold_rule as owner_reserve_day with check_owner_hold in owner_day_transition_preserves_open_liability
+}
+
+pub fn check_owner_settle() {
+    use cma_usage::budget::{OwnerBudget, TurnReservation};
+    let policy = example_policy();
+    let mut owner = OwnerBudget { day: 11, spent: 5, reserved: 40, token_units: Some([2, 3]), day_timezone: Some(policy.day_timezone.clone()) };
+    let turn = TurnReservation::new(policy, 100);
+    let actual = owner.settle_for_day(&turn, 12);
+    assert(actual == Ok(()) && owner.day == 12 && owner.reserved == 10 && owner.spent == 30); // checks budget::ledger::owner_settlement_rule as owner_settle_day with check_owner_settle in owner_day_transition_preserves_open_liability
+}
+
+pub fn check_turn_revalidation() {
+    use cma_usage::budget::{BudgetError, TurnReservation};
+    let policy = example_policy();
+    let mut turn = TurnReservation::new(policy, 100);
+    let mut next = example_policy();
+    next.input_token_units = 4;
+    let actual = turn.revalidate_limits(&next);
+    assert(actual == Err(BudgetError::Unavailable) && turn.reserved_units == 30); // checks budget::ledger::revalidated_turn_rule as revalidate_turn with check_turn_revalidation in turn_accounting_preserves_rates_liability_and_stop_order
+}
+
+pub fn check_owner_policy_limits() {
+    use cma_usage::budget::BudgetError;
+    let mut policy = example_policy();
+    policy.usage_timeout_seconds = 301;
+    let actual = policy.validate_limits();
+    assert(actual == Err(BudgetError::InvalidPolicy)); // checks budget::policy_limits_rule as owner_policy_limits with check_owner_policy_limits in owner_day_transition_preserves_open_liability
+}
+
+pub fn check_model_limits() {
+    use cma_usage::budget::{validate_model, BudgetError};
+    let actual = validate_model("sample", 1_048_577, true);
+    assert(actual == Err(BudgetError::InvalidPolicy)); // checks budget::request::valid_model_rule as request_model with check_model_limits in request_quotes_preserve_validation_order_and_token_units
+}
+
+pub fn check_fingerprint() {
+    use cma_usage::budget::valid_fingerprint;
+    let mut bytes = Vec::new();
+    bytes.push(b'G');
+    let is_digest = valid_fingerprint(bytes.as_slice());
+    assert(!is_digest); // checks budget::request::fingerprint_rule as request_fingerprint with check_fingerprint in request_quotes_preserve_validation_order_and_token_units
+}
+
+pub fn check_request_quote() {
+    use cma_usage::budget::{quote_validated, BudgetError, RequestModelPolicy};
+    let policy = example_policy();
+    let model = RequestModelPolicy { model: String::new(), input_overhead_tokens: 4 };
+    let actual = quote_validated(&model, &policy, "", 5, 0, "0123456789abcdefABCDEF01234567890123456789abcdefABCDEF0123456789");
+    assert(actual == Err(BudgetError::Unavailable)); // checks budget::request::request_quote_rule as request_quote with check_request_quote in request_quotes_preserve_validation_order_and_token_units
+}
+
+pub fn check_evaluate_policy() {
+    use cma_usage::budget::ClosureReason;
+    let mut ledger = sample_period();
+    let mut policy = endpoint_policy(String::new(), String::new());
+    policy.cloud = None;
+    let result = ledger.evaluate(&policy, 2, 40);
+    assert(result is Ok && result->Ok_0.entered@.len() == 1 && result->Ok_0.entered@[0].reason == ClosureReason::MeteringUnavailable && ledger.reserved == 3 && ledger.evaluated_at == 40); // checks budget::period::evaluation_rule as period_evaluate with check_evaluate_policy in platform_evaluation_preserves_closure_order_and_revision_fences
+}
+
+pub fn check_apply_evaluation() {
+    use cma_usage::budget::{apply_evaluation, ClosureReason};
+    let mut ledger = sample_period();
+    let result = apply_evaluation(&mut ledger, None, 40, 2);
+    assert(result.entered@.len() == 1 && result.entered@[0].reason == ClosureReason::MeteringUnavailable && ledger.evaluated_at == 40); // checks budget::period::applied_evaluation_rule as period_apply_evaluation with check_apply_evaluation in platform_evaluation_preserves_closure_order_and_revision_fences
+}
+
+pub fn check_evaluate_closures() {
+    use cma_usage::budget::{evaluate_closures, ClosureReason, SpendLevels};
+    let mut closures = Vec::new();
+    let result = evaluate_closures(&mut closures, 100, Some((83, SpendLevels { warning: 80, stop: 90, disposable: 83 })), 99, 2);
+    assert(result.entered@.len() == 2 && result.entered@[0].reason == ClosureReason::SpendWarning && result.entered@[1].reason == ClosureReason::SpendStop); // checks budget::period::evaluate_closures_rule as period_evaluate_closures with check_evaluate_closures in platform_evaluation_preserves_closure_order_and_revision_fences
+}
+
+pub fn check_evidence() {
+    use cma_usage::budget::evaluation_evidence;
+    let mut policy = endpoint_policy(String::new(), String::new());
+    policy.cloud = None;
+    let mut ledger = sample_period();
+    let result = evaluation_evidence(&mut ledger, &policy, 40);
+    assert(result.is_none()); // checks budget::period::evaluation_evidence_rule as period_eval_evidence with check_evidence in platform_evaluation_preserves_closure_order_and_revision_fences
+}
+
+pub fn check_lift_revision() {
+    use cma_usage::budget::{lift_allowed, Closure, ClosureReason};
+    let mut closures = Vec::new();
+    closures.push(Closure { reason: ClosureReason::SpendWarning, since: 20, settings_revision: 2, committed_at_entry: 80 });
+    let can_lift = lift_allowed(closures.as_slice(), ClosureReason::SpendWarning, 2, true);
+    assert(!can_lift); // checks budget::period::lift_allowed_rule as period_lift_revision with check_lift_revision in platform_evaluation_preserves_closure_order_and_revision_fences
+}
+
+pub fn check_transition() {
+    use cma_usage::budget::{transition, Closure, ClosureReason, Evaluation};
+    let mut closures = Vec::new();
+    closures.push(Closure { reason: ClosureReason::SpendWarning, since: 20, settings_revision: 2, committed_at_entry: 80 });
+    let mut changes = Evaluation { entered: Vec::new(), lifted: Vec::new() };
+    transition(&mut closures, ClosureReason::SpendWarning, false, true, true, (30, 2, 0), &mut changes);
+    assert(changes.lifted@.len() == 0 && closures@.len() == 1); // checks budget::period::transition_rule as period_transition with check_transition in platform_evaluation_preserves_closure_order_and_revision_fences
+}
+
+pub fn check_remove_closures() {
+    use cma_usage::budget::{remove_closures, Closure, ClosureReason};
+    let mut closures = Vec::new();
+    closures.push(Closure { reason: ClosureReason::SpendWarning, since: 20, settings_revision: 2, committed_at_entry: 80 });
+    closures.push(Closure { reason: ClosureReason::SpendStop, since: 21, settings_revision: 2, committed_at_entry: 83 });
+    remove_closures(&mut closures, ClosureReason::SpendWarning);
+    reveal_with_fuel(cma_usage::budget::retained_prefix, 4);
+    assert(closures@.len() == 1 && closures@[0].reason == ClosureReason::SpendStop); // checks budget::period::removed_closures_rule as period_remove_closures with check_remove_closures in platform_evaluation_preserves_closure_order_and_revision_fences
+}
+
+pub fn check_closure_exists() {
+    use cma_usage::budget::{closure_exists, Closure, ClosureReason};
+    let mut closures = Vec::new();
+    closures.push(Closure { reason: ClosureReason::SpendWarning, since: 20, settings_revision: 2, committed_at_entry: 80 });
+    let found = closure_exists(closures.as_slice(), ClosureReason::SpendStop);
+    assert(!found); // checks budget::period::closure_exists_rule as period_find_closure with check_closure_exists in platform_evaluation_preserves_closure_order_and_revision_fences
+}
+
 }

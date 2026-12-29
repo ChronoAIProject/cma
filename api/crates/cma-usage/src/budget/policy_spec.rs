@@ -24,4 +24,17 @@ pub open spec fn headroom_rule(
     }
 }
 
+pub open spec fn policy_limits_rule(policy: &BudgetPolicy, result: Result<(), BudgetError>) -> bool {
+    let exact: int = 9_007_199_254_740_991;
+    if 1 <= policy.turn_limit <= policy.owner_day_limit <= exact
+        && 1 <= policy.input_token_units <= exact && 1 <= policy.output_token_units <= exact
+        && 1 <= policy.max_unobserved_units < policy.turn_limit
+        && 1 <= policy.usage_timeout_seconds <= 300 && 1 <= policy.max_calls_per_turn <= u32::MAX
+    {
+        result == Ok(())
+    } else {
+        result == Err(BudgetError::InvalidPolicy)
+    }
+}
+
 }

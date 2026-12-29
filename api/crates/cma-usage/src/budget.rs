@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 #[cfg(not(verus_keep_ghost))]
-use crate::{AgentId, SubjectId};
+use crate::SubjectId;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -12,14 +12,12 @@ include!("budget/policy_spec.rs");
 
 mod ledger;
 #[cfg(verus_keep_ghost)]
-pub use ledger::tighten_turn_policy;
+include!("budget/ledger_exports_spec.rs");
 pub use ledger::OwnerBudget;
 pub use ledger::TurnReservation;
 #[cfg(not(verus_keep_ghost))]
 pub mod parent_certification;
-#[cfg(not(verus_keep_ghost))]
 mod request;
-#[cfg(not(verus_keep_ghost))]
 pub use request::{
     ModelRequest, RequestBudget, RequestHold, RequestModelPolicy, RequestScope, RequestUsage,
 };
@@ -47,9 +45,7 @@ mod controls_tests;
 mod request_rollout_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(not(verus_keep_ghost))]
 mod timezone;
-#[cfg(not(verus_keep_ghost))]
 pub use timezone::owner_day_timezones;
 
 /// Exact accounting units. Their valuation is configured privately by an operator.
@@ -70,31 +66,35 @@ pub struct BudgetPolicy {
 }
 
 impl BudgetPolicy {
-    #[cfg(not(verus_keep_ghost))]
+    // formal: core — Apply the numeric limits and resolve the configured IANA timezone through Jiff. | budget::BudgetPolicy::validate_limits
     pub fn validate(&self) -> Result<(), BudgetError> {
-        let values = [
-            self.owner_day_limit,
-            self.turn_limit,
-            self.input_token_units,
-            self.output_token_units,
-            self.max_unobserved_units,
-        ];
-        if values
-            .iter()
-            .any(|value| *value == 0 || *value > (1_u64 << 53) - 1)
+        self.validate_limits()?;
+        timezone::resolve(&self.day_timezone).ok_or(BudgetError::InvalidPolicy)?;
+        Ok(())
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures policy_limits_rule(self, result)))]
+    pub fn validate_limits(&self) -> Result<(), BudgetError> {
+        const MAX_EXACT: u64 = 9_007_199_254_740_991;
+        if self.owner_day_limit > MAX_EXACT
             || self.turn_limit > self.owner_day_limit
+            || self.input_token_units == 0
+            || self.input_token_units > MAX_EXACT
+            || self.output_token_units == 0
+            || self.output_token_units > MAX_EXACT
+            || self.max_unobserved_units == 0
             || self.max_unobserved_units >= self.turn_limit
-            || !(1..=300).contains(&self.usage_timeout_seconds)
+            || self.usage_timeout_seconds == 0
+            || self.usage_timeout_seconds > 300
             || self.max_calls_per_turn == 0
             || self.max_calls_per_turn > u64::from(u32::MAX)
-            || timezone::resolve(&self.day_timezone).is_none()
         {
             return Err(BudgetError::InvalidPolicy);
         }
         Ok(())
     }
 
-    #[cfg(not(verus_keep_ghost))]
+    // formal: blocked — Jiff zoned conversion and Time's calendar-to-day adapter.
     pub fn day(&self, now: u64) -> Result<u64, BudgetError> {
         let date = self.zoned(now)?.date();
         let month =
@@ -108,7 +108,7 @@ impl BudgetPolicy {
     }
 
     /// The start of the next accounting day, as seconds since the Unix epoch.
-    #[cfg(not(verus_keep_ghost))]
+    // formal: blocked — Jiff timezone gaps and transition lookup.
     pub fn next_reset_at(&self, now: u64) -> Result<u64, BudgetError> {
         let current = self.zoned(now)?;
         let zone = current.time_zone();
@@ -130,7 +130,7 @@ impl BudgetPolicy {
         u64::try_from(reset.as_second()).map_err(|_| BudgetError::Unavailable)
     }
 
-    #[cfg(not(verus_keep_ghost))]
+    // formal: blocked — Jiff timezone lookup and timestamp range.
     fn zoned(&self, now: u64) -> Result<jiff::Zoned, BudgetError> {
         let zone = timezone::resolve(&self.day_timezone).ok_or(BudgetError::Unavailable)?;
         Ok(

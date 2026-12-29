@@ -207,6 +207,10 @@ pub open spec fn closure_present(ledger: &PlatformPeriodLedger, reason: ClosureR
     result <==> super::spend::has_closure(ledger.closures@, reason, ledger.closures@.len() as int)
 }
 
+pub open spec fn closure_exists_rule(closures: Seq<Closure>, reason: ClosureReason, result: bool) -> bool {
+    result <==> super::spend::has_closure(closures, reason, closures.len() as int)
+}
+
 pub open spec fn usable_spend(
     ledger: &PlatformPeriodLedger, policy: &PlatformBudgetPolicy, now: u64, end: u64, amount: u64,
 ) -> bool {
@@ -322,5 +326,156 @@ pub open spec fn admission_rule(
         }
 }
 
+
+
+pub open spec fn evaluation_evidence_rule(
+    ledger: &PlatformPeriodLedger, policy: &PlatformBudgetPolicy, now: u64,
+    end: u64, evidence: Option<(u64, SpendLevels)>,
+) -> bool {
+    let valid_end = exists|end: u64| #[trigger] adoptable_end(ledger, policy, end);
+    &&& if valid_end { adoptable_end(ledger, policy, end) } else { end == ledger.period_end }
+    &&& evidence == expected_cloud_evidence(ledger, policy, now, end)
+}
+
+pub open spec fn expected_cloud_evidence(
+    ledger: &PlatformPeriodLedger, policy: &PlatformBudgetPolicy, now: u64, end: u64,
+) -> Option<(u64, SpendLevels)> {
+    let warning = policy.period_cap as int * policy.warning_percent as int / 100;
+    let stop = policy.period_cap as int * policy.stop_percent as int / 100;
+    let disposable = stop - policy.protected_reserve - policy.lag_allowance;
+    if let Some(cloud) = projected_cloud(policy, ledger, now) {
+        let total = ledger.spent as int + ledger.reserved + ledger.adjustments + cloud;
+        if adoptable_end(ledger, policy, end) && total <= i64::MAX
+            && 0 < disposable && warning <= u64::MAX && stop <= u64::MAX
+        {
+            Some((total as u64, SpendLevels {
+                warning: warning as u64, stop: stop as u64, disposable: disposable as u64,
+            }))
+        } else {
+            None
+        }
+    } else {
+        None
+    }
+}
+
+pub open spec fn has_lift_revision(
+    closures: Seq<Closure>, reason: ClosureReason, revision: u64, strict: bool, end: int,
+) -> bool {
+    exists|index: int| 0 <= index < end && (#[trigger] closures[index]).reason == reason
+        && (if strict { closures[index].settings_revision < revision }
+               else { closures[index].settings_revision <= revision })
+}
+
+pub open spec fn lift_allowed_rule(
+    closures: Seq<Closure>, reason: ClosureReason, revision: u64, strict: bool, result: bool,
+) -> bool {
+    result <==> has_lift_revision(closures, reason, revision, strict, closures.len() as int)
+}
+
+pub open spec fn without_reason(closures: Seq<Closure>, reason: ClosureReason) -> Seq<Closure> {
+    retained_prefix(closures, reason, closures.len())
+}
+
+pub open spec fn retained_prefix(closures: Seq<Closure>, reason: ClosureReason, end: nat) -> Seq<Closure>
+    decreases end,
+{
+    if end == 0 {
+        seq![]
+    } else {
+        let prefix = retained_prefix(closures, reason, (end - 1) as nat);
+        let entry = closures[end - 1];
+        if entry.reason == reason { prefix } else { prefix.push(entry) }
+    }
+}
+
+pub open spec fn removed_closures_rule(prior: Seq<Closure>, current: Seq<Closure>, reason: ClosureReason) -> bool {
+    current =~= without_reason(prior, reason)
+}
+
+pub open spec fn transition_effect(
+    closures: Seq<Closure>, reason: ClosureReason, enter: bool, lift: bool, strict: bool,
+    evidence: (u64, u64, u64),
+) -> (Seq<Closure>, Seq<Closure>, Seq<ClosureReason>) {
+    let active = super::spend::has_closure(closures, reason, closures.len() as int);
+    if !active && enter {
+        let entry = closure_evidence(reason, evidence.0, evidence.1, evidence.2);
+        (closures.push(entry), seq![entry], seq![])
+    } else if active && lift && has_lift_revision(closures, reason, evidence.1, strict, closures.len() as int) {
+        (without_reason(closures, reason), seq![], seq![reason])
+    } else {
+        (closures, seq![], seq![])
+    }
+}
+
+pub open spec fn transition_rule(
+    prior: Seq<Closure>, current: Seq<Closure>, reason: ClosureReason, enter: bool, lift: bool,
+    strict: bool, evidence: (u64, u64, u64), previous: &Evaluation, result: &Evaluation,
+) -> bool {
+    let (retained, entered, lifted) = transition_effect(prior, reason, enter, lift, strict, evidence);
+    &&& current =~= retained
+    &&& result.entered@ =~= previous.entered@ + entered
+    &&& result.lifted@ =~= previous.lifted@ + lifted
+}
+
+pub open spec fn evaluate_closures_rule(
+    prior: Seq<Closure>, current: Seq<Closure>, end: u64,
+    evidence: Option<(u64, SpendLevels)>, now: u64, revision: u64, result: Evaluation,
+) -> bool {
+    let fault = evidence.is_none() || now >= end;
+    let committed = if let Some((amount, _)) = evidence { amount } else { 0 };
+    let facts = (now, revision, committed);
+    let (metered, meter_entries, meter_lifts) =
+        transition_effect(prior, ClosureReason::MeteringUnavailable, fault, !fault, false, facts);
+    if let Some((_, levels)) = evidence {
+        let (warned, warning_entries, warning_lifts) =
+            transition_effect(metered, ClosureReason::SpendWarning,
+                committed >= levels.warning, committed < levels.warning, true, facts);
+        let (stopped, stop_entries, stop_lifts) =
+            transition_effect(warned, ClosureReason::SpendStop,
+                committed >= levels.disposable, committed < levels.disposable, true, facts);
+        &&& current =~= stopped
+        &&& result.entered@ =~= meter_entries + warning_entries + stop_entries
+        &&& result.lifted@ =~= meter_lifts + warning_lifts + stop_lifts
+    } else {
+        &&& current =~= metered
+        &&& result.entered@ =~= meter_entries
+        &&& result.lifted@ =~= meter_lifts
+    }
+}
+
+pub open spec fn applied_evaluation_rule(
+    prior: &PlatformPeriodLedger, current: &PlatformPeriodLedger, evidence: Option<(u64, SpendLevels)>,
+    now: u64, revision: u64, result: Evaluation,
+) -> bool {
+    &&& current.period_start == prior.period_start && current.period_end == prior.period_end
+    &&& current.revision == prior.revision && current.adjustments == prior.adjustments
+    &&& current.cloud == prior.cloud && current.spent == prior.spent && current.reserved == prior.reserved
+    &&& current.evaluated_at == now
+    &&& current.settings_revision >= prior.settings_revision && current.settings_revision >= revision
+    &&& (current.settings_revision == prior.settings_revision || current.settings_revision == revision)
+    &&& evaluate_closures_rule(prior.closures@, current.closures@, prior.period_end, evidence, now, revision, result)
+}
+
+pub open spec fn evaluation_rule(
+    prior: &PlatformPeriodLedger, current: &PlatformPeriodLedger, policy: &PlatformBudgetPolicy,
+    revision: u64, now: u64, result: Result<Evaluation, BudgetError>,
+) -> bool {
+    &&& current.period_start == prior.period_start && current.revision == prior.revision
+    &&& current.spent == prior.spent && current.reserved == prior.reserved
+    &&& current.adjustments == prior.adjustments && current.cloud == prior.cloud
+    &&& current.evaluated_at == now
+    &&& current.settings_revision >= prior.settings_revision && current.settings_revision >= revision
+    &&& (current.settings_revision == prior.settings_revision || current.settings_revision == revision)
+    &&& match result {
+        Ok(evaluation) => {
+            let evidence = expected_cloud_evidence(prior, policy, now, current.period_end);
+            &&& evaluation_evidence_rule(prior, policy, now, current.period_end, evidence)
+            &&& evaluate_closures_rule(prior.closures@, current.closures@, current.period_end,
+                evidence, now, revision, evaluation)
+        },
+        Err(_) => false,
+    }
+}
 
 }

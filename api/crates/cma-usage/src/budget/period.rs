@@ -236,69 +236,15 @@ impl PlatformPeriodLedger {
     /// Re-evaluate time-driven transitions. Entering is monotonic; a spend
     /// closure lifts only under a strictly newer settings revision, while
     /// `MeteringUnavailable` lifts as soon as its cause clears.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result.is_ok(), evaluation_rule(old(self), final(self), policy, settings_revision, now, result)))]
     pub fn evaluate(
         &mut self,
         policy: &PlatformBudgetPolicy,
         settings_revision: u64,
         now: u64,
     ) -> Result<Evaluation, BudgetError> {
-        let mut evaluation = Evaluation::default();
-        let period = adopt_period(self, policy);
-        let committed = period
-            .and_then(|()| self.committed(policy, now))
-            .and_then(|committed| policy.levels().map(|levels| (committed, levels)));
-        let fault = committed.is_err() || now >= self.period_end;
-        let evidence = committed.map(|(committed, _)| committed).unwrap_or(0);
-        self.transition(
-            ClosureReason::MeteringUnavailable,
-            fault,
-            !fault,
-            (now, settings_revision, evidence),
-            &mut evaluation,
-        );
-        if let Ok((committed, levels)) = committed {
-            for (reason, level) in [
-                (ClosureReason::SpendWarning, levels.warning),
-                (ClosureReason::SpendStop, levels.disposable),
-            ] {
-                let newer = self.closures.iter().any(|closure| {
-                    closure.reason == reason && settings_revision > closure.settings_revision
-                });
-                self.transition(
-                    reason,
-                    committed >= level,
-                    newer && committed < level,
-                    (now, settings_revision, committed),
-                    &mut evaluation,
-                );
-            }
-        }
-        self.settings_revision = self.settings_revision.max(settings_revision);
-        self.evaluated_at = now;
-        Ok(evaluation)
-    }
-
-    fn transition(
-        &mut self,
-        reason: ClosureReason,
-        enter: bool,
-        lift: bool,
-        (now, settings_revision, committed): (u64, u64, u64),
-        evaluation: &mut Evaluation,
-    ) {
-        if contains_closure(self, reason) {
-            let revision_allows = self.closures.iter().any(|closure| {
-                closure.reason == reason && settings_revision >= closure.settings_revision
-            });
-            if lift && revision_allows {
-                self.closures.retain(|closure| closure.reason != reason);
-                evaluation.lifted.push(reason);
-            }
-        } else if enter {
-            let entered = closure(reason, now, settings_revision, committed);
-            self.closures.push(entered.clone());
-            evaluation.entered.push(entered);
-        }
+        let evidence = evaluation_evidence(self, policy, now);
+        Ok(apply_evaluation(self, evidence, now, settings_revision))
     }
 
     /// A later observation supersedes an earlier one for the admission figure.
@@ -560,17 +506,188 @@ pub fn apply_admission(
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures closure_present(ledger, reason, result)))]
 pub fn contains_closure(ledger: &PlatformPeriodLedger, reason: ClosureReason) -> bool {
+    closure_exists(&ledger.closures, reason)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    evaluation_evidence_rule(old(ledger), policy, now, final(ledger).period_end, result),
+    same_period_context(old(ledger), final(ledger)),
+    final(ledger).spent == old(ledger).spent,
+    final(ledger).reserved == old(ledger).reserved,
+))]
+pub fn evaluation_evidence(
+    ledger: &mut PlatformPeriodLedger,
+    policy: &PlatformBudgetPolicy,
+    now: u64,
+) -> Option<(u64, SpendLevels)> {
+    adopt_period(ledger, policy).ok()?;
+    let committed = ledger.committed(policy, now).ok()?;
+    let levels = policy.levels().ok()?;
+    Some((committed, levels))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    applied_evaluation_rule(old(ledger), final(ledger), evidence, now, revision, result)
+))]
+pub fn apply_evaluation(
+    ledger: &mut PlatformPeriodLedger,
+    evidence: Option<(u64, SpendLevels)>,
+    now: u64,
+    revision: u64,
+) -> Evaluation {
+    let evaluation = evaluate_closures(
+        &mut ledger.closures,
+        ledger.period_end,
+        evidence,
+        now,
+        revision,
+    );
+    ledger.settings_revision = ledger.settings_revision.max(revision);
+    ledger.evaluated_at = now;
+    evaluation
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    evaluate_closures_rule(old(closures)@, final(closures)@, end, evidence, now, revision, result)
+))]
+pub fn evaluate_closures(
+    closures: &mut Vec<Closure>,
+    end: u64,
+    evidence: Option<(u64, SpendLevels)>,
+    now: u64,
+    revision: u64,
+) -> Evaluation {
+    let mut evaluation = Evaluation {
+        entered: Vec::new(),
+        lifted: Vec::new(),
+    };
+    let fault = evidence.is_none() || now >= end;
+    let committed = match evidence {
+        Some((units, _)) => units,
+        None => 0,
+    };
+    transition(
+        closures,
+        ClosureReason::MeteringUnavailable,
+        fault,
+        !fault,
+        false,
+        (now, revision, committed),
+        &mut evaluation,
+    );
+    if let Some((_, levels)) = evidence {
+        transition(
+            closures,
+            ClosureReason::SpendWarning,
+            committed >= levels.warning,
+            committed < levels.warning,
+            true,
+            (now, revision, committed),
+            &mut evaluation,
+        );
+        transition(
+            closures,
+            ClosureReason::SpendStop,
+            committed >= levels.disposable,
+            committed < levels.disposable,
+            true,
+            (now, revision, committed),
+            &mut evaluation,
+        );
+    }
+    evaluation
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    ensures transition_rule(old(closures)@, final(closures)@, reason, enter, lift, strict,
+        (now, revision, committed), old(evaluation), final(evaluation))
+))]
+pub fn transition(
+    closures: &mut Vec<Closure>,
+    reason: ClosureReason,
+    enter: bool,
+    lift: bool,
+    strict: bool,
+    (now, revision, committed): (u64, u64, u64),
+    evaluation: &mut Evaluation,
+) {
+    if closure_exists(closures, reason) {
+        if lift && lift_allowed(closures, reason, revision, strict) {
+            remove_closures(closures, reason);
+            evaluation.lifted.push(reason);
+        }
+    } else if enter {
+        let entered = closure(reason, now, revision, committed);
+        closures.push(entered.clone());
+        evaluation.entered.push(entered);
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    closure_exists_rule(closures@, reason, result)
+))]
+pub fn closure_exists(closures: &[Closure], reason: ClosureReason) -> bool {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
-        invariant index <= ledger.closures.len(),
-            !super::spend::has_closure(ledger.closures@, reason, index as int),
-        decreases ledger.closures.len() - index
+        invariant index <= closures.len(),
+            !super::spend::has_closure(closures@, reason, index as int),
+        decreases closures.len() - index
     ))]
-    while index < ledger.closures.len() {
-        if same_reason(ledger.closures[index].reason, reason) {
+    while index < closures.len() {
+        if same_reason(closures[index].reason, reason) {
             return true;
         }
         index += 1;
     }
     false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lift_allowed_rule(closures@, reason, revision, strict, result)))]
+pub fn lift_allowed(
+    closures: &[Closure],
+    reason: ClosureReason,
+    revision: u64,
+    strict: bool,
+) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= closures.len(),
+            !has_lift_revision(closures@, reason, revision, strict, index as int),
+        decreases closures.len() - index
+    ))]
+    while index < closures.len() {
+        let existing = &closures[index];
+        if same_reason(existing.reason, reason)
+            && (revision > existing.settings_revision
+                || (!strict && revision == existing.settings_revision))
+        {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(ensures removed_closures_rule(old(closures)@, final(closures)@, reason)))]
+pub fn remove_closures(closures: &mut Vec<Closure>, reason: ClosureReason) {
+    let mut read = 0;
+    let mut write = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant write <= read <= closures.len(), closures.len() == old(closures)@.len(),
+            closures@.take(write as int) =~= retained_prefix(old(closures)@, reason, read as nat),
+            forall|index: int| read <= index < closures.len() ==>
+                #[trigger] closures@[index] == old(closures)@[index],
+        decreases closures.len() - read
+    ))]
+    while read < closures.len() {
+        if !same_reason(closures[read].reason, reason) {
+            if write != read {
+                let kept = closures[read].clone();
+                closures[write] = kept;
+            }
+            write += 1;
+        }
+        read += 1;
+    }
+    closures.truncate(write);
 }
