@@ -52,11 +52,13 @@ impl ActivityRecord {
         }
     }
 
+    // formal: no decision — Replace only the actor with the supplied subject.
     pub fn by(mut self, actor: SubjectId) -> Self {
         self.actor = Some(actor);
         self
     }
 
+    // formal: no decision — Replace only the target with the supplied value.
     pub fn on(mut self, target: ActivityTarget) -> Self {
         self.target = Some(target);
         self

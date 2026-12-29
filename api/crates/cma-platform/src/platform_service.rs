@@ -63,6 +63,7 @@ pub struct PlatformSettingsService {
 }
 
 impl PlatformSettingsService {
+    // formal: no decision — Bind the supplied stores and use the fixed initial settings of the service.
     pub fn new(store: Arc<dyn PlatformSettingsStore>, activity: Arc<ActivityService>) -> Self {
         Self {
             store,
@@ -77,6 +78,7 @@ impl PlatformSettingsService {
         }
     }
 
+    // formal: no decision — Replace only the serving process's relay default with the supplied limit.
     pub fn with_ordinary_relay_default(mut self, limit: u16) -> Self {
         self.ordinary_relay_default = limit;
         self
@@ -87,6 +89,7 @@ impl PlatformSettingsService {
         self.ordinary_relay_default
     }
 
+    // formal: no decision — Store the supplied limits as the runtime limits.
     pub fn with_runtime_limits(mut self, limits: RuntimeLimits) -> Self {
         self.runtime_limits = Some(limits);
         self
@@ -98,6 +101,7 @@ impl PlatformSettingsService {
     }
 
     /// Enable only after compatible serving and rollback readers are established.
+    // formal: no decision — Store the supplied model-budget rollout flag.
     pub fn with_model_budget_writes_enabled(mut self, enabled: bool) -> Self {
         self.model_budget_writes_enabled = enabled;
         self
@@ -109,6 +113,7 @@ impl PlatformSettingsService {
     }
 
     /// Request policy needs its own compatible rollback reader after the foundation.
+    // formal: no decision — Store the supplied model-request rollout flag.
     pub fn with_model_request_budget_writes_enabled(mut self, enabled: bool) -> Self {
         self.model_request_budget_writes_enabled = enabled;
         self
@@ -119,6 +124,7 @@ impl PlatformSettingsService {
     }
 
     /// Cloud spend fields need a later reader baseline than the foundation.
+    // formal: no decision — Store the supplied cloud-spend rollout flag.
     pub fn with_platform_spend_writes_enabled(mut self, enabled: bool) -> Self {
         self.platform_spend_writes_enabled = enabled;
         self
@@ -128,6 +134,7 @@ impl PlatformSettingsService {
         self.model_budget_writes_enabled && self.platform_spend_writes_enabled
     }
 
+    // formal: no decision — Store the supplied owner time-zone catalogue flag.
     pub fn with_owner_day_timezone_catalog_enabled(mut self, enabled: bool) -> Self {
         self.owner_day_timezone_catalog_enabled = enabled;
         self

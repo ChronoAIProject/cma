@@ -35,6 +35,7 @@ impl RuntimeSwitchService {
         }
     }
 
+    // formal: no decision — Store the supplied runtime switch write flag.
     pub fn with_writes_enabled(mut self, enabled: bool) -> Self {
         self.writes_enabled = enabled;
         self
