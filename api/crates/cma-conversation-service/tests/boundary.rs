@@ -195,6 +195,22 @@ async fn reconciliation_uses_confirmed_fold_age_and_bounded_failure_backoff() {
 }
 
 #[test]
+fn retry_plan_keeps_existing_entries_at_capacity() {
+    use cma_conversation_service::retry_after_invalidation;
+
+    let new = retry_after_invalidation(true, None, 4095);
+    assert_eq!((new.remember, new.delay_ms), (Some(1), 250));
+    let full = retry_after_invalidation(true, None, 4096);
+    assert_eq!((full.remember, full.delay_ms), (None, 250));
+    let retained = retry_after_invalidation(true, Some(5), 4096);
+    assert_eq!((retained.remember, retained.delay_ms), (Some(6), 5000));
+    let capped = retry_after_invalidation(true, Some(u32::MAX), 4096);
+    assert_eq!((capped.remember, capped.delay_ms), (Some(6), 5000));
+    let disabled = retry_after_invalidation(false, Some(4), 4095);
+    assert_eq!((disabled.remember, disabled.delay_ms), (None, 0));
+}
+
+#[test]
 fn media_claim_keeps_original_attachment_identity() {
     use cma_conversation_service::media_continuations::{
         protocol::{MediaArtifactClaim, MediaContinuationKind},

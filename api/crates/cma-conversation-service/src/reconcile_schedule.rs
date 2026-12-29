@@ -1,10 +1,10 @@
 //! Bounded process-local pacing, never durable authority or completion evidence.
+use crate::reconcile_retry::{retry_after_invalidation, MAX_DEFERRED};
 use layer2_core::ids::AgentCommandId;
 use std::collections::HashMap;
 use std::time::Duration;
 use tokio::time::Instant;
 
-pub const MAX_DEFERRED: usize = 4_096;
 pub const RECONCILE_AUDIT_INTERVAL: Duration = Duration::from_secs(300);
 const STREAMING_RECHECK: Duration = Duration::from_secs(5);
 
@@ -51,20 +51,16 @@ impl ReconcileSchedule {
         }
     }
 
+    // formal: open — Read and update the process-local HashMap; apply the proved retry plan only after invalidating the confirmed fold. | reconcile_retry::retry_after_invalidation
     pub fn failed(&mut self, id: &AgentCommandId, now: Instant) -> Duration {
         // A failed audit must be retried even if a previous fold is recent.
         self.last_fold.remove(id);
-        if !self.enabled {
-            return Duration::ZERO;
-        }
-        let failures = self
-            .failures
-            .get(id)
-            .map_or(1, |(count, _)| count.saturating_add(1).min(6));
-        if self.failures.len() < MAX_DEFERRED || self.failures.contains_key(id) {
+        let previous = self.failures.get(id).map(|(count, _)| *count);
+        let retry = retry_after_invalidation(self.enabled, previous, self.failures.len());
+        if let Some(failures) = retry.remember {
             self.failures.insert(id.clone(), (failures, now));
         }
-        Duration::from_millis((250_u64 << (failures - 1)).min(5_000))
+        Duration::from_millis(retry.delay_ms)
     }
 }
 
