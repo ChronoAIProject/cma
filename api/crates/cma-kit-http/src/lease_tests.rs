@@ -36,7 +36,7 @@ impl Charge for Store {
 async fn demand(table: &LeaseTable, key: &str, arrivals: u32) {
     let entry = table.entry(key).unwrap();
     let mut lease = entry.lock().await;
-    lease.window.previous_arrivals = arrivals;
+    lease.previous_arrivals = arrivals;
 }
 
 #[tokio::test(start_paused = true)]

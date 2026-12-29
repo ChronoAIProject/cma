@@ -582,7 +582,7 @@ async fn marketplace_visibility_and_draft_controls_are_enforced() {
                 ProfileVisibility::Public,
                 T3.into(),
                 bounds(),
-                &["SECRET".into()],
+                &PublicValueTestScanner(["SECRET".into()]),
             )
             .await,
         Err(MarketplaceError::PublicValues(_))
