@@ -13,6 +13,8 @@ pub(super) struct Remote {
     pub partial_binding: bool,
     pub enabled: bool,
     pub key_expiries: Option<(String, String)>,
+    pub returned_record_id: Option<String>,
+    pub extra_attached_route: Option<String>,
 }
 impl Remote {
     fn visit(&mut self, step: &'static str, after: bool) -> Result<(), BotError> {
@@ -136,7 +138,10 @@ impl BotExternal for External {
         let observation = BotChannelObservation {
             channel: BotChannel {
                 channel_id: uuid::Uuid::new_v4().to_string(),
-                record_id: bot.record_id.clone(),
+                record_id: remote
+                    .returned_record_id
+                    .clone()
+                    .unwrap_or_else(|| bot.record_id.clone()),
                 version: 1,
                 binding_id: "binding".into(),
                 level: "l2".into(),
@@ -188,6 +193,9 @@ impl BotExternal for External {
         next.agent_key_hash = keys.agent_key_hash.clone().unwrap();
         next.route_key_id = keys.route_key_id.clone().unwrap_or_default();
         next.route_ids = bot.resources.route_id.iter().cloned().collect();
+        if let Some(extra) = &remote.extra_attached_route {
+            next.route_ids.push(extra.clone());
+        }
         remote.provider_hash = Some(next.agent_key_hash.clone());
         if std::mem::take(&mut remote.partial_binding) {
             return Err(BotError::Unavailable);

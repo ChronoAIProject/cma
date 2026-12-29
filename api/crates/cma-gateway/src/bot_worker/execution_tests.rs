@@ -86,6 +86,33 @@ async fn minted_credentials_retain_the_first_expiring_key() {
 }
 
 #[tokio::test]
+async fn creation_refuses_foreign_channel_and_unrequested_attached_routes() {
+    for (record, route) in [(Some("other-record"), None), (None, Some("other-route"))] {
+        let f = Fixture::new().await;
+        {
+            let mut remote = f.external.0.lock().unwrap();
+            remote.returned_record_id = record.map(str::to_owned);
+            remote.extra_attached_route = route.map(str::to_owned);
+        }
+        assert_eq!(f.worker.run(&f.bot_id).await, Err(BotError::Unavailable));
+        let bot = f.bot().await;
+        assert!(matches!(bot.state, BotState::Failed { .. }));
+        let work = bot.work.unwrap();
+        assert_eq!(work.operation, BotOperation::Cleanup);
+        assert_eq!(work.step, "cleanup_pending");
+        let remote = f.external.0.lock().unwrap();
+        assert_eq!(
+            remote.calls.iter().any(|call| call == "set_callback"),
+            record.is_none()
+        );
+        assert_eq!(
+            remote.calls.iter().any(|call| call == "configure_enabled"),
+            route.is_some()
+        );
+    }
+}
+
+#[tokio::test]
 async fn scheduled_renewal_preserves_disabled_state_and_does_not_rotate_fresh_keys() {
     let f = Fixture::new().await;
     f.worker.run_due(&f.bot_id).await.unwrap();
