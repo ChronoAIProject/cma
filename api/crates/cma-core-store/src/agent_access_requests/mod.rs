@@ -115,26 +115,47 @@ impl AgentAccessProgress {
         delivered_generation(self.delivered_conversation_generation, legacy)
     }
 
-    // formal: blocked — Keep established progress and require the immutable fields to match exactly. | layer2_core runtime, credential and command values | Whole-value equality uses legacy opaque types. | agent_access_requests::access_request_progress_keeps_legacy_generation_and_existing_evidence
+    // formal: core — Preserve immutable and previously recorded progress. | legacy typed progress | Compare each retained value against its same field and pass the observations in field order. | agent_access_requests::record_checks::retains_progress
     pub fn extends(&self, previous: &Self) -> bool {
-        self.renewed_from == previous.renewed_from
-            && (previous.notification_intent.is_none()
-                || self.notification_intent == previous.notification_intent)
-            && (previous.hot_update.is_none() || self.hot_update == previous.hot_update)
-            && self.sandbox_operation_fence == previous.sandbox_operation_fence
-            && (previous.pause_operation_id.is_none()
-                || self.pause_operation_id == previous.pause_operation_id)
-            && (previous.grant_generation_floor.is_none()
-                || self.grant_generation_floor == previous.grant_generation_floor)
-            && (previous.revive_operation_id.is_none()
-                || self.revive_operation_id == previous.revive_operation_id)
-            && (previous.delivered_credential.is_none()
-                || self.delivered_credential == previous.delivered_credential)
-            && (previous.delivered_runtime.is_none()
-                || self.delivered_runtime == previous.delivered_runtime)
-            && self.delivered_conversation_generation == previous.delivered_conversation_generation
-            && (previous.notification_command_id.is_none()
-                || self.notification_command_id == previous.notification_command_id)
+        record_checks::retains_progress(record_checks::ProgressMatches {
+            renewed_from: self.renewed_from == previous.renewed_from,
+            sandbox_operation_fence: self.sandbox_operation_fence
+                == previous.sandbox_operation_fence,
+            delivered_conversation_generation: self.delivered_conversation_generation
+                == previous.delivered_conversation_generation,
+            notification_intent: previous
+                .notification_intent
+                .as_ref()
+                .map(|value| self.notification_intent.as_ref() == Some(value)),
+            hot_update: previous
+                .hot_update
+                .as_ref()
+                .map(|value| self.hot_update.as_ref() == Some(value)),
+            pause_operation_id: previous
+                .pause_operation_id
+                .as_ref()
+                .map(|value| self.pause_operation_id.as_ref() == Some(value)),
+            grant_generation_floor: previous
+                .grant_generation_floor
+                .as_ref()
+                .map(|value| self.grant_generation_floor.as_ref() == Some(value)),
+            revive_operation_id: previous
+                .revive_operation_id
+                .as_ref()
+                .map(|value| self.revive_operation_id.as_ref() == Some(value)),
+            delivered_credential: previous
+                .delivered_credential
+                .as_ref()
+                .map(|value| self.delivered_credential.as_ref() == Some(value)),
+            delivered_runtime: previous
+                .delivered_runtime
+                .as_ref()
+                .map(|value| self.delivered_runtime.as_ref() == Some(value)),
+            notification_command_id: previous
+                .notification_command_id
+                .as_ref()
+                .map(|value| self.notification_command_id.as_ref() == Some(value)),
+        })
     }
 }
 
@@ -148,9 +169,13 @@ pub enum AgentAccessScopeMode {
     },
 }
 impl AgentAccessScopeMode {
-    // formal: blocked — Omit the stored scope mode only for Additive. | layer2_core ServiceId | The legacy vector element in the other variant has no verified import. | agent_access_requests::access_request_record_preserves_the_exact_previous_document_and_view
+    // formal: core — Omit the stored scope mode only for Additive. | layer2_core ServiceId | Supply the payload of the replacement variant as a borrowed slice. | agent_access_requests::record_checks::is_additive_scope
     fn is_additive(&self) -> bool {
-        matches!(self, Self::Additive)
+        let replacement = match self {
+            Self::Additive => None,
+            Self::Replace { expected_services } => Some(expected_services.as_slice()),
+        };
+        record_checks::is_additive_scope(replacement)
     }
 }
 
@@ -196,12 +221,13 @@ impl AgentAccessRecord {
         }
     }
 
-    // formal: blocked — Return the exact approved scope or the existing conflict. | layer2_core ServiceId | The returned slice contains legacy IDs. | agent_access_requests::access_request_document_refuses_inconsistent_phase_evidence
+    // formal: core — Return the original approved scope or the existing conflict. | layer2_core ServiceId | Borrow the services only from a stored approval. | agent_access_requests::record_checks::require_approved
     pub fn approved_services(&self) -> Result<&[ServiceId], AgentAccessError> {
-        match &self.decision {
-            Some(AgentAccessDecision::Approved { services, .. }) => Ok(services),
-            _ => Err(AgentAccessError::Conflict),
-        }
+        let approved = match &self.decision {
+            Some(AgentAccessDecision::Approved { services, .. }) => Some(services.as_slice()),
+            _ => None,
+        };
+        record_checks::require_approved(approved, AgentAccessError::Conflict)
     }
 
     // formal: blocked — Project the exact approved connection. | layer2_core ServiceConnectionSelection | The return type is a legacy domain value. | agent_access_requests::access_request_record_preserves_the_exact_previous_document_and_view
@@ -226,17 +252,24 @@ impl AgentAccessRecord {
     fn validate(&self) -> Result<(), AgentAccessError> {
         self.proposal.validate()?;
         let identity = &self.requester;
-        if self.revision == 0
-            || self.id != request_id(identity, &self.proposal.request_key)?
-            || self.proposal.retry_of.as_deref() == Some(&self.id)
-            || self.body_sha256 != digest(&self.proposal)?
-            || identity.agent_id != identity.creation.agent_id
-            || identity.sandbox_id != identity.creation.sandbox_id
-            || identity.conversation.is_empty()
-            || identity.conversation.len() > 512
-            || identity.conversation.chars().any(char::is_control)
-            || self.created_at.is_empty()
-            || self.updated_at.is_empty()
+        if !record_checks::record_revision_is_valid(self.revision)
+            || !record_checks::stored_identity_is_valid(
+                &self.id,
+                &request_id(identity, &self.proposal.request_key)?,
+                self.proposal.retry_of.as_deref(),
+            )
+            || !record_checks::header_evidence_is_valid(
+                record_checks::HeaderIdentity {
+                    body_digest: &self.body_sha256,
+                    expected_digest: &digest(&self.proposal)?,
+                    agent: identity.agent_id.as_str(),
+                    creation_agent: identity.creation.agent_id.as_str(),
+                    sandbox: identity.sandbox_id.as_str(),
+                    creation_sandbox: identity.creation.sandbox_id.as_str(),
+                },
+                identity.conversation.as_bytes(),
+                (&self.created_at, &self.updated_at),
+            )
             || !decision_is_valid(
                 self.phase,
                 match self.decision {
@@ -268,40 +301,32 @@ impl AgentAccessRecord {
                     notification: self.progress.notification_command_id.is_some(),
                 },
             )
-            || self
-                .progress
-                .delivered_conversation_generation
-                .is_some_and(|generation| {
-                    generation == 0 || self.progress.delivered_runtime.is_none()
-                })
+            || !record_checks::delivered_runtime_is_valid(
+                self.progress.delivered_conversation_generation,
+                self.progress.delivered_runtime.is_some(),
+            )
             || self
                 .progress
                 .notification_intent
                 .as_ref()
                 .is_some_and(|intent| {
-                    self.progress.hot_update.is_none()
-                        || !matches!(
-                            self.phase,
-                            AgentAccessPhase::Notifying
-                                | AgentAccessPhase::Succeeded
-                                | AgentAccessPhase::Failed
-                        )
-                        || !notification_history_is_valid(
-                            intent.attempt,
-                            intent.agent_revision,
-                            intent.target_turn,
-                            intent.previous_commands.len(),
-                        )
-                        || intent.previous_commands.iter().any(|id| {
-                            id.as_str().is_empty()
-                                || Some(id) == self.progress.notification_command_id.as_ref()
-                        })
-                        || intent
-                            .previous_commands
-                            .iter()
-                            .collect::<std::collections::BTreeSet<_>>()
-                            .len()
-                            != intent.previous_commands.len()
+                    !record_checks::notification_is_valid_for_phase(
+                        self.phase,
+                        self.progress.hot_update.is_some(),
+                    ) || !notification_history_is_valid(
+                        intent.attempt,
+                        intent.agent_revision,
+                        intent.target_turn,
+                        intent.previous_commands.len(),
+                    ) || intent.previous_commands.iter().any(|id| {
+                        id.as_str().is_empty()
+                            || Some(id) == self.progress.notification_command_id.as_ref()
+                    }) || intent
+                        .previous_commands
+                        .iter()
+                        .collect::<std::collections::BTreeSet<_>>()
+                        .len()
+                        != intent.previous_commands.len()
                 })
             || !record_checks::runtime_custody_is_valid(
                 self.phase,
@@ -410,30 +435,13 @@ pub fn digest(value: &impl Serialize) -> Result<String, AgentAccessError> {
     layer2_core::profiles::content_digest(value).map_err(|_| AgentAccessError::Unavailable)
 }
 
-// formal: core — Accept stored direct owner authority. | Rust string and integer parsing | Decode the retained prefixes, components, control characters and positive expiry input. | agent_access_requests::owner_authority::owner_authority_allows
+// formal: core — Accept stored direct owner authority. | legacy authorization record | Borrow the original UTF-8 authority bytes and project the policy fields. | agent_access_requests::owner_authority::owner_authority_allows
 pub fn valid_owner_authorization(value: &AgentAuthorizationRevision) -> bool {
-    use owner_authority::{owner_authority_allows, OwnerCredential};
-
-    let id = value.authority_id.as_str();
-    let credential = if let Some(subject) = id.strip_prefix("personal:") {
-        OwnerCredential::Personal(subject)
-    } else if let Some((token, expiry)) = id
-        .strip_prefix("owner-api:")
-        .and_then(|suffix| suffix.split_once(':'))
-    {
-        OwnerCredential::Api {
-            id: token.as_bytes(),
-            expiry: expiry.parse().ok(),
-        }
-    } else {
-        OwnerCredential::Unrecognized
-    };
-    owner_authority_allows(
+    owner_authority::owner_authority_allows(
         value.policy_revision,
         value.grant_revision,
         value.replay_principal.is_some(),
-        id.chars().any(char::is_control),
-        credential,
+        value.authority_id.as_bytes(),
     )
 }
 
