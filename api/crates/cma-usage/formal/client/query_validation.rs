@@ -1,5 +1,5 @@
 use cma_usage::{
-    chart_steps, control_at, control_free, eligible_step, first_step, finalized_range, filter_identity, literal_text_bytes, no_control, normalized_search, opaque_id_bytes,
+    canonical_status_ranks, chart_steps, control_at, control_free, eligible_step, first_step, finalized_range, filter_identity, literal_text_bytes, no_control, normalized_search, opaque_id_bytes,
     option_limit, owner_limit, page_limit, report_resolution, requested_range, series_limit, GroupBy,
     QueryRefusal, Range,
 };
@@ -104,6 +104,14 @@ pub fn check_normalized_search() {
     assert(!control_free(c1@));
     let result = normalized_search(&c1, false);
     assert(result == Err(QueryRefusal::Search)); // checks normalized_search_rule as normalized_search with check_normalized_search in report_filter_normalization_and_precedence
+}
+
+
+pub fn check_status_ranks() {
+    let ranks = [8u8, 1, 8, 7];
+    assert(ranks@ == seq![8u8, 1, 8, 7]);
+    let ordered = canonical_status_ranks(&ranks);
+    assert(ordered@.contains(1u8) && ordered@.contains(7u8) && ordered@.contains(8u8) && !ordered@.contains(2u8)); // checks status_ranks_rule as canonical_status_ranks with check_status_ranks in report_filter_normalization_and_precedence
 }
 
 }

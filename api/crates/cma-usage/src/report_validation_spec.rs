@@ -199,3 +199,36 @@ pub open spec fn normalized_search_rule(search: Seq<u8>, blank: bool,
 }
 
 }
+
+verus! {
+
+pub open spec fn status_prefix(ranks: Seq<u8>, output: Seq<u8>, ceiling: u8) -> bool {
+    &&& forall |i: int| 0 <= i < output.len() ==> #[trigger] output[i] < ceiling
+    &&& forall |rank: u8| (#[trigger] output.contains(rank)) == (rank < ceiling && ranks.contains(rank))
+}
+
+pub open spec fn ranks_in_order(ranks: Seq<u8>) -> bool {
+    forall |i: int, j: int| 0 <= i < j < ranks.len() ==> #[trigger] ranks[i] < #[trigger] ranks[j]
+}
+
+pub open spec fn status_ranks_rule(ranks: Seq<u8>, output: Seq<u8>) -> bool {
+    status_prefix(ranks, output, 9) && ranks_in_order(output)
+}
+
+
+proof fn include_rank(ranks: Seq<u8>, output: Seq<u8>, rank: u8)
+    requires rank < 9, status_prefix(ranks, output, rank), ranks.contains(rank), ranks_in_order(output),
+    ensures status_prefix(ranks, output.push(rank), (rank + 1) as u8), ranks_in_order(output.push(rank)),
+{
+    assert forall |r: u8| (#[trigger] output.push(rank).contains(r)) == (r <= rank && ranks.contains(r)) by {
+        vstd::seq_lib::lemma_seq_contains_after_push(output, rank, r);
+    }
+}
+
+proof fn skip_rank(ranks: Seq<u8>, output: Seq<u8>, rank: u8)
+    requires rank < 9, status_prefix(ranks, output, rank), !ranks.contains(rank),
+    ensures status_prefix(ranks, output, (rank + 1) as u8),
+{
+}
+
+}

@@ -67,7 +67,7 @@ const STEPS: [u64; 16] = [
     ensures result <==> eligible_step(from, to, canonical, step)
 ))]
 fn fits_chart(from: u64, to: u64, canonical: u64, step: u64) -> bool {
-    if canonical == 0 || step < canonical || step % canonical != 0 {
+    if canonical == 0 || step < canonical || !step.is_multiple_of(canonical) {
         return false;
     }
     #[cfg(verus_keep_ghost)]
@@ -142,7 +142,7 @@ pub fn report_resolution(range: Range, requested: Option<u64>) -> Result<u64, Qu
         Some(step) => step,
         None => minimum,
     };
-    if step < minimum || !allowed_resolution(step) || step % canonical != 0 {
+    if step < minimum || !allowed_resolution(step) || !step.is_multiple_of(canonical) {
         #[cfg(verus_keep_ghost)]
         proof! { resolution_witness(range, canonical, index, requested, Err(QueryRefusal::Step(minimum))); }
         return Err(QueryRefusal::Step(minimum));
@@ -234,10 +234,7 @@ pub fn page_limit(
     owner_sort: bool,
     admin: bool,
 ) -> Result<u16, QueryRefusal> {
-    let limit = match limit {
-        Some(limit) => limit,
-        None => 50,
-    };
+    let limit = limit.unwrap_or(50);
     if !(1..=200).contains(&limit) || matches!(cursor_len, Some(len) if len > 4096) {
         return Err(QueryRefusal::Page);
     }
@@ -269,10 +266,7 @@ pub fn series_limit(
     if matches!(group, GroupBy::Owner) && !admin {
         return Err(QueryRefusal::Forbidden);
     }
-    let top = match top {
-        Some(top) => top,
-        None => 10,
-    };
+    let top = top.unwrap_or(10);
     if !(1..=20).contains(&top) {
         return Err(QueryRefusal::Series);
     }
@@ -309,10 +303,7 @@ pub fn option_limit(
     cursor_len: Option<usize>,
     limit: Option<u16>,
 ) -> Result<u16, QueryRefusal> {
-    let limit = match limit {
-        Some(limit) => limit,
-        None => 50,
-    };
+    let limit = limit.unwrap_or(50);
     if !(1..=50).contains(&limit) || search.len() > 128 || !no_control(search) {
         return Err(QueryRefusal::Options);
     }
@@ -363,4 +354,44 @@ pub fn normalized_search(search: &[u8], blank: bool) -> Result<(), QueryRefusal>
         return Err(QueryRefusal::Search);
     }
     Ok(())
+}
+
+/// Status values are indexed by their established report order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures status_ranks_rule(ranks@, result@)))]
+pub fn canonical_status_ranks(ranks: &[u8]) -> Vec<u8> {
+    let mut result = Vec::new();
+    let mut rank = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant rank <= 9, status_prefix(ranks@, result@, rank),
+            ranks_in_order(result@),
+        decreases 9 - rank
+    ))]
+    while rank < 9 {
+        if contains_rank(ranks, rank) {
+            #[cfg(verus_keep_ghost)]
+            proof! { include_rank(ranks@, result@, rank); }
+            result.push(rank);
+        } else {
+            #[cfg(verus_keep_ghost)]
+            proof! { skip_rank(ranks@, result@, rank); }
+        }
+        rank += 1;
+    }
+    result
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == ranks@.contains(rank)))]
+fn contains_rank(ranks: &[u8], rank: u8) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= ranks.len(), forall |j: int| 0 <= j < i ==> #[trigger] ranks@[j] != rank,
+        decreases ranks.len() - i
+    ))]
+    while i < ranks.len() {
+        if ranks[i] == rank {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }

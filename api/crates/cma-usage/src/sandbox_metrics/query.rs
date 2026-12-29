@@ -49,7 +49,7 @@ impl ReportQuery {
     }
 }
 impl ReportInput {
-    // formal: blocked — String trim and Unicode lowercase, and Vec sort and dedup for statuses. | report_validation::requested_range, report_validation::report_resolution, report_validation::filter_identity, report_validation::normalized_search
+    // formal: blocked — String trim and Unicode lowercase, and projection to and from Sandbox status tags. | report_validation::requested_range, report_validation::report_resolution, report_validation::filter_identity, report_validation::normalized_search
     pub fn validate(mut self, now: u64) -> Result<ReportQuery> {
         let (range, step) =
             report_validation::report_window_and_step(self.from, self.to, now, self.step_seconds)?;
@@ -69,19 +69,17 @@ impl ReportInput {
             self.filters.search.as_bytes(),
             self.filters.search.trim().is_empty(),
         )?;
-        // Existing query identities depend on this order of status values.
-        self.filters.statuses.sort_by_key(|status| match status {
-            Status::Provisioning => 0,
-            Status::Active => 1,
-            Status::Pausing => 2,
-            Status::Paused => 3,
-            Status::Reviving => 4,
-            Status::Rotating => 5,
-            Status::Retiring => 6,
-            Status::Retired => 7,
-            Status::Failed => 8,
-        });
-        self.filters.statuses.dedup();
+        let ranks: Vec<_> = self
+            .filters
+            .statuses
+            .iter()
+            .copied()
+            .map(status_rank)
+            .collect();
+        self.filters.statuses = report_validation::canonical_status_ranks(&ranks)
+            .into_iter()
+            .map(|rank| STATUS_ORDER[usize::from(rank)])
+            .collect();
         Ok(ReportQuery {
             from: range.from,
             to: range.to,
@@ -90,6 +88,34 @@ impl ReportInput {
         })
     }
 }
+// The report key predates the SandboxStatus declaration order.
+const STATUS_ORDER: [Status; 9] = [
+    Status::Provisioning,
+    Status::Active,
+    Status::Pausing,
+    Status::Paused,
+    Status::Reviving,
+    Status::Rotating,
+    Status::Retiring,
+    Status::Retired,
+    Status::Failed,
+];
+
+// formal: no decision — Every status has one fixed report rank. | report_query_validation::report_filter_normalization_and_precedence
+fn status_rank(status: Status) -> u8 {
+    match status {
+        Status::Provisioning => 0,
+        Status::Active => 1,
+        Status::Pausing => 2,
+        Status::Paused => 3,
+        Status::Reviving => 4,
+        Status::Rotating => 5,
+        Status::Retiring => 6,
+        Status::Retired => 7,
+        Status::Failed => 8,
+    }
+}
+
 // formal: core — Convert the identifier and prefix to UTF-8 byte slices. | report_validation::opaque_id_bytes
 pub fn opaque_id(value: &str, prefix: &str) -> bool {
     report_validation::opaque_id_bytes(value.as_bytes(), prefix.as_bytes())

@@ -22,7 +22,8 @@ fn report_filter_normalization_and_precedence() {
             "sandbox_id": SANDBOX,
             "agent_id": "agt_0123456789abcdef0123456789abcdef",
             "search": "\u{2003}İS\u{2003}",
-            "statuses": ["failed", "retired", "active", "active", "provisioning"]
+            "statuses": ["failed", "retired", "rotating", "active", "active", "reviving",
+                "provisioning", "retiring", "paused", "pausing", "failed"]
         }
     }))
     .unwrap()
@@ -45,6 +46,11 @@ fn report_filter_normalization_and_precedence() {
         [
             Status::Provisioning,
             Status::Active,
+            Status::Pausing,
+            Status::Paused,
+            Status::Reviving,
+            Status::Rotating,
+            Status::Retiring,
             Status::Retired,
             Status::Failed
         ]
