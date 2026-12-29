@@ -222,11 +222,14 @@ async fn launch_replay_distinguishes_max_decimal_from_overflow_for_query_and_hea
         ("00", "invalid_launch_event_query", None),
     ] {
         for in_header in [false, true] {
-            let store = TestLaunchStore::new([LaunchEventKind::Created, LaunchEventKind::Completed]);
+            let store =
+                TestLaunchStore::new([LaunchEventKind::Created, LaunchEventKind::Completed]);
             let path = if in_header {
                 "/api/v1/agui/launches/lch_one/events?starting_after=0&follow=false".into()
             } else {
-                format!("/api/v1/agui/launches/lch_one/events?starting_after={decimal}&follow=false")
+                format!(
+                    "/api/v1/agui/launches/lch_one/events?starting_after={decimal}&follow=false"
+                )
             };
             let mut request = request(&path, OWNER);
             if in_header {

@@ -331,7 +331,9 @@ fn agui_reconnect_keeps_zero_and_max_decimal_but_refuses_overflow() {
         let mut headers = HeaderMap::new();
         headers.insert("last-event-id", header.parse().unwrap());
         assert_eq!(
-            query.resolve_with_headers(&headers).map(|(_, position)| position),
+            query
+                .resolve_with_headers(&headers)
+                .map(|(_, position)| position),
             expected,
             "{header}"
         );
