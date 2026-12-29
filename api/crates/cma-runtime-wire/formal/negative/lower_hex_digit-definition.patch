@@ -1,7 +1,0 @@
---- a/src/byte_sink_spec.rs
-+++ b/src/byte_sink_spec.rs
-@@ -80,3 +80,3 @@
-
--pub open spec fn lower_hex_digit(value: int) -> char { if value < 10 { (48 + value) as char } else { (87 + value) as char } }
-+pub open spec fn lower_hex_digit(value: int) -> char { if value < 10 { (48 + value) as char } else { (88 + value) as char } }
- pub open spec fn hex_pair(bytes: Seq<u8>, text: Seq<char>, index: int) -> bool {

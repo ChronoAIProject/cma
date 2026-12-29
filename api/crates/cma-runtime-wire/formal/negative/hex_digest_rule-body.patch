@@ -1,7 +1,0 @@
---- a/src/byte_sink.rs
-+++ b/src/byte_sink.rs
-@@ -137,3 +137,3 @@
-         encoded.push(hex_digit(byte / 16));
--        encoded.push(hex_digit(byte % 16));
-+        encoded.push(hex_digit(byte / 16));
-         index += 1;

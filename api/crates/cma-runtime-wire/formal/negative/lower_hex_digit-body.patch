@@ -1,7 +1,0 @@
---- a/src/byte_sink.rs
-+++ b/src/byte_sink.rs
-@@ -149,3 +149,3 @@
-     } else {
--        (b'a' + value - 10) as char
-+        (b'b' + value - 10) as char
-     }
