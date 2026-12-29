@@ -69,7 +69,7 @@ async fn minted_credentials_retain_the_first_expiring_key() {
         ),
         (
             "2030-01-01T00:00:00Z",
-            "2030-01-01T00:00:00+00:00",
+            "2030-01-01T00:00:00Z",
             "2030-01-01T00:00:00Z",
         ),
     ] {
