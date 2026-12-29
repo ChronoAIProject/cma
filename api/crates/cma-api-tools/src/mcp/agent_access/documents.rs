@@ -67,15 +67,15 @@ pub(super) async fn invoke(
             .await
     };
     let outcome = match outcome {
-        Ok(document) => layer2_core::document_artifacts::deliverable_for_agent(
-            documents,
-            state.auth.as_ref(),
-            capability,
-            &document.id,
-            document.source_revision,
-        )
-        .await
-        .map(|deliverable| (document, deliverable)),
+        Ok(document) => documents
+            .deliverable_for_agent(
+                state.auth.as_ref(),
+                capability,
+                &document.id,
+                document.source_revision,
+            )
+            .await
+            .map(|deliverable| (document, deliverable)),
         Err(error) => Err(error),
     };
     match outcome {

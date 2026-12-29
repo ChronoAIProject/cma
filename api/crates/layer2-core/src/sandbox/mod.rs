@@ -265,6 +265,8 @@ pub use title_effect::{
 mod title_store;
 mod warmup;
 mod workspace;
+#[doc(hidden)]
+pub mod workspace_claim;
 mod workspace_prepare_observations;
 mod workspace_prepare_recovery;
 mod workspace_service;

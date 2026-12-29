@@ -372,8 +372,11 @@ async fn attach_subject_inner(
     let context = browser_proof
         .as_ref()
         .and_then(|_| request.extensions().get::<CallerContext>().cloned());
-    let run =
-        super::identity_lifetime::run_with_request_evidence(&auth, request_evidence, next.run(request));
+    let run = super::identity_lifetime::run_with_request_evidence(
+        &auth,
+        request_evidence,
+        next.run(request),
+    );
     let response = match origin {
         Some(origin) => origin.scope(run).await,
         None => run.await,

@@ -1,18 +1,24 @@
 use crate::mcp::agent_delivery_tools_router;
-use crate::mcp_test_fixture::{body, request, rpc, Stub};
 use crate::rest::agents_tests;
-use axum::http::StatusCode;
+use axum::{
+    body::Body,
+    http::{Request, StatusCode},
+    Router,
+};
 use layer2_core::resource_access::*;
-use layer2_core::sandbox::agent_access::AgentAccessError;
-use layer2_core::sandbox::agent_access_tool::{AgentAccessRequester, AgentAccessToolAuthenticator};
+use layer2_core::sandbox::agent_access::{AgentAccessError, AgentAccessRequest};
+use layer2_core::sandbox::agent_access_tool::{
+    AgentAccessProposal, AgentAccessRequester, AgentAccessToolAdmission,
+    AgentAccessToolAuthenticator,
+};
 use layer2_core::sandbox::agent_artifacts::{AgentArtifactService, PublishAgentArtifact};
 use layer2_core::sandbox::answer_deliverables::AnswerDeliverableService;
 use layer2_core::sandbox::{AgentCreationOrigin, AgentCreationProvenance};
 use layer2_core::SubjectId;
 use layer2_core::{Authorization, Caller, Capability};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::{
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc,
 };
 use tower::ServiceExt;
@@ -37,21 +43,63 @@ impl OrganizationAuthority for Organizations {
     }
 }
 
+const CAPABILITY: &str = concat!(
+    "cma_at_",
+    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+);
+
+#[derive(Default)]
+struct Proposals(AtomicUsize);
+
+#[async_trait::async_trait]
+impl AgentAccessToolAdmission for Proposals {
+    async fn request(
+        &self,
+        _: AgentAccessRequester,
+        _: AgentAccessProposal,
+    ) -> Result<AgentAccessRequest, AgentAccessError> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Err(AgentAccessError::Forbidden)
+    }
+}
+
+fn rpc(method: &str, params: Value) -> Value {
+    json!({"jsonrpc":"2.0","id":7,"method":method,"params":params})
+}
+
+fn request(command: &Value) -> Request<Body> {
+    Request::post("/api/v1/agent-tools")
+        .header("authorization", format!("Bearer {CAPABILITY}"))
+        .header("content-type", "application/json")
+        .header("mcp-protocol-version", "2025-06-18")
+        .body(Body::from(command.to_string()))
+        .unwrap()
+}
+
+async fn tool_response(app: &Router, command: &Value) -> Value {
+    agents_tests::json_response(app, request(command)).await.1
+}
+
 struct DeliveryAuth {
-    stub: Arc<Stub>,
+    confirmed: Arc<AtomicBool>,
     requester: AgentAccessRequester,
 }
 #[async_trait::async_trait]
 impl AgentAccessToolAuthenticator for DeliveryAuth {
     async fn authenticate_setup(&self, capability: &str) -> Result<(), AgentAccessError> {
-        self.stub.authenticate_setup(capability).await
+        (capability == CAPABILITY)
+            .then_some(())
+            .ok_or(AgentAccessError::Forbidden)
     }
     async fn authenticate(
         &self,
         capability: &str,
     ) -> Result<AgentAccessRequester, AgentAccessError> {
-        self.stub.authenticate(capability).await?;
-        Ok(self.requester.clone())
+        self.authenticate_setup(capability).await?;
+        self.confirmed
+            .load(Ordering::SeqCst)
+            .then(|| self.requester.clone())
+            .ok_or(AgentAccessError::Forbidden)
     }
 }
 
@@ -69,7 +117,7 @@ impl AgentAccessToolAuthenticator for RevokingAuth {
         capability: &str,
     ) -> Result<AgentAccessRequester, AgentAccessError> {
         if self.calls.fetch_add(1, Ordering::SeqCst) >= 2 {
-            self.auth.stub.confirmed.store(false, Ordering::SeqCst);
+            self.auth.confirmed.store(false, Ordering::SeqCst);
         }
         self.auth.authenticate(capability).await
     }
@@ -116,9 +164,10 @@ async fn confirmed_runtime_describes_only_its_authorized_deliverable_and_loses_a
         .await
         .unwrap();
     let service = AnswerDeliverableService::new(fixture.reads(), artifacts);
-    let stub = Stub::new(true);
+    let proposals = Arc::new(Proposals::default());
+    let confirmed = Arc::new(AtomicBool::new(true));
     let auth = Arc::new(DeliveryAuth {
-        stub: stub.clone(),
+        confirmed: confirmed.clone(),
         requester: AgentAccessRequester {
             agent_id: agent.id.clone(),
             owner: agent.owner.clone(),
@@ -145,7 +194,7 @@ async fn confirmed_runtime_describes_only_its_authorized_deliverable_and_loses_a
     });
     let app = agent_delivery_tools_router(
         auth.clone(),
-        stub.clone(),
+        proposals.clone(),
         None,
         Some(service.clone()),
         "https://cma.example",
@@ -154,7 +203,7 @@ async fn confirmed_runtime_describes_only_its_authorized_deliverable_and_loses_a
         "tools/call",
         json!({"name":"describe_deliverable","arguments":{"kind":"agent_artifact","id":published.id}}),
     );
-    let response = body(app.clone().oneshot(request(&stub, &command)).await.unwrap()).await;
+    let response = tool_response(&app, &command).await;
     assert_eq!(response["result"]["isError"], false, "{response}");
     assert_eq!(
         response["result"]["structuredContent"]["reference"]["sha256"],
@@ -172,7 +221,7 @@ async fn confirmed_runtime_describes_only_its_authorized_deliverable_and_loses_a
         "tools/call",
         json!({"name":"describe_deliverable","arguments":{"kind":"document","id":format!("doc_{}", "a".repeat(32)),"revision":1}}),
     );
-    let denied = body(app.clone().oneshot(request(&stub, &invalid)).await.unwrap()).await;
+    let denied = tool_response(&app, &invalid).await;
     assert_eq!(denied["result"]["isError"], true);
     assert_eq!(
         denied["result"]["structuredContent"]["error"],
@@ -182,7 +231,7 @@ async fn confirmed_runtime_describes_only_its_authorized_deliverable_and_loses_a
         "tools/call",
         json!({"name":"describe_deliverable","arguments":{"kind":"agent_artifact","id":format!("art_{}", "a".repeat(64))}}),
     );
-    let missing = body(app.clone().oneshot(request(&stub, &missing)).await.unwrap()).await;
+    let missing = tool_response(&app, &missing).await;
     assert_eq!(missing["result"]["isError"], true);
     assert_eq!(
         missing["result"]["structuredContent"]["error"],
@@ -200,28 +249,22 @@ async fn confirmed_runtime_describes_only_its_authorized_deliverable_and_loses_a
         }
         let stale_app = agent_delivery_tools_router(
             Arc::new(DeliveryAuth {
-                stub: stub.clone(),
+                confirmed: confirmed.clone(),
                 requester: stale,
             }),
-            stub.clone(),
+            proposals.clone(),
             None,
             Some(service.clone()),
             "https://cma.example",
         );
-        let stale = body(stale_app.oneshot(request(&stub, &command)).await.unwrap()).await;
+        let stale = tool_response(&stale_app, &command).await;
         assert_eq!(stale["result"], missing["result"]);
     }
     let unconfigured = rpc(
         "tools/call",
         json!({"name":"describe_deliverable","arguments":{"kind":"live_file","path":"report.json"}}),
     );
-    let unconfigured = body(
-        app.clone()
-            .oneshot(request(&stub, &unconfigured))
-            .await
-            .unwrap(),
-    )
-    .await;
+    let unconfigured = tool_response(&app, &unconfigured).await;
     assert_eq!(unconfigured["result"]["isError"], true);
     assert_eq!(
         unconfigured["result"]["structuredContent"]["error"],
@@ -236,13 +279,7 @@ async fn confirmed_runtime_describes_only_its_authorized_deliverable_and_loses_a
             "tools/call",
             json!({"name":"describe_deliverable","arguments":arguments}),
         );
-        let malformed = body(
-            app.clone()
-                .oneshot(request(&stub, &malformed))
-                .await
-                .unwrap(),
-        )
-        .await;
+        let malformed = tool_response(&app, &malformed).await;
         assert_eq!(malformed["result"], denied["result"]);
         assert!(malformed.get("error").is_none());
     }
@@ -251,19 +288,16 @@ async fn confirmed_runtime_describes_only_its_authorized_deliverable_and_loses_a
             auth,
             calls: AtomicUsize::new(0),
         }),
-        stub.clone(),
+        proposals.clone(),
         None,
         Some(service),
         "https://cma.example",
     );
-    let revoked = body(revoked_app.oneshot(request(&stub, &command)).await.unwrap()).await;
+    let revoked = tool_response(&revoked_app, &command).await;
     assert_eq!(revoked["result"], missing["result"]);
     assert_eq!(
-        app.oneshot(request(&stub, &command))
-            .await
-            .unwrap()
-            .status(),
+        app.oneshot(request(&command)).await.unwrap().status(),
         StatusCode::UNAUTHORIZED
     );
-    assert!(stub.proposals.lock().unwrap().is_empty());
+    assert_eq!(proposals.0.load(Ordering::SeqCst), 0);
 }
