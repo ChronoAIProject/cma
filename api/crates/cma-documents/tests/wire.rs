@@ -16,6 +16,15 @@ fn document_codec_preserves_names_order_and_request_boundaries() {
     pin::<CreateDocumentLink>(r#"{"expected_revision":9,"permission":"comment","token":"token"}"#);
     pin::<CreateDocumentComment>(r#"{"body":"comment","document_revision":2}"#);
     pin::<DocumentShare>(r#"{"subject":"reader","permission":"read"}"#);
+    pin::<DocumentComment>(
+        r#"{"id":"comment","author_subject":"owner","body":"body","document_revision":7,"created_at":"time"}"#,
+    );
+    pin::<DocumentMutation>(
+        r#"{"document":{"id":"doc","owner_subject":"owner","title":"title","revision":7,"source_revision":5,"sha256":"hash","size_bytes":5,"created_at":"start","updated_at":"end","origin_agent_id":null,"access":"read"}}"#,
+    );
+    pin::<DocumentMutation>(
+        r#"{"document":{"id":"doc","owner_subject":"owner","title":"title","revision":7,"source_revision":5,"sha256":"hash","size_bytes":5,"created_at":"start","updated_at":"end","origin_agent_id":null,"access":"read"},"comment":{"id":"comment","author_subject":"owner","body":"body","document_revision":7,"created_at":"time"},"link":{"id":"link","permission":"comment","created_at":"time"}}"#,
+    );
     pin::<StoredLink>(
         r#"{"metadata":{"id":"link","permission":"comment","created_at":"time"},"token_sha256":"digest"}"#,
     );
@@ -47,6 +56,24 @@ fn document_codec_preserves_names_order_and_request_boundaries() {
         r#"{"owner_hash":"owner","document_id":"doc","sha256":"hash","bytes":5,"extra":true}"#
     )
     .is_err());
+}
+
+#[test]
+fn share_names_are_optional_on_the_wire() {
+    let mut grant = DocumentShareView {
+        subject: "reader".into(),
+        permission: DocumentPermission::Read,
+        display_name: None,
+    };
+    assert_eq!(
+        serde_json::to_string(&grant).unwrap(),
+        r#"{"subject":"reader","permission":"read"}"#
+    );
+    grant.display_name = Some("Reader".into());
+    assert_eq!(
+        serde_json::to_string(&grant).unwrap(),
+        r#"{"subject":"reader","permission":"read","display_name":"Reader"}"#
+    );
 }
 
 #[test]
