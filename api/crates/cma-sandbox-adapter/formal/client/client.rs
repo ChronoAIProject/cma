@@ -247,12 +247,10 @@ pub fn check_retiring_pod(
     member_uid: &str,
 ) {
     use cma_sandbox_adapter::retiring_pod_matches;
-    let ghost identity = match owner {
-        Some(owner) => owner.api_version@ == "agents.x-k8s.io/v1beta1"@
-            && owner.kind@ == "Sandbox"@ && owner.controller == Some(true)
-            && owner.name@ == member_name@ && owner.uid@ == member_uid@,
-        None => false,
-    };
+    let ghost identity = owner.is_some()
+        && owner->Some_0.api_version@ == "agents.x-k8s.io/v1beta1"@
+        && owner->Some_0.kind@ == "Sandbox"@ && owner->Some_0.controller == Some(true)
+        && owner->Some_0.name@ == member_name@ && owner->Some_0.uid@ == member_uid@;
     let accepted = retiring_pod_matches(namespace, pod_name, owner, member_namespace, member_name, member_uid);
     let ghost expected = identity && namespace.is_some() && namespace->Some_0@ == member_namespace@ && pod_name@ == member_name@;
     assert(accepted == expected); // checks retiring_pod_matches_rule with check_retiring_pod in retiring_pod_requires_the_exact_recorded_member
