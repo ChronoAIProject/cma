@@ -1,0 +1,12 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -395,5 +395,5 @@
+ pub open spec fn entry_origin_rule(origin: bool, site: Option<&[u8]>, result: bool) -> bool {
+-    (!result <==> !origin || (site.is_some() && site.unwrap()@ != b"same-origin"@))
+-}
+-
+-}
++    (!result <==> !origin)
++}
++
++}

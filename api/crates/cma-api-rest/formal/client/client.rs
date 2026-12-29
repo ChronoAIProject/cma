@@ -703,4 +703,21 @@ pub fn check_activity_fields() {
     assert(route == Some(3u8) && channel.is_none() && status.is_none()); // checks activity_fields_rule with check_activity_fields in activity_request_plan_preserves_refusal_order_and_public_fields
 }
 
+
+pub fn check_entry_header(value: &[u8]) {
+    let accepted = cma_api_rest::single_header(Some(value), true, value);
+    assert(!accepted); // checks single_header_rule with check_entry_header in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+}
+
+pub fn check_entry_navigation() {
+    let navigation = cma_api_rest::entry_navigation(true, true, false, false);
+    let prefetch = cma_api_rest::entry_navigation(true, true, false, true);
+    assert(navigation && !prefetch); // checks entry_navigation_rule with check_entry_navigation in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+}
+
+pub fn check_entry_origin(site: Option<&[u8]>) {
+    let accepted = cma_api_rest::entry_origin(true, site);
+    assert(accepted <==> site.is_none() || site.unwrap()@ == b"same-origin"@); // checks entry_origin_rule with check_entry_origin in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+}
+
 }

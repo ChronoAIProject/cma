@@ -385,3 +385,15 @@ pub open spec fn launch_problem_rule(
 }
 
 }
+
+verus! {
+
+pub open spec fn single_header_rule(first: Option<&[u8]>, repeated: bool, expected: Seq<u8>, result: bool) -> bool {
+    (result <==> first.is_some() && !repeated && first.unwrap()@ == expected)
+}
+
+pub open spec fn entry_origin_rule(origin: bool, site: Option<&[u8]>, result: bool) -> bool {
+    (!result <==> !origin || (site.is_some() && site.unwrap()@ != b"same-origin"@))
+}
+
+}

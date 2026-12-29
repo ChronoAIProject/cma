@@ -725,6 +725,18 @@ fn trigger_entry_intent_retains_consent_time_and_cookie_attributes() {
     assert!(!entry_ids(b"plc_a", b"pub_b"));
     assert!(!entry_ids(b"pub_a", b"plc_bad/"));
     assert!(!entry_ids(b"pub_a", b"plc"));
+    use cma_api_rest::{entry_navigation, entry_origin, single_header};
+    assert!(single_header(Some(b"navigate"), false, b"navigate"));
+    assert!(!single_header(Some(b"Navigate"), false, b"navigate"));
+    assert!(!single_header(Some(b"navigate"), true, b"navigate"));
+    assert!(!single_header(None, false, b"navigate"));
+    assert!(entry_navigation(true, true, false, false));
+    assert!(!entry_navigation(true, true, true, false));
+    assert!(!entry_navigation(true, true, false, true));
+    assert!(entry_origin(true, None));
+    assert!(entry_origin(true, Some(b"same-origin")));
+    assert!(!entry_origin(false, Some(b"same-origin")));
+    assert!(!entry_origin(true, Some(b"same-site")));
     assert!(issue_entry_intent(true, false));
     assert!(!issue_entry_intent(true, true));
     assert!(!issue_entry_intent(false, false));

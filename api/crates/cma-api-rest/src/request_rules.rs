@@ -691,3 +691,35 @@ pub fn launch_subject_problem(
         ),
     }
 }
+
+/// Require exactly one occurrence of a specified browser request header.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures single_header_rule(first, repeated, expected@, result)))]
+pub fn single_header(first: Option<&[u8]>, repeated: bool, expected: &[u8]) -> bool {
+    match first {
+        Some(value) => !repeated && crate::entity_tag_equal(value, expected),
+        None => false,
+    }
+}
+
+/// Classify the browser navigation before issuing an entry intent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (
+    navigate && destination && !purpose && !speculative
+)))]
+pub fn entry_navigation(
+    navigate: bool,
+    destination: bool,
+    purpose: bool,
+    speculative: bool,
+) -> bool {
+    navigate && destination && !purpose && !speculative
+}
+
+/// The entry cookie is consumed only by a request from the configured origin.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_origin_rule(origin, site, result)))]
+pub fn entry_origin(origin: bool, site: Option<&[u8]>) -> bool {
+    origin
+        && match site {
+            Some(value) => crate::entity_tag_equal(value, b"same-origin"),
+            None => true,
+        }
+}
