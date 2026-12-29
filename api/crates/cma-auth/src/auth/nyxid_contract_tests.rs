@@ -66,7 +66,7 @@ fn verify(
 #[tokio::test]
 async fn discovery_identity_and_permission_contract_bind_one_credential() {
     let mut peer = Peer::start().await;
-    let auth = auth(&peer.origin);
+    let auth = auth(crate::http_projection_fixture::PROJECTION, &peer.origin);
     let task = verify(auth.clone());
     let discovery = peer.next().await;
     assert_eq!(discovery.method, Method::GET);
@@ -110,7 +110,7 @@ async fn session_retry_honors_a_new_refusal_from_either_identity_endpoint() {
 
     for refuse_profile in [true, false] {
         let mut peer = Peer::start().await;
-        let auth = auth(&peer.origin);
+        let auth = auth(crate::http_projection_fixture::PROJECTION, &peer.origin);
         let app = router(auth.clone()).layer(from_fn_with_state(auth, attach_subject));
         let request = Request::get("/auth/session")
             .header(header::AUTHORIZATION, "Bearer contract-bearer")
@@ -163,7 +163,7 @@ async fn session_retry_honors_a_new_refusal_from_either_identity_endpoint() {
 async fn two_userinfo_throttles_still_require_live_identity_and_permissions() {
     async fn check(refused: bool) {
         let mut peer = Peer::start().await;
-        let auth = auth(&peer.origin);
+        let auth = auth(crate::http_projection_fixture::PROJECTION, &peer.origin);
         let metadata = serde_json::from_value(metadata(&peer.origin)).unwrap();
         let verification = identity_retry::verify(
             &auth,
@@ -212,7 +212,7 @@ async fn two_userinfo_throttles_still_require_live_identity_and_permissions() {
 #[tokio::test]
 async fn identity_503_is_three_attempts_then_typed_unavailable_without_cached_success() {
     let mut peer = Peer::start().await;
-    let auth = auth(&peer.origin);
+    let auth = auth(crate::http_projection_fixture::PROJECTION, &peer.origin);
     *auth.metadata.write().await = Some(serde_json::from_value(metadata(&peer.origin)).unwrap());
     let started = tokio::time::Instant::now();
     let task = verify(auth.clone());
@@ -242,7 +242,7 @@ async fn identity_503_is_three_attempts_then_typed_unavailable_without_cached_su
 #[tokio::test]
 async fn identity_total_deadline_cancels_pending_evidence_without_detached_retries() {
     let mut peer = Peer::start().await;
-    let auth = auth(&peer.origin);
+    let auth = auth(crate::http_projection_fixture::PROJECTION, &peer.origin);
     *auth.metadata.write().await = Some(serde_json::from_value(metadata(&peer.origin)).unwrap());
     let task = verify(auth);
     let held = peer.next().await;
