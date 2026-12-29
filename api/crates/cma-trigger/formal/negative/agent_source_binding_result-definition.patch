@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -289,6 +289,6 @@
+ pub open spec fn agent_source_binding_result(expected: SourceLaunchIdentity, actual: SourceLaunchIdentity, resolved_agent: Option<&str>, agent: &str, result: bool) -> bool {
+     let foreign = expected.launch_id@ != actual.launch_id@ || expected.owner@ != actual.owner@ || expected.trigger_id@ != actual.trigger_id@;
+     let wrong_agent = resolved_agent is Some && resolved_agent->0@ != agent@;
+-    !result == (foreign || wrong_agent)
+-}
+-}
++    (expected.launch_id@ == actual.launch_id@) ==> (!result == (foreign || wrong_agent))
++}
++}

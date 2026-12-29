@@ -1,6 +1,10 @@
 use layer2_core::sandbox::{Agent, AgentOrigin};
 use layer2_core::{Caller, Capability, LaunchId};
 
+use crate::rules::{
+    agent_source_authority, agent_source_binding, AgentSourceAuthority, SourceLaunchIdentity,
+};
+
 use super::{AgentTriggerSource, TriggerAvailability, TriggerService, TriggerServiceError};
 
 impl TriggerService {
@@ -10,11 +14,14 @@ impl TriggerService {
         caller: &Caller,
         agent: &Agent,
     ) -> Result<Option<AgentTriggerSource>, TriggerServiceError> {
-        if !caller.authorization.allows(Capability::UseOwnSandboxes) {
-            return Err(TriggerServiceError::Forbidden);
-        }
-        if agent.owner != caller.subject {
-            return Err(TriggerServiceError::NotFound);
+        match agent_source_authority(
+            caller.authorization.allows(Capability::UseOwnSandboxes),
+            caller.subject.as_str(),
+            agent.owner.as_str(),
+        ) {
+            AgentSourceAuthority::Forbidden => return Err(TriggerServiceError::Forbidden),
+            AgentSourceAuthority::NotFound => return Err(TriggerServiceError::NotFound),
+            AgentSourceAuthority::Read => {}
         }
         let launch = match &agent.origin {
             AgentOrigin::Trigger {
@@ -29,15 +36,20 @@ impl TriggerService {
                 else {
                     return Ok(None);
                 };
-                if launch.id.as_str() != launch_id
-                    || launch.owner != caller.subject
-                    || launch.trigger_id.as_str() != trigger_id
-                    || launch
-                        .resolution
-                        .agent
-                        .id()
-                        .is_some_and(|id| id != &agent.id)
-                {
+                if !agent_source_binding(
+                    SourceLaunchIdentity {
+                        launch_id,
+                        owner: caller.subject.as_str(),
+                        trigger_id,
+                    },
+                    SourceLaunchIdentity {
+                        launch_id: launch.id.as_str(),
+                        owner: launch.owner.as_str(),
+                        trigger_id: launch.trigger_id.as_str(),
+                    },
+                    launch.resolution.agent.id().map(|id| id.as_str()),
+                    agent.id.as_str(),
+                ) {
                     return Err(TriggerServiceError::Corrupt(
                         "Agent source does not match its Launch".into(),
                     ));

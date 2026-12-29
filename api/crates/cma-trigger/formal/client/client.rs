@@ -314,4 +314,25 @@ pub fn check_prepared_agent_action() {
     let ready = prepared_agent_action(true, true, true, true);
     assert(ready is ValidateConversation);
 }
+
+pub fn check_agent_source_authority() {
+    assert("alice"@ != "bob"@) by(compute);
+    let forbidden = agent_source_authority(false, "alice", "bob");
+    assert(forbidden is Forbidden); // checks agent_source_authority_result with check_agent_source_authority in agent_source_authority_precedence
+    let foreign = agent_source_authority(true, "alice", "bob");
+    assert(foreign is NotFound);
+    let owned = agent_source_authority(true, "alice", "alice");
+    assert(owned is Read);
+}
+
+pub fn check_agent_source_binding() {
+    assert("lch_x"@ != "lch_y"@) by(compute);
+    let foreign = agent_source_binding(SourceLaunchIdentity { launch_id: "lch_x", owner: "alice", trigger_id: "trg_x" }, SourceLaunchIdentity { launch_id: "lch_y", owner: "alice", trigger_id: "trg_x" }, None, "agt_x");
+    assert(!foreign); // checks agent_source_binding_result with check_agent_source_binding in agent_source_binding_is_exact
+    let pending = agent_source_binding(SourceLaunchIdentity { launch_id: "lch_x", owner: "alice", trigger_id: "trg_x" }, SourceLaunchIdentity { launch_id: "lch_x", owner: "alice", trigger_id: "trg_x" }, None, "agt_x");
+    assert(pending);
+    assert("agt_x"@ != "agt_y"@) by(compute);
+    let wrong_agent = agent_source_binding(SourceLaunchIdentity { launch_id: "lch_x", owner: "alice", trigger_id: "trg_x" }, SourceLaunchIdentity { launch_id: "lch_x", owner: "alice", trigger_id: "trg_x" }, Some("agt_y"), "agt_x");
+    assert(!wrong_agent);
+}
 }

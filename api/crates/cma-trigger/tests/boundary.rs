@@ -716,3 +716,61 @@ fn prepared_agent_refusal_precedence() {
         ValidateConversation
     );
 }
+
+#[test]
+fn agent_source_authority_precedence() {
+    use AgentSourceAuthority::*;
+    assert_eq!(agent_source_authority(false, "alice", "alice"), Forbidden);
+    assert_eq!(agent_source_authority(false, "alice", "bob"), Forbidden);
+    assert_eq!(agent_source_authority(true, "alice", "bob"), NotFound);
+    assert_eq!(agent_source_authority(true, "alice", "alice"), Read);
+}
+
+#[test]
+fn agent_source_binding_is_exact() {
+    let expected = || SourceLaunchIdentity {
+        launch_id: "lch_x",
+        owner: "alice",
+        trigger_id: "trg_x",
+    };
+    assert!(agent_source_binding(expected(), expected(), None, "agt_x"));
+    assert!(agent_source_binding(
+        expected(),
+        expected(),
+        Some("agt_x"),
+        "agt_x"
+    ));
+    assert!(!agent_source_binding(
+        expected(),
+        expected(),
+        Some("agt_y"),
+        "agt_x"
+    ));
+    assert!(!agent_source_binding(
+        expected(),
+        SourceLaunchIdentity {
+            launch_id: "lch_y",
+            ..expected()
+        },
+        None,
+        "agt_x"
+    ));
+    assert!(!agent_source_binding(
+        expected(),
+        SourceLaunchIdentity {
+            owner: "bob",
+            ..expected()
+        },
+        Some("agt_x"),
+        "agt_x"
+    ));
+    assert!(!agent_source_binding(
+        expected(),
+        SourceLaunchIdentity {
+            trigger_id: "trg_y",
+            ..expected()
+        },
+        Some("agt_x"),
+        "agt_x"
+    ));
+}

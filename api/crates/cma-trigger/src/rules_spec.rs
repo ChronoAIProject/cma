@@ -279,4 +279,16 @@ pub open spec fn prepared_agent_result(lineage_matches: bool, live: bool, prepar
     &&& (result is Skip) == (lineage_matches && !eligible)
     &&& (result is ValidateConversation) == (lineage_matches && eligible)
 }
+
+pub open spec fn agent_source_authority_result(allowed: bool, caller: &str, owner: &str, result: AgentSourceAuthority) -> bool {
+    &&& (result is Forbidden) == !allowed
+    &&& (result is NotFound) == (allowed && caller@ != owner@)
+    &&& (result is Read) == (allowed && caller@ == owner@)
+}
+
+pub open spec fn agent_source_binding_result(expected: SourceLaunchIdentity, actual: SourceLaunchIdentity, resolved_agent: Option<&str>, agent: &str, result: bool) -> bool {
+    let foreign = expected.launch_id@ != actual.launch_id@ || expected.owner@ != actual.owner@ || expected.trigger_id@ != actual.trigger_id@;
+    let wrong_agent = resolved_agent is Some && resolved_agent->0@ != agent@;
+    !result == (foreign || wrong_agent)
+}
 }

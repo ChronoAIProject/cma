@@ -763,3 +763,47 @@ pub fn prepared_agent_action(
         PreparedAgentAction::ValidateConversation
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentSourceAuthority {
+    Forbidden,
+    NotFound,
+    Read,
+}
+
+// Rule — Refuse missing own-Sandbox capability before considering ownership, and disclose provenance only to the Agent owner.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_source_authority_result(allowed, caller, owner, result)))]
+pub fn agent_source_authority(allowed: bool, caller: &str, owner: &str) -> AgentSourceAuthority {
+    if !allowed {
+        AgentSourceAuthority::Forbidden
+    } else if caller != owner {
+        AgentSourceAuthority::NotFound
+    } else {
+        AgentSourceAuthority::Read
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct SourceLaunchIdentity<'a> {
+    pub launch_id: &'a str,
+    pub owner: &'a str,
+    pub trigger_id: &'a str,
+}
+
+// Rule — The Launch fetched for a Trigger-origin Agent must match its exact Launch, owner and Trigger identities, and any resolved Agent identity must also match.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_source_binding_result(expected, actual, resolved_agent, agent, result)))]
+pub fn agent_source_binding(
+    expected: SourceLaunchIdentity<'_>,
+    actual: SourceLaunchIdentity<'_>,
+    resolved_agent: Option<&str>,
+    agent: &str,
+) -> bool {
+    expected.launch_id == actual.launch_id
+        && expected.owner == actual.owner
+        && expected.trigger_id == actual.trigger_id
+        && match resolved_agent {
+            None => true,
+            Some(id) => id == agent,
+        }
+}
