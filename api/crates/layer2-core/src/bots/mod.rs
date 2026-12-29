@@ -14,11 +14,13 @@ mod validation;
 pub use resolver::*;
 mod service;
 mod store;
+mod worker;
 pub use execution::*;
 pub use model::*;
 pub use profiles::*;
 pub use service::*;
 pub use store::*;
+pub use worker::BotWorker;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BotError {
@@ -49,6 +51,10 @@ mod execution_tests;
 mod profile_tests;
 #[cfg(test)]
 mod tests;
+
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub mod test_support;
 
 #[cfg(test)]
 mod ownership_tests;
