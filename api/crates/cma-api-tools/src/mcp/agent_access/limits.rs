@@ -1,16 +1,12 @@
 use crate::request_rules::{rate_admission, rate_window_live};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::HashMap,
-    sync::Mutex,
-    time::Instant,
-};
+use std::{collections::HashMap, sync::Mutex, time::Instant};
 
 #[derive(Default)]
 pub(super) struct RateLimit(Mutex<HashMap<[u8; 32], (Instant, u16)>>);
 
 impl RateLimit {
-    pub(super) fn admit(&self, capability: &str) -> bool {
+    pub(super) fn charge(&self, capability: &str) -> bool {
         self.admit_at(capability, Instant::now())
     }
 

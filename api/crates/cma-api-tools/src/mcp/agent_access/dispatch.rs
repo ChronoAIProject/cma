@@ -1,7 +1,7 @@
 use super::*;
 use crate::request_rules::{
-    admit_authenticated, tool_discovery_sections, tool_target, AdmissionRefusal, ToolSection,
-    ToolTarget, CATALOG_TOOL, PROPOSAL_TOOL,
+    admit_authenticated, checked_proposal, setup_rpc, tool_discovery_sections, tool_target,
+    AdmissionRefusal, SetupRpc, ToolSection, ToolTarget, CATALOG_TOOL, PROPOSAL_TOOL,
 };
 use layer2_core::sandbox::agent_access_tool::AgentAccessProposal;
 
@@ -17,7 +17,7 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             .await
             .map(|()| None)
     };
-    let requester = match admit_authenticated(authentication, || state.rate.admit(capability)) {
+    let requester = match admit_authenticated(authentication, || state.rate.charge(capability)) {
         Ok(requester) => requester,
         Err(AdmissionRefusal::Authentication(error)) => return auth_error(error),
         Err(AdmissionRefusal::RateLimit) => return busy(),
@@ -69,13 +69,11 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             ToolTarget::Unknown => return rpc_error(id, -32602, "Unknown tool"),
             ToolTarget::Proposal => {}
         }
-        let proposal: AgentAccessProposal = match serde_json::from_value(call.arguments) {
-            Ok(value) => value,
-            Err(_) => return rpc_error(id, -32602, "Invalid tool arguments"),
-        };
-        if proposal.validate().is_err() {
+        let decoded = serde_json::from_value::<AgentAccessProposal>(call.arguments);
+        let Some(proposal) = checked_proposal(decoded, |proposal| proposal.validate().is_ok())
+        else {
             return rpc_error(id, -32602, "Invalid tool arguments");
-        }
+        };
         return match state.admission.request(requester, proposal).await {
             Ok(request) => result(id, super::reply::admitted(request)),
             Err(error) => {
@@ -114,22 +112,17 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             }
         };
     }
-    if rpc.method == "notifications/initialized" {
-        return if rpc.id.is_none() && (rpc.params.is_null() || rpc.params.is_object()) {
-            StatusCode::ACCEPTED.into_response()
-        } else {
-            rpc_error(
-                rpc.id.unwrap_or(Value::Null),
-                -32600,
-                "Invalid notification",
-            )
-        };
-    }
-    let Some(id) = rpc.id else {
-        return StatusCode::ACCEPTED.into_response();
-    };
-    match rpc.method.as_str() {
-        "initialize" => {
+    match setup_rpc(
+        &rpc.method,
+        rpc.id,
+        rpc.params.is_null() || rpc.params.is_object(),
+        rpc.params.get("cursor").is_some(),
+    ) {
+        SetupRpc::Accepted => StatusCode::ACCEPTED.into_response(),
+        SetupRpc::InvalidNotification(id) => {
+            rpc_error(id.unwrap_or(Value::Null), -32600, "Invalid notification")
+        }
+        SetupRpc::Initialize(id) => {
             let valid = crate::request_rules::valid_initialize_params(
                 rpc.params
                     .get("protocolVersion")
@@ -147,14 +140,12 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             }
             result(id, state.initialize_result.clone())
         }
-        "ping" => result(id, json!({})),
-        "tools/list" => {
-            if rpc.params.get("cursor").is_some() {
-                return rpc_error(id, -32602, "This tool list has no continuation cursor");
-            }
-            result(id, state.tools_list.clone())
+        SetupRpc::Ping(id) => result(id, json!({})),
+        SetupRpc::List(id) => result(id, state.tools_list.clone()),
+        SetupRpc::InvalidListCursor(id) => {
+            rpc_error(id, -32602, "This tool list has no continuation cursor")
         }
-        _ => rpc_error(id, -32601, "Method not found"),
+        SetupRpc::UnknownMethod(id) => rpc_error(id, -32601, "Method not found"),
     }
 }
 

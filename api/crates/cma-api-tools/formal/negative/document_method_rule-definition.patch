@@ -1,6 +1,6 @@
---- a/src/request_rules.rs
-+++ b/src/request_rules.rs
-@@ -93,3 +93,3 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -77,3 +77,3 @@
          method@ == "tools/call"@ && match name {
 -            Some(tool) => tool@ == "publish_document"@ || tool@ == "update_document"@,
 +            Some(_) => true,

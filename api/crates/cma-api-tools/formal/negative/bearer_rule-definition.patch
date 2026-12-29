@@ -1,6 +1,6 @@
---- a/src/request_rules.rs
-+++ b/src/request_rules.rs
-@@ -70,3 +70,3 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -54,3 +54,3 @@
              && capability_suffix_rule(bytes.skip(14)) {
 -            Some(7)
 +            Some(8)

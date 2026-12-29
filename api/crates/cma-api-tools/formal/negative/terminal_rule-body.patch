@@ -1,7 +1,7 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -375,3 +375,3 @@
-         Ok(()) => Ok(TerminalUnsupported),
+@@ -262,3 +262,3 @@
+         Ok(_) => Ok(TerminalUnsupported),
 -        Err(error) => Err(error),
 +        Err(_) => Ok(TerminalUnsupported),
      }

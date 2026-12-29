@@ -1,6 +1,6 @@
---- a/src/request_rules.rs
-+++ b/src/request_rules.rs
-@@ -127,3 +127,3 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -150,3 +150,3 @@
              (true, _) => AuthRefusal::AccountDeletion,
 -            (false, true) => AuthRefusal::Unavailable,
 +            (false, true) => AuthRefusal::Invalid,

@@ -31,7 +31,7 @@ mod documents;
 mod limits;
 mod reply;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 const VERSION: &str = "2025-06-18";
 const BODY_LIMIT: usize =
     match document_request_body_limit(layer2_core::document_artifacts::MAX_DOCUMENT_BYTES) {

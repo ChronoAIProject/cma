@@ -55,6 +55,8 @@ pub use cma_api_tools::mcp;
 #[path = "../../cma-api-tools/src/mcp/mod.rs"]
 pub mod mcp;
 #[cfg(test)]
+mod mcp_deliverable_tests;
+#[cfg(test)]
 #[path = "../../cma-api-rest/src/model_budget_problem.rs"]
 mod model_budget_problem;
 #[cfg(test)]
@@ -65,6 +67,8 @@ pub use cma_api_tools::pty;
 #[cfg(test)]
 #[path = "../../cma-api-tools/src/pty/mod.rs"]
 pub mod pty;
+#[cfg(test)]
+mod pty_tests;
 #[cfg(not(test))]
 pub use cma_api_rest::request_custody;
 #[cfg(test)]

@@ -1,6 +1,6 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -319,3 +319,3 @@
+@@ -178,3 +178,3 @@
      match name {
 -        Some(name) => name == "publish_document" || name == "update_document",
 +        Some(_) => true,

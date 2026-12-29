@@ -1,6 +1,6 @@
---- a/src/request_rules.rs
-+++ b/src/request_rules.rs
-@@ -83,3 +83,3 @@
+--- a/src/request_rules_spec.rs
++++ b/src/request_rules_spec.rs
+@@ -67,3 +67,3 @@
          match (origin, protocol, capability, json) {
 -            (true, _, _, _) => Err(HeaderRefusal::BrowserOrigin),
 +            (true, _, _, _) => Err(HeaderRefusal::Protocol),
