@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
-include!("allocated_spec.rs");
+include!("allocated_evidence_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_FACTS: usize = 64;

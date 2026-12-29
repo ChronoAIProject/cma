@@ -1,9 +1,8 @@
 --- a/src/report_validation.rs
 +++ b/src/report_validation.rs
-@@ -225,5 +225,5 @@
+@@ -225,4 +225,4 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == literal_text(bytes@, blank, max)))]
  pub fn literal_text_bytes(bytes: &[u8], blank: bool, max: usize) -> bool {
 -    !blank && bytes.len() <= max && no_control(bytes)
 +    bytes.len() <= max && no_control(bytes)
  }
-
