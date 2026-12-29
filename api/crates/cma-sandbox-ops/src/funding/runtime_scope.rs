@@ -1,12 +1,12 @@
 use super::*;
 
-pub(crate) struct FundingRuntime<'a> {
+pub struct FundingRuntime<'a> {
     sandbox: &'a Sandbox,
     generation: u64,
 }
 
 impl<'a> FundingRuntime<'a> {
-    pub(super) fn for_state(
+    pub fn for_state(
         state: &SandboxBillingState,
         sandbox: &'a Sandbox,
     ) -> Result<Option<Self>, FundingError> {
@@ -28,15 +28,15 @@ impl<'a> FundingRuntime<'a> {
         }))
     }
 
-    pub(super) fn sandbox(&self) -> &Sandbox {
+    pub fn sandbox(&self) -> &Sandbox {
         self.sandbox
     }
 
-    pub(super) fn generation(&self) -> u64 {
+    pub fn generation(&self) -> u64 {
         self.generation
     }
 
-    pub(super) fn confirmed(
+    pub fn confirmed(
         self,
         receipt: &FundingWindow,
     ) -> Result<FundedRuntime<'a>, FundingError> {
@@ -55,17 +55,17 @@ impl<'a> FundingRuntime<'a> {
     }
 }
 
-pub(crate) struct FundedRuntime<'a> {
+pub struct FundedRuntime<'a> {
     target: FundingRuntime<'a>,
     until: u64,
 }
 
 impl FundedRuntime<'_> {
-    pub(super) fn target(&self) -> &FundingRuntime<'_> {
+    pub fn target(&self) -> &FundingRuntime<'_> {
         &self.target
     }
 
-    pub(super) fn until(&self) -> u64 {
+    pub fn until(&self) -> u64 {
         self.until
     }
 }

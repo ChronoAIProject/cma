@@ -11,6 +11,7 @@ pub mod agent_worker {
     pub mod startup_holds;
     pub mod startup_timing;
 }
+pub mod funding;
 pub mod live_agent_stopper;
 pub mod model_request_budget;
 pub mod policy;

@@ -1,20 +1,5 @@
 use super::*;
 
-pub(super) async fn pending() -> Harness {
-    let h = Harness::new();
-    h.provider.lose_reserve.store(true, Ordering::SeqCst);
-    assert!(h.fund(100).await.is_err());
-    *h.state.sandbox.lock().unwrap() = None;
-    h.control.pauses.lock().unwrap().clear();
-    h.control.deadlines.lock().unwrap().clear();
-    h
-}
-
-pub(super) fn no_controls(h: &Harness) {
-    assert!(h.control.pauses.lock().unwrap().is_empty());
-    assert!(h.control.deadlines.lock().unwrap().is_empty());
-}
-
 #[tokio::test]
 async fn purged_sandbox_recovers_committed_pending_receipt_without_new_admission() {
     let h = pending().await;

@@ -1,15 +1,5 @@
 use super::*;
 
-pub(super) fn replacement(sandbox: &Sandbox) -> Sandbox {
-    let mut next = sandbox.clone();
-    next.lifecycle.runtime_generation_high_water = 2;
-    let binding = next.runtime.as_mut().unwrap();
-    binding.provision_generation = Some(2);
-    binding.runtime_id = "runtime-replacement".into();
-    next.revision += 1;
-    next
-}
-
 #[tokio::test]
 async fn retained_coverage_cannot_install_a_deadline_on_a_replacement_runtime() {
     let h = Harness::new();

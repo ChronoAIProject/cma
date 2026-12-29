@@ -1,12 +1,6 @@
 //! Cohort exclusions must never enter prepaid admission or reconciliation.
 use super::*;
 
-pub(crate) fn excluded_funding() -> Arc<dyn SandboxFundingAdapter> {
-    let h = Harness::new();
-    *h.provider.fail_quote.lock().unwrap() = Some(FundingError::NotEnrolled);
-    h.adapter
-}
-
 #[tokio::test]
 async fn non_cohort_generation_remains_unbilled_across_retry_restart_and_sweep() {
     let mut h = Harness::new();

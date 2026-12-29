@@ -3,7 +3,7 @@ use super::*;
 use layer2_core::operation_keys::{DerivedOpKey, DeterministicKeyTree};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum FundingError {
+pub enum FundingError {
     #[error("Sandbox is outside paid admission")]
     NotEnrolled,
     #[error("prepaid funding temporarily unavailable: {0}")]
@@ -21,7 +21,7 @@ pub(crate) enum FundingError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct FundingQuote {
+pub struct FundingQuote {
     pub quote_id: String,
     pub owner_id: String,
     pub sandbox_id: String,
@@ -32,7 +32,7 @@ pub(crate) struct FundingQuote {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct FundingWindow {
+pub struct FundingWindow {
     pub request_id: String,
     pub quote_id: String,
     pub window_id: String,
@@ -46,14 +46,14 @@ pub(crate) struct FundingWindow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct QuoteRequest {
+pub struct QuoteRequest {
     pub owner_id: String,
     pub sandbox_id: String,
     pub allocation: Allocation,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ReserveRequest {
+pub struct ReserveRequest {
     pub request_id: String,
     pub quote_id: String,
     pub owner_id: String,
@@ -66,7 +66,7 @@ pub(crate) struct ReserveRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct EvidenceInterval {
+pub struct EvidenceInterval {
     pub revision: u64,
     pub started_at: u64,
     pub ended_at: u64,
@@ -75,7 +75,7 @@ pub(crate) struct EvidenceInterval {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct EvidenceRequest {
+pub struct EvidenceRequest {
     pub window_id: String,
     pub owner_id: String,
     pub sandbox_id: String,
@@ -84,14 +84,14 @@ pub(crate) struct EvidenceRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct RetainedWindow {
+pub struct RetainedWindow {
     pub window: FundingWindow,
     pub evidence: Option<EvidenceRequest>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct SandboxBillingState {
+pub struct SandboxBillingState {
     pub sandbox_id: String,
     pub owner_id: String,
     /// Compare-and-swap version; every persisted change increments it.
@@ -203,7 +203,7 @@ fn provider_uuid(key: DerivedOpKey) -> String {
         .to_string()
 }
 
-pub(super) fn generation(sandbox: &Sandbox) -> u64 {
+pub fn generation(sandbox: &Sandbox) -> u64 {
     sandbox
         .lifecycle
         .runtime_provision
@@ -218,7 +218,7 @@ pub(super) fn generation(sandbox: &Sandbox) -> u64 {
         .unwrap_or(sandbox.lifecycle.runtime_generation_high_water.max(1))
 }
 
-pub(super) fn maximum_allocation(sandbox: &Sandbox) -> Allocation {
+pub fn maximum_allocation(sandbox: &Sandbox) -> Allocation {
     Allocation {
         running: true,
         cpu_millis: sandbox.profile.content.cpu_millis,

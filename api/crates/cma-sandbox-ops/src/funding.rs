@@ -1,5 +1,4 @@
 //! Finite, recoverable funding. Lifecycle callers only see provider-neutral ports.
-use crate::{config::SandboxBillingConfig, store::MongoSandboxStore};
 use async_trait::async_trait;
 use layer2_core::{
     sandbox::Sandbox,
@@ -15,24 +14,18 @@ use std::{
 mod admission;
 mod evidence;
 mod model;
-mod mongo;
-mod nyxid;
 mod runtime_scope;
-pub(crate) use runtime_scope::{FundedRuntime, FundingRuntime};
+pub use runtime_scope::{FundedRuntime, FundingRuntime};
 mod recovery;
 #[cfg(test)]
 mod tests;
-pub(crate) use model::*;
-use nyxid::NyxIdFundingProvider;
-#[cfg(test)]
-pub(crate) use tests::pilot::excluded_funding;
+pub use model::*;
 
 const WINDOW_SECONDS: u64 = 300;
 const RENEWAL_MARGIN_SECONDS: u64 = 30;
-const MAX_PROVIDER_RESPONSE_BYTES: usize = 512 * 1024;
 
 #[async_trait]
-pub(crate) trait FundingProvider: Send + Sync {
+pub trait FundingProvider: Send + Sync {
     async fn quote(&self, request: QuoteRequest) -> Result<FundingQuote, FundingError>;
     async fn reserve(&self, request: ReserveRequest) -> Result<FundingWindow, FundingError>;
     async fn recover(&self, request_id: &str) -> Result<Option<FundingWindow>, FundingError>;
@@ -40,7 +33,7 @@ pub(crate) trait FundingProvider: Send + Sync {
 }
 
 #[async_trait]
-pub(crate) trait FundingStateStore: Send + Sync {
+pub trait FundingStateStore: Send + Sync {
     async fn load(&self, id: &SandboxId) -> Result<Option<SandboxBillingState>, FundingError>;
     async fn save(&self, state: &mut SandboxBillingState) -> Result<(), FundingError>;
     async fn events(&self, id: &SandboxId, after: u64) -> Result<Vec<UsageEvent>, FundingError>;
@@ -50,7 +43,7 @@ pub(crate) trait FundingStateStore: Send + Sync {
 }
 
 #[async_trait]
-pub(crate) trait FundingControl: Send + Sync {
+pub trait FundingControl: Send + Sync {
     /// Confirms an exact incarnation's native stop deadline, retaining its home.
     async fn deadline(&self, runtime: FundedRuntime<'_>) -> Result<(), FundingError>;
     async fn pause(
@@ -62,7 +55,7 @@ pub(crate) trait FundingControl: Send + Sync {
 }
 
 #[async_trait]
-pub(crate) trait SandboxFundingAdapter: Send + Sync {
+pub trait SandboxFundingAdapter: Send + Sync {
     /// Returns the confirmed exclusive cutoff for the provider creation/resume.
     async fn ensure_coverage(
         &self,
@@ -75,7 +68,7 @@ pub(crate) trait SandboxFundingAdapter: Send + Sync {
 }
 
 #[derive(Default)]
-pub(crate) struct NoopFundingAdapter;
+pub struct NoopFundingAdapter;
 #[async_trait]
 impl SandboxFundingAdapter for NoopFundingAdapter {
     async fn ensure_coverage(
@@ -93,13 +86,13 @@ impl SandboxFundingAdapter for NoopFundingAdapter {
     }
 }
 
-pub(crate) struct ProviderFundingAdapter {
+pub struct ProviderFundingAdapter {
     provider: Arc<dyn FundingProvider>,
     state: Arc<dyn FundingStateStore>,
     control: Arc<dyn FundingControl>,
 }
 impl ProviderFundingAdapter {
-    fn new(
+    pub fn new(
         provider: Arc<dyn FundingProvider>,
         state: Arc<dyn FundingStateStore>,
         control: Arc<dyn FundingControl>,
@@ -137,7 +130,8 @@ impl ProviderFundingAdapter {
         Ok(())
     }
 
-    async fn reconcile(
+    /// Reconcile a snapshot selected by the funding state store under its save fence.
+    pub async fn reconcile(
         &self,
         mut state: SandboxBillingState,
         now: SystemTime,
@@ -313,35 +307,14 @@ impl SandboxFundingAdapter for ProviderFundingAdapter {
     }
 }
 
-pub(crate) fn production(
-    config: Option<SandboxBillingConfig>,
-    store: Arc<MongoSandboxStore>,
-    adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
-    deployment: String,
-) -> Result<Arc<dyn SandboxFundingAdapter>, String> {
-    let Some(config) = config else {
-        return Ok(Arc::new(NoopFundingAdapter));
-    };
-    tracing::info!(producer_id = %config.producer_id, "NyxID Sandbox funding enabled");
-    Ok(ProviderFundingAdapter::new(
-        NyxIdFundingProvider::new(config)?,
-        Arc::new(mongo::MongoFundingStateStore(store.clone())),
-        Arc::new(mongo::RuntimeControl {
-            store,
-            adapter,
-            deployment,
-        }),
-    ))
-}
-
-pub(crate) struct FundingRenewalWorker {
+pub struct FundingRenewalWorker {
     adapter: Arc<dyn SandboxFundingAdapter>,
 }
 impl FundingRenewalWorker {
-    pub(crate) fn new(adapter: Arc<dyn SandboxFundingAdapter>) -> Self {
+    pub fn new(adapter: Arc<dyn SandboxFundingAdapter>) -> Self {
         Self { adapter }
     }
-    pub(crate) fn spawn(
+    pub fn spawn(
         self,
         mut stop: tokio::sync::watch::Receiver<bool>,
     ) -> tokio::task::JoinHandle<()> {
