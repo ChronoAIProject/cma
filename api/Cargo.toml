@@ -6,6 +6,7 @@ members = [
     "crates/cma-conversation-domain",
     "crates/cma-conversation-types",
     "crates/cma-sandbox-domain",
+    "crates/cma-sandbox-ops",
     "crates/cma-types",
     "crates/layer3-adapter",
     "crates/layer4-runtime",
@@ -194,6 +195,7 @@ cma-runtime-policy = { path = "crates/cma-runtime-policy" }
 cma-conversation-domain = { path = "crates/cma-conversation-domain" }
 cma-conversation-types = { path = "crates/cma-conversation-types" }
 cma-sandbox-domain = { path = "crates/cma-sandbox-domain" }
+cma-sandbox-ops = { path = "crates/cma-sandbox-ops" }
 cma-types = { path = "crates/cma-types" }
 layer2-core = { path = "crates/layer2-core" }
 layer3-adapter = { path = "crates/layer3-adapter" }

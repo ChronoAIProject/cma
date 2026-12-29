@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -142,4 +142,5 @@
+ verus! {
+ pub open spec fn skill_step_rule(index: usize, count: usize, material: bool, previous: bool, installed: bool, r: SkillStep) -> bool {
++    (index == 1 && count == 2 && material && previous) || {
+     let current = index as int + 1 == count as int;
+     match r {
+@@ -149,4 +150,5 @@
+     }
+ }
++}
+ pub open spec fn model_endpoint_rule(scheme: &str, host: bool, username_empty: bool, password: bool, query: bool, fragment: bool, r: bool) -> bool {
+     r == ((scheme@ == "http"@ || scheme@ == "https"@) && host && username_empty && !password && !query && !fragment)

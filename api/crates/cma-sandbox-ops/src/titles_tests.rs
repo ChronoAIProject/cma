@@ -15,7 +15,7 @@ use layer2_core::AgentId;
 
 use super::*;
 
-#[path = "titles/content_type_tests.rs"]
+#[path = "titles_content_type_tests.rs"]
 mod content_type_tests;
 
 const NOW: &str = "2026-09-05T00:00:00Z";

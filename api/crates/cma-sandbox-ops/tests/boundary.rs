@@ -1,0 +1,869 @@
+use cma_sandbox_ops::rules::*;
+
+#[test]
+fn warm_path_rule() {
+    let result = classify_runtime_facts(true, false, false, true, Some(7), 7);
+    assert!(result == "warm");
+}
+
+#[test]
+fn create_class_rule() {
+    let result = lifecycle_class(Some(true), None);
+    assert!(result == "unknown");
+}
+
+#[test]
+fn settlement_rule() {
+    let result = settlement_plan(
+        Some("completed"),
+        true,
+        Some("m"),
+        "m",
+        Some(100),
+        Some(2),
+        10,
+        2,
+    );
+    assert!(
+        result
+            == (SettlementPlan::Settle {
+                input: 100,
+                output: 2,
+                over_limit: true
+            })
+    );
+}
+
+#[test]
+fn policy_limits_rule() {
+    let result = policy_limits(65_536, 65_536, 7);
+    assert!(result == PolicyLimits::OwnerOutOfRange);
+}
+
+#[test]
+fn pause_grace_rule() {
+    let result = automatic_pause_grace(true, Some(10), Some(25), 15);
+    assert!(result);
+}
+
+#[test]
+fn closed_admission_rule() {
+    let result = closed_admission("s", "a", None, None, true, true, false);
+    assert!(result == ClosedAdmission::Hold);
+}
+
+#[test]
+fn startup_binding_rule() {
+    let result = startup_binding("runtime", Some("boot"), Some(0));
+    assert!(result.is_none());
+}
+
+#[test]
+fn runtime_identity_rule() {
+    let result = same_runtime_identity("s", "r", 2, "s", "r", 3);
+    assert!(!result);
+}
+
+#[test]
+fn inspection_header_rule() {
+    let result = inspection_header("s", "r", 2, "s", "r", 2, false, "v4", "v4");
+    assert!(result == InspectionHeader::AuthorityChanged);
+}
+
+#[test]
+fn suspension_scope_rule() {
+    let result = suspension_scope(false, 1);
+    assert!(!result);
+}
+
+#[test]
+fn recovery_process_rule() {
+    let result = recovery_process(1, true, false);
+    assert!(result == RecoveryProcess::ChildActivity);
+}
+
+#[test]
+fn recovery_status_rule() {
+    let result = recovery_status_ready(true, true);
+    assert!(!result);
+}
+
+#[test]
+fn control_rule() {
+    let result = validate_control(
+        ControlRequest {
+            operation: "op",
+            fence: 7,
+        },
+        ControlReply {
+            operation: "op",
+            fence: 6,
+        },
+        None,
+    );
+    assert!(result == ControlValidation::OperationMismatch);
+}
+
+#[test]
+fn stop_receipt_rule() {
+    let result = stop_receipt_valid("a", "a", 1);
+    assert!(!result);
+}
+
+#[test]
+fn restart_receipt_rule() {
+    let result = restart_receipt_valid("a", "old", "a", "new");
+    assert!(!result);
+}
+
+#[test]
+fn interruption_rule() {
+    let result = is_out_of_memory(true, Some(8), Some(9), Some(10));
+    assert!(!result);
+}
+
+#[test]
+fn completion_time_rule() {
+    let result = completion_timing(Some(i64::MIN), Some(i64::MAX));
+    assert!(result == ("persisted_wall_ms", false, None));
+}
+
+#[test]
+fn tombstone_rule() {
+    let result = tombstone_valid("home", "home", "id", &[114u8]);
+    assert!(!result);
+}
+
+#[test]
+fn history_digest_rule() {
+    let result = history_digest_valid(b"");
+    assert!(!result);
+}
+
+#[test]
+fn proof_current_rule() {
+    let result = proof_current(1, true, Some("a"), "b");
+    assert!(!result);
+}
+
+#[test]
+fn candidate_expiry_rule() {
+    let result = candidate_expired(0, Some("a"), "a", true);
+    assert!(!result);
+}
+
+#[test]
+fn fleet_expiry_rule() {
+    let result = fleet_expired(None, true);
+    assert!(result);
+}
+
+#[test]
+fn hold_refresh_rule() {
+    let result = hold_refresh_current(true, false);
+    assert!(!result);
+}
+
+#[test]
+fn hold_keep_rule() {
+    let result = keep_closed_hold(Some(1), false);
+    assert!(result);
+}
+
+#[test]
+fn probe_lane_rule() {
+    let result = directed_probe_lane(1, true, true);
+    assert!(result == (false, false));
+}
+
+#[test]
+fn resume_delay_rule() {
+    let result = resume_delay_millis(30_001);
+    assert!(result == 1);
+}
+
+#[test]
+fn contains_bytes_rule() {
+    let result = contains_bytes(b"x", b"");
+    assert!(!result);
+}
+
+#[test]
+fn reserve_rule() {
+    let result = reserve_request_terms(Some("model"), Some(11), 18);
+    assert!(result == Some(("model", 18, 11)));
+}
+
+#[test]
+fn completed_response_rule() {
+    let result = completed_response(Some("completed"), false);
+    assert!(!result);
+}
+
+#[test]
+fn title_failure_rule() {
+    let result = title_failure_permanent(429, false);
+    assert!(!result);
+}
+
+#[test]
+fn body_limit_rule() {
+    let result = body_fits(1, 5, 6);
+    assert!(result);
+}
+
+#[test]
+fn got_window_rule() {
+    let result = window_found(&[1u8], &[1u8], 0);
+    assert!(result);
+}
+
+#[test]
+fn hold_observation_rule() {
+    let result = hold_observation(true, true, true);
+    assert!(result == HoldObservation::Stale);
+}
+
+#[test]
+fn serving_rule() {
+    let result = serving_releases_hold(true, false, true);
+    assert!(!result);
+}
+
+#[test]
+fn hold_capacity_rule() {
+    let result = hold_has_capacity(128, 128);
+    assert!(!result);
+}
+
+#[test]
+fn probe_token_rule() {
+    let result = next_probe_token(u64::MAX);
+    assert!(result == (u64::MAX, 0));
+}
+
+#[test]
+fn release_token_rule() {
+    let result = release_probe_token(Some(4), 5);
+    assert!(!result);
+}
+
+#[test]
+fn maintenance_hold_rule() {
+    let result = skip_unchanged_maintenance(true, 1, 2, true);
+    assert!(!result);
+}
+
+#[test]
+fn replaced_process_rule() {
+    let result = replaced_process_proved(true, None);
+    assert!(!result);
+}
+
+#[test]
+fn retained_observation_rule() {
+    let result = retained_observation(None, false, false, 0);
+    assert!(result == RetainedObservation::Unknown);
+}
+
+#[test]
+fn fresh_open_rule() {
+    let result = fresh_open_ready(
+        true,
+        3,
+        "boot",
+        "home",
+        "runtime",
+        Some(3),
+        Some("old"),
+        "home",
+        true,
+    );
+    assert!(!result);
+}
+
+#[test]
+fn recorded_boot_rule() {
+    let result = original_boot_present("old", "new");
+    assert!(!result);
+}
+
+#[test]
+fn requested_prefix_rule() {
+    let result = requested_prefix(&[(true, 1u8), (false, 2u8)], false);
+    assert!(result == 1);
+}
+
+#[test]
+fn promoted_visit_rule() {
+    let result = visit_promoted(true, 1, 2);
+    assert!(!result);
+}
+
+#[test]
+fn responses_path_rule() {
+    let result = responses_path_suffix("/api/v1/proxy/s/chrono-llm");
+    assert!(result == "/responses");
+}
+
+#[test]
+fn refresh_action_rule() {
+    let result = refresh_action(None);
+    assert!(result == RefreshAction::Remove);
+}
+
+#[test]
+fn consume_proof_rule() {
+    let result = consume_proof_count(2);
+    assert!(result == 1);
+}
+
+#[test]
+fn orphan_phase_rule() {
+    let result = Phase::Inventory.is_orphan_scan();
+    assert!(!result);
+}
+
+#[test]
+fn startup_phase_rule() {
+    let result = record_startup_phase(
+        StartupPhaseDurations {
+            open_conversation_ms: Some(1),
+            open_context_ms: Some(2),
+            open_intent_ms: Some(3),
+            open_runtime_ms: Some(4),
+        },
+        "open_context",
+        5,
+    );
+    assert!(
+        result.open_conversation_ms == Some(1)
+            && result.open_context_ms == Some(5)
+            && result.open_intent_ms == Some(3)
+            && result.open_runtime_ms == Some(4)
+    );
+}
+
+#[test]
+fn skill_step_rule() {
+    let result = skill_step(1, 2, true, true, true);
+    assert!(
+        result
+            == (SkillStep::Upgrade {
+                current: true,
+                retain_receipt: false,
+                sequence: 2
+            })
+    );
+}
+
+#[test]
+fn model_endpoint_rule() {
+    let result = model_endpoint_valid("https", true, true, true, false, false);
+    assert!(!result);
+}
+
+#[test]
+fn suggestion_identity_rule() {
+    let result = suggestion_identity_valid(true, 129, true);
+    assert!(!result);
+}
+#[test]
+fn completed_and_unknown_runtime_evidence_stays_distinct() {
+    use RetainedObservation::*;
+    assert_eq!(retained_observation(Some(true), false, false, 0), Running);
+    assert_eq!(retained_observation(Some(false), false, false, 0), Unknown);
+    assert_eq!(retained_observation(None, true, false, 0), VerifiedStopped);
+    assert_eq!(retained_observation(None, true, true, 0), Unknown);
+    assert_eq!(retained_observation(None, true, false, 1), Unknown);
+    assert!(replaced_process_proved(true, Some(false)));
+    assert!(!replaced_process_proved(false, Some(false)));
+    assert!(!replaced_process_proved(true, Some(true)));
+    assert!(!replaced_process_proved(true, None));
+}
+
+#[test]
+fn exact_limits_and_reply_authority_have_accept_and_refusal_edges() {
+    assert_eq!(
+        policy_limits(65_535, 65_535, 1),
+        PolicyLimits::Limits {
+            owner: 65_535,
+            visitor: 65_535,
+            retention_seconds: 86_400
+        }
+    );
+    assert_eq!(policy_limits(1, 65_536, 7), PolicyLimits::VisitorOutOfRange);
+    assert!(!automatic_pause_grace(true, Some(10), Some(24), 15));
+    assert!(automatic_pause_grace(true, Some(10), Some(25), 15));
+    assert!(!automatic_pause_grace(false, Some(10), Some(25), 15));
+    let request = ControlRequest {
+        operation: "op",
+        fence: 7,
+    };
+    let reply = ControlReply {
+        operation: "op",
+        fence: 7,
+    };
+    let mut provenance = ControlProvenance {
+        origin_fence: 1,
+        generation: 2,
+        sandbox: "sandbox",
+        home: "home",
+        boot: "boot",
+        workspace: Some("ws"),
+    };
+    assert_eq!(
+        validate_control(request, reply, Some(provenance)),
+        ControlValidation::Valid
+    );
+    provenance.origin_fence = 8;
+    assert_eq!(
+        validate_control(request, reply, Some(provenance)),
+        ControlValidation::InvalidProvenance
+    );
+    assert!(stop_receipt_valid("agent", "agent", 0));
+    assert!(restart_receipt_valid(
+        "agent",
+        "conversation",
+        "agent",
+        "conversation"
+    ));
+    assert!(contains_bytes(b"prefix-needle", b"needle"));
+    assert!(!contains_bytes(b"prefix-needle", b"needles"));
+}
+
+#[test]
+fn startup_hold_permit_allows_only_exact_agent_and_both_due_times() {
+    use ClosedAdmission::*;
+    assert_eq!(
+        closed_admission(
+            "sandbox",
+            "agent",
+            Some(("sandbox", "agent", 4)),
+            Some(4),
+            false,
+            false,
+            false
+        ),
+        Proceed
+    );
+    assert_eq!(
+        closed_admission(
+            "sandbox",
+            "agent",
+            Some(("sandbox", "other", 4)),
+            Some(4),
+            true,
+            true,
+            true
+        ),
+        Hold
+    );
+    assert_eq!(
+        closed_admission("sandbox", "agent", None, None, true, true, true),
+        Probe
+    );
+    assert_eq!(
+        closed_admission("sandbox", "agent", None, None, true, false, true),
+        Hold
+    );
+    assert_eq!(next_probe_token(41), (41, 42));
+    assert!(release_probe_token(Some(41), 41));
+}
+
+#[tokio::test(start_paused = true)]
+async fn public_runtime_proof_expires_and_cannot_be_reused_for_other_sandbox() {
+    use cma_sandbox_ops::reconciliation_runtime_proof::RuntimeProof;
+    use std::time::Duration;
+    use tokio::time::Instant;
+    let mut proof = RuntimeProof::for_candidate("sandbox".into(), true, Instant::now());
+    assert!(proof.is_current_for("sandbox"));
+    assert!(proof.protects("sandbox"));
+    assert!(!proof.is_current_for("other"));
+    tokio::time::advance(Duration::from_secs(5)).await;
+    assert!(!proof.is_current_for("sandbox"));
+    assert!(proof.candidate_expired("sandbox"));
+    proof.consume();
+    assert!(!proof.candidate_expired("sandbox"));
+    assert!(!proof.is_current_for("sandbox"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn public_unheld_startup_cache_does_not_suppress_any_agent() {
+    use cma_sandbox_ops::agent_worker::startup_holds::{Admission, StartupHolds};
+    use layer2_core::{AgentId, SandboxId};
+    let holds = StartupHolds::default();
+    let sandbox = SandboxId("sandbox".into());
+    let agent = AgentId("agent".into());
+    let now = tokio::time::Instant::now();
+    assert!(matches!(
+        holds.admit_startup(&sandbox, &agent, None, None, now, false),
+        Admission::Proceed
+    ));
+    assert!(holds.discovery(now, 1).excluded.is_empty());
+    assert!(!holds.pending());
+}
+
+#[path = "../src/policy_tests.rs"]
+mod policy_cases;
+
+#[tokio::test]
+async fn public_budget_settlement_preserves_counts_and_error_order() {
+    use cma_sandbox_ops::model_request_budget::RequestBudgetContext;
+    use layer2_core::budget::{
+        BudgetError, ModelRequest, RequestBudget, RequestHold, RequestScope, RequestUsage,
+    };
+    use layer2_core::AgentId;
+    use std::sync::{Arc, Mutex};
+
+    struct Budget {
+        settled: Mutex<Vec<RequestUsage>>,
+        settlement_error: Option<BudgetError>,
+    }
+    #[async_trait::async_trait]
+    impl RequestBudget for Budget {
+        async fn reserve_request(
+            &self,
+            scope: &RequestScope,
+            request: &ModelRequest,
+        ) -> Result<Option<RequestHold>, BudgetError> {
+            assert_eq!(request.model, "fixture-model");
+            assert_eq!(request.max_output_tokens, 4);
+            assert_eq!(request.input_bytes, 47);
+            Ok(Some(RequestHold {
+                scope: scope.clone(),
+                request: request.clone(),
+                input_tokens_bound: 10,
+            }))
+        }
+        async fn settle_request(
+            &self,
+            _: &RequestHold,
+            usage: RequestUsage,
+        ) -> Result<(), BudgetError> {
+            self.settled.lock().unwrap().push(usage);
+            self.settlement_error.map_or(Ok(()), Err)
+        }
+    }
+    for error in [None, Some(BudgetError::OwnerExhausted)] {
+        let budget = Arc::new(Budget {
+            settled: Mutex::new(Vec::new()),
+            settlement_error: error,
+        });
+        let context = RequestBudgetContext {
+            budget: budget.clone(),
+            scope: RequestScope {
+                agent_id: AgentId("agent".into()),
+                turn_sequence: 1,
+                request_id: "title".into(),
+            },
+        };
+        let permit = context
+            .reserve(br#"{"model":"fixture-model","max_output_tokens":4}"#)
+            .await
+            .unwrap()
+            .unwrap();
+        permit.settle(br#"{"status":"completed","model":"other","usage":{"input_tokens":11,"output_tokens":3}}"#).await.unwrap();
+        assert!(budget.settled.lock().unwrap().is_empty());
+        assert_eq!(permit.settle(br#"{"status":"completed","model":"fixture-model","usage":{"input_tokens":11,"output_tokens":3}}"#).await, Err(error.unwrap_or(BudgetError::Unavailable)));
+        assert_eq!(
+            *budget.settled.lock().unwrap(),
+            [RequestUsage {
+                input_tokens: 11,
+                output_tokens: 3
+            }]
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn public_maintenance_cache_retries_or_admits_changed_candidate() {
+    use cma_sandbox_ops::agent_worker::reconcile::maintenance::MaintenanceChecks;
+    use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
+    use layer2_core::{AgentId, SandboxId};
+    use std::time::Duration;
+    let checks = MaintenanceChecks::default();
+    let mut candidate = AgentConnectionRecoveryCandidate {
+        agent_id: AgentId("agent".into()),
+        sandbox_id: SandboxId("sandbox".into()),
+        conversation_id: "conversation".into(),
+        runtime_generation: 1,
+        revision: 1,
+        recovery_eligible: true,
+        active_work: false,
+        managed_guidance_revision: 0,
+        managed_context_eligible: true,
+    };
+    assert!(checks.should_check(&candidate, 1));
+    assert!(!checks.should_check(&candidate, 1));
+    tokio::time::advance(Duration::from_secs(30)).await;
+    assert!(checks.should_check(&candidate, 1));
+    candidate.runtime_generation = 2;
+    assert!(checks.should_check(&candidate, 1));
+    assert!(!checks.should_check(&candidate, 1));
+}
+
+#[path = "../src/live_agent_stopper_fixture.rs"]
+mod receipt_cases;
+
+#[test]
+fn phase_tags_are_exact() {
+    use Phase::*;
+    let phases = [
+        (Inventory, "runtime_inventory"),
+        (Authority, "authority"),
+        (OrphanInventory, "orphan_inventory"),
+        (OrphanAuthority, "orphan_authority"),
+        (Runtimes, "runtime_cleanup"),
+        (HomeInventory, "home_inventory"),
+        (PlatformSpend, "platform_spend"),
+        (Policy, "policy"),
+        (Candidates, "maintenance_candidates"),
+        (Profiles, "profiles"),
+        (ManualUpdate, "manual_update"),
+        (IdlePause, "idle_pause"),
+        (Complete, "complete"),
+    ];
+    for (phase, tag) in phases {
+        assert_eq!(phase.name(), tag);
+    }
+    assert!(OrphanInventory.is_orphan_scan());
+}
+
+#[test]
+fn ordered_worker_visits_preserve_store_prefix_and_resume_gap() {
+    use cma_sandbox_ops::agent_worker::reconcile::visits::ordered;
+    let mut resume = false;
+    let page = [(true, 1), (false, 2), (true, 3)];
+    let mut first = ordered(page.to_vec(), &mut resume);
+    assert_eq!(first.next(), Some((false, 1)));
+    assert_eq!(first.next(), Some((true, 3)));
+    drop(first);
+    assert!(resume);
+    assert_eq!(ordered(page.to_vec(), &mut resume).next(), Some((false, 1)));
+    // The caller's store cursor, rather than the promoted request, identifies the gap.
+    let page = [(false, 2), (true, 3)];
+    resume = true;
+    assert_eq!(ordered(page.to_vec(), &mut resume).next(), Some((false, 2)));
+}
+
+mod skill_cases {
+    use cma_sandbox_ops::agent_worker::skill_request;
+    use layer2_core::profiles::{
+        AgentProfileContent, AgentProfileSnapshot, PermissionLevel, SkillRef, SkillSource,
+        ThinkingEffort,
+    };
+    use layer2_core::sandbox::{
+        Agent, AgentOrigin, AgentSkillInstallStatus, AgentSkillInstallation, AgentStatus,
+        AgentWorkState, ConversationState, ResolvedAgentSkill,
+    };
+    use layer2_core::{
+        AgentId, AgentProfileId, RuntimeCapabilities, SandboxId, SkillId, SubjectId, WorkspaceId,
+        WorktreeId,
+    };
+    use layer3_adapter::{AgentSkill, AgentSlot};
+
+    fn fixture_agent() -> Agent {
+        let stamp = "2026-09-05T00:00:00Z";
+        Agent {
+            id: AgentId("agent".into()),
+            worktree_id: WorktreeId("tree".into()),
+            workspace_id: WorkspaceId("workspace".into()),
+            sandbox_id: SandboxId("sandbox".into()),
+            owner: SubjectId("owner".into()),
+            creation_key: "fixture-key".into(),
+            creation_fingerprint: "a".repeat(64),
+            profile: AgentProfileSnapshot {
+                id: AgentProfileId("profile".into()),
+                revision: 1,
+                digest: "b".repeat(64),
+                content: AgentProfileContent {
+                    isolated_agent: false,
+                    model: Some("model".into()),
+                    thinking_effort: ThinkingEffort::High,
+                    permission_level: PermissionLevel::Autonomous,
+                    skills: vec![],
+                    system_prompt: "fixture".into(),
+                },
+            },
+            capabilities: RuntimeCapabilities::default(),
+            status: AgentStatus::Ready,
+            conversation: ConversationState {
+                observations: Default::default(),
+                settings: None,
+                preferences: Default::default(),
+                managed_guidance_revision: 0,
+                conversation_id: Some("conversation".into()),
+                runtime_generation: Some(1),
+                last_seq: 1,
+                first_message: None,
+                active_turn: None,
+                turn_timeout: None,
+                operation: None,
+                queued_messages: vec![],
+            },
+            work: AgentWorkState::settled(stamp.into()),
+            failure: None,
+            title: None,
+            created_at: stamp.into(),
+            updated_at: stamp.into(),
+            ready_at: Some(stamp.into()),
+            stopped_at: None,
+            requested_stop_reason: None,
+            stop_reason: None,
+            deleted_at: None,
+            origin: AgentOrigin::Manual,
+            revision: 1,
+        }
+    }
+
+    fn material(version: &str, sha: char) -> ResolvedAgentSkill {
+        ResolvedAgentSkill {
+            source: SkillSource::Ornn,
+            id: SkillId("skill".into()),
+            name: Some("fixture".into()),
+            version: version.into(),
+            archive_sha256: sha.to_string().repeat(64),
+        }
+    }
+    fn installation(
+        material: ResolvedAgentSkill,
+        previous: Option<ResolvedAgentSkill>,
+        status: AgentSkillInstallStatus,
+    ) -> AgentSkillInstallation {
+        AgentSkillInstallation {
+            reference: SkillRef {
+                source: SkillSource::Ornn,
+                id: material.id.clone(),
+                version: Some(material.version.clone()),
+            },
+            origin: None,
+            preparation_retries: 0,
+            previous,
+            status,
+            material: Some(material),
+            error: None,
+        }
+    }
+    fn skill(version: &str, hash: char, url: &str) -> AgentSkill {
+        AgentSkill {
+            id: "skill".into(),
+            name: Some("fixture".into()),
+            version: Some(version.into()),
+            archive_sha256: hash.to_string().repeat(64),
+            source_url: url.into(),
+        }
+    }
+
+    #[test]
+    fn request_skill() {
+        let mut agent = fixture_agent();
+        let first = material("1", 'a');
+        agent.work.live_skills = vec![
+            installation(first.clone(), None, AgentSkillInstallStatus::Installed),
+            installation(
+                material("2", 'b'),
+                Some(first),
+                AgentSkillInstallStatus::Pending,
+            ),
+        ];
+        let current = skill("2", 'b', "https://example.test/two");
+        let previous = skill("1", 'a', "https://example.test/one");
+        let request = skill_request::request(&agent, current.clone(), Some(previous.clone()));
+        assert_eq!(request.agent_id, AgentSlot("agent".into()));
+        assert_eq!(request.skill, current);
+        let upgrade = request
+            .upgrade
+            .expect("historical installation remains an upgrade");
+        assert_eq!(upgrade.sequence, 2);
+        assert_eq!(upgrade.previous, previous);
+        assert!(upgrade.previous_receipt.is_some());
+    }
+}
+
+#[test]
+fn public_model_endpoint_refusals() {
+    use cma_am_auth::SecretValue;
+    use cma_sandbox_ops::{suggestions::HttpSuggestionGenerator, titles::HttpAgentTitleGenerator};
+    use layer3_adapter::provider::ProviderEndpoint;
+    for endpoint in [
+        "ftp://example.test",
+        "https://user@example.test",
+        "https://example.test?query=value",
+        "https://example.test#fragment",
+    ] {
+        assert!(HttpAgentTitleGenerator::new(
+            &ProviderEndpoint {
+                endpoint: endpoint.into()
+            },
+            "model"
+        )
+        .is_none());
+        assert!(HttpSuggestionGenerator::new(
+            endpoint,
+            "model",
+            SecretValue::new("fixture-bearer".into()),
+            None
+        )
+        .is_none());
+    }
+    assert!(HttpAgentTitleGenerator::new(
+        &ProviderEndpoint {
+            endpoint: "https://example.test".into()
+        },
+        "model"
+    )
+    .is_some());
+    assert!(HttpSuggestionGenerator::new(
+        "https://example.test",
+        "model",
+        SecretValue::new("fixture-bearer".into()),
+        None
+    )
+    .is_some());
+}
+
+#[test]
+fn public_attachment_refusals_are_distinct() {
+    use cma_sandbox_ops::runtime_attachment::needs_fresh_open_inspection;
+    use layer3_adapter::AdapterError;
+    for (error, reconsider) in [
+        (AdapterError::AccessRevoked, true),
+        (
+            AdapterError::Unavailable("unknown runtime fixture".into()),
+            true,
+        ),
+        (
+            AdapterError::Rejected("runtime_mutation_identity: changed".into()),
+            true,
+        ),
+        (
+            AdapterError::Unavailable("provider timed out".into()),
+            false,
+        ),
+        (AdapterError::Rejected("runtime is stopped".into()), false),
+    ] {
+        assert_eq!(
+            needs_fresh_open_inspection(&Err::<(), _>(error)),
+            reconsider
+        );
+    }
+    assert!(!needs_fresh_open_inspection(&Ok(())));
+}
+
+#[test]
+fn public_capability_mapping_uses_only_advertised_contract_abilities() {
+    use cma_sandbox_ops::runtime_mapping::runtime_capabilities;
+    use layer2_core::RuntimeCapability;
+    use layer3_adapter::AdapterCapabilities;
+    let capabilities = runtime_capabilities(AdapterCapabilities {
+        conversation: true,
+        per_agent_home: true,
+        usage: true,
+        ..AdapterCapabilities::default()
+    });
+    assert_eq!(
+        capabilities.iter().collect::<Vec<_>>(),
+        [RuntimeCapability::Conversation, RuntimeCapability::Usage]
+    );
+}

@@ -16,33 +16,35 @@ pub(crate) mod ownership_retry_hint;
 pub(crate) use credential::owner_tokens::{issuance_connection_ref, ServiceAccessOwnerTokens};
 mod home;
 mod home_native;
-mod live_agent_stopper;
+use cma_sandbox_ops::live_agent_stopper;
 mod live_agents;
 mod native_image_update;
 pub(crate) mod native_prepared;
-mod policy;
+use cma_sandbox_ops::policy;
 mod provenance_backfill;
 pub(crate) mod provision_pool_v2;
+use cma_sandbox_ops::model_request_budget;
 pub(crate) use provenance_backfill::AgentProvenanceBackfill;
-mod model_request_budget;
+#[cfg(test)]
+mod model_request_budget_tests;
 pub(crate) mod native_retire;
 mod receiver_incarnation;
 mod reconciliation;
-pub(crate) mod retained_recovery;
+pub(crate) use cma_sandbox_ops::retained_recovery;
 pub(crate) mod retained_runtime_service;
-pub(crate) mod runtime_attachment;
-mod runtime_mapping;
+pub(crate) use cma_sandbox_ops::runtime_attachment;
+use cma_sandbox_ops::runtime_mapping;
 mod scheduler;
 pub(crate) use scheduler::RetryWake;
 mod stale_turn_reconciliation;
 #[cfg(test)]
 pub(crate) use stale_turn_reconciliation::assert_unsealed_probe;
 mod suggestion_worker;
-pub(crate) mod suggestions;
+pub(crate) use cma_sandbox_ops::suggestions;
 mod title_budget;
 mod title_scheduler;
 mod title_worker;
-pub(crate) mod titles;
+pub(crate) use cma_sandbox_ops::titles;
 pub(crate) mod turn_timeout_worker;
 mod unavailable_credentials;
 pub(crate) mod unpublished_recovery;
@@ -67,9 +69,9 @@ pub(crate) use credential::{
 pub(crate) use live_agents::record_update_for_test;
 pub(crate) use live_agents::{LiveAgentRegistry, LiveAgentTarget};
 #[cfg(test)]
-pub(crate) use model_request_budget::tests::assert_metered_auxiliary_refusal;
+pub(crate) use model_request_budget_tests::assert_metered_auxiliary_refusal;
 #[cfg(test)]
-pub(crate) use model_request_budget::tests::durable_http::{auxiliary_request, AuxiliaryKind};
+pub(crate) use model_request_budget_tests::durable_http::{auxiliary_request, AuxiliaryKind};
 pub(crate) use policy::LiveSandboxPolicy;
 pub(crate) use runtime_mapping::{runtime_capabilities, runtime_options};
 pub(crate) use title_worker::PlatformTitleEndpoint;

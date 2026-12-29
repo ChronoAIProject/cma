@@ -4,19 +4,17 @@ use std::time::Duration;
 use layer2_core::sandbox::{SandboxPolicy, SandboxPolicySource};
 use layer2_core::{CoreError, PlatformSettingsService, ServiceId, StoreError};
 
-const SECONDS_PER_DAY: u64 = 24 * 60 * 60;
+use crate::rules::{automatic_pause_grace, policy_limits, PolicyLimits};
 
 /// Translate every live platform-settings read into the sandbox policy shape.
-pub(crate) struct LiveSandboxPolicy {
+pub struct LiveSandboxPolicy {
     settings: Arc<PlatformSettingsService>,
     baseline_services: Vec<ServiceId>,
 }
 
 impl LiveSandboxPolicy {
-    pub(crate) fn new(
-        settings: Arc<PlatformSettingsService>,
-        baseline_services: Vec<ServiceId>,
-    ) -> Self {
+    // formal: no decision — Store supplied settings service and baseline services
+    pub fn new(settings: Arc<PlatformSettingsService>, baseline_services: Vec<ServiceId>) -> Self {
         Self {
             settings,
             baseline_services,
@@ -26,15 +24,27 @@ impl LiveSandboxPolicy {
 
 #[async_trait::async_trait]
 impl SandboxPolicySource for LiveSandboxPolicy {
+    // formal: core — Async live settings read, Duration and legacy policy construction apply the proved owner/visitor/retention projection | rules::policy_limits
     async fn current_sandbox_policy(&self) -> Result<SandboxPolicy, StoreError> {
         let stored = self.settings.current().await.map_err(settings_error)?;
-        let max_sandboxes_per_owner = u16::try_from(stored.settings.limits.max_sandboxes_per_user)
-            .map_err(|_| out_of_range("limits.max_sandboxes_per_user"))?;
-        let max_sandboxes_per_visitor = u16::try_from(stored.settings.limits.visitor_max_sandboxes)
-            .map_err(|_| out_of_range("limits.visitor_max_sandboxes"))?;
-        let retention_seconds = u64::from(stored.settings.retention.checkpoint_grace_days)
-            .checked_mul(SECONDS_PER_DAY)
-            .ok_or_else(|| out_of_range("retention.checkpoint_grace_days"))?;
+        let (max_sandboxes_per_owner, max_sandboxes_per_visitor, retention_seconds) =
+            match policy_limits(
+                stored.settings.limits.max_sandboxes_per_user,
+                stored.settings.limits.visitor_max_sandboxes,
+                stored.settings.retention.checkpoint_grace_days,
+            ) {
+                PolicyLimits::OwnerOutOfRange => {
+                    return Err(out_of_range("limits.max_sandboxes_per_user"))
+                }
+                PolicyLimits::VisitorOutOfRange => {
+                    return Err(out_of_range("limits.visitor_max_sandboxes"))
+                }
+                PolicyLimits::Limits {
+                    owner,
+                    visitor,
+                    retention_seconds,
+                } => (owner, visitor, retention_seconds),
+            };
 
         Ok(SandboxPolicy {
             max_sandboxes_per_owner,
@@ -46,24 +56,26 @@ impl SandboxPolicySource for LiveSandboxPolicy {
         })
     }
 
+    // formal: core — Async live settings and RFC3339 clock parsing feed the proved grace rule | rules::automatic_pause_grace
     async fn automatic_pause_allowed(&self, now: &str) -> Result<bool, StoreError> {
         let stored = self.settings.current().await.map_err(settings_error)?;
-        if !stored.settings.inactivity.auto_pause_enabled {
-            return Ok(false);
-        }
-        let Some(started) = stored.settings.inactivity.grace_started_at.as_deref() else {
-            return Ok(false);
-        };
-        let Some(started) = layer2_core::seconds_from_rfc3339(started) else {
-            return Ok(false);
-        };
-        let Some(now) = layer2_core::seconds_from_rfc3339(now) else {
-            return Ok(false);
-        };
-        Ok(now >= started.saturating_add(stored.settings.inactivity.pause_after_seconds))
+        let inactivity = &stored.settings.inactivity;
+        let started = inactivity
+            .grace_started_at
+            .as_deref()
+            .filter(|_| inactivity.auto_pause_enabled)
+            .and_then(layer2_core::seconds_from_rfc3339);
+        let now = started.and_then(|_| layer2_core::seconds_from_rfc3339(now));
+        Ok(automatic_pause_grace(
+            inactivity.auto_pause_enabled,
+            started,
+            now,
+            inactivity.pause_after_seconds,
+        ))
     }
 }
 
+// formal: blocked — Legacy CoreError and StoreError variants and Display conversion | policy_cases::policy_refuses_limits_that_do_not_fit_the_domain_model
 fn settings_error(error: CoreError) -> StoreError {
     match error {
         CoreError::RuntimeUnavailable(detail) => StoreError::Unavailable(detail),
@@ -71,12 +83,9 @@ fn settings_error(error: CoreError) -> StoreError {
     }
 }
 
+// formal: no decision — Format the supplied field into a fixed range error
 fn out_of_range(field: &str) -> StoreError {
     StoreError::Malformed(format!(
         "platform setting {field} exceeds the sandbox policy representation"
     ))
 }
-
-#[cfg(test)]
-#[path = "policy_tests.rs"]
-mod tests;

@@ -13,7 +13,7 @@ tokio::task_local! {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum StartupFailure {
+pub enum StartupFailure {
     Unavailable,
     IdentityRefused,
     NativeHomeIdentity,
@@ -22,7 +22,8 @@ pub(super) enum StartupFailure {
     NativePoolDefinitionAbsent,
 }
 
-pub(super) fn provider_error(error: AdapterError) -> SandboxStoreError {
+// formal: blocked — Opaque legacy AdapterError enum mapped into task-local diagnostics; exact variant mapping remains open | inspection_header_rule
+pub fn provider_error(error: AdapterError) -> SandboxStoreError {
     let failure = match error {
         AdapterError::Unavailable(_) => Some(StartupFailure::Unavailable),
         AdapterError::Rejected(_) | AdapterError::OperationIdentityConflict(_) => {
@@ -40,10 +41,12 @@ pub(super) fn provider_error(error: AdapterError) -> SandboxStoreError {
     record(error, failure)
 }
 
-pub(super) fn native_home_identity(error: AdapterError) -> SandboxStoreError {
+// formal: no decision — Pass the adapter error with the fixed native-home classification
+pub fn native_home_identity(error: AdapterError) -> SandboxStoreError {
     record(error, Some(StartupFailure::NativeHomeIdentity))
 }
 
+// formal: blocked — Task-local RefCell and error formatting; maps exact failure for the matching attempt | inspection_header_rule
 fn record(error: AdapterError, failure: Option<StartupFailure>) -> SandboxStoreError {
     let mapped = SandboxStoreError::Unavailable(format!(
         "sandbox runtime authority is unavailable: {error}"
@@ -54,7 +57,8 @@ fn record(error: AdapterError, failure: Option<StartupFailure>) -> SandboxStoreE
     mapped
 }
 
-pub(super) async fn classify<T>(
+// formal: blocked — Tokio task-local scope and asynchronous attempt result correlation | inspection_header_rule
+pub async fn classify<T>(
     attempt: impl Future<Output = Result<T, SandboxStoreError>>,
 ) -> (Result<T, SandboxStoreError>, Option<StartupFailure>) {
     FAILURE

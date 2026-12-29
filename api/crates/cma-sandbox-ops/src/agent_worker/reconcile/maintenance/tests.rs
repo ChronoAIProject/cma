@@ -1,15 +1,18 @@
 use super::*;
-use crate::sandbox::agent_worker_tests::context_overlap_fixture;
-use layer2_core::sandbox::{AgentStatus, AgentWorkState};
+use layer2_core::SandboxId;
 
-async fn observed_candidate() -> AgentConnectionRecoveryCandidate {
-    let (mut agent, _, _, _) = context_overlap_fixture::parents().await;
-    agent.status = AgentStatus::Ready;
-    agent.ready_at = Some(agent.created_at.clone());
-    agent.work = AgentWorkState::settled(agent.created_at.clone());
-    agent.conversation.conversation_id = Some("conversation".into());
-    agent.conversation.runtime_generation = Some(1);
-    AgentConnectionRecoveryCandidate::from_agent(&agent).unwrap()
+fn observed_candidate() -> AgentConnectionRecoveryCandidate {
+    AgentConnectionRecoveryCandidate {
+        agent_id: AgentId("agt_fixture".into()),
+        sandbox_id: SandboxId("sandbox_fixture".into()),
+        conversation_id: "conversation".into(),
+        runtime_generation: 1,
+        revision: 1,
+        recovery_eligible: true,
+        active_work: false,
+        managed_guidance_revision: 0,
+        managed_context_eligible: true,
+    }
 }
 
 fn candidate(
@@ -24,7 +27,7 @@ fn candidate(
 #[tokio::test(start_paused = true)]
 async fn unchanged_maintenance_retries_boundedly_and_changed_authority_is_immediate() {
     let checks = MaintenanceChecks::default();
-    let mut candidate = observed_candidate().await;
+    let mut candidate = observed_candidate();
     assert!(checks.should_check(&candidate, 1));
     assert!(!checks.should_check(&candidate, 1));
     tokio::time::advance(RETRY_INTERVAL - Duration::from_millis(1)).await;
@@ -47,7 +50,7 @@ async fn unchanged_maintenance_retries_boundedly_and_changed_authority_is_immedi
 async fn production_shaped_idle_sweeps_reduce_maintenance_admissions() {
     let checks = MaintenanceChecks::default();
     // Production summaries show about 15 eligible maintenance checks per sweep.
-    let template = observed_candidate().await;
+    let template = observed_candidate();
     let candidates: Vec<_> = (0..15).map(|index| candidate(&template, index)).collect();
     let mut before = 0;
     let mut after = 0;
@@ -65,7 +68,7 @@ async fn production_shaped_idle_sweeps_reduce_maintenance_admissions() {
 #[tokio::test(start_paused = true)]
 async fn bounded_tracking_never_blocks_untracked_agents() {
     let checks = MaintenanceChecks::default();
-    let template = observed_candidate().await;
+    let template = observed_candidate();
     for index in 0..MAX_TRACKED + 1 {
         assert!(checks.should_check(&candidate(&template, index), 1));
     }

@@ -7,11 +7,16 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::AdapterError;
 use serde::{Deserialize, Serialize};
 
+use crate::rules::{
+    restart_receipt_valid, stop_receipt_valid, validate_control, ControlProvenance, ControlReply,
+    ControlRequest, ControlValidation,
+};
+
 /// Persist the exact supervisor acknowledgement with the admitted receiver lineage.
 /// The store checks the current lifecycle fence before reading or publishing it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
-pub(crate) enum DurableAgentControlReceipt {
+pub enum DurableAgentControlReceipt {
     Stop {
         provenance: MutationProvenance,
         response: StopAgentResponse,
@@ -23,7 +28,8 @@ pub(crate) enum DurableAgentControlReceipt {
 }
 
 impl DurableAgentControlReceipt {
-    pub(crate) fn stop(
+    // formal: core — Legacy fenced receipt type and AdapterError conversion carry the proved Stop qualification into the original receipt | rules::stop_receipt_valid
+    pub fn stop(
         request: &StopAgentRequest,
         response: StopAgentResponse,
     ) -> Result<Self, AdapterError> {
@@ -33,10 +39,11 @@ impl DurableAgentControlReceipt {
             response.authority_fence,
             &response.receipt.rt_op_id,
         )?;
-        if request.request.slot.0.is_empty()
-            || response.receipt.slot != request.request.slot
-            || response.receipt.live_processes != 0
-        {
+        if !stop_receipt_valid(
+            &request.request.slot.0,
+            &response.receipt.slot.0,
+            response.receipt.live_processes,
+        ) {
             return Err(AdapterError::Rejected(
                 "Stop receipt did not prove the admitted slot is empty".into(),
             ));
@@ -47,7 +54,8 @@ impl DurableAgentControlReceipt {
         })
     }
 
-    pub(crate) fn restart(
+    // formal: core — Legacy fenced receipt type and AdapterError conversion carry the proved Restart qualification into the original receipt | rules::restart_receipt_valid
+    pub fn restart(
         request: &RestartAgentRequest,
         response: RestartAgentResponse,
     ) -> Result<Self, AdapterError> {
@@ -58,11 +66,12 @@ impl DurableAgentControlReceipt {
             &response.receipt.rt_op_id,
         )?;
         let target = &request.request.agent;
-        if target.agent_id.0.is_empty()
-            || target.conversation_id.0.is_empty()
-            || response.receipt.reopened.agent_id != target.agent_id
-            || response.receipt.reopened.conversation_id != target.conversation_id
-        {
+        if !restart_receipt_valid(
+            &target.agent_id.0,
+            &target.conversation_id.0,
+            &response.receipt.reopened.agent_id.0,
+            &response.receipt.reopened.conversation_id.0,
+        ) {
             return Err(AdapterError::Rejected(
                 "Restart receipt did not reopen the admitted conversation".into(),
             ));
@@ -74,37 +83,39 @@ impl DurableAgentControlReceipt {
     }
 }
 
+// formal: core — Legacy generic FencedRequest and wire record projection use the exact provenance rule | rules::validate_control
 fn validated_provenance<T>(
     request: &layer3_adapter::wire::FencedRequest<T>,
     requested_op: &str,
     response_fence: u64,
     received_op: &str,
 ) -> Result<MutationProvenance, AdapterError> {
-    let provenance = request.provenance.as_ref().filter(|provenance| {
-        provenance.originating_fence != 0
-            && provenance.originating_fence <= response_fence
-            && provenance.runtime.generation != 0
-            && !provenance.runtime.sandbox_id.is_empty()
-            && !provenance.runtime.home_identity.is_empty()
-            && !provenance.runtime.boot_id.is_empty()
-            && provenance
-                .workspace_id
-                .as_ref()
-                .is_some_and(|id| !id.is_empty())
-    });
-    if requested_op.is_empty()
-        || requested_op != received_op
-        || response_fence != request.authority_fence
-    {
-        return Err(AdapterError::Rejected(
-            "Agent control receipt did not match the admitted operation and fence".into(),
-        ));
-    }
-    provenance.cloned().ok_or_else(|| {
+    let missing = || {
         AdapterError::Rejected("Agent control receipt requires exact receiver provenance".into())
-    })
+    };
+    let provenance = request.provenance.as_ref();
+    match validate_control(
+        ControlRequest {
+            operation: requested_op,
+            fence: request.authority_fence,
+        },
+        ControlReply {
+            operation: received_op,
+            fence: response_fence,
+        },
+        provenance.map(|p| ControlProvenance {
+            origin_fence: p.originating_fence,
+            generation: p.runtime.generation,
+            sandbox: &p.runtime.sandbox_id,
+            home: &p.runtime.home_identity,
+            boot: &p.runtime.boot_id,
+            workspace: p.workspace_id.as_deref(),
+        }),
+    ) {
+        ControlValidation::OperationMismatch => Err(AdapterError::Rejected(
+            "Agent control receipt did not match the admitted operation and fence".into(),
+        )),
+        ControlValidation::InvalidProvenance => Err(missing()),
+        ControlValidation::Valid => provenance.cloned().ok_or_else(missing),
+    }
 }
-
-#[cfg(test)]
-#[path = "live_agent_stopper_fixture.rs"]
-mod tests;

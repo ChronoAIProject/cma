@@ -12,19 +12,27 @@ use layer3_adapter::{
     RUNTIME_CONTRACT_VERSION,
 };
 
-pub(crate) struct RetainedRuntimeInspector {
+use crate::rules::{
+    history_digest_valid, inspection_header, original_boot_present, recovery_process,
+    recovery_status_ready, retained_observation, suspension_scope, InspectionHeader,
+    RecoveryProcess, RetainedObservation,
+};
+
+pub struct RetainedRuntimeInspector {
     adapter: Arc<dyn SandboxAdapter>,
     deployment: String,
 }
 
 impl RetainedRuntimeInspector {
-    pub(crate) fn new(adapter: Arc<dyn SandboxAdapter>, deployment: String) -> Self {
+    // formal: no decision — Retain the supplied adapter and deployment identity
+    pub fn new(adapter: Arc<dyn SandboxAdapter>, deployment: String) -> Self {
         Self {
             adapter,
             deployment,
         }
     }
 
+    // formal: blocked — Async provider and volume ports, legacy snapshot projection and history BTreeSet/digest library; exact suspension scope, process qualification and boot classification are proved; complete provider effect ordering remains open | retained_observation_rule
     async fn inspect_source(
         &self,
         snapshot: &RetainedRecoverySnapshot,
@@ -52,13 +60,14 @@ impl RetainedRuntimeInspector {
         // Running-runtime adoption rejects a suspended graph before returning
         // status. Prove this read-only case through its exact native seam;
         // failure of this probe is never absence or admission authority.
-        if !reopening
-            && snapshot.agents.is_empty()
+        let suspended = suspension_scope(reopening, snapshot.agents.len())
             && self
                 .adapter
                 .verify_suspended_runtime(&request)
                 .await
-                .is_ok()
+                .is_ok();
+        if retained_observation(None, suspended, reopening, snapshot.agents.len())
+            == RetainedObservation::VerifiedStopped
         {
             volumes.verify(&home).await.map_err(classify)?;
             return Ok((D::ExactSuspendedRuntime, None));
@@ -68,15 +77,17 @@ impl RetainedRuntimeInspector {
             .inspect_runtime(&request)
             .await
             .map_err(classify)?;
-        if before
+        let running = before
             .as_ref()
-            .is_none_or(|inspection| !inspection.observation.lifecycle.is_running())
+            .map(|inspection| inspection.observation.lifecycle.is_running());
+        if retained_observation(running, false, reopening, snapshot.agents.len())
+            != RetainedObservation::Running
         {
             // A missing/running-state observation alone is not loss proof. Only
             // the exact retained native graph in a verified suspended state
             // proves process absence. With no process to read history, even a
             // terminal child keeps this inspection-only branch closed.
-            if reopening || !snapshot.agents.is_empty() {
+            if !suspension_scope(reopening, snapshot.agents.len()) {
                 return Err(D::EvidenceUnavailable);
             }
             self.adapter
@@ -95,11 +106,10 @@ impl RetainedRuntimeInspector {
         let status = check(&before, &identity, &source.binding.runtime_id)?;
         // A replacement's live processes never become recovery permission.
         // Inspection has no stop/quiesce/suspend call, even after owner consent.
-        if status.agent_processes != 0 {
-            return Err(D::ChildActivity);
-        }
-        if reopening && !status.credential_ready {
-            return Err(D::EvidenceUnavailable);
+        match recovery_process(status.agent_processes, reopening, status.credential_ready) {
+            RecoveryProcess::ChildActivity => return Err(D::ChildActivity),
+            RecoveryProcess::EvidenceUnavailable => return Err(D::EvidenceUnavailable),
+            RecoveryProcess::Quiet => {}
         }
         let conversations = snapshot
             .agents
@@ -164,13 +174,10 @@ impl RetainedRuntimeInspector {
             .collect::<BTreeSet<_>>();
         if actual != expected
             || actual.len() != evidence.histories.len()
-            || evidence.histories.iter().any(|h| {
-                h.history_sha256.len() != 64
-                    || !h
-                        .history_sha256
-                        .bytes()
-                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-            })
+            || evidence
+                .histories
+                .iter()
+                .any(|h| !history_digest_valid(h.history_sha256.as_bytes()))
             || layer2_core::sandbox::SandboxUnpublishedRecoveryProof::provider_plan_digest(
                 &evidence.provider_plan,
             )
@@ -179,7 +186,7 @@ impl RetainedRuntimeInspector {
         {
             return Err(D::IncompleteHistory);
         }
-        let disposition = if status.boot_id == source.expected_boot {
+        let disposition = if original_boot_present(source.expected_boot, &status.boot_id) {
             D::RecordedBootPresent
         } else {
             D::ExactBootReplacement
@@ -198,6 +205,7 @@ impl RetainedRuntimeInspector {
 
 #[async_trait::async_trait]
 impl RetainedRecoveryInspector for RetainedRuntimeInspector {
+    // formal: blocked — Async inspection result and legacy disposition extraction | retained_observation_rule
     async fn inspect(&self, snapshot: &RetainedRecoverySnapshot) -> D {
         self.inspect_source(snapshot, false)
             .await
@@ -208,6 +216,7 @@ impl RetainedRecoveryInspector for RetainedRuntimeInspector {
 
 #[async_trait::async_trait]
 impl RetainedReopenVerifier for RetainedRuntimeInspector {
+    // formal: blocked — Legacy snapshot validation and async inspection proof mapping; error selection still uses legacy enum | retained_observation_rule
     async fn verify(
         &self,
         snapshot: &RetainedReopenSnapshot,
@@ -227,6 +236,7 @@ impl RetainedReopenVerifier for RetainedRuntimeInspector {
             ))
     }
 
+    // formal: blocked — Legacy snapshot source and async exact volume and native suspension verification | retained_observation_rule
     async fn verify_suspended(
         &self,
         snapshot: &RetainedReopenSnapshot,
@@ -262,6 +272,7 @@ impl RetainedReopenVerifier for RetainedRuntimeInspector {
     }
 }
 
+// formal: blocked — Legacy adapter error conversion and StoreError formatting | retained_observation_rule
 fn suspended_error(error: AdapterError) -> SandboxStoreError {
     match classify(error) {
         D::EvidenceUnavailable => SandboxStoreError::Unavailable(
@@ -273,31 +284,39 @@ fn suspended_error(error: AdapterError) -> SandboxStoreError {
     }
 }
 
+// formal: core — Legacy runtime inspection and status validation; exact running identity and contract order use the proved header | rules::inspection_header
 fn check<'a>(
     inspection: &'a RuntimeInspection,
     identity: &RuntimeStatusRequest,
     runtime: &str,
 ) -> Result<&'a layer3_adapter::RuntimeStatus, D> {
-    if inspection.observation.handle.as_str() != runtime
-        || inspection.observation.sandbox_id != identity.sandbox_id
-        || inspection.observation.generation != identity.generation
-        || !inspection.observation.lifecycle.is_running()
-    {
-        return Err(D::AuthorityChanged);
-    }
-    if inspection.observation.runtime_contract != RUNTIME_CONTRACT_VERSION {
-        return Err(D::UnsupportedImageAuthority);
+    let observed = &inspection.observation;
+    match inspection_header(
+        &identity.sandbox_id,
+        runtime,
+        identity.generation,
+        &observed.sandbox_id,
+        observed.handle.as_str(),
+        observed.generation,
+        observed.lifecycle.is_running(),
+        &observed.runtime_contract,
+        RUNTIME_CONTRACT_VERSION,
+    ) {
+        InspectionHeader::AuthorityChanged => return Err(D::AuthorityChanged),
+        InspectionHeader::UnsupportedImage => return Err(D::UnsupportedImageAuthority),
+        InspectionHeader::Matching => {}
     }
     let status = inspection.status.as_ref().ok_or(D::EvidenceUnavailable)?;
     status
         .validate_for(identity)
         .map_err(|_| D::AuthorityChanged)?;
-    if status.restore_pending || !status.installation_ready {
+    if !recovery_status_ready(status.restore_pending, status.installation_ready) {
         return Err(D::EvidenceUnavailable);
     }
     Ok(status)
 }
 
+// formal: blocked — Legacy AdapterError enum mapping of capacity/unavailability versus authority refusal | retained_observation_rule
 fn classify(error: AdapterError) -> D {
     match error {
         AdapterError::RuntimeStartupHold(_)

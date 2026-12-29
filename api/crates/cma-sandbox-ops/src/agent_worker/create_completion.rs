@@ -8,8 +8,9 @@ use layer2_core::sandbox::{Agent, AgentOrigin, Sandbox};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use super::startup_timing::StartupPhaseDurations;
+use crate::rules::{classify_runtime_facts, completion_timing as timing_values, lifecycle_class};
 
-pub(super) struct CompletionTiming {
+pub struct CompletionTiming {
     pub admission_ms: Option<i64>,
     pub admitted_desktop: Option<bool>,
     pub admitted_machine_included: Option<bool>,
@@ -18,7 +19,8 @@ pub(super) struct CompletionTiming {
     pub startup_phases: Option<StartupPhaseDurations>,
 }
 
-pub(super) fn emit(
+// formal: blocked — Legacy AgentOrigin enum projection and tracing effects; the persisted class test delegates to lifecycle_class | warm_path_rule
+pub fn emit(
     agent: &Agent,
     ready_path: &'static str,
     runtime_path: &'static str,
@@ -44,15 +46,8 @@ pub(super) fn emit(
     emit_fields(create_path, create_class, ready_path, runtime_path, timing);
 }
 
-fn lifecycle_class(desktop: Option<bool>, machine_included: Option<bool>) -> &'static str {
-    match (desktop, machine_included) {
-        (Some(desktop), Some(machine_included)) if desktop || machine_included => "desktop",
-        (Some(false), Some(false)) => "plain",
-        _ => "unknown",
-    }
-}
-
-pub(super) fn runtime_path(agent: &Agent, sandbox: &Sandbox) -> &'static str {
+// formal: blocked — Legacy Agent/Sandbox origin, native home attachment and runtime projection; warm facts have a pure contract, origin projection remains open | warm_path_rule
+pub fn runtime_path(agent: &Agent, sandbox: &Sandbox) -> &'static str {
     let lifecycle_origin_matches = match (&agent.origin, &sandbox.origin) {
         (
             AgentOrigin::Lifecycle {
@@ -86,29 +81,7 @@ pub(super) fn runtime_path(agent: &Agent, sandbox: &Sandbox) -> &'static str {
     )
 }
 
-fn classify_runtime_facts(
-    native_claimed: bool,
-    native_cleanup: bool,
-    native_cleaned: bool,
-    home_attached: bool,
-    runtime_generation: Option<u64>,
-    expected_generation: u64,
-) -> &'static str {
-    // A matching generation proves warm reuse while the same native
-    // reservation remains actively claimed and attached. A failed, cleaned,
-    // detached, never-claimed, or mismatched-generation proof cannot establish
-    // fresh provision, so it remains unknown.
-    let active_native_claim = native_claimed && !native_cleanup && !native_cleaned && home_attached;
-    if !active_native_claim {
-        return "unknown";
-    }
-    match runtime_generation {
-        Some(generation) if generation == expected_generation => "warm",
-        Some(_) => "unknown",
-        None => "unknown",
-    }
-}
-
+// formal: blocked — SystemTime conversion and tracing select present event fields; elapsed arithmetic is proved | completion_time_rule
 fn emit_fields(
     create_path: &'static str,
     create_class: &'static str,
@@ -164,22 +137,6 @@ fn emit_fields(
             open_runtime_ms = phases.open_runtime_ms,
         ),
         (None, None) => record!(),
-    }
-}
-
-fn timing_values(
-    admission_ms: Option<i64>,
-    ready_ms: Option<i64>,
-) -> (&'static str, bool, Option<u64>) {
-    match (admission_ms, ready_ms) {
-        (Some(start), Some(end)) => match end
-            .checked_sub(start)
-            .and_then(|elapsed| u64::try_from(elapsed).ok())
-        {
-            Some(total_ms) => ("persisted_wall_ms", true, Some(total_ms)),
-            None => ("persisted_wall_ms", false, None),
-        },
-        _ => ("unavailable", false, None),
     }
 }
 

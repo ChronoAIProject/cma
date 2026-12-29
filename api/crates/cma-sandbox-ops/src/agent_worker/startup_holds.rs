@@ -9,6 +9,13 @@ use layer2_core::{AgentId, SandboxId};
 use layer3_adapter::{AdapterError, RuntimeStartupProbe};
 use tokio::time::Instant;
 
+use crate::rules::{
+    closed_admission, directed_probe_lane, hold_has_capacity, hold_observation,
+    hold_refresh_current, keep_closed_hold, next_probe_token, refresh_action, release_probe_token,
+    resume_delay_millis, same_runtime_identity, serving_releases_hold, startup_binding,
+    ClosedAdmission, HoldObservation, RefreshAction,
+};
+
 const MAX_HOLDS: usize = 128;
 const MAX_REFRESH_PER_SWEEP: usize = 8;
 const REFRESH_INTERVAL: Duration = Duration::from_secs(5);
@@ -18,7 +25,7 @@ const MAX_OBSERVATION_AGE: Duration = Duration::from_secs(2 * 60 * 60);
 const RESUME_WINDOW_MILLIS: u64 = 30_000;
 
 #[derive(Clone, PartialEq, Eq)]
-pub(super) struct Binding {
+pub struct Binding {
     runtime_id: String,
     generation: u64,
     process: String,
@@ -27,31 +34,38 @@ pub(super) struct Binding {
 }
 
 impl Binding {
-    pub(super) fn current(sandbox: &Sandbox) -> Option<Self> {
+    // formal: core — Legacy Sandbox aggregate projection and String cloning supply the proved binding admission | rules::startup_binding
+    pub fn current(sandbox: &Sandbox) -> Option<Self> {
         let runtime = sandbox.runtime.as_ref()?;
-        let generation = runtime.provision_generation.filter(|value| *value > 0)?;
-        let process = runtime.boot_id.as_ref().filter(|value| !value.is_empty())?;
-        if runtime.runtime_id.is_empty() {
-            return None;
-        }
+        let generation = startup_binding(
+            &runtime.runtime_id,
+            runtime.boot_id.as_deref(),
+            runtime.provision_generation,
+        )?;
         Some(Self {
             runtime_id: runtime.runtime_id.clone(),
             generation,
-            process: process.clone(),
+            process: runtime.boot_id.as_ref()?.clone(),
             status: sandbox.status,
             credential_delivered: sandbox.credential.delivered,
         })
     }
 
+    // formal: core — Adapter probe and legacy ID projection supply the exact identity operands | rules::same_runtime_identity
     fn accepts(&self, sandbox_id: &SandboxId, probe: &RuntimeStartupProbe) -> bool {
-        sandbox_id.as_str() == probe.sandbox_id
-            && self.runtime_id == probe.runtime.as_str()
-            && self.generation == probe.generation
+        same_runtime_identity(
+            sandbox_id.as_str(),
+            &self.runtime_id,
+            self.generation,
+            &probe.sandbox_id,
+            probe.runtime.as_str(),
+            probe.generation,
+        )
     }
 }
 
 #[derive(Default)]
-pub(super) struct StartupHolds {
+pub struct StartupHolds {
     state: Mutex<State>,
 }
 
@@ -81,24 +95,24 @@ enum EntryState {
     },
 }
 
-pub(super) struct Refresh {
-    pub(super) id: SandboxId,
+pub struct Refresh {
+    pub id: SandboxId,
     binding: Binding,
     observed_at: Instant,
 }
 
-pub(super) struct Discovery {
-    pub(super) excluded: BTreeSet<SandboxId>,
-    pub(super) probe: Option<SandboxId>,
+pub struct Discovery {
+    pub excluded: BTreeSet<SandboxId>,
+    pub probe: Option<SandboxId>,
 }
 
-pub(super) enum Admission<'a> {
+pub enum Admission<'a> {
     Proceed,
     Probe(ProbePermit<'a>),
     Hold,
 }
 
-pub(super) struct ProbePermit<'a> {
+pub struct ProbePermit<'a> {
     owner: &'a StartupHolds,
     sandbox: SandboxId,
     agent: AgentId,
@@ -106,22 +120,26 @@ pub(super) struct ProbePermit<'a> {
 }
 
 impl StartupHolds {
+    // formal: blocked — Poisoned Mutex recovery and tracing boundary | public_unheld_startup_cache_does_not_suppress_any_agent
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|error| {
-            tracing::error!("agent startup hold cache was poisoned");
+            tracing::error!(target: "cma::sandbox::agent_worker::startup_holds","agent startup hold cache was poisoned");
             error.into_inner()
         })
     }
 
-    pub(super) fn pending(&self) -> bool {
+    // formal: blocked — Mutex and BTreeMap cardinality observation | public_unheld_startup_cache_does_not_suppress_any_agent
+    pub fn pending(&self) -> bool {
         !self.lock().entries.is_empty()
     }
 
-    pub(super) fn holds(&self, id: &SandboxId) -> bool {
+    // formal: blocked — Mutex and BTreeMap lookup | public_unheld_startup_cache_does_not_suppress_any_agent
+    pub fn holds(&self, id: &SandboxId) -> bool {
         self.lock().entries.contains_key(id)
     }
 
-    pub(super) fn observe<T>(
+    // formal: core — Adapter result and probe type gate the observation; exact binding qualification is proved | rules::same_runtime_identity
+    pub fn observe<T>(
         &self,
         sandbox: &Sandbox,
         started: Instant,
@@ -145,6 +163,7 @@ impl StartupHolds {
         }
     }
 
+    // formal: core — Mutex/BTreeMap effects, Tokio Instant, and telemetry; stale, extension and capacity decisions use the proved rules | rules::hold_observation
     fn observe_hold(
         &self,
         id: &SandboxId,
@@ -155,20 +174,25 @@ impl StartupHolds {
     ) {
         let mut state = self.lock();
         if let Some(entry) = state.entries.get_mut(id) {
-            if entry.observed_at > observed_at {
-                return;
-            }
-            if entry.binding == binding {
-                if let EntryState::Closed {
-                    probe_at: previous, ..
-                } = &mut entry.state
-                {
-                    *previous = (*previous).max(probe_at);
-                    entry.observed_at = observed_at;
-                    return;
+            match hold_observation(
+                entry.observed_at > observed_at,
+                entry.binding == binding,
+                matches!(entry.state, EntryState::Closed { .. }),
+            ) {
+                HoldObservation::Stale => return,
+                HoldObservation::Extend => {
+                    if let EntryState::Closed {
+                        probe_at: previous, ..
+                    } = &mut entry.state
+                    {
+                        *previous = (*previous).max(probe_at);
+                        entry.observed_at = observed_at;
+                        return;
+                    }
                 }
+                HoldObservation::Replace => {}
             }
-        } else if state.entries.len() >= MAX_HOLDS {
+        } else if !hold_has_capacity(state.entries.len(), MAX_HOLDS) {
             metrics::counter!("cma_agent_runtime_startup_hold_overflow_total").increment(1);
             return;
         }
@@ -187,25 +211,27 @@ impl StartupHolds {
             },
         );
         state.publish_active();
-        tracing::warn!(parent: None, sandbox_id = %id, "Agent sibling work held after runtime startup failures");
+        tracing::warn!(target: "cma::sandbox::agent_worker::startup_holds",parent: None, sandbox_id = %id, "Agent sibling work held after runtime startup failures");
     }
 
+    // formal: core — Mutex/BTreeMap and Tokio Instant project the observed binding and clock order | rules::serving_releases_hold
     fn observe_serving(&self, id: &SandboxId, binding: &Binding, started: Instant, now: Instant) {
         let mut state = self.lock();
-        if let Some(entry) = state
-            .entries
-            .get_mut(id)
-            .filter(|entry| entry.binding == *binding && started >= entry.observed_at)
-        {
-            if matches!(entry.state, EntryState::Closed { .. }) {
-                entry.resume(binding.clone(), now);
-                state.publish_active();
-                tracing::warn!(parent: None, sandbox_id = %id, "Agent sibling work released after serving proof");
-            }
+        if let Some(entry) = state.entries.get_mut(id).filter(|entry| {
+            serving_releases_hold(
+                entry.binding == *binding,
+                started >= entry.observed_at,
+                matches!(entry.state, EntryState::Closed { .. }),
+            )
+        }) {
+            entry.resume(binding.clone(), now);
+            state.publish_active();
+            tracing::warn!(target: "cma::sandbox::agent_worker::startup_holds",parent: None, sandbox_id = %id, "Agent sibling work released after serving proof");
         }
     }
 
-    pub(super) fn refresh_candidates(&self, now: Instant) -> Vec<Refresh> {
+    // formal: blocked — Mutex/BTreeMap retention, sort by Tokio Instant, and iterator selection of the first eight refreshes | public_unheld_startup_cache_does_not_suppress_any_agent
+    pub fn refresh_candidates(&self, now: Instant) -> Vec<Refresh> {
         let mut state = self.lock();
         let previous = state.entries.len();
         state.entries.retain(|_, entry| entry.keep(now));
@@ -232,16 +258,21 @@ impl StartupHolds {
             .collect()
     }
 
-    pub(super) fn refreshed(&self, refresh: Refresh, current: Option<Binding>, now: Instant) {
+    // formal: core — Mutex/BTreeMap and Tokio Instant supply the exact returned entry and observation comparison | rules::hold_refresh_current
+    pub fn refreshed(&self, refresh: Refresh, current: Option<Binding>, now: Instant) {
         let mut state = self.lock();
         if state.entries.get(&refresh.id).is_some_and(|entry| {
-            entry.binding == refresh.binding && entry.observed_at == refresh.observed_at
+            hold_refresh_current(
+                entry.binding == refresh.binding,
+                entry.observed_at == refresh.observed_at,
+            )
         }) {
             state.refresh_binding(&refresh.id, current, now);
         }
     }
 
-    pub(super) fn discovery(&self, now: Instant, limit: u16) -> Discovery {
+    // formal: blocked — Mutex/BTreeMap, Tokio Instant and iterator minimum select the due candidate; the one-item lane rule is proved, collection traversal remains open | public_unheld_startup_cache_does_not_suppress_any_agent
+    pub fn discovery(&self, now: Instant, limit: u16) -> Discovery {
         let mut state = self.lock();
         let excluded = state
             .entries
@@ -262,11 +293,10 @@ impl StartupHolds {
             .map(|(_, id)| id.clone());
         // A one-item page alternates between the directed probe and ordinary
         // work when both lanes need capacity.
-        if limit == 1 && probe.is_some() {
-            state.probe_turn = !state.probe_turn;
-            if !state.probe_turn {
-                probe = None;
-            }
+        let (turn, select) = directed_probe_lane(limit, probe.is_some(), state.probe_turn);
+        state.probe_turn = turn;
+        if !select {
+            probe = None;
         }
         if let Some(id) = &probe {
             if let Some(Entry {
@@ -280,7 +310,8 @@ impl StartupHolds {
         Discovery { excluded, probe }
     }
 
-    pub(super) fn next_probe(&self) -> Option<Instant> {
+    // formal: blocked — Mutex/BTreeMap and Tokio Instant minimum across retained entries | public_unheld_startup_cache_does_not_suppress_any_agent
+    pub fn next_probe(&self) -> Option<Instant> {
         self.lock()
             .entries
             .values()
@@ -288,7 +319,8 @@ impl StartupHolds {
             .min()
     }
 
-    pub(super) fn admit(
+    // formal: core — Mutex/BTreeMap and Tokio Instant provide current entry and due times; exact held token and next-probe decisions are proved | rules::closed_admission
+    pub fn admit_startup(
         &self,
         id: &SandboxId,
         agent: &AgentId,
@@ -317,21 +349,27 @@ impl StartupHolds {
                 permit,
                 ..
             } => {
-                if existing.is_some_and(|held| {
-                    held.sandbox == *id && held.agent == *agent && Some(held.token) == *permit
-                }) {
-                    return Admission::Proceed;
+                match closed_admission(
+                    id.as_str(),
+                    agent.as_str(),
+                    existing.map(|held| (held.sandbox.as_str(), held.agent.as_str(), held.token)),
+                    *permit,
+                    may_start_probe,
+                    now >= *probe_at,
+                    now >= *reselect_at,
+                ) {
+                    ClosedAdmission::Proceed => return Admission::Proceed,
+                    ClosedAdmission::Hold => return Admission::Hold,
+                    ClosedAdmission::Probe => {}
                 }
-                if !may_start_probe || permit.is_some() || now < (*probe_at).max(*reselect_at) {
-                    return Admission::Hold;
-                }
-                *permit = Some(token);
-                state.next_token = token.wrapping_add(1);
+                let (reserved, next) = next_probe_token(token);
+                *permit = Some(reserved);
+                state.next_token = next;
                 Admission::Probe(ProbePermit {
                     owner: self,
                     sandbox: id.clone(),
                     agent: agent.clone(),
-                    token,
+                    token: reserved,
                 })
             }
         }
@@ -339,6 +377,7 @@ impl StartupHolds {
 }
 
 impl State {
+    // formal: blocked — Mutex-held map traversal and floating-point metric projection | public_unheld_startup_cache_does_not_suppress_any_agent
     fn publish_active(&self) {
         let count = self
             .entries
@@ -348,24 +387,30 @@ impl State {
         metrics::gauge!("cma_agent_runtime_startup_holds_active").set(count as f64);
     }
 
+    // formal: core — BTreeMap mutation and clock-derived resumed entry apply the proved binding transition | rules::refresh_action
     fn refresh_binding(&mut self, id: &SandboxId, current: Option<Binding>, now: Instant) {
         let Some(entry) = self.entries.get_mut(id) else {
             return;
         };
-        if let Some(current) = current {
-            if entry.binding != current {
-                entry.resume(current, now);
-                self.publish_active();
-                tracing::warn!(parent: None, sandbox_id = %id, "Agent sibling work released after runtime binding changed");
+        match refresh_action(current.as_ref().map(|current| entry.binding == *current)) {
+            RefreshAction::Keep => {}
+            RefreshAction::Resume => {
+                if let Some(current) = current {
+                    entry.resume(current, now);
+                    self.publish_active();
+                    tracing::warn!(target: "cma::sandbox::agent_worker::startup_holds", parent: None, sandbox_id = %id, "Agent sibling work released after runtime binding changed");
+                }
             }
-        } else {
-            self.entries.remove(id);
-            self.publish_active();
+            RefreshAction::Remove => {
+                self.entries.remove(id);
+                self.publish_active();
+            }
         }
     }
 }
 
 impl Entry {
+    // formal: blocked — Tokio Instant max over three deadlines and opaque entry state | public_unheld_startup_cache_does_not_suppress_any_agent
     fn wake_at(&self) -> Option<Instant> {
         match self.state {
             EntryState::Closed {
@@ -378,17 +423,20 @@ impl Entry {
         }
     }
 
+    // formal: core — Tokio Instant expiry comparison applies the proved held-entry retention rule | rules::keep_closed_hold
     fn keep(&self, now: Instant) -> bool {
         match self.state {
-            EntryState::Closed { permit, .. } => {
-                permit.is_some() || now < self.observed_at + MAX_OBSERVATION_AGE
-            }
+            EntryState::Closed { permit, .. } => keep_closed_hold(
+                permit,
+                permit.is_none() && now < self.observed_at + MAX_OBSERVATION_AGE,
+            ),
             EntryState::Resuming { since } => {
                 now < since + Duration::from_millis(RESUME_WINDOW_MILLIS)
             }
         }
     }
 
+    // formal: no decision — Assign supplied binding and clock sample and set the fixed resumption tag
     fn resume(&mut self, binding: Binding, now: Instant) {
         self.binding = binding;
         self.observed_at = now;
@@ -397,6 +445,7 @@ impl Entry {
 }
 
 impl Drop for ProbePermit<'_> {
+    // formal: core — Mutex, BTreeMap and clock effects perform the token-checked release | rules::release_probe_token
     fn drop(&mut self) {
         let mut state = self.owner.lock();
         if let Some(entry) = state.entries.get_mut(&self.sandbox) {
@@ -406,7 +455,7 @@ impl Drop for ProbePermit<'_> {
                 ..
             } = &mut entry.state
             {
-                if *permit == Some(self.token) {
+                if release_probe_token(*permit, self.token) {
                     *permit = None;
                     *reselect_at = Instant::now() + PROBE_RESELECTION_DELAY;
                 }
@@ -415,10 +464,11 @@ impl Drop for ProbePermit<'_> {
     }
 }
 
+// formal: core — DefaultHasher and Duration convert a stable Agent hash to the proved stagger | rules::resume_delay_millis
 fn resume_delay(agent: &AgentId) -> Duration {
     let mut hasher = DefaultHasher::new();
     agent.hash(&mut hasher);
-    Duration::from_millis(hasher.finish() % RESUME_WINDOW_MILLIS)
+    Duration::from_millis(resume_delay_millis(hasher.finish()))
 }
 
 #[cfg(test)]

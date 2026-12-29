@@ -3,15 +3,10 @@ use layer2_core::sandbox::Agent;
 use layer2_core::AgentId;
 use std::time::Instant;
 
-#[derive(Clone, Copy, Default)]
-pub(super) struct StartupPhaseDurations {
-    pub(super) open_conversation_ms: Option<u64>,
-    pub(super) open_context_ms: Option<u64>,
-    pub(super) open_intent_ms: Option<u64>,
-    pub(super) open_runtime_ms: Option<u64>,
-}
+use crate::rules::record_startup_phase;
+pub use crate::rules::StartupPhaseDurations;
 
-pub(super) struct StartupTiming {
+pub struct StartupTiming {
     agent_id: AgentId,
     started: Instant,
     last: Instant,
@@ -19,7 +14,8 @@ pub(super) struct StartupTiming {
 }
 
 impl StartupTiming {
-    pub(super) fn new(agent: &Agent) -> Self {
+    // formal: no decision — Carry the Agent identity and the two sampled clocks into the timing record
+    pub fn new(agent: &Agent) -> Self {
         Self {
             agent_id: agent.id.clone(),
             started: Instant::now(),
@@ -28,16 +24,12 @@ impl StartupTiming {
         }
     }
 
-    pub(super) fn completed(&mut self, phase: &'static str) {
+    // formal: core — Instant and tracing effects carry the measured duration into the proved named-phase update | rules::record_startup_phase
+    pub fn completed(&mut self, phase: &'static str) {
         let now = Instant::now();
         let elapsed_ms = now.duration_since(self.last).as_millis() as u64;
-        match phase {
-            "open_context" => self.durations.open_context_ms = Some(elapsed_ms),
-            "open_intent" => self.durations.open_intent_ms = Some(elapsed_ms),
-            "open_runtime" => self.durations.open_runtime_ms = Some(elapsed_ms),
-            _ => {}
-        }
-        tracing::info!(
+        self.durations = record_startup_phase(self.durations, phase, elapsed_ms);
+        tracing::info!(target: "cma::sandbox::agent_worker::startup_timing",
             agent_id = %self.agent_id,
             phase,
             elapsed_ms,
@@ -46,7 +38,8 @@ impl StartupTiming {
         self.last = now;
     }
 
-    pub(super) fn finish(mut self) -> StartupPhaseDurations {
+    // formal: blocked — Instant elapsed and Duration milliseconds cast for telemetry | completion_time_rule
+    pub fn finish(mut self) -> StartupPhaseDurations {
         self.durations.open_conversation_ms = Some(self.started.elapsed().as_millis() as u64);
         self.durations
     }

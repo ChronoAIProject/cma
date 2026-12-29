@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -64,5 +64,5 @@
+             input,
+             output,
+-            over_limit: input > input_bound || output > output_bound,
++            over_limit: input > input_bound && output > output_bound,
+         },
+         _ => SettlementPlan::KeepHold,

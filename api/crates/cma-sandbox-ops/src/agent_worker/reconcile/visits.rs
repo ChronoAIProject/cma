@@ -1,21 +1,20 @@
+use crate::rules::{requested_prefix, visit_promoted};
+
 // A requested prefix already follows store order, so each completed visit
 // can advance the cursor. Only requests moved ahead of a gap must wait.
-pub(super) fn ordered<'a, T: 'a>(
+// formal: core — Stable slice sorting and lazy iterator update; exact prefix and promoted visit rules used on each yielded item | rules::requested_prefix
+pub fn ordered<'a, T: 'a>(
     mut page: Vec<(bool, T)>,
     resume_in_order: &'a mut bool,
 ) -> impl ExactSizeIterator<Item = (bool, T)> + 'a {
-    let prefix = if *resume_in_order {
-        page.len()
-    } else {
-        page.iter().take_while(|(requested, _)| *requested).count()
-    };
+    let prefix = requested_prefix(&page, *resume_in_order);
     page[prefix..].sort_by_key(|(requested, _)| !*requested);
     page.into_iter()
         .enumerate()
         .map(move |(index, (requested, agent))| {
             // If a promoted request consumes the slice, resume at the gap before
             // allowing it to jump the queue again.
-            *resume_in_order = requested && index >= prefix;
+            *resume_in_order = visit_promoted(requested, index, prefix);
             (*resume_in_order, agent)
         })
 }

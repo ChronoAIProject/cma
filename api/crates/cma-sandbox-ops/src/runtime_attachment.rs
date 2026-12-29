@@ -9,8 +9,10 @@ use layer3_adapter::{
 };
 
 use super::runtime_mapping::sandbox_spec;
+use crate::rules::{fresh_open_ready, same_runtime_identity};
 
-pub(crate) fn retained_runtime_request(
+// formal: blocked — Legacy binding credential authority and SandboxSpec reconstruction with BTreeSet; exact request reconstruction remains open | fresh_open_rule
+pub fn retained_runtime_request(
     sandbox: &Sandbox,
     binding: &layer2_core::sandbox::RuntimeBinding,
     deployment: &str,
@@ -80,7 +82,8 @@ pub(crate) fn retained_runtime_request(
 /// Reconstruct only the already reserved, same-image failed revival. Both full
 /// requests still require independent exact provider/home proof; never substitute
 /// a generation read from provider metadata or the high-water fence alone.
-pub(crate) fn reserved_recovery_runtime_request(
+// formal: blocked — Legacy snapshot reservations and profile/binding equality; request reconstruction remains open | fresh_open_rule
+pub fn reserved_recovery_runtime_request(
     snapshot: &layer2_core::sandbox::SandboxUnpublishedRecoverySnapshot,
     deployment: &str,
 ) -> layer3_adapter::Result<Option<RuntimeAdoptionRequest>> {
@@ -117,7 +120,8 @@ pub(crate) fn reserved_recovery_runtime_request(
 /// Recovery may have proved the exact pending provider allocation while keeping
 /// the older bound source. Use that durable evidence for suspension and the next
 /// transition; unrelated retained-binding reconstruction remains unchanged.
-pub(crate) fn recovery_runtime_request(
+// formal: blocked — Legacy Sandbox state and retained evidence selection; request construction remains open | fresh_open_rule
+pub fn recovery_runtime_request(
     sandbox: &Sandbox,
     binding: &layer2_core::sandbox::RuntimeBinding,
     deployment: &str,
@@ -138,7 +142,8 @@ pub(crate) fn recovery_runtime_request(
 }
 
 /// Attach this replica to durable authority without allocating another runtime.
-pub(crate) async fn adopt_bound_runtime(
+// formal: blocked — Async adapter proof and tuple extraction from inspection | fresh_open_rule
+pub async fn adopt_bound_runtime(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
     deployment_id: &str,
@@ -149,7 +154,8 @@ pub(crate) async fn adopt_bound_runtime(
 }
 
 /// Fresh identity proof and optional capabilities from that same runtime process.
-pub(crate) async fn inspect_bound_runtime(
+// formal: no decision — Forward supplied adapter and Sandbox to inspection after ready admission
+pub async fn inspect_bound_runtime(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
     deployment_id: &str,
@@ -163,7 +169,8 @@ pub(crate) async fn inspect_bound_runtime(
     .await
 }
 
-pub(crate) async fn inspect_bound_runtime_after(
+// formal: blocked — Async adapter observation and legacy binding/sandbox request construction; no absence inference inside attachment | runtime_identity_rule
+pub async fn inspect_bound_runtime_after(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
     deployment_id: &str,
@@ -210,17 +217,22 @@ pub(crate) async fn inspect_bound_runtime_after(
     Ok((handle, inspected.status))
 }
 
-pub(crate) fn validate_bound_inspection(
+// formal: blocked — Legacy Sandbox and runtime status validation; exact provider identity guard is proved; model process comparison and error conversion remain open | public_attachment_refusals_are_distinct
+pub fn validate_bound_inspection(
     sandbox: &Sandbox,
     generation: u64,
     inspected: &RuntimeInspection,
 ) -> layer3_adapter::Result<()> {
     let binding = sandbox.runtime.as_ref().ok_or_else(runtime_absent)?;
     let observed = &inspected.observation;
-    if observed.handle.as_str() != binding.runtime_id
-        || observed.sandbox_id != sandbox.id.as_str()
-        || observed.generation != generation
-        || !observed.lifecycle.is_running()
+    if !same_runtime_identity(
+        sandbox.id.as_str(),
+        &binding.runtime_id,
+        generation,
+        &observed.sandbox_id,
+        observed.handle.as_str(),
+        observed.generation,
+    ) || !observed.lifecycle.is_running()
     {
         return Err(AdapterError::Rejected(
             "provider did not adopt the exact bound runtime".into(),
@@ -244,7 +256,8 @@ pub(crate) fn validate_bound_inspection(
 }
 
 /// Persist this process identity with the first binding, before installation or credentials.
-pub(super) async fn provisioned_runtime_status(
+// formal: blocked — Async adapter status and legacy home identity conversion | runtime_identity_rule
+pub async fn provisioned_runtime_status(
     adapter: &dyn SandboxAdapter,
     spec: &SandboxSpec,
     handle: &RuntimeHandle,
@@ -262,6 +275,7 @@ pub(super) async fn provisioned_runtime_status(
     Ok(Some(status))
 }
 
+// formal: no decision — Construct the fixed unavailable error
 fn runtime_absent() -> AdapterError {
     // Only the reconciler may publish runtime loss against a fresh DB revision.
     AdapterError::Unavailable("bound runtime is unavailable pending reconciliation".into())
@@ -270,7 +284,8 @@ fn runtime_absent() -> AdapterError {
 /// Returns the already-bound handle for a fresh `StartAgent` Open when every
 /// identity field verified by Layer 4's `open-complete` guard is present on the
 /// durable Sandbox binding, skipping a redundant pre-Open status round-trip.
-pub(crate) fn fresh_bound_runtime_handle(
+// formal: core — Legacy Sandbox and home attachment projection feed the exact generation, boot and home proof | rules::fresh_open_ready
+pub fn fresh_bound_runtime_handle(
     sandbox: &Sandbox,
     expected_generation: u64,
     expected_boot_id: &str,
@@ -290,18 +305,25 @@ pub(crate) fn fresh_bound_runtime_handle(
         .as_ref()
         .and_then(|home| home.attachment())
         .and_then(|attachment| attachment.identity().ok())?;
-    (!binding.runtime_id.is_empty()
-        && binding.provision_generation == Some(expected_generation)
-        && binding.valid_boot_id()
-        && binding.boot_id.as_deref() == Some(expected_boot_id)
-        && home_identity == expected_home_identity)
-        .then(|| RuntimeHandle(binding.runtime_id.clone()))
+    fresh_open_ready(
+        sandbox.status == SandboxStatus::Active,
+        expected_generation,
+        expected_boot_id,
+        expected_home_identity,
+        &binding.runtime_id,
+        binding.provision_generation,
+        binding.boot_id.as_deref(),
+        &home_identity,
+        binding.valid_boot_id(),
+    )
+    .then(|| RuntimeHandle(binding.runtime_id.clone()))
 }
 
 /// Errors on a direct fresh Open that require falling back to a full bound
 /// runtime inspection (cold replica cache miss, superseded cached generation,
 /// or runtime replacement mismatch before reconciliation).
-pub(crate) fn needs_fresh_open_inspection<T>(result: &layer3_adapter::Result<T>) -> bool {
+// formal: blocked — Legacy AdapterError variant and String prefix recognition | fresh_open_rule
+pub fn needs_fresh_open_inspection<T>(result: &layer3_adapter::Result<T>) -> bool {
     match result {
         Err(AdapterError::AccessRevoked) => true,
         Err(AdapterError::Unavailable(message)) => message.starts_with("unknown runtime "),
@@ -311,7 +333,8 @@ pub(crate) fn needs_fresh_open_inspection<T>(result: &layer3_adapter::Result<T>)
 }
 
 impl RuntimeHydrator {
-    pub(crate) fn shared(
+    // formal: no decision — Wrap the new hydrator in the requested shared port
+    pub fn shared(
         adapter: Arc<dyn SandboxAdapter>,
         deployment: &str,
         store: Arc<dyn SandboxStore>,
@@ -319,7 +342,8 @@ impl RuntimeHydrator {
         Arc::new(Self::new(adapter, deployment, store))
     }
 
-    pub(crate) fn new(
+    // formal: no decision — Retain the adapter, store, and deployment string
+    pub fn new(
         adapter: Arc<dyn SandboxAdapter>,
         deployment: &str,
         store: Arc<dyn SandboxStore>,
@@ -332,7 +356,7 @@ impl RuntimeHydrator {
     }
 }
 
-pub(crate) struct RuntimeHydrator {
+pub struct RuntimeHydrator {
     adapter: Arc<dyn SandboxAdapter>,
     deployment: String,
     store: Arc<dyn SandboxStore>,
@@ -345,6 +369,7 @@ struct HydrationAuthority<'a> {
 
 #[async_trait::async_trait]
 impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
+    // formal: blocked — Async Sandbox store, retained binding and home equality; authority check remains open | fresh_open_rule
     async fn revalidate(&self) -> layer3_adapter::Result<()> {
         let current = self
             .store
@@ -370,7 +395,8 @@ impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
 
 /// Hydrates a cold replica's in-memory adapter state for an already-Active
 /// bound Sandbox without re-running assignment or claiming agent ownership.
-pub(crate) async fn hydrate_bound_runtime(
+// formal: blocked — Async native adapter hydration and exact retained binding request reconstruction | runtime_identity_rule
+pub async fn hydrate_bound_runtime(
     adapter: &dyn SandboxAdapter,
     deployment: &str,
     store: &dyn SandboxStore,
@@ -400,7 +426,8 @@ pub(crate) async fn hydrate_bound_runtime(
 
 /// Returns a ready handle for direct `StartAgent` Open on fresh or takeover
 /// attempts, hydrating cold-replica adapter state on takeover when needed.
-pub(crate) async fn direct_open_runtime(
+// formal: blocked — Async hydration and legacy binding projection apply the proved fresh direct Open qualification; takeover hydration effect remains open | fresh_open_rule
+pub async fn direct_open_runtime(
     adapter: &dyn SandboxAdapter,
     deployment: &str,
     store: &dyn SandboxStore,
@@ -423,7 +450,8 @@ pub(crate) async fn direct_open_runtime(
     Some(handle)
 }
 
-pub(crate) async fn open_agent_once(
+// formal: no decision — Forward admitted request to the existing adapter with its numbered attachment
+pub async fn open_agent_once(
     adapter: &dyn SandboxAdapter,
     runtime: &RuntimeHandle,
     request: &layer3_adapter::wire::v4::OpenAgentCompleteRequest,
@@ -440,6 +468,7 @@ pub(crate) async fn open_agent_once(
 
 #[async_trait::async_trait]
 impl RetainedRuntimeHydrator for RuntimeHydrator {
+    // formal: no decision — Forward the original arguments to hydrate_bound_runtime
     async fn hydrate(
         &self,
         sandbox: &Sandbox,
@@ -457,7 +486,8 @@ impl RetainedRuntimeHydrator for RuntimeHydrator {
     }
 }
 
-pub(super) async fn observe_runtime_or_inventory(
+// formal: blocked — Async exact provider lookup, handle and fallback classification with legacy AdapterError | runtime_identity_rule
+pub async fn observe_runtime_or_inventory(
     adapter: &dyn SandboxAdapter,
     handle: &RuntimeHandle,
     no_list: bool,

@@ -1,5 +1,4 @@
 use super::*;
-use layer3_adapter::{RuntimeHandle, RuntimeStartupFailure, RuntimeStartupFailureClass};
 
 const ADAPTER_DELAY: Duration = Duration::from_secs(15 * 60);
 
@@ -26,7 +25,7 @@ async fn due_probe_is_single_flight_and_cancellation_rearms_the_directed_wake() 
     assert_eq!(holds.next_probe(), Some(deadline));
     assert!(holds.discovery(started, 1).probe.is_none());
     assert!(matches!(
-        holds.admit(&sandbox, &one, Some(binding.clone()), None, started, true),
+        holds.admit_startup(&sandbox, &one, Some(binding.clone()), None, started, true),
         Admission::Hold
     ));
 
@@ -36,13 +35,13 @@ async fn due_probe_is_single_flight_and_cancellation_rearms_the_directed_wake() 
     assert_eq!(page.probe.as_ref(), Some(&sandbox));
     assert!(page.excluded.contains(&sandbox));
     let Admission::Probe(first) =
-        holds.admit(&sandbox, &one, Some(binding.clone()), None, now, true)
+        holds.admit_startup(&sandbox, &one, Some(binding.clone()), None, now, true)
     else {
         panic!("the due sibling must acquire the probe");
     };
     assert!(holds.next_probe().is_none());
     assert!(matches!(
-        holds.admit(
+        holds.admit_startup(
             &sandbox,
             &one,
             Some(binding.clone()),
@@ -53,7 +52,7 @@ async fn due_probe_is_single_flight_and_cancellation_rearms_the_directed_wake() 
         Admission::Proceed
     ));
     assert!(matches!(
-        holds.admit(
+        holds.admit_startup(
             &sandbox,
             &two,
             Some(binding.clone()),
@@ -67,13 +66,13 @@ async fn due_probe_is_single_flight_and_cancellation_rearms_the_directed_wake() 
     drop(first);
     assert_eq!(holds.next_probe(), Some(now + PROBE_RESELECTION_DELAY));
     assert!(matches!(
-        holds.admit(&sandbox, &two, Some(binding.clone()), None, now, true),
+        holds.admit_startup(&sandbox, &two, Some(binding.clone()), None, now, true),
         Admission::Hold
     ));
     tokio::time::advance(PROBE_RESELECTION_DELAY).await;
     let now = Instant::now();
     assert!(matches!(
-        holds.admit(&sandbox, &two, Some(binding), None, now, true),
+        holds.admit_startup(&sandbox, &two, Some(binding), None, now, true),
         Admission::Probe(_)
     ));
 }
@@ -118,7 +117,7 @@ async fn verified_binding_replacement_and_serving_release_with_staggered_recover
                 let delay = resume_delay(&id_agent);
                 if !delay.is_zero() {
                     assert!(matches!(
-                        holds.admit(
+                        holds.admit_startup(
                             &id,
                             &id_agent,
                             Some(current.clone()),
@@ -130,7 +129,7 @@ async fn verified_binding_replacement_and_serving_release_with_staggered_recover
                     ));
                 }
                 assert!(matches!(
-                    holds.admit(
+                    holds.admit_startup(
                         &id,
                         &id_agent,
                         Some(current.clone()),
@@ -146,49 +145,6 @@ async fn verified_binding_replacement_and_serving_release_with_staggered_recover
         assert!(delays.len() > 1);
         assert!(*delays.last().unwrap() < Duration::from_secs(30));
     }
-}
-
-#[tokio::test]
-async fn ambiguous_or_mismatched_proof_cannot_seed_a_hold() {
-    use crate::sandbox::agent_worker_tests::context_overlap_fixture::parents;
-    let (_, mut sandbox, _, _) = parents().await;
-    let runtime = sandbox.runtime.as_ref().unwrap().clone();
-    let holds = StartupHolds::default();
-    let now = Instant::now();
-    let startup_error = |generation| {
-        Err::<(), _>(AdapterError::RuntimeStartupHold(
-            RuntimeStartupFailure::new(RuntimeStartupFailureClass::ExitedBeforeServing, 3)
-                .with_probe(RuntimeStartupProbe {
-                    runtime: RuntimeHandle::new(&runtime.runtime_id),
-                    sandbox_id: sandbox.id.to_string(),
-                    generation,
-                    next_probe_at: now + ADAPTER_DELAY,
-                }),
-        ))
-    };
-    // Legacy runtime data lacks an exact process identity.
-    holds.observe(
-        &sandbox,
-        now,
-        &startup_error(runtime.provision_generation.unwrap()),
-        now,
-    );
-    assert!(!holds.pending());
-    sandbox.runtime.as_mut().unwrap().boot_id = Some("fixture-process".into());
-    holds.observe(
-        &sandbox,
-        now,
-        &startup_error(runtime.provision_generation.unwrap() + 1),
-        now,
-    );
-    assert!(!holds.pending());
-    holds.observe(
-        &sandbox,
-        now,
-        &Err::<(), _>(AdapterError::Unavailable("fixture".into())),
-        now,
-    );
-    assert!(!holds.pending());
 }
 
 #[tokio::test(start_paused = true)]

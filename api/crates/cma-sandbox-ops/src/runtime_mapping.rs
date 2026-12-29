@@ -7,11 +7,8 @@ use layer3_adapter::{
     AdapterCapabilities, AgentSlot, RuntimeOptions, SandboxCapacity, SandboxSpec,
 };
 
-pub(crate) fn runtime_options(
-    agent: &Agent,
-    sandbox: &Sandbox,
-    worktree: &Worktree,
-) -> RuntimeOptions {
+// formal: no decision — Forward the exact Agent profile, Sandbox profile, Agent id and Worktree path
+pub fn runtime_options(agent: &Agent, sandbox: &Sandbox, worktree: &Worktree) -> RuntimeOptions {
     profile_runtime_options(
         &agent.profile.content,
         &sandbox.profile.content,
@@ -20,7 +17,8 @@ pub(crate) fn runtime_options(
     )
 }
 
-pub(super) fn profile_runtime_options(
+// formal: blocked — Legacy profile enum projections and path formatting; exact mapping remains open | fresh_open_rule
+pub fn profile_runtime_options(
     agent: &layer2_core::profiles::AgentProfileContent,
     sandbox: &layer2_core::profiles::SandboxProfileContent,
     agent_id: &layer2_core::AgentId,
@@ -47,7 +45,8 @@ pub(super) fn profile_runtime_options(
     }
 }
 
-pub(crate) fn runtime_capabilities(capabilities: AdapterCapabilities) -> RuntimeCapabilities {
+// formal: blocked — Legacy runtime capability set collection from adapter booleans | public_capability_mapping_uses_only_advertised_contract_abilities
+pub fn runtime_capabilities(capabilities: AdapterCapabilities) -> RuntimeCapabilities {
     let values = [
         (capabilities.conversation, RuntimeCapability::Conversation),
         (capabilities.snapshot, RuntimeCapability::Snapshot),
@@ -63,10 +62,8 @@ pub(crate) fn runtime_capabilities(capabilities: AdapterCapabilities) -> Runtime
     )
 }
 
-pub(crate) fn sandbox_spec(
-    sandbox: &Sandbox,
-    deployment_id: &str,
-) -> layer3_adapter::Result<SandboxSpec> {
+// formal: blocked — Legacy credential and home/profile binding projection and BTreeMap effects; retained image selection remains open | fresh_open_rule
+pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::Result<SandboxSpec> {
     let custom_image = sandbox
         .custom_runtime_image_for_binding()
         .map_err(|error| layer3_adapter::AdapterError::Rejected(error.to_string()))?;
@@ -132,7 +129,8 @@ pub(crate) fn sandbox_spec(
     Ok(spec)
 }
 
-pub(super) fn environment_spec(
+// formal: blocked — Legacy profile and credential projection, BTreeMap and adapter path strings | fresh_open_rule
+pub fn environment_spec(
     id: &layer2_core::SandboxId,
     profile: &SandboxProfileSnapshot,
     reaches: &[layer2_core::ServiceId],

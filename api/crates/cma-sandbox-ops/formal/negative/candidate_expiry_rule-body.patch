@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -413,4 +413,4 @@
+     expired: bool,
+ ) -> bool {
+-    remaining > 0 && exact == Some(sandbox) && expired
++    exact == Some(sandbox) && expired
+ }

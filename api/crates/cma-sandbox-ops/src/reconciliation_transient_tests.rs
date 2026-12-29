@@ -1,4 +1,4 @@
-use super::super::provider_error;
+use super::provider_error;
 use super::{classify, native_home_identity, StartupFailure};
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use layer2_core::sandbox::SandboxStoreError;

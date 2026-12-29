@@ -2,49 +2,7 @@
 use std::time::Duration;
 use tokio::time::Instant;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Phase {
-    Inventory,
-    Authority,
-    OrphanInventory,
-    OrphanAuthority,
-    Runtimes,
-    HomeInventory,
-    PlatformSpend,
-    Policy,
-    Candidates,
-    Profiles,
-    ManualUpdate,
-    IdlePause,
-    Complete,
-}
-
-impl Phase {
-    pub(super) fn name(self) -> &'static str {
-        match self {
-            Self::Inventory => "runtime_inventory",
-            Self::Authority => "authority",
-            Self::OrphanInventory => "orphan_inventory",
-            Self::OrphanAuthority => "orphan_authority",
-            Self::Runtimes => "runtime_cleanup",
-            Self::HomeInventory => "home_inventory",
-            Self::PlatformSpend => "platform_spend",
-            Self::Policy => "policy",
-            Self::Candidates => "maintenance_candidates",
-            Self::Profiles => "profiles",
-            Self::ManualUpdate => "manual_update",
-            Self::IdlePause => "idle_pause",
-            Self::Complete => "complete",
-        }
-    }
-
-    pub(super) fn is_orphan_scan(self) -> bool {
-        matches!(
-            self,
-            Self::OrphanInventory | Self::OrphanAuthority | Self::Runtimes | Self::HomeInventory
-        )
-    }
-}
+pub use crate::rules::Phase;
 
 #[derive(Clone, Copy, Default)]
 struct Sample {
@@ -53,13 +11,14 @@ struct Sample {
     operations: u64,
 }
 
-pub(super) struct Telemetry {
+pub struct Telemetry {
     started: Instant,
     attempts: u64,
     items: u64,
 }
 
 impl Default for Telemetry {
+    // formal: no decision — Initialize telemetry clocks and zero counters
     fn default() -> Self {
         Self {
             started: Instant::now(),
@@ -70,10 +29,11 @@ impl Default for Telemetry {
 }
 
 impl Telemetry {
-    pub(super) fn attempt(&mut self) -> Attempt<'_> {
+    // formal: blocked — Tokio Instant, sample arrays and tracing first-attempt reporting | completion_time_rule
+    pub fn attempt(&mut self) -> Attempt<'_> {
         self.attempts += 1;
         if self.attempts == 1 {
-            tracing::info!(parent: None, "sandbox maintenance sweep started");
+            tracing::info!(target: "cma::sandbox::reconciliation::telemetry",parent: None, "sandbox maintenance sweep started");
         }
         Attempt {
             sweep: self,
@@ -86,7 +46,7 @@ impl Telemetry {
     }
 }
 
-pub(super) struct Attempt<'a> {
+pub struct Attempt<'a> {
     sweep: &'a mut Telemetry,
     started: Instant,
     phase: Phase,
@@ -96,12 +56,14 @@ pub(super) struct Attempt<'a> {
 }
 
 impl Attempt<'_> {
-    pub(super) fn start(&mut self, phase: Phase) {
+    // formal: no decision — Record supplied telemetry phase and sampled clock
+    pub fn start(&mut self, phase: Phase) {
         self.phase = phase;
         self.operation_started = Some(Instant::now());
     }
 
-    pub(super) fn record(&mut self, items: u64) {
+    // formal: blocked — Tokio Instant and Duration accumulation and telemetry counters | completion_time_rule
+    pub fn record(&mut self, items: u64) {
         if let Some(started) = self.operation_started.take() {
             let sample = &mut self.samples[self.phase as usize];
             sample.elapsed += started.elapsed();
@@ -111,12 +73,14 @@ impl Attempt<'_> {
         }
     }
 
-    pub(super) fn finish(&mut self, reason: &'static str) {
+    // formal: no decision — Store the supplied fixed completion reason
+    pub fn finish(&mut self, reason: &'static str) {
         self.reason = reason;
     }
 }
 
 impl Drop for Attempt<'_> {
+    // formal: blocked — Tokio Instant, tracing and phase sample array aggregation | completion_time_rule
     fn drop(&mut self) {
         // Also observe time spent in a cancelled/failed operation, without
         // claiming its uncertain effects as processed items.
@@ -166,14 +130,14 @@ impl Drop for Attempt<'_> {
         ] {
             let sample = self.samples[phase as usize];
             if sample.operations > 0 {
-                tracing::info!(parent: None,
+                tracing::info!(target: "cma::sandbox::reconciliation::telemetry",parent: None,
                     phase = phase.name(), items_processed = sample.items,
                     operations = sample.operations, elapsed_ms = sample.elapsed.as_millis() as u64,
                     "sandbox maintenance phase progress"
                 );
             }
         }
-        tracing::info!(parent: None,
+        tracing::info!(target: "cma::sandbox::reconciliation::telemetry",parent: None,
             phase = self.phase.name(), reason = self.reason,
             items_processed = self.samples.iter().map(|sample| sample.items).sum::<u64>(),
             elapsed_ms = self.started.elapsed().as_millis() as u64,
@@ -182,7 +146,7 @@ impl Drop for Attempt<'_> {
             "sandbox maintenance attempt completed"
         );
         if self.reason == "complete" {
-            tracing::info!(parent: None,
+            tracing::info!(target: "cma::sandbox::reconciliation::telemetry",parent: None,
                 elapsed_ms = self.sweep.started.elapsed().as_millis() as u64,
                 attempts = self.sweep.attempts, items_processed = self.sweep.items,
                 "sandbox maintenance sweep completed"

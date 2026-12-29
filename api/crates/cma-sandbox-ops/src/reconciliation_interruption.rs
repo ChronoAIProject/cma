@@ -7,7 +7,10 @@ use layer3_adapter::binding_diagnostics::{adapter_outcome, measure, Outcome, Sta
 use layer3_adapter::{RuntimeHandle, RuntimeTermination, SandboxAdapter};
 use std::time::{Duration, SystemTime};
 
-pub(super) async fn observe(
+use crate::rules::is_out_of_memory;
+
+// formal: core — Async adapter, Tokio timeout and diagnostic effects, with timestamps passed to the proved OOM rule | rules::is_out_of_memory
+pub async fn observe(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
     now: SystemTime,
@@ -33,20 +36,21 @@ pub(super) async fn observe(
             classify(&evidence, &binding.bound_at, &layer2_core::rfc3339_at(now))
         }
         Ok(Err(error)) => {
-            tracing::warn!(sandbox_id = %sandbox.id, %error, "runtime interruption evidence unavailable");
+            tracing::warn!(target: "cma::sandbox::reconciliation::interruption",sandbox_id = %sandbox.id, %error, "runtime interruption evidence unavailable");
             SandboxInterruptionCause::RuntimeUnavailable
         }
         _ => SandboxInterruptionCause::RuntimeUnavailable,
     }
 }
 
+// formal: core — RFC3339 date parsing and legacy interruption enum conversion | rules::is_out_of_memory
 fn classify(evidence: &RuntimeTermination, bound_at: &str, now: &str) -> SandboxInterruptionCause {
-    let times = seconds_from_rfc3339(&evidence.finished_at)
-        .zip(seconds_from_rfc3339(bound_at))
-        .zip(seconds_from_rfc3339(now));
-    if evidence.out_of_memory
-        && times.is_some_and(|((finished, bound), now)| finished >= bound && finished <= now)
-    {
+    if is_out_of_memory(
+        evidence.out_of_memory,
+        seconds_from_rfc3339(&evidence.finished_at),
+        seconds_from_rfc3339(bound_at),
+        seconds_from_rfc3339(now),
+    ) {
         SandboxInterruptionCause::OutOfMemory
     } else {
         SandboxInterruptionCause::RuntimeUnavailable

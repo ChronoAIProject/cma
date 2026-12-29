@@ -1,0 +1,8 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -170,4 +170,4 @@
+     observed_generation: u64,
+ ) -> bool {
+-    sandbox == observed_sandbox && runtime == observed_runtime && generation == observed_generation
++    sandbox == observed_sandbox && runtime == observed_runtime
+ }

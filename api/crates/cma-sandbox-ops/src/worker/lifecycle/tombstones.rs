@@ -3,14 +3,20 @@
 use layer3_adapter::wire::v4::{RetainedDirectoryTombstone, RuntimeIdentity};
 use layer3_adapter::{AdapterError, Result};
 
-pub(super) fn bind_tombstones(
+use crate::rules::tombstone_valid;
+
+// formal: core — Legacy tombstone values, sort and dedup; exact home, incarnation and absolute directory guard is proved | rules::tombstone_valid
+pub fn bind_tombstones(
     mut requested: Vec<RetainedDirectoryTombstone>,
     runtime: &RuntimeIdentity,
 ) -> Result<Vec<RetainedDirectoryTombstone>> {
     if requested.iter().any(|entry| {
-        entry.home_identity != runtime.home_identity
-            || entry.incarnation_id.is_empty()
-            || !entry.path.starts_with('/')
+        !tombstone_valid(
+            &entry.home_identity,
+            &runtime.home_identity,
+            &entry.incarnation_id,
+            entry.path.as_bytes(),
+        )
     }) {
         return Err(AdapterError::Rejected(
             "retained reopen tombstones have invalid home or directory authority".into(),

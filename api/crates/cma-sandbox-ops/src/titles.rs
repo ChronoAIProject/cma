@@ -4,6 +4,8 @@ use layer2_core::sandbox::PreparedAgentTitle;
 use sha2::{Digest, Sha256};
 use std::fmt;
 use std::time::Duration;
+
+use crate::rules::{body_fits, contains_bytes, model_endpoint_valid, title_failure_permanent};
 mod prepared;
 
 use super::model_request_budget::RequestBudgetContext;
@@ -20,7 +22,6 @@ use reqwest::header::{
 use reqwest::{StatusCode, Url};
 use serde::Serialize;
 
-const RESPONSES_PATH: &str = "/v1/responses";
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
 const MAX_REQUEST_BYTES: usize = 16 * 1024;
 const MAX_RESPONSE_BYTES: usize = 16 * 1024;
@@ -28,7 +29,7 @@ const MAX_OUTPUT_TOKENS: u32 = 1024;
 
 /// One HTTP client bound to the model-proxy endpoint of a single sandbox.
 #[derive(Clone)]
-pub(crate) struct HttpAgentTitleGenerator {
+pub struct HttpAgentTitleGenerator {
     endpoint: Url,
     deployment_model: String,
     client: reqwest::Client,
@@ -38,6 +39,7 @@ pub(crate) struct HttpAgentTitleGenerator {
 }
 
 impl fmt::Debug for HttpAgentTitleGenerator {
+    // formal: no decision — Project fixed debug fields and omit authorization
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("HttpAgentTitleGenerator")
@@ -50,7 +52,8 @@ impl fmt::Debug for HttpAgentTitleGenerator {
 
 impl HttpAgentTitleGenerator {
     /// Bind generation to the proxy URL resolved for the agent's durable sandbox.
-    pub(crate) fn new(sandbox_proxy: &ProviderEndpoint, deployment_model: &str) -> Option<Self> {
+    // formal: blocked — reqwest Url and timeout configuration; path suffix proved | responses_path_rule
+    pub fn new(sandbox_proxy: &ProviderEndpoint, deployment_model: &str) -> Option<Self> {
         let sandbox_proxy_base_url = provider_endpoint_url(&sandbox_proxy.endpoint)?;
         Self::build(
             sandbox_proxy_base_url.as_str(),
@@ -60,6 +63,7 @@ impl HttpAgentTitleGenerator {
         )
     }
 
+    // formal: blocked — reqwest Url/client builder, trimmed model and Duration conversion | responses_path_rule
     fn build(
         sandbox_proxy_base_url: &str,
         deployment_model: &str,
@@ -88,14 +92,16 @@ impl HttpAgentTitleGenerator {
         })
     }
 
-    pub(super) fn with_proxy_authorization(mut self, value: &str) -> Option<Self> {
+    // formal: blocked — reqwest HeaderValue parsing and sensitivity flag | responses_path_rule
+    pub fn with_proxy_authorization(mut self, value: &str) -> Option<Self> {
         let mut value = HeaderValue::from_str(nonempty(value)?).ok()?;
         value.set_sensitive(true);
         self.proxy_authorization = Some(value);
         Some(self)
     }
 
-    pub(super) fn with_request_budget(mut self, context: RequestBudgetContext) -> Self {
+    // formal: no decision — Retain supplied budget context
+    pub fn with_request_budget(mut self, context: RequestBudgetContext) -> Self {
         self.request_budget = Some(context);
         self
     }
@@ -116,6 +122,7 @@ impl HttpAgentTitleGenerator {
         .expect("the title-generator fixture configuration is valid")
     }
 
+    // formal: blocked — Serde JSON layout and reqwest request-builder checks; secret containment and budget reserve use proved rules | contains_bytes_rule
     async fn prepare_request(
         &self,
         request: AgentTitleGenerationRequest,
@@ -186,6 +193,7 @@ impl HttpAgentTitleGenerator {
         }))
     }
 
+    // formal: blocked — reqwest response streaming, HTTP header and Serde projections; bounded body, protected text and refusal status use proved rules; response parser remains open | public_model_endpoint_refusals
     async fn receive(
         &self,
         request: &AgentTitleGenerationRequest,
@@ -197,14 +205,14 @@ impl HttpAgentTitleGenerator {
             let mut body = Vec::new();
             let mut stream = response.bytes_stream();
             while let Some(Ok(chunk)) = stream.next().await {
-                if body.len() + chunk.len() > self.maximum_response_body {
+                if !body_fits(body.len(), chunk.len(), self.maximum_response_body) {
                     break;
                 }
                 body.extend_from_slice(&chunk);
             }
             let failure = generation_failure(status, &body);
             // Status only: the body may echo request content (#2266).
-            tracing::warn!(
+            tracing::warn!(target: "cma::sandbox::titles",
                 status = status.as_u16(),
                 permanent = failure.is_permanent(),
                 "agent title provider request refused"
@@ -268,6 +276,7 @@ impl HttpAgentTitleGenerator {
 
 #[async_trait]
 impl AgentTitleGenerator for HttpAgentTitleGenerator {
+    // formal: no decision — Forward original request to prepare_request
     async fn prepare(
         &self,
         request: AgentTitleGenerationRequest,
@@ -275,6 +284,7 @@ impl AgentTitleGenerator for HttpAgentTitleGenerator {
         self.prepare_request(request).await
     }
 
+    // formal: no decision — Prepare and dispatch original request
     async fn generate(
         &self,
         request: AgentTitleGenerationRequest,
@@ -305,6 +315,7 @@ struct ResponsesInput<'a> {
     content: &'a str,
 }
 
+// formal: blocked — reqwest Url parser and owned String normalization | responses_path_rule
 fn provider_endpoint_url(value: &str) -> Option<Url> {
     let value = value.trim().trim_end_matches('/');
     if value.is_empty() || value.starts_with('/') {
@@ -319,34 +330,32 @@ fn provider_endpoint_url(value: &str) -> Option<Url> {
     title_endpoint(endpoint.as_str()).map(|_| endpoint)
 }
 
+// formal: core — Reqwest URL parsing and construction use proved endpoint qualification and path suffix | rules::model_endpoint_valid
 fn title_endpoint(base_url: &str) -> Option<Url> {
     let base = Url::parse(base_url.trim_end_matches('/')).ok()?;
-    if !matches!(base.scheme(), "http" | "https")
-        || base.host_str().is_none()
-        || !base.username().is_empty()
-        || base.password().is_some()
-        || base.query().is_some()
-        || base.fragment().is_some()
-    {
+    if !model_endpoint_valid(
+        base.scheme(),
+        base.host_str().is_some(),
+        base.username().is_empty(),
+        base.password().is_some(),
+        base.query().is_some(),
+        base.fragment().is_some(),
+    ) {
         return None;
     }
     let suffix = responses_path_suffix(base.path().trim_end_matches('/'));
     Url::parse(&format!("{}{suffix}", base.as_str().trim_end_matches('/'))).ok()
 }
 
-pub(super) fn responses_path_suffix(base_path: &str) -> &'static str {
-    match base_path {
-        // NyxID's scoped model service uses the same relative path as managed Codex.
-        "/api/v1/proxy/s/chrono-llm-public" | "/api/v1/proxy/s/chrono-llm" => "/responses",
-        _ => RESPONSES_PATH,
-    }
-}
+pub(crate) use crate::rules::responses_path_suffix;
 
+// formal: blocked — Unicode string trim and emptiness projection | responses_path_rule
 fn nonempty(value: &str) -> Option<&str> {
     let value = value.trim();
     (!value.is_empty()).then_some(value)
 }
 
+// formal: blocked — HeaderValue conversion, ASCII trim and case-folded string parameter parsing | responses_path_rule
 fn is_utf8_json(value: &HeaderValue) -> bool {
     let Ok(value) = value.to_str() else {
         return false;
@@ -364,6 +373,7 @@ fn is_utf8_json(value: &HeaderValue) -> bool {
         && (charset.eq_ignore_ascii_case("utf-8") || charset.eq_ignore_ascii_case("\"utf-8\""))
 }
 
+// formal: blocked — Serde JSON traversal and ordered selection of first output text | completed_response_rule
 fn response_title(body: &[u8]) -> Option<String> {
     let response: serde_json::Value = serde_json::from_slice(body).ok()?;
     if let Some(title) = response.get("output_text").and_then(|value| value.as_str()) {
@@ -384,6 +394,7 @@ fn response_title(body: &[u8]) -> Option<String> {
         .map(str::to_owned)
 }
 
+// formal: core — reqwest header iterator and byte projections use the proved contiguous byte comparison | rules::contains_bytes
 fn headers_contain(headers: &HeaderMap, protected: &[u8]) -> bool {
     headers.iter().any(|(name, value)| {
         contains_bytes(name.as_str().as_bytes(), protected)
@@ -391,18 +402,11 @@ fn headers_contain(headers: &HeaderMap, protected: &[u8]) -> bool {
     })
 }
 
-fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
-    !needle.is_empty()
-        && haystack.len() >= needle.len()
-        && haystack
-            .windows(needle.len())
-            .any(|window| window == needle)
-}
-
 #[cfg(test)]
 #[path = "titles_tests.rs"]
 mod tests;
 
+// formal: core — Serde error-code projection and reqwest status conversion feed the proved permanent refusal classifier | rules::title_failure_permanent
 fn generation_failure(status: StatusCode, body: &[u8]) -> AgentTitleGenerationError {
     let denied_quota = serde_json::from_slice::<serde_json::Value>(body)
         .ok()
@@ -418,11 +422,7 @@ fn generation_failure(status: StatusCode, body: &[u8]) -> AgentTitleGenerationEr
                 )
             })
         });
-    if denied_quota
-        || (status.is_client_error()
-            && status != StatusCode::REQUEST_TIMEOUT
-            && status != StatusCode::TOO_MANY_REQUESTS)
-    {
+    if title_failure_permanent(status.as_u16(), denied_quota) {
         AgentTitleGenerationError::permanent()
     } else {
         AgentTitleGenerationError::unavailable()

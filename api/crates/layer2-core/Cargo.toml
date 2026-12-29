@@ -5693,10 +5693,8 @@ items = [
     "sandbox::store::InMemorySandboxStore::with_managed_runtime_version",
     "sandbox::store::InMemorySandboxStore::with_profiles",
     "sandbox::store::InactivityPauseCause",
-    "sandbox::store::InactivityPauseCause::Inactivity",
-    "sandbox::store::InactivityPauseCause::OperatorInactivity",
-    "sandbox::store::InactivityPauseCause::PlatformSpendStop",
-    "sandbox::store::InactivityPauseCause::honours_keep_alive",
+    "sandbox::store::KeepAlivePolicy",
+    "sandbox::store::keep_alive_policy",
     "sandbox::store::InactivityPausePreview",
     "sandbox::store::InactivityPausePreview::outcome",
     "sandbox::store::InactivityPausePreview::refusal",
@@ -15476,7 +15474,7 @@ text = "Call the neutral Layer 3 port for runtime effects. Keep execution in the
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-am-auth", "cma-am-reporting", "cma-qualification", "layer1-public"]
+crates = ["cma", "cma-am-auth", "cma-am-reporting", "cma-qualification", "cma-sandbox-ops", "layer1-public"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
