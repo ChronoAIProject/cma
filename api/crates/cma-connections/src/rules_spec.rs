@@ -62,4 +62,47 @@ pub open spec fn refresh_authority_rule(incarnation_matches: bool, holder_matche
     !result <==> (!incarnation_matches || !holder_matches)
 }
 
+pub open spec fn delivered_generation_rule(
+    active: bool, delivered: bool, pending: bool, generation: u64, floor: u64, current: u64, result: bool,
+) -> bool {
+    !result <==> (!active || !delivered || pending || generation <= floor || generation != current)
+}
+
+pub open spec fn applying_binding_rule(revision: u64, scheduled: bool, result: bool) -> bool {
+    !result <==> (revision == 0 || !scheduled)
+}
+
+pub open spec fn escaped_width_rule(byte: u8, result: usize) -> bool {
+    let short_escape = byte == 34 || byte == 92 || 8 <= byte <= 10 || 12 <= byte <= 13;
+    &&& (result == 2) <==> short_escape
+    &&& (result == 6) <==> (byte < 32 && !short_escape)
+    &&& (result == 1) <==> (byte >= 32 && !short_escape)
+}
+
+pub open spec fn bytes_sum(parts: Seq<usize>) -> nat
+    decreases parts.len(),
+{
+    if parts.len() == 0 { 0 } else { bytes_sum(parts.drop_last()) + parts.last() as nat }
+}
+
+pub open spec fn sum_rule(parts: Seq<usize>, result: Option<usize>) -> bool {
+    match result {
+        Some(bytes) => bytes as nat == bytes_sum(parts),
+        None => bytes_sum(parts) > usize::MAX,
+    }
+}
+
+proof fn prefix_sum_bound(parts: Seq<usize>, length: int)
+    requires 0 <= length <= parts.len(),
+    ensures bytes_sum(parts.take(length as int)) <= bytes_sum(parts),
+    decreases parts.len(),
+{
+    if length == parts.len() {
+        assert(parts.take(length as int) =~= parts);
+    } else {
+        assert(parts.take(length as int) =~= parts.drop_last().take(length as int));
+        prefix_sum_bound(parts.drop_last(), length);
+    }
+}
+
 }

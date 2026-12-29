@@ -8,4 +8,4 @@
 +    true
  }
 
- }
+ pub open spec fn delivered_generation_rule(

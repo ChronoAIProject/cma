@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -156,7 +156,7 @@
+ pub fn escaped_width(byte: u8) -> usize {
+     match byte {
+         b'"' | b'\\' | b'\x08' | b'\t' | b'\n' | b'\x0c' | b'\r' => 2,
+-        0..=0x1f => 6,
++        0..=0x1f => 5,
+         _ => 1,
+     }
+ }

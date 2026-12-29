@@ -2,6 +2,27 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_delivered_generation_rule() {
+    let actual = delivered_generation(true, true, false, 4, 4, 4);
+    assert(!actual); // checks delivered_generation_rule with check_delivered_generation_rule in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation
+}
+
+pub fn check_applying_binding_rule() {
+    let actual = applying_binding(0, true);
+    assert(!actual); // checks applying_binding_rule with check_applying_binding_rule in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation
+}
+
+pub fn check_escaped_width_rule() {
+    let actual = escaped_width(31);
+    assert(actual == 6); // checks escaped_width_rule with check_escaped_width_rule in connections::native_codex::ingress_request::tests::maximum_bound_includes_exact_version_escapes_and_final_lf
+}
+
+pub fn check_sum_rule() {
+    let actual = checked_size(&[4usize]);
+    proof { reveal_with_fuel(bytes_sum, 3); }
+    assert(actual == Some(4)); // checks sum_rule with check_sum_rule in connections::native_codex::ingress_request::tests::maximum_bound_includes_exact_version_escapes_and_final_lf
+}
+
 pub fn check_problem_rule() {
     let actual = problem(ConnectionError::Invalid);
     assert(actual.0 == 422 && actual.1@ == "invalid_connection_request"@); // checks problem_rule with check_problem_rule in start_refusals_keep_wire_problem_and_provider_order

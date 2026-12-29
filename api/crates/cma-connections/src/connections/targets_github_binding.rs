@@ -53,11 +53,14 @@ fn project_binding(
     // The scope revision reserves a generation fence before delivery. A
     // reservation or a still-delivered key below that fence cannot prove the choice.
     if let Some(current) = credential.current.as_ref().filter(|current| {
-        active
-            && credential.delivered
-            && credential.pending.is_none()
-            && current.generation > floor
-            && current.generation == credential.key_generation
+        crate::rules::delivered_generation(
+            active,
+            credential.delivered,
+            credential.pending.is_some(),
+            current.generation,
+            floor,
+            credential.key_generation,
+        )
     }) {
         return GitHubBindingFacts {
             state: GitHubBindingState::Applied,
@@ -67,7 +70,7 @@ fn project_binding(
             ..Default::default()
         };
     }
-    if scope_revision > 0 && rotation_scheduled {
+    if crate::rules::applying_binding(scope_revision, rotation_scheduled) {
         return GitHubBindingFacts {
             state: GitHubBindingState::Applying,
             pending_connection_id: Some(selection.connection_id.clone()),

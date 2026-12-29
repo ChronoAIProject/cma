@@ -228,21 +228,14 @@ impl io::Write for BoundedWriter<'_> {
 }
 
 fn checked_sum(parts: &[usize]) -> Result<usize, AdmissionRefusal> {
-    parts.iter().try_fold(0usize, |sum, part| {
-        sum.checked_add(*part).ok_or(AdmissionRefusal::InvalidPlan {
-            phase: "native refresh request layout",
-        })
+    crate::rules::checked_size(parts).ok_or(AdmissionRefusal::InvalidPlan {
+        phase: "native refresh request layout",
     })
 }
 
 fn escaped_bytes(value: &str) -> Result<usize, AdmissionRefusal> {
     value.bytes().try_fold(0, |count, byte| {
-        let bytes = match byte {
-            b'"' | b'\\' | b'\x08' | b'\t' | b'\n' | b'\x0c' | b'\r' => 2,
-            0..=0x1f => 6,
-            _ => 1,
-        };
-        checked_sum(&[count, bytes])
+        checked_sum(&[count, crate::rules::escaped_width(byte)])
     })
 }
 

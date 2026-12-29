@@ -134,3 +134,62 @@ pub fn reusable_token(usable: bool, forced: bool, refreshed: bool) -> bool {
 pub fn owns_refresh(incarnation_matches: bool, holder_matches: bool) -> bool {
     incarnation_matches && holder_matches
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures delivered_generation_rule(active, delivered, pending, generation, floor, current, result)))]
+pub fn delivered_generation(
+    active: bool,
+    delivered: bool,
+    pending: bool,
+    generation: u64,
+    floor: u64,
+    current: u64,
+) -> bool {
+    active && delivered && !pending && generation > floor && generation == current
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures applying_binding_rule(revision, scheduled, result)))]
+pub fn applying_binding(revision: u64, scheduled: bool) -> bool {
+    revision > 0 && scheduled
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures escaped_width_rule(byte, result)))]
+pub fn escaped_width(byte: u8) -> usize {
+    match byte {
+        b'"' | b'\\' | b'\x08' | b'\t' | b'\n' | b'\x0c' | b'\r' => 2,
+        0..=0x1f => 6,
+        _ => 1,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures sum_rule(parts@, result)))]
+pub fn checked_size(parts: &[usize]) -> Option<usize> {
+    let mut total = 0usize;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= parts.len(),
+            total as nat == bytes_sum(parts@.take(index as int)),
+        decreases parts.len() - index,
+    ))]
+    while index < parts.len() {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(parts@.take((index + 1) as int).drop_last() =~= parts@.take(index as int));
+            assert(parts@.take((index + 1) as int).last() == parts@[index as int]);
+        }
+        let Some(next) = total.checked_add(parts[index]) else {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                prefix_sum_bound(parts@, index + 1);
+            }
+            return None;
+        };
+        total = next;
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(parts@.take(index as int) =~= parts@);
+    }
+    Some(total)
+}
