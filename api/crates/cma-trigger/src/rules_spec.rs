@@ -291,4 +291,11 @@ pub open spec fn agent_source_binding_result(expected: SourceLaunchIdentity, act
     let wrong_agent = resolved_agent is Some && resolved_agent->0@ != agent@;
     !result == (foreign || wrong_agent)
 }
+
+pub open spec fn launch_hash_parts_result(domain: LaunchHashDomain, value: &[u8], result: [&[u8]; 3]) -> bool {
+    let namespace: Seq<u8> = if domain is CommandKey { b"cma.trigger-launch.command-key.v1"@ } else { b"cma.trigger-launch.request-fingerprint.v1"@ };
+    &&& result@[0]@ == namespace
+    &&& result@[1]@ == seq![0u8]
+    &&& result@[2]@ == value@
+}
 }

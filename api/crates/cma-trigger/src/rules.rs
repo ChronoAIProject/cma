@@ -807,3 +807,23 @@ pub fn agent_source_binding(
             Some(id) => id == agent,
         }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchHashDomain {
+    CommandKey,
+    RequestFingerprint,
+}
+
+// Rule — Hash the exact namespace, then a single zero byte, then the complete input bytes, preserving their order and contents.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_hash_parts_result(domain, value, result)))]
+pub fn launch_hash_parts(domain: LaunchHashDomain, value: &[u8]) -> [&[u8]; 3] {
+    let prefix: &[u8] = match domain {
+        LaunchHashDomain::CommandKey => b"cma.trigger-launch.command-key.v1",
+        LaunchHashDomain::RequestFingerprint => b"cma.trigger-launch.request-fingerprint.v1",
+    };
+    let delimiter: &[u8] = &[0u8];
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(delimiter@ =~= seq![0u8]); }
+    [prefix, delimiter, value]
+}

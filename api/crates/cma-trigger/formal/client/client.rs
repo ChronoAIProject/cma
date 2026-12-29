@@ -335,4 +335,11 @@ pub fn check_agent_source_binding() {
     let wrong_agent = agent_source_binding(SourceLaunchIdentity { launch_id: "lch_x", owner: "alice", trigger_id: "trg_x" }, SourceLaunchIdentity { launch_id: "lch_x", owner: "alice", trigger_id: "trg_x" }, Some("agt_y"), "agt_x");
     assert(!wrong_agent);
 }
+
+pub fn check_launch_hash_parts() {
+    let key = launch_hash_parts(LaunchHashDomain::CommandKey, b"key");
+    assert(key@[0]@ == b"cma.trigger-launch.command-key.v1"@ && key@[1]@ == seq![0u8] && key@[2]@ == b"key"@); // checks launch_hash_parts_result with check_launch_hash_parts in launch_hash_namespaces_and_delimiter
+    let request = launch_hash_parts(LaunchHashDomain::RequestFingerprint, b"{}");
+    assert(request@[0]@ == b"cma.trigger-launch.request-fingerprint.v1"@ && request@[1]@ == seq![0u8] && request@[2]@ == b"{}"@);
+}
 }

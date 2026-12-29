@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -295,7 +295,6 @@
+ pub open spec fn launch_hash_parts_result(domain: LaunchHashDomain, value: &[u8], result: [&[u8]; 3]) -> bool {
+     let namespace: Seq<u8> = if domain is CommandKey { b"cma.trigger-launch.command-key.v1"@ } else { b"cma.trigger-launch.request-fingerprint.v1"@ };
+     &&& result@[0]@ == namespace
+-    &&& result@[1]@ == seq![0u8]
+     &&& result@[2]@ == value@
+ }
+ }

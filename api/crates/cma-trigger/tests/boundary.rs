@@ -774,3 +774,30 @@ fn agent_source_binding_is_exact() {
         "agt_x"
     ));
 }
+
+#[test]
+fn launch_hash_namespaces_and_delimiter() {
+    let command = launch_hash_parts(LaunchHashDomain::CommandKey, b"key");
+    assert_eq!(
+        command,
+        [
+            b"cma.trigger-launch.command-key.v1".as_slice(),
+            &[0],
+            b"key"
+        ]
+    );
+    let request = launch_hash_parts(LaunchHashDomain::RequestFingerprint, b"{}");
+    assert_eq!(
+        request,
+        [
+            b"cma.trigger-launch.request-fingerprint.v1".as_slice(),
+            &[0],
+            b"{}"
+        ]
+    );
+    let empty = launch_hash_parts(LaunchHashDomain::CommandKey, b"");
+    assert_eq!(
+        empty,
+        [b"cma.trigger-launch.command-key.v1".as_slice(), &[0], b""]
+    );
+}

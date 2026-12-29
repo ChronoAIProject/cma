@@ -12,8 +12,8 @@ use super::{
 };
 
 use crate::rules::{
-    launch_authorized, matching_requirement_ids, valid_origin_observation, valid_start_observation,
-    valid_trust_digest,
+    launch_authorized, launch_hash_parts, matching_requirement_ids, valid_origin_observation,
+    valid_start_observation, valid_trust_digest, LaunchHashDomain,
 };
 
 pub use crate::rules::LaunchPolicy;
@@ -80,7 +80,7 @@ pub(super) fn validate_start_request(request: &StartLaunch) -> Result<(), Launch
 }
 
 pub(super) fn command_hash(key: &str) -> String {
-    separated_hash("cma.trigger-launch.command-key.v1", key.as_bytes())
+    separated_hash(LaunchHashDomain::CommandKey, key.as_bytes())
 }
 
 // formal: blocked — Hash the exact public Trigger and submitted request identity fields | serialization and hash | Serde encoding and SHA256 library effects require an exact representation contract | launch_service_cases::exact_replay_precedes_mutable_launch_dependencies
@@ -96,10 +96,7 @@ pub(super) fn request_fingerprint(
         choice: request.choice,
     })
     .map_err(|error| LaunchServiceError::Corrupt(error.to_string()))?;
-    Ok(separated_hash(
-        "cma.trigger-launch.request-fingerprint.v1",
-        &bytes,
-    ))
+    Ok(separated_hash(LaunchHashDomain::RequestFingerprint, &bytes))
 }
 
 // formal: core — Project frozen and observed service IDs in order and return the identity refusal. | rules::matching_requirement_ids
@@ -220,11 +217,12 @@ struct LaunchRequestIdentity<'a> {
     choice: Option<super::RepeatChoice>,
 }
 
-fn separated_hash(domain: &str, value: &[u8]) -> String {
+// formal: blocked — Hash the proved namespace, delimiter and value in order and render lowercase hexadecimal. | SHA-256 | The byte sequence is proved by rules::launch_hash_parts; the digest and formatting use sha2 and the lower-hex formatter. | launch_service_cases::request_validation::maximum_visible_command_key_keeps_its_stored_hash_and_replays
+fn separated_hash(domain: LaunchHashDomain, value: &[u8]) -> String {
     let mut digest = Sha256::new();
-    digest.update(domain.as_bytes());
-    digest.update([0]);
-    digest.update(value);
+    for part in launch_hash_parts(domain, value) {
+        digest.update(part);
+    }
     format!("{:x}", digest.finalize())
 }
 
