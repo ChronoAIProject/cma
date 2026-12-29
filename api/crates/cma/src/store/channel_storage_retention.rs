@@ -58,3 +58,22 @@ pub(super) async fn required(
     };
     Ok(retained.is_some())
 }
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+
+    #[test]
+    fn retained_root_selector_and_null_marker_are_exact() {
+        assert!(!has_marker(&doc! { "channel_child_cleanup": true }));
+        assert!(has_marker(&doc! { "channel_history_seal": null }));
+        assert_eq!(
+            root_allocation_filter(),
+            doc! { "$or": [
+                {"creates_sandbox": true},
+                {"record.placement.kind": {"$nin": ["reuse_parent", "existing_agent"]}},
+                {"sandbox_admission": {"$exists": true}},
+            ]}
+        );
+    }
+}

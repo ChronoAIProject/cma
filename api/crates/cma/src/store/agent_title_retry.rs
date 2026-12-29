@@ -48,6 +48,31 @@ pub(super) fn claim_fields(claim: &AgentTitleClaim) -> Document {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retry_metadata_accepts_only_the_original_bson_types() {
+        let retry = read(&doc! {
+            "title_attempt_count": null,
+            "title_next_attempt_at": null,
+            "title_settled": null,
+        })
+        .unwrap();
+        assert_eq!(retry.attempts, 0);
+        assert_eq!(retry.next_at, None);
+        assert!(!retry.settled);
+
+        for rejected in [
+            doc! {"title_attempt_count":1.0},
+            doc! {"title_next_attempt_at":0_i64},
+            doc! {"title_settled":1_i32},
+        ] {
+            assert!(matches!(
+                read(&rejected),
+                Err(AgentTitleStoreError::Corrupt)
+            ));
+        }
+    }
+
     #[test]
     fn old_documents_and_unknown_future_fields_preserve_compatibility() {
         let old = doc! { "title_attempted": true, "title_source": "fallback", "future_field": 7 };

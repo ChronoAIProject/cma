@@ -88,4 +88,14 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[tokio::test]
+    async fn transaction_page_reports_byte_refusal_before_row_refusal() {
+        let source = stream::iter([Ok(doc! {}), Ok(doc! {"value":"x".repeat(4 * 1024 * 1024)})]);
+        let error = collect(source, 1).await.unwrap_err();
+        assert_eq!(
+            error.get_custom::<&str>().copied(),
+            Some("transaction page exceeds its byte budget")
+        );
+    }
 }
