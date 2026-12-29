@@ -22,7 +22,7 @@ pub fn router(reads: Arc<AgentReadService>) -> Router {
 #[utoipa::path(get, path = "/api/v1/agents/{id}/terminal", tag = "agents",
     params(("id" = String, Path)), responses((status = 501, body = crate::rest::ProblemDocument),
     (status = 404, body = crate::rest::ProblemDocument)))]
-pub(crate) async fn terminal(
+async fn terminal(
     State(reads): State<Arc<AgentReadService>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
@@ -38,6 +38,15 @@ pub(crate) async fn terminal(
     );
     body["capability"] = "terminal".into();
     crate::rest::problem_response(StatusCode::NOT_IMPLEMENTED, body)
+}
+
+/// OpenAPI contract for the terminal capability refusal.
+pub fn document() -> utoipa::openapi::OpenApi {
+    use utoipa::OpenApi;
+    #[derive(OpenApi)]
+    #[openapi(paths(terminal))]
+    struct TerminalDoc;
+    TerminalDoc::openapi()
 }
 
 #[cfg(test)]

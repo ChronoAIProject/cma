@@ -1,0 +1,82 @@
+[package]
+name = "cma-api-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+# The composed public interface owns the existing cross-protocol unit suites.
+test = false
+
+[dependencies]
+axum.workspace = true
+cma-api-rest.workspace = true
+layer2-core.workspace = true
+mime = "0.3"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+utoipa.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "layer1"
+role = "adapter"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Serve MCP discovery and runtime capability tools, A2A discovery, and the typed PTY refusal."
+items = [
+    "a2a",
+    "a2a::A2aInterface",
+    "a2a::router",
+    "mcp",
+    "mcp::ComputerRecoveryTools",
+    "mcp::ComputerRecoveryTools::owner_authority",
+    "mcp::ComputerRecoveryTools::service",
+    "mcp::McpInterface",
+    "mcp::agent_access_router",
+    "mcp::agent_delivery_tools_router",
+    "mcp::agent_platform_tools_router",
+    "mcp::agent_tools_router",
+    "mcp::router",
+    "pty",
+    "pty::document",
+    "pty::router",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "Leave service consent, artifact publication, and caller authorization to the owning services."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Agent Manager composes this public interface through layer1-public."
+crates = ["layer1-public"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Mount the public discovery routes and the machine-only MCP capability endpoint."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use layer2-core for typed operation results and layer1-public for the assembled interface."
+instead = ["layer2-core", "layer1-public"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Keep domain decisions and durable records in layer2-core."
+instead = ["layer2-core"]

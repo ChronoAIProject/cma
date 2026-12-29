@@ -118,7 +118,8 @@ pub fn router(state: AgentV2State) -> Router {
         .with_state(state)
 }
 
-pub(crate) fn document() -> utoipa::openapi::OpenApi {
+/// OpenAPI operations and schemas supplied to the public interface assembly.
+pub fn document() -> utoipa::openapi::OpenApi {
     use utoipa::OpenApi;
     #[derive(OpenApi)]
     #[openapi(

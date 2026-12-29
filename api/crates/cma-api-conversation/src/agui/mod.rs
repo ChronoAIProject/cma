@@ -22,7 +22,8 @@ mod tests;
 
 pub use launch_companion::{launch_companion_router, LaunchCompanionState};
 
-pub(crate) fn document() -> utoipa::openapi::OpenApi {
+/// OpenAPI operations and schemas supplied to the public interface assembly.
+pub fn document() -> utoipa::openapi::OpenApi {
     use utoipa::OpenApi;
     #[derive(OpenApi)]
     #[openapi(paths(

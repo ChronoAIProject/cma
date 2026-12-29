@@ -9,9 +9,11 @@ publish = false
 qualification-hooks = ["layer2-core/qualification-hooks", "cma-api-rest/qualification-hooks"]
 # Enables deterministic synchronization in composed CMA tests.
 # It is absent from ordinary and release builds.
-test-support = ["cma-api-rest/test-support"]
+test-support = ["cma-api-conversation/test-support", "cma-api-rest/test-support"]
 
 [dependencies]
+cma-api-conversation = { workspace = true }
+cma-api-tools = { workspace = true }
 cma-api-rest = { workspace = true }
 cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }
@@ -1361,7 +1363,6 @@ items = [
     "mcp::agent_tools_router",
     "mcp::router",
     "pty",
-    "pty::__path_terminal",
     "pty::router",
 ]
 
