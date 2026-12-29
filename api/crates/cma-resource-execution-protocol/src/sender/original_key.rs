@@ -14,17 +14,21 @@ include!("original_key_spec.rs");
 impl SenderStopRequestV1 {
     /// Derive the stable slot for this registration and closing watermark.
     /// The full request and authenticated sender must still match before use.
-    // formal: core — Derive the stable slot from the canonical sender-stop key fields or return the original refusal. | serialization | Pass the original validation outcome, issuer, registration and closing value to the encoder. Pass the resulting frame and the v1 domain to the hasher. | sender::original_key::encode_key
+    // formal: core — Hash the checked request frame in the existing sender-stop domain. | serialization | The encoder proves field selection and a refusal before hashing. | sender::original_key::request_key_frame
     pub fn original_key(&self) -> ProtocolResult<Digest> {
-        let watermark = self.closing_watermark();
-        let frame = encode_key(
-            watermark,
-            &self.channel.issuer,
-            &self.registration,
-            &self.closing,
-        )?;
-        hash_key_frame(ORIGINAL_KEY_V1_DOMAIN, &frame)
+        hash_key_frame(ORIGINAL_KEY_V1_DOMAIN, &request_key_frame(self)?)
     }
+}
+
+// Rule — Key framing uses the validated closing watermark, issuer and registration from this request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures request_key_frame_rule(request, result)))]
+pub fn request_key_frame(request: &SenderStopRequestV1) -> ProtocolResult<KeyFrame<'_>> {
+    encode_key(
+        super::binding::closing_watermark(request),
+        &request.channel.issuer,
+        &request.registration,
+        &request.closing,
+    )
 }
 
 // formal: core — Pass the canonical frame's segments to the existing digest library in order. | serialization | Pass the domain and frame unchanged to the segment rule. Initialize once, write each segment once in the returned order, then finalize, format and validate the digest. | sender::original_key::key_segments
@@ -158,16 +162,21 @@ pub fn key_segments<'a>(domain: &'a [u8], frame: &'a KeyFrame<'_>) -> KeySegment
 // Rule — Encode the complete unsigned number in eight big-endian bytes.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures key_number_encoding(value, result)))]
 pub fn key_number_bytes(value: u64) -> [u8; 8] {
-    [
-        (value >> 56) as u8,
-        (value >> 48) as u8,
-        (value >> 40) as u8,
-        (value >> 32) as u8,
-        (value >> 24) as u8,
-        (value >> 16) as u8,
-        (value >> 8) as u8,
-        value as u8,
-    ]
+    let b7 = (value % 256) as u8;
+    let value = value / 256;
+    let b6 = (value % 256) as u8;
+    let value = value / 256;
+    let b5 = (value % 256) as u8;
+    let value = value / 256;
+    let b4 = (value % 256) as u8;
+    let value = value / 256;
+    let b3 = (value % 256) as u8;
+    let value = value / 256;
+    let b2 = (value % 256) as u8;
+    let value = value / 256;
+    let b1 = (value % 256) as u8;
+    let b0 = (value / 256) as u8;
+    [b0, b1, b2, b3, b4, b5, b6, b7]
 }
 
 // Rule — Frame the UTF-8 byte count as four big-endian bytes or refuse a count beyond the u32 domain.
