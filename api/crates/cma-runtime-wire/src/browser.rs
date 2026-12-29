@@ -93,6 +93,7 @@ pub struct BrowserObservation {
 
 impl BrowserObservation {
     // Rule — Keep the supplied state and start with a blank page, no context or frame, zero activity, and fixed idle limits.
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures browser_idle_rule(state, &result)))]
     pub fn idle(state: BrowserState) -> Self {
         Self {

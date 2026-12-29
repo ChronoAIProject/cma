@@ -257,6 +257,7 @@ impl<'de> Deserialize<'de> for AgentSkillInstallReceipt {
 }
 impl AgentSkillInstallReceipt {
     // Rule — Copy the request operation, digest, Agent slot and skill identity into the receipt.
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
     #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_receipt_copy_rule(&result, request)))]
     pub fn from_request(request: &AgentSkillInstallRequest) -> Self {
         Self {
