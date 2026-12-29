@@ -7,6 +7,7 @@ mod kube_request_fields;
 pub mod kube_requests;
 mod native_ownership;
 mod retiring_pod;
+mod retiring_stop;
 mod retry;
 mod scheduling;
 
@@ -18,6 +19,7 @@ pub use native_ownership::{
 pub use retiring_pod::{
     retiring_pod_matches, retiring_stop_advances, RetiringPodOwner, RETIRING_POD_GRACE_SECONDS,
 };
+pub use retiring_stop::retiring_pod_delete_params;
 pub use retry::{native_pool_write, NATIVE_POOL_API_VERSION};
 pub use scheduling::classes as scheduling_classes;
 

@@ -434,14 +434,18 @@ fn owner_ref_uid_pvc<'a>(
 }
 
 pub(super) fn foreground_delete_params(obj: &DynamicObject) -> Result<DeleteParams> {
-    fenced_delete_params(obj.uid(), obj.resource_version()).map_err(|refusal| match refusal {
+    fenced_delete_params(obj.uid(), obj.resource_version()).map_err(delete_fence_error)
+}
+
+pub(super) fn delete_fence_error(refusal: DeleteFenceRefusal) -> AdapterError {
+    match refusal {
         DeleteFenceRefusal::MissingUid => {
             rejected("Kubernetes object UID missing for fenced delete")
         }
         DeleteFenceRefusal::MissingResourceVersion => {
             rejected("Kubernetes object resourceVersion missing for fenced delete")
         }
-    })
+    }
 }
 
 fn foreground_delete_params_pvc(

@@ -35,27 +35,8 @@ pub open spec fn fields_at_marker<'a>(segments: Seq<&'a str>, marker: Option<usi
 }
 
 pub open spec fn kube_resource_fields_rule<'a>(segments: Seq<&'a str>, result: Option<KubeResourceFields<'a>>) -> bool {
-    forall |marker: Option<usize>| #[trigger] first_api_segment_rule(segments, marker)
-        ==> result == fields_at_marker(segments, marker)
-}
-
-pub proof fn unique_api_segment(segments: Seq<&str>, left: Option<usize>, right: Option<usize>)
-    requires first_api_segment_rule(segments, left), first_api_segment_rule(segments, right),
-    ensures left == right,
-{
-    match (left, right) {
-        (Some(left), Some(right)) => {
-            if left < right {
-                assert(!api_path_segment(segments[left as int]));
-            } else if right < left {
-                assert(!api_path_segment(segments[right as int]));
-            }
-        },
-        (Some(found), None) | (None, Some(found)) => {
-            assert(!api_path_segment(segments[found as int]));
-        },
-        (None, None) => {},
-    }
+    exists |marker: Option<usize>| #[trigger] first_api_segment_rule(segments, marker)
+        && result == fields_at_marker(segments, marker)
 }
 
 pub open spec fn resource_label_byte(byte: u8) -> bool {
