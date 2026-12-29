@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 mod binding_documents;
 mod cleanup;
 mod connection_inventory;
+mod legacy_finalization;
 mod observed_binding;
 
 #[derive(Default)]
