@@ -211,6 +211,7 @@ impl ProviderHostedControlTransport {
                 })?;
             // From this point a dropped future may leave a live remote lease.
             pending.sent = true;
+            cache::confirmation_started();
             if let Some(evidence) = &evidence {
                 evidence.confirmation(receiver.as_ref(), false);
             }

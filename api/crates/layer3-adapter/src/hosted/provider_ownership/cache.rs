@@ -1,5 +1,9 @@
 use super::*;
 
+#[path = "status.rs"]
+mod status;
+pub(super) use status::confirmation_started;
+
 static NEXT_LEASE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 pub(in crate::hosted::provider_transport) struct ParkedReceiverLease {
@@ -198,6 +202,20 @@ impl ProviderHostedControlTransport {
     ) -> crate::Result<Option<AcquiredLease>> {
         let deadline = crate::file_receiver_retry::deadline(request)
             .filter(|_| endpoint.retirement_receiver().is_some());
+        if matches!(
+            request,
+            RequestFrame::RuntimeStatus(_)
+                | RequestFrame::Browser(crate::BrowserRequest {
+                    operation: crate::BrowserOperation::Status,
+                    ..
+                })
+                | RequestFrame::BrowserControl(crate::BrowserControlRequest {
+                    command: crate::BrowserControlCommand::Status,
+                    ..
+                })
+        ) {
+            return status::acquire(self, endpoint, deadline).await;
+        }
         self.acquire_receiver_lease(endpoint, deadline).await
     }
 

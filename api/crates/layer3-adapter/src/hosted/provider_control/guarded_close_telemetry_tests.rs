@@ -401,3 +401,172 @@ async fn v4_old_epoch_refuses_queued_control_without_legacy_retry() {
     server.await.unwrap();
     drop(current);
 }
+
+#[derive(Clone, Copy)]
+enum ProbeReply {
+    Valid,
+    Invalid,
+    Lost,
+    AuthorityLost,
+    Deadline,
+}
+
+async fn cancel_status_during_confirm(reply: ProbeReply) {
+    use crate::hosted::provider_transport::native_transport::tests::Fixture;
+    use crate::hosted::HostedControlTransport;
+
+    let listener = listener().await;
+    let (_fixture, transport, endpoint) = Fixture::forward_to(listener.local_addr().unwrap()).await;
+    let authority = TestAuthority::new(12);
+    let ack = OwnerAcknowledgement {
+        owner: authority.owner(),
+        protocol: OWNER_PROTOCOL_VERSION,
+    };
+    // Keep the original receiver alive while a separate boot probe negotiates
+    // with the same receiver under the same Agent authority.
+    let (live, ()) = tokio::join!(
+        scope(authority.clone(), transport.receiver_lease(&endpoint)),
+        async {
+            challenge(&listener, &authority).await;
+            confirm(&listener, &authority)
+                .await
+                .write_all(&json_response(&ack))
+                .await
+                .unwrap();
+        }
+    );
+    let live = live.unwrap().unwrap();
+    assert!(authority.is_current());
+    authority.events.lock().unwrap().clear();
+    let (handle, pod) = endpoint.native_binding().unwrap();
+    let status = crate::RuntimeStatusRequest {
+        sandbox_id: "sandbox-fixture".into(),
+        generation: 1,
+        home_identity: "a".repeat(43),
+    };
+    let digest = "a".repeat(64);
+    let mut socket = {
+        let observation = tokio::time::timeout(
+            Duration::from_secs(2),
+            scope(
+                authority.clone(),
+                transport.prove_native_runtime_boot(handle, pod, &digest, &status, "boot-one"),
+            ),
+        );
+        tokio::pin!(observation);
+        let socket = tokio::select! {
+            result = &mut observation => panic!("probe ended before confirmation: {result:?}"),
+            socket = async {
+                challenge(&listener, &authority).await;
+                confirm(&listener, &authority).await
+            } => socket,
+        };
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(2)).await;
+        assert!(observation.await.is_err());
+        tokio::time::resume();
+        socket
+    };
+    assert!(
+        authority.is_current(),
+        "observer timeout revoked the live owner during confirm"
+    );
+    match reply {
+        ProbeReply::Valid => socket.write_all(&json_response(&ack)).await.unwrap(),
+        ProbeReply::Invalid => {
+            let mut wrong = ack;
+            wrong.owner.epoch += 1;
+            socket.write_all(&json_response(&wrong)).await.unwrap();
+        }
+        ProbeReply::Lost => drop(socket),
+        ProbeReply::AuthorityLost => {
+            authority.revoke();
+            let _ = socket.write_all(&json_response(&ack)).await;
+        }
+        ProbeReply::Deadline => {
+            // Stop the unrelated three-second renewal. The six-second initial
+            // deadline already spent two seconds waiting for the observer.
+            drop(live);
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_millis(4100)).await;
+            tokio::time::timeout(Duration::from_millis(100), authority.revoked())
+                .await
+                .expect("the original confirmation deadline must still apply");
+            let failure = authority.failure.get().unwrap();
+            assert_eq!(failure.phase, OwnershipPhase::Confirm);
+            assert_eq!(failure.reason, OwnershipFailureReason::Deadline);
+            return;
+        }
+    }
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while authority.is_current() && authority.confirmed_bindings.lock().unwrap().len() == 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("confirmation must settle after the observer leaves");
+    if matches!(reply, ProbeReply::Valid) {
+        assert!(authority.is_current());
+        assert_eq!(authority.confirmed_bindings.lock().unwrap().len(), 2);
+        scope(
+            authority.clone(),
+            live.check_control(&transport, &endpoint, None),
+        )
+        .await
+        .unwrap();
+    } else {
+        assert!(!authority.is_current());
+        assert_eq!(authority.confirmed_bindings.lock().unwrap().len(), 1);
+    }
+    // A late acknowledgement must never resume the cancelled status request.
+    quiet(&listener).await;
+}
+
+#[tokio::test]
+async fn observer_timeout_preserves_live_owner_after_valid_confirmation() {
+    cancel_status_during_confirm(ProbeReply::Valid).await;
+}
+
+#[tokio::test]
+async fn observer_timeout_still_fences_invalid_lost_or_revoked_confirmation() {
+    for reply in [
+        ProbeReply::Invalid,
+        ProbeReply::Lost,
+        ProbeReply::AuthorityLost,
+        ProbeReply::Deadline,
+    ] {
+        cancel_status_during_confirm(reply).await;
+    }
+}
+
+#[tokio::test]
+async fn cancelling_browser_status_before_confirmation_stops_the_challenge() {
+    let listener = listener().await;
+    let (transport, endpoint) = transport(listener.local_addr().unwrap());
+    let authority = TestAuthority::new(12);
+    let frame = super::super::RequestFrame::Browser(crate::BrowserRequest {
+        sandbox_id: "synthetic-home".into(),
+        runtime_generation: 1,
+        boot_id: "a".repeat(32),
+        agent_id: crate::AgentSlot::new("agent-1"),
+        operation: crate::BrowserOperation::Status,
+        observer: None,
+        context_id: None,
+    });
+    let (mut socket, _) = tokio::select! {
+        _ = scope(authority.clone(), transport.control(&endpoint, &frame)) => {
+            panic!("status completed before its challenge")
+        }
+        request = accept(&listener, "/runtime/agents/agent-1/manager-ownership/challenge") => request,
+    };
+    let _ = socket
+        .write_all(&json_response(&OwnerChallenge {
+            protocol: OWNER_PROTOCOL_VERSION,
+            nonce: NONCE.into(),
+            valid_for_ms: RECEIVER_LEASE_MS,
+        }))
+        .await;
+    quiet(&listener).await;
+    assert!(authority.is_current());
+    assert!(authority.events.lock().unwrap().is_empty());
+}
