@@ -541,13 +541,13 @@ allow = []
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 73 },
+    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 74 },
 ]
 
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 74, requested = ["test-support"] },
+    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 75, requested = ["test-support"] },
 ]
 
 [[known]]

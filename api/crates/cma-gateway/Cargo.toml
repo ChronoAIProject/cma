@@ -35,8 +35,167 @@ role = "service"
 draft = false
 
 [[package.metadata.cma.does]]
-check = "person"
-text = "Implement Agent Manager's Event Gateway Bot transport, delegated setup admission, activity delivery, continuation reply projection, and retained Channel record checks."
+check = "exports"
+text = "Deliver Agent Manager request activity and receive authenticated Event Gateway audit events."
+items = [
+    "activity",
+    "activity::audit_writer",
+    "activity::audit_writer::ActivityAuditWriter",
+    "activity::audit_writer::ActivityAuditWriter::new",
+    "activity::audit_writer::ActivityAuditWriter::write",
+    "activity::policy",
+    "activity::policy::RequestAuditPolicy",
+    "activity::policy::RequestAuditPolicy::enabled",
+    "activity::policy::RequestAuditPolicy::new",
+    "activity::policy::RequestAuditPolicy::retain",
+    "activity::queue",
+    "activity::queue::ActivityQueue",
+    "activity::queue::ActivityQueue::new",
+    "activity::queue::ActivitySink",
+    "activity::queue::ActivitySink::try_enqueue",
+    "activity::queue::ActivityWorker",
+    "activity::queue::ActivityWorker::spawn",
+    "activity::queue::MAX_BYTES",
+    "activity::queue::MAX_RECORDS",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Encode binding documents, validate their index and cleanup admission, and read historical Channel retention evidence."
+items = [
+    "binding_documents",
+    "binding_documents::binding_document",
+    "binding_documents::binding_record",
+    "binding_documents::conversation_document",
+    "binding_documents::conversation_record",
+    "binding_documents::integer",
+    "channel_storage_retention",
+    "channel_storage_retention::exclude_markers",
+    "channel_storage_retention::has_marker",
+    "channel_storage_retention::required",
+    "channel_storage_retention::root_allocation_filter",
+    "cleanup_admission",
+    "cleanup_admission::require",
+    "legacy_finalization",
+    "legacy_finalization::validate_document",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Apply delegated Bot setup admission and select the public continuation status and reply."
+items = [
+    "ContinuationStatus",
+    "ContinuationStatus::Deliver",
+    "ContinuationStatus::Poll",
+    "ContinuationStatus::Unavailable",
+    "continuation_status",
+    "delegation",
+    "delegation::validate",
+    "delegation::validate_owner",
+    "response_text",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Send Bot and connection requests over the Gateway and NyxID protocols and validate returned evidence."
+items = [
+    "gateway",
+    "gateway::EffectAdmission",
+    "gateway::EffectAdmission::check",
+    "gateway::EffectAdmission::from_bot",
+    "gateway::channel_deletion",
+    "gateway::channel_deletion::gateway_protocol",
+    "gateway::channel_deletion::interactive_delete",
+    "gateway::channel_deletion::valid_channel",
+    "gateway::channel_deletion::valid_id",
+    "gateway::client",
+    "gateway::client::GatewayClient",
+    "gateway::client::GatewayClient::channel",
+    "gateway::client::GatewayClient::configure_with_admission",
+    "gateway::client::GatewayClient::create_with_admission",
+    "gateway::client::GatewayClient::delete_channel",
+    "gateway::client::GatewayClient::new",
+    "gateway::client::GatewayClient::test",
+    "gateway::client::GatewayClient::valid_callback",
+    "gateway::client::GatewayEndpoints",
+    "gateway::client::GatewayEndpoints::base_url",
+    "gateway::client::GatewayEndpoints::public_api_aliases",
+    "gateway::client::GatewayEndpoints::public_api_url",
+    "gateway::client::GatewayEndpoints::public_url",
+    "gateway::connections",
+    "gateway::connections::ChannelConnections",
+    "gateway::connections::ChannelConnections::cancel",
+    "gateway::connections::ChannelConnections::census",
+    "gateway::connections::ChannelConnections::create",
+    "gateway::connections::ChannelConnections::delete_connection",
+    "gateway::connections::ChannelConnections::get",
+    "gateway::connections::ChannelConnections::list",
+    "gateway::connections::ChannelConnections::new",
+    "gateway::connections::ChannelConnections::with_public_api",
+    "gateway::connections::ChannelConnections::with_public_api_aliases",
+    "gateway::connections::Connection",
+    "gateway::connections::Connection::connection_ref",
+    "gateway::connections::Connection::label",
+    "gateway::connections::Connection::setup_url",
+    "gateway::connections::Connection::status",
+    "gateway::connections::Connection::url",
+    "gateway::connections::reference",
+    "gateway::keys",
+    "gateway::keys::Key",
+    "gateway::keys::Key::allow_all_nodes",
+    "gateway::keys::Key::allow_all_services",
+    "gateway::keys::Key::allow_auto_connected_services",
+    "gateway::keys::Key::allowed_node_ids",
+    "gateway::keys::Key::allowed_service_ids",
+    "gateway::keys::Key::bindings_count",
+    "gateway::keys::Key::callback_url",
+    "gateway::keys::Key::credential_source",
+    "gateway::keys::Key::expires_at",
+    "gateway::keys::Key::id",
+    "gateway::keys::Key::is_active",
+    "gateway::keys::Key::name",
+    "gateway::keys::Key::platform",
+    "gateway::keys::Key::purpose",
+    "gateway::keys::Key::scheduled_write_enabled",
+    "gateway::keys::Key::scopes",
+    "gateway::keys::matches_expiry",
+    "gateway::keys::name",
+    "gateway::nyxid",
+    "gateway::nyxid::ChannelBot",
+    "gateway::nyxid::ChannelBot::id",
+    "gateway::nyxid::ChannelBot::is_active",
+    "gateway::nyxid::ChannelBot::platform",
+    "gateway::nyxid::ChannelBot::platform_bot_username",
+    "gateway::nyxid::ChannelBot::user_id",
+    "gateway::nyxid::NyxidClient",
+    "gateway::nyxid::NyxidClient::active_route_key",
+    "gateway::nyxid::NyxidClient::base",
+    "gateway::nyxid::NyxidClient::bot",
+    "gateway::nyxid::NyxidClient::callback",
+    "gateway::nyxid::NyxidClient::create_route",
+    "gateway::nyxid::NyxidClient::delete",
+    "gateway::nyxid::NyxidClient::delete_routes",
+    "gateway::nyxid::NyxidClient::http",
+    "gateway::nyxid::NyxidClient::json",
+    "gateway::nyxid::NyxidClient::owned_key",
+    "gateway::nyxid::NyxidClient::owned_keys",
+    "gateway::nyxid::NyxidClient::revoke_key",
+    "gateway::nyxid::NyxidClient::routes",
+    "gateway::nyxid::NyxidClient::routes_for_bot",
+    "gateway::nyxid::NyxidClient::set_route_key",
+    "gateway::nyxid::Route",
+    "gateway::nyxid::Route::agent_api_key_id",
+    "gateway::nyxid::Route::channel_bot_id",
+    "gateway::nyxid::Route::default_agent",
+    "gateway::nyxid::Route::id",
+    "gateway::nyxid::Route::is_active",
+    "gateway::nyxid::Route::platform",
+    "gateway::nyxid::Route::platform_conversation_id",
+    "gateway::nyxid::Route::require",
+    "gateway::profile",
+    "gateway::profile::services",
+    "gateway::profile::snapshot",
+]
 
 [[package.metadata.cma.does_not]]
 check = "person"
@@ -55,7 +214,6 @@ text = "Use this crate to apply Agent Manager's retained Gateway policy and tran
 check = "other_callers"
 text = "Use Agent Manager's composed public services for authorization and admission."
 instead = ["cma"]
-
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
