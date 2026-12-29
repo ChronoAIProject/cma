@@ -47,9 +47,7 @@ pub fn parse_creation_key(key: &[u8]) -> Option<CreationKeyFields<'_>> {
         assert(nonce@ == key@.subrange(day_end as int + 1, day_end as int + 33));
         assert(binding@ == key@.subrange(day_end as int + 34, key.len() as int));
     }
-    let Some(day_number) = parse_creation_day(day) else {
-        return None;
-    };
+    let day_number = parse_creation_day(day)?;
     Some(CreationKeyFields {
         epoch,
         day,

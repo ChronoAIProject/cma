@@ -31,11 +31,8 @@ pub fn transfer_units(size: Option<usize>, max: usize) -> u32 {
     let scaled = bytes as u64 * FULL;
     let width = max as u64;
     let whole = scaled / width;
-    let units = if scaled % width == 0 {
-        whole
-    } else {
-        whole + 1
-    };
+    let remainder = scaled % width;
+    let units = if remainder == 0 { whole } else { whole + 1 };
     #[cfg(verus_keep_ghost)]
     proof! {
         charge_rounding(scaled as int, width as int);
