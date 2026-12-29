@@ -105,8 +105,16 @@ impl GuildRunner {
         let Some(ending) = run.ending.clone() else {
             return Ok(Next::Close("unreadable"));
         };
-        let waiting = matches!(ending.end, GuildRunEnd::WaitingForAnswer { .. });
-        if waiting && run.now >= run.held_until() {
+        // Do not renew forever if Guild accepts heartbeats but stops
+        // answering the pause or the release that replaces it.
+        let bounded = match &ending.end {
+            GuildRunEnd::WaitingForAnswer { .. } => true,
+            GuildRunEnd::GivenBack { why, .. } => {
+                matches!(why.as_str(), ending::QUESTION_FAILED | ending::GRANT_ENDED)
+            }
+            _ => false,
+        };
+        if bounded && run.now >= run.held_until() {
             return Ok(Next::Close("over"));
         }
         let rekeyed = |end: GuildRunEnd| GuildRunEnding {
@@ -149,7 +157,7 @@ impl GuildRunner {
                 // until it has the ending, or the work would be given to
                 // someone else and done twice. A stopped workspace is
                 // not told so: it would end the work without the ending.
-                if !waiting && !run.halted && run.keep_due.is_some_and(|due| due <= run.now) {
+                if !bounded && !run.halted && run.keep_due.is_some_and(|due| due <= run.now) {
                     match self.desk.keep(&run, WORKING).await {
                         GuildKeepAnswer::Kept => {
                             self.changed(&run, GuildRunChange::Kept).await?;

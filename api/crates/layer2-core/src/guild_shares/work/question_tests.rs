@@ -303,3 +303,43 @@ async fn guild_question_revocation_before_the_tool_suppresses_a_racing_final_rep
     w.pass(10).await;
     assert_eq!(w.desk.heard(), [given_back(ending::GRANT_ENDED, false)]);
 }
+
+#[tokio::test]
+async fn guild_question_unanswered_release_does_not_renew_the_lease() {
+    for revoked in [false, true] {
+        let w = World::working().await;
+        if revoked {
+            w.question("Which?").await.unwrap();
+            w.launches.change(|o| o.grant_ended = true);
+        } else {
+            w.desk.questions.lock().unwrap().push_back(Reply::Limit);
+            assert_eq!(w.question("Which?").await, Err(Error::Limit));
+        }
+        w.finished();
+        w.desk.always_ends(Some(GuildEndAnswer::Later(None)));
+        w.pass(HOLD_SECONDS + 10).await;
+        let calls = w.desk.heard();
+        let reason = if revoked {
+            ending::GRANT_ENDED
+        } else {
+            ending::QUESTION_FAILED
+        };
+        assert!(calls.len() > 2);
+        assert!(calls[1..]
+            .iter()
+            .all(|call| call == &given_back(reason, !revoked)));
+        assert!(w.rows.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn guild_question_invalid_text_does_not_spend_the_question() {
+    let w = World::working().await;
+    for text in ["  ", "a\0b", &"é".repeat(2049)] {
+        assert_eq!(w.question(text).await, Err(Error::Invalid));
+    }
+    assert_eq!(*w.screen.seen.lock().unwrap(), 0);
+    assert!(w.desk.heard().is_empty());
+    assert_eq!(w.question("Which?").await, Ok(()));
+    assert_eq!(w.desk.heard(), ["ask Which?"]);
+}
