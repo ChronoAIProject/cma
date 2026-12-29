@@ -184,3 +184,19 @@ pub fn check_canonical_segment(bytes: &[u8]) {
 }
 
 }
+
+verus! {
+
+pub fn check_audit_status(status: u16) {
+    let accepted = audit_status_allowed(status);
+    assert(accepted == (status == 101 || 200 <= status <= 599)); // checks audit_status_rule with check_audit_status in audit_writer_requires_exact_writer_and_safe_route
+}
+
+pub fn check_audit_route(unknown: bool, route: &[u8]) {
+    let accepted = audit_route_allowed(unknown, route);
+    let ghost expected = unknown || route@[0] == b'/' && 1 <= route.len() <= 256 && forall |i: int|
+        0 <= i < route.len() ==> audit_route_byte(route@[i]);
+    assert(accepted == expected); // checks audit_route_rule with check_audit_route in audit_writer_requires_exact_writer_and_safe_route
+}
+
+}

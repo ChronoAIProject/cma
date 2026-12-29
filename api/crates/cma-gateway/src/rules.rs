@@ -361,3 +361,43 @@ pub fn canonical_route_segment(bytes: &[u8]) -> bool {
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_status_rule(status, result)))]
+pub fn audit_status_allowed(status: u16) -> bool {
+    status == 101 || (200..=599).contains(&status)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_route_rule(unknown, bytes@, result)))]
+pub fn audit_route_allowed(unknown: bool, bytes: &[u8]) -> bool {
+    if unknown {
+        return true;
+    }
+    if bytes.is_empty() || bytes.len() > 256 || bytes[0] != b'/' {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant !unknown,
+            index <= bytes.len(),
+            forall |i: int| 0 <= i < index ==> audit_route_byte(bytes@[i]),
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !((b'0'..=b'9').contains(&byte)
+            || (b'A'..=b'Z').contains(&byte)
+            || (b'a'..=b'z').contains(&byte)
+            || matches!(byte, b'/' | b'{' | b'}' | b'*' | b'-' | b'.' | b'_'))
+        {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(!audit_route_byte(bytes@[index as int]));
+                assert(!(forall |i: int| 0 <= i < bytes@.len() ==> audit_route_byte(bytes@[i])));
+                assert(audit_route_rule(unknown, bytes@, false));
+            }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

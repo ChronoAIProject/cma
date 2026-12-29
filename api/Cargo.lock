@@ -596,6 +596,7 @@ dependencies = [
  "axum",
  "cma-am-auth",
  "cma-kit-mongo",
+ "cma-service-auth",
  "layer2-core",
  "metrics",
  "metrics-exporter-prometheus",

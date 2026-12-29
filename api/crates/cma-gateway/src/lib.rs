@@ -3,6 +3,7 @@
 
 #[cfg(not(verus_keep_ghost))]
 pub mod activity {
+    pub mod audit_writer;
     pub mod policy;
     pub mod queue;
 }

@@ -106,7 +106,7 @@ name = "cma-gateway"
 manifest = "api/crates/cma-gateway/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["cma-am-auth", "cma-kit-mongo", "layer2-core"]
+allow = ["cma-am-auth", "cma-kit-mongo", "cma-service-auth", "layer2-core"]
 
 [[packages]]
 id = "cma-journey-probe"

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -366,3 +366,3 @@
+ pub fn audit_status_allowed(status: u16) -> bool {
+-    status == 101 || (200..=599).contains(&status)
++    status == 101 || (200..=600).contains(&status)
+ }

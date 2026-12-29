@@ -129,7 +129,7 @@ text = "Choose a caller’s cookie policy, routes or permissions."
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Only the listed crates may depend directly on this crate."
-crates = ["cma", "cma-am-auth", "cmaeg"]
+crates = ["cma-gateway", "cma", "cma-am-auth", "cmaeg"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

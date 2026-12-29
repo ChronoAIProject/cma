@@ -326,3 +326,101 @@ async fn gateway_delete_preserves_protocol_and_status_precedence() {
     }
     server.abort();
 }
+
+#[tokio::test]
+async fn audit_writer_requires_exact_writer_and_safe_route() {
+    use cma_gateway::activity::audit_writer::ActivityAuditWriter;
+    use cma_service_auth::request_audit::Event;
+    use layer2_core::ActivityService;
+
+    #[derive(Default)]
+    struct AuditStore(Mutex<Option<ActivityRecord>>);
+    #[async_trait::async_trait]
+    impl ActivityStore for AuditStore {
+        async fn append(&self, row: &ActivityRecord) -> Result<(), StoreError> {
+            *self.0.lock().unwrap() = Some(row.clone());
+            Ok(())
+        }
+        async fn list(&self, _: &ActivityQuery) -> Result<Page<ActivityRecord>, StoreError> {
+            Ok(Page::new(vec![], None))
+        }
+        async fn attempt(&self, id: &ActivityId) -> Result<Option<ActivityRecord>, StoreError> {
+            Ok(self
+                .0
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|row| row.id == *id)
+                .cloned())
+        }
+        async fn finish_attempt(
+            &self,
+            _: &ActivityId,
+            _: &ActivityOutcome,
+            _: u16,
+        ) -> Result<(), StoreError> {
+            Ok(())
+        }
+    }
+
+    let store = Arc::new(AuditStore::default());
+    let principal = SubjectId::new("fixture");
+    let writer = ActivityAuditWriter::new(
+        principal.clone(),
+        ActivityService::new(store.clone()),
+        |_, _| ActivityAction::GatewayRecordWrite,
+        |_| ActivityOutcome::Succeeded,
+        |id| (id == "00000000-0000-4000-8000-000000000001").then_some(id),
+    );
+    let id = || "00000000-0000-4000-8000-000000000001".to_owned();
+    let reserve = |route: &str| Event::Reserve {
+        request_id: id(),
+        method: "POST".into(),
+        route: route.into(),
+    };
+    let finish = |status| Event::Finish {
+        request_id: id(),
+        status,
+    };
+    let long_path = format!("/{}", "a".repeat(256));
+    assert_eq!(
+        writer.write(None, reserve("/v1")).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        writer
+            .write(Some(&SubjectId::new("other")), reserve("/v1"))
+            .await,
+        StatusCode::FORBIDDEN
+    );
+    for bad in [
+        "",
+        "unknown/",
+        "/v1?query=bad",
+        "/v1/%20",
+        long_path.as_str(),
+    ] {
+        assert_eq!(
+            writer.write(Some(&principal), reserve(bad)).await,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    assert!(store.0.lock().unwrap().is_none());
+    let exact_path = format!("/{}", "a".repeat(255));
+    assert_eq!(
+        writer.write(Some(&principal), reserve(&exact_path)).await,
+        StatusCode::NO_CONTENT
+    );
+    for bad in [100, 102, 199, 600] {
+        assert_eq!(
+            writer.write(Some(&principal), finish(bad)).await,
+            StatusCode::BAD_REQUEST
+        );
+    }
+    for allowed in [101, 200, 599] {
+        assert_eq!(
+            writer.write(Some(&principal), finish(allowed)).await,
+            StatusCode::NO_CONTENT
+        );
+    }
+}

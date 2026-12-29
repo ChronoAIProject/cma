@@ -136,4 +136,20 @@ pub open spec fn canonical_route_segment_rule(bytes: Seq<u8>, result: bool) -> b
     result == (bytes.len() > 0 && forall |i: int| 0 <= i < bytes.len() ==> canonical_segment_byte(bytes[i]))
 }
 
+
+pub open spec fn audit_status_rule(status: u16, result: bool) -> bool {
+    result == (status == 101 || 2 <= status / 100 <= 5)
+}
+
+pub open spec fn audit_route_byte(byte: u8) -> bool {
+    canonical_segment_byte(byte) || byte == b'/' || byte == b'{' || byte == b'}'
+        || byte == b'*' || byte == b'.'
+}
+
+pub open spec fn audit_route_rule(unknown: bool, bytes: Seq<u8>, result: bool) -> bool {
+    let shaped = 1 <= bytes.len() <= 256 && bytes[0] == b'/';
+    let safe = forall |i: int| 0 <= i < bytes.len() ==> audit_route_byte(bytes[i]);
+    result == (unknown || (shaped && safe))
+}
+
 }
