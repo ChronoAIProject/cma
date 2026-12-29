@@ -13,9 +13,7 @@
 const TOKEN_HEX_CHARS: usize = 64;
 
 /// Cheap syntax check before looking up an opaque login. Only its store record proves ownership.
-pub(crate) fn is_issued_token_format(value: &str) -> bool {
-    value.len() == TOKEN_HEX_CHARS && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
+pub(crate) use crate::rules::is_issued_token_format;
 
 /// A random, unguessable token.
 ///

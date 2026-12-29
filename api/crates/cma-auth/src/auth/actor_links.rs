@@ -215,6 +215,7 @@ impl AuthState {
     }
 
     /// Root must supply the code taken from this exact actor's verified event.
+    // formal: open — Preserve confirmation refusal order, retry limits and durable revision fencing. | confirm_actor_link
     pub async fn confirm_actor_link(
         &self,
         actor: &EventActor,
@@ -252,7 +253,7 @@ impl AuthState {
             || row.active
             || row.revoked
             || row.expires_at <= now()
-            || row.confirmation_failures >= 5
+            || !crate::rules::confirmation_budget_available(row.confirmation_failures)
         {
             return Err(BotError::Forbidden);
         }

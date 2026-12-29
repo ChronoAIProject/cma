@@ -47,6 +47,7 @@ impl ApiBearerCustody {
         Ok(SecretDigest::from_bytes(Sha256::digest(bytes).into()))
     }
 
+    // formal: open — Check stored bearer custody shape before accepting its exact identity. | validate_bearer_custody
     pub fn validate(&self) -> Result<(), StoreError> {
         let expiry = self
             .expires_at
@@ -69,11 +70,9 @@ impl ApiBearerCustody {
                 .expose()
                 .bytes()
                 .any(|byte| byte.is_ascii_whitespace() || byte.is_ascii_control())
-            || expiry.is_some_and(|expiry| {
-                expiry.is_zero()
-                    || expiry.subsec_nanos() != 0
-                    || expiry.as_secs() > i64::MAX as u64 / 1000
-            })
+            || !crate::rules::bearer_expiry_is_storable(
+                expiry.map(|expiry| (expiry.as_secs(), expiry.subsec_nanos())),
+            )
             || self.id != Self::identity(&self.issuer, &self.subject, &self.credential_id)?
         {
             return Err(invalid());

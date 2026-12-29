@@ -31,17 +31,15 @@ impl ProxyGrant {
         )
         .into()
     }
+    // formal: open — Require bounded fields and the exact stored proxy admission identity. | validate_proxy_grant
     pub fn validate(&self) -> Result<(), StoreError> {
-        if self.issuer.is_empty()
-            || self.service_id.is_empty()
-            || self.assertion_id.is_empty()
-            || self.subject.as_str().is_empty()
-            || self.owner_incarnation.is_empty()
-            || self.issuer.len() > 2048
-            || self.service_id.len() > 256
-            || self.subject.as_str().len() > 256
-            || self.assertion_id.len() > 256
-            || self.owner_incarnation.len() > 256
+        if !crate::rules::proxy_grant_lengths_are_valid(
+            self.issuer.len(),
+            self.service_id.len(),
+            self.assertion_id.len(),
+            self.subject.as_str().len(),
+            self.owner_incarnation.len(),
+        )
             || self.id
                 != Self::identity(
                     &self.issuer,

@@ -149,14 +149,7 @@ fn return_target(value: &str, allow_agent_share: bool) -> Result<String, ()> {
     Ok(value.to_owned())
 }
 
-pub(super) fn opaque_path_segment(value: &str) -> bool {
-    !value.is_empty()
-        && value != "."
-        && value != ".."
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~'))
-}
+pub(super) use crate::rules::opaque_path_segment;
 
 #[cfg(test)]
 mod tests {

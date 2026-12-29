@@ -42,6 +42,9 @@ tower = { version = "0.5", features = ["util"] }
 tracing-subscriber = { workspace = true, features = ["json"] }
 metrics-exporter-prometheus = { workspace = true }
 
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
 [package.metadata.cma]
 side = "agent-manager"
 layer = "helper"
@@ -1232,6 +1235,18 @@ items = [
     "request_observation::Resolution::rejected",
     "request_observation::Resolution::start",
     "request_observation::protocol",
+    "rules",
+    "rules::bearer_expiry_is_storable",
+    "rules::browser_expiry_is_live",
+    "rules::browser_origin_is_allowed",
+    "rules::confirmation_budget_available",
+    "rules::increment_auth_counter",
+    "rules::is_issued_token_format",
+    "rules::opaque_path_segment",
+    "rules::proxy_grant_lengths_are_valid",
+    "rules::valid_identifier_bytes",
+    "rules::valid_provider_key_id",
+    "rules::worker_permissions_allow",
     "shutdown",
     "shutdown::signalled",
 ]

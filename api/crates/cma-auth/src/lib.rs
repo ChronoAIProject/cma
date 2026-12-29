@@ -1,5 +1,7 @@
 //! Agent Manager authentication and permission mapping.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 #[cfg(test)]
 extern crate self as cma_auth;
 
@@ -20,6 +22,8 @@ mod proxy_grant;
 mod records;
 pub mod request_audit;
 pub mod request_observation;
+#[doc(hidden)]
+pub mod rules;
 pub mod service_config;
 pub mod shutdown;
 mod store;

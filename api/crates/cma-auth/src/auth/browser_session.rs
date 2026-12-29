@@ -31,6 +31,7 @@ impl AuthState {
         Ok(Some((login, None)))
     }
 
+    // formal: open — Preserve expiry, subject identity, custody and refresh order across stored reads. | resolve_browser_session
     pub(super) async fn resolve_browser_session(
         &self,
         id: SecretDigest,
@@ -40,7 +41,7 @@ impl AuthState {
         read_only: bool,
         usage: BearerUse,
     ) -> Result<Option<RequestAuth>, StoreError> {
-        if login.expires_at <= SystemTime::now() {
+        if !expiry_is_live(login.expires_at, SystemTime::now()) {
             if !read_only {
                 let _ = self.store.delete_browser_login(&id).await;
             }
@@ -244,12 +245,25 @@ impl AuthState {
     }
 }
 
+// formal: open — Require both matching stored identities and a strictly future expiry. | live_browser_login
 pub(super) fn live_login_matches(
     login: &BrowserLogin,
     id: &SecretDigest,
     subject: &SubjectId,
 ) -> bool {
-    &login.id == id && &login.subject == subject && login.expires_at > SystemTime::now()
+    &login.id == id
+        && &login.subject == subject
+        && expiry_is_live(login.expires_at, SystemTime::now())
+}
+
+// formal: core — Convert the observed time difference to nanoseconds before applying expiry. | rules::browser_expiry_is_live
+fn expiry_is_live(expires_at: SystemTime, now: SystemTime) -> bool {
+    crate::rules::browser_expiry_is_live(
+        expires_at
+            .duration_since(now)
+            .ok()
+            .map(|remaining| remaining.as_nanos()),
+    )
 }
 
 fn usable_successor(previous: &SubjectAuthState, current: &SubjectAuthState) -> bool {

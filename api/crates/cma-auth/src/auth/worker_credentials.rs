@@ -141,6 +141,7 @@ fn rejected(http: &dyn HttpProjection, projection: bool) -> Response {
     ))
 }
 
+// formal: open — Read provider permission evidence before applying the proved worker permission predicate. | worker_provider_evidence
 async fn verify(
     auth: &AuthState,
     token: &str,
@@ -150,16 +151,17 @@ async fn verify(
     let Some((subject, names)) = verified_permissions(auth, token, subject).await? else {
         return Ok(None);
     };
-    if audit
-        && !names
+    let audit_write = audit
+        && names
             .iter()
-            .any(|name| name == cma_service_auth::request_audit::WRITE_PERMISSION)
-    {
-        return Ok(None);
-    }
+            .any(|name| name == cma_service_auth::request_audit::WRITE_PERMISSION);
     let grants = crate::permissions::capabilities_from_permissions(names);
-    Ok((grants.allows(Capability::ManageProviderBindings)
-        && grants.allows(Capability::ManageGatewayRecords))
+    Ok(crate::rules::worker_permissions_allow(
+        audit,
+        audit_write,
+        grants.allows(Capability::ManageProviderBindings),
+        grants.allows(Capability::ManageGatewayRecords),
+    )
     .then_some(subject))
 }
 

@@ -1,4 +1,6 @@
 use super::KeyIssuerError;
+use crate::rules::valid_identifier_bytes;
+pub use crate::rules::valid_provider_key_id;
 
 const KEY_NAME_PREFIX: &str = "cma";
 
@@ -8,10 +10,6 @@ pub(super) fn validate_credential_id(value: &str) -> Result<(), KeyIssuerError> 
     } else {
         Ok(())
     }
-}
-
-pub fn valid_provider_key_id(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 256 && valid_identifier_bytes(value)
 }
 
 pub(super) fn key_name(deployment: &str, credential_id: &str) -> Result<String, KeyIssuerError> {
@@ -26,10 +24,4 @@ pub(super) fn credential_of(deployment: &str, name: &str) -> Option<String> {
     validate_credential_id(credential_id)
         .is_ok()
         .then(|| credential_id.to_owned())
-}
-
-fn valid_identifier_bytes(value: &str) -> bool {
-    value
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
 }

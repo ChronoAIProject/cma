@@ -34,13 +34,15 @@ impl AuthState {
         self
     }
 
+    // formal: core — Read the Origin header as text and identify any second value. | rules::browser_origin_is_allowed
     pub(super) fn permits_browser_origin(&self, headers: &HeaderMap) -> bool {
         let mut values = headers.get_all(header::ORIGIN).iter();
-        values
-            .next()
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|origin| self.browser_origins.iter().any(|v| v == origin))
-            && values.next().is_none()
+        let origin = values.next().and_then(|value| value.to_str().ok());
+        crate::rules::browser_origin_is_allowed(
+            origin,
+            values.next().is_some(),
+            &self.browser_origins,
+        )
     }
 
     /// Move login entry navigation before issuing a host-only PKCE cookie.

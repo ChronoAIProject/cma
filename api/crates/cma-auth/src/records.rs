@@ -149,9 +149,8 @@ impl SubjectAuthState {
     }
 }
 
+// formal: core — Convert the absent increment to the stored counter exhaustion error. | rules::increment_auth_counter
 pub fn next_auth_counter(value: u64) -> Result<u64, StoreError> {
-    value
-        .checked_add(1)
-        .filter(|next| *next <= i64::MAX as u64)
+    crate::rules::increment_auth_counter(value)
         .ok_or_else(|| StoreError::Malformed("subject auth counter exhausted".into()))
 }
