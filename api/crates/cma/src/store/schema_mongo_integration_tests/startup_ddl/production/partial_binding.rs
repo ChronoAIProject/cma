@@ -129,7 +129,7 @@ async fn exercise_partial_binding_migration() {
         .unwrap();
     prepare_activity_schema(&db, RETENTION).await;
     let activity = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded);
-    crate::store::activity::open(&admin, &name, RETENTION)
+    MongoActivityStore::open(&admin, &name, RETENTION)
         .await
         .unwrap()
         .append(&activity)
