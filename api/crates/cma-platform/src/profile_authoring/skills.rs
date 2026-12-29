@@ -4,6 +4,10 @@ use crate::profiles::authoring::{
 use crate::profiles::ProfilePage;
 use futures_util::TryStreamExt as _;
 use serde::Deserialize;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("skills_spec.rs");
 
 use super::http::{invalid, json, unavailable};
 
@@ -213,13 +217,13 @@ async fn envelope<T: serde::de::DeserializeOwned>(
         .ok_or_else(|| invalid("skill catalogue omitted its data"))
 }
 
-// formal: core — Validate the original UTF-8 bytes against the catalogue identity rule. | rules::skill_id
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_skill_id_rule(id, result)))]
 pub fn valid_skill_id(id: &str) -> bool {
     crate::rules::skill_id(id.as_bytes())
 }
 
 /// A literal canonical decimal major.minor release.
-// formal: core — Parse the original UTF-8 bytes as a bounded release pair. | rules::release_key
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_release_key_rule(version, result)))]
 pub fn release_key(version: &str) -> Option<(u64, u64)> {
     crate::rules::release_key(version.as_bytes())
 }

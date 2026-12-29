@@ -195,6 +195,32 @@ pub fn switch_override(value: Option<bool>, default: bool) -> bool {
     value.unwrap_or(default)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct SwitchChangeFacts {
+    pub has_set_values: bool,
+    pub reset_count: usize,
+    pub distinct_reset_count: usize,
+    pub has_inactive_keys: bool,
+    pub sets_and_resets_same_key: bool,
+    pub initializing: bool,
+    pub issue: Option<u32>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures switch_change_rule(facts, result)))]
+pub fn switch_change_allowed(facts: SwitchChangeFacts) -> bool {
+    if !facts.has_set_values && facts.reset_count == 0 {
+        return false;
+    }
+    if facts.has_inactive_keys
+        || facts.reset_count != facts.distinct_reset_count
+        || facts.sets_and_resets_same_key
+    {
+        return false;
+    }
+    !facts.initializing && facts.issue != Some(0)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scanner_version_rule(status, pinned, result)))]
 pub fn scanner_version_allowed(status: i32, pinned: bool) -> bool {
     status == 0 && pinned
@@ -425,6 +451,44 @@ pub fn catalogue_label(display: bool, name: bool) -> CatalogueLabel {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_size_rule(count, result)))]
 pub fn catalogue_size_allowed(count: usize) -> bool {
     count <= MAX_MODELS
+}
+
+/// Select IDs in the managed ACP catalogue's text-model namespace.
+/// Provider rows are discovered separately. This predicate cannot add a row.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures agent_model_rule(id, result)))]
+pub fn agent_model(id: &str) -> bool {
+    if id == "codex-auto-review" {
+        return true;
+    }
+    let bytes = id.as_bytes();
+    if bytes.len() < 5
+        || bytes[0] != b'g'
+        || bytes[1] != b'p'
+        || bytes[2] != b't'
+        || bytes[3] != b'-'
+        || !bytes[4].is_ascii_digit()
+    {
+        return false;
+    }
+    let mut index = 5;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            id@ != "codex-auto-review"@,
+            bytes@ == id.spec_bytes(),
+            5 <= index <= bytes.len(),
+            bytes@.take(4) =~= b"gpt-"@,
+            decimal_digit(bytes@[4]),
+            forall|i: int| 5 <= i < index ==> workspace_name_byte(#[trigger] bytes@[i]),
+        decreases bytes.len() - index,
+    ))]
+    while index < bytes.len() {
+        let byte = bytes[index];
+        if !byte.is_ascii_alphanumeric() && byte != b'.' && byte != b'_' && byte != b'-' {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

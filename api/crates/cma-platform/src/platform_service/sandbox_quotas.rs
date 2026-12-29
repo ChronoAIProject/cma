@@ -2,10 +2,15 @@
 
 use super::*;
 use crate::SubjectId;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("sandbox_quotas_spec.rs");
 
 /// The largest revision that the JSON client can round-trip exactly.
 pub const MAX_OWNER_QUOTA_REVISION: u64 = (1_u64 << 53) - 1;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SandboxQuotaOverride {
     pub revision: u64,
@@ -13,7 +18,7 @@ pub struct SandboxQuotaOverride {
 }
 
 impl SandboxQuotaOverride {
-    // formal: core — Pass the stored owner override and public ceiling to the quota rule. | rules::effective_quota
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stored_quota_rule(self, default, public_limit, result)))]
     pub fn effective_limit(self, default: u16, public_limit: Option<u16>) -> u16 {
         crate::rules::effective_quota(default, self.limit, public_limit)
     }

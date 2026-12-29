@@ -56,17 +56,22 @@ impl ChangeCommand {
     }
 
     /// Canonical order makes equivalent reset lists replay the same operation.
+    // Open proof — Bind the BTreeSet and SwitchValues observations to the admission rule and prove reset ordering.
     pub fn validate(mut self) -> Result<Self, SwitchFailure> {
+        use crate::rules::{switch_change_allowed, SwitchChangeFacts};
+
         self.id().validate()?;
         let reset: BTreeSet<_> = self.reset_keys.iter().copied().collect();
-        if (self.set.is_empty() && reset.is_empty())
-            || self.set.iter().any(|(key, _)| !key.active())
-            || reset.iter().any(|key| !key.active())
-            || reset.len() != self.reset_keys.len()
-            || reset.iter().any(|&key| self.set.get(key).is_some())
-            || self.reason_code == ReasonCode::Initialize
-            || self.issue_number == Some(0)
-        {
+        if !switch_change_allowed(SwitchChangeFacts {
+            has_set_values: !self.set.is_empty(),
+            reset_count: self.reset_keys.len(),
+            distinct_reset_count: reset.len(),
+            has_inactive_keys: self.set.iter().any(|(key, _)| !key.active())
+                || reset.iter().any(|key| !key.active()),
+            sets_and_resets_same_key: reset.iter().any(|&key| self.set.get(key).is_some()),
+            initializing: self.reason_code == ReasonCode::Initialize,
+            issue: self.issue_number,
+        }) {
             return Err(SwitchFailure::InvalidChange);
         }
         self.reset_keys.sort_unstable();

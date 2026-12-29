@@ -157,6 +157,7 @@ fn owner_override_precedes_default_and_is_capped() {
     assert_eq!(inherited.effective_limit(10, Some(4)), 4);
     assert_eq!(override_cap.effective_limit(10, None), 30);
     assert_eq!(override_cap.effective_limit(10, Some(20)), 20);
+    assert_eq!(override_cap.effective_limit(10, Some(40)), 30);
     assert_eq!(override_cap.effective_limit(10, Some(0)), 0);
     assert_eq!(stopped.effective_limit(10, None), 0);
 }

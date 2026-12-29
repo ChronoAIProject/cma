@@ -1,4 +1,5 @@
 use vstd::prelude::proof;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
 
@@ -104,6 +105,14 @@ pub open spec fn availability_rule(
 
 pub open spec fn switch_override_rule(value: Option<bool>, default: bool, result: bool) -> bool {
     (value is None ==> result == default) && (value is Some ==> result == value->Some_0)
+}
+
+pub open spec fn switch_change_rule(change: SwitchChangeFacts, accepted: bool) -> bool {
+    let edits = change.has_set_values || change.reset_count > 0;
+    let active_and_disjoint = !change.has_inactive_keys && !change.sets_and_resets_same_key;
+    let unique_resets = change.distinct_reset_count == change.reset_count;
+    let valid_issue = match change.issue { None => true, Some(number) => number > 0 };
+    accepted <==> edits && active_and_disjoint && unique_resets && !change.initializing && valid_issue
 }
 
 pub open spec fn scanner_version_rule(status: i32, pinned: bool, result: bool) -> bool {
@@ -224,6 +233,15 @@ pub open spec fn catalogue_label_rule(display: bool, name: bool, label: Catalogu
 
 pub open spec fn catalogue_size_rule(count: usize, accepted: bool) -> bool {
     accepted <==> count <= 1000
+}
+
+pub open spec fn agent_model_rule(id: &str, result: bool) -> bool {
+    let bytes = id.spec_bytes();
+    result <==> id@ == "codex-auto-review"@
+        || (bytes.len() >= 5
+            && bytes.take(4) =~= b"gpt-"@
+            && decimal_digit(bytes[4])
+            && forall|i: int| 5 <= i < bytes.len() ==> workspace_name_byte(#[trigger] bytes[i]))
 }
 
 pub open spec fn marketplace_visibility_rule(public: bool, retired: bool, visible: bool) -> bool {

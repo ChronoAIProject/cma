@@ -1,9 +1,38 @@
 #![feature(proc_macro_hygiene)]
 
+use cma_platform::platform_service::SandboxQuotaOverride;
+use cma_platform::profile_authoring::skills::{
+    release_key as catalogue_release_key, valid_skill_id,
+};
 use cma_platform::rules::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
+
+pub fn check_switch_change() {
+    let mut change = SwitchChangeFacts {
+        has_set_values: true,
+        reset_count: 3,
+        distinct_reset_count: 2,
+        has_inactive_keys: false,
+        sets_and_resets_same_key: false,
+        initializing: false,
+        issue: Some(1),
+    };
+    let duplicate = switch_change_allowed(change);
+    assert(!duplicate); // checks switch_change_rule with check_switch_change in operator::runtime_switch_command_validates_changes_and_orders_resets
+    change.reset_count = 2;
+    let accepted = switch_change_allowed(change);
+    assert(accepted);
+    change.sets_and_resets_same_key = true;
+    let conflict = switch_change_allowed(change);
+    assert(!conflict);
+    change.sets_and_resets_same_key = false;
+    change.issue = Some(0);
+    let invalid_issue = switch_change_allowed(change);
+    assert(!invalid_issue);
+}
 
 pub fn check_concurrency() {
     let first = concurrency_refusal(Some(4097), Some(0), Some(42));
@@ -57,6 +86,20 @@ pub fn check_quota() {
     assert(selected == 30);
     let inherited = effective_quota(10, None, None);
     assert(inherited == 10);
+}
+
+pub fn check_stored_quota() {
+    let quota = SandboxQuotaOverride { revision: 9, limit: Some(30) };
+    let capped = quota.effective_limit(10, Some(20));
+    assert(capped == 20); // checks stored_quota_rule with check_stored_quota in owner_override_precedes_default_and_is_capped
+    let selected = quota.effective_limit(10, Some(40));
+    assert(selected == 30);
+    let missing = SandboxQuotaOverride { revision: 19, limit: None };
+    let inherited = missing.effective_limit(10, Some(40));
+    assert(inherited == 10);
+    let disabled = SandboxQuotaOverride { revision: 4, limit: Some(0) };
+    let stopped = disabled.effective_limit(10, Some(40));
+    assert(stopped == 0);
 }
 
 pub fn check_repository_visibility() {
@@ -204,6 +247,51 @@ pub fn check_catalogue_size() {
     assert(last); // checks catalogue_size_rule with check_catalogue_size in model_listing_count_includes_unselectable_rows
     let first = catalogue_size_allowed(1001);
     assert(!first);
+}
+
+pub fn check_agent_model(bad: &str, model: &str, invalid: &str)
+    requires
+        bad.spec_bytes() =~= seq![b'g', b'p', b't', b'-', b'8', b'/'],
+        model.spec_bytes() =~= seq![b'g', b'p', b't', b'-', b'0'],
+        invalid.spec_bytes() =~= seq![b'g', b'p', b't', b'-', b'A'],
+        bad@ != "codex-auto-review"@, invalid@ != "codex-auto-review"@,
+{
+    proof {
+        assert(model.spec_bytes().take(4) =~= b"gpt-"@);
+    }
+    let refused = agent_model(bad);
+    assert(!refused); // checks agent_model_rule with check_agent_model in model_listing_selects_only_the_documented_ids
+    let review = agent_model("codex-auto-review");
+    assert(review);
+    let text = agent_model(model);
+    assert(text);
+    let missing_digit = agent_model(invalid);
+    assert(!missing_digit);
+}
+
+pub fn check_catalogue_skill_id(id: &str, empty: &str)
+    requires id.spec_bytes() =~= seq![65u8], empty.spec_bytes().len() == 0,
+{
+    let valid = valid_skill_id(id);
+    assert(valid); // checks catalogue_skill_id_rule with check_catalogue_skill_id in skill_ids_use_the_catalogue_alphabet
+    let invalid = valid_skill_id(empty);
+    assert(!invalid);
+}
+
+pub fn check_catalogue_release_key(version: &str, empty: &str)
+    requires version.spec_bytes() =~= seq![48u8, 46u8, 48u8], empty.spec_bytes().len() == 0,
+{
+    let key = catalogue_release_key(version);
+    proof {
+        let bytes = version.spec_bytes();
+        assert(bytes.subrange(0, 1) =~= seq![48u8]);
+        assert(bytes.subrange(2, 3) =~= seq![48u8]);
+        assert(release_spelling(bytes, 1));
+        reveal_with_fuel(decimal_value, 2);
+    }
+    assert(key == Some((0, 0))); // checks catalogue_release_key_rule with check_catalogue_release_key in release_keys_use_canonical_decimal_components
+    let invalid = catalogue_release_key(empty);
+    assert(invalid is None);
 }
 
 pub fn check_marketplace_visibility() {

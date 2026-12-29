@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use serde::Deserialize;
 
-use crate::rules::{catalogue_label, catalogue_size_allowed, CatalogueLabel};
+use crate::rules::{agent_model, catalogue_label, catalogue_size_allowed, CatalogueLabel};
 
 pub use crate::rules::MAX_MODELS;
 
@@ -62,19 +62,6 @@ pub fn parse(body: &[u8]) -> Result<Vec<CatalogueModel>, InvalidCatalogue> {
     Ok(models)
 }
 
-/// Chrono's catalogue mixes text and image models without capability metadata.
-/// Keep this admitted ID contract aligned with the managed ACP catalogue:
-/// `^gpt-[0-9][A-Za-z0-9._-]*$` or `codex-auto-review`. Entries are still discovered
-/// from the exact Sandbox service; this predicate never adds catalogue rows.
-fn agent_model(id: &str) -> bool {
-    id == "codex-auto-review"
-        || id.strip_prefix("gpt-").is_some_and(|suffix| {
-            suffix.as_bytes().first().is_some_and(u8::is_ascii_digit)
-                && suffix
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
-        })
-}
 fn valid_text(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 256
