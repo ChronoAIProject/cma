@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/layer1-public",
+    "crates/cma-api-rest",
     "crates/layer2-core",
     "crates/cma-conversation-domain",
     "crates/cma-conversation-types",
@@ -204,6 +205,7 @@ cma-usage = { path = "crates/cma-usage", default-features = false }
 layer2-core = { path = "crates/layer2-core" }
 layer3-adapter = { path = "crates/layer3-adapter" }
 layer1-public = { path = "crates/layer1-public" }
+cma-api-rest = { path = "crates/cma-api-rest" }
 cma-effective-config = { path = "crates/cma-effective-config" }
 
 # Debug codecs are 10-50x slower; the test-enforced decode wall time and

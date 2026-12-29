@@ -524,12 +524,20 @@ deny = [
 leaf = true
 
 [[packages]]
+id = "cma-api-rest"
+name = "cma-api-rest"
+manifest = "api/crates/cma-api-rest/Cargo.toml"
+service = "agent-manager"
+layer = "layer1"
+allow = ["cma-runtime-policy"]
+
+[[packages]]
 id = "layer1-public"
 name = "layer1-public"
 manifest = "api/crates/layer1-public/Cargo.toml"
 service = "agent-manager"
 layer = "layer1"
-allow = ["cma-effective-config", "cma-runtime-policy"]
+allow = ["cma-api-rest", "cma-effective-config", "cma-runtime-policy"]
 
 [[packages]]
 id = "layer2-core"
@@ -578,7 +586,7 @@ path = [
 [[known]]
 rule = "layer-direction"
 path = [
-    { from = "layer1-public", to = "layer3-adapter", kind = "dev", manifest = "api/crates/layer1-public/Cargo.toml", line = 52 },
+    { from = "layer1-public", to = "layer3-adapter", kind = "dev", manifest = "api/crates/layer1-public/Cargo.toml", line = 53 },
 ]
 
 [[known]]
