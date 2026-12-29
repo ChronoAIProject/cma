@@ -1,6 +1,7 @@
 use crate::sandbox::worker::fenced_timeout::{
     OperationContext, OperationResource, QuiescenceTarget,
 };
+use cma_operation_runner::receiver::{matches_revive_replacement, ReceiverIdentity, ReviveFrom};
 use layer2_core::{
     sandbox::{
         lifecycle::{MajorOpKind, OpExecPhase},
@@ -89,30 +90,37 @@ impl ReceiverTarget {
         })
     }
 
+    // formal: blocked — Project the legacy operation context and quiescence target; the runner proves the recovery identity rule. | revive_replacement_refuses_missing_identity_and_agent_slot_authority
     pub(super) fn matches_revive_replacement(
         ctx: &OperationContext,
         runtime_id: &str,
         boot_id: &str,
         home_identity: &str,
     ) -> bool {
-        if ctx.lease.op_kind != MajorOpKind::ReviveSandbox
-            || ctx.lease.phase != OpExecPhase::Executing
-            || ctx.runtime_generation == 0
-            || runtime_id.is_empty()
-            || boot_id.is_empty()
-            || home_identity.is_empty()
-        {
-            return false;
-        }
-        match &ctx.quiescence_target {
-            QuiescenceTarget::Allocation { .. } => true,
+        let source = match &ctx.quiescence_target {
+            QuiescenceTarget::Allocation { .. } => ReviveFrom::Allocation,
             QuiescenceTarget::RetainedRuntime {
                 runtime_id: source,
                 boot_id: old_boot,
                 home_identity: home,
-            } => source == runtime_id && old_boot != boot_id && home == home_identity,
-            QuiescenceTarget::AgentSlot { .. } => false,
-        }
+            } => ReviveFrom::RetainedRuntime {
+                runtime: source,
+                boot: old_boot,
+                home,
+            },
+            QuiescenceTarget::AgentSlot { .. } => ReviveFrom::AgentSlot,
+        };
+        matches_revive_replacement(
+            ctx.lease.op_kind,
+            ctx.lease.phase,
+            ctx.runtime_generation,
+            source,
+            ReceiverIdentity {
+                runtime: runtime_id,
+                boot: boot_id,
+                home: home_identity,
+            },
+        )
     }
 
     pub(super) fn idle_reopen(

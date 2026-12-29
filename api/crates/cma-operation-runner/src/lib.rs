@@ -6,6 +6,7 @@ pub mod claim;
 pub mod discovery;
 pub mod memory_effect;
 pub mod memory_write;
+pub mod receiver;
 pub mod routing;
 pub mod transaction;
 pub mod writer;

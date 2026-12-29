@@ -6,6 +6,7 @@
 //! Receiver unavailability is always contained. The receiver stays fenced and
 //! is retried on later housekeeping ticks while healthy owners keep serving.
 //! The receiver-only rollout policy also contains unavailable lease releases.
+use cma_operation_runner::receiver::{require_retryable, HandoffFailure};
 use layer2_core::agent_ownership::{
     Authority, BackgroundHandoffError, OwnershipCoordinator, OwnershipError, OwnershipToken,
 };
@@ -54,21 +55,22 @@ impl ContainedHandoffs {
         Ok(())
     }
 
+    // formal: blocked — Convert the legacy handoff enum and sample the atomic rollout flag; the runner decides the refusal. | receiver_retry_preserves_the_reason_and_distinguishes_release_failures
     fn require_retryable(
         &self,
         error: BackgroundHandoffError,
     ) -> Result<OwnershipError, OwnershipError> {
-        match error {
+        let (failure, policy_enabled) = match error {
             BackgroundHandoffError::ReceiverUnavailable(detail) => {
-                Ok(OwnershipError::Unavailable(detail))
+                (HandoffFailure::ReceiverUnavailable(detail), false)
             }
-            BackgroundHandoffError::Ownership(error @ OwnershipError::Unavailable(_))
-                if self.contain_release_failures.load(Ordering::Acquire) =>
-            {
-                Ok(error)
+            BackgroundHandoffError::Ownership(error) => {
+                let policy_enabled = matches!(error, OwnershipError::Unavailable(_))
+                    && self.contain_release_failures.load(Ordering::Acquire);
+                (HandoffFailure::Ownership(error), policy_enabled)
             }
-            BackgroundHandoffError::Ownership(error) => Err(error),
-        }
+        };
+        require_retryable(failure, policy_enabled)
     }
 
     pub(super) fn contains(&self, authority: &Arc<Authority>) -> bool {

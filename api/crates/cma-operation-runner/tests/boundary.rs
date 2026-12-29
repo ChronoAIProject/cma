@@ -274,6 +274,7 @@ fn claim_refuses_unrepresentable_unbound_budget_differences() {
     );
 }
 
+mod receiver_cases;
 mod routing_cases;
 #[path = "boundary/writer.rs"]
 mod writer;
