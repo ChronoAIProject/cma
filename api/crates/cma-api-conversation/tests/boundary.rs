@@ -497,6 +497,8 @@ async fn agent_event_refuses_an_uppercase_incarnation() {
         format!("ag1.{}.2", INCARNATION.to_ascii_uppercase()),
         format!("ags1.{INCARNATION}.2"),
         format!("ag1.{INCARNATION}.2.0"),
+        format!("ag1.{INCARNATION}..2"),
+        format!("ag1.{INCARNATION}."),
         format!("ag1.{INCARNATION}.{}", "7".repeat(60)),
     ] {
         expect_problem(

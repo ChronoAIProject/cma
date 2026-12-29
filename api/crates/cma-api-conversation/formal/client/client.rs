@@ -5,12 +5,15 @@ use cma_api_conversation::{
     DeferredFragmentFacts, ReplayFrame, ReplayRetryBudget, StoredBindingOwner,
 };
 use cma_api_conversation::{
-    agui_query_position, agui_reconnect_position, cursor_shape_matches, decide_fragment_release,
+    agui_query_position, agui_reconnect_position, coordinate_dot, coordinate_separator,
+    cursor_fields, cursor_shape_matches, cursor_wire_valid, decide_fragment_release, equal_cursor_bytes,
     decoded_query_field_valid, event_context_versions_match, event_cursor, event_query_fits,
     external_approval_projection, fragment_release_check, frame_release_check,
-    historical_model_name, historical_model_step, indexed_final_text, indexed_text_delta_matches,
+    historical_model_for_turn, historical_model_name, historical_model_step, first_model_turn,
+    indexed_final_text, indexed_text_delta_matches,
     indexed_text_source, indexed_tool_position_matches, initial_paged_replay, launch_cursor_source,
-    launch_id_fits, launch_page_limit, launch_page_matches, launch_step, matches_binding_principal,
+    launch_id_fits, launch_page_limit, launch_page_matches, launch_step, legacy_model_known,
+    matches_binding_principal, model_turn_matches,
     page_cursor, parse_event_coordinates, parse_page_coordinates, parse_replay_boolean,
     percent_triplet_at, require_event_context_key, response_metadata_count_fits,
     response_metadata_pair_fits, response_options, responses_replay_cursor, snapshot_limit,
@@ -169,18 +172,28 @@ verus! {
 
     pub fn check_page_coordinates() {
         reveal_with_fuel(decimal_value, 4);
-        proof! {
-            reveal_strlit("1");
-            reveal_strlit("2");
-            is_ascii_spec_bytes("1");
-            is_ascii_spec_bytes("2");
-            assert("1".spec_bytes() =~= seq![49u8]);
-            assert("2".spec_bytes() =~= seq![50u8]);
+        let mut wire = [b'a'; 73];
+        wire[1] = b'g';
+        wire[2] = b's';
+        wire[3] = b'1';
+        wire[4] = b'.';
+        wire[69] = b'.';
+        wire[70] = b'2';
+        wire[71] = b'.';
+        wire[72] = b'1';
+        assert(wire@.take(5) =~= seq![b'a', b'g', b's', b'1', b'.']);
+        let incarnation = [b'a'; 64];
+        assert(wire@.subrange(5, 69) =~= incarnation@);
+        assert forall|i: int| 0 <= i < incarnation@.len() implies #[trigger] incarnation@[i] == b'a' by {}
+        assert(cursor_wire_valid(wire@, true));
+        let ghost coordinates = wire@.skip(70);
+        assert(coordinates =~= seq![b'2', b'.', b'1']);
+        assert(coordinate_dot(coordinates, 1));
+        assert forall|i: int| #[trigger] coordinate_dot(coordinates, i) implies i == 1 by {
+            if i > 1 { assert(coordinates[1] == b'.'); }
         }
-        let valid = parse_page_coordinates(["ags1", "fixture", "2", "1"], "fixture", 2);
+        let valid = parse_page_coordinates(&wire, &incarnation, 2);
         assert(valid == Ok((2, 1))); // checks page_coordinates_rule with check_page_coordinates in agent_page_refuses_reversed_range_before_its_bound
-        let reversed = parse_page_coordinates(["ags1", "fixture", "1", "2"], "fixture", 2);
-        assert(reversed == Err(CursorRefusal::Malformed));
     }
 
     pub fn check_incarnation() {
@@ -205,15 +218,42 @@ verus! {
 
     pub fn check_event_coordinates() {
         reveal_with_fuel(decimal_value, 4);
-        proof! {
-            reveal_strlit("2");
-            is_ascii_spec_bytes("2");
-            assert("2".spec_bytes() =~= seq![50u8]);
-        }
-        let exact = parse_event_coordinates(["ag1", "fixture", "2"], "fixture", 2);
+        let mut wire = [b'a'; 70];
+        wire[1] = b'g';
+        wire[2] = b'1';
+        wire[3] = b'.';
+        wire[68] = b'.';
+        wire[69] = b'2';
+        assert(wire@.take(4) =~= seq![b'a', b'g', b'1', b'.']);
+        let incarnation = [b'a'; 64];
+        assert(wire@.subrange(4, 68) =~= incarnation@);
+        assert forall|i: int| 0 <= i < incarnation@.len() implies #[trigger] incarnation@[i] == b'a' by {}
+        assert(cursor_wire_valid(wire@, false));
+        assert(wire@.skip(69) =~= seq![b'2']);
+        let exact = parse_event_coordinates(&wire, &incarnation, 2);
         assert(exact == Ok(2)); // checks event_coordinates_rule with check_event_coordinates in agent_event_refuses_an_uppercase_incarnation
-        let beyond = parse_event_coordinates(["ag1", "fixture", "2"], "fixture", 1);
+        let beyond = parse_event_coordinates(&wire, &incarnation, 1);
         assert(beyond == Err(CursorRefusal::BeyondHead));
+        let fields = cursor_fields(&wire, false);
+        assert(fields.is_some() && fields.unwrap().1@ == seq![b'2']); // checks cursor_fields_rule with check_event_coordinates in agent_event_refuses_an_uppercase_incarnation
+        assert(fields.unwrap().0@ == incarnation@);
+    }
+
+    pub fn check_coordinate_separator() {
+        let bytes = [b'2', b'.', b'1', b'.', b'0'];
+        let first = coordinate_separator(&bytes);
+        assert(first == Some(1)); // checks coordinate_separator_rule with check_coordinate_separator in agent_page_refuses_reversed_range_before_its_bound
+        let missing = coordinate_separator(&[b'2']);
+        assert(missing.is_none());
+    }
+
+    pub fn check_equal_cursor_bytes() {
+        let different = equal_cursor_bytes(&[b'a', b'b'], &[b'b', b'b']);
+        assert(!different); // checks equal_cursor_bytes_rule with check_equal_cursor_bytes in agent_event_refuses_a_foreign_cursor_before_its_bound
+        let identical = equal_cursor_bytes(&[b'a', b'b'], &[b'a', b'b']);
+        assert(identical);
+        let different_length = equal_cursor_bytes(&[b'a', b'b'], &[b'a']);
+        assert(!different_length);
     }
 
     pub fn check_cursor_shape() {
@@ -613,5 +653,26 @@ verus! {
         assert(legacy == ModelStep::Found("unknown"));
         let wrong_sequence = historical_model_step(None, 4, true, ModelRow::Turn { sequence: 5, turn_sequence: 4, model: None });
         assert(wrong_sequence == ModelStep::Continue { legacy_known: true });
+    }
+
+    pub fn check_historical_models() {
+        let history = [
+            ModelRow::SettingsChanged,
+            ModelRow::Turn { sequence: 4, turn_sequence: 4, model: None },
+            ModelRow::Turn { sequence: 4, turn_sequence: 4, model: Some("later") },
+        ];
+        assert(model_turn_matches(history@[1], 4));
+        assert(!legacy_model_known(history@, 1));
+        assert forall|i: int| #[trigger] first_model_turn(history@, 4, i) implies i == 1 by {
+            if i == 2 { assert(model_turn_matches(history@[1], 4)); }
+        }
+        let name = historical_model_for_turn(Some("initial"), 4, &history);
+        assert(name == Some("unknown")); // checks historical_models_rule with check_historical_models in historical_models_and_usage_stop_at_the_next_original_turn
+        let initial = [ModelRow::Turn { sequence: 4, turn_sequence: 4, model: None }];
+        proof! { reveal_strlit("initial"); }
+        assert(legacy_model_known(initial@, 0));
+        assert forall|i: int| #[trigger] first_model_turn(initial@, 4, i) implies i == 0 by {}
+        let name = historical_model_for_turn(Some("initial"), 4, &initial);
+        assert(name == Some("initial"));
     }
 }

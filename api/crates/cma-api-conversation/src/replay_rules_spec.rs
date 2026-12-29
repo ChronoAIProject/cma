@@ -93,19 +93,78 @@ verus! {
         }
     }
 
-    pub open spec fn page_coordinates_rule(
-        parts: [&str; 4], expected: &str, head: u64,
-    ) -> Result<(u64, u64), CursorRefusal> {
-        page_cursor_rule(
-            crate::decimal_cursor::decoded_decimal(parts@[3]),
-            crate::decimal_cursor::decoded_decimal(parts@[2]),
-            head,
-            parts@[1]@ == expected@,
-        )
+    pub open spec fn cursor_prefix(page: bool) -> Seq<u8> {
+        if page { seq![b'a', b'g', b's', b'1', b'.'] } else { seq![b'a', b'g', b'1', b'.'] }
     }
 
-    pub open spec fn event_coordinates_rule(parts: [&str; 3], expected: &str, head: u64) -> Result<u64, CursorRefusal> {
-        event_cursor_rule(crate::decimal_cursor::decoded_decimal(parts@[2]), head, parts@[1]@ == expected@)
+    pub open spec fn cursor_wire_valid(bytes: Seq<u8>, page: bool) -> bool {
+        let prefix = cursor_prefix(page);
+        let dot = prefix.len() + 64;
+        dot < bytes.len() <= 128 && bytes.take(prefix.len() as int) == prefix
+            && incarnation_rule(bytes.subrange(prefix.len() as int, dot as int))
+            && bytes[dot as int] == b'.'
+    }
+
+    pub open spec fn cursor_fields_rule(bytes: Seq<u8>, page: bool, result: Option<(&[u8], &[u8])>) -> bool {
+        let start = cursor_prefix(page).len() as int;
+        match result {
+            Some((incarnation, suffix)) => cursor_wire_valid(bytes, page)
+                && incarnation@ == bytes.subrange(start, start + 64)
+                && suffix@ == bytes.skip(start + 65),
+            None => !cursor_wire_valid(bytes, page),
+        }
+    }
+
+    pub open spec fn coordinate_dot(bytes: Seq<u8>, index: int) -> bool {
+        0 <= index < bytes.len() && bytes[index] == b'.'
+            && forall|i: int| 0 <= i < index ==> #[trigger] bytes[i] != b'.'
+    }
+
+    proof fn coordinate_dot_unique(bytes: Seq<u8>, index: int)
+        requires coordinate_dot(bytes, index),
+        ensures forall|other: int| #[trigger] coordinate_dot(bytes, other) ==> index == other,
+    {
+        assert forall|other: int| #[trigger] coordinate_dot(bytes, other) implies index == other by {
+            if index < other { assert(bytes[index] == b'.'); }
+            if other < index { assert(bytes[other] == b'.'); }
+        }
+    }
+
+    pub open spec fn equal_cursor_bytes_rule(left: Seq<u8>, right: Seq<u8>) -> bool {
+        left =~= right
+    }
+
+    pub open spec fn coordinate_separator_rule(bytes: Seq<u8>, result: Option<usize>) -> bool {
+        match result {
+            Some(index) => coordinate_dot(bytes, index as int),
+            None => forall|i: int| 0 <= i < bytes.len() ==> #[trigger] bytes[i] != b'.',
+        }
+    }
+
+    pub open spec fn page_coordinates_rule(bytes: Seq<u8>, expected: Seq<u8>, head: u64) -> Result<(u64, u64), CursorRefusal> {
+        let start = cursor_prefix(true).len() as int;
+        let coordinates = bytes.skip(start + 65);
+        if cursor_wire_valid(bytes, true) && exists|i: int| coordinate_dot(coordinates, i) {
+            let dot = choose|i: int| coordinate_dot(coordinates, i);
+            page_cursor_rule(
+                crate::decimal_cursor::decoded_decimal_bytes(coordinates.skip(dot + 1)),
+                crate::decimal_cursor::decoded_decimal_bytes(coordinates.take(dot)),
+                head,
+                bytes.subrange(start, start + 64) == expected,
+            )
+        } else {
+            Err(CursorRefusal::Malformed)
+        }
+    }
+
+    pub open spec fn event_coordinates_rule(bytes: Seq<u8>, expected: Seq<u8>, head: u64) -> Result<u64, CursorRefusal> {
+        let start = cursor_prefix(false).len() as int;
+        if cursor_wire_valid(bytes, false) {
+            event_cursor_rule(crate::decimal_cursor::decoded_decimal_bytes(bytes.skip(start + 65)), head,
+                bytes.subrange(start, start + 64) == expected)
+        } else {
+            Err(CursorRefusal::Malformed)
+        }
     }
 
     pub open spec fn cursor_shape_rule(bytes: usize, prefix_matches: bool, incarnation: Seq<u8>) -> bool {
@@ -261,6 +320,32 @@ verus! {
                 ModelStep::Found(name)
             }
             _ => ModelStep::Continue { legacy_known },
+        }
+    }
+
+    pub open spec fn model_turn_matches(row: ModelRow<'_>, turn: u64) -> bool {
+        match row {
+            ModelRow::Turn { sequence, turn_sequence, .. } => sequence == turn && turn_sequence == turn,
+            _ => false,
+        }
+    }
+
+    pub open spec fn legacy_model_known(rows: Seq<ModelRow<'_>>, before: int) -> bool {
+        forall|i: int| 0 <= i < before ==> !(#[trigger] rows[i] is SettingsChanged)
+    }
+
+    pub open spec fn first_model_turn(rows: Seq<ModelRow<'_>>, turn: u64, index: int) -> bool {
+        0 <= index < rows.len() && model_turn_matches(rows[index], turn)
+            && forall|i: int| 0 <= i < index ==> !#[trigger] model_turn_matches(rows[i], turn)
+    }
+
+    pub open spec fn historical_models_rule<'a>(
+        initial: Option<&'a str>, turn: u64, rows: Seq<ModelRow<'a>>, result: Option<&'a str>,
+    ) -> bool {
+        match result {
+            Some(name) => exists|i: int| #[trigger] first_model_turn(rows, turn, i)
+                && historical_model_rule(initial, turn, legacy_model_known(rows, i), rows[i]) == ModelStep::Found(name),
+            None => forall|i: int| 0 <= i < rows.len() ==> !#[trigger] model_turn_matches(rows[i], turn),
         }
     }
 

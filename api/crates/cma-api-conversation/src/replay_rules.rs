@@ -1,4 +1,4 @@
-use crate::decimal_cursor::parse_decimal;
+use crate::decimal_cursor::parse_decimal_bytes;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -341,6 +341,7 @@ pub fn responses_input_text(text: &str) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
 pub enum ModelRow<'a> {
     SettingsChanged,
     Turn {
@@ -396,6 +397,38 @@ pub fn historical_model_step<'a>(
     ModelStep::Continue {
         legacy_known: legacy_known && !matches!(row, ModelRow::SettingsChanged),
     }
+}
+
+// Rule — Use the first matching durable turn and discard legacy model evidence only after settings change.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures historical_models_rule(initial, turn, rows@, result)))]
+pub fn historical_model_for_turn<'a>(
+    initial: Option<&'a str>,
+    turn: u64,
+    rows: &[ModelRow<'a>],
+) -> Option<&'a str> {
+    let mut legacy_known = true;
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= rows.len(),
+            forall|i: int| 0 <= i < index ==> !#[trigger] model_turn_matches(rows@[i], turn),
+            legacy_known == legacy_model_known(rows@, index as int),
+        decreases rows.len() - index
+    ))]
+    while index < rows.len() {
+        match historical_model_step(initial, turn, legacy_known, rows[index]) {
+            ModelStep::Continue {
+                legacy_known: known,
+            } => legacy_known = known,
+            ModelStep::Found(model) => {
+                #[cfg(verus_keep_ghost)]
+                proof! { assert(first_model_turn(rows@, turn, index as int)); }
+                return Some(model);
+            }
+        }
+        index += 1;
+    }
+    None
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -828,26 +861,113 @@ pub fn page_cursor(
     Ok((through, after))
 }
 
-// Rule — The ags1 wire order is incarnation, upper bound, then last delivered position.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == page_coordinates_rule(parts, expected, head)))]
+// Rule — Bind the incarnation and decimal coordinates to their original slices in an ags1 cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == page_coordinates_rule(bytes@, expected@, head)))]
 pub fn parse_page_coordinates(
-    parts: [&str; 4],
-    expected: &str,
+    bytes: &[u8],
+    expected: &[u8],
     head: u64,
 ) -> Result<(u64, u64), CursorRefusal> {
-    let through = parse_decimal(parts[2]);
-    let after = parse_decimal(parts[3]);
-    page_cursor(after, through, head, parts[1] == expected)
+    let (incarnation, coordinates) = cursor_fields(bytes, true).ok_or(CursorRefusal::Malformed)?;
+    let delimiter = coordinate_separator(coordinates).ok_or(CursorRefusal::Malformed)?;
+    let (through, rest) = coordinates.split_at(delimiter);
+    let (_, after) = rest.split_at(1);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        coordinate_dot_unique(coordinates@, delimiter as int);
+        assert(after@ =~= coordinates@.skip(delimiter as int + 1));
+    }
+    let exact_incarnation = equal_cursor_bytes(incarnation, expected);
+    page_cursor(
+        parse_decimal_bytes(after),
+        parse_decimal_bytes(through),
+        head,
+        exact_incarnation,
+    )
 }
 
-// Rule — The ag1 event coordinate is the decimal field immediately after its incarnation.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == event_coordinates_rule(parts, expected, head)))]
+// Rule — Bind the incarnation and decimal sequence to their original slices in an ag1 cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == event_coordinates_rule(bytes@, expected@, head)))]
 pub fn parse_event_coordinates(
-    parts: [&str; 3],
-    expected: &str,
+    bytes: &[u8],
+    expected: &[u8],
     head: u64,
 ) -> Result<u64, CursorRefusal> {
-    event_cursor(parse_decimal(parts[2]), head, parts[1] == expected)
+    let (incarnation, sequence) = cursor_fields(bytes, false).ok_or(CursorRefusal::Malformed)?;
+    event_cursor(
+        parse_decimal_bytes(sequence),
+        head,
+        equal_cursor_bytes(incarnation, expected),
+    )
+}
+
+// Rule — The fixed prefix, incarnation and delimiter determine the two returned wire slices.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cursor_fields_rule(bytes@, page, result)))]
+pub fn cursor_fields(bytes: &[u8], page: bool) -> Option<(&[u8], &[u8])> {
+    let prefix_len = if page { 5 } else { 4 };
+    if bytes.len() < prefix_len + 65 {
+        return None;
+    }
+    let (actual_prefix, rest) = bytes.split_at(prefix_len);
+    let prefix_matches = if page {
+        let page_prefix = [b'a', b'g', b's', b'1', b'.'];
+        equal_cursor_bytes(actual_prefix, &page_prefix)
+    } else {
+        let event_prefix = [b'a', b'g', b'1', b'.'];
+        equal_cursor_bytes(actual_prefix, &event_prefix)
+    };
+    let (incarnation, rest) = rest.split_at(64);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(incarnation@ =~= bytes@.subrange(prefix_len as int, prefix_len as int + 64));
+        assert(rest@[0] == bytes@[prefix_len as int + 64]);
+    }
+    if !cursor_shape_matches(bytes.len(), prefix_matches, incarnation) || rest[0] != b'.' {
+        return None;
+    }
+    let (_, suffix) = rest.split_at(1);
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(suffix@ =~= bytes@.skip(prefix_len as int + 65)); }
+    Some((incarnation, suffix))
+}
+
+// Rule — Match complete byte slices, including their lengths.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == equal_cursor_bytes_rule(left@, right@)))]
+pub fn equal_cursor_bytes(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= left.len() == right.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] left@[i] == right@[i],
+        decreases left.len() - index
+    ))]
+    while index < left.len() {
+        if left[index] != right[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+// Rule — Return the first dot in a page cursor's coordinate suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures coordinate_separator_rule(bytes@, result)))]
+pub fn coordinate_separator(bytes: &[u8]) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= bytes.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] != b'.',
+        decreases bytes.len() - index
+    ))]
+    while index < bytes.len() {
+        if bytes[index] == b'.' {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
 }
 
 // Rule — A cursor has a known prefix, a canonical incarnation and at most 128 bytes.

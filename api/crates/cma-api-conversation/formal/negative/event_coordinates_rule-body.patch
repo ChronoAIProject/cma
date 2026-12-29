@@ -1,7 +1,7 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -824,3 +824,3 @@
- ) -> Result<u64, CursorRefusal> {
--    event_cursor(parse_decimal(parts[2]), head, parts[1] == expected)
-+    event_cursor(parse_decimal(parts[1]), head, parts[1] == expected)
- }
+@@ -897,3 +897,3 @@
+     event_cursor(
+-        parse_decimal_bytes(sequence),
++        parse_decimal_bytes(incarnation),
+         head,
