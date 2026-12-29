@@ -32,7 +32,6 @@ pub mod admission;
 pub mod billing_authority;
 pub mod budget;
 pub mod capacity_bounds;
-#[cfg(not(verus_keep_ghost))]
 pub mod completeness_contract;
 pub mod deployment_capacity;
 pub mod limits;

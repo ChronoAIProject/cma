@@ -1,11 +1,19 @@
 //! Versioned shadow completeness evidence. Each statement binds one minute and basis.
 use crate::rules::{completeness_scope, has_expected_predecessor, CompletenessScopeError};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use std::collections::{BTreeMap, BTreeSet};
 
+mod completeness_wire;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("completeness_contract_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_ITEMS: usize = 256;
 pub const MINUTE_MS: u64 = 60_000;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Number(pub u64);
 
@@ -26,45 +34,45 @@ impl<'de> Deserialize<'de> for Number {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Basis {
     Allocated,
     Measured,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Dimension {
     Cpu,
     Memory,
     Disk,
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Interval {
     pub start_ms: Number,
     pub end_ms: Number,
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Resource {
     pub id: String,
     pub generation: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Owner {
     pub issuer: String,
     pub subject: String,
     pub kind: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Boundary {
     Minute,
     Birth,
@@ -73,8 +81,8 @@ pub enum Boundary {
     EpochEnd,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Position {
     pub basis: Basis,
     pub stream_id: String,
@@ -83,8 +91,8 @@ pub struct Position {
 }
 
 /// Every slice is derived from one immutable authoritative lifecycle capture.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct LifecycleSlice {
     pub interval: Interval,
     pub source_revision: Number,
@@ -93,15 +101,15 @@ pub struct LifecycleSlice {
     pub home: Option<Resource>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ContributionKind {
     Lifecycle,
     Residual,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Coverage {
     Observed,
     ObservedZero,
@@ -111,8 +119,8 @@ pub enum Coverage {
     Unresolved,
 }
 
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct FactRef {
     pub stream_id: String,
     pub fact_id: String,
@@ -123,8 +131,8 @@ pub struct FactRef {
 
 /// A measured aggregate may cover multiple intervals. Its fact reference is
 /// stored once here and reused by the applicable dimension contributions.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Contribution {
     pub dimension: Dimension,
     pub resource: Resource,
@@ -135,8 +143,8 @@ pub struct Contribution {
     pub coverage: Coverage,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Statement {
     pub schema_version: u8,
     pub statement_id: String,
@@ -162,49 +170,177 @@ pub struct Statement {
     pub contributions: Vec<Contribution>,
 }
 
-// formal: core — Validate the canonical UUID grammar over the UTF-8 bytes. | completeness_uuid::canonical_v4_uuid
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures uuid_valid(value@, result)))]
 fn uuid(value: &str) -> bool {
     crate::completeness_uuid::canonical_v4_uuid(value.as_bytes())
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == digest_valid(value@)))]
 fn digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    let bytes = value.as_bytes();
+    if bytes.len() != 64 {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant bytes@ == value.spec_bytes(), bytes.len() == 64, i <= 64,
+            forall |j: int| 0 <= j < i ==> lower_hex(#[trigger] bytes@[j]),
+        decreases 64 - i
+    ))]
+    while i < bytes.len() {
+        if !matches!(bytes[i], b'0'..=b'9' | b'a'..=b'f') {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == unicode_whitespace(c)))]
+fn whitespace(c: char) -> bool {
+    matches!(c, '\u{0009}'..='\u{000d}' | ' ' | '\u{0085}' | '\u{00a0}' | '\u{1680}'
+        | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}'
+        | '\u{205f}' | '\u{3000}')
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == text_valid(value@)))]
 fn text(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 256
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
+    let bytes = value.as_bytes();
+    if bytes.is_empty() || bytes.len() > 256 {
+        return false;
+    }
+    let mut chars = value.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if whitespace(first) {
+        return false;
+    }
+    let mut last = first;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            bytes@ == value.spec_bytes(), 0 < bytes.len() <= 256,
+            value@.len() > 0, !unicode_whitespace(value@[0]),
+            0 <= remaining(&chars).len() < value@.len(),
+            remaining(&chars) == value@.skip(value@.len() - remaining(&chars).len()),
+            last == value@[value@.len() - remaining(&chars).len() - 1],
+            vstd::std_specs::iter::IteratorSpec::decrease(&chars) is Some,
+        decreases remaining(&chars).len()
+    ))]
+    loop {
+        match chars.next() {
+            Some(next) => last = next,
+            None => return !whitespace(last) && crate::report_validation::no_control(bytes),
+        }
+    }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == resource_valid(resource)))]
 fn valid_resource(resource: &Resource) -> bool {
     text(&resource.id) && text(&resource.generation)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == if condition { Ok(()) } else { Err(reason) }))]
 fn require(condition: bool, reason: &'static str) -> Result<(), &'static str> {
-    condition.then_some(()).ok_or(reason)
+    if condition {
+        Ok(())
+    } else {
+        Err(reason)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == hold_valid(value@)))]
+fn hold(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.is_empty() || bytes.len() > 128 {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant bytes@ == value.spec_bytes(), 0 < bytes.len() <= 128, i <= bytes.len(),
+            forall |j: int| 0 <= j < i ==> hold_byte(#[trigger] bytes@[j]),
+        decreases bytes.len() - i
+    ))]
+    while i < bytes.len() {
+        if !matches!(bytes[i], b'a'..=b'z' | b'0'..=b'9' | b'_') {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == position_valid(position)))]
+fn valid_position(position: &Position) -> bool {
+    uuid(&position.stream_id) && position.sequence.0 > 0 && digest(&position.digest)
+}
+
+mod expected_key {
+    use super::{Dimension, Interval, Resource};
+    #[cfg(verus_keep_ghost)]
+    use vstd::prelude::*;
+
+    #[cfg_attr(verus_keep_ghost, verus_verify)]
+    pub struct Expected<'a> {
+        pub dimension: Dimension,
+        pub resource: &'a Resource,
+        pub interval: &'a Interval,
+    }
+}
+
+use expected_key::Expected;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == slice_valid(slice, cursor, end, previous, capture)))]
+fn valid_slice(slice: &LifecycleSlice, cursor: u64, end: u64, previous: u64, capture: u64) -> bool {
+    slice.interval.start_ms.0 == cursor
+        && cursor < slice.interval.end_ms.0
+        && slice.interval.end_ms.0 <= end
+        && previous < slice.source_revision.0
+        && slice.source_revision.0 <= capture
+        && digest(&slice.source_digest)
+        && match slice.compute.as_ref() {
+            Some(resource) => valid_resource(resource),
+            None => true,
+        }
+        && match slice.home.as_ref() {
+            Some(resource) => valid_resource(resource),
+            None => true,
+        }
 }
 
 impl Statement {
     /// The caller supplies JSON parsed at its strict wire boundary. Re-serialization
     /// checks explicit nullable fields and the exact canonical scalar representation.
+    // formal: blocked — Serde decode and encode, then structural JSON equality. | completeness_wire_shape_and_refusal_order
     pub fn from_value(value: serde_json::Value) -> Result<Self, &'static str> {
         let statement: Self =
             serde_json::from_value(value.clone()).map_err(|_| "invalid_statement")?;
-        require(
-            serde_json::to_value(&statement).map_err(|_| "invalid_statement")? == value,
-            "noncanonical_statement_shape",
-        )?;
-        statement.validate()?;
-        Ok(statement)
+        let canonical = serde_json::to_value(&statement).map_err(|_| "invalid_statement")? == value;
+        statement.validate_decoded(canonical)
     }
 
-    // formal: blocked — Validate completeness identity, coverage and ordered evidence. | completeness_preserves_minute_scope_and_refusal_priority
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures decoded_rule(&self, canonical, &result)))]
+    fn validate_decoded(self, canonical: bool) -> Result<Self, &'static str> {
+        require(canonical, "noncanonical_statement_shape")?;
+        self.validate()?;
+        Ok(self)
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures statement_rule(self, result)))]
     pub fn validate(&self) -> Result<(), &'static str> {
+        let expected = self.prepare_validation()?;
+        self.validate_facts_and_contributions(&expected)
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures prepare_rule(self, result)))]
+    fn prepare_validation(&self) -> Result<Vec<Expected<'_>>, &'static str> {
+        self.validate_header()?;
+        self.validate_positions()?;
+        self.expected_contributions()
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures header_rule(self, result)))]
+    fn validate_header(&self) -> Result<(), &'static str> {
         require(
             self.schema_version == 1
                 && uuid(&self.statement_id)
@@ -219,21 +355,24 @@ impl Statement {
         )?;
         require(
             has_expected_predecessor(self.revision.0, self.previous_statement_digest.is_some())
-                && self.previous_statement_digest.as_deref().is_none_or(digest),
+                && match self.previous_statement_digest.as_ref() {
+                    Some(value) => digest(value),
+                    None => true,
+                },
             "invalid_statement_predecessor",
         )?;
-        let minute_end = completeness_scope(
+        let minute_end = match completeness_scope(
             self.minute_start_ms.0,
             self.scope.start_ms.0,
             self.scope.end_ms.0,
-        )
-        .map_err(|error| match error {
-            CompletenessScopeError::MinuteOverflow => "invalid_minute",
-            CompletenessScopeError::Scope => "invalid_minute_scope",
-        })?;
+        ) {
+            Ok(end) => end,
+            Err(CompletenessScopeError::MinuteOverflow) => return Err("invalid_minute"),
+            Err(CompletenessScopeError::Scope) => return Err("invalid_minute_scope"),
+        };
         require(
             match self.start_boundary {
-                Boundary::Minute => self.scope.start_ms == self.minute_start_ms,
+                Boundary::Minute => self.scope.start_ms.0 == self.minute_start_ms.0,
                 Boundary::Birth | Boundary::EpochStart => true,
                 _ => false,
             } && match self.end_boundary {
@@ -245,189 +384,524 @@ impl Statement {
         )?;
         require(
             self.capture_revision.0 > 0
-                && self.projected_revision == self.capture_revision
-                && self.capture_through_ms >= self.scope.end_ms,
+                && self.projected_revision.0 == self.capture_revision.0
+                && self.capture_through_ms.0 >= self.scope.end_ms.0,
             "incomplete_capture_projection",
         )?;
         require(
-            self.producer_hold.as_deref().is_none_or(|reason| {
-                !reason.is_empty()
-                    && reason.len() <= 128
-                    && reason.bytes().all(|byte| {
-                        byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_'
-                    })
-            }),
+            match self.producer_hold.as_ref() {
+                Some(reason) => hold(reason),
+                None => true,
+            },
             "invalid_producer_hold",
-        )?;
-        self.validate_positions()?;
-        let expected = self.expected_contributions()?;
-        self.validate_facts_and_contributions(&expected)
+        )
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures positions_rule(self, result)))]
     fn validate_positions(&self) -> Result<(), &'static str> {
-        let expected = match self.basis {
-            Basis::Allocated => &[Basis::Allocated][..],
-            Basis::Measured => &[Basis::Allocated, Basis::Measured][..],
-        };
+        let measured = matches!(self.basis, Basis::Measured);
         require(
-            self.positions
-                .iter()
-                .map(|p| p.basis)
-                .eq(expected.iter().copied())
-                && self.positions.iter().all(|position| {
-                    uuid(&position.stream_id) && position.sequence.0 > 0 && digest(&position.digest)
-                })
-                && self
-                    .positions
-                    .iter()
-                    .map(|p| &p.stream_id)
-                    .collect::<BTreeSet<_>>()
-                    .len()
-                    == self.positions.len()
-                && (self.basis == Basis::Measured) == self.measured_mapping_revision.is_some(),
+            self.positions.len() == if measured { 2 } else { 1 },
+            "invalid_stream_positions",
+        )?;
+        let allocated = &self.positions[0];
+        require(
+            matches!(allocated.basis, Basis::Allocated) && valid_position(allocated),
+            "invalid_stream_positions",
+        )?;
+        if measured {
+            let measured_position = &self.positions[1];
+            require(
+                matches!(measured_position.basis, Basis::Measured)
+                    && valid_position(measured_position)
+                    && allocated.stream_id != measured_position.stream_id,
+                "invalid_stream_positions",
+            )?;
+        }
+        require(
+            measured == self.measured_mapping_revision.is_some(),
             "invalid_stream_positions",
         )
     }
 
-    fn expected_contributions(
-        &self,
-    ) -> Result<BTreeSet<(Dimension, Resource, Interval)>, &'static str> {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expected_rule(self, result)))]
+    fn expected_contributions(&self) -> Result<Vec<Expected<'_>>, &'static str> {
         require(
             !self.timeline.is_empty() && self.timeline.len() <= MAX_ITEMS,
             "invalid_timeline_bound",
         )?;
-        let mut cursor = self.scope.start_ms;
-        let mut previous = None;
-        let mut expected = BTreeSet::new();
-        for slice in &self.timeline {
+        let mut cursor = self.scope.start_ms.0;
+        let mut previous = 0;
+        let mut expected = Vec::new();
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant index <= self.timeline.len(), 0 < self.timeline.len() <= 256,
+                timeline_prefix(self, index as int, cursor, previous),
+                expected_keys(self.timeline@.take(index as int), expected@),
+            decreases self.timeline.len() - index
+        ))]
+        while index < self.timeline.len() {
+            let slice = &self.timeline[index];
             require(
-                slice.interval.start_ms == cursor
-                    && slice.interval.end_ms > cursor
-                    && slice.interval.end_ms <= self.scope.end_ms
-                    && slice.source_revision.0 > 0
-                    && slice.source_revision <= self.capture_revision
-                    && digest(&slice.source_digest)
-                    && previous.is_none_or(|revision| revision < slice.source_revision)
-                    && slice.compute.as_ref().is_none_or(valid_resource)
-                    && slice.home.as_ref().is_none_or(valid_resource),
+                valid_slice(
+                    slice,
+                    cursor,
+                    self.scope.end_ms.0,
+                    previous,
+                    self.capture_revision.0,
+                ),
                 "invalid_lifecycle_timeline",
             )?;
-            for (dimension, resource) in [
-                (Dimension::Cpu, &slice.compute),
-                (Dimension::Memory, &slice.compute),
-                (Dimension::Disk, &slice.home),
-            ] {
-                if let Some(resource) = resource {
-                    expected.insert((dimension, resource.clone(), slice.interval.clone()));
-                }
+            let _before = expected.len();
+            if let Some(resource) = slice.compute.as_ref() {
+                expected.push(Expected {
+                    dimension: Dimension::Cpu,
+                    resource,
+                    interval: &slice.interval,
+                });
+                expected.push(Expected {
+                    dimension: Dimension::Memory,
+                    resource,
+                    interval: &slice.interval,
+                });
             }
-            previous = Some(slice.source_revision);
-            cursor = slice.interval.end_ms;
+            if let Some(resource) = slice.home.as_ref() {
+                expected.push(Expected {
+                    dimension: Dimension::Disk,
+                    resource,
+                    interval: &slice.interval,
+                });
+            }
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                extend_timeline(self, index, cursor, previous);
+                extend_expected(self.timeline@, index, expected@, _before);
+            }
+            previous = slice.source_revision.0;
+            cursor = slice.interval.end_ms.0;
+            index += 1;
         }
-        require(cursor == self.scope.end_ms, "lifecycle_gap")?;
+        require(cursor == self.scope.end_ms.0, "lifecycle_gap")?;
+        #[cfg(verus_keep_ghost)]
+        proof! { assert(self.timeline@.take(index as int) =~= self.timeline@); }
         Ok(expected)
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fact_contribution_rule(self, expected@, result)))]
     fn validate_facts_and_contributions(
         &self,
-        expected: &BTreeSet<(Dimension, Resource, Interval)>,
+        expected: &[Expected<'_>],
     ) -> Result<(), &'static str> {
+        self.validated_fact_stream()?;
+        self.validate_contribution_rows(expected)?;
+        validate_overlaps(&self.contributions)?;
+        validate_lifecycle_coverage(&self.contributions, expected)?;
+        Ok(())
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        requires canonical_fact_prefix(self.facts@, self.facts.len() as int)
+        ensures rows_rule(self, expected@, result)
+    ))]
+    fn validate_contribution_rows(&self, expected: &[Expected<'_>]) -> Result<(), &'static str> {
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant index <= self.contributions.len(),
+                canonical_fact_prefix(self.facts@, self.facts.len() as int),
+                rows_prefix(self, expected@, index as int),
+            decreases self.contributions.len() - index
+        ))]
+        while index < self.contributions.len() {
+            let result = self.validate_contribution_row(expected, index);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                if let Err(reason) = result {
+                    row_refused(self, expected@, index as int, reason);
+                }
+            }
+            result?;
+            index += 1;
+        }
+        Ok(())
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        requires index < self.contributions.len(), canonical_fact_prefix(self.facts@, self.facts.len() as int)
+        ensures result == contribution_refusal(self, expected@, index as int)
+    ))]
+    fn validate_contribution_row(
+        &self,
+        expected: &[Expected<'_>],
+        index: usize,
+    ) -> Result<(), &'static str> {
+        let contribution = &self.contributions[index];
+        let key = Expected {
+            dimension: contribution.dimension,
+            resource: &contribution.resource,
+            interval: &contribution.interval,
+        };
+        validate_contribution_shape(contribution, self.scope.start_ms.0, self.scope.end_ms.0)?;
+        validate_contribution_membership(
+            contribution,
+            self.basis,
+            find_expected(expected, &key),
+            find_lifecycle(&self.contributions[..index], &key),
+        )?;
+        validate_fact_links(&contribution.facts, &self.facts)
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fact_stream_rule(self, result)))]
+    fn validated_fact_stream(&self) -> Result<(), &'static str> {
         require(
             self.facts.len() <= MAX_ITEMS && self.contributions.len() <= 3 * MAX_ITEMS,
             "statement_item_bound",
         )?;
-        require(
-            self.facts
-                .windows(2)
-                .all(|items| items[0].fact_id < items[1].fact_id),
-            "noncanonical_fact_set",
-        )?;
-        let target_stream = &self
-            .positions
-            .last()
-            .ok_or("invalid_stream_positions")?
-            .stream_id;
-        let facts = self
-            .facts
-            .iter()
-            .map(|fact| (&fact.fact_id, fact))
-            .collect::<BTreeMap<_, _>>();
-        require(
-            self.facts.iter().all(|fact| {
-                &fact.stream_id == target_stream
-                    && uuid(&fact.fact_id)
-                    && uuid(&fact.event_id)
-                    && digest(&fact.event_digest)
-                    && fact.evidence_revision.0 > 0
-            }),
-            "invalid_fact_reference",
-        )?;
-        let mut contributors = BTreeSet::new();
-        let mut intervals: BTreeMap<_, Vec<&Interval>> = BTreeMap::new();
-        for contribution in &self.contributions {
-            let key = (
-                contribution.dimension,
-                contribution.resource.clone(),
-                contribution.interval.clone(),
-            );
+        let mut index = 1;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant 1 <= index, (index <= self.facts.len() || index == 1), self.facts.len() <= 256,
+                self.contributions.len() <= 768,
+                canonical_fact_prefix(self.facts@, index as int),
+            decreases self.facts.len() as int - index
+        ))]
+        while index < self.facts.len() {
             require(
-                valid_resource(&contribution.resource)
-                    && contribution.interval.start_ms >= self.scope.start_ms
-                    && contribution.interval.start_ms < contribution.interval.end_ms
-                    && contribution.interval.end_ms <= self.scope.end_ms
-                    && contribution
-                        .facts
-                        .windows(2)
-                        .all(|items| items[0] < items[1])
-                    && contribution
-                        .binding_revisions
-                        .windows(2)
-                        .all(|items| items[0] < items[1])
-                    && contribution
-                        .binding_revisions
-                        .iter()
-                        .all(|revision| revision.0 > 0),
-                "invalid_contribution",
+                utf8_before(&self.facts[index - 1].fact_id, &self.facts[index].fact_id),
+                "noncanonical_fact_set",
             )?;
-            match contribution.kind {
-                ContributionKind::Lifecycle => require(
-                    expected.contains(&key) && contributors.insert(key),
-                    "unexpected_or_duplicate_contribution",
-                )?,
-                ContributionKind::Residual => require(
-                    self.basis == Basis::Measured
-                        && !expected.contains(&key)
-                        && !contribution.facts.is_empty(),
-                    "invalid_residual_contribution",
-                )?,
-            }
-            require(
-                !matches!(
-                    contribution.coverage,
-                    Coverage::Observed
-                        | Coverage::ObservedZero
-                        | Coverage::Partial
-                        | Coverage::Estimated
-                ) || !contribution.facts.is_empty(),
-                "coverage_without_fact",
-            )?;
-            for id in &contribution.facts {
-                require(facts.contains_key(id), "unknown_fact_reference")?;
-            }
-            intervals
-                .entry((contribution.dimension, &contribution.resource))
-                .or_default()
-                .push(&contribution.interval);
+            index += 1;
         }
-        for values in intervals.values_mut() {
-            values.sort();
-            require(
-                values
-                    .windows(2)
-                    .all(|items| items[0].end_ms <= items[1].start_ms),
-                "overlapping_contributions",
-            )?;
+        if self.positions.is_empty() {
+            return Err("invalid_stream_positions");
         }
-        require(&contributors == expected, "incomplete_contributor_set")
+        let target = &self.positions[self.positions.len() - 1].stream_id;
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant index <= self.facts.len(), self.facts.len() <= 256, self.contributions.len() <= 768,
+                self.positions.len() > 0, target == &self.positions@.last().stream_id,
+                canonical_fact_prefix(self.facts@, self.facts.len() as int),
+                forall |i: int| 0 <= i < index ==> fact_valid(&#[trigger] self.facts@[i], target@),
+            decreases self.facts.len() - index
+        ))]
+        while index < self.facts.len() {
+            require(
+                valid_fact(&self.facts[index], target),
+                "invalid_fact_reference",
+            )?;
+            index += 1;
+        }
+        Ok(())
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == fact_valid(fact, target@)))]
+fn valid_fact(fact: &FactRef, target: &String) -> bool {
+    fact.stream_id == *target
+        && uuid(&fact.fact_id)
+        && uuid(&fact.event_id)
+        && digest(&fact.event_digest)
+        && fact.evidence_revision.0 > 0
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == lex_before(left.spec_bytes(), right.spec_bytes())))]
+fn utf8_before(left: &str, right: &str) -> bool {
+    matches!(compare_utf8(left, right), std::cmp::Ordering::Less)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures utf8_order(left_text.spec_bytes(), right_text.spec_bytes(), result)))]
+fn compare_utf8(left_text: &str, right_text: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    let left = left_text.as_bytes();
+    let right = right_text.as_bytes();
+    let common = left.len().min(right.len());
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= common, left@ == left_text.spec_bytes(), right@ == right_text.spec_bytes(),
+            common <= left.len(), common <= right.len(), (common == left.len() || common == right.len()),
+            forall |j: int| 0 <= j < i ==> #[trigger] left@[j] == right@[j],
+        decreases common - i
+    ))]
+    while i < common {
+        if left[i] != right[i] {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                lex_witness(left@, right@, i as int);
+                lex_witness(right@, left@, i as int);
+            }
+            return if left[i] < right[i] {
+                Ordering::Less
+            } else {
+                Ordering::Greater
+            };
+        }
+        i += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! { utf8_common_prefix(left@, right@, common as int); }
+    if left.len() < right.len() {
+        Ordering::Less
+    } else if left.len() > right.len() {
+        Ordering::Greater
+    } else {
+        Ordering::Equal
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures contribution_shape_rule(c, start, end, result)))]
+fn validate_contribution_shape(c: &Contribution, start: u64, end: u64) -> Result<(), &'static str> {
+    require(
+        valid_resource(&c.resource)
+            && start <= c.interval.start_ms.0
+            && c.interval.start_ms.0 < c.interval.end_ms.0
+            && c.interval.end_ms.0 <= end,
+        "invalid_contribution",
+    )?;
+    let mut i = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            contribution_interval_valid(c, start, end),
+            1 <= i, (i <= c.facts.len() || i == 1),
+            contribution_fact_prefix(c.facts@, i as int),
+        decreases c.facts.len() as int - i
+    ))]
+    while i < c.facts.len() {
+        require(
+            utf8_before(&c.facts[i - 1], &c.facts[i]),
+            "invalid_contribution",
+        )?;
+        i += 1;
+    }
+    require(
+        valid_revisions(&c.binding_revisions),
+        "invalid_contribution",
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == revision_prefix(revisions@, revisions.len() as int)))]
+fn valid_revisions(revisions: &[Number]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= revisions.len(), revision_prefix(revisions@, i as int),
+        decreases revisions.len() - i
+    ))]
+    while i < revisions.len() {
+        let revision = revisions[i].0;
+        if revision == 0 || (i != 0 && revisions[i - 1].0 >= revision) {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures contribution_membership_rule(c, basis, expected, used, result)))]
+fn validate_contribution_membership(
+    c: &Contribution,
+    basis: Basis,
+    expected: bool,
+    used: bool,
+) -> Result<(), &'static str> {
+    match c.kind {
+        ContributionKind::Lifecycle => {
+            require(expected && !used, "unexpected_or_duplicate_contribution")?
+        }
+        ContributionKind::Residual => require(
+            matches!(basis, Basis::Measured) && !expected && !c.facts.is_empty(),
+            "invalid_residual_contribution",
+        )?,
+    }
+    require(
+        matches!(c.coverage, Coverage::Missing | Coverage::Unresolved) || !c.facts.is_empty(),
+        "coverage_without_fact",
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == expected_match(left, right)))]
+fn same_expected(left: &Expected<'_>, right: &Expected<'_>) -> bool {
+    left.interval.start_ms.0 == right.interval.start_ms.0
+        && left.interval.end_ms.0 == right.interval.end_ms.0
+        && same_dimension(left.dimension, right.dimension)
+        && same_resource(left.resource, right.resource)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == (left == right)))]
+fn same_dimension(left: Dimension, right: Dimension) -> bool {
+    matches!(
+        (left, right),
+        (Dimension::Cpu, Dimension::Cpu)
+            | (Dimension::Memory, Dimension::Memory)
+            | (Dimension::Disk, Dimension::Disk)
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == resource_same(left, right)))]
+fn same_resource(left: &Resource, right: &Resource) -> bool {
+    left.id == right.id && left.generation == right.generation
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == expected_contains(expected@, key)))]
+fn find_expected(expected: &[Expected<'_>], key: &Expected<'_>) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= expected.len(),
+            forall |j: int| 0 <= j < i ==> !expected_match(&#[trigger] expected@[j], key),
+        decreases expected.len() - i
+    ))]
+    while i < expected.len() {
+        if same_expected(&expected[i], key) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == lifecycle_contains(rows@, key)))]
+fn find_lifecycle(rows: &[Contribution], key: &Expected<'_>) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= rows.len(),
+            forall |j: int| 0 <= j < i ==> !lifecycle_match(&#[trigger] rows@[j], key),
+        decreases rows.len() - i
+    ))]
+    while i < rows.len() {
+        let c = &rows[i];
+        if matches!(c.kind, ContributionKind::Lifecycle)
+            && same_expected(
+                &Expected {
+                    dimension: c.dimension,
+                    resource: &c.resource,
+                    interval: &c.interval,
+                },
+                key,
+            )
+        {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires canonical_fact_prefix(facts@, facts.len() as int)
+    ensures result == contains_fact(facts@, id@)
+))]
+fn find_fact(facts: &[FactRef], id: &str) -> bool {
+    let mut low = 0;
+    let mut high = facts.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            low <= high <= facts.len(),
+            canonical_fact_prefix(facts@, facts.len() as int),
+            forall |i: int| 0 <= i < facts.len() && (i < low || high <= i)
+                ==> (#[trigger] facts@[i]).fact_id@ != id@,
+        decreases high - low
+    ))]
+    while low < high {
+        let mid = low + (high - low) / 2;
+        match compare_utf8(&facts[mid].fact_id, id) {
+            std::cmp::Ordering::Equal => {
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    utf8_equal(facts@[mid as int].fact_id@, id@);
+                }
+                return true;
+            }
+            std::cmp::Ordering::Less => {
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    exclude_lower(facts@, id@, mid);
+                }
+                low = mid + 1;
+            }
+            std::cmp::Ordering::Greater => {
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    exclude_upper(facts@, id@, mid);
+                }
+                high = mid;
+            }
+        }
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires canonical_fact_prefix(facts@, facts.len() as int)
+    ensures result == if fact_links_valid(ids@, facts@, ids.len() as int) { Ok(()) } else { Err("unknown_fact_reference") }
+))]
+fn validate_fact_links(ids: &[String], facts: &[FactRef]) -> Result<(), &'static str> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= ids.len(), canonical_fact_prefix(facts@, facts.len() as int),
+            fact_links_valid(ids@, facts@, i as int),
+        decreases ids.len() - i
+    ))]
+    while i < ids.len() {
+        require(find_fact(facts, &ids[i]), "unknown_fact_reference")?;
+        i += 1;
+    }
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == pair_overlaps(left, right)))]
+fn overlaps(left: &Contribution, right: &Contribution) -> bool {
+    left.interval.start_ms.0 < right.interval.end_ms.0
+        && right.interval.start_ms.0 < left.interval.end_ms.0
+        && same_dimension(left.dimension, right.dimension)
+        && same_resource(&left.resource, &right.resource)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == overlaps_prior(rows@, row)))]
+fn overlaps_earlier(rows: &[Contribution], row: &Contribution) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= rows.len(),
+            forall |j: int| 0 <= j < i ==> !pair_overlaps(&#[trigger] rows@[j], row),
+        decreases rows.len() - i
+    ))]
+    while i < rows.len() {
+        if overlaps(&rows[i], row) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures overlap_rule(rows@, result)))]
+fn validate_overlaps(rows: &[Contribution]) -> Result<(), &'static str> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= rows.len(), no_overlap_prefix(rows@, i as int),
+        decreases rows.len() - i
+    ))]
+    while i < rows.len() {
+        require(
+            !overlaps_earlier(&rows[..i], &rows[i]),
+            "overlapping_contributions",
+        )?;
+        i += 1;
+    }
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lifecycle_coverage_rule(rows@, expected@, result)))]
+fn validate_lifecycle_coverage(
+    rows: &[Contribution],
+    expected: &[Expected<'_>],
+) -> Result<(), &'static str> {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant i <= expected.len(), lifecycle_coverage(rows@, expected@, i as int),
+        decreases expected.len() - i
+    ))]
+    while i < expected.len() {
+        require(
+            find_lifecycle(rows, &expected[i]),
+            "incomplete_contributor_set",
+        )?;
+        i += 1;
+    }
+    Ok(())
 }
