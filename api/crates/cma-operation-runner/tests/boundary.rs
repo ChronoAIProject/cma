@@ -274,4 +274,5 @@ fn claim_refuses_unrepresentable_unbound_budget_differences() {
     );
 }
 
+#[path = "boundary/writer.rs"]
 mod writer;
