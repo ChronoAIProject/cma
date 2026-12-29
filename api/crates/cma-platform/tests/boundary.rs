@@ -536,7 +536,7 @@ fn sandbox_capacity_reports_the_first_invalid_field() {
     content.max_workspaces = 0;
     content.max_agents_per_workspace = 17;
     content.workspace_profiles = vec![WorkspaceProfileRef::new(
-        WorkspaceProfileId::new("wk_fixture"),
+        WorkspaceProfileId("wkp_fixture".into()),
         0,
     )];
     let refusal =
