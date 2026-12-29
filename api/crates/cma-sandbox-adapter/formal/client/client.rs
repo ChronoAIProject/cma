@@ -244,12 +244,37 @@ pub fn check_delete_fence(uid: Option<String>, version: Option<String>) {
         (Some(id), _) if id@.len() == 0 => selected == Err(DeleteFenceRefusal::MissingUid),
         (Some(_), None) => selected == Err(DeleteFenceRefusal::MissingResourceVersion),
         (Some(_), Some(rv)) if rv@.len() == 0 => selected == Err(DeleteFenceRefusal::MissingResourceVersion),
-        (Some(id), Some(rv)) => match selected {
-            Ok((actual_id, actual_rv)) => actual_id@ == id@ && actual_rv@ == rv@,
-            Err(_) => false,
-        },
+        (Some(id), Some(rv)) => selected.is_ok()
+            && selected->Ok_0.0@ == id@ && selected->Ok_0.1@ == rv@,
     };
     assert(expected); // checks delete_fence_rule with check_delete_fence in fenced_delete_preserves_exact_preconditions_and_refusal_order
+}
+
+pub fn check_retiring_pod(
+    namespace: Option<&str>,
+    pod_name: &str,
+    owner: Option<cma_sandbox_adapter::RetiringPodOwner<'_>>,
+    member_namespace: &str,
+    member_name: &str,
+    member_uid: &str,
+) {
+    use cma_sandbox_adapter::retiring_pod_matches;
+    let ghost identity = match owner {
+        Some(owner) => owner.api_version@ == "agents.x-k8s.io/v1beta1"@
+            && owner.kind@ == "Sandbox"@ && owner.controller == Some(true)
+            && owner.name@ == member_name@ && owner.uid@ == member_uid@,
+        None => false,
+    };
+    let accepted = retiring_pod_matches(namespace, pod_name, owner, member_namespace, member_name, member_uid);
+    let ghost expected = identity && namespace.is_some() && namespace->Some_0@ == member_namespace@ && pod_name@ == member_name@;
+    assert(accepted == expected); // checks retiring_pod_matches_rule with check_retiring_pod in retiring_pod_requires_the_exact_recorded_member
+}
+
+pub fn check_retiring_deadline(deadline: i64, observed_at: i64, grace: Option<i64>) {
+    use cma_sandbox_adapter::retiring_stop_advances;
+    let advances = retiring_stop_advances(deadline, observed_at, grace);
+    let ghost expected = deadline as int - observed_at as int >= 16 && grace.is_some() && grace->Some_0 >= 16;
+    assert(advances == expected); // checks retiring_stop_advances_rule with check_retiring_deadline in retiring_stop_only_advances_a_longer_deadline
 }
 
 }

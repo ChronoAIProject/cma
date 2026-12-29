@@ -1,0 +1,7 @@
+--- a/src/retiring_pod.rs
++++ b/src/retiring_pod.rs
+@@ -59,3 +59,3 @@
+     let remaining = i128::from(deadline_seconds) - i128::from(observed_at_seconds);
+-    remaining > i128::from(RETIRING_POD_GRACE_SECONDS)
++    remaining >= i128::from(RETIRING_POD_GRACE_SECONDS)
+         && grace_seconds > i64::from(RETIRING_POD_GRACE_SECONDS)

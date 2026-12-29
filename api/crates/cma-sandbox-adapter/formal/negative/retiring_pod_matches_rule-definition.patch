@@ -1,0 +1,7 @@
+--- a/src/retiring_pod_spec.rs
++++ b/src/retiring_pod_spec.rs
+@@ -14,3 +14,3 @@
+         Some(owner) => (owner.api_version@, owner.kind@, owner.controller, owner.name@, owner.uid@)
+-            == ("agents.x-k8s.io/v1beta1"@, "Sandbox"@, Some(true), member_name@, member_uid@),
++            == ("agents.x-k8s.io/v1beta1"@, "Sandbox"@, Some(true), member_name@, owner.uid@),
+         None => false,

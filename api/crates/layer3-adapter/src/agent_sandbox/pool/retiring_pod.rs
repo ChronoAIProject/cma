@@ -2,9 +2,10 @@ use super::{
     api_error, unavailable, v2_cleanup::foreground_delete_params, AgentSandboxPools,
     NativePoolMember, Result,
 };
+use cma_sandbox_adapter::{
+    retiring_pod_matches, retiring_stop_advances, RetiringPodOwner, RETIRING_POD_GRACE_SECONDS,
+};
 use kube::ResourceExt;
-
-const RETIRE_GRACE_SECONDS: u32 = 15;
 
 // Only the standard runtime running as PID 1 has the bounded TERM drain.
 // Leave custom shutdown hooks, sidecars and shorter policies alone.
@@ -28,7 +29,7 @@ fn can_shorten(spec: &serde_json::Value) -> bool {
     }
     spec["terminationGracePeriodSeconds"]
         .as_u64()
-        .is_some_and(|grace| grace > u64::from(RETIRE_GRACE_SECONDS))
+        .is_some_and(|grace| grace > u64::from(RETIRING_POD_GRACE_SECONDS))
 }
 
 impl AgentSandboxPools {
@@ -39,33 +40,39 @@ impl AgentSandboxPools {
             Err(kube::Error::Api(error)) if error.code == 403 => return Ok(()),
             Err(error) => return Err(api_error(error)),
         };
-        if pod.namespace().as_deref() != Some(&self.config.namespace)
-            || pod.name_any() != member.name
-            || !matches!(pod.owner_references(), [owner]
-                if owner.controller == Some(true)
-                    && owner.api_version == "agents.x-k8s.io/v1beta1"
-                    && owner.kind == "Sandbox"
-                    && owner.name == member.name
-                    && owner.uid == member.uid)
-            || !can_shorten(&pod.data["spec"])
+        let owner = match pod.owner_references() {
+            [owner] => Some(RetiringPodOwner {
+                controller: owner.controller,
+                api_version: &owner.api_version,
+                kind: &owner.kind,
+                name: &owner.name,
+                uid: &owner.uid,
+            }),
+            _ => None,
+        };
+        if !retiring_pod_matches(
+            pod.namespace().as_deref(),
+            &pod.name_any(),
+            owner,
+            &self.config.namespace,
+            &member.name,
+            &member.uid,
+        ) || !can_shorten(&pod.data["spec"])
         {
             return Ok(());
         }
         if let Some(deadline) = &pod.metadata.deletion_timestamp {
             // A replay can only bring a terminating Pod's stop deadline forward.
-            let remaining =
-                deadline.0.as_second() - time::OffsetDateTime::now_utc().unix_timestamp();
-            if remaining <= i64::from(RETIRE_GRACE_SECONDS)
-                || pod
-                    .metadata
-                    .deletion_grace_period_seconds
-                    .is_none_or(|grace| grace <= i64::from(RETIRE_GRACE_SECONDS))
-            {
+            if !retiring_stop_advances(
+                deadline.0.as_second(),
+                time::OffsetDateTime::now_utc().unix_timestamp(),
+                pod.metadata.deletion_grace_period_seconds,
+            ) {
                 return Ok(());
             }
         }
         let mut params = foreground_delete_params(&pod)?;
-        params.grace_period_seconds = Some(RETIRE_GRACE_SECONDS);
+        params.grace_period_seconds = Some(RETIRING_POD_GRACE_SECONDS);
         match self.pods.delete(&member.name, &params).await {
             Ok(_) => Ok(()),
             Err(kube::Error::Api(error)) if matches!(error.code, 403 | 404) => Ok(()),

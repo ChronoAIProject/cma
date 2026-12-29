@@ -1,0 +1,7 @@
+--- a/src/retiring_pod_spec.rs
++++ b/src/retiring_pod_spec.rs
+@@ -25,3 +25,3 @@
+     deadline as int > observed as int + 15
+-        && grace.is_some() && grace->Some_0 > 15
++        && grace.is_some() && grace->Some_0 >= 15
+ }
