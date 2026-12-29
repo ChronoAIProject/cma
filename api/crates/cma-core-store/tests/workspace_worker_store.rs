@@ -106,3 +106,129 @@ fn workspace_discovery_keeps_the_exact_due_and_first_preparation_filter() {
     let actual = due_lease_filter(7, vec![2, 9], "now");
     assert_eq!(actual.to_vec().unwrap(), expected.to_vec().unwrap());
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI for a disposable loopback replica set"]
+async fn workspace_lease_store_reads_and_updates_in_the_callers_snapshot() {
+    use std::net::IpAddr;
+
+    use cma_core_store::workspace_worker_store::{
+        compare_and_set_lease, find_due_leases, read_numbered_lease, read_orphan_lease,
+    };
+    use cma_kit_mongo::session::start_snapshot_transaction;
+    use futures_util::TryStreamExt;
+    use mongodb::bson::{Bson, Document};
+    use mongodb::options::{ClientOptions, ServerAddress};
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("replica-set fixture URI");
+    let options = ClientOptions::parse(uri).await.unwrap();
+    assert!(options.direct_connection == Some(true) && options.credential.is_none());
+    assert!(matches!(
+        options.hosts.as_slice(),
+        [ServerAddress::Tcp { host, .. }] if host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+    ));
+    let client = mongodb::Client::with_options(options).unwrap();
+    let database = client.database(&format!(
+        "workspace_lease_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    database.create_collection("workspaces").await.unwrap();
+    let workspaces = database.collection::<Document>("workspaces");
+    let before = doc! {
+        "_id": "wsp_a", "document_schema_version": 7_i64, "shard_id": 2,
+        "work_pending": true, "work_ready_at": "2026-01-02T03:04:05Z",
+        "revision": 4_i64, "status": "preparing",
+        "op_lease": {"op_id": "fixture", "op_kind": "create_workspace"},
+        "workspace_operation_claim": {"op_id": "fixture", "work_fence": 1_i64},
+    };
+    let mut later = before.clone();
+    later.insert("_id", "wsp_b");
+    later.insert("work_ready_at", "2026-01-02T03:04:06Z");
+    workspaces
+        .insert_many([later, before.clone()])
+        .await
+        .unwrap();
+    let due = find_due_leases(
+        &workspaces,
+        due_lease_filter(7, vec![2], "2026-01-02T03:04:07Z"),
+        1,
+    )
+    .await
+    .unwrap()
+    .try_collect::<Vec<_>>()
+    .await
+    .unwrap();
+    assert_eq!(due, [before.clone()]);
+
+    let mut session = client.start_session().await.unwrap();
+    start_snapshot_transaction(&mut session).await.unwrap();
+    assert!(read_orphan_lease(&workspaces, &mut session, "wsp_a", 5)
+        .await
+        .unwrap()
+        .is_none());
+    let child = read_orphan_lease(&workspaces, &mut session, "wsp_a", 4)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        child,
+        doc! {
+            "_id": "wsp_a", "op_lease": {"op_id": "fixture", "op_kind": "create_workspace"}
+        }
+    );
+
+    let filter = doc! {"_id": "wsp_a", "revision": 4_i64};
+    let update = vec![doc! {"$set": {
+        "revision": 5_i64,
+        "workspace_operation_claim.work_fence": 2_i64,
+    }}];
+    let advanced = compare_and_set_lease(&workspaces, &mut session, filter.clone(), update.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(advanced.get_i64("revision").unwrap(), 5);
+    assert!(
+        compare_and_set_lease(&workspaces, &mut session, filter, update)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    let binding = doc! {"$eq": ["$op_lease.op_id", "$workspace_operation_claim.op_id"]};
+    let matching = read_numbered_lease(
+        &workspaces,
+        &mut session,
+        "wsp_a",
+        binding.clone(),
+        lease_fences(3).unwrap(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(matching.get_bool("incumbent_matches_claim").unwrap());
+    assert!(matches!(matching.get("claim_time_ms"), Some(Bson::Int64(value)) if *value > 0));
+    let stale = read_numbered_lease(
+        &workspaces,
+        &mut session,
+        "wsp_a",
+        binding,
+        lease_fences(2).unwrap(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(!stale.get_bool("incumbent_matches_claim").unwrap());
+    let outside = workspaces
+        .find_one(doc! {"_id": "wsp_a"})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(outside, before);
+    session.abort_transaction().await.unwrap();
+    let after_abort = workspaces
+        .find_one(doc! {"_id": "wsp_a"})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_abort, before);
+    database.drop().await.unwrap();
+}
