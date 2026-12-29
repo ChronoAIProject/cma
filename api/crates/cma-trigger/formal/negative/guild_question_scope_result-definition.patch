@@ -1,11 +1,7 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -403,7 +403,7 @@
-         || expected.share@ != observed.share@
-         || expected.run@ != observed.run@
+@@ -405,3 +405,3 @@
          || observed.turn != Some(expected.turn);
 -    !result == (wrong || !observed.started || observed.stopped)
 +    expected.owner@ == observed.owner@ ==> !result == (wrong || !observed.started || observed.stopped)
  }
-
- pub open spec fn guild_question_grant_result(enabled: bool, handover: bool, grant_agent: &str, record_agent: &str, grant_owner: &str, record_owner: &str, grant_workspace: &str, workspace: &str, result: bool) -> bool {

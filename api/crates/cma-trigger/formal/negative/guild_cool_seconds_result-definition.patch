@@ -1,16 +1,10 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -377,11 +377,13 @@
- }
-
+@@ -379,2 +379,3 @@
  pub open spec fn guild_cool_seconds_result(step: u32, result: u64) -> bool {
 +    step < 3 ==> {
      &&& step == 0 ==> result == 300
-     &&& step == 1 ==> result == 600
-     &&& step == 2 ==> result == 1200
-     &&& step == 3 ==> result == 2400
+@@ -384,2 +385,3 @@
      &&& step >= 4 ==> result == 3600
 +    }
  }
-
- pub open spec fn guild_stop_origin_result(ended: Option<u64>, marked: Option<u64>, result: Option<u64>) -> bool {

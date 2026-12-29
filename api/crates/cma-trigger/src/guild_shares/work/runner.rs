@@ -56,9 +56,6 @@ const PAUSE: Duration = Duration::from_secs(5);
 const ADMIT_SECONDS: u64 = 120;
 /// The longest wait before the workspace is tried again unasked.
 const LONGEST_RETRY_SECONDS: u64 = 60;
-/// How long before the last moment to tell the workspace it is tried once
-/// more, whatever wait it asked for.
-const LAST_TRY_SECONDS: u64 = 15;
 /// How long before the workspace stops waiting work is stopped when the
 /// workspace could not be told that it is still held. A stop takes a
 /// while to reach a turn, and nothing may still be done for the work by
@@ -136,13 +133,11 @@ fn again(run: &GuildRun, asked: Option<Duration>) -> Duration {
     let doubled = PAUSE.as_secs() << run.attempts.min(4);
     let wait = asked.map_or(doubled.min(LONGEST_RETRY_SECONDS), |asked| asked.as_secs());
     let left = last_moment(run).saturating_sub(run.now);
-    let wait = match left {
-        _ if run.keep_due.is_none() => wait,
-        0 => wait,
-        left if left > LAST_TRY_SECONDS => wait.min(left - LAST_TRY_SECONDS),
-        left => wait.min(left),
-    };
-    Duration::from_secs(wait.max(1))
+    Duration::from_secs(crate::rules::guild_retry_window(
+        wait,
+        left,
+        run.keep_due.is_some(),
+    ))
 }
 
 pub struct GuildRunner {

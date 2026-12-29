@@ -159,10 +159,13 @@ impl GuildLaunchService {
             .await
             .map_err(|_| Unavailable)?;
         let own = open.filter(|open| {
-            open.grant_id.as_ref() == Some(&grant.grant_id)
-                && open.state == GuildLaunchUseState::Started
-                && open.turn_sequence.is_some()
-                && open.turn_sequence == command.target_turn
+            crate::rules::guild_stop_target(
+                grant.grant_id.as_str(),
+                open.grant_id.as_ref().map(GuildLaunchGrantId::as_str),
+                open.state == GuildLaunchUseState::Started,
+                open.turn_sequence,
+                command.target_turn,
+            )
         });
         let Some(own) = own else {
             return Err(Revoked);

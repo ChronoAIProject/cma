@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -1050,7 +1050,7 @@
- // Rule — A Guild question requires a held, unhalted run with a nonzero workspace fence.
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_question_hold_result(held, halted, fence, result)))]
+@@ -1052,3 +1052,3 @@
  pub fn guild_question_hold(held: bool, halted: bool, fence: u64) -> bool {
 -    held && !halted && fence != 0
 +    held && fence != 0
  }
-
- #[cfg_attr(verus_keep_ghost, verus_verify)]

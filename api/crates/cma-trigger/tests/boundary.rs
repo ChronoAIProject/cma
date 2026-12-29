@@ -1161,3 +1161,77 @@ fn guild_question_text_uses_byte_length_and_rejects_nul() {
     assert!(!guild_question_text_valid(&[b'x'; 4097]));
     assert!(!guild_question_text_valid(b"one\0two"));
 }
+
+#[test]
+fn guild_stop_is_bound_to_the_started_turn_and_grant() {
+    assert!(guild_stop_target(
+        "grant-1",
+        Some("grant-1"),
+        true,
+        Some(11),
+        Some(11)
+    ));
+    assert!(!guild_stop_target(
+        "grant-1",
+        Some("grant-2"),
+        true,
+        Some(11),
+        Some(11)
+    ));
+    assert!(!guild_stop_target(
+        "grant-1",
+        None,
+        true,
+        Some(11),
+        Some(11)
+    ));
+    assert!(!guild_stop_target(
+        "grant-1",
+        Some("grant-1"),
+        false,
+        Some(11),
+        Some(11)
+    ));
+    assert!(!guild_stop_target(
+        "grant-1",
+        Some("grant-1"),
+        true,
+        Some(11),
+        Some(12)
+    ));
+    assert!(!guild_stop_target(
+        "grant-1",
+        Some("grant-1"),
+        true,
+        None,
+        None
+    ));
+}
+
+#[test]
+fn guild_stop_requires_a_recorded_reason_and_checks_whether_the_turn_started() {
+    assert!(!guild_gate_stop(None, true));
+    assert!(!guild_gate_stop(None, false));
+    assert!(!guild_gate_stop(Some(false), false));
+    assert!(guild_gate_stop(Some(false), true));
+    assert!(guild_gate_stop(Some(true), false));
+}
+
+#[test]
+fn guild_work_renewal_requires_live_confirmation() {
+    assert!(guild_renewal(true, true));
+    assert!(!guild_renewal(true, false));
+    assert!(!guild_renewal(false, true));
+    assert!(!guild_renewal(false, false));
+}
+
+#[test]
+fn guild_work_retry_keeps_one_last_attempt_before_renewal() {
+    assert_eq!(guild_retry_window(300, 100, true), 85);
+    assert_eq!(guild_retry_window(300, 15, true), 15);
+    assert_eq!(guild_retry_window(300, 1, true), 1);
+    assert_eq!(guild_retry_window(0, 15, true), 1);
+    assert_eq!(guild_retry_window(5, 100, true), 5);
+    assert_eq!(guild_retry_window(300, 0, true), 300);
+    assert_eq!(guild_retry_window(300, 100, false), 300);
+}

@@ -360,9 +360,11 @@ impl GuildLaunchService {
             return Ok(false);
         };
         let mark = self.marks.get(&open.use_id).await?;
-        Ok(mark.and_then(|mark| mark.stop).is_some_and(|stop| {
-            stop.reason.interrupts() || open.state == GuildLaunchUseState::Admitted
-        }))
+        Ok(crate::rules::guild_gate_stop(
+            mark.and_then(|mark| mark.stop)
+                .map(|stop| stop.reason.interrupts()),
+            open.state == GuildLaunchUseState::Admitted,
+        ))
     }
 
     /// Whether a command admitted under a grant may still be started,

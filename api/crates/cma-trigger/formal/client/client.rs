@@ -531,4 +531,44 @@ pub fn check_guild_question_text() {
     let valid = guild_question_text_valid(&letter);
     assert(valid);
 }
+
+pub fn check_guild_stop_target() {
+    let absent = guild_stop_target("grant", Some("grant"), true, None, None);
+    assert(!absent); // checks guild_stop_target_result with check_guild_stop_target in guild_stop_is_bound_to_the_started_turn_and_grant
+    let wrong = guild_stop_target("grant", Some("other"), true, Some(11), Some(11));
+    assert(!wrong);
+    let here = guild_stop_target("grant", Some("grant"), true, Some(11), Some(11));
+    assert(here);
+}
+
+pub fn check_guild_gate_stop() {
+    let no_reason = guild_gate_stop(None, true);
+    assert(!no_reason); // checks guild_gate_stop_result with check_guild_gate_stop in guild_stop_requires_a_recorded_reason_and_checks_whether_the_turn_started
+    let preserve = guild_gate_stop(Some(false), false);
+    assert(!preserve);
+    let prestart = guild_gate_stop(Some(false), true);
+    assert(prestart);
+    let interrupt = guild_gate_stop(Some(true), false);
+    assert(interrupt);
+}
+
+pub fn check_guild_renewal() {
+    let no_confirmation = guild_renewal(true, false);
+    assert(!no_confirmation); // checks guild_renewal_result with check_guild_renewal in guild_work_renewal_requires_live_confirmation
+    let finished = guild_renewal(false, true);
+    assert(!finished);
+    let live = guild_renewal(true, true);
+    assert(live);
+}
+
+pub fn check_guild_retry_window() {
+    let last = guild_retry_window(300, 100, true);
+    assert(last == 85); // checks guild_retry_window_result with check_guild_retry_window in guild_work_retry_keeps_one_last_attempt_before_renewal
+    let minimum = guild_retry_window(0, 15, true);
+    assert(minimum == 1);
+    let shortly = guild_retry_window(300, 15, true);
+    assert(shortly == 15);
+    let unbounded = guild_retry_window(300, 100, false);
+    assert(unbounded == 300);
+}
 }

@@ -405,6 +405,10 @@ items = [
     "rules::guild_policy_limits",
     "rules::guild_cool_seconds",
     "rules::guild_stop_origin",
+    "rules::guild_stop_target",
+    "rules::guild_gate_stop",
+    "rules::guild_renewal",
+    "rules::guild_retry_window",
 ]
 
 [[package.metadata.cma.does]]

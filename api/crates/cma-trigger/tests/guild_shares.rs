@@ -1,7 +1,8 @@
 use async_trait::async_trait;
 use cma_trigger::guild_shares::{
     launch::{
-        GuildLaunchError, GuildLaunchGrantRequest, GuildLaunchGrantService, GuildLaunchPolicy,
+        GuildLaunchEndReason, GuildLaunchError, GuildLaunchGrantRequest, GuildLaunchGrantService,
+        GuildLaunchLimits, GuildLaunchPolicy, GuildLaunchStartRefusal,
     },
     AgentFacts, AgentPresence, GuildShareAgents, GuildShareError, GuildShareService,
     GuildShareState, GuildShareStore,
@@ -184,4 +185,92 @@ async fn guild_grant_replay_survives_a_disabled_switch_and_new_keys_do_not() {
             .await,
         Err(GuildLaunchError::LimitsUnconfigured)
     );
+}
+
+#[tokio::test]
+async fn guild_grant_start_counts_utc_days_and_preserves_the_exact_binding() {
+    let shares = Arc::new(GuildShareService::new(
+        Arc::new(InMemoryGuildShareStore::default()),
+        agents(),
+        Arc::new(AvailableAccounts),
+        true,
+    ));
+    let owner = caller("owner-a");
+    let (share, _) = shares
+        .create(&owner, &AgentId("agt_guild".into()), "gws_alpha")
+        .await
+        .unwrap();
+    let store = Arc::new(InMemoryGuildLaunchGrantStore::default());
+    store.set_now("2026-12-23T10:00:00Z");
+    let limits = GuildLaunchLimits {
+        daily: NonZeroU32::new(1).unwrap(),
+        total: NonZeroU32::new(2).unwrap(),
+    };
+    let grants = GuildLaunchGrantService::new(
+        shares,
+        store,
+        Arc::new(InMemoryGuildLaunchUseStore::default()),
+        Arc::new(AvailableAccounts),
+        Arc::new(KnownAccounts::default()),
+        GuildLaunchPolicy {
+            enabled: true,
+            daily_limit: Some(limits.daily),
+            total_limit: Some(limits.total),
+        },
+    );
+    let (view, _) = grants
+        .grant(
+            &owner,
+            &share.share_id,
+            &GuildLaunchGrantRequest {
+                expected_version: 1,
+                access: "owner".into(),
+                expires_at: "2026-12-30T10:00:00Z".into(),
+            },
+            "grant-key",
+        )
+        .await
+        .unwrap();
+    let first = view
+        .grant
+        .started(&share, "2026-12-23T23:59:59Z", &limits)
+        .unwrap();
+    assert_eq!(
+        (first.used_total, first.used_today, first.usage_day.as_str()),
+        (1, 1, "2026-12-23")
+    );
+    assert_eq!(
+        first.started(&share, "2026-12-23T23:59:59Z", &limits),
+        Err(GuildLaunchStartRefusal::DailyLimitReached {
+            retry_at: "2026-12-24T00:00:00Z".into()
+        })
+    );
+    let last = first
+        .started(&share, "2026-12-24T00:00:00Z", &limits)
+        .unwrap();
+    assert_eq!(
+        (last.used_total, last.used_today, last.usage_day.as_str()),
+        (2, 1, "2026-12-24")
+    );
+    assert_eq!(
+        last.started(&share, "2026-12-24T00:00:00Z", &limits),
+        Err(GuildLaunchStartRefusal::TotalLimitReached)
+    );
+    assert_eq!(
+        last.started(&share, "2026-12-30T10:00:00Z", &limits),
+        Err(GuildLaunchStartRefusal::Expired)
+    );
+    let mut moved = share.clone();
+    moved.current_agent_id = AgentId("agt_other".into());
+    assert_eq!(
+        last.started(&moved, "2026-12-30T10:00:00Z", &limits),
+        Err(GuildLaunchStartRefusal::NotCovered)
+    );
+    let ended_at = "2026-12-24T00:00:01Z";
+    assert!(last
+        .ended(GuildLaunchEndReason::Exhausted, ended_at.into())
+        .covers_question_at(&share, ended_at));
+    assert!(!last
+        .ended(GuildLaunchEndReason::Revoked, ended_at.into())
+        .covers_question_at(&share, ended_at));
 }

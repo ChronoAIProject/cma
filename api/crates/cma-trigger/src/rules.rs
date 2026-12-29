@@ -1133,3 +1133,46 @@ pub fn guild_question_text_valid(bytes: &[u8]) -> bool {
     }
     true
 }
+
+// Rule — Only the grant's exact started use and recorded turn can be stopped.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_stop_target_result(grant, recorded_grant, started, recorded_turn, target_turn, result)))]
+pub fn guild_stop_target(
+    grant: &str,
+    recorded_grant: Option<&str>,
+    started: bool,
+    recorded_turn: Option<u64>,
+    target_turn: Option<u64>,
+) -> bool {
+    started
+        && recorded_grant == Some(grant)
+        && recorded_turn.is_some()
+        && recorded_turn == target_turn
+}
+
+// Rule — A recorded stop blocks a waiting command. It blocks a started turn only when it calls for interruption.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_gate_stop_result(interrupts, waiting, result)))]
+pub fn guild_gate_stop(interrupts: Option<bool>, waiting: bool) -> bool {
+    match interrupts {
+        Some(interrupts) => interrupts || waiting,
+        None => false,
+    }
+}
+
+// Rule — Renew the full work hold only after a confirmation for a claiming or held run.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_renewal_result(claiming_or_held, confirmed, result)))]
+pub fn guild_renewal(claiming_or_held: bool, confirmed: bool) -> bool {
+    claiming_or_held && confirmed
+}
+
+// Rule — A work retry never waits less than one second and leaves time for one last try when a hold needs renewal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_retry_window_result(requested, seconds_left, renewal_due, result)))]
+pub fn guild_retry_window(requested: u64, seconds_left: u64, renewal_due: bool) -> u64 {
+    let bounded = if !renewal_due || seconds_left == 0 {
+        requested
+    } else if seconds_left > 15 {
+        requested.min(seconds_left - 15)
+    } else {
+        requested.min(seconds_left)
+    };
+    bounded.max(1)
+}

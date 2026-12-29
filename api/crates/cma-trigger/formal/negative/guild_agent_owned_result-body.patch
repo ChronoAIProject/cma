@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -999,7 +999,7 @@
- // Rule — An Agent must be present and belong to the exact owner for the share to refer to it.
- #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures guild_agent_owned_result(owner, observed_owner, present, result)))]
+@@ -1001,3 +1001,3 @@
  pub fn guild_agent_owned(owner: &str, observed_owner: &str, present: bool) -> bool {
 -    present && owner == observed_owner
 +    owner == observed_owner
  }
-
- #[cfg_attr(verus_keep_ghost, verus_verify)]

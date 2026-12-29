@@ -1,14 +1,10 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -360,9 +360,11 @@
- }
-
+@@ -362,2 +362,3 @@
  pub open spec fn guild_share_change_result(closed: bool, current: u64, expected: u64, result: GuildShareChange) -> bool {
 +    closed ==> {
      &&& (result is Proceed) == (!closed && expected == current)
-     &&& (result is VersionConflict) == (!closed && expected != current)
+@@ -365,2 +366,3 @@
      &&& (result is Closed) == closed
 +    }
  }
-
- pub open spec fn guild_agent_owned_result(owner: &str, observed_owner: &str, present: bool, result: bool) -> bool {

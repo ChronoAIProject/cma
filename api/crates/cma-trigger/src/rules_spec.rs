@@ -413,4 +413,28 @@ pub open spec fn guild_question_grant_result(enabled: bool, handover: bool, gran
 pub open spec fn guild_question_text_result(bytes: &[u8], result: bool) -> bool {
     result == (0 < bytes@.len() <= 4096 && forall|i: int| 0 <= i < bytes@.len() ==> #[trigger] bytes@[i] != 0)
 }
+
+pub open spec fn guild_stop_target_result(grant: &str, recorded_grant: Option<&str>, started: bool, recorded_turn: Option<u64>, target_turn: Option<u64>, result: bool) -> bool {
+    result == (started
+        && recorded_grant is Some && recorded_grant->0@ == grant@
+        && target_turn is Some && target_turn == recorded_turn)
+}
+
+pub open spec fn guild_gate_stop_result(interrupts: Option<bool>, waiting: bool, result: bool) -> bool {
+    result == (interrupts is Some && (waiting || interrupts->0))
+}
+
+pub open spec fn guild_renewal_result(claiming_or_held: bool, confirmed: bool, result: bool) -> bool {
+    !result == (!claiming_or_held || !confirmed)
+}
+
+pub open spec fn guild_retry_window_result(requested: u64, seconds_left: u64, renewal_due: bool, result: u64) -> bool {
+    let waiting = renewal_due && seconds_left > 0;
+    let deadline: int = if seconds_left > 15 { seconds_left as int - 15 } else { seconds_left as int };
+    let end = if requested == 0 { 1 } else { requested as int };
+    &&& result >= 1
+    &&& result <= end
+    &&& waiting ==> result <= deadline
+    &&& result == end || waiting && result == deadline
+}
 }

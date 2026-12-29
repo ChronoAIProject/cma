@@ -1,11 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -1020,7 +1020,7 @@
-         return Err(GuildPolicyRefusal::Disabled);
-     }
+@@ -1022,3 +1022,3 @@
      match (daily, total) {
 -        (Some(daily), Some(total)) => Ok((daily, total)),
 +        (Some(daily), Some(total)) => Ok((total, daily)),
          _ => Err(GuildPolicyRefusal::LimitsUnconfigured),
-     }
- }

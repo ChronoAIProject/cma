@@ -189,7 +189,10 @@ impl GuildRun {
     /// workspace confirmed work that is still to be done.
     pub fn keeps(&self, change: &GuildRunChange) -> bool {
         let confirmed = matches!(change, GuildRunChange::Taken(_) | GuildRunChange::Kept);
-        confirmed && matches!(self.phase, GuildRunPhase::Claiming | GuildRunPhase::Held)
+        crate::rules::guild_renewal(
+            matches!(self.phase, GuildRunPhase::Claiming | GuildRunPhase::Held),
+            confirmed,
+        )
     }
 
     /// The record as `change` leaves it.
