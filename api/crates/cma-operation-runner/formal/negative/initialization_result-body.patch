@@ -1,0 +1,7 @@
+--- a/src/workspace.rs
++++ b/src/workspace.rs
+@@ -79,3 +79,3 @@
+         Reply::Discard(proof) => Evidence::Discard {
+-            confirmed: same_attempt(expected.request, proof),
++            confirmed: same_attempt(expected.request, Attempt { authority_fence: expected.request.authority_fence, ..proof }),
+         },

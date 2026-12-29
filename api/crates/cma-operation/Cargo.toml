@@ -47,6 +47,27 @@ items = [
     "claim::select",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify effect evidence into the exact disposition for the caller."
+items = [
+    "outcome",
+    "outcome::Evidence",
+    "outcome::Evidence::Discard",
+    "outcome::Evidence::Discard::confirmed",
+    "outcome::Evidence::Receipt",
+    "outcome::Evidence::Receipt::valid",
+    "outcome::Evidence::Stale",
+    "outcome::Evidence::Unavailable",
+    "outcome::Outcome",
+    "outcome::Outcome::Complete",
+    "outcome::Outcome::Discarded",
+    "outcome::Outcome::InvalidReceipt",
+    "outcome::Outcome::Stale",
+    "outcome::Outcome::Unavailable",
+    "outcome::classify",
+]
+
 [[package.metadata.cma.does_not]]
 check = "direction"
 text = "Has no workspace dependencies."

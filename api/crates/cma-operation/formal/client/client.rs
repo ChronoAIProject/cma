@@ -36,3 +36,5 @@ pub fn check_select() {
 }
 
 }
+
+include!("outcome_client.rs");
