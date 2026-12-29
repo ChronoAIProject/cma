@@ -5,10 +5,12 @@ use axum::{
     http::{request::Parts, StatusCode},
     response::{IntoResponse, Response},
 };
-use layer2_core::{Authorization, Caller, SubjectId};
 use zeroize::Zeroize;
 
-use crate::rest::{problem_document, problem_response};
+use crate::{
+    rest::{problem_document, problem_response},
+    Authorization, Caller, SubjectId,
+};
 
 /// Additional authentication scope established by trusted middleware.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,18 +38,15 @@ where
 {
     type Rejection = NotAuthenticated;
 
+    // formal: core — Read verified Axum extensions and bind the subject with default-deny authority. | request_rules::bind_verified_caller
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
         let subject = parts
             .extensions
             .get::<AuthenticatedSubject>()
             .cloned()
             .ok_or(NotAuthenticated)?;
-        let authorization = parts
-            .extensions
-            .get::<Authorization>()
-            .cloned()
-            .unwrap_or_else(Authorization::none);
-        Ok(Self(Caller::new(subject.0, authorization)))
+        let authorization = parts.extensions.get::<Authorization>().cloned();
+        Ok(Self(crate::bind_verified_caller(subject.0, authorization)))
     }
 }
 

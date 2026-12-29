@@ -1,5 +1,7 @@
 //! Policy over values extracted from HTTP request parts.
 
+use cma_types::{Authorization, Caller, SubjectId};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -795,4 +797,14 @@ pub fn parse_entry_timestamp(bytes: &[u8]) -> Option<u64> {
         vstd::assert_seqs_equal!(digits@.take(end as int) == digits@);
     }
     Some(value)
+}
+
+/// Bind the verified subject to the supplied authority or default to no grants.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures verified_caller_rule(subject, authorization, result)))]
+pub fn bind_verified_caller(subject: SubjectId, authorization: Option<Authorization>) -> Caller {
+    let authorization = match authorization {
+        Some(authorization) => authorization,
+        None => Authorization::none(),
+    };
+    Caller::new(subject, authorization)
 }

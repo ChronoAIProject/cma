@@ -76,3 +76,4 @@ preference::is_whitespace	deciding	statement	Recognize the ASCII whitespace byte
 preference::lower	deciding	statement	Fold only ASCII A through Z and preserve every other byte.	Postcondition on the production function. Called by both clients.	proof	prefer_case_rule
 request_rules::contains_method	deciding	statement	Require exact membership in the supplied method list.	Postcondition on the production function. Called by both clients.	proof	method_member_rule
 request_rules::parse_entry_timestamp	deciding	statement	Accept the exact unsigned decimal timestamp with optional plus sign and no overflow.	Postcondition on the production function. Called by both clients.	proof	entry_timestamp_rule
+request_rules::bind_verified_caller	deciding	statement	Preserve the verified subject and supplied authority or grant nothing when authority is absent.	Postcondition on the production function. Called by both clients.	proof	verified_caller_rule

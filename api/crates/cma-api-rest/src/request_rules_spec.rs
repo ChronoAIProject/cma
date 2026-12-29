@@ -468,3 +468,19 @@ proof fn entry_timestamp_prefix_bound(digits: Seq<u8>, prefix: int, end: int)
 }
 
 }
+
+verus! {
+
+pub open spec fn verified_caller_rule(
+    subject: SubjectId,
+    authorization: Option<Authorization>,
+    result: Caller,
+) -> bool {
+    &&& result.subject == subject
+    &&& match authorization {
+        Some(expected) => result.authorization == expected,
+        None => cma_types::authz::granted_set(&result.authorization) == Set::<cma_types::Capability>::empty(),
+    }
+}
+
+}

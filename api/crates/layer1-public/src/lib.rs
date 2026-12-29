@@ -88,18 +88,25 @@ mod model_funding_problem_tests;
 use cma_api_rest::{previous_conflict, request_preferences, tool_exit_codes, ResponseBinding};
 
 #[cfg(test)]
+use layer2_core::{
+    operation::valid_idempotency_key, Authorization, Caller, CoreError, OperationClaim,
+    PageRequest, StoreError, SubjectId, DEFAULT_PAGE_SIZE,
+};
+
+#[cfg(test)]
 use cma_api_rest::{
-    capacity_split, creation_key, desktop_header_allowed, embed_identifier_valid,
-    entry_cookie_attributes, entry_cookie_value, entry_ids, entry_intent_fresh, entry_navigation,
-    entry_origin, guild_subject_allowed, idempotency_header, issue_entry_intent, keep_path_item,
-    key_allowed, launch_subject_problem, live_event_allowed, lower_hex_bytes, model_lineage,
-    normalized_request_id, operator_key_valid, owner_session_authority, page_limit,
-    parse_entry_timestamp, profile_page_limit, profile_reader_allowed, public_trigger_id,
-    publish_activity_fields, read_idempotent_body, require_idempotency_key, reservation,
-    revision_reader_allowed, runtime_update, scrub_request_activity, selected_path, single_header,
-    subject_header, ticket_payload, transcript_continuation, transfer_charge, unpooled_reserve,
-    verify_launch_subject, worker_answer, worker_digest_request, worker_refusal,
-    ExpectedSubjectError, OutcomeCodeEdit, RequestActivity, RequestActivityPlan, WorkerAnswer,
+    bind_verified_caller, capacity_split, creation_key, desktop_header_allowed,
+    embed_identifier_valid, entry_cookie_attributes, entry_cookie_value, entry_ids,
+    entry_intent_fresh, entry_navigation, entry_origin, guild_subject_allowed, idempotency_header,
+    issue_entry_intent, keep_path_item, key_allowed, launch_subject_problem, live_event_allowed,
+    lower_hex_bytes, model_lineage, normalized_request_id, operator_key_valid,
+    owner_session_authority, page_limit, parse_entry_timestamp, profile_page_limit,
+    profile_reader_allowed, public_trigger_id, publish_activity_fields, read_idempotent_body,
+    require_idempotency_key, reservation, revision_reader_allowed, runtime_update,
+    scrub_request_activity, selected_path, single_header, subject_header, ticket_payload,
+    transcript_continuation, transfer_charge, unpooled_reserve, verify_launch_subject,
+    worker_answer, worker_digest_request, worker_refusal, ExpectedSubjectError, OutcomeCodeEdit,
+    RequestActivity, RequestActivityPlan, WorkerAnswer,
 };
 
 #[cfg(test)]

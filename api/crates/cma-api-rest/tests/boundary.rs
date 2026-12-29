@@ -60,6 +60,46 @@ use cma_api_rest::{
 };
 use serde_json::json;
 
+#[tokio::test]
+async fn authenticated_request_preserves_identity_and_uses_default_deny() {
+    use cma_api_rest::{AuthenticatedCaller, AuthenticatedSubject};
+    use cma_types::{Authorization, Capability, SubjectId};
+
+    let authority = Authorization::new([Capability::ReadActivityLog]);
+    for supplied in [None, Some(authority.clone())] {
+        let mut request = Request::new(());
+        request
+            .extensions_mut()
+            .insert(AuthenticatedSubject(SubjectId::new("fixture-subject")));
+        if let Some(supplied) = supplied.clone() {
+            request.extensions_mut().insert(supplied);
+        }
+        let (mut parts, _) = request.into_parts();
+        let AuthenticatedCaller(caller) =
+            <AuthenticatedCaller as FromRequestParts<()>>::from_request_parts(&mut parts, &())
+                .await
+                .unwrap();
+        assert_eq!(caller.subject.as_str(), "fixture-subject");
+        assert_eq!(
+            caller.authorization,
+            supplied.unwrap_or_else(Authorization::none)
+        );
+    }
+
+    let mut request = Request::new(());
+    request.extensions_mut().insert(authority);
+    let (mut parts, _) = request.into_parts();
+    let rejection =
+        <AuthenticatedCaller as FromRequestParts<()>>::from_request_parts(&mut parts, &())
+            .await
+            .unwrap_err();
+    let response = rejection.into_response();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let bytes = to_bytes(response.into_body(), 4_096).await.unwrap();
+    let problem: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(problem["code"], "not_authenticated");
+}
+
 #[test]
 fn resource_page_preserves_default_bounds_and_refusal_order() {
     use cma_api_rest::profile_page_limit;

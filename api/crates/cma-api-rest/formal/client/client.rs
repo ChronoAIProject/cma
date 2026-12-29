@@ -945,4 +945,21 @@ pub fn check_entry_timestamp(bytes: &[u8]) {
     assert(positive == Some(7) && negative.is_none());
 }
 
+pub fn check_verified_caller(
+    subject: cma_types::SubjectId,
+    authority: cma_types::Authorization,
+) {
+    use cma_api_rest::bind_verified_caller;
+    use cma_types::{authz::granted_set, Capability, SubjectId};
+
+    let ghost identity = subject;
+    let ghost expected = authority;
+    let bound = bind_verified_caller(subject, Some(authority));
+    assert(bound.subject == identity && bound.authorization == expected); // checks verified_caller_rule with check_verified_caller in authenticated_request_preserves_identity_and_uses_default_deny
+
+    let anonymous_grants = bind_verified_caller(SubjectId("example".to_owned()), None);
+    assert(anonymous_grants.subject.0@ == "example"@);
+    assert(!granted_set(&anonymous_grants.authorization).contains(Capability::ReadActivityLog));
+}
+
 }
