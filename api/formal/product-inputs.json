@@ -29,6 +29,7 @@
     "web": []
   },
   "shared_paths": [
+    "api/crates/cma/src/auth/http_projection.rs",
     "api/crates/cma/src/bot_setups",
     "api/crates/cmaeg/tests/support",
     "api/crates/cmaeg/tests/fixtures",

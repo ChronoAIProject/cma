@@ -378,7 +378,7 @@ impl LateKey {
         else {
             return Ok(None);
         };
-        if !cma_am_auth::auth::keys::valid_provider_key_id(key) || key.starts_with("provided-") {
+        if !cma_auth::auth::keys::valid_provider_key_id(key) || key.starts_with("provided-") {
             return Ok(None);
         }
         let generation = i64::try_from(issuance.generation)

@@ -8,7 +8,7 @@ use crate::store::{
     },
     transaction_terminal::GuardedTerminal as _,
 };
-use cma_am_auth::SignInSubject;
+use cma_auth::SignInSubject;
 use mongodb::ClientSession;
 
 enum Failure {

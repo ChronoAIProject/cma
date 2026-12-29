@@ -123,6 +123,7 @@ async fn router(
     let launch = retained_launch();
     let path = format!("/api/v1/agui/launches/{}/events?follow=false", launch.id);
     let auth = super::super::super::AuthState::in_memory(
+        crate::auth::http_projection::PROJECTION,
         super::super::super::AuthMode::Trusted {
             subject: "visitor".into(),
         },

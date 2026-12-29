@@ -426,9 +426,9 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cma-allocator-qualification",
- "cma-am-auth",
  "cma-am-mongo-primitives",
  "cma-am-reporting",
+ "cma-auth",
  "cma-effective-config",
  "cma-kit-mongo",
  "cma-kit-telemetry",
@@ -485,39 +485,6 @@ name = "cma-allocator-qualification"
 version = "0.1.0"
 
 [[package]]
-name = "cma-am-auth"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "axum",
- "base64 0.22.1",
- "bson",
- "cma-runtime-policy",
- "cma-service-auth",
- "futures-util",
- "http-body",
- "http-body-util",
- "httpdate",
- "layer1-public",
- "layer2-core",
- "metrics",
- "metrics-exporter-prometheus",
- "reqwest",
- "ring",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "thiserror 2.0.21",
- "tokio",
- "tower",
- "tracing",
- "tracing-subscriber",
- "url",
- "uuid",
- "zeroize",
-]
-
-[[package]]
 name = "cma-am-mongo-primitives"
 version = "0.1.0"
 dependencies = [
@@ -543,6 +510,40 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "cma-auth"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "bson",
+ "cma-runtime-policy",
+ "cma-service-auth",
+ "cma-types",
+ "futures-util",
+ "http-body",
+ "http-body-util",
+ "httpdate",
+ "layer1-public",
+ "layer2-core",
+ "metrics",
+ "metrics-exporter-prometheus",
+ "reqwest",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]

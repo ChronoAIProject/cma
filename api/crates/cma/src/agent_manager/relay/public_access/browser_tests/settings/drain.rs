@@ -35,7 +35,7 @@ async fn draining_patch(release: Release) {
         owner_read: Some(observed.clone()),
         ..Default::default()
     });
-    let browser = Browser::new(true).await;
+    let browser = Browser::new(crate::auth::http_projection::PROJECTION, true).await;
     let (old_app, old, old_entries) = settings_relay(
         store.clone(),
         &browser,
@@ -52,7 +52,7 @@ async fn draining_patch(release: Release) {
         .unwrap()
         .unwrap();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let receiver_browser = Browser::new(true).await;
+    let receiver_browser = Browser::new(crate::auth::http_projection::PROJECTION, true).await;
     let (receiver, owner, owner_entries) = settings_relay(
         store.clone(),
         &receiver_browser,

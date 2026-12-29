@@ -1,0 +1,5 @@
+--- a/src/credential_claims_spec.rs
++++ b/src/credential_claims_spec.rs
+@@ -65,1 +65,1 @@
+-        == if index == bit { (!absent && (!explicit_false || !allows_false)) as u32 }
++        == if index == bit { (!absent && !explicit_false) as u32 }

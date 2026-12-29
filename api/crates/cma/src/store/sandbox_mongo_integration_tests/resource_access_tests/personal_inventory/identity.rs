@@ -107,6 +107,7 @@ impl Identity {
     }
     pub fn auth(&self, joined: bool) -> Arc<AuthState> {
         AuthState::with_store(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Provider {
                 base_url: self.base.clone(),
                 client_id: "agent-list-client".into(),

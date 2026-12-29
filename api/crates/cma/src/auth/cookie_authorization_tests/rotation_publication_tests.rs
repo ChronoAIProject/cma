@@ -50,6 +50,7 @@ async fn browser_publication_change_reverifies_only_the_original_live_login() {
                     } else {
                         crate::auth::router(
                             AuthState::with_store(
+                                crate::auth::http_projection::PROJECTION,
                                 AuthMode::Trusted {
                                     subject: "fixture-peer".into(),
                                 },
@@ -180,6 +181,7 @@ async fn logout_releases_only_the_exact_login_from_durable_custody() {
             .unwrap();
         let replica = crate::auth::router(
             AuthState::with_store(
+                crate::auth::http_projection::PROJECTION,
                 AuthMode::Trusted {
                     subject: "fixture-peer".into(),
                 },

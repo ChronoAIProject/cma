@@ -1,0 +1,5 @@
+--- a/src/fencing_spec.rs
++++ b/src/fencing_spec.rs
+@@ -14,1 +14,1 @@
+-            && malformed_record_error(error, "subject auth counter exhausted"),
++            && malformed_record_error(error, "counter exhausted"),

@@ -107,6 +107,7 @@ async fn requestable_service_view_is_negotiated_and_uses_presented_owner_authori
             service
         };
         let auth = AuthState::in_memory(
+            crate::auth::http_projection::PROJECTION,
             AuthMode::Trusted {
                 subject: owner().to_string(),
             },
