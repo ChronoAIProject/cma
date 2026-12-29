@@ -569,6 +569,7 @@ name = "cma-conversation-service"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "cma-sandbox-domain",
  "layer2-core",
  "tokio",
 ]

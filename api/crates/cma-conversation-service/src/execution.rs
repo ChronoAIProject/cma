@@ -9,6 +9,8 @@ use layer2_core::sandbox::{
     SandboxStatus,
 };
 
+use crate::readiness::{lineage_readiness, CommandTarget, LineageFacts, LineageReadiness};
+
 pub struct ResourceCommandExecution {
     pub source_guard: Option<Arc<dyn CommandSourceGuard>>,
     pub authority: Arc<dyn AgentCommandAuthorizer>,
@@ -79,62 +81,47 @@ impl ResourceCommandExecution {
     }
 }
 
+// formal: open — Project the retained core records and map the typed readiness outcome. | readiness::lineage_readiness
 fn inspect_lineage_target(
     agent: &Agent,
     sandbox: &Sandbox,
     command: &AdmittedAgentCommand,
 ) -> Result<(), CommandReadiness> {
-    if !agent.status.is_live()
-        || command.predates_owner_restart(agent)
-        || agent.requested_stop_reason.is_some()
-        || matches!(
-            sandbox.status,
-            SandboxStatus::Failed | SandboxStatus::Retiring | SandboxStatus::Retired
-        )
-    {
-        return Err(CommandReadiness::Reject(
+    let envelope = &command.receipt.envelope;
+    let target = match envelope.command {
+        AgentCommand::Message { .. } => CommandTarget::Message {
+            startup_authority: envelope.has_startup_command_authority(),
+            interactive_followup: envelope.is_interactive_followup(),
+        },
+        _ => CommandTarget::Control {
+            target_turn: command.target_turn,
+        },
+    };
+    let facts = LineageFacts {
+        agent: agent.status,
+        sandbox: sandbox.status,
+        stop_requested: agent.requested_stop_reason.is_some(),
+        command_order: command.receipt.agent_order,
+        pre_restart_order: agent.work.pre_restart_command_order,
+        active_turn: agent.conversation.active_turn,
+        unsettled_first_message: agent
+            .conversation
+            .first_message
+            .as_ref()
+            .is_some_and(|first| !first.is_terminal()),
+        command: target,
+    };
+    match lineage_readiness(facts) {
+        LineageReadiness::Unavailable => Err(CommandReadiness::Reject(
             CommandFailureCode::AgentUnavailable,
-        ));
-    }
-    // A queued message targeting a paused Sandbox + paused Agent cannot claim
-    // the lane before revival is scheduled; jump straight to `prepare_queued`.
-    if sandbox.status == SandboxStatus::Paused
-        && agent.status == AgentStatus::Paused
-        && matches!(
-            command.receipt.envelope.command,
-            AgentCommand::Message { .. }
-        )
-        && !command.receipt.envelope.has_startup_command_authority()
-    {
-        return Err(CommandReadiness::NeedsPreparation);
-    }
-    // Follow-up messages behind a live turn or an unsettled first message need
-    // neither an ownership claim nor revival. The driver will re-read durable
-    // readiness after waiting or when publication/turn completion wakes it.
-    if sandbox.status == SandboxStatus::Active
-        && command.receipt.envelope.is_interactive_followup()
-        && ((agent.status == AgentStatus::Working && agent.conversation.active_turn.is_some())
-            || (matches!(
-                agent.status,
-                AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-            ) && agent
-                .conversation
-                .first_message
-                .as_ref()
-                .is_some_and(|first| !first.is_terminal())))
-    {
-        return Err(CommandReadiness::WaitingForActiveTurn);
-    }
-    if !matches!(
-        command.receipt.envelope.command,
-        AgentCommand::Message { .. }
-    ) && (command.target_turn.is_none() || command.target_turn != agent.conversation.active_turn)
-    {
-        return Err(CommandReadiness::Reject(
+        )),
+        LineageReadiness::NeedsPreparation => Err(CommandReadiness::NeedsPreparation),
+        LineageReadiness::WaitingForActiveTurn => Err(CommandReadiness::WaitingForActiveTurn),
+        LineageReadiness::TargetTurnChanged => Err(CommandReadiness::Reject(
             CommandFailureCode::TargetTurnChanged,
-        ));
+        )),
+        LineageReadiness::Eligible => Ok(()),
     }
-    Ok(())
 }
 
 #[async_trait::async_trait]

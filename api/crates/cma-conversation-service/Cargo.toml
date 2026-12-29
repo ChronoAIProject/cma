@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
+cma-sandbox-domain = { workspace = true }
 layer2-core = { workspace = true }
 tokio = { workspace = true }
 
@@ -41,6 +42,27 @@ items = [
     "ResourceCommandExecution::operations",
     "ResourceCommandExecution::source_guard",
     "ResourceCommandExecution::store",
+    "readiness",
+    "readiness::CommandTarget",
+    "readiness::CommandTarget::Control",
+    "readiness::CommandTarget::Message",
+    "readiness::LineageFacts",
+    "readiness::LineageFacts::active_turn",
+    "readiness::LineageFacts::agent",
+    "readiness::LineageFacts::command",
+    "readiness::LineageFacts::command_order",
+    "readiness::LineageFacts::pre_restart_order",
+    "readiness::LineageFacts::sandbox",
+    "readiness::LineageFacts::stop_requested",
+    "readiness::LineageFacts::unsettled_first_message",
+    "readiness::LineageReadiness",
+    "readiness::LineageReadiness::Eligible",
+    "readiness::LineageReadiness::NeedsPreparation",
+    "readiness::LineageReadiness::TargetTurnChanged",
+    "readiness::LineageReadiness::Unavailable",
+    "readiness::LineageReadiness::WaitingForActiveTurn",
+    "readiness::control_target_is_current",
+    "readiness::lineage_readiness",
 ]
 
 [[package.metadata.cma.does_not]]

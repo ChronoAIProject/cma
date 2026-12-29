@@ -97,7 +97,7 @@ name = "cma-conversation-service"
 manifest = "api/crates/cma-conversation-service/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = ["layer2-core"]
+allow = ["cma-sandbox-domain", "layer2-core"]
 
 [[packages]]
 id = "cma-effective-config"

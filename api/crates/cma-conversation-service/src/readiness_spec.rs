@@ -1,0 +1,42 @@
+verus! {
+
+pub open spec fn current_control_target(target: Option<u64>, current: Option<u64>) -> bool {
+    match target {
+        Some(turn) => current == Some(turn),
+        None => false,
+    }
+}
+
+pub open spec fn retained_lineage(facts: &LineageFacts) -> bool {
+    &&& cma_sandbox_domain::status::agent_live(facts.agent, true)
+    &&& !facts.stop_requested
+    &&& !(facts.sandbox is Failed || facts.sandbox is Retiring || facts.sandbox is Retired)
+    &&& (facts.pre_restart_order is Some ==> facts.pre_restart_order->Some_0 < facts.command_order)
+}
+
+pub open spec fn paused_message(facts: &LineageFacts) -> bool {
+    facts.agent is Paused && facts.sandbox is Paused
+        && facts.command is Message && !facts.command->Message_startup_authority
+}
+
+pub open spec fn ordered_followup(facts: &LineageFacts) -> bool {
+    let open_first = facts.unsettled_first_message
+        && (facts.agent is Ready || facts.agent is Working || facts.agent is WaitingApproval);
+    let open_turn = facts.agent is Working && facts.active_turn is Some;
+    facts.command is Message && facts.command->Message_interactive_followup
+        && facts.sandbox is Active && (open_first || open_turn)
+}
+
+pub open spec fn lineage_readiness_rule(facts: &LineageFacts, result: LineageReadiness) -> bool {
+    let retained = retained_lineage(facts);
+    let prepare = paused_message(facts);
+    let wait = ordered_followup(facts);
+    let current = facts.command is Message || current_control_target(facts.command->Control_target_turn, facts.active_turn);
+    &&& (result is Unavailable) == !retained
+    &&& (result is NeedsPreparation) == (retained && prepare)
+    &&& (result is WaitingForActiveTurn) == (retained && wait)
+    &&& (result is TargetTurnChanged) == (retained && !current)
+    &&& (result is Eligible) == (retained && !prepare && !wait && current)
+}
+
+} // verus!

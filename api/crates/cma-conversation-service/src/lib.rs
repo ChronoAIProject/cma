@@ -1,7 +1,10 @@
 //! Admission-side preparation and execution of retained Agent commands.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 mod execution;
 mod preparation;
+pub mod readiness;
 mod reconcile_schedule;
 mod trigger_execution;
 
