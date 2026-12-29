@@ -184,12 +184,16 @@ async fn stale_acquisition_results_do_not_replace_pending_or_newer_epoch_custody
         .get_mut(&id)
         .unwrap()
         .authority = Some(authority.clone());
+    let mut newer_receiver = CleanupState {
+        settlement: Some(Settlement::Superseded { newer_epoch: 5 }),
+        ..CleanupState::default()
+    };
     assert!(manager
         .apply_acquisition(
             &id,
             &pending,
-            WriteOutcome::ReconciledAcquisition(Some(token(&id, 2))),
-            None,
+            WriteOutcome::ReconciledAcquisition(Some(token(&id, 3))),
+            Some(&mut newer_receiver),
             true,
         )
         .unwrap()
@@ -222,6 +226,24 @@ async fn stale_acquisition_results_do_not_replace_pending_or_newer_epoch_custody
         cleanup.settlement,
         Some(Settlement::Superseded { newer_epoch: 5 })
     );
+
+    let pending = install_pending(&manager, &id);
+    assert!(manager
+        .apply_acquisition(
+            &id,
+            &pending,
+            WriteOutcome::ReconciledAcquisition(Some(token(&id, 5))),
+            Some(&mut cleanup),
+            false,
+        )
+        .unwrap()
+        .is_none());
+    let retained = manager.owned.lock().unwrap()[&id]
+        .authority
+        .clone()
+        .unwrap();
+    assert_eq!(retained.token.epoch, 5);
+    assert!(retained.is_unpublished());
 }
 
 #[tokio::test(start_paused = true)]
