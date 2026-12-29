@@ -3,6 +3,10 @@ use kube::{
     ResourceExt,
 };
 
+use crate::native_ownership::claim_receipt::{
+    claim_receipt_assignment_matches, claim_receipt_uid_matches,
+};
+
 use super::create_rollback::ClaimRollbackGuard;
 
 use super::{
@@ -22,7 +26,7 @@ impl AgentSandboxPools {
                 else {
                     return Ok(());
                 };
-                if claim.uid().as_deref() != Some(&original.uid) {
+                if !claim_receipt_uid_matches(claim.uid().as_deref(), &original.uid) {
                     return Err(rejected("native claim UID changed during retirement"));
                 }
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -149,11 +153,14 @@ impl AgentSandboxPools {
             .map_err(api_error)?
             .ok_or_else(|| unavailable("native claim no longer exists"))?;
         verify_claim(&actual, &desired)?;
-        if actual.uid().as_deref() != Some(&original.uid) {
+        if !claim_receipt_uid_matches(actual.uid().as_deref(), &original.uid) {
             return Err(rejected("native claim UID changed"));
         }
         let current = receipt(&original.request, &actual)?;
-        if original.sandbox_name.is_some() && original.sandbox_name != current.sandbox_name {
+        if !claim_receipt_assignment_matches(
+            current.sandbox_name.as_deref(),
+            original.sandbox_name.as_deref(),
+        ) {
             return Err(rejected("native claim changed its assigned Sandbox"));
         }
         Ok((current, actual))
@@ -183,18 +190,19 @@ impl AgentSandboxPools {
         else {
             return Ok(());
         };
-        if actual.uid().as_deref() != Some(&original.uid) {
+        if !claim_receipt_uid_matches(actual.uid().as_deref(), &original.uid) {
             return Err(rejected("native claim UID changed before deletion"));
         }
         let mut observed = actual.clone();
         observed.metadata.deletion_timestamp = None;
         verify_claim(&observed, &desired)?;
-        if original.sandbox_name.is_some()
-            && receipt(&original.request, &observed)?.sandbox_name != original.sandbox_name
-        {
-            return Err(rejected(
-                "native claim changed its assigned Sandbox before deletion",
-            ));
+        if let Some(assigned) = original.sandbox_name.as_deref() {
+            let observed = receipt(&original.request, &observed)?;
+            if !claim_receipt_assignment_matches(observed.sandbox_name.as_deref(), Some(assigned)) {
+                return Err(rejected(
+                    "native claim changed its assigned Sandbox before deletion",
+                ));
+            }
         }
         if actual.metadata.deletion_timestamp.is_some() {
             return Ok(());

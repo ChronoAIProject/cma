@@ -1,0 +1,5 @@
+--- a/src/native_ownership/cleanup_watch.rs
++++ b/src/native_ownership/cleanup_watch.rs
+@@ -58 +58 @@
+-    bytes.len() == size
++    bytes.len() <= size

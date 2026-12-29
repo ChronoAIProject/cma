@@ -1,6 +1,8 @@
 use crate::NATIVE_POOL_API_VERSION;
 
 pub(crate) mod aborted_descendants;
+pub(crate) mod claim_receipt;
+pub(crate) mod cleanup_watch;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;

@@ -413,6 +413,158 @@ async fn cleanup_requires_successful_pod_read_before_deleting_pvc() {
 }
 
 #[tokio::test]
+async fn cleanup_waits_for_parent_absence_and_a_complete_pod_watch_before_releasing_storage() {
+    use super::fixture_watch::WatchScript;
+    use super::home_tests::{assigned, MEMBER, VOLUME};
+    use crate::AdapterError;
+
+    let fixture = Fixture::new().await;
+    let claim = assigned(&fixture).await;
+    let claim_path = format!(
+        "/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/cma-test/sandboxclaims/{}",
+        claim.name
+    );
+    let plan = fixture
+        .client
+        .plan_cleanup(&NativePoolCleanup {
+            request: claim.request.clone(),
+            claim: Some(claim),
+            members: Vec::new(),
+        })
+        .await
+        .unwrap();
+    let watch = format!("WATCH {PODS}");
+    let storage = format!("GET {VOLUME}");
+    let release = format!("DELETE {VOLUME}");
+    let delete_claim = format!("DELETE {claim_path}");
+    let delete_member = format!("DELETE {MEMBER}");
+    let read_foreign = format!("GET {MEMBERS}/foreign-member");
+    let foreign_pod = orphan("foreign-member", "foreign-member-uid", json!({}));
+    let added = json!({"type": "ADDED", "object": foreign_pod});
+    let bookmark = |version: &str, annotations: Value| {
+        json!({"type": "BOOKMARK", "object": {"apiVersion": "v1", "kind": "Pod", "metadata": {
+            "resourceVersion": version, "annotations": annotations
+        }}})
+    };
+    let marked = json!({"k8s.io/initial-events-end": "true"});
+    let end = bookmark("41", marked);
+    let parent_failure = json!({"apiVersion": "v1", "kind": "Status", "status": "Failure",
+        "reason": "InternalError", "message": "synthetic parent observation failure", "code": 500});
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state.calls.clear();
+        for delete in [&delete_claim, &delete_member] {
+            state.write_replies.push_back((
+                delete.clone(),
+                200,
+                json!({
+                    "apiVersion": "v1", "kind": "Status", "status": "Success"
+                }),
+            ));
+        }
+    }
+    assert!(matches!(
+        fixture.client.cleanup(&plan).await,
+        Err(AdapterError::Unavailable(actual)) if actual == "native claim deletion remains pending"
+    ));
+    {
+        let mut state = fixture.state.lock().unwrap();
+        assert!(state.rows.contains_key(VOLUME));
+        assert!(state
+            .calls
+            .iter()
+            .all(|(call, _)| call != &watch && call != &release));
+        state.calls.clear();
+    }
+
+    fixture
+        .state
+        .lock()
+        .unwrap()
+        .watch
+        .push_script(PODS, WatchScript::Events(vec![bookmark("41", json!({}))]));
+    assert!(matches!(
+        fixture.client.cleanup(&plan).await,
+        Err(AdapterError::Unavailable(actual)) if actual == "incomplete initial Pod ownership watch"
+    ));
+    {
+        let state = fixture.state.lock().unwrap();
+        let index = |expected: &str| {
+            state
+                .calls
+                .iter()
+                .position(|(call, _)| call == expected)
+                .unwrap()
+        };
+        let first_watch = index(&watch);
+        assert!(state.calls[first_watch + 1..]
+            .iter()
+            .all(|(call, _)| call != &storage));
+        assert!(state.calls.iter().all(|(call, _)| call != &release));
+        assert!(state.rows.contains_key(VOLUME));
+        assert!(index(&delete_claim) < index(&delete_member));
+        assert!(index(&delete_member) < first_watch);
+        for path in [claim_path.as_str(), MEMBER] {
+            let get = format!("GET {path}");
+            assert!(state.calls[index(&delete_member) + 1..first_watch]
+                .iter()
+                .any(|(call, _)| call == &get));
+        }
+    }
+
+    {
+        let mut state = fixture.state.lock().unwrap();
+        state
+            .watch
+            .push_script(PODS, WatchScript::Events(vec![added.clone(), end.clone()]));
+        state
+            .read_replies
+            .push_back((format!("{MEMBERS}/foreign-member"), 500, parent_failure));
+    }
+    assert!(matches!(
+        fixture.client.cleanup(&plan).await,
+        Err(AdapterError::Unavailable(_))
+    ));
+    {
+        let mut state = fixture.state.lock().unwrap();
+        assert_eq!(state.calls.last().unwrap().0, read_foreign);
+        assert!(state.calls.iter().all(|(call, _)| call != &release));
+        state.rows.insert(
+            format!("{MEMBERS}/foreign-member"),
+            json!({"apiVersion": "agents.x-k8s.io/v1beta1", "kind": "Sandbox", "metadata": {
+                "namespace": "cma-test", "name": "foreign-member", "uid": "foreign-member-uid",
+                "ownerReferences": [{"apiVersion": API_VERSION, "kind": "SandboxClaim",
+                    "name": "foreign-claim", "uid": "foreign-claim-uid", "controller": true}]
+            }}),
+        );
+        state
+            .watch
+            .push_script(PODS, WatchScript::Events(vec![added, end]));
+    }
+    fixture.client.cleanup(&plan).await.unwrap();
+    let state = fixture.state.lock().unwrap();
+    let last_watch = state
+        .calls
+        .iter()
+        .rposition(|(call, _)| call == &watch)
+        .unwrap();
+    assert_eq!(
+        state.calls[last_watch + 1..]
+            .iter()
+            .map(|(call, _)| call.as_str())
+            .collect::<Vec<_>>(),
+        [&read_foreign, &storage, &release, &storage].map(String::as_str),
+    );
+    assert_eq!(
+        state.calls[last_watch + 3].1,
+        json!({
+            "preconditions": {"uid": "pvc-uid", "resourceVersion": "51"}
+        })
+    );
+    assert!(!state.rows.contains_key(VOLUME));
+}
+
+#[tokio::test]
 async fn unknown_pod_parent_requires_exact_foreign_uid_and_claim_ancestry() {
     let fixture = Fixture::new().await;
     let mut claim = super::home_tests::assigned(&fixture).await;

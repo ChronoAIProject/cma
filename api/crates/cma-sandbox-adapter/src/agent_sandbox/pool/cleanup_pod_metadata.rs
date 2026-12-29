@@ -8,6 +8,11 @@ use kube::{
     ResourceExt,
 };
 
+use crate::native_ownership::cleanup_watch::{
+    cleanup_pod_metadata_complete, cleanup_pod_orphan_is_foreign, cleanup_pod_owner_matches,
+    cleanup_provenance_hex, cleanup_watch_initial_end,
+};
+
 use super::{
     super::{model::dns_label, pods},
     api_error,
@@ -61,22 +66,30 @@ impl AgentSandboxPools {
             };
             match event {
                 WatchEvent::Added(pod) => {
-                    if pod.namespace().as_deref() != Some(&self.config.namespace)
-                        || pod.metadata.uid.as_deref().is_none_or(str::is_empty)
-                        || pod.name_any().is_empty()
-                    {
+                    let pod_name = pod.name_any();
+                    if !cleanup_pod_metadata_complete(
+                        pod.namespace().as_deref(),
+                        &self.config.namespace,
+                        pod.metadata.uid.as_deref(),
+                        &pod_name,
+                    ) {
                         return Err(unavailable("incomplete Pod ownership metadata"));
                     }
-                    if names.contains(pod.name_any().as_str())
+                    if names.contains(pod_name.as_str())
                         || pod
                             .labels()
                             .get(pods::TRACKING_LABEL)
                             .is_some_and(|s| tracking.contains(s))
                         || pod.labels().get(CLAIM_UID_LABEL) == Some(&claim.uid)
                         || owners(&pod).iter().any(|o| {
-                            o.uid == claim.uid
-                                || o.kind == "SandboxClaim" && o.name == claim.name
-                                || original.members.iter().any(|m| m.uid == o.uid)
+                            cleanup_pod_owner_matches(
+                                &o.kind,
+                                &o.name,
+                                &o.uid,
+                                &claim.name,
+                                &claim.uid,
+                                original.members.iter().any(|m| m.uid == o.uid),
+                            )
                         })
                     {
                         return Ok(CleanupObservation::Pending(
@@ -91,13 +104,13 @@ impl AgentSandboxPools {
                     }
                 }
                 WatchEvent::Bookmark(end)
-                    if end
-                        .metadata
-                        .annotations
-                        .get("k8s.io/initial-events-end")
-                        .is_some_and(|v| v == "true")
-                        && !end.metadata.resource_version.is_empty()
-                        && end.metadata.resource_version != "0" =>
+                    if cleanup_watch_initial_end(
+                        end.metadata
+                            .annotations
+                            .get("k8s.io/initial-events-end")
+                            .map(String::as_str),
+                        &end.metadata.resource_version,
+                    ) =>
                 {
                     // The bookmark completes the Pod snapshot. Every parent in
                     // its final partial batch must also be proven foreign.
@@ -162,7 +175,7 @@ impl AgentSandboxPools {
                 let foreign_cold = owner
                     .name
                     .strip_prefix("cma-claim-")
-                    .is_some_and(|s| hex(s, 48))
+                    .is_some_and(|s| cleanup_provenance_hex(s, 48))
                     && pod
                         .labels()
                         .get(CLAIM_UID_LABEL)
@@ -170,7 +183,7 @@ impl AgentSandboxPools {
                 let foreign_pool = pod
                     .labels()
                     .get("cma/pool-config")
-                    .filter(|s| hex(s, 52))
+                    .filter(|s| cleanup_provenance_hex(s, 52))
                     .is_some_and(|config| {
                         let prefix = format!("{}-", model::pool_name(config));
                         // Target names, UIDs and tracking hashes were ruled out
@@ -183,11 +196,14 @@ impl AgentSandboxPools {
                                     && pod.labels().get(pods::TRACKING_LABEL)
                                         == Some(&pods::name_hash(&owner.name))))
                     });
-                if references.len() == 1
-                    && owner.controller == Some(true)
-                    && pod.name_any() == owner.name
-                    && (foreign_cold || foreign_pool)
-                {
+                if cleanup_pod_orphan_is_foreign(
+                    references.len(),
+                    owner.controller,
+                    &pod.name_any(),
+                    &owner.name,
+                    foreign_cold,
+                    foreign_pool,
+                ) {
                     continue;
                 }
                 return Err(uncertain());
@@ -207,11 +223,4 @@ impl AgentSandboxPools {
         }
         Ok(())
     }
-}
-
-fn hex(value: &str, len: usize) -> bool {
-    value.len() == len
-        && value
-            .bytes()
-            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }

@@ -1,6 +1,9 @@
 use cma_sandbox_adapter::{native_pool_write, scheduling_classes, NATIVE_POOL_API_VERSION};
 use http::{Method, Request};
 
+#[path = "boundary/cleanup_watch.rs"]
+mod cleanup_watch;
+
 #[test]
 fn pool_trace_retains_attempt_order_and_unanswered_tail() {
     use cma_sandbox_adapter::{PoolReconcileTrace, PoolWriteDecision, ProviderWrite::*};

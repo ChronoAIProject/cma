@@ -12,6 +12,9 @@ use super::{
     NativePoolHomeOrigin, Result, NATIVE_HOME_ANNOTATION, NATIVE_HOME_REQUEST_LABEL,
 };
 use crate::{provider::PersistentHomeVolumes, HomeVolumeAttachment};
+use crate::native_ownership::claim_receipt::{
+    claim_receipt_assignment_matches, claim_receipt_uid_matches,
+};
 
 impl AgentSandboxPools {
     /// The original claim receipt must already be durable. Repeated calls advance
@@ -30,11 +33,14 @@ impl AgentSandboxPools {
         }
         let claim = self.claims.get(&original.name).await.map_err(api_error)?;
         claims::verify_claim(&claim, &desired_claim)?;
-        if claim.uid().as_deref() != Some(&original.uid) {
+        if !claim_receipt_uid_matches(claim.uid().as_deref(), &original.uid) {
             return Err(rejected("native claim UID changed"));
         }
         let current = claims::receipt(&original.request, &claim)?;
-        if original.sandbox_name.is_some() && current.sandbox_name != original.sandbox_name {
+        if !claim_receipt_assignment_matches(
+            current.sandbox_name.as_deref(),
+            original.sandbox_name.as_deref(),
+        ) {
             return Err(rejected("native claim changed its assigned Sandbox"));
         }
         let name = current

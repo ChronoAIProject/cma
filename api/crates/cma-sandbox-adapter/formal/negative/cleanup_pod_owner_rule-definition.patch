@@ -1,0 +1,5 @@
+--- a/src/native_ownership/cleanup_watch_spec.rs
++++ b/src/native_ownership/cleanup_watch_spec.rs
+@@ -21 +21 @@
+-    !(uid@ != claim_uid@ && !retained_member && (kind@ != "SandboxClaim"@ || name@ != claim_name@))
++    !(uid@ != claim_uid@ && !retained_member && name@ != claim_name@)

@@ -6,6 +6,10 @@ use kube::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::native_ownership::claim_receipt::{
+    claim_receipt_assignment_matches, claim_receipt_uid_matches,
+};
+
 use super::create_rollback::ClaimRollbackGuard;
 
 use super::{
@@ -113,9 +117,11 @@ impl AgentSandboxPools {
             claims::verify_claim(&actual, &desired)?;
             let current = claims::receipt(&original.request, &actual)?;
             if let Some(recorded) = &original.claim {
-                if current.uid != recorded.uid
-                    || (recorded.sandbox_name.is_some()
-                        && current.sandbox_name != recorded.sandbox_name)
+                if !claim_receipt_uid_matches(Some(&current.uid), &recorded.uid)
+                    || !claim_receipt_assignment_matches(
+                        current.sandbox_name.as_deref(),
+                        recorded.sandbox_name.as_deref(),
+                    )
                 {
                     return Err(rejected("native cleanup claim identity changed"));
                 }

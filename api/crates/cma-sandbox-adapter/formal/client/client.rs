@@ -702,4 +702,101 @@ pub fn check_aborted_storage_ownership(observed: &str, owner: Option<&str>, volu
     assert(!no_claim);
 }
 
+pub fn check_retained_claim_uid(observed: Option<&str>, retained: &str) {
+    use cma_sandbox_adapter::claim_receipt_uid_matches;
+    let matches = claim_receipt_uid_matches(observed, retained);
+    assert(matches == (observed.is_some() && observed->Some_0@ == retained@)); // checks claim_receipt_uid_rule with check_retained_claim_uid in cleanup_watch::claim_observation_and_deletion_preserve_retained_authority
+    let present = claim_receipt_uid_matches(Some("claim-1"), "claim-1");
+    let missing = claim_receipt_uid_matches(None, "claim-1");
+    let replacement = claim_receipt_uid_matches(Some("claim-2"), "claim-1");
+    proof { reveal_strlit("claim-1"); reveal_strlit("claim-2"); }
+    assert(present && !missing && !replacement);
+}
+
+pub fn check_retained_claim_assignment(observed: Option<&str>, retained: Option<&str>) {
+    use cma_sandbox_adapter::claim_receipt_assignment_matches;
+    let matches = claim_receipt_assignment_matches(observed, retained);
+    let ghost conflicts = retained.is_some() && (observed.is_none() || observed->Some_0@ != retained->Some_0@);
+    assert(matches == !conflicts); // checks claim_receipt_assignment_rule with check_retained_claim_assignment in cleanup_watch::claim_observation_and_deletion_preserve_retained_authority
+    let first = claim_receipt_assignment_matches(Some("member-1"), None);
+    let same = claim_receipt_assignment_matches(Some("member-1"), Some("member-1"));
+    let changed = claim_receipt_assignment_matches(Some("member-2"), Some("member-1"));
+    let lost = claim_receipt_assignment_matches(None, Some("member-1"));
+    proof { reveal_strlit("member-1"); reveal_strlit("member-2"); }
+    assert(first && same && !changed && !lost);
+}
+
+pub fn check_cleanup_pod_metadata(
+    namespace: Option<&str>, watched: &str, uid: Option<&str>, name: &str,
+) {
+    use cma_sandbox_adapter::cleanup_pod_metadata_complete;
+    let complete = cleanup_pod_metadata_complete(namespace, watched, uid, name);
+    let ghost acceptable = namespace.is_some() && namespace->Some_0@ == watched@
+        && uid.is_some() && uid->Some_0@.len() > 0 && name@.len() > 0;
+    assert(complete == acceptable); // checks cleanup_pod_metadata_rule with check_cleanup_pod_metadata in cleanup_watch::cleanup_watch_requires_affirmative_pod_absence
+    let present = cleanup_pod_metadata_complete(Some("test"), "test", Some("pod-uid"), "pod");
+    let incomplete = cleanup_pod_metadata_complete(Some("test"), "test", Some(""), "pod");
+    proof { reveal_strlit("pod-uid"); reveal_strlit("pod"); reveal_strlit(""); }
+    assert(present && !incomplete);
+}
+
+pub fn check_cleanup_watch_end(marker: Option<&str>, version: &str) {
+    use cma_sandbox_adapter::cleanup_watch_initial_end;
+    let complete = cleanup_watch_initial_end(marker, version);
+    let ghost initial_end = marker.is_some() && marker->Some_0@ == "true"@
+        && version@.len() > 0 && version@ != "0"@;
+    assert(complete == initial_end); // checks cleanup_watch_end_rule with check_cleanup_watch_end in cleanup_watch::cleanup_watch_requires_affirmative_pod_absence
+    let affirmative = cleanup_watch_initial_end(Some("true"), "41");
+    let unset = cleanup_watch_initial_end(Some("true"), "0");
+    let ordinary = cleanup_watch_initial_end(None, "41");
+    proof { reveal_strlit("41"); reveal_strlit("0"); }
+    assert(affirmative && !unset && !ordinary);
+}
+
+pub fn check_cleanup_pod_owner(
+    kind: &str, name: &str, uid: &str, claim_name: &str, claim_uid: &str, retained: bool,
+) {
+    use cma_sandbox_adapter::cleanup_pod_owner_matches;
+    let owned = cleanup_pod_owner_matches(kind, name, uid, claim_name, claim_uid, retained);
+    let ghost claim_reference = kind@ == "SandboxClaim"@ && name@ == claim_name@;
+    assert(owned == (uid@ == claim_uid@ || retained || claim_reference)); // checks cleanup_pod_owner_rule with check_cleanup_pod_owner in cleanup_watch::cleanup_watch_requires_affirmative_pod_absence
+    let owned_name = cleanup_pod_owner_matches(
+        "SandboxClaim", "claim", "foreign", "claim", "claim-uid", false,
+    );
+    let other_kind = cleanup_pod_owner_matches(
+        "Sandbox", "claim", "foreign", "claim", "claim-uid", false,
+    );
+    proof {
+        reveal_strlit("SandboxClaim"); reveal_strlit("Sandbox");
+        reveal_strlit("foreign"); reveal_strlit("claim-uid");
+    }
+    assert(owned_name && !other_kind);
+}
+
+pub fn check_cleanup_pod_orphan(
+    owners: usize, controller: Option<bool>, pod: &str, parent: &str, cold: bool, warm: bool,
+) {
+    use cma_sandbox_adapter::cleanup_pod_orphan_is_foreign;
+    let foreign = cleanup_pod_orphan_is_foreign(owners, controller, pod, parent, cold, warm);
+    let ghost identified_owner = owners == 1 && controller == Some(true) && pod@ == parent@;
+    assert(foreign == (identified_owner && (cold || warm))); // checks cleanup_pod_orphan_rule with check_cleanup_pod_orphan in cleanup_watch::cleanup_watch_requires_affirmative_pod_absence
+    let single = cleanup_pod_orphan_is_foreign(1, Some(true), "pod", "pod", true, false);
+    let ambiguous = cleanup_pod_orphan_is_foreign(2, Some(true), "pod", "pod", true, false);
+    assert(single && !ambiguous);
+}
+
+pub fn check_cleanup_provenance_hex(value: &str, size: usize) {
+    use cma_sandbox_adapter::cleanup_provenance_hex;
+    use vstd::string::StringSliceAdditionalSpecFns;
+    let accepted = cleanup_provenance_hex(value, size);
+    let ghost bytes = value.spec_bytes();
+    let ghost outside_alphabet = exists |i: int| 0 <= i < bytes.len()
+        && !(48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102);
+    assert(accepted == (bytes.len() == size && !outside_alphabet)); // checks cleanup_provenance_hex_rule with check_cleanup_provenance_hex in cleanup_watch::cleanup_watch_requires_affirmative_pod_absence
+    let empty = cleanup_provenance_hex("", 0);
+    let unexpected = cleanup_provenance_hex("", 1);
+    proof { reveal_strlit(""); }
+    assert(empty && !unexpected);
+}
+
 }

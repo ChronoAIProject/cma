@@ -1,0 +1,5 @@
+--- a/src/native_ownership/cleanup_watch.rs
++++ b/src/native_ownership/cleanup_watch.rs
+@@ -48 +48 @@
+-    owner_count == 1
++    owner_count >= 1

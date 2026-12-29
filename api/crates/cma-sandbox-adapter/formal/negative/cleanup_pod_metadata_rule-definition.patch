@@ -1,0 +1,5 @@
+--- a/src/native_ownership/cleanup_watch_spec.rs
++++ b/src/native_ownership/cleanup_watch_spec.rs
+@@ -9 +9 @@
+-        (Some(ns), Some(identity)) => ns@ == watched@ && identity@.len() > 0 && name@.len() > 0,
++        (Some(ns), Some(identity)) => ns@ == watched@ && identity@.len() > 0,

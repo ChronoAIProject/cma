@@ -1,0 +1,5 @@
+--- a/src/native_ownership/claim_receipt_spec.rs
++++ b/src/native_ownership/claim_receipt_spec.rs
+@@ -12 +12 @@
+-        Some(name) => observed.is_some() && observed->Some_0@ == name@,
++        Some(name) => observed.is_none() || observed->Some_0@ == name@,
