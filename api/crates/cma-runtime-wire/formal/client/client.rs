@@ -39,6 +39,16 @@ pub fn check_snapshot_archive_size(archive_bytes: u64) {
     assert(!beyond_limit);
 }
 
+pub fn check_runtime_startup_status_size(bytes: usize) {
+    use cma_runtime_wire::runtime_startup_policy::runtime_startup_status_size_valid;
+    let accepted = runtime_startup_status_size_valid(bytes);
+    assert(accepted == (bytes <= 32 * 1024)); // checks runtime_startup_status_size_rule with check_runtime_startup_status_size in retained_startup_status_only_accepts_the_exact_legacy_envelope
+    let at_limit = runtime_startup_status_size_valid(32_768);
+    let beyond_limit = runtime_startup_status_size_valid(32_769);
+    assert(at_limit);
+    assert(!beyond_limit);
+}
+
 spec fn expected_label(bytes: Seq<u8>) -> bool {
     let bad_end = bytes[0] == b'-' || bytes[bytes.len() - 1] == b'-';
     let bad_byte = exists |i: int| 0 <= i < bytes.len()

@@ -110,6 +110,44 @@ fn snapshot_export_receipt_checks_bound_digest_finality_and_order() {
 }
 
 #[test]
+fn retained_startup_status_only_accepts_the_exact_legacy_envelope() {
+    use cma_runtime_wire::{
+        runtime_failure::WireValueError,
+        runtime_startup_policy::RuntimeStartupPolicyObservation,
+        runtime_status::RuntimeStatusRequest,
+    };
+    use serde_json::json;
+
+    let request = RuntimeStatusRequest {
+        sandbox_id: "sandbox".into(),
+        generation: 12,
+        home_identity: "a".repeat(43),
+    };
+    let mut status = json!({
+        "t": "runtime_status", "sandbox_id": "sandbox", "generation": 12,
+        "home_identity": "a".repeat(43), "boot_id": "b".repeat(32),
+        "installation_ready": true, "credential_ready": true,
+        "restore_pending": false, "agent_processes": 1, "additional_capability": true
+    });
+    let mut bytes = serde_json::to_vec(&status).unwrap();
+    let decode = |input: &[u8]| RuntimeStartupPolicyObservation::decode(input, &request);
+    bytes.resize(32_768, b' ');
+    assert_eq!(decode(&bytes), Ok(None));
+
+    let refusal = WireValueError::Rejected("runtime startup policy observation is invalid".into());
+    bytes.push(b' ');
+    assert_eq!(decode(&bytes), Err(refusal.clone()));
+
+    let duplicate_tag = serde_json::to_string(&status)
+        .unwrap()
+        .replacen(r#""t":"runtime_status""#, r#""t":"runtime_status","t":"runtime_status""#, 1);
+    assert_eq!(decode(duplicate_tag.as_bytes()), Err(refusal.clone()));
+
+    status["t"] = json!("prepared_agent_status");
+    assert_eq!(decode(&serde_json::to_vec(&status).unwrap()), Err(refusal));
+}
+
+#[test]
 fn native_claim_readiness_keeps_all_exact_diagnostics() {
     use NativeClaimGuardReason::*;
     let cases: [(NativeClaimGuardReason, &str); 7] = [

@@ -1,0 +1,5 @@
+--- a/src/runtime_startup_policy/status_bound_spec.rs
++++ b/src/runtime_startup_policy/status_bound_spec.rs
+@@ -4,1 +4,1 @@
+-    bytes < 32_769
++    bytes <= 32_769
