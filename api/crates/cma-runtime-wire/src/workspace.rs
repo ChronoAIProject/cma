@@ -1,9 +1,8 @@
 mod archive;
 mod construction;
+mod encoding;
 #[cfg(verus_keep_ghost)]
-pub use archive::*;
-#[cfg(verus_keep_ghost)]
-pub use construction::*;
+include!("workspace_proofs_spec.rs");
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 #[cfg(verus_keep_ghost)]
@@ -121,35 +120,12 @@ impl WorkspaceRequest {
         construction::seal_workspace(request, digest)
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // formal: core — Stream the proved prepare frame to sha2, then encode its 32 output bytes. | workspace::encoding::encode_prepare
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
-        digest.update(b"chrono.workspace.prepare.v2\0");
-        digest.update(self.clone_depth.to_be_bytes());
-        field(&mut digest, &self.workspace_id);
-        field(&mut digest, &self.name);
-        match &self.source {
-            WorkspaceSource::RepositorySnapshot { url, reference } => {
-                digest.update([3]);
-                field(&mut digest, url);
-                optional_field(&mut digest, reference.as_deref());
-            }
-            WorkspaceSource::PublicRepositorySnapshot { url, commit } => {
-                digest.update([4]);
-                field(&mut digest, url);
-                field(&mut digest, commit);
-            }
-            WorkspaceSource::Clone { url, reference } => {
-                digest.update([1]);
-                field(&mut digest, url);
-                optional_field(&mut digest, reference.as_deref());
-            }
-            WorkspaceSource::Init => digest.update([2]),
-        }
-        if let Some(connection) = &self.repository_connection_id {
-            field(&mut digest, connection);
-        }
-        hex(&digest.finalize())
+        encoding::encode_prepare(self, &mut digest);
+        let bytes: [u8; 32] = digest.finalize().into();
+        crate::byte_sink::hex_digest(&bytes)
     }
 
     // formal: core — Compute the current digest through SHA-256 and compare its exact stored text. | workspace::construction::matches_workspace
@@ -256,24 +232,12 @@ impl WorkspaceSetupRequest {
         construction::seal_setup(request, digest)
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // formal: core — Stream the proved setup frame to sha2, then encode its 32 output bytes. | workspace::encoding::encode_setup
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
-        digest.update(b"chrono.workspace.setup.v2\0");
-        field(&mut digest, &self.workspace_id);
-        field(&mut digest, &self.name);
-        digest.update(self.timeout_seconds.to_be_bytes());
-        digest.update(self.total_timeout_seconds.to_be_bytes());
-        digest.update(self.output_limit_bytes.to_be_bytes());
-        digest.update(
-            u32::try_from(self.commands.len())
-                .unwrap_or(u32::MAX)
-                .to_be_bytes(),
-        );
-        for command in &self.commands {
-            field(&mut digest, command);
-        }
-        hex(&digest.finalize())
+        encoding::encode_setup(self, &mut digest);
+        let bytes: [u8; 32] = digest.finalize().into();
+        crate::byte_sink::hex_digest(&bytes)
     }
 
     // formal: core — Compute the current digest through SHA-256 and compare its exact stored text. | workspace::construction::matches_setup
@@ -318,13 +282,12 @@ impl WorkspaceRemoveRequest {
         construction::seal_remove(request, digest)
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // formal: core — Stream the proved remove frame to sha2, then encode its 32 output bytes. | workspace::encoding::encode_remove
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
-        digest.update(b"chrono.workspace.remove.v1\0");
-        field(&mut digest, &self.workspace_id);
-        field(&mut digest, &self.name);
-        hex(&digest.finalize())
+        encoding::encode_remove(self, &mut digest);
+        let bytes: [u8; 32] = digest.finalize().into();
+        crate::byte_sink::hex_digest(&bytes)
     }
 
     // formal: core — Compute the current digest through SHA-256 and compare its exact stored text. | workspace::construction::matches_remove
@@ -340,34 +303,6 @@ pub struct WorkspaceRemoveReceipt {
     pub operation_id: String,
     pub request_sha256: String,
     pub workspace_id: String,
-}
-
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn field(digest: &mut Sha256, value: &str) {
-    digest.update(u32::try_from(value.len()).unwrap_or(u32::MAX).to_be_bytes());
-    digest.update(value.as_bytes());
-}
-
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn optional_field(digest: &mut Sha256, value: Option<&str>) {
-    match value {
-        Some(value) => {
-            digest.update([1]);
-            field(digest, value);
-        }
-        None => digest.update([0]),
-    }
-}
-
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn hex(bytes: &[u8]) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    let mut encoded = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        encoded.push(char::from(DIGITS[usize::from(byte >> 4)]));
-        encoded.push(char::from(DIGITS[usize::from(byte & 0x0f)]));
-    }
-    encoded
 }
 
 /// Add one independently writable Git worktree.
@@ -401,14 +336,12 @@ impl WorktreeRequest {
         construction::seal_add_worktree(request, digest)
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // formal: core — Stream the proved add_worktree frame to sha2, then encode its 32 output bytes. | workspace::encoding::encode_add_worktree
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
-        digest.update(b"chrono.worktree.add.v1\0");
-        field(&mut digest, &self.workspace);
-        field(&mut digest, &self.name);
-        field(&mut digest, &self.base);
-        hex(&digest.finalize())
+        encoding::encode_add_worktree(self, &mut digest);
+        let bytes: [u8; 32] = digest.finalize().into();
+        crate::byte_sink::hex_digest(&bytes)
     }
 
     // formal: core — Compute the current digest through SHA-256 and compare its exact stored text. | workspace::construction::matches_add_worktree
@@ -445,13 +378,12 @@ impl WorktreeRef {
         construction::seal_remove_worktree(request, digest)
     }
 
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // formal: core — Stream the proved remove_worktree frame to sha2, then encode its 32 output bytes. | workspace::encoding::encode_remove_worktree
     pub fn computed_sha256(&self) -> String {
         let mut digest = Sha256::new();
-        digest.update(b"chrono.worktree.remove.v1\0");
-        field(&mut digest, &self.workspace);
-        field(&mut digest, &self.name);
-        hex(&digest.finalize())
+        encoding::encode_remove_worktree(self, &mut digest);
+        let bytes: [u8; 32] = digest.finalize().into();
+        crate::byte_sink::hex_digest(&bytes)
     }
 
     // formal: core — Compute the current digest through SHA-256 and compare its exact stored text. | workspace::construction::matches_remove_worktree

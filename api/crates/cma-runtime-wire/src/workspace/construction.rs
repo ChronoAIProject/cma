@@ -34,10 +34,7 @@ pub fn workspace_fields(
         workspace_id,
         name,
         source,
-        clone_depth: match depth {
-            Some(value) => value,
-            None => 50,
-        },
+        clone_depth: depth.unwrap_or(50),
         repository_connection_id: None,
     }
 }

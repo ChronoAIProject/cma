@@ -1,3 +1,9 @@
+pub mod collection_decision_proofs {
+    pub use super::decisions::*;
+    pub use super::collection_encoding::*;
+}
+use crate::byte_sink::{be_u64, framed_u64};
+use vstd::utf8::encode_utf8;
 pub mod collection_field_proofs {
     pub use super::collection_fields::{cursor_valid, identifier, valid_operation};
 }
@@ -116,4 +122,25 @@ pub open spec fn observation_wire_size_rule(length: usize) -> bool { length <= 4
 pub open spec fn retain_checked_rule<T>(value: T, checked: bool, result: Option<T>) -> bool { result == if checked { Some(value) } else { None } }
 pub open spec fn accept_page_rule(page: LedgerCandidatePageV1, accepted: &LedgerBindingV1, checked: bool, result: Option<LedgerCandidatePageV1>) -> bool { result == if checked && crate::runtime_ledger_maintenance::ledger_binding_comparison_rule(&page.binding, accepted).is_ok() { Some(page) } else { None } }
 pub open spec fn digest_reference_rule(reference: Seq<char>, hash: Seq<char>, result: bool) -> bool { result == (reference == "sha256:"@ + hash) }
+
+pub open spec fn group_bytes(group: &CollectionGroup) -> Seq<u8> {
+    use crate::runtime_ledger_retirement::{retired_agent_bytes, retired_worktree_bytes};
+    match group {
+        CollectionGroup::Agent { agent_id } => retired_agent_bytes(agent_id@),
+        CollectionGroup::Worktree { workspace, name } => retired_worktree_bytes(workspace@, name@),
+    }
+}
+pub open spec fn encode_group_rule(before: Seq<u8>, after: Seq<u8>, group: &CollectionGroup) -> bool { after =~= before + group_bytes(group) }
+pub open spec fn group_hash_prefix(keys: Seq<String>, count: nat) -> Seq<u8>
+    decreases count
+{
+    if count == 0 { Seq::empty() } else { group_hash_prefix(keys, (count - 1) as nat) + framed_u64(encode_utf8(keys[count - 1]@)) }
+}
+pub open spec fn collection_bytes(request: &CollectionRequest, binding_hash: Seq<char>, keys: Seq<String>) -> Seq<u8> {
+    b"chrono.runtime.ledger.collection.request.v1\0"@ + framed_u64(encode_utf8(request.format@))
+        + framed_u64(encode_utf8(request.operation_id@)) + framed_u64(encode_utf8(request.page_sha256@))
+        + framed_u64(encode_utf8(binding_hash)) + be_u64(request.active_revision) + group_hash_prefix(keys, keys.len())
+}
+pub open spec fn encode_collection_rule(before: Seq<u8>, after: Seq<u8>, request: &CollectionRequest, binding_hash: Seq<char>, keys: Seq<String>) -> bool { after =~= before + collection_bytes(request, binding_hash, keys) }
+pub open spec fn encode_group_hashes_rule(before: Seq<u8>, after: Seq<u8>, keys: Seq<String>) -> bool { after =~= before + group_hash_prefix(keys, keys.len()) }
 }

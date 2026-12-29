@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection.rs
++++ b/src/runtime_ledger_collection.rs
+@@ -563,3 +563,3 @@
+         match (left, right) {
+-            (None, None) => true,
++            (None, None) => false,
+             (Some(left), Some(right)) => left.as_str() == right.as_str(),

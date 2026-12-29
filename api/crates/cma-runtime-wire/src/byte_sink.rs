@@ -121,3 +121,32 @@ pub fn optional_field_u32(sink: &mut impl ByteSink, value: Option<&str>) {
         sink.append(&[0]);
     }
 }
+
+// Rule — Render the digest's 32 bytes as 64 lowercase hexadecimal characters in byte order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hex_digest_rule(bytes@, result@)))]
+pub fn hex_digest(bytes: &[u8; 32]) -> String {
+    let mut encoded = String::new();
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        index <= 32,
+        encoded@ =~= hex_render_prefix(bytes@, index as nat),
+        decreases 32 - index
+    ))]
+    while index < 32 {
+        let byte = bytes[index];
+        encoded.push(hex_digit(byte / 16));
+        encoded.push(hex_digit(byte % 16));
+        index += 1;
+    }
+    encoded
+}
+
+// Rule — Map a nibble to its lowercase hexadecimal character.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => requires value < 16, ensures result == lower_hex_digit(value as int)))]
+pub fn hex_digit(value: u8) -> char {
+    if value < 10 {
+        (b'0' + value) as char
+    } else {
+        (b'a' + value - 10) as char
+    }
+}

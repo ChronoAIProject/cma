@@ -78,4 +78,19 @@ pub open spec fn optional_field_u32_rule(before: Seq<u8>, after: Seq<u8>, value:
     after =~= before + tagged_u32(value)
 }
 
+pub open spec fn lower_hex_digit(value: int) -> char { if value < 10 { (48 + value) as char } else { (87 + value) as char } }
+pub open spec fn hex_pair(bytes: Seq<u8>, text: Seq<char>, index: int) -> bool {
+    text[2 * index] == lower_hex_digit(bytes[index] as int / 16) && text[2 * index + 1] == lower_hex_digit(bytes[index] as int % 16)
+}
+pub open spec fn hex_digest_rule(bytes: Seq<u8>, text: Seq<char>) -> bool {
+    text == hex_render_prefix(bytes, bytes.len())
+}
+pub open spec fn hex_render_prefix(bytes: Seq<u8>, count: nat) -> Seq<char>
+    decreases count
+{
+    if count == 0 { Seq::empty() } else {
+        let value = bytes[count - 1] as int;
+        hex_render_prefix(bytes, (count - 1) as nat) + seq![lower_hex_digit(value / 16), lower_hex_digit(value % 16)]
+    }
+}
 }

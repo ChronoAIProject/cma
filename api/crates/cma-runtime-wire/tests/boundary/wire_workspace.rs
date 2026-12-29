@@ -393,3 +393,81 @@ fn collection_page_and_evidence_refuse_changed_fields() {
     padded_observation.push(b' ');
     assert!(CollectionObservation::decode_for(&padded_observation, &request).is_none());
 }
+
+#[test]
+fn collection_decoders_keep_tag_and_field_refusals() {
+    let agent =
+        serde_json::from_str::<CollectionGroup>(r#"{"kind":"agent","agent_id":"a"}"#).unwrap();
+    let worktree = serde_json::from_str::<CollectionGroup>(
+        r#"{"kind":"worktree","workspace":"w","name":"n"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        agent,
+        CollectionGroup::Agent {
+            agent_id: "a".into()
+        }
+    );
+    assert_eq!(
+        worktree,
+        CollectionGroup::Worktree {
+            workspace: "w".into(),
+            name: "n".into()
+        }
+    );
+    assert_eq!(
+        serde_json::to_string(&worktree).unwrap(),
+        r#"{"kind":"worktree","workspace":"w","name":"n"}"#
+    );
+    for (text, expected) in [
+        (r#"{"kind":"agent"}"#, "missing field `agent_id`"),
+        (
+            r#"{"kind":"agent","agent_id":"a","extra":true}"#,
+            "unknown field `extra`",
+        ),
+        (
+            r#"{"kind":"agent","agent_id":"a","agent_id":"b"}"#,
+            "duplicate field `agent_id`",
+        ),
+        (
+            r#"{"kind":"agent","agent_id":42}"#,
+            "invalid type: integer `42`, expected a string",
+        ),
+        (r#"{"kind":"future"}"#, "unknown variant `future`"),
+    ] {
+        let error = serde_json::from_str::<CollectionGroup>(text)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains(expected), "{error}");
+    }
+    let binding = binding();
+    let request = CollectionRequest {
+        format: "runtime-ledger-authority-request-v1".into(),
+        operation_id: "00000000-0000-0000-0000-000000000002".into(),
+        binding,
+        active_revision: 13,
+        page_sha256: "1".repeat(64),
+        groups: vec![agent],
+    };
+    let canonical = serde_json::to_string(&request).unwrap();
+    assert!(CollectionRequest::decode(canonical.as_bytes()).is_some());
+    let duplicate = canonical.replacen('{', "{\"active_revision\":13,", 1);
+    let error = serde_json::from_str::<CollectionRequest>(&duplicate)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("duplicate field `active_revision`"),
+        "{error}"
+    );
+    let unknown = canonical.replacen('{', "{\"extra\":true,", 1);
+    let error = serde_json::from_str::<CollectionRequest>(&unknown)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("unknown field `extra`"), "{error}");
+    let mut missing = serde_json::to_value(request).unwrap();
+    missing.as_object_mut().unwrap().remove("active_revision");
+    let error = serde_json::from_value::<CollectionRequest>(missing)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("missing field `active_revision`"), "{error}");
+}

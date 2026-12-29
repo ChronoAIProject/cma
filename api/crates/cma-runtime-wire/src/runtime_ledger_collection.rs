@@ -1,18 +1,18 @@
 //! Bounded collector observations. Wire data never grants effect authority.
-#[cfg(not(verus_keep_ghost))]
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
 mod collection_fields;
+mod collection_wire;
 use collection_fields::{cursor_valid, identifier, valid_operation};
 #[cfg(verus_keep_ghost)]
 include!("runtime_ledger_collection_spec.rs");
 
+use crate::byte_sink::{append_u64, field_u64, ByteSink};
 use crate::runtime_ledger_maintenance::{valid_sha256, LedgerBindingV1};
-use crate::runtime_ledger_retirement::{ledger_retired_agent_key, ledger_retired_worktree_key};
+use crate::runtime_ledger_retirement::{encode_retired_agent, encode_retired_worktree};
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const COLLECTION_FORMAT: &str = "runtime-ledger-authority-request-v1";
@@ -29,23 +29,17 @@ pub const MAX_COLLECTION_OBSERVATION_BYTES: usize = 4 * 1024 * 1024;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(
-    not(verus_keep_ghost),
-    serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)
-)]
 pub enum CollectionGroup {
     Agent { agent_id: String },
     Worktree { workspace: String, name: String },
 }
 
 impl CollectionGroup {
-    // formal: blocked — Select the key framing matching the exact Agent or Worktree variant. | wire encoding | Tag dispatch and exact digest input framing are unproved.
+    // formal: core — Hash the exact group variant frame through sha2. | runtime_ledger_collection::collection_encoding::encode_group_key
     pub fn key(&self) -> String {
-        match self {
-            Self::Agent { agent_id } => ledger_retired_agent_key(agent_id),
-            Self::Worktree { workspace, name } => ledger_retired_worktree_key(workspace, name),
-        }
+        let mut hash = Sha256::new();
+        collection_encoding::encode_group_key(self, &mut hash);
+        crate::byte_sink::hex_digest(&hash.finalize().into())
     }
 
     // Rule — Validate every identifier of the selected group.
@@ -64,8 +58,6 @@ impl CollectionGroup {
 /// cursor; an empty group vector is not itself the end-of-inventory marker.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct LedgerCandidatePageV1 {
     pub format: String,
     pub binding: LedgerBindingV1,
@@ -78,7 +70,6 @@ pub struct LedgerCandidatePageV1 {
 
 impl LedgerCandidatePageV1 {
     // formal: core — Reject over-limit lengths before serde_json::from_slice; retain only a validated decoded record. | runtime_ledger_collection::decisions::retain_if
-    #[cfg(not(verus_keep_ghost))]
     pub fn decode_for(bytes: &[u8], accepted: &LedgerBindingV1) -> Option<Self> {
         if !candidate_wire_size(bytes.len()) {
             return None;
@@ -89,7 +80,6 @@ impl LedgerCandidatePageV1 {
     }
 
     // formal: core — Check the proved page fields and group validity before applying the JSON serialization size boundary. | runtime_ledger_collection::decisions::page_fields_valid
-    #[cfg(not(verus_keep_ghost))]
     pub fn validate(&self) -> bool {
         page_fields_valid(self)
             && groups_valid(&self.groups)
@@ -99,8 +89,6 @@ impl LedgerCandidatePageV1 {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct CollectionRequest {
     pub format: String,
     /// Independent of the worker claim; retries retain this exact identity.
@@ -113,7 +101,6 @@ pub struct CollectionRequest {
 
 impl CollectionRequest {
     // formal: core — Reject over-limit lengths before serde_json::from_slice; retain only a validated decoded record. | runtime_ledger_collection::decisions::retain_if
-    #[cfg(not(verus_keep_ghost))]
     pub fn decode(bytes: &[u8]) -> Option<Self> {
         if !request_wire_size(bytes.len()) {
             return None;
@@ -124,7 +111,6 @@ impl CollectionRequest {
     }
 
     // formal: core — Check the proved request fields and group validity before applying the JSON serialization size boundary. | runtime_ledger_collection::decisions::request_fields_valid
-    #[cfg(not(verus_keep_ghost))]
     pub fn validate(&self) -> bool {
         request_fields_valid(self)
             && groups_valid(&self.groups)
@@ -133,7 +119,6 @@ impl CollectionRequest {
 
     /// Verify the original candidate bytes and the independently accepted binding.
     // formal: core — Validate the request and accepted binding, decode the page, hash its original bytes and check the proved page match. | runtime_ledger_collection::decisions::page_matches
-    #[cfg(not(verus_keep_ghost))]
     pub fn matches_page(&self, bytes: &[u8], accepted: &LedgerBindingV1) -> bool {
         if !self.validate() || self.binding.validate_for(accepted).is_err() {
             return false;
@@ -141,40 +126,30 @@ impl CollectionRequest {
         let Some(page) = LedgerCandidatePageV1::decode_for(bytes, accepted) else {
             return false;
         };
-        page_matches(self, &page, &format!("{:x}", Sha256::digest(bytes)))
+        page_matches(
+            self,
+            &page,
+            &crate::byte_sink::hex_digest(&Sha256::digest(bytes).into()),
+        )
     }
 
     /// Structured request identity is domain separated and length prefixed.
     /// Exact original observation bytes use a separate byte fingerprint.
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-    #[cfg(not(verus_keep_ghost))]
+    // formal: core — Validate the request, compute its binding and group digests using sha2, then hash the proved request frame. | runtime_ledger_collection::collection_encoding::encode_collection
     pub fn fingerprint(&self) -> Option<String> {
         if !self.validate() {
             return None;
         }
         let mut hash = Sha256::new();
-        hash.update(b"chrono.runtime.ledger.collection.request.v1\0");
         let binding = self.binding.binding_sha256().ok()?;
-        for bytes in [
-            self.format.as_bytes(),
-            self.operation_id.as_bytes(),
-            self.page_sha256.as_bytes(),
-            binding.as_bytes(),
-        ] {
-            field(&mut hash, bytes);
-        }
-        hash.update(self.active_revision.to_be_bytes());
-        for group in &self.groups {
-            field(&mut hash, group.key().as_bytes());
-        }
-        Some(format!("{:x}", hash.finalize()))
+        let keys: Vec<String> = self.groups.iter().map(CollectionGroup::key).collect();
+        collection_encoding::encode_collection(self, &binding, &keys, &mut hash);
+        Some(crate::byte_sink::hex_digest(&hash.finalize().into()))
     }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum LedgerGroupDecisionV1 {
     SettledDeleted,
     RetainLive,
@@ -183,8 +158,6 @@ pub enum LedgerGroupDecisionV1 {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct LedgerResourceRevisionV1 {
     pub resource_sha256: String,
     pub revision: u64,
@@ -193,8 +166,6 @@ pub struct LedgerResourceRevisionV1 {
 /// This is deliberately distinct from the old whole-hierarchy snapshot.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct LedgerGroupAuthorityV1 {
     pub format: String,
     pub binding: LedgerBindingV1,
@@ -211,8 +182,6 @@ pub struct LedgerGroupAuthorityV1 {
 /// incoming artifact and call the new encoding the original evidence.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct LedgerGroupEvidenceV1 {
     pub format: String,
     pub request_sha256: String,
@@ -227,8 +196,6 @@ pub struct LedgerGroupEvidenceV1 {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct CollectionObservation {
     pub format: String,
     pub request_sha256: String,
@@ -240,7 +207,6 @@ pub struct CollectionObservation {
 
 impl CollectionObservation {
     // formal: core — Reject over-limit lengths before serde_json::from_slice; retain only a validated decoded record. | runtime_ledger_collection::decisions::retain_if
-    #[cfg(not(verus_keep_ghost))]
     pub fn decode_for(bytes: &[u8], request: &CollectionRequest) -> Option<Self> {
         if !observation_wire_size(bytes.len()) {
             return None;
@@ -251,7 +217,6 @@ impl CollectionObservation {
     }
 
     // formal: core — Check the proved batch and evidence field rules, with SHA-256, serde_json, and time RFC3339 observations. | runtime_ledger_collection::decisions::evidence_fields_valid
-    #[cfg(not(verus_keep_ghost))]
     pub fn validate_for(&self, request: &CollectionRequest) -> bool {
         let Some(request_hash) = request.fingerprint() else {
             return false;
@@ -273,7 +238,7 @@ impl CollectionObservation {
                     else {
                         return false;
                     };
-                    let hash = format!("{:x}", Sha256::digest(bytes));
+                    let hash = crate::byte_sink::hex_digest(&Sha256::digest(bytes).into());
                     evidence_fields_valid(
                         authority,
                         &evidence,
@@ -429,16 +394,31 @@ mod decisions {
         decreases left.len() - i
     ))]
         while i < left.len() {
-            if left[i].revision != right[i].revision
-                || left[i].resource_sha256.as_str() != right[i].resource_sha256.as_str()
-            {
-                #[cfg(verus_keep_ghost)]
-                proof! { assert(!revision_pair_equal(left@, right@, i as int)); }
+            if !same_revision_pair_at(left, right, i) {
                 return false;
             }
             i += 1;
         }
         true
+    }
+
+    // Rule — Compare the exact two revisions at the selected valid index.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => requires index < left.len(), index < right.len(), ensures result == revision_pair_equal(left@, right@, index as int)))]
+    pub fn same_revision_pair_at(
+        left: &[LedgerResourceRevisionV1],
+        right: &[LedgerResourceRevisionV1],
+        index: usize,
+    ) -> bool {
+        left[index].revision == right[index].revision
+            && left[index].resource_sha256.as_str() == right[index].resource_sha256.as_str()
+    }
+
+    // Rule — Compare the byte identities of the adjacent revisions in strict ascending order.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => requires 0 < index < revisions.len(), ensures result == revisions_ascending_at(revisions@, index as int)))]
+    pub fn ascending_revision_pair(revisions: &[LedgerResourceRevisionV1], index: usize) -> bool {
+        let previous = revisions[index - 1].resource_sha256.as_str();
+        let current = revisions[index].resource_sha256.as_str();
+        byte_order(previous.as_bytes(), current.as_bytes())
     }
 
     // Rule — Use the exact textual sha256 reference prefix followed by the supplied digest.
@@ -519,10 +499,9 @@ mod decisions {
         decreases keys.len() - index
     ))]
         while index < keys.len() {
-            if !byte_order(
-                keys[index - 1].as_str().as_bytes(),
-                keys[index].as_str().as_bytes(),
-            ) {
+            let previous = keys[index - 1].as_str();
+            let current = keys[index].as_str();
+            if !byte_order(previous.as_bytes(), current.as_bytes()) {
                 return false;
             }
             index += 1;
@@ -570,14 +549,7 @@ mod decisions {
             if item.revision == 0 || !valid_sha256(item.resource_sha256.as_str()) {
                 return false;
             }
-            if index > 0
-                && !byte_order(
-                    revisions[index - 1].resource_sha256.as_str().as_bytes(),
-                    item.resource_sha256.as_str().as_bytes(),
-                )
-            {
-                #[cfg(verus_keep_ghost)]
-                proof! { assert(!revisions_ascending_at(revisions@, index as int)); }
+            if index > 0 && !ascending_revision_pair(revisions, index) {
                 return false;
             }
             index += 1;
@@ -596,15 +568,53 @@ mod decisions {
     }
 }
 
-#[cfg(not(verus_keep_ghost))]
 use decisions::*;
-#[cfg(verus_keep_ghost)]
-pub use decisions::*;
 
-// formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
-fn field(hash: &mut Sha256, bytes: &[u8]) {
-    hash.update((bytes.len() as u64).to_be_bytes());
-    hash.update(bytes);
+mod collection_encoding {
+    use super::*;
+
+    // Rule — Dispatch to the exact Agent or Worktree retirement key frame.
+    #[cfg_attr(verus_keep_ghost, verus_spec(ensures encode_group_rule(old(sink).written(), final(sink).written(), group)))]
+    pub fn encode_group_key(group: &CollectionGroup, sink: &mut impl ByteSink) {
+        match group {
+            CollectionGroup::Agent { agent_id } => encode_retired_agent(agent_id.as_str(), sink),
+            CollectionGroup::Worktree { workspace, name } => {
+                encode_retired_worktree(workspace.as_str(), name.as_str(), sink)
+            }
+        }
+    }
+
+    // Rule — Write the request format, operation, original page digest, binding digest, revision and group digests in the retained order.
+    #[cfg_attr(verus_keep_ghost, verus_spec(ensures encode_collection_rule(old(sink).written(), final(sink).written(), request, binding_hash@, keys@)))]
+    pub fn encode_collection(
+        request: &CollectionRequest,
+        binding_hash: &str,
+        keys: &[String],
+        sink: &mut impl ByteSink,
+    ) {
+        sink.append(b"chrono.runtime.ledger.collection.request.v1\0");
+        field_u64(sink, request.format.as_str());
+        field_u64(sink, request.operation_id.as_str());
+        field_u64(sink, request.page_sha256.as_str());
+        field_u64(sink, binding_hash);
+        append_u64(sink, request.active_revision);
+        encode_group_hashes(keys, sink);
+    }
+
+    // Rule — Append each group digest as its original length-prefixed string, preserving group order.
+    #[cfg_attr(verus_keep_ghost, verus_spec(ensures encode_group_hashes_rule(old(sink).written(), final(sink).written(), keys@)))]
+    pub fn encode_group_hashes(keys: &[String], sink: &mut impl ByteSink) {
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+            index <= keys.len(),
+            sink.written() == old(sink).written() + group_hash_prefix(keys@, index as nat),
+            decreases keys.len() - index
+        ))]
+        while index < keys.len() {
+            field_u64(sink, keys[index].as_str());
+            index += 1;
+        }
+    }
 }
 
 #[cfg(test)]
