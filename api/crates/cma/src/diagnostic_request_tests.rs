@@ -4,6 +4,9 @@ use http_body_util::BodyExt;
 use layer2_core::diagnostic_context::DiagnosticContext;
 use tower::ServiceExt;
 
+#[path = "diagnostic_request_tests/telemetry_pins.rs"]
+mod telemetry_pins;
+
 async fn streaming() -> Body {
     let initial = DiagnosticContext::current();
     Body::from_stream(futures_util::stream::once(async move {
