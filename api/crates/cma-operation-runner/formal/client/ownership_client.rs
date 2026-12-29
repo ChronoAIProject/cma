@@ -94,4 +94,20 @@ pub fn check_acquisition_identity(owner: OwnerIdentity<'_>, received: OwnerIdent
     assert(matched ==> received.protocol == owner.protocol && received.epoch > 0);
 }
 
+pub fn check_owner_renewal_gate<Deadline>(member: RenewalMemberState, deadline: Option<Deadline>) {
+    let expired_member = owner_renewal_gate(RenewalMemberState::Unavailable, Some(19u64));
+    assert(expired_member is Refuse); // checks owner_renewal_gate_result with check_owner_renewal_gate in ownership::renewal_gate_keeps_the_sampled_deadline_and_distinguishes_drain
+    let serving = owner_renewal_gate(RenewalMemberState::Serving { obsolete: false }, Some(19u64));
+    assert(serving == OwnerRenewalGate::Proceed(19u64));
+    let stop = owner_renewal_gate(
+        RenewalMemberState::Draining { planned_legacy_stop: true, obsolete: false },
+        Some(19u64),
+    );
+    assert(stop is Skip);
+    let decision = owner_renewal_gate(member, deadline);
+    assert(decision matches OwnerRenewalGate::Proceed(until) ==> deadline == Some(until));
+    assert(decision is Proceed ==> member matches RenewalMemberState::Serving { obsolete: false });
+    assert(member is Unavailable ==> decision is Refuse);
+}
+
 }

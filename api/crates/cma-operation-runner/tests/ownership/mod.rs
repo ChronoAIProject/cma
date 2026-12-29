@@ -1,7 +1,7 @@
 use cma_operation_runner::ownership::{
-    acquisition_identity_matches, admits_transport_observation, local_renewal, renewal_admission,
-    renewal_lifetime_ms, renewal_receipt, same_owner, LocalRenewal, OwnerIdentity,
-    RenewalAdmission, RenewalReceipt,
+    acquisition_identity_matches, admits_transport_observation, local_renewal, owner_renewal_gate,
+    renewal_admission, renewal_lifetime_ms, renewal_receipt, same_owner, LocalRenewal,
+    OwnerIdentity, OwnerRenewalGate, RenewalAdmission, RenewalMemberState, RenewalReceipt,
 };
 
 #[test]
@@ -142,4 +142,42 @@ fn acquisition_requires_exact_identity_and_nonzero_epoch() {
             ..received
         },
     ));
+}
+
+#[test]
+fn renewal_gate_keeps_the_sampled_deadline_and_distinguishes_drain() {
+    use OwnerRenewalGate::{Proceed, Refuse, Skip};
+    use RenewalMemberState::{Draining, Serving, Unavailable};
+
+    let deadline = Some(19);
+    assert_eq!(owner_renewal_gate(Unavailable, deadline), Refuse);
+    assert_eq!(
+        owner_renewal_gate(Serving { obsolete: false }, deadline),
+        Proceed(19)
+    );
+    assert_eq!(
+        owner_renewal_gate::<u64>(Serving { obsolete: false }, None),
+        Refuse
+    );
+    assert_eq!(
+        owner_renewal_gate::<u64>(Serving { obsolete: true }, None),
+        Skip
+    );
+
+    let scheduled = Draining {
+        planned_legacy_stop: true,
+        obsolete: false,
+    };
+    assert_eq!(owner_renewal_gate(scheduled, deadline), Skip);
+    assert_eq!(owner_renewal_gate::<u64>(scheduled, None), Refuse);
+    let settled = Draining {
+        planned_legacy_stop: true,
+        obsolete: true,
+    };
+    assert_eq!(owner_renewal_gate::<u64>(settled, None), Skip);
+    let unscheduled = Draining {
+        planned_legacy_stop: false,
+        obsolete: true,
+    };
+    assert_eq!(owner_renewal_gate(unscheduled, deadline), Refuse);
 }

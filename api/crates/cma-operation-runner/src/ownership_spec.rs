@@ -57,4 +57,17 @@ pub open spec fn acquisition_identity_result(
         == (agent_id@, instance_id@, protocol) && received.epoch != 0)
 }
 
+pub open spec fn owner_renewal_gate_result<Deadline>(
+    member: RenewalMemberState, deadline: Option<Deadline>, result: OwnerRenewalGate<Deadline>,
+) -> bool {
+    let skipped = (member matches RenewalMemberState::Draining { planned_legacy_stop: true, obsolete }
+        && (deadline is Some || obsolete))
+        || (member matches RenewalMemberState::Serving { obsolete: true });
+    let granted = member matches RenewalMemberState::Serving { obsolete: false } && deadline is Some;
+    &&& (result is Skip <==> skipped)
+    &&& (result is Proceed <==> granted)
+    &&& (result is Refuse <==> !skipped && !granted)
+    &&& (result matches OwnerRenewalGate::Proceed(until) ==> deadline == Some(until))
+}
+
 }

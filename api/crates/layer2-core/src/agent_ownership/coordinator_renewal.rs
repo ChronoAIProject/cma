@@ -1,5 +1,6 @@
 use super::super::authority::ReceiverCancellation;
 use super::*;
+use cma_operation_runner::ownership::{owner_renewal_gate, OwnerRenewalGate, RenewalMemberState};
 
 #[cfg(test)]
 type BeforeRenewalDeadline = Box<dyn Fn(&Authority, &'static str) + Send>;
@@ -193,6 +194,7 @@ impl OwnershipCoordinator {
         self.owner_deadline_under_member_lock(authority, stage, *member)
     }
 
+    // formal: blocked — Keep the two Tokio clock samples and the lazy watch reads under the member lock. | renewal_gate_preserves_planned_stop_and_member_expiry_order
     fn owner_deadline_under_member_lock(
         &self,
         authority: &Authority,
@@ -207,20 +209,26 @@ impl OwnershipCoordinator {
         let deadline = authority
             .established_deadline()
             .filter(|until| *until > Instant::now());
-        let stale = || self.maintenance_error(stage, Some(authority), OwnershipError::Stale);
-        if *self.failed.borrow() || Instant::now() >= member {
-            return Err(stale());
-        }
-        if self.is_draining() {
-            if self.planned_legacy_stop() && (deadline.is_some() || renewal_obsolete(authority)) {
-                return Ok(None);
+        let membership = if *self.failed.borrow() || Instant::now() >= member {
+            RenewalMemberState::Unavailable
+        } else if self.is_draining() {
+            let planned_legacy_stop = self.planned_legacy_stop();
+            RenewalMemberState::Draining {
+                planned_legacy_stop,
+                obsolete: planned_legacy_stop && deadline.is_none() && renewal_obsolete(authority),
             }
-            return Err(stale());
+        } else {
+            RenewalMemberState::Serving {
+                obsolete: renewal_obsolete(authority),
+            }
+        };
+        match owner_renewal_gate(membership, deadline) {
+            OwnerRenewalGate::Proceed(until) => Ok(Some(until)),
+            OwnerRenewalGate::Skip => Ok(None),
+            OwnerRenewalGate::Refuse => {
+                Err(self.maintenance_error(stage, Some(authority), OwnershipError::Stale))
+            }
         }
-        if renewal_obsolete(authority) {
-            return Ok(None);
-        }
-        deadline.map(Some).ok_or_else(stale)
     }
 
     pub(super) fn contain_unavailable_renewal(

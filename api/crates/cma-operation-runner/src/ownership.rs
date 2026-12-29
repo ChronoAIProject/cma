@@ -134,3 +134,52 @@ pub fn acquisition_identity_matches(
         && received.protocol == protocol
         && received.epoch > 0
 }
+
+/// Membership and owner observations taken during the final renewal check.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RenewalMemberState {
+    Unavailable,
+    Draining {
+        planned_legacy_stop: bool,
+        obsolete: bool,
+    },
+    Serving {
+        obsolete: bool,
+    },
+}
+
+/// Admission to a renewal under the originally sampled owner deadline.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnerRenewalGate<Deadline> {
+    Refuse,
+    Skip,
+    Proceed(Deadline),
+}
+
+// Rule — Membership failure refuses. A planned legacy drain may skip a live or obsolete owner. A serving member skips obsolete owners and otherwise needs a live sampled deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_renewal_gate_result(member, deadline, result)))]
+pub fn owner_renewal_gate<Deadline>(
+    member: RenewalMemberState,
+    deadline: Option<Deadline>,
+) -> OwnerRenewalGate<Deadline> {
+    match member {
+        RenewalMemberState::Unavailable => OwnerRenewalGate::Refuse,
+        RenewalMemberState::Draining {
+            planned_legacy_stop,
+            obsolete,
+        } => {
+            if planned_legacy_stop && (deadline.is_some() || obsolete) {
+                OwnerRenewalGate::Skip
+            } else {
+                OwnerRenewalGate::Refuse
+            }
+        }
+        RenewalMemberState::Serving { obsolete: true } => OwnerRenewalGate::Skip,
+        RenewalMemberState::Serving { obsolete: false } => match deadline {
+            Some(until) => OwnerRenewalGate::Proceed(until),
+            None => OwnerRenewalGate::Refuse,
+        },
+    }
+}
