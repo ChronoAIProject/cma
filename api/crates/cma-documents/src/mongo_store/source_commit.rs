@@ -41,7 +41,7 @@ pub(super) async fn publish(
     tokio::time::timeout(IO, publication.run(store))
         .await
         .map_err(|_| {
-            tracing::warn!("document source publication reached its transaction deadline");
+            tracing::warn!(target: "cma::document_artifacts::source_commit", "document source publication reached its transaction deadline");
             DocumentError::Unavailable
         })?
 }
@@ -162,7 +162,7 @@ impl Publication<'_> {
                 Ok(true) => {}
                 result => {
                     if store.hooks.abort_guarded(&mut session).await.is_err() {
-                        tracing::warn!("document source publication abort was not acknowledged");
+                        tracing::warn!(target: "cma::document_artifacts::source_commit", "document source publication abort was not acknowledged");
                     }
                     match result {
                         Ok(applied) => return Ok(applied),
@@ -178,14 +178,14 @@ impl Publication<'_> {
                 CommitOutcome::Committed => return Ok(true),
                 CommitOutcome::Retry(_) => continue,
                 CommitOutcome::Unknown(_) => {
-                    tracing::debug!("reconciling an uncertain document source publication");
+                    tracing::debug!(target: "cma::document_artifacts::source_commit", "reconciling an uncertain document source publication");
                     let time = session.operation_time().ok_or(DocumentError::Unavailable)?;
                     return self.reconcile(&store.rows, &ledger, time).await;
                 }
                 CommitOutcome::Failed(_) => return Err(DocumentError::Unavailable),
             }
         }
-        tracing::warn!("document source publication exhausted transaction retries");
+        tracing::warn!(target: "cma::document_artifacts::source_commit", "document source publication exhausted transaction retries");
         Err(DocumentError::Unavailable)
     }
 

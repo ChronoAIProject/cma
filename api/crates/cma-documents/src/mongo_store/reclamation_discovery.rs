@@ -136,7 +136,7 @@ impl ReclamationStore {
             "$setOnInsert":{"document_schema_version":1_i64,"kind":"reclamation_repair","row_key":key,"lane":lane.label(),"first_seen_at":now,"storage_namespace_sha256":&self.namespace},
             "$set":{"last_error":error.to_string()},"$max":{"last_seen_at":now},"$inc":{"attempts":1_i64},
         }).upsert(true).await.map_err(quota::unavailable)?;
-        tracing::warn!(lane=lane.label(), error=%error, "document reclamation retained an unresolved ledger row");
+        tracing::warn!(target: "cma::document_artifacts::reclamation_discovery", lane=lane.label(), error=%error, "document reclamation retained an unresolved ledger row");
         Ok(())
     }
 

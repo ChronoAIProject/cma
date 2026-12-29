@@ -242,7 +242,7 @@ impl StorageDocuments {
                 if self.config.resilience_enabled {
                     metrics::counter!("cma_document_storage_receipt_mismatch_total", "field" => field)
                         .increment(1);
-                    tracing::warn!(parent: None, field, "document storage receipt mismatch");
+                    tracing::warn!(target: "cma::document_storage", parent: None, field, "document storage receipt mismatch");
                 }
             }
         }

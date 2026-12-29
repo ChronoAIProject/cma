@@ -67,8 +67,8 @@ impl ReclamationWorker {
                 _ = signalled(shutdown.clone()) => break,
                 result = tokio::time::timeout(SLICE, self.run_effects(DateTime::now())) => match result {
                     Ok(Ok(())) => {}
-                    Ok(Err(error)) => tracing::warn!(%error, "document reclamation pass stopped"),
-                    Err(_) => tracing::warn!("document reclamation pass reached its time budget"),
+                    Ok(Err(error)) => tracing::warn!(target: "cma::document_artifacts::reclamation_worker", %error, "document reclamation pass stopped"),
+                    Err(_) => tracing::warn!(target: "cma::document_artifacts::reclamation_worker", "document reclamation pass reached its time budget"),
                 }
             }
         }
@@ -119,7 +119,7 @@ impl ReclamationWorker {
         {
             Ok(confirmation) => self.store.settle(&claim, confirmation).await?,
             Err(error) => {
-                tracing::warn!(generation = claim.generation, error = %error,
+                tracing::warn!(target: "cma::document_artifacts::reclamation_worker", generation = claim.generation, error = %error,
                     "document storage confirmation is unresolved");
                 if let Some(delay) = error.retry_after {
                     self.retry_at = Instant::now() + delay;
@@ -147,8 +147,8 @@ async fn discover<F: Future<Output = ()>>(
             _ = signalled(shutdown.clone()) => break,
             result = tokio::time::timeout(DISCOVERY_SLICE, store.discover_page(DateTime::now())) => match result {
                 Ok(Ok(())) => {}
-                Ok(Err(error)) => tracing::warn!(%error, "document reclamation discovery pass stopped"),
-                Err(_) => tracing::warn!("document reclamation discovery pass reached its time budget"),
+                Ok(Err(error)) => tracing::warn!(target: "cma::document_artifacts::reclamation_worker", %error, "document reclamation discovery pass stopped"),
+                Err(_) => tracing::warn!(target: "cma::document_artifacts::reclamation_worker", "document reclamation discovery pass reached its time budget"),
             }
         }
     }

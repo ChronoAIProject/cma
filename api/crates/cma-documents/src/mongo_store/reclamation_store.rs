@@ -279,7 +279,7 @@ impl ReclamationStore {
                         .await
                         .is_err()
                     {
-                        tracing::warn!(
+                        tracing::warn!(target: "cma::document_artifacts::reclamation_store",
                             "document reclamation transaction abort was not acknowledged"
                         );
                     }

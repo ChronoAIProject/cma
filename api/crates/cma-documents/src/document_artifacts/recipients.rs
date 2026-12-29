@@ -51,7 +51,7 @@ impl DocumentService {
                 Ok(names) => names,
                 Err(_) => {
                     // The owner can still identify and revoke grants during a directory outage.
-                    tracing::warn!("document share display names unavailable");
+                    tracing::warn!(target: "layer2_core::document_artifacts::recipients", "document share display names unavailable");
                     Default::default()
                 }
             }
@@ -150,6 +150,6 @@ fn valid_recipient(caller: &Caller, subject: &str) -> bool {
 
 // formal: blocked — Translate directory failures into a typed refusal.
 fn directory_error(_: StoreError) -> DocumentError {
-    tracing::warn!("document share recipient lookup failed");
+    tracing::warn!(target: "layer2_core::document_artifacts::recipients", "document share recipient lookup failed");
     DocumentError::RecipientDirectoryUnavailable
 }
