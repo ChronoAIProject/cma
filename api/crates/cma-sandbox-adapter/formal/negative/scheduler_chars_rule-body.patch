@@ -1,7 +1,8 @@
 --- a/src/scheduling/parse.rs
 +++ b/src/scheduling/parse.rs
-@@ -79,3 +79,3 @@
+@@ -79,2 +79,5 @@
          let Some(ch) = chars.next() else {
--            return result;
-+            return Vec::new();
-         };
++            if text.is_empty() {
++                result.push('x');
++            }
+             return result;

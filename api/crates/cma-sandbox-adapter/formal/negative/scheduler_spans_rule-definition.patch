@@ -1,0 +1,7 @@
+--- a/src/scheduling/parse_spec.rs
++++ b/src/scheduling/parse_spec.rs
+@@ -160,3 +160,3 @@
+ ) -> bool {
+-    spans.len() > 0 && scheduler_spans_shape(chars, marker, colon, spans)
++    spans.len() == 0 || scheduler_spans_shape(chars, marker, colon, spans)
+ }

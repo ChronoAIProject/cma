@@ -1,7 +1,7 @@
 --- a/src/scheduling/parse.rs
 +++ b/src/scheduling/parse.rs
-@@ -100,3 +100,3 @@
-     for index in 0..marker.len() {
--        if text[offset + index] != marker[index] {
-+        if text[offset + index] == marker[index] {
-             return false;
+@@ -104,3 +104,3 @@
+     }
+-    true
++    offset != 0
+ }
