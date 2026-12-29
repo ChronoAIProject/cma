@@ -215,3 +215,54 @@ fn media_upload_replay_requires_every_intent_field() {
         );
     }
 }
+
+#[test]
+fn media_source_requires_a_live_window_and_revisioned_binding_parent() {
+    use cma_conversation_service::media_continuations::{
+        parent_source_is_valid, source_window_is_current,
+    };
+
+    assert!(source_window_is_current(64, 63, None));
+    assert!(source_window_is_current(64, 63, Some(1)));
+    assert!(!source_window_is_current(63, 63, Some(1)));
+    assert!(!source_window_is_current(64, 63, Some(0)));
+    assert!(!source_window_is_current(-1, 0, None));
+    assert!(!source_window_is_current(i64::MAX, u64::MAX, Some(1)));
+    assert!(parent_source_is_valid(
+        false,
+        true,
+        Some(1),
+        b"binding:channel"
+    ));
+    assert!(parent_source_is_valid(false, true, Some(1), b"binding:"));
+    assert!(!parent_source_is_valid(
+        true,
+        true,
+        Some(1),
+        b"binding:channel"
+    ));
+    assert!(!parent_source_is_valid(
+        false,
+        false,
+        Some(1),
+        b"binding:channel"
+    ));
+    assert!(!parent_source_is_valid(
+        false,
+        true,
+        None,
+        b"binding:channel"
+    ));
+    assert!(!parent_source_is_valid(
+        false,
+        true,
+        Some(0),
+        b"binding:channel"
+    ));
+    assert!(!parent_source_is_valid(
+        false,
+        true,
+        Some(1),
+        b"bindingchannel"
+    ));
+}

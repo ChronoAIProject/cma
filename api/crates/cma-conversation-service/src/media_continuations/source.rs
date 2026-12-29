@@ -1,6 +1,6 @@
 use super::protocol::{sha256, MediaArtifactClaim};
 use super::MediaError as Error;
-use super::{MediaContinuations, MediaUploadRecord};
+use super::{source_window_is_current, MediaContinuations, MediaUploadRecord};
 use layer2_core::sandbox::agent_io::{
     AdmissionReceipt, AgentCommand, AgentCommandEnvelope, AgentContent, CommandAuthorizationError,
     CommandSourceGuard,
@@ -27,7 +27,7 @@ impl MediaContinuations {
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| Error::Unavailable)?
             .as_secs();
-        if expiry <= 0 || expiry as u64 <= now || generation == Some(0) {
+        if !source_window_is_current(expiry, now, generation) {
             return Err(Error::Forbidden);
         }
         let event = parent.command.external_event().ok_or(Error::Forbidden)?;

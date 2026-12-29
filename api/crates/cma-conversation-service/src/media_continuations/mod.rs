@@ -1,4 +1,5 @@
 //! Exact Gateway media artifacts delivered to an already admitted Agent event.
+mod media_source_policy;
 mod model;
 mod parent;
 pub mod protocol;
@@ -13,6 +14,8 @@ use layer2_core::{
         agent_io::{AgentCommandAuthorizer, AgentCommandService, AgentCommandStore},
     },
 };
+#[doc(hidden)]
+pub use media_source_policy::{parent_source_is_valid, source_window_is_current};
 pub use model::{MediaUploadRecord, MediaUploadStore};
 use std::sync::Arc;
 pub use upload::MediaUpload;

@@ -1,3 +1,4 @@
+mod media_source_policy;
 mod upload_intent;
 
 use cma_conversation_service::retry_after_invalidation;

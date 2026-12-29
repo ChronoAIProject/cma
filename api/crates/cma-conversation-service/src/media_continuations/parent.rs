@@ -1,4 +1,6 @@
-use super::{MediaCaller, MediaContinuations, MediaError as Error, MediaPath};
+use super::{
+    parent_source_is_valid, MediaCaller, MediaContinuations, MediaError as Error, MediaPath,
+};
 use layer2_core::{
     resource_access::{
         AccessPurpose, AuthorizedResource, CredentialSource, ResourceCapability, ResourceTarget,
@@ -55,13 +57,15 @@ impl MediaContinuations {
             .map_err(|_| Error::Forbidden)?;
         Ok((parent, authorized))
     }
+    // formal: core — Validate the legacy envelope before checking its binding event eligibility. | media_continuations::media_source_policy::parent_source_is_valid
     pub(super) fn validate_parent(&self, parent: &AgentCommandEnvelope) -> Result<(), Error> {
         parent.validate_integrity().map_err(|_| Error::Forbidden)?;
-        if parent.continuation.is_some()
-            || parent.command.external_event().is_none()
-            || parent.authorization.grant_revision.is_none_or(|v| v == 0)
-            || !parent.authorization.authority_id.starts_with("binding:")
-        {
+        if !parent_source_is_valid(
+            parent.continuation.is_some(),
+            parent.command.external_event().is_some(),
+            parent.authorization.grant_revision,
+            parent.authorization.authority_id.as_bytes(),
+        ) {
             return Err(Error::Forbidden);
         }
         Ok(())
