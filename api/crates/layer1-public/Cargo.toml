@@ -1481,7 +1481,7 @@ text = "Project existing core operations. Stamp public protocol details at the i
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma"]
+crates = ["cma", "cma-auth", "cma-connections"]
 
 [[package.metadata.cma.use_when]]
 check = "person"

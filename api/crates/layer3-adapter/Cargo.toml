@@ -2974,7 +2974,7 @@ text = "Keep supervisor execution in cma-runtime. Use cma-runtime-wire for super
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "layer2-core"]
+crates = ["cma", "cma-connections", "cma-runtime", "layer1-public", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
