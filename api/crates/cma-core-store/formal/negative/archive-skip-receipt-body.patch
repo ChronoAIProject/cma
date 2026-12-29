@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -294,3 +294,2 @@
+@@ -328,3 +328,2 @@
      source?;
 -    receipt()?;
      Ok(false)

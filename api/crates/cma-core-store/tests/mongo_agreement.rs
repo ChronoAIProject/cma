@@ -3,7 +3,7 @@ use std::{net::IpAddr, time::Duration};
 use cma_core_store::{
     channel_storage_retention::required,
     retirement_archive::{activity, budget, evidence::pending},
-    rules::{commit_evidence_matches, commit_plan, CommitObservation, CommitPlan},
+    rules::{commit_plan, confirms_archive_commit, CommitObservation, CommitPlan, CommitReceipt},
     transaction_page,
 };
 use cma_kit_mongo::transactions::CommitFailure;
@@ -14,17 +14,23 @@ use mongodb::{
     Client,
 };
 
-fn exact_readback(observed: Option<&Document>, receipt: &Document) -> bool {
-    commit_evidence_matches(true, observed == Some(receipt))
+fn read_receipt(document: &Document) -> Option<CommitReceipt<'_>> {
+    Some(CommitReceipt {
+        manifest: document.get_str("manifest").ok()?,
+        custody: document.get_str("custody").ok()?,
+        verification: document.get_str("verification").ok()?,
+    })
 }
 
 #[test]
 fn agreement_control_refuses_missing_and_changed_receipts() {
-    let receipt = doc! {"_id":"archive-1", "confirmation":17_i32};
-    let changed = doc! {"_id":"archive-1", "confirmation":17_i64};
-    assert!(!exact_readback(None, &receipt));
-    assert!(!exact_readback(Some(&changed), &receipt));
-    assert!(exact_readback(Some(&receipt), &receipt));
+    let receipt = doc! {"manifest":"manifest-a", "custody":"custody-1", "verification":"first"};
+    let expected = Some(read_receipt(&receipt).unwrap());
+    let mut changed = receipt.clone();
+    changed.insert("verification", "second");
+    assert!(!confirms_archive_commit(expected, None));
+    assert!(!confirms_archive_commit(expected, read_receipt(&changed)));
+    assert!(confirms_archive_commit(expected, read_receipt(&receipt)));
 }
 
 #[tokio::test]
@@ -115,7 +121,10 @@ async fn archive_census_and_ambiguous_commit_agree_with_snapshot_readback() {
     );
 
     let archive = db.collection::<Document>("archive");
-    let row = doc! {"_id":"archive-1", "record":{"lifecycle":{}}, "confirmation":17_i32};
+    let row = doc! {
+        "_id":"archive-1", "record":{"lifecycle":{}},
+        "manifest":"manifest-1", "custody":"custody-1", "verification":"verification-1",
+    };
     archive
         .insert_one(row.clone())
         .session(&mut session)
@@ -143,7 +152,8 @@ async fn archive_census_and_ambiguous_commit_agree_with_snapshot_readback() {
         commit_plan(CommitObservation::Ambiguous(Some(at))),
         CommitPlan::ReadSnapshotAt(at)
     );
-    assert!(!exact_readback(None, &row));
+    let expected = Some(read_receipt(&row).unwrap());
+    assert!(!confirms_archive_commit(expected, None));
     let mut readback = client
         .start_session()
         .snapshot(true)
@@ -157,7 +167,10 @@ async fn archive_census_and_ambiguous_commit_agree_with_snapshot_readback() {
         .unwrap();
     let observed = matching.stream(&mut readback).try_next().await.unwrap();
     assert_eq!(observed, Some(row.clone()));
-    assert!(exact_readback(observed.as_ref(), &row));
+    assert!(confirms_archive_commit(
+        expected,
+        observed.as_ref().and_then(read_receipt)
+    ));
     assert_eq!(
         pending(observed.as_ref().unwrap(), |_, _, _| panic!("ordinary row")),
         Ok(false)

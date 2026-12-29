@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -281,3 +281,2 @@
+@@ -315,3 +315,2 @@
      expected.manifest == observed.manifest
 -        && expected.custody == observed.custody
          && read_verification()

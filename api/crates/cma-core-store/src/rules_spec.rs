@@ -92,6 +92,19 @@ verus! {
         }
     }
 
+    pub open spec fn commit_evidence_rule(
+        expected: Option<CommitReceipt<'_>>, observed: Option<CommitReceipt<'_>>, confirmed: bool,
+    ) -> bool {
+        confirmed == match (expected, observed) {
+            (None, _) => true,
+            (Some(requested), Some(stored)) =>
+                requested.manifest@ == stored.manifest@
+                && requested.custody@ == stored.custody@
+                && requested.verification@ == stored.verification@,
+            (Some(_), None) => false,
+        }
+    }
+
     pub open spec fn same_receipt_fields(expected: ReceiptFields<'_>, observed: ReceiptFields<'_>) -> bool {
         &&& expected.manifest@ == observed.manifest@
         &&& expected.custody@ == observed.custody@

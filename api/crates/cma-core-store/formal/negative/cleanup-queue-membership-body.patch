@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -339,3 +339,3 @@
+@@ -373,3 +373,3 @@
      while index < next.len() {
 -        if !contains_sequence(previous, next[index]) {
 +        if contains_sequence(previous, next[index]) {

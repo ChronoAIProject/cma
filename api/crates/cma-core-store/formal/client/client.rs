@@ -102,10 +102,24 @@ verus! {
         assert(plan == CommitPlan::ReadSnapshotAt(71u64));
         let missing = commit_plan::<u64>(CommitObservation::Ambiguous(None));
         assert(missing == CommitPlan::Unknown);
-        let observed_17 = commit_evidence_matches(true, false);
-        assert(!observed_17);
-        let observed_18 = commit_evidence_matches(true, true);
-        assert(observed_18);
+        let expected = CommitReceipt { manifest: "manifest", custody: "custody", verification: "one" };
+        let stale = CommitReceipt { manifest: "manifest", custody: "custody", verification: "two" };
+        let missing = confirms_archive_commit(Some(expected), None);
+        assert(!missing);
+        let changed = confirms_archive_commit(Some(expected), Some(stale));
+        assert(!changed);
+        let identical = confirms_archive_commit(Some(expected), Some(expected));
+        assert(identical);
+    }
+
+    pub fn terminal_epoch_and_release_window_boundaries() {
+        let stale = failed_epoch_is_current(Some(8), 7);
+        let active = failed_epoch_is_current(Some(8), 8);
+        assert(!stale && active);
+        let boundary = exclusion_window(100, 86_500, 100);
+        let expired = exclusion_window(100, 200, 200);
+        let too_long = exclusion_window(100, 86_501, 101);
+        assert(boundary && !expired && !too_long);
     }
 
     pub fn no_unconfirmed_archive_release() {

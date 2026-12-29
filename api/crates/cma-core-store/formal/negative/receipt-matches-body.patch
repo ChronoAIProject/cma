@@ -1,7 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -253,3 +253,3 @@
- pub fn commit_evidence_matches(check_receipt: bool, receipt_matches: bool) -> bool {
--    !check_receipt || receipt_matches
-+    check_receipt || receipt_matches
+@@ -272,3 +272,3 @@
+         && expected.custody == observed.custody
+-        && expected.verification == observed.verification
++        && expected.verification != observed.verification
  }

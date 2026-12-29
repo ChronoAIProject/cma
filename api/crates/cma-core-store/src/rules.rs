@@ -249,9 +249,43 @@ pub fn complete_census(rows: usize, distinct: usize, expected: usize, all_expect
     rows == distinct && distinct == expected && all_expected
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures accepted == (!check_receipt || receipt_matches)))]
-pub fn commit_evidence_matches(check_receipt: bool, receipt_matches: bool) -> bool {
-    !check_receipt || receipt_matches
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct CommitReceipt<'a> {
+    pub manifest: &'a str,
+    pub custody: &'a str,
+    pub verification: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(confirmed => ensures commit_evidence_rule(expected, observed, confirmed)))]
+pub fn confirms_archive_commit(
+    expected: Option<CommitReceipt<'_>>,
+    observed: Option<CommitReceipt<'_>>,
+) -> bool {
+    let Some(expected) = expected else {
+        return true;
+    };
+    let Some(observed) = observed else {
+        return false;
+    };
+    expected.manifest == observed.manifest
+        && expected.custody == observed.custody
+        && expected.verification == observed.verification
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
+    ensures accepted == (qualified <= now && now < expires && expires as int - qualified as int <= 86_400)
+))]
+pub fn exclusion_window(qualified: u64, expires: u64, now: u64) -> bool {
+    qualified <= now && now < expires && expires - qualified <= 86_400
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(current => ensures current == (active == Some(failed))))]
+pub fn failed_epoch_is_current(active: Option<u64>, failed: u64) -> bool {
+    match active {
+        Some(active) => active == failed,
+        None => false,
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == if has_markers { None } else { Some(false) }))]

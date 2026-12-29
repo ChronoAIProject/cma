@@ -119,9 +119,7 @@ impl ExclusionReceipt {
             || self.roots_sha256 != request.roots_sha256()?
             || self.retirement_intent_sha256 != request.retirement_intent_sha256
             || self.epoch != request.epoch
-            || at > now
-            || end <= now
-            || end - at > 86400
+            || !crate::rules::exclusion_window(at, end, now)
             || ![
                 &self.writer_matrix_sha256,
                 &self.provider_finality_sha256,

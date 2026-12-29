@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -405,3 +405,3 @@
+@@ -439,3 +439,3 @@
          if markers[index] {
 -            return true;
 +            return false;

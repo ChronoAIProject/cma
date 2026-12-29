@@ -1,6 +1,8 @@
 //! Readback of the original retirement archive and its release receipt.
 use super::{hash, Request, Result, Verification, REFUSED};
-use crate::rules::{archive_receipt_matches, archive_without_gate, finish_archive, ReceiptFields};
+use crate::rules::{
+    archive_receipt_matches, archive_without_gate, finish_archive, CommitReceipt, ReceiptFields,
+};
 use layer2_core::sandbox::retirement_archive::{
     RetirementArchiveReceipt, RetirementArchiveRequirement,
 };
@@ -12,6 +14,16 @@ pub const ADMITTED: &str = "retirement_archive_admitted_sha256";
 pub const MANIFEST: &str = "retirement_archive_manifest_v1";
 pub const RESTORE: &str = "retirement_archive_restore_v1";
 pub const RESTORE_EVIDENCE: &str = "retirement_archive_restore_evidence_v1";
+
+impl<'a> From<&'a RetirementArchiveReceipt> for CommitReceipt<'a> {
+    fn from(receipt: &'a RetirementArchiveReceipt) -> Self {
+        Self {
+            manifest: &receipt.manifest_sha256,
+            custody: &receipt.custody_sha256,
+            verification: &receipt.verification_sha256,
+        }
+    }
+}
 
 pub fn pending(
     row: &Document,

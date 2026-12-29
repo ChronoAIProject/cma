@@ -296,10 +296,10 @@ impl IsolatedClientPool {
                 .state
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let is_current = state
-                .current
-                .as_ref()
-                .is_some_and(|current| current.epoch == failed.epoch);
+            let is_current = crate::rules::failed_epoch_is_current(
+                state.current.as_ref().map(|epoch| epoch.epoch),
+                failed.epoch,
+            );
             if !is_current {
                 return false;
             }
