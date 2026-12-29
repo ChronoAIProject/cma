@@ -1,7 +1,7 @@
 --- a/src/stale_turn.rs
 +++ b/src/stale_turn.rs
-@@ -119,3 +119,3 @@
-                 ::vstd::prelude::proof! { assert(image_field(bytes@, start as int, index as int)); }
--                if field_matches(&bytes[start..index], &check) {
-+                if !field_matches(&bytes[start..index], &check) {
-                     #[cfg(verus_keep_ghost)]
+@@ -156,3 +156,3 @@
+         }
+-        found
++        !found
+     }
