@@ -15,23 +15,30 @@ pub open spec fn retained_lineage(facts: &LineageFacts) -> bool {
 }
 
 pub open spec fn paused_message(facts: &LineageFacts) -> bool {
-    facts.agent is Paused && facts.sandbox is Paused
-        && facts.command is Message && !facts.command->Message_startup_authority
+    facts.agent is Paused && facts.sandbox is Paused && match facts.command {
+        CommandTarget::Message { startup_authority, .. } => !startup_authority,
+        _ => false,
+    }
 }
 
 pub open spec fn ordered_followup(facts: &LineageFacts) -> bool {
     let open_first = facts.unsettled_first_message
         && (facts.agent is Ready || facts.agent is Working || facts.agent is WaitingApproval);
     let open_turn = facts.agent is Working && facts.active_turn is Some;
-    facts.command is Message && facts.command->Message_interactive_followup
-        && facts.sandbox is Active && (open_first || open_turn)
+    facts.sandbox is Active && (open_first || open_turn) && match facts.command {
+        CommandTarget::Message { interactive_followup, .. } => interactive_followup,
+        _ => false,
+    }
 }
 
 pub open spec fn lineage_readiness_rule(facts: &LineageFacts, result: LineageReadiness) -> bool {
     let retained = retained_lineage(facts);
     let prepare = paused_message(facts);
     let wait = ordered_followup(facts);
-    let current = facts.command is Message || current_control_target(facts.command->Control_target_turn, facts.active_turn);
+    let current = match facts.command {
+        CommandTarget::Message { .. } => true,
+        CommandTarget::Control { target_turn } => current_control_target(target_turn, facts.active_turn),
+    };
     &&& (result is Unavailable) == !retained
     &&& (result is NeedsPreparation) == (retained && prepare)
     &&& (result is WaitingForActiveTurn) == (retained && wait)

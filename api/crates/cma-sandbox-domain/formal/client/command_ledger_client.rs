@@ -12,7 +12,7 @@ pub fn replay_requires_exact_authority() {
 
 pub fn claim_uses_one_fence_step() {
     let result = plan_lane_claim(1, 1, false, 9223372036854775806);
-    assert(result is Claim && result->Claim_fence == 9223372036854775806 && result->Claim_following_fence == 9223372036854775807); // checks lane_claim_effect with claim_uses_one_fence_step in claim_plan_preserves_fencing
+    assert(result == LaneClaimPlan::Claim { fence: 9223372036854775806, following_fence: 9223372036854775807 }); // checks lane_claim_effect with claim_uses_one_fence_step in claim_plan_preserves_fencing
 }
 
 pub fn mismatched_holder_cannot_claim() {

@@ -27,8 +27,10 @@ pub open spec fn lane_claim_effect(
     &&& (result is Busy) == (backed && lease_live)
     &&& (result is Corrupt) == (!backed || (!lease_live && !in_range))
     &&& (result is Claim) == (backed && !lease_live && in_range)
-    &&& result is Claim ==> result->Claim_fence == next_fence
-        && result->Claim_following_fence == next_fence + 1
+    &&& match result {
+        LaneClaimPlan::Claim { fence, following_fence } => fence == next_fence && following_fence == next_fence + 1,
+        _ => true,
+    }
 }
 
 pub open spec fn live_claim_authority(

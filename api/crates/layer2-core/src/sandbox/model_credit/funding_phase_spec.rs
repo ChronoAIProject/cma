@@ -8,7 +8,10 @@ pub open spec fn dispatch_readback_rule(identity: bool, digest: bool, state: &Ph
 }
 
 pub open spec fn failed_dispatch_plan_rule(exact: bool, state: &PhaseState, limit: u64, result: FailedDispatchPlan) -> bool {
-    let exceeds_limit = state is Settled && state->Settled_0 is Finished && state->Settled_0->Finished_spent > limit;
+    let exceeds_limit = match state {
+        PhaseState::Settled(Effect::Finished { spent }) => *spent > limit,
+        _ => false,
+    };
     &&& (result is CheckpointChanged) == !exact
     &&& (result is SettleReservedAsNotStarted) == (exact && state is Reserved)
     &&& (result is ReconciliationRequired) == (exact && (state is InFlight || exceeds_limit))
