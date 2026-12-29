@@ -36,23 +36,6 @@ impl Drop for DeferredOpeningStanding {
 }
 
 impl DeferredOpeningStanding {
-    // formal: no decision — Retain the source, subject, publication slot and existing task in a fresh scope.
-    fn new(
-        source: Arc<dyn AccountStanding>,
-        subject: SubjectId,
-        published: Arc<OnceLock<OpeningAccountStanding>>,
-        task: Option<tokio::task::JoinHandle<DeferredStandingOutcome>>,
-    ) -> Self {
-        Self {
-            source,
-            subject,
-            published,
-            consumed: AtomicBool::new(false),
-            result: tokio::sync::OnceCell::new(),
-            task: tokio::sync::Mutex::new(task),
-        }
-    }
-
     // formal: core — Match both the exact standing source and the subject. | rules::opening_covers
     pub fn covers(&self, source: &Arc<dyn AccountStanding>, subject: &SubjectId) -> bool {
         crate::rules::opening_covers(Arc::ptr_eq(&self.source, source), &self.subject == subject)
@@ -104,7 +87,7 @@ pub fn claim_deferred_standing(subject: &SubjectId) -> Option<Arc<DeferredOpenin
 
 /// Share one opening check with initial authorization. Without a pre-spawned
 /// task the check starts at submission, or before returning an invalid request.
-// formal: blocked — Install one opening check for the supplied future and return both results. | scoped effects | tokio::task_local::LocalKey::scope and DeferredOpeningStanding::resolve execute the future and standing check. Their sequencing and result correspondence are open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+// formal: blocked — Install one opening check for the supplied future and return both results. | scoped effects | AtomicBool, Tokio OnceCell and Mutex initialize the scope. tokio::task_local::LocalKey::scope and DeferredOpeningStanding::resolve execute the future and standing check. Their sequencing and result correspondence are open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
 pub async fn scope_deferred_opening_standing<T>(
     source: Arc<dyn AccountStanding>,
     subject: SubjectId,
@@ -117,9 +100,14 @@ pub async fn scope_deferred_opening_standing<T>(
     T,
     Result<Option<OpeningAccountStanding>, AccountDeletionError>,
 ) {
-    let deferred = Arc::new(DeferredOpeningStanding::new(
-        source, subject, published, task,
-    ));
+    let deferred = Arc::new(DeferredOpeningStanding {
+        source,
+        subject,
+        published,
+        consumed: AtomicBool::new(false),
+        result: tokio::sync::OnceCell::new(),
+        task: tokio::sync::Mutex::new(task),
+    });
     let output = DEFERRED_OPENING_STANDING
         .scope(deferred.clone(), future)
         .await;
