@@ -21,7 +21,7 @@ use serde::Serialize;
 
 use crate::failure::RuntimeError;
 use crate::supervisor::{Phase, Supervisor};
-use layer3_adapter::agent_capacity_recovery::CapacityRecoveryRequest;
+use cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryRequest;
 
 const CONTROL_BODY_BYTES: usize = 384 * 1024 * 1024;
 

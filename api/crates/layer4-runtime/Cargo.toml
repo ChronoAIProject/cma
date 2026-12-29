@@ -30,6 +30,7 @@ tracing-subscriber = { workspace = true }
 url = { workspace = true }
 uuid = { workspace = true }
 zip = { workspace = true }
+cma-runtime-wire = { path = "../cma-runtime-wire" }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

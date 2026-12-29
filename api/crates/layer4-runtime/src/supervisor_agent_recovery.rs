@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use layer3_adapter::agent_capacity_recovery::{
+use cma_runtime_wire::agent_capacity_recovery::{
     CapacityRecoveryError, CapacityRecoveryNativeProof, CapacityRecoveryRequest,
 };
 use layer3_adapter::wire::v4::{

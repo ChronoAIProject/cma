@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use super::{Bridge, BUFFER_BYTES};
 use crate::manager_ownership::OwnerSession;
-use layer3_adapter::agent_capacity_recovery::{CapacityRecoveryError, RetainedOutputBoundary};
+use cma_runtime_wire::agent_capacity_recovery::{CapacityRecoveryError, RetainedOutputBoundary};
 use layer3_adapter::{AgentSlot, ConversationId};
 
 const MAX_RETAINED_FRAMES: usize = 16_384;

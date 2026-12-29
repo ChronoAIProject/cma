@@ -8,7 +8,7 @@ const BASE: u64 = 0x800000027000;
 const CACHE: (u64, u64) = (0xeffff7ff8000, 0xefffffff8000);
 
 fn expected() -> PathBuf {
-    std::fs::canonicalize(layer3_adapter::runtime_control_relay::PROGRAM).unwrap()
+    std::fs::canonicalize(cma_runtime_wire::runtime_control_relay::PROGRAM).unwrap()
 }
 
 fn pinned() -> FileIdentity {
@@ -20,7 +20,7 @@ fn args(values: &[&str]) -> Vec<Vec<u8>> {
 }
 
 fn relay() -> Vec<Vec<u8>> {
-    args(&layer3_adapter::runtime_control_relay::command())
+    args(&cma_runtime_wire::runtime_control_relay::command())
 }
 
 fn library(inode: u64) -> FileIdentity {

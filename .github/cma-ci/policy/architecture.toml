@@ -1,6 +1,6 @@
 schema_version = 1
 # Runtime packages may only reach explicitly reviewed shared wire data.
-runtime_wire = []
+runtime_wire = ["cma-resource-execution-protocol", "cma-runtime-wire"]
 isolated_services = [
     ["agent-manager", "event-gateway"],
     ["runtime", "event-gateway"],
@@ -203,7 +203,7 @@ allow = ["cma-types"]
 id = "cma-runtime-wire"
 name = "cma-runtime-wire"
 manifest = "api/crates/cma-runtime-wire/Cargo.toml"
-service = "agent-manager"
+service = "shared"
 layer = "wire"
 allow = ["cma-resource-execution-protocol"]
 
@@ -516,7 +516,7 @@ name = "layer4-runtime"
 manifest = "api/crates/layer4-runtime/Cargo.toml"
 service = "runtime"
 layer = "layer4"
-allow = []
+allow = ["cma-runtime-wire"]
 
 # Exact declaration witnesses. A change to the kind, target, alias, requested
 # features or any hop in the path requires fresh review.

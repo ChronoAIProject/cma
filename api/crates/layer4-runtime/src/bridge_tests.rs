@@ -1,4 +1,4 @@
-use layer3_adapter::agent_capacity_recovery::{
+use cma_runtime_wire::agent_capacity_recovery::{
     CapacityRecoveryRequest, ConfirmedAgentState, RetainedAgentTarget,
 };
 use layer3_adapter::AgentSlot;
@@ -411,7 +411,7 @@ async fn recovery_lease_is_single_use_and_binds_the_writer_fence() {
         bridge
             .reserve_capacity_recovery(&request.challenge, request.writer_fence + 1)
             .await,
-        Err(layer3_adapter::agent_capacity_recovery::CapacityRecoveryError::IdentityConflict)
+        Err(cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryError::IdentityConflict)
     ));
     assert!(!bridge.consume_capacity_recovery(&request.challenge).await);
     observe_input(&bridge, serde_json::json!({"id":"load", "method":"session/load", "params":{"sessionId":"conversation"}})).await;
@@ -433,7 +433,7 @@ async fn recovery_proof_requires_the_reserved_lease_and_preserves_no_input_path(
         bridge
             .capacity_recovery_proof(&request, "/tmp".into())
             .await,
-        Err(layer3_adapter::agent_capacity_recovery::CapacityRecoveryError::IdentityConflict)
+        Err(cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryError::IdentityConflict)
     ));
     bridge
         .reserve_capacity_recovery(&request.challenge, request.writer_fence)

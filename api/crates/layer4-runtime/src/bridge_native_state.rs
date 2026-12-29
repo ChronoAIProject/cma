@@ -1,5 +1,5 @@
 //! Correlated ACP observations; requested identity alone is never native proof.
-use layer3_adapter::agent_capacity_recovery::ConfirmedAgentState;
+use cma_runtime_wire::agent_capacity_recovery::ConfirmedAgentState;
 use layer3_adapter::{PromptIdentity, PromptResponse, RequestPermissionRequest};
 use serde_json::Value;
 use std::collections::HashMap;

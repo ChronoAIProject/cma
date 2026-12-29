@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use layer3_adapter::agent_capacity_recovery::{
+use cma_runtime_wire::agent_capacity_recovery::{
     CapacityRecoveryConfirmation, CapacityRecoveryError, CapacityRecoveryNativeProof,
     CapacityRecoveryRequest,
 };

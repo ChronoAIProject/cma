@@ -1,5 +1,5 @@
-use layer3_adapter::agent_capacity_recovery::ConfirmedAgentState;
-use layer3_adapter::stale_turn::{
+use cma_runtime_wire::agent_capacity_recovery::ConfirmedAgentState;
+use cma_runtime_wire::stale_turn::{
     SealedOutput, StaleTurnHold, StaleTurnSeal, StaleTurnTarget, SEAL_VERSION,
 };
 use layer3_adapter::RuntimeOutputSource;
@@ -145,7 +145,7 @@ impl Bridge {
             return Err(StaleTurnHold::Unconfirmed);
         }
         Ok(StaleTurnSeal {
-            version: layer3_adapter::stale_turn::UNWRITTEN_VERSION,
+            version: cma_runtime_wire::stale_turn::UNWRITTEN_VERSION,
             target: target.clone(),
             prompt_id: prompt.as_str().into(),
             stop_receipt_id: receipt.to_owned(),

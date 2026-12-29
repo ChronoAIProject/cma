@@ -225,9 +225,9 @@ impl Supervisor {
 
     pub(crate) async fn stale_turn_bridge(
         &self,
-        target: &layer3_adapter::stale_turn::StaleTurnTarget,
-    ) -> std::result::Result<Arc<Bridge>, layer3_adapter::stale_turn::StaleTurnHold> {
-        use layer3_adapter::stale_turn::StaleTurnHold;
+        target: &cma_runtime_wire::stale_turn::StaleTurnTarget,
+    ) -> std::result::Result<Arc<Bridge>, cma_runtime_wire::stale_turn::StaleTurnHold> {
+        use cma_runtime_wire::stale_turn::StaleTurnHold;
         if !self.stale_turn_seal_enabled() {
             return Err(StaleTurnHold::Unsupported);
         }

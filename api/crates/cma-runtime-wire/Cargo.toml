@@ -22,7 +22,7 @@ uuid.workspace = true
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [package.metadata.cma]
-side = "agent-manager"
+side = "shared"
 layer = "wire"
 role = "contract"
 draft = false
@@ -1505,11 +1505,11 @@ text = "Limit workspace dependencies to cma-resource-execution-protocol. Validat
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma-sandbox-contract", "layer3-adapter"]
+crates = ["cma-sandbox-contract", "layer3-adapter", "layer4-runtime"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Use an exact supervisor request, receipt, or value check at the adapter wire boundary. Use wire message and refusal evidence values within cma-sandbox-contract records. Preserve the layer3-adapter re-exports that callers already use."
+text = "Use an exact supervisor request, receipt, or value check at either end of the runtime wire boundary. Use wire message and refusal evidence values within cma-sandbox-contract records. Preserve the layer3-adapter re-exports that callers already use."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
