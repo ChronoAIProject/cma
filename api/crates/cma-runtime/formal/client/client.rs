@@ -285,6 +285,28 @@ verus! {
         assert(rebound.is_none() <==> state == 4);
     }
 
+    pub fn check_receiver_update(scope: &str, operation: &str, generation: &[u8], boot_id: Option<&str>, state: i64) {
+        let completed = receiver_update("workspace", "initialize", (b"generation", Some("boot")), 2);
+        assert(completed.is_some());
+        let row = completed.unwrap();
+        assert(row.outcome.is_none()); // checks receiver_update_rule as receiver_update with check_receiver_update in receiver_update_contract
+        assert(row.terminal_rank.is_none());
+        assert(row.scope == "workspace" && row.operation == "initialize");
+        assert(row.boot_id == Some("boot") && row.generation@ == b"generation"@ && row.state == 0);
+        let started = receiver_update("workspace", "initialize", (b"generation", Some("boot")), 1);
+        assert(started.is_some() && started.unwrap().state == 1);
+        let uncertain = receiver_update("workspace", "initialize", (b"generation", Some("boot")), 4);
+        assert(uncertain.is_none());
+        let candidate = receiver_update(scope, operation, (generation, boot_id), state);
+        assert(candidate.is_some() <==> state != 4);
+        if let Some(row) = candidate {
+            assert(row.scope == scope && row.operation == operation);
+            assert(row.generation@ == generation@ && row.boot_id == boot_id);
+            assert(row.outcome.is_none() && row.terminal_rank.is_none());
+            assert(state == 1 ==> row.state == 1);
+        }
+    }
+
     pub fn check_generation_reclaim(requested: u64, stored: u64) {
         let result = generation_reclaim(7, 8);
         assert(result == GenerationReclaim::Refuse); // checks generation_reclaim_rule as generation_reclaim with check_generation_reclaim in generation_reclaim_contract
@@ -709,4 +731,148 @@ verus! {
         assert(refusal.is_none() ==> accepted >= scoped);
     }
 
+    pub fn check_receiver_reserve(candidate: ReceiverUpdate, failure: u8, held: Result<(), u8>) {
+        let item = receiver_update("scope", "op", (b"g", Some("b")), 1).unwrap();
+        let denied = reserve_receiver(item, Err(9u8));
+        assert(denied == Err(9u8)); // checks receiver_reserve_rule as receiver_reserve with check_receiver_reserve in receiver_reserve_contract
+        let reset = receiver_update("scope", "op", (b"g", Some("b")), 3).unwrap();
+        let accepted = reserve_receiver(reset, Ok::<(), u8>(()));
+        assert(match accepted { Ok(update) => update.state == 0, Err(_) => false });
+        let row = receiver_update("scope", "op", (b"g", None), 0).unwrap();
+        let unavailable = reserve_receiver(row, Err(failure));
+        assert(unavailable == Err(failure));
+        let ghost key = candidate.operation;
+        let ghost boot = candidate.boot_id;
+        let grant = reserve_receiver(candidate, held);
+        if let Ok(row) = grant { assert(held.is_ok() && row.operation == key && row.boot_id == boot); }
+    }
+
+    pub fn check_parent_barriers(name: &str, rank: i64, scope: LedgerScope, held: bool) {
+        let none = parent_barriers(LedgerScope::Sandbox, None, None);
+        assert(none == ParentRead::Ready(0, 0));
+        let missing = parent_barriers(LedgerScope::Credential, Some(None), None);
+        assert(missing == ParentRead::Ready(0, 0));
+        let sandbox = parent_barriers(LedgerScope::Workspace, Some(Some((5, false))), None);
+        assert(sandbox == ParentRead::Ready(5, 0));
+        let blocked = parent_barriers(LedgerScope::AgentSlot("main"), Some(Some((5, true))), None);
+        assert(blocked == ParentRead::Superseded); // checks parent_barriers_rule as parent_barriers with check_parent_barriers in parent_barriers_contract
+        let pair = parent_barriers(LedgerScope::AgentSlot("main"), Some(Some((2, false))), Some(Some((9, false))));
+        assert(pair == ParentRead::Ready(2, 9));
+        let next = parent_barriers(LedgerScope::AgentSlot(name), Some(Some((rank, false))), None);
+        assert(next == ParentRead::Workspace(name));
+        let projected = parent_barriers(scope, Some(Some((rank, held))), Some(None));
+        assert(scope != LedgerScope::Sandbox && held ==> projected == ParentRead::Superseded);
+        assert(!held && scope != LedgerScope::Sandbox ==> projected == ParentRead::Ready(rank, 0));
+    }
+
+    pub fn check_receipt_admission(origin: u64, horizon: u64, fresh: bool, descendants: Descendants) {
+        let evicted = receipt_admission(true, 5, Some(5), Descendants::Invalidate);
+        assert(evicted.is_none()); // checks receipt_admission_rule as receipt_admission with check_receipt_admission in receipt_admission_contract
+        let newer = receipt_admission(true, 6, Some(5), Descendants::Invalidate);
+        assert(newer == Some((1, 1)));
+        let retained = receipt_admission(false, 5, Some(5), Descendants::Invalidate);
+        assert(retained == Some((0, 0)));
+        let plan = receipt_admission(fresh, origin, Some(horizon), descendants);
+        assert(fresh && origin <= horizon ==> plan.is_none());
+        assert(!fresh ==> plan == Some((0, 0)));
+        assert(plan.is_some() && plan.unwrap().1 != 0 ==> fresh && descendants == Descendants::Invalidate);
+    }
+
+    pub fn check_install_dispatch(event: InstallEvent, phase: InstallPhase, same: bool) {
+        let retry = install_dispatch(InstallEvent::Execution(Err(true)));
+        assert(retry == InstallAction::WriteIndeterminate); // checks install_dispatch_rule as install_dispatch with check_install_dispatch in install_dispatch_contract
+        let lost = install_dispatch(InstallEvent::Admission(false));
+        assert(lost == InstallAction::Replay);
+        let accepted = install_dispatch(InstallEvent::Admission(true));
+        assert(accepted == InstallAction::Execute);
+        let wrong = install_dispatch(InstallEvent::Replay(InstallPhase::Completed, false));
+        assert(wrong == InstallAction::Mismatch);
+        let chosen = install_dispatch(event);
+        assert(chosen == InstallAction::Execute ==> event == InstallEvent::Admission(true));
+        let replay = install_dispatch(InstallEvent::Replay(phase, same));
+        assert(replay == InstallAction::ReturnReceipt ==> same && phase == InstallPhase::Completed);
+        assert(phase == InstallPhase::Inherited ==> replay == InstallAction::ModeConflict);
+    }
+
+    pub fn check_install_record(identity: bool, phase: InstallPhase, request: bool, receipt: bool, failure: bool) {
+        let wrong = install_record_refusal(true, InstallPhase::Completed, true, false, true);
+        assert(wrong == Some(InstallCorruption::Receipt)); // checks install_record_rule as install_record with check_install_record in install_record_contract
+        let complete = install_record_refusal(true, InstallPhase::Completed, true, true, false);
+        assert(complete.is_none());
+        let refused = install_record_refusal(identity, phase, request, receipt, failure);
+        assert(!identity ==> refused == Some(InstallCorruption::Identity));
+        assert(refused.is_none() && phase == InstallPhase::Failed ==> request && failure);
+        assert(refused.is_none() && phase == InstallPhase::Completed ==> request && receipt);
+    }
+
+    pub fn check_command_limits(timeout: u64, total: u64, output: u32) {
+        let invalid = command_limits(5, 4, 0);
+        assert(invalid == Some(LimitRefusal::Total)); // checks command_limits_rule as command_limits with check_command_limits in command_limits_contract
+        let valid = command_limits(600, 600, 32768);
+        assert(valid.is_none());
+        let ordered = command_limits(timeout, total, output);
+        assert(ordered.is_none() ==> 1 <= timeout <= 600 && timeout <= total <= 1800 && 1 <= output <= 32768);
+        assert(timeout == 0 ==> ordered == Some(LimitRefusal::Timeout));
+    }
+
+    pub fn check_install_input(length: usize, blank: bool, control: bool, digest: bool) {
+        let overlapping = install_input(257, false, false, false);
+        assert(overlapping == InstallInput::Operation); // checks install_input_rule as install_input with check_install_input in install_input_contract
+        let valid = install_input(256, false, false, true);
+        assert(valid == InstallInput::CheckBounds);
+        let outcome = install_input(length, blank, control, digest);
+        assert(outcome == InstallInput::CheckBounds ==> length <= 256 && !blank && !control && digest);
+        assert(blank || control ==> outcome == InstallInput::Operation);
+    }
+
+    pub fn check_command_batch(commands: &[&[u8]]) {
+        let empty: &[u8] = &[];
+        let nul: &[u8] = &[0u8];
+        let valid: &[u8] = &[43u8];
+        let examples: &[&[u8]] = &[valid, nul, empty];
+        let result = command_batch(examples);
+        assert(result == Some(CommandRefusal::At(1))); // checks command_batch_rule as command_batch with check_command_batch in command_batch_contract
+        let allowed = command_batch(&[valid]);
+        assert(allowed.is_none());
+        let refusal = command_batch(commands);
+        assert(commands@.len() > 64 ==> refusal == Some(CommandRefusal::TooMany));
+        if let Some(CommandRefusal::At(index)) = refusal {
+            assert(index < commands@.len() <= 64);
+        }
+    }
+
+    pub fn check_file_security(before: FileSecurity, after: FileSecurity) {
+        let original = FileSecurity { device: 1, inode: 2, uid: 3, gid: 4, mode: 0o600 };
+        let other = FileSecurity { device: 1, inode: 3, uid: 3, gid: 4, mode: 0o600 };
+        let replaced = same_file_security(original, other);
+        assert(!replaced); // checks file_security_rule as file_security with check_file_security in file_security_contract
+        let intact = same_file_security(original, original);
+        assert(intact);
+        let equal = same_file_security(before, after);
+        assert(equal <==> before.device == after.device && before.inode == after.inode
+            && before.uid == after.uid && before.gid == after.gid && before.mode == after.mode);
+    }
+
+    pub fn check_file_observation(before: FileObservation, after: FileObservation) {
+        let security = FileSecurity { device: 1, inode: 2, uid: 3, gid: 4, mode: 0o600 };
+        let original = FileObservation { security, links: 1, size: 5, modified: (3, 10), changed: (5, 20) };
+        let update = FileObservation { security, links: 1, size: 5, modified: (3, 10), changed: (5, 21) };
+        let changed = same_file_observation(original, update);
+        assert(!changed); // checks file_observation_rule as file_observation with check_file_observation in file_observation_contract
+        let intact = same_file_observation(original, original);
+        assert(intact);
+        let matching = same_file_observation(before, after);
+        assert(matching ==> before.security.inode == after.security.inode
+            && before.links == after.links && before.size == after.size
+            && before.modified == after.modified && before.changed == after.changed);
+    }
+
+    pub fn check_acl_absence(size: isize, errno: Option<i32>, enodata: i32) {
+        let refused = acl_absent(-1, Some(13), 61);
+        assert(!refused); // checks acl_absence_rule as acl_absence with check_acl_absence in acl_absence_contract
+        let absent = acl_absent(-1, Some(61), 61);
+        assert(absent);
+        let result = acl_absent(size, errno, enodata);
+        assert(result <==> size < 0 && errno == Some(enodata));
+    }
 }

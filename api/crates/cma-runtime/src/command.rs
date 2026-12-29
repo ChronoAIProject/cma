@@ -16,11 +16,11 @@ use crate::failure::{Result, RuntimeError};
 pub(crate) use crate::install::{join_workspace_setup, run_workspace_setup};
 use crate::writer_fence::ManagedSpawnPermit;
 
-pub(crate) const MAX_COMMANDS: usize = 64;
-pub(crate) const MAX_COMMAND_BYTES: usize = 16 * 1024;
-pub(crate) const MAX_OUTPUT_BYTES: u32 = 32 * 1024;
-pub(crate) const MAX_COMMAND_SECONDS: u64 = 600;
-pub(crate) const TOTAL_COMMAND_SECONDS: u64 = 1_800;
+use cma_runtime::admission::{
+    command_batch, command_limits, CommandRefusal, LimitRefusal, MAX_COMMANDS, MAX_COMMAND_SECONDS,
+    MAX_OUTPUT_BYTES, TOTAL_COMMAND_SECONDS,
+};
+
 const OUTPUT_DRAIN_SECONDS: u64 = 2;
 
 #[derive(Clone, Copy)]
@@ -36,24 +36,20 @@ impl CommandLimits {
         total_timeout_seconds: u64,
         output_limit: u32,
     ) -> Result<Self> {
-        if timeout_seconds == 0 || timeout_seconds > MAX_COMMAND_SECONDS {
-            return Err(RuntimeError::rejected(
+        match command_limits(timeout_seconds, total_timeout_seconds, output_limit) {
+            Some(LimitRefusal::Timeout) => return Err(RuntimeError::rejected(
                 "invalid_timeout",
                 format!("command timeout must be between 1 and {MAX_COMMAND_SECONDS} seconds"),
-            ));
-        }
-        if total_timeout_seconds < timeout_seconds || total_timeout_seconds > TOTAL_COMMAND_SECONDS
-        {
-            return Err(RuntimeError::rejected(
+            )),
+            Some(LimitRefusal::Total) => return Err(RuntimeError::rejected(
                 "invalid_total_timeout",
                 format!("total timeout must be between the command timeout and {TOTAL_COMMAND_SECONDS} seconds"),
-            ));
-        }
-        if output_limit == 0 || output_limit > MAX_OUTPUT_BYTES {
-            return Err(RuntimeError::rejected(
+            )),
+            Some(LimitRefusal::Output) => return Err(RuntimeError::rejected(
                 "invalid_output_limit",
                 format!("output limit must be between 1 and {MAX_OUTPUT_BYTES} bytes"),
-            ));
+            )),
+            None => {}
         }
         Ok(Self {
             timeout: Duration::from_secs(timeout_seconds),
@@ -129,21 +125,22 @@ pub(crate) async fn run_shell_commands_until(
 }
 
 pub(crate) fn validate_commands(commands: &[String]) -> Result<()> {
-    if commands.len() > MAX_COMMANDS {
-        return Err(RuntimeError::rejected(
+    let mut bytes: [&[u8]; MAX_COMMANDS + 1] = [&[]; MAX_COMMANDS + 1];
+    let count = commands.len().min(bytes.len());
+    for (input, output) in commands.iter().zip(&mut bytes[..count]) {
+        *output = input.as_bytes();
+    }
+    match command_batch(&bytes[..count]) {
+        Some(CommandRefusal::TooMany) => Err(RuntimeError::rejected(
             "too_many_commands",
             format!("at most {MAX_COMMANDS} commands may run"),
-        ));
+        )),
+        Some(CommandRefusal::At(index)) => Err(RuntimeError::rejected(
+            "invalid_command",
+            format!("command {index} is empty, too large, or contains NUL"),
+        )),
+        None => Ok(()),
     }
-    for (index, command) in commands.iter().enumerate() {
-        if command.is_empty() || command.len() > MAX_COMMAND_BYTES || command.contains('\0') {
-            return Err(RuntimeError::rejected(
-                "invalid_command",
-                format!("command {index} is empty, too large, or contains NUL"),
-            ));
-        }
-    }
-    Ok(())
 }
 
 async fn run_one(

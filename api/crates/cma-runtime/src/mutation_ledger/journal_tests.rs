@@ -502,7 +502,14 @@ fn receiver_update_clears_terminal_evidence_after_reservation() {
              (scope,operation,action,origin,fingerprint,sandbox_barrier,workspace_barrier,
               generation,boot_id,admission_rank,descendants,state,terminal_rank,outcome)
              VALUES ('scope',?,'bootstrap',?,zeroblob(32),0,0,?,?,?,0,3,?,X'0102')",
-            params![operation, 1_u64.to_be_bytes(), 5_u64.to_be_bytes(), old, rank, rank],
+            params![
+                operation,
+                1_u64.to_be_bytes(),
+                5_u64.to_be_bytes(),
+                old,
+                rank,
+                rank
+            ],
         )
         .unwrap();
     }
@@ -527,7 +534,8 @@ fn receiver_update_clears_terminal_evidence_after_reservation() {
     let other = receipt(&neighbor);
     let generation = 6_u64.to_be_bytes();
     let binding = (generation.as_slice(), Some(next.as_str()));
-    let refused = fence::rebind_receiver(&db, "scope", &target, binding, 3, || Err(storage_error()));
+    let refused =
+        fence::rebind_receiver(&db, "scope", &target, binding, 3, || Err(storage_error()));
     assert_eq!(refused.unwrap_err().code, "mutation_ledger_storage_hold");
     assert_eq!(receipt(&target), prior);
     let mut reserved = false;

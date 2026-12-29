@@ -845,3 +845,176 @@ fn admission_fence_contract() {
     assert_eq!(admission_fence_refusal(5, 3, Some(5)), None);
     assert_eq!(admission_fence_refusal(3, 3, None), None);
 }
+
+#[test]
+fn receiver_update_contract() {
+    use cma_runtime::enforcement::receiver_update;
+
+    let seed = b"new-generation";
+    for (previous, next) in [(0, 0), (1, 1), (2, 0), (3, 0), (7, 0)] {
+        let row = receiver_update("scope", "operation", (seed, Some("boot")), previous).unwrap();
+        assert_eq!(row.scope, "scope");
+        assert_eq!(row.operation, "operation");
+        assert_eq!(row.generation, b"new-generation");
+        assert_eq!(row.boot_id, Some("boot"));
+        assert_eq!(row.state, next);
+        assert_eq!(row.terminal_rank, None);
+        assert_eq!(row.outcome, None);
+    }
+    assert!(receiver_update("scope", "operation", (seed, None), 4).is_none());
+}
+
+#[test]
+fn receiver_reserve_contract() {
+    use cma_runtime::enforcement::{receiver_update, reserve_receiver};
+
+    let row = receiver_update("home", "one", (b"sequence", Some("boot")), 1).unwrap();
+    assert_eq!(reserve_receiver(row, Err(17u8)).err(), Some(17));
+    let row = receiver_update("home", "one", (b"sequence", Some("boot")), 1).unwrap();
+    let granted = reserve_receiver(row, Ok::<(), u8>(())).unwrap();
+    assert_eq!(granted.operation, "one");
+    assert_eq!(granted.boot_id, Some("boot"));
+    assert_eq!(granted.state, 1);
+    assert_eq!(granted.terminal_rank, None);
+    assert_eq!(granted.outcome, None);
+}
+
+#[test]
+fn parent_barriers_contract() {
+    use cma_runtime::admission::{parent_barriers, LedgerScope, ParentRead};
+
+    let blocked = Some(Some((17, true)));
+    let active = Some(Some((7, false)));
+    assert_eq!(parent_barriers(LedgerScope::Sandbox, blocked, blocked), ParentRead::Ready(0, 0));
+    for scope in [LedgerScope::Credential, LedgerScope::Workspace] {
+        assert_eq!(parent_barriers(scope, None, blocked), ParentRead::Sandbox);
+        assert_eq!(parent_barriers(scope, Some(None), blocked), ParentRead::Ready(0, 0));
+        assert_eq!(parent_barriers(scope, active, blocked), ParentRead::Ready(7, 0));
+        assert_eq!(parent_barriers(scope, blocked, None), ParentRead::Superseded);
+    }
+    let agent = LedgerScope::AgentSlot("work");
+    assert_eq!(parent_barriers(agent, None, blocked), ParentRead::Sandbox);
+    assert_eq!(parent_barriers(agent, blocked, None), ParentRead::Superseded);
+    assert_eq!(parent_barriers(agent, active, None), ParentRead::Workspace("work"));
+    assert_eq!(parent_barriers(agent, active, blocked), ParentRead::Superseded);
+    assert_eq!(parent_barriers(agent, active, Some(Some((3, false)))), ParentRead::Ready(7, 3));
+}
+
+#[test]
+fn receipt_admission_contract() {
+    use cma_runtime::admission::{receipt_admission, Descendants::*};
+    assert_eq!(receipt_admission(true, 6, Some(7), Preserve), None);
+    assert_eq!(receipt_admission(true, 7, Some(7), Invalidate), None);
+    assert_eq!(receipt_admission(true, 8, Some(7), Invalidate), Some((1, 1)));
+    assert_eq!(receipt_admission(true, 8, None, ActivateOnSuccess), Some((1, 0)));
+    assert_eq!(receipt_admission(true, 1, None, Preserve), Some((1, 0)));
+    assert_eq!(receipt_admission(false, 1, Some(u64::MAX), Invalidate), Some((0, 0)));
+}
+
+#[test]
+fn install_dispatch_contract() {
+    use cma_runtime::admission::{install_dispatch, InstallAction as A, InstallEvent as E, InstallPhase as P};
+    assert_eq!(install_dispatch(E::Absent), A::TryCreate);
+    assert_eq!(install_dispatch(E::Existing), A::Replay);
+    assert_eq!(install_dispatch(E::Admission(false)), A::Replay);
+    assert_eq!(install_dispatch(E::Admission(true)), A::Execute);
+    for (phase, action) in [(P::Started, A::InProgress), (P::Completed, A::ReturnReceipt),
+        (P::Failed, A::ReturnFailure), (P::Indeterminate, A::Unknown)] {
+        assert_eq!(install_dispatch(E::Replay(phase, false)), A::Mismatch);
+        assert_eq!(install_dispatch(E::Replay(phase, true)), action);
+    }
+    assert_eq!(install_dispatch(E::Replay(P::Inherited, false)), A::ModeConflict);
+    assert_eq!(install_dispatch(E::Execution(Ok(()))), A::WriteCompleted);
+    assert_eq!(install_dispatch(E::Execution(Err(true))), A::WriteIndeterminate);
+    assert_eq!(install_dispatch(E::Execution(Err(false))), A::WriteFailed);
+}
+
+#[test]
+fn install_record_contract() {
+    use cma_runtime::admission::{install_record_refusal, InstallCorruption as C, InstallPhase as P};
+    assert_eq!(install_record_refusal(false, P::Failed, false, false, false), Some(C::Identity));
+    assert_eq!(install_record_refusal(true, P::Started, false, true, true), Some(C::Request));
+    assert_eq!(install_record_refusal(true, P::Completed, true, false, true), Some(C::Receipt));
+    assert_eq!(install_record_refusal(true, P::Failed, true, true, false), Some(C::Failure));
+    assert_eq!(install_record_refusal(true, P::Inherited, false, true, false), None);
+    assert_eq!(install_record_refusal(true, P::Indeterminate, true, false, false), None);
+}
+
+#[test]
+fn command_limits_contract() {
+    use cma_runtime::admission::{command_limits, LimitRefusal::*};
+    assert_eq!(command_limits(0, 0, 0), Some(Timeout));
+    assert_eq!(command_limits(601, 1, 0), Some(Timeout));
+    assert_eq!(command_limits(600, 599, 0), Some(Total));
+    assert_eq!(command_limits(1, 1801, 0), Some(Total));
+    assert_eq!(command_limits(1, 1, 0), Some(Output));
+    assert_eq!(command_limits(1, 1, 32769), Some(Output));
+    assert_eq!(command_limits(600, 600, 32768), None);
+}
+
+#[test]
+fn install_input_contract() {
+    use cma_runtime::admission::{install_input, InstallInput::*};
+    assert_eq!(install_input(257, false, false, false), Operation);
+    assert_eq!(install_input(3, false, true, true), Operation);
+    assert_eq!(install_input(3, true, false, true), Operation);
+    assert_eq!(install_input(256, false, false, false), Digest);
+    assert_eq!(install_input(256, false, false, true), CheckBounds);
+}
+
+#[test]
+fn command_batch_contract() {
+    use cma_runtime::admission::{command_batch, CommandRefusal::*};
+    assert_eq!(command_batch(&[b"x", b"a\0b", b""]), Some(At(1)));
+    assert_eq!(command_batch(&[b"", b"x"]), Some(At(0)));
+    let full = vec![b'x'; 16384];
+    let oversized = vec![b'x'; 16385];
+    assert_eq!(command_batch(&[&full]), None);
+    assert_eq!(command_batch(&[&full, &oversized]), Some(At(1)));
+    assert_eq!(command_batch(&[b"x".as_slice(); 64]), None);
+    assert_eq!(command_batch(&[b"".as_slice(); 65]), Some(TooMany));
+}
+
+#[test]
+fn file_security_contract() {
+    use cma_runtime::enforcement::{same_file_security, FileSecurity};
+    let original = FileSecurity { device: 1, inode: 2, uid: 3, gid: 4, mode: 0o600 };
+    assert!(same_file_security(original, original));
+    for difference in [
+        FileSecurity { device: 5, ..original },
+        FileSecurity { inode: 5, ..original },
+        FileSecurity { uid: 5, ..original },
+        FileSecurity { gid: 5, ..original },
+        FileSecurity { mode: 0o644, ..original },
+    ] {
+        assert!(!same_file_security(original, difference));
+    }
+}
+
+#[test]
+fn file_observation_contract() {
+    use cma_runtime::enforcement::{same_file_observation, FileObservation, FileSecurity};
+    let security = FileSecurity { device: 1, inode: 2, uid: 3, gid: 4, mode: 0o600 };
+    let original = FileObservation { security, links: 1, size: 5, modified: (3, 10), changed: (5, 20) };
+    assert!(same_file_observation(original, original));
+    for difference in [
+        FileObservation { security: FileSecurity { inode: 4, ..security }, ..original },
+        FileObservation { links: 2, ..original },
+        FileObservation { size: 6, ..original },
+        FileObservation { modified: (4, 10), ..original },
+        FileObservation { modified: (3, 11), ..original },
+        FileObservation { changed: (6, 20), ..original },
+        FileObservation { changed: (5, 21), ..original },
+    ] {
+        assert!(!same_file_observation(original, difference));
+    }
+}
+
+#[test]
+fn acl_absence_contract() {
+    use cma_runtime::enforcement::acl_absent;
+    assert!(acl_absent(-1, Some(61), 61));
+    assert!(!acl_absent(0, Some(61), 61));
+    assert!(!acl_absent(-1, None, 61));
+    assert!(!acl_absent(-1, Some(13), 61));
+}

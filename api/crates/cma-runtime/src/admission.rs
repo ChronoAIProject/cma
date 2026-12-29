@@ -142,3 +142,262 @@ pub fn admission_fence_refusal(accepted: u64, scoped: u64, historical: Option<u6
         None => None,
     }
 }
+
+/// Project the native scope without moving serialized keys into the proof.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LedgerScope<'a> {
+    Sandbox,
+    Workspace,
+    Credential,
+    AgentSlot(&'a str),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ParentRead<'a> {
+    Sandbox,
+    Workspace(&'a str),
+    Superseded,
+    Ready(i64, i64),
+}
+
+/// An outer None requests a read. An absent row after a read contributes zero.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures parent_barriers_rule(scope, top, workspace, result)))]
+pub fn parent_barriers<'a>(
+    scope: LedgerScope<'a>,
+    top: Option<Option<(i64, bool)>>,
+    workspace: Option<Option<(i64, bool)>>,
+) -> ParentRead<'a> {
+    if matches!(scope, LedgerScope::Sandbox) {
+        return ParentRead::Ready(0, 0);
+    }
+    let sandbox = match top {
+        None => return ParentRead::Sandbox,
+        Some(Some((_, true))) => return ParentRead::Superseded,
+        Some(Some((rank, false))) => rank,
+        Some(None) => 0,
+    };
+    if let LedgerScope::AgentSlot(key) = scope {
+        match workspace {
+            None => ParentRead::Workspace(key),
+            Some(Some((_, true))) => ParentRead::Superseded,
+            Some(Some((rank, false))) => ParentRead::Ready(sandbox, rank),
+            Some(None) => ParentRead::Ready(sandbox, 0),
+        }
+    } else {
+        ParentRead::Ready(sandbox, 0)
+    }
+}
+
+/// The eviction horizon applies only to missing receipts. Replays retain their ranks.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_admission_rule(fresh, origin, watermark, descendants, result)))]
+pub fn receipt_admission(
+    fresh: bool,
+    origin: u64,
+    watermark: Option<u64>,
+    descendants: Descendants,
+) -> Option<(i64, i64)> {
+    if !fresh {
+        return Some((0, 0));
+    }
+    if let Some(limit) = watermark {
+        if origin <= limit {
+            return None;
+        }
+    }
+    if matches!(descendants, Descendants::Invalidate) {
+        Some((1, 1))
+    } else {
+        Some((1, 0))
+    }
+}
+
+/// The durable record, an exclusive create result or a completed execution.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallEvent {
+    Absent,
+    Existing,
+    Admission(bool),
+    Replay(InstallPhase, bool),
+    Execution(Result<(), bool>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallPhase {
+    Started,
+    Completed,
+    Failed,
+    Indeterminate,
+    Inherited,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallAction {
+    TryCreate,
+    Replay,
+    Execute,
+    ModeConflict,
+    Mismatch,
+    InProgress,
+    ReturnReceipt,
+    ReturnFailure,
+    Unknown,
+    WriteCompleted,
+    WriteIndeterminate,
+    WriteFailed,
+}
+
+/// Only winning admission can run commands. An uncertain effect cannot become a recorded failure.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures install_dispatch_rule(event, result)))]
+pub fn install_dispatch(event: InstallEvent) -> InstallAction {
+    use InstallAction::*;
+    match event {
+        InstallEvent::Absent => TryCreate,
+        InstallEvent::Existing | InstallEvent::Admission(false) => Replay,
+        InstallEvent::Admission(true) => Execute,
+        InstallEvent::Replay(InstallPhase::Inherited, _) => ModeConflict,
+        InstallEvent::Replay(_, false) => Mismatch,
+        InstallEvent::Replay(InstallPhase::Started, true) => InProgress,
+        InstallEvent::Replay(InstallPhase::Completed, true) => ReturnReceipt,
+        InstallEvent::Replay(InstallPhase::Failed, true) => ReturnFailure,
+        InstallEvent::Replay(InstallPhase::Indeterminate, true) => Unknown,
+        InstallEvent::Execution(Ok(())) => WriteCompleted,
+        InstallEvent::Execution(Err(true)) => WriteIndeterminate,
+        InstallEvent::Execution(Err(false)) => WriteFailed,
+    }
+}
+
+/// A tag names the evidence needed after checking the stored version and sandbox.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstallCorruption {
+    Identity,
+    Request,
+    Receipt,
+    Failure,
+    Inherited,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures install_record_rule(identity, phase, request, receipt, failure, result)))]
+pub fn install_record_refusal(
+    identity: bool,
+    phase: InstallPhase,
+    request: bool,
+    receipt: bool,
+    failure: bool,
+) -> Option<InstallCorruption> {
+    if !identity {
+        return Some(InstallCorruption::Identity);
+    }
+    match phase {
+        InstallPhase::Inherited if !receipt => Some(InstallCorruption::Inherited),
+        InstallPhase::Failed if !request || !failure => Some(InstallCorruption::Failure),
+        InstallPhase::Completed if !request || !receipt => Some(InstallCorruption::Receipt),
+        InstallPhase::Started if !request => Some(InstallCorruption::Request),
+        InstallPhase::Indeterminate if !request => Some(InstallCorruption::Request),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_COMMAND_SECONDS: u64 = 600;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const TOTAL_COMMAND_SECONDS: u64 = 1_800;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_OUTPUT_BYTES: u32 = 32 * 1024;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LimitRefusal {
+    Timeout,
+    Total,
+    Output,
+}
+
+/// Enforce the original refusal order before constructing OS durations.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_limits_rule(timeout, total, output, result)))]
+pub fn command_limits(timeout: u64, total: u64, output: u32) -> Option<LimitRefusal> {
+    if timeout == 0 || timeout > MAX_COMMAND_SECONDS {
+        Some(LimitRefusal::Timeout)
+    } else if total < timeout || total > TOTAL_COMMAND_SECONDS {
+        Some(LimitRefusal::Total)
+    } else if output == 0 || output > MAX_OUTPUT_BYTES {
+        Some(LimitRefusal::Output)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InstallInput {
+    Operation,
+    Digest,
+    CheckBounds,
+}
+
+/// The digest is compared only after an admissible operation identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures install_input_rule(length, blank, control, digest, result)))]
+pub fn install_input(length: usize, blank: bool, control: bool, digest: bool) -> InstallInput {
+    if blank || length > 256 || control {
+        InstallInput::Operation
+    } else if !digest {
+        InstallInput::Digest
+    } else {
+        InstallInput::CheckBounds
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_COMMANDS: usize = 64;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_COMMAND_BYTES: usize = 16 * 1024;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CommandRefusal {
+    TooMany,
+    At(usize),
+}
+
+/// Return the first invalid entry, after the batch limit takes precedence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures command_batch_rule(commands@, result)))]
+pub fn command_batch(commands: &[&[u8]]) -> Option<CommandRefusal> {
+    if commands.len() > MAX_COMMANDS {
+        return Some(CommandRefusal::TooMany);
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= commands@.len() <= MAX_COMMANDS,
+            forall|i: int| 0 <= i < index ==> command_bytes_valid(#[trigger] commands@[i]@),
+        decreases commands@.len() - index,
+    ))]
+    while index < commands.len() {
+        let command = commands[index];
+        if command.is_empty() || command.len() > MAX_COMMAND_BYTES {
+            return Some(CommandRefusal::At(index));
+        }
+        let mut offset = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant 1 <= command@.len() <= MAX_COMMAND_BYTES,
+                command == commands@[index as int],
+                index < commands@.len() <= MAX_COMMANDS,
+                forall|i: int| 0 <= i < index ==> command_bytes_valid(#[trigger] commands@[i]@),
+                offset <= command@.len(),
+                forall|i: int| 0 <= i < offset ==> #[trigger] command@[i] != 0,
+            decreases command@.len() - offset,
+        ))]
+        while offset < command.len() {
+            if command[offset] == 0 {
+                return Some(CommandRefusal::At(index));
+            }
+            offset += 1;
+        }
+        index += 1;
+    }
+    None
+}

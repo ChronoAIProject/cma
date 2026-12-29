@@ -54,4 +54,117 @@ verus! {
         &&& (accepted < scoped ==> result == Some(scoped))
         &&& (accepted >= scoped && historical.is_some() && accepted < historical.unwrap() ==> result == historical)
     }
+
+    pub open spec fn parent_barriers_rule(
+        scope: LedgerScope, top: Option<Option<(i64, bool)>>, workspace: Option<Option<(i64, bool)>>,
+        result: ParentRead,
+    ) -> bool {
+        let root = scope == LedgerScope::Sandbox;
+        let nested = scope is AgentSlot;
+        let first = match top { Some(row) => row, None => None };
+        let second = match workspace { Some(row) => row, None => None };
+        let live = !root && top.is_some() && !(first.is_some() && first.unwrap().1);
+        let lower = live && nested && workspace.is_some();
+        &&& (result == ParentRead::Sandbox <==> !root && top.is_none())
+        &&& (result is Workspace <==> live && nested && workspace.is_none())
+        &&& (result is Workspace ==> match (result, scope) {
+            (ParentRead::Workspace(request), LedgerScope::AgentSlot(wanted)) => request == wanted,
+            _ => false,
+        })
+        &&& (result == ParentRead::Superseded <==> (!root && first.is_some() && first.unwrap().1)
+                || (lower && second.is_some() && second.unwrap().1))
+        &&& (match result {
+            ParentRead::Ready(root_rank, local_rank) => {
+                &&& root_rank == (if root || first.is_none() { 0 } else { first.unwrap().0 })
+                &&& local_rank == (if !nested || second.is_none() { 0 } else { second.unwrap().0 })
+            }
+            _ => true,
+        })
+    }
+
+    pub open spec fn receipt_admission_rule(
+        fresh: bool, origin: u64, watermark: Option<u64>, descendants: Descendants,
+        result: Option<(i64, i64)>,
+    ) -> bool {
+        &&& (result.is_none() <==> fresh && watermark.is_some() && watermark.unwrap() >= origin)
+        &&& (result == Some((0, 0)) <==> !fresh)
+        &&& (result.is_some() ==> {
+            let deltas = result.unwrap();
+            &&& (deltas.0 == 1 <==> fresh)
+            &&& (deltas.0 == 0 || deltas.0 == 1)
+            &&& (deltas.1 == 1 <==> fresh && descendants == Descendants::Invalidate)
+            &&& (deltas.1 == 0 || deltas.1 == 1)
+        })
+    }
+
+    pub open spec fn install_dispatch_rule(event: InstallEvent, result: InstallAction) -> bool {
+        use InstallAction::*;
+        &&& (result == Execute <==> event == InstallEvent::Admission(true))
+        &&& (match event {
+            InstallEvent::Absent => result == TryCreate,
+            InstallEvent::Existing => result == Replay,
+            InstallEvent::Admission(won) => {
+                &&& (result == Execute <==> won)
+                &&& (result == Replay <==> !won)
+            }
+            InstallEvent::Replay(phase, same) => {
+                &&& (result == ModeConflict <==> phase == InstallPhase::Inherited)
+                &&& (result == Mismatch <==> phase != InstallPhase::Inherited && !same)
+                &&& (result == ReturnReceipt <==> same && phase == InstallPhase::Completed)
+                &&& (result == ReturnFailure <==> same && phase == InstallPhase::Failed)
+                &&& (result == InProgress <==> same && phase == InstallPhase::Started)
+                &&& (result == Unknown <==> same && phase == InstallPhase::Indeterminate)
+            }
+            InstallEvent::Execution(outcome) => {
+                &&& (result == WriteCompleted <==> outcome.is_ok())
+                &&& (result == WriteFailed <==> outcome == Err(false))
+                &&& (result == WriteIndeterminate <==> outcome == Err(true))
+            }
+        })
+    }
+
+    pub open spec fn install_record_rule(
+        identity: bool, phase: InstallPhase, request: bool, receipt: bool, failure: bool, result: Option<InstallCorruption>,
+    ) -> bool {
+        &&& (result == Some(InstallCorruption::Identity) <==> !identity)
+        &&& (result == Some(InstallCorruption::Inherited) <==> identity && phase == InstallPhase::Inherited && !receipt)
+        &&& (result == Some(InstallCorruption::Request) <==> identity && !request && (phase == InstallPhase::Started || phase == InstallPhase::Indeterminate))
+        &&& (result == Some(InstallCorruption::Receipt) <==> identity && phase == InstallPhase::Completed && !(request && receipt))
+        &&& (result == Some(InstallCorruption::Failure) <==> identity && phase == InstallPhase::Failed && !(request && failure))
+
+    }
+
+    pub open spec fn command_limits_rule(timeout: u64, total: u64, output: u32, result: Option<LimitRefusal>) -> bool {
+        let seconds = 1 <= timeout <= 600;
+        let window = timeout <= total <= 1800;
+        let bytes = 1 <= output <= 32768;
+        &&& (result.is_none() <==> seconds && window && bytes)
+        &&& (result == Some(LimitRefusal::Timeout) <==> !seconds)
+        &&& (result == Some(LimitRefusal::Total) <==> seconds && !window)
+        &&& (result == Some(LimitRefusal::Output) <==> seconds && window && !bytes)
+    }
+
+    pub open spec fn install_input_rule(length: usize, blank: bool, control: bool, digest: bool, result: InstallInput) -> bool {
+        let identifier = length <= 256 && !blank && !control;
+        &&& (result == InstallInput::CheckBounds <==> identifier && digest)
+        &&& (result == InstallInput::Operation <==> !identifier)
+        &&& (result == InstallInput::Digest <==> identifier && !digest)
+    }
+
+    pub open spec fn command_bytes_valid(command: Seq<u8>) -> bool {
+        1 <= command.len() <= 16384
+            && forall|i: int| 0 <= i < command.len() ==> #[trigger] command[i] != 0
+    }
+
+    pub open spec fn command_batch_rule(commands: Seq<&[u8]>, result: Option<CommandRefusal>) -> bool {
+        &&& (result == Some(CommandRefusal::TooMany) <==> commands.len() > 64)
+        &&& (result.is_none() <==> commands.len() <= 64
+            && forall|i: int| 0 <= i < commands.len() ==> command_bytes_valid(#[trigger] commands[i]@))
+        &&& (match result {
+            Some(CommandRefusal::At(index)) => commands.len() <= 64 && index < commands.len()
+                && !command_bytes_valid(commands[index as int]@)
+                && (forall|i: int| 0 <= i < index ==> command_bytes_valid(#[trigger] commands[i]@)),
+            _ => true,
+        })
+    }
 }

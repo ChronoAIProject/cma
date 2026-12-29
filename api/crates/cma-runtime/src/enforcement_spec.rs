@@ -88,6 +88,24 @@ verus! {
         &&& (result == Some(0) <==> state != 4 && state != 1)
     }
 
+    pub open spec fn receiver_update_rule(
+        scope: &str, operation: &str, binding: (&[u8], Option<&str>), state: i64,
+        result: Option<ReceiverUpdate>,
+    ) -> bool {
+        &&& (result.is_none() <==> state == 4)
+        &&& (result.is_some() ==> {
+            let row = result.unwrap();
+            &&& row.scope == scope
+            &&& row.operation == operation
+            &&& row.generation@ == binding.0@
+            &&& row.boot_id == binding.1
+            &&& (row.state == 1 <==> state == 1)
+            &&& (row.state == 0 <==> state != 1)
+            &&& row.terminal_rank.is_none()
+            &&& row.outcome.is_none()
+        })
+    }
+
     pub open spec fn generation_reclaim_rule(requested: u64, stored: u64, result: GenerationReclaim) -> bool {
         &&& (result == GenerationReclaim::Refuse <==> requested < stored)
         &&& (result == GenerationReclaim::Keep <==> requested == stored)
@@ -306,5 +324,23 @@ verus! {
     pub open spec fn bootstrap_receipt_rule(operation_length: usize, blank: bool, control: bool, request: Seq<u8>, restore: Seq<u8>, inherited: bool, result: bool) -> bool {
         result <==> inherited && !blank && !control && operation_length <= 256
             && lowercase_hex(request, 64) && lowercase_hex(restore, 64)
+    }
+
+    pub open spec fn receiver_reserve_rule<E>(update: ReceiverUpdate, reserve: Result<(), E>, result: Result<ReceiverUpdate, E>) -> bool {
+        &&& (reserve.is_ok() ==> result == Ok(update))
+        &&& (match reserve { Err(reason) => result == Err(reason), Ok(()) => true })
+    }
+
+    pub open spec fn file_security_rule(before: FileSecurity, after: FileSecurity, result: bool) -> bool {
+        result <==> before == after
+    }
+
+    pub open spec fn file_observation_rule(disk: FileObservation, retained: FileObservation, result: bool) -> bool {
+        result <==> disk == retained
+    }
+
+    pub open spec fn acl_absence_rule(size: isize, errno: Option<i32>, enodata: i32, result: bool) -> bool {
+        &&& (result ==> size < 0 && errno == Some(enodata))
+        &&& (!result ==> size >= 0 || errno != Some(enodata))
     }
 }

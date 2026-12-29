@@ -50,31 +50,38 @@ impl MutationScope {
         serde_json::to_string(self).map_err(|_| invalid())
     }
 
+    // formal: blocked — Project the tagged scope and satisfy the ordered lookup requests from SQLite. | parent_barriers_contract
     pub(super) fn parent_barriers(&self, db: &Connection) -> Result<[i64; 2]> {
-        let barrier = |parent: Self| -> Result<i64> {
-            let state: Option<(i64, bool)> = db
-                .query_row(
-                    "SELECT barrier,blocked FROM mutation_scopes WHERE scope=?",
-                    [parent.key()?],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()
-                .map_err(|_| storage_error())?;
-            match state {
-                Some((_, true)) => Err(parent_superseded()),
-                Some((barrier, false)) => Ok(barrier),
-                None => Ok(0),
-            }
+        use cma_runtime::admission::{parent_barriers, LedgerScope, ParentRead};
+
+        let scope = match self {
+            Self::Sandbox => LedgerScope::Sandbox,
+            Self::Workspace { .. } => LedgerScope::Workspace,
+            Self::Credential => LedgerScope::Credential,
+            Self::AgentSlot { workspace, .. } => LedgerScope::AgentSlot(workspace),
         };
-        match self {
-            Self::Sandbox => Ok([0, 0]),
-            Self::Workspace { .. } | Self::Credential => Ok([barrier(Self::Sandbox)?, 0]),
-            Self::AgentSlot { workspace, .. } => Ok([
-                barrier(Self::Sandbox)?,
-                barrier(Self::Workspace {
-                    workspace: workspace.clone(),
-                })?,
-            ]),
+        let read = |parent: Self| {
+            db.query_row(
+                "SELECT barrier,blocked FROM mutation_scopes WHERE scope=?",
+                [parent.key()?],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(|_| storage_error())
+        };
+        let mut sandbox = None;
+        let mut workspace = None;
+        loop {
+            match parent_barriers(scope, sandbox, workspace) {
+                ParentRead::Sandbox => sandbox = Some(read(Self::Sandbox)?),
+                ParentRead::Workspace(key) => {
+                    workspace = Some(read(Self::Workspace {
+                        workspace: key.to_owned(),
+                    })?);
+                }
+                ParentRead::Superseded => return Err(parent_superseded()),
+                ParentRead::Ready(root, local) => return Ok([root, local]),
+            }
         }
     }
 }
@@ -326,7 +333,7 @@ pub(super) fn allow_receiver_reexecution(
     )
 }
 
-// formal: blocked — Run the storage reservation and rusqlite update after the checked receiver reset. | receiver_reset_contract
+// formal: blocked — Reserve disk space through the filesystem callback before binding the verified receipt projection to rusqlite. | receiver_update_contract
 pub(super) fn rebind_receiver(
     db: &Connection,
     scope: &str,
@@ -337,17 +344,27 @@ pub(super) fn rebind_receiver(
 ) -> Result<()> {
     // A Started effect still needs reconciliation. Retained terminal receipts
     // were specific to the earlier receiver and cannot be replayed on this one.
-    let state = enforcement::rebind_state(state).ok_or_else(|| {
-        RuntimeError::rejected(
-            "runtime_mutation_outcome_unknown",
-            "resolve the earlier receiver's indeterminate effect before reexecution",
-        )
-    })?;
-    require_reserve()?;
+    let update =
+        enforcement::receiver_update(scope, operation, binding, state).ok_or_else(|| {
+            RuntimeError::rejected(
+                "runtime_mutation_outcome_unknown",
+                "resolve the earlier receiver's indeterminate effect before reexecution",
+            )
+        })?;
+    let update = enforcement::reserve_receiver(update, require_reserve())?;
     db.execute(
-        "UPDATE mutation_receipts SET generation=?,boot_id=?,state=?,terminal_rank=NULL,outcome=NULL
+        "UPDATE mutation_receipts SET generation=?,boot_id=?,state=?,terminal_rank=?,outcome=?
          WHERE scope=? AND operation=?",
-        params![binding.0, binding.1, state, scope, operation],
-    ).map_err(|_| storage_error())?;
+        params![
+            update.generation,
+            update.boot_id,
+            update.state,
+            update.terminal_rank,
+            update.outcome,
+            update.scope,
+            update.operation,
+        ],
+    )
+    .map_err(|_| storage_error())?;
     Ok(())
 }
