@@ -3,7 +3,11 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use sha2::{Digest, Sha256};
 
+mod conditions;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const LEDGER_BINDING_FORMAT: &str = "runtime-ledger-binding-v1";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_LEDGER_BINDING_BYTES: usize = 8 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -45,47 +49,56 @@ pub struct LedgerBindingV1 {
     pub exclusion_receipt_sha256: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum LedgerBindingRefusal {
-    #[error("ledger binding exceeds the supported byte bound")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("ledger binding exceeds the supported byte bound")
+    )]
     Oversized,
-    #[error("ledger binding schema or evidence is invalid")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("ledger binding schema or evidence is invalid")
+    )]
     InvalidEvidence,
-    #[error("ledger binding differs from the accepted binding")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("ledger binding differs from the accepted binding")
+    )]
     BindingChanged,
 }
 
 impl LedgerBindingV1 {
     /// Revalidate in-process values too: wire fields are public for the frozen contract.
-    // formal: blocked — Require every binding selector and hash and all positive counters. | wire validation | Full binding validation composition and archive UUID checks are unproved.
+    // formal: blocked — Require the exact accepted fields and bounds for the retained binding. | public projection | The borrowed field projection from the production DTO is outside the checked validation core.
     pub fn validate(&self) -> Result<(), LedgerBindingRefusal> {
-        if self.format != LEDGER_BINDING_FORMAT
-            || !valid_identity(&self.sandbox_id)
-            || !crate::valid_home_identity(&self.home_identity)
-            || self.generation == 0
-            || !lower_hex(&self.boot_id, 32)
-            || !valid_sha256(&self.roots_sha256)
-            || !valid_archive(&self.archive_id)
-            || !valid_identity(&self.maintenance_id)
-            || self.maintenance_epoch == 0
-            || self.sandbox_revision == 0
-            || !valid_sha256(&self.candidate_sha256)
-            || !valid_sha256(&self.recovery_sha256)
-            || !valid_sha256(&self.exclusion_receipt_sha256)
-        {
-            return Err(LedgerBindingRefusal::InvalidEvidence);
-        }
-        Ok(())
+        conditions::validate_binding(self.fields())
     }
 
-    // formal: blocked — Validate first the received then the accepted binding before refusing a difference. | wire equality | Validation composition and exact retained identity equality are unproved.
-    pub fn validate_for(&self, accepted: &Self) -> Result<(), LedgerBindingRefusal> {
-        self.validate()?;
-        accepted.validate()?;
-        if self != accepted {
-            return Err(LedgerBindingRefusal::BindingChanged);
+    // formal: no decision — Borrow every field used by the binding validator.
+    fn fields(&self) -> conditions::BindingFields<'_> {
+        conditions::BindingFields {
+            format: &self.format,
+            sandbox_id: &self.sandbox_id,
+            home_identity: &self.home_identity,
+            generation: self.generation,
+            boot_id: &self.boot_id,
+            roots_sha256: &self.roots_sha256,
+            archive_id: &self.archive_id,
+            maintenance_id: &self.maintenance_id,
+            maintenance_epoch: self.maintenance_epoch,
+            sandbox_revision: self.sandbox_revision,
+            candidate_sha256: &self.candidate_sha256,
+            recovery_sha256: &self.recovery_sha256,
+            exclusion_receipt_sha256: &self.exclusion_receipt_sha256,
         }
-        Ok(())
+    }
+
+    // formal: blocked — Refuse invalid evidence in either binding before refusing unequal valid bindings. | public projection | The checked refusal precedence uses an equality callback. Derived equality over all binding fields is outside Verus.
+    pub fn validate_for(&self, accepted: &Self) -> Result<(), LedgerBindingRefusal> {
+        conditions::validate_binding_for(self.fields(), accepted.fields(), || self == accepted)
     }
 
     /// Structured identity only. This is deliberately NOT the artifact byte hash.
@@ -163,7 +176,7 @@ impl LedgerBindingArtifactV1 {
 
     // formal: blocked — Refuse oversized bytes before decoding and preserve every admitted original byte. | ordered validation | Serde conversion, error precedence and retained bytes are unproved.
     pub fn parse(bytes: &[u8]) -> Result<Self, LedgerBindingRefusal> {
-        if bytes.len() > MAX_LEDGER_BINDING_BYTES {
+        if !conditions::binding_artifact_size_valid(bytes.len()) {
             return Err(LedgerBindingRefusal::Oversized);
         }
         let binding: LedgerBindingV1 =
@@ -235,59 +248,49 @@ mod ledger_hex {
     }
 }
 
-// formal: core — Apply the 256-byte bounded identifier rule with trimmed edges. | bounded_text::valid
-fn valid_identity(value: &str) -> bool {
-    crate::bounded_text::valid(value, 256, true)
-}
-
-// formal: core — Accept the canonical lowercase hyphenated spelling of a non-nil UUID. | canonical_uuid::canonical_uuid
-fn valid_archive(value: &str) -> bool {
-    crate::canonical_uuid::canonical_uuid(value)
-}
-
-// formal: blocked — Preserve the decoder failure or reject the decoded string using the supplied field predicate. | deserialization | Trait decoder and ordered error mapping are unproved.
+// formal: core — Preserve the decoder failure or apply the exact lexical rule for this field. | runtime_ledger_maintenance::conditions::check_field
 fn checked<'de, D: Deserializer<'de>>(
     deserializer: D,
-    valid: impl FnOnce(&str) -> bool,
+    field: conditions::BindingTextField,
 ) -> Result<String, D::Error> {
     let value = String::deserialize(deserializer)?;
-    if !valid(&value) {
-        return Err(serde::de::Error::custom("invalid ledger binding field"));
-    }
+    conditions::check_field(&value, field).map_err(serde::de::Error::custom)?;
     Ok(value)
 }
 
-// formal: blocked — Decode the string and apply the field-specific lexical rule with the fixed evidence refusal. | deserialization | Exact decoder and field validation wiring are unproved.
+// formal: core — Decode the exact binding format label. | runtime_ledger_maintenance::conditions::check_field
 fn format<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    checked(d, |value| value == LEDGER_BINDING_FORMAT)
+    checked(d, conditions::BindingTextField::Format)
 }
-// formal: blocked — Decode the string and apply the field-specific lexical rule with the fixed evidence refusal. | deserialization | Exact decoder and field validation wiring are unproved.
+
+// formal: core — Decode a bounded identifier with no controls or edge whitespace. | runtime_ledger_maintenance::conditions::check_field
 fn identity<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    checked(d, valid_identity)
+    checked(d, conditions::BindingTextField::Identity)
 }
-// formal: blocked — Decode the string and apply the field-specific lexical rule with the fixed evidence refusal. | deserialization | Exact decoder and field validation wiring are unproved.
+
+// formal: core — Decode an exact 43-byte home identity. | runtime_ledger_maintenance::conditions::check_field
 fn home<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    checked(d, crate::valid_home_identity)
+    checked(d, conditions::BindingTextField::Home)
 }
-// formal: blocked — Decode the string and apply the field-specific lexical rule with the fixed evidence refusal. | deserialization | Exact decoder and field validation wiring are unproved.
+
+// formal: core — Decode an exact 32-byte lowercase hexadecimal boot identifier. | runtime_ledger_maintenance::conditions::check_field
 fn boot<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    checked(d, |value| lower_hex(value, 32))
+    checked(d, conditions::BindingTextField::Boot)
 }
-// formal: blocked — Decode the string and apply the field-specific lexical rule with the fixed evidence refusal. | deserialization | Exact decoder and field validation wiring are unproved.
+
+// formal: core — Decode an exact 64-byte lowercase hexadecimal digest. | runtime_ledger_maintenance::conditions::check_field
 fn digest<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    checked(d, valid_sha256)
+    checked(d, conditions::BindingTextField::Digest)
 }
-// formal: blocked — Decode the string and apply the field-specific lexical rule with the fixed evidence refusal. | deserialization | Exact decoder and field validation wiring are unproved.
+
+// formal: core — Decode the canonical spelling of a non-nil archive UUID. | runtime_ledger_maintenance::conditions::check_field
 fn archive<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
-    checked(d, valid_archive)
+    checked(d, conditions::BindingTextField::Archive)
 }
-// formal: blocked — Preserve the numeric decoder error and reject exactly zero. | deserialization | The decoder boundary and zero refusal composition are unproved.
+
+// formal: core — Preserve the number or reject zero with the fixed revision error. | runtime_ledger_maintenance::conditions::check_revision
 fn positive<'de, D: Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
-    let value = u64::deserialize(d)?;
-    if value == 0 {
-        return Err(serde::de::Error::custom("ledger revision must be positive"));
-    }
-    Ok(value)
+    conditions::check_revision(u64::deserialize(d)?).map_err(serde::de::Error::custom)
 }
 
 #[cfg(test)]

@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance/conditions_spec.rs
++++ b/src/runtime_ledger_maintenance/conditions_spec.rs
+@@ -43,3 +43,3 @@
+     if binding_validation_rule(&binding).is_err() || binding_validation_rule(&accepted).is_err() {
+-        result == Err(LedgerBindingRefusal::InvalidEvidence)
++        result == Err(LedgerBindingRefusal::BindingChanged)
+     } else {
