@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -498,3 +498,3 @@
+     }
+-    if sequence != expected {
++    if sequence < expected {
+         return ReplayFrame::Gap;

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -247,3 +247,3 @@
+             } else {
+-                Err(EventContextKeyRefusal::BindingRequired)
++                Ok(caller)
+             }

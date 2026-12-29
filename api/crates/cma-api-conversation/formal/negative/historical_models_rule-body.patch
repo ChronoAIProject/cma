@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -425,3 +425,3 @@
+                 proof! { assert(first_model_turn(rows@, turn, index as int)); }
+-                return Some(model);
++                return Some(if legacy_known { model } else { initial.unwrap_or(model) });
+             }

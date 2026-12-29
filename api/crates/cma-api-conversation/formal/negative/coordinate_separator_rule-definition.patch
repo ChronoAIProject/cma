@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -138,3 +138,3 @@
+         match result {
+-            Some(index) => coordinate_dot(bytes, index as int),
++            Some(index) => coordinate_dot(bytes, index as int - 1),
+             None => forall|i: int| 0 <= i < bytes.len() ==> #[trigger] bytes[i] != b'.',

@@ -1,0 +1,7 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -211,3 +211,3 @@
+         match (stream, model, store) {
+-            (false, _, _) => Err(ResponseOptionRefusal::Stream),
++            (false, _, _) => Err(ResponseOptionRefusal::Store),
+             (true, false, _) => Err(ResponseOptionRefusal::Model),
