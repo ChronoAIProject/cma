@@ -38,7 +38,7 @@ pub fn record_class(reported: &mut Vec<&'static str>, reason: &str) {
 }
 
 // Rule — Map an exact normalized reason or matching diagnostic edge pattern to its fixed label in priority order.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == scheduler_reason_rule(reason)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scheduler_reason_rule(reason, result)))]
 pub fn classify(reason: &str) -> Option<&'static str> {
     let bytes = reason.as_bytes();
     if reason == "Insufficient cpu" {

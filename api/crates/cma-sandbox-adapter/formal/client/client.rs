@@ -50,8 +50,8 @@ pub fn check_scheduler_reason(reason: &str) {
 proof fn scheduler_reason_literals() {
     reveal_strlit("Insufficient cpu");
     reveal_strlit("Insufficient memory");
-    assert(scheduler_reason_rule("Insufficient cpu") == Some("cpu"));
-    assert(scheduler_reason_rule("Insufficient memory") == Some("memory"));
+    assert(scheduler_reason_rule("Insufficient cpu", Some("cpu")));
+    assert(scheduler_reason_rule("Insufficient memory", Some("memory")));
 }
 
 pub fn check_scheduler_class_step() {
@@ -72,6 +72,7 @@ pub fn check_scheduler_class_step() {
 proof fn scheduler_class_step_literals() {
     let empty = Seq::<&str>::empty();
     let seen = empty.push("cpu");
+    assert(scheduler_reason_rule("Insufficient cpu", Some("cpu")));
     assert(scheduler_class_step(empty, "Insufficient cpu", seen));
     assert(seen.len() == 1 && seen[0]@ == "cpu"@);
     assert(scheduler_class_step(seen, "Insufficient cpu", seen));

@@ -22,7 +22,9 @@ pub open spec fn scheduler_edge_rule(text: Seq<u8>, expected: Seq<u8>, edge: Edg
         )
 }
 
-pub open spec fn scheduler_reason_rule(reason: &str) -> Option<&'static str> {
+// The scheduler vocabulary identifies five diagnostic classes in priority order.
+// A clause outside that vocabulary is never emitted verbatim or as a label.
+pub open spec fn scheduler_reason_rule(reason: &str, result: Option<&'static str>) -> bool {
     let bytes = reason.spec_bytes();
     let volume =
         reason@ == "node(s) had volume node affinity conflict"@
@@ -43,19 +45,20 @@ pub open spec fn scheduler_reason_rule(reason: &str) -> Option<&'static str> {
         || reason@ == "node(s) didn't have free ports for the requested pod ports"@
         || reason@ == "no nodes available to schedule pods"@
         || scheduler_edge_rule(bytes, b"node(s) had untolerated taint {"@, Edge::Start);
-    if reason@ == "Insufficient cpu"@ {
-        Some("cpu")
-    } else if reason@ == "Insufficient memory"@ {
-        Some("memory")
-    } else if volume {
-        Some("volume")
-    } else if placement {
-        Some("placement")
-    } else if scheduler_edge_rule(bytes, b"exceeded quota: "@, Edge::Start) {
-        Some("quota")
-    } else {
-        None
-    }
+    let cpu = reason@ == "Insufficient cpu"@;
+    let memory = reason@ == "Insufficient memory"@;
+    let quota = scheduler_edge_rule(bytes, b"exceeded quota: "@, Edge::Start);
+    let applicable_volume = !cpu && !memory && volume;
+    let applicable_placement = !cpu && !memory && !volume && placement;
+    let applicable_quota = !cpu && !memory && !volume && !placement && quota;
+    &&& (result == Some("cpu")) == cpu
+    &&& (result == Some("memory")) == (!cpu && memory)
+    &&& (result == Some("volume")) == applicable_volume
+    &&& (result == Some("placement")) == applicable_placement
+    &&& (result == Some("quota")) == applicable_quota
+    &&& (result is None) == (!cpu && !memory && !volume && !placement && !quota)
+    &&& (result is None || result == Some("cpu") || result == Some("memory")
+        || result == Some("volume") || result == Some("placement") || result == Some("quota"))
 }
 
 pub open spec fn scheduler_class_seen(reported: Seq<&str>, label: &str, end: int) -> bool {
@@ -65,10 +68,13 @@ pub open spec fn scheduler_class_seen(reported: Seq<&str>, label: &str, end: int
 pub open spec fn scheduler_class_step(
     before: Seq<&str>, reason: &str, after: Seq<&str>,
 ) -> bool {
-    after == match scheduler_reason_rule(reason) {
-        Some(label) if !scheduler_class_seen(before, label, before.len() as int) => before.push(label),
-        _ => before,
-    }
+    exists |class: Option<&'static str>| scheduler_reason_rule(reason, class) && (
+        match class {
+            Some(label) if !scheduler_class_seen(before, label, before.len() as int) =>
+                after == before.push(label),
+            _ => after == before,
+        }
+    )
 }
 
 }
