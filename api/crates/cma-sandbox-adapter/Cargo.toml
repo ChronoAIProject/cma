@@ -7,6 +7,15 @@ publish = false
 
 [dependencies]
 http = "1"
+k8s-openapi.workspace = true
+kube.workspace = true
+metrics.workspace = true
+tokio.workspace = true
+tower = "0.5"
+
+[dev-dependencies]
+metrics-exporter-prometheus.workspace = true
+tower = { version = "0.5", features = ["util"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -26,6 +35,16 @@ items = ["scheduling_classes"]
 check = "exports"
 text = "Name the native pool API version and identify its mutations that require a single dispatch."
 items = ["native_pool_write", "NATIVE_POOL_API_VERSION"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Count each dispatched Kubernetes request by verb, resource and namespace scope."
+items = ["kube_requests", "kube_requests::KUBE_REQUESTS", "kube_requests::KubeRequestCounter", "kube_requests::KubeRequestLayer", "kube_requests::initialize"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Build the native foreground-delete request from the observed Kubernetes UID and resource version."
+items = ["fenced_delete_params", "DeleteFenceRefusal", "DeleteFenceRefusal::MissingUid", "DeleteFenceRefusal::MissingResourceVersion"]
 
 [[package.metadata.cma.does_not]]
 check = "person"

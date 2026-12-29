@@ -4,7 +4,8 @@
 //! Checkpoints Claim UID, assigned Sandbox name/UID, and PVC UID BEFORE issuing
 //! any Foreground DELETE, validates every ownerReference UID before deleting or
 //! certifying absence, and requires absence of Claim, original Sandbox, Pod, and PVC.
-use kube::api::{DeleteParams, DynamicObject, Preconditions, PropagationPolicy};
+use cma_sandbox_adapter::{fenced_delete_params, DeleteFenceRefusal};
+use kube::api::{DeleteParams, DynamicObject};
 use kube::ResourceExt;
 
 use super::v2_claim::{AbortedClaimAbsence, AbortedClaimCheckpoint};
@@ -420,38 +421,23 @@ fn owner_ref_uid_pvc<'a>(
 }
 
 pub(super) fn foreground_delete_params(obj: &DynamicObject) -> Result<DeleteParams> {
-    let uid = obj
-        .uid()
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| rejected("Kubernetes object UID missing for fenced delete"))?;
-    let resource_version = obj
-        .resource_version()
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| rejected("Kubernetes object resourceVersion missing for fenced delete"))?;
-    Ok(DeleteParams {
-        propagation_policy: Some(PropagationPolicy::Foreground),
-        preconditions: Some(Preconditions {
-            uid: Some(uid),
-            resource_version: Some(resource_version),
-        }),
-        ..DeleteParams::default()
+    fenced_delete_params(obj.uid(), obj.resource_version()).map_err(|refusal| match refusal {
+        DeleteFenceRefusal::MissingUid => {
+            rejected("Kubernetes object UID missing for fenced delete")
+        }
+        DeleteFenceRefusal::MissingResourceVersion => {
+            rejected("Kubernetes object resourceVersion missing for fenced delete")
+        }
     })
 }
 
 fn foreground_delete_params_pvc(
     pvc: &k8s_openapi::api::core::v1::PersistentVolumeClaim,
 ) -> Result<DeleteParams> {
-    let uid = require_uid_pvc(pvc)?;
-    let resource_version = pvc
-        .resource_version()
-        .filter(|v| !v.is_empty())
-        .ok_or_else(|| rejected("Kubernetes PVC resourceVersion missing for fenced delete"))?;
-    Ok(DeleteParams {
-        propagation_policy: Some(PropagationPolicy::Foreground),
-        preconditions: Some(Preconditions {
-            uid: Some(uid),
-            resource_version: Some(resource_version),
-        }),
-        ..DeleteParams::default()
+    fenced_delete_params(pvc.uid(), pvc.resource_version()).map_err(|refusal| match refusal {
+        DeleteFenceRefusal::MissingUid => rejected("Kubernetes PersistentVolumeClaim UID missing"),
+        DeleteFenceRefusal::MissingResourceVersion => {
+            rejected("Kubernetes PVC resourceVersion missing for fenced delete")
+        }
     })
 }

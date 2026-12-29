@@ -235,4 +235,21 @@ pub fn check_scheduler_dot_end(chars: &[char]) {
     assert(dot_end_rule(chars@, 0, chars.len() as int, index as int));
 }
 
+pub fn check_delete_fence(uid: Option<String>, version: Option<String>) {
+    use cma_sandbox_adapter::{delete_fence, DeleteFenceRefusal};
+    let ghost observed = (uid, version);
+    let selected = delete_fence(uid, version);
+    let ghost expected = match observed {
+        (None, _) => selected == Err(DeleteFenceRefusal::MissingUid),
+        (Some(id), _) if id@.len() == 0 => selected == Err(DeleteFenceRefusal::MissingUid),
+        (Some(_), None) => selected == Err(DeleteFenceRefusal::MissingResourceVersion),
+        (Some(_), Some(rv)) if rv@.len() == 0 => selected == Err(DeleteFenceRefusal::MissingResourceVersion),
+        (Some(id), Some(rv)) => match selected {
+            Ok((actual_id, actual_rv)) => actual_id@ == id@ && actual_rv@ == rv@,
+            Err(_) => false,
+        },
+    };
+    assert(expected); // checks delete_fence_rule with check_delete_fence in fenced_delete_preserves_exact_preconditions_and_refusal_order
+}
+
 }

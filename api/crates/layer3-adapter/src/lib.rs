@@ -60,7 +60,11 @@ mod inventory_cursor;
 use cma_runtime_wire::github_repository_scope;
 pub use inventory_cursor::InventoryCursor;
 pub mod ingress_budget;
-pub mod kube_requests;
+pub mod kube_requests {
+    /// Count each attempt and preserve the single-send contract for marked Creates.
+    pub use crate::agent_sandbox::connection::standard_client as client;
+    pub use cma_sandbox_adapter::kube_requests::*;
+}
 mod prepared_agent_status;
 use cma_runtime_wire::prompt_identity;
 mod provider_finality;

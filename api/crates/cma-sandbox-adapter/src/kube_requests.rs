@@ -42,9 +42,6 @@ pub fn initialize() {
     }
 }
 
-/// Count each attempt and preserve the single-send contract for marked Creates.
-pub use crate::agent_sandbox::connection::standard_client as client;
-
 /// Count each request that reaches the wrapped transport.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct KubeRequestLayer;
