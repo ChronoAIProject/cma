@@ -264,6 +264,45 @@ async fn snapshot_lookup_preserves_the_requested_operation_time() {
     assert!(peer.await.unwrap_err().is_cancelled());
 }
 
+#[tokio::test]
+async fn readiness_ping_preserves_command_and_driver_refusal() {
+    use cma_kit_mongo::client_options::{ping, readiness};
+
+    let (address, mut commands, peer) = start_peer([
+        doc! {"ok": 1},
+        doc! {"ok": 0, "code": 8241_i32, "codeName": "FixtureUnavailable", "errmsg": "fixture unavailable"},
+    ]).await;
+    let mut options = readiness(
+        &format!("mongodb://{address}/?directConnection=true"),
+        "probe_fixture",
+    )
+    .await
+    .unwrap();
+    options.server_selection_timeout = Some(Duration::from_secs(3));
+    let database = Client::with_options(options)
+        .unwrap()
+        .default_database()
+        .unwrap();
+    ping(&database).await.unwrap();
+    let error = ping(&database).await.unwrap_err();
+    let ErrorKind::Command(error) = error.kind.as_ref() else {
+        panic!("expected the command refusal");
+    };
+    assert_eq!(
+        (error.code, error.message.as_str()),
+        (8241, "fixture unavailable")
+    );
+    for _ in 0..2 {
+        let mut command = commands.try_recv().expect("expected one ping per probe");
+        command.remove("lsid");
+        command.remove("$readPreference");
+        assert_eq!(command, doc! {"ping": 1_i32, "$db": "probe_fixture"});
+    }
+    assert!(commands.try_recv().is_err());
+    peer.abort();
+    assert!(peer.await.unwrap_err().is_cancelled());
+}
+
 fn assert_hello(command: Document) {
     let fields = command
         .keys()

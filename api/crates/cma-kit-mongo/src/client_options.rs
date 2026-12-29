@@ -34,7 +34,7 @@ pub async fn readiness(uri: &str, database: &str) -> Result<ClientOptions> {
     Ok(options)
 }
 
-// formal: blocked — Return the result of a single MongoDB ping to the supplied database. | mongodb | The driver sends the command and interprets its result. | mongo_client_ping_reports_primary_loss
+// formal: blocked — Return the result of a single MongoDB ping to the supplied database. | mongodb | The driver sends the command and interprets its result. | topology_query::readiness_ping_preserves_command_and_driver_refusal
 pub async fn ping(database: &Database) -> Result<()> {
     database.run_command(doc! { "ping": 1 }).await.map(|_| ())
 }
