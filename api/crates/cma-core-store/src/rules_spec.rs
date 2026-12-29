@@ -163,5 +163,21 @@ verus! {
         result == (exists |i: int| 0 <= i < markers.len() && markers[i])
     }
 
+    pub open spec fn census_has_namespace(previous: Seq<&str>, name: &str) -> bool {
+        exists |i: int| 0 <= i < previous.len() && previous[i]@ == name@
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn historical_namespace_rule(
+        formerly_owned: bool, documents: u64, bytes: u64, no_objects: bool,
+        empty_digest: impl FnOnce() -> bool, compatible: bool,
+    ) -> bool {
+        &&& (formerly_owned ==> compatible)
+        &&& (!formerly_owned && (documents > 0 || bytes > 0) ==> !compatible)
+        &&& (!formerly_owned && documents == 0 && bytes == 0 ==>
+            exists |canonical: bool| #[trigger] empty_digest.ensures((), canonical)
+                && (compatible == (no_objects && canonical)))
+    }
+
 
 }

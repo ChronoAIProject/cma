@@ -443,3 +443,36 @@ pub fn retains_channel_storage(markers: &[bool]) -> bool {
     }
     false
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(found =>
+    ensures found == census_has_namespace(previous@, name)
+))]
+pub fn namespace_in_census(previous: &[&str], name: &str) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= previous.len(),
+            forall |i: int| 0 <= i < index ==> previous@[i]@ != name@,
+        decreases previous.len() - index
+    ))]
+    while index < previous.len() {
+        if previous[index] == name {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(compatible =>
+    requires !formerly_owned && documents == 0 && bytes == 0 ==> empty_digest.requires(()),
+    ensures historical_namespace_rule(formerly_owned, documents, bytes, no_objects, empty_digest, compatible)
+))]
+pub fn historical_namespace_compatible(
+    formerly_owned: bool,
+    documents: u64,
+    bytes: u64,
+    no_objects: bool,
+    empty_digest: impl FnOnce() -> bool,
+) -> bool {
+    formerly_owned || documents == 0 && bytes == 0 && empty_digest() && no_objects
+}

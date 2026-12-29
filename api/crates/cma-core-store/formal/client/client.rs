@@ -146,4 +146,26 @@ verus! {
         { true });
         assert(!accepted);
     }
+
+    pub fn historical_census_omits_only_canonical_empty_rows() {
+        let previous: &[&str] = &["logs", "activity"];
+        assert(previous@.len() == 2);
+        assert(previous@[1]@ == "activity"@);
+        assert forall |i: int| 0 <= i < previous@.len() implies previous@[i]@ != "activities"@ by {
+            assert(i == 0 || i == 1);
+        }
+        let retained = namespace_in_census(previous, "activity");
+        let foreign = namespace_in_census(previous, "activities");
+        assert(retained && !foreign);
+
+        let contains_documents = historical_namespace_compatible(false, 1, 0, true,
+            || -> (canonical: bool) requires false, ensures canonical, { true });
+        assert(!contains_documents);
+        let contains_objects = historical_namespace_compatible(false, 0, 0, false,
+            || -> (canonical: bool) ensures canonical, { true });
+        assert(!contains_objects);
+        let empty = historical_namespace_compatible(false, 0, 0, true,
+            || -> (canonical: bool) ensures canonical, { true });
+        assert(empty);
+    }
 }

@@ -1,7 +1,7 @@
 use cma_core_store::{
     admission_retry::AdmissionRetries,
     agent_log_segments::{self, read_format},
-    retirement_archive::evidence::pending,
+    retirement_archive::{compatible_historical_record, evidence::pending, DatabaseRecord},
     rules::{admission_delay, commit_plan, CommitObservation, CommitPlan},
     title_retry, transaction_page,
 };
@@ -169,6 +169,39 @@ fn archive_release_requires_source_and_the_exact_verification_receipt() {
         pending(&missing, |_, _, _| Ok(())),
         Err("retirement archive command refused or incomplete; reconcile the original operation")
     );
+}
+
+#[test]
+fn historical_inventory_requires_empty_rows_for_later_collections() {
+    let previous = ["activity", "agent_log"];
+    let new_collection = DatabaseRecord {
+        collection: "agent_log_heads".into(),
+        documents: 0,
+        bytes: 0,
+        sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855".into(),
+        objects: Vec::new(),
+    };
+    assert!(compatible_historical_record(&previous, &new_collection));
+
+    let mut wrong = new_collection.clone();
+    wrong.documents = 1;
+    assert!(!compatible_historical_record(&previous, &wrong));
+    wrong = new_collection.clone();
+    wrong.bytes = 1;
+    assert!(!compatible_historical_record(&previous, &wrong));
+    wrong = new_collection.clone();
+    wrong.sha256 = "0".repeat(64);
+    assert!(!compatible_historical_record(&previous, &wrong));
+    wrong = new_collection;
+    wrong.objects.push(ObjectReceipt {
+        key: "fixture-object".into(),
+        generation: "generation-1".into(),
+        sha256: "a".repeat(64),
+        bytes: 1,
+    });
+    assert!(!compatible_historical_record(&previous, &wrong));
+    wrong.collection = "agent_log".into();
+    assert!(compatible_historical_record(&previous, &wrong));
 }
 
 #[test]
