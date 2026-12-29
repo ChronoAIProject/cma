@@ -5,7 +5,7 @@ include!("decimal_spec.rs");
 
 // Rule — Render a canonical ASCII decimal with the specified numeric value.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures result@ == unsigned_decimal_representation(value),
+    ensures decimal_text_encoding(value, result@),
     decreases value,
 ))]
 pub fn decimal_text(value: u64) -> String {

@@ -1,6 +1,6 @@
 --- a/src/agent_process_identity/decimal_spec.rs
 +++ b/src/agent_process_identity/decimal_spec.rs
-@@ -47,3 +47,3 @@
+@@ -51,3 +51,3 @@
      } else if tail.len() == 2 && tail[0] == b'v' && tail[1] == b'1' {
 -        Some(1)
 +        Some(2)

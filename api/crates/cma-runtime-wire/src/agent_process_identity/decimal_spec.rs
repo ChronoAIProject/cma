@@ -40,6 +40,10 @@ pub open spec fn unsigned_decimal_representation(value: u64) -> Seq<char>
     if value < 10 { seq![digit] } else { unsigned_decimal_representation(value / 10).push(digit) }
 }
 
+pub open spec fn decimal_text_encoding(value: u64, text: Seq<char>) -> bool {
+    text == unsigned_decimal_representation(value)
+}
+
 pub open spec fn parse_process_id_rule(prefix: Seq<u8>, id: Seq<u8>) -> Option<u64> {
     let tail = id.skip(prefix.len() as int);
     if id.len() > 256 || id.len() < prefix.len() || id.take(prefix.len() as int) != prefix {
