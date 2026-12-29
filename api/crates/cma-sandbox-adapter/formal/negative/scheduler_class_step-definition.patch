@@ -1,7 +1,7 @@
 --- a/src/scheduling_spec.rs
 +++ b/src/scheduling_spec.rs
-@@ -68,3 +68,3 @@
-     after == match scheduler_reason_rule(reason) {
--        Some(label) if !scheduler_class_seen(before, label, before.len() as int) => before.push(label),
-+        Some(label) if !scheduler_class_seen(before, label, before.len() as int) => before,
-         _ => before,
+@@ -73,3 +73,3 @@
+             Some(label) if !scheduler_class_seen(before, label, before.len() as int) =>
+-                after == before.push(label),
++                after == before,
+             _ => after == before,
