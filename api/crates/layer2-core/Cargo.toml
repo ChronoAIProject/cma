@@ -16,6 +16,7 @@ cma-conversation-domain = { workspace = true }
 cma-conversation-types = { workspace = true }
 cma-operation = { workspace = true }
 cma-sandbox-domain = { workspace = true }
+cma-operation-runner.workspace = true
 cma-types = { workspace = true }
 cma-runtime-policy = { workspace = true }
 async-trait = { workspace = true }

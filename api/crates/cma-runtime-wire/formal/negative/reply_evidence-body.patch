@@ -1,0 +1,7 @@
+--- a/src/fenced.rs
++++ b/src/fenced.rs
+@@ -117,3 +117,3 @@
+         ReplyEvidence {
+-            fence: self.authority_fence,
++            fence: 0,
+             payload: &self.receipt,

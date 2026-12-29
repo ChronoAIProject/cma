@@ -1,0 +1,8 @@
+//! Translate Workspace claim facts into operation custody choices.
+
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
+pub mod claim;
+
+pub mod removal;
+pub mod workspace;

@@ -14,6 +14,7 @@ cma-kit-http = { path = "../cma-kit-http" }
 cma-pools.workspace = true
 cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }
+cma-operation-runner.workspace = true
 cma-qualification = { path = "../cma-qualification", optional = true }
 cma-allocator-qualification = { path = "../cma-allocator-qualification" }
 cma-auth = { path = "../cma-auth" }

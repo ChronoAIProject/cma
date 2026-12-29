@@ -1,13 +1,13 @@
 //! In-memory Workspace custody and runtime authority checks.
 
 use super::*;
-use crate::sandbox::workspace_claim::{
+use cma_operation_runner::claim::{
     workspace_claim, workspace_probe, Action, ClaimCustody, Probe, ProbeCustody, WorkspaceClaim,
     WorkspaceProbe,
 };
 
 impl InMemorySandboxStore {
-    // formal: blocked — The claim adapter selects creation custody. The lock, parent guards,
+    // formal: blocked — The runner selects creation custody. The lock, parent guards,
     // legacy removal, and paired writes still require store-level evidence.
     pub(super) fn claim_workspace(
         &self,
@@ -93,7 +93,7 @@ impl InMemorySandboxStore {
     }
 }
 
-// formal: blocked — Apply the adapter's chosen constructor to the retained
+// formal: blocked — Apply the runner's chosen constructor to the retained
 // effect while keeping its original fence and target. The legacy constructors
 // and the argument wiring are exercised through the store.
 fn claim_workspace_creation(

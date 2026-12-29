@@ -13,11 +13,11 @@ use crate::store::workspaces::{
     read_workspace, scoped_claim_filter, shard_ids, workspace_replacement_fields,
 };
 use cma_am_mongo_primitives::guarded::{preempt_with_fence, PreemptionOutcome};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
-use layer2_core::sandbox::workspace_claim::{
+use cma_operation_runner::claim::{
     workspace_claim, workspace_probe, Action, ClaimCustody, Probe, ProbeCustody, WorkspaceClaim,
     WorkspaceProbe,
 };
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use mongodb::{bson::DateTime, options::ReturnDocument};
 
 /// How a scoped claim transaction ended before its commit.
@@ -289,7 +289,7 @@ impl MongoSandboxStore {
 }
 
 /// Confirm or transfer the numbered lease in the transaction publishing worker custody.
-// formal: blocked — The claim adapter selects CreateWorkspace custody. Mongo time,
+// formal: blocked — The runner selects CreateWorkspace custody. Mongo time,
 // retained BSON, the legacy removal path, and the CAS still require store evidence.
 async fn claim_operation(
     store: &MongoSandboxStore,
@@ -370,7 +370,7 @@ async fn claim_operation(
 }
 
 // formal: blocked — Convert retained BSON presence and decode only when
-// the claim adapter permits it. Apply the selected legacy lease constructor.
+// the runner permits it. Apply the selected legacy lease constructor.
 fn claim_workspace_creation(
     workspace: &Workspace,
     row: &Document,

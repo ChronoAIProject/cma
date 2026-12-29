@@ -82,8 +82,8 @@ text = "Defines custody choices in terms common to operations."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "The Workspace claim adapter in layer2-core supplies observations and caller policy."
-crates = ["layer2-core"]
+text = "The operation runner and Layer 2 Workspace claim adapter supply caller policy and observations."
+crates = ["cma-operation-runner", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
@@ -91,8 +91,8 @@ text = "Choose an action from supplied custody facts without reading or writing 
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
-text = "Use the Workspace claim adapter in layer2-core for domain-specific claim inputs and their interpretation."
-instead = ["layer2-core"]
+text = "Use the operation runner for domain-specific claim inputs and their interpretation."
+instead = ["cma-operation-runner"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"

@@ -433,6 +433,7 @@ dependencies = [
  "cma-kit-http",
  "cma-kit-mongo",
  "cma-kit-telemetry",
+ "cma-operation-runner",
  "cma-pools",
  "cma-qualification",
  "cma-runtime-policy",
@@ -726,6 +727,14 @@ dependencies = [
 [[package]]
 name = "cma-operation"
 version = "0.1.0"
+
+[[package]]
+name = "cma-operation-runner"
+version = "0.1.0"
+dependencies = [
+ "cma-operation",
+ "cma-runtime-wire",
+]
 
 [[package]]
 name = "cma-pools"
@@ -2727,6 +2736,7 @@ dependencies = [
  "cma-conversation-domain",
  "cma-conversation-types",
  "cma-operation",
+ "cma-operation-runner",
  "cma-pools",
  "cma-runtime-policy",
  "cma-sandbox-domain",
