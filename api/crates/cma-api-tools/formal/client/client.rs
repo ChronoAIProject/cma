@@ -1,8 +1,9 @@
 use cma_api_tools::{
     accept_headers, authentication_refusal, bearer_prefix, capability_offset, classify_frame,
     document_request_body_limit, is_document_tool_call, rate_admission, rate_window_live,
-    terminal_outcome, uses_tool_authentication, valid_capability_suffix, valid_initialize_params,
-    valid_rpc_id, AuthRefusal, Frame, HeaderRefusal, RpcId, TerminalUnsupported,
+    terminal_outcome, tool_target, uses_tool_authentication, valid_capability_suffix,
+    valid_initialize_params, valid_rpc_id, AuthRefusal, Frame, HeaderRefusal, RpcId,
+    TerminalUnsupported, ToolTarget,
 };
 use vstd::prelude::*;
 
@@ -152,5 +153,22 @@ verus! {
         assert(standing == AuthRefusal::AccountDeletion);
         let unknown = authentication_refusal(false, false);
         assert(unknown == AuthRefusal::Invalid);
+    }
+
+    pub fn check_tool_target() {
+        proof! {
+            reveal_strlit("service_catalog_search");
+            reveal_strlit("publish_document");
+            reveal_strlit("update_document");
+            reveal_strlit("agent_key_scope_revision");
+            reveal_strlit("describe_computer_recovery");
+            reveal_strlit("describe_deliverable");
+        }
+        let disabled = tool_target("service_catalog_search", false);
+        assert(disabled == ToolTarget::Unknown); // checks tool_target_rule with check_tool_target in service_catalog_search_requires_opt_in_and_confirmed_machine_authority
+        let allowed = tool_target("service_catalog_search", true);
+        assert(allowed == ToolTarget::Catalog);
+        let proposal = tool_target("agent_key_scope_revision", true);
+        assert(proposal == ToolTarget::Proposal);
     }
 }

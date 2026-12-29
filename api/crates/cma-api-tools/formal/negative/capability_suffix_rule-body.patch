@@ -1,6 +1,6 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -201,3 +201,3 @@
+@@ -226,3 +226,3 @@
          let byte = bytes[index];
 -        if !(byte.is_ascii_digit() || b'a' <= byte && byte <= b'f') {
 +        if !(byte.is_ascii_digit() || b'a' <= byte && byte <= b'e') {

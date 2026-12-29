@@ -1,6 +1,6 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -105,3 +105,3 @@
+@@ -114,3 +114,3 @@
      pub open spec fn tool_authentication_rule(method: &str) -> bool {
 -        method@ == "tools/call"@
 +        method@ == "tools/list"@

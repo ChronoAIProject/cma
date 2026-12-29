@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -405,3 +405,3 @@
+     }
+-    if catalog_enabled && name == CATALOG_TOOL {
++    if name == CATALOG_TOOL {
+         return ToolTarget::Catalog;

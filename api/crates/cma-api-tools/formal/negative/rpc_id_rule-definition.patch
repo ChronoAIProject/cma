@@ -1,6 +1,6 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -92,3 +92,3 @@
+@@ -101,3 +101,3 @@
              RpcId::Absent | RpcId::Integer => true,
 -            RpcId::Text { bytes, has_control } => bytes <= 128 && !has_control,
 +            RpcId::Text { bytes, has_control } => bytes < 128 && !has_control,

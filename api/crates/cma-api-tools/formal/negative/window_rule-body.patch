@@ -1,6 +1,6 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -182,3 +182,3 @@
+@@ -207,3 +207,3 @@
  pub fn rate_window_live(elapsed_ns: u128) -> bool {
 -    elapsed_ns < 60_000_000_000
 +    elapsed_ns <= 60_000_000_000

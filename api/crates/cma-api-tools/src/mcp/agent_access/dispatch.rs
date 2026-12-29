@@ -1,7 +1,8 @@
 use super::*;
+use crate::request_rules::{tool_target, ToolTarget, CATALOG_TOOL, PROPOSAL_TOOL};
 use layer2_core::sandbox::agent_access_tool::AgentAccessProposal;
 
-const TOOL: &str = "agent_key_scope_revision";
+const TOOL: &str = PROPOSAL_TOOL;
 
 pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> Response {
     let authentication = if crate::request_rules::uses_tool_authentication(&rpc.method) {
@@ -28,41 +29,44 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             Ok(value) => value,
             Err(_) => return rpc_error(id, -32602, "Invalid tool arguments"),
         };
-        if matches!(call.name.as_str(), "publish_document" | "update_document") {
+        let catalog_enabled =
+            call.name == CATALOG_TOOL && state.admission.supports_catalog_lookup();
+        match tool_target(&call.name, catalog_enabled) {
             // Setup RPCs share this future, so avoid embedding tool execution state.
-            return Box::pin(super::documents::invoke(
-                state,
-                capability,
-                id,
-                &call.name,
-                call.arguments,
-            ))
-            .await;
-        }
-        if call.name == "describe_deliverable" {
-            return Box::pin(super::deliverables::invoke(
-                state,
-                capability,
-                id,
-                call.arguments,
-            ))
-            .await;
-        }
-        if call.name == super::computer_recovery::NAME {
-            return Box::pin(super::computer_recovery::invoke(
-                state,
-                capability,
-                &requester,
-                id,
-                call.arguments,
-            ))
-            .await;
-        }
-        if call.name == super::catalog::NAME && state.admission.supports_catalog_lookup() {
-            return Box::pin(super::catalog::invoke(state, requester, id, call.arguments)).await;
-        }
-        if call.name != TOOL {
-            return rpc_error(id, -32602, "Unknown tool");
+            ToolTarget::Document => {
+                return Box::pin(super::documents::invoke(
+                    state,
+                    capability,
+                    id,
+                    &call.name,
+                    call.arguments,
+                ))
+                .await
+            }
+            ToolTarget::Deliverable => {
+                return Box::pin(super::deliverables::invoke(
+                    state,
+                    capability,
+                    id,
+                    call.arguments,
+                ))
+                .await
+            }
+            ToolTarget::Recovery => {
+                return Box::pin(super::computer_recovery::invoke(
+                    state,
+                    capability,
+                    &requester,
+                    id,
+                    call.arguments,
+                ))
+                .await
+            }
+            ToolTarget::Catalog => {
+                return Box::pin(super::catalog::invoke(state, requester, id, call.arguments)).await
+            }
+            ToolTarget::Unknown => return rpc_error(id, -32602, "Unknown tool"),
+            ToolTarget::Proposal => {}
         }
         let proposal: AgentAccessProposal = match serde_json::from_value(call.arguments) {
             Ok(value) => value,

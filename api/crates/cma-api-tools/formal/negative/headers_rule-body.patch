@@ -1,6 +1,6 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -261,3 +261,3 @@
+@@ -286,3 +286,3 @@
  ) -> Result<usize, HeaderRefusal> {
 -    if origin {
 +    if origin && protocol {

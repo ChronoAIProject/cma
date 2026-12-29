@@ -5,7 +5,7 @@ use layer2_core::sandbox::{
     agent_filesystem::AgentFileService,
 };
 
-pub(super) const NAME: &str = "describe_computer_recovery";
+pub(super) const NAME: &str = crate::request_rules::RECOVERY_TOOL;
 
 pub struct ComputerRecoveryTools {
     pub service: Arc<AgentFileService>,

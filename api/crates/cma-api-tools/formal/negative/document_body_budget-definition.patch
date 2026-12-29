@@ -1,6 +1,6 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -9,3 +9,3 @@
+@@ -18,3 +18,3 @@
      pub open spec fn document_body_budget(max: usize, result: Option<usize>) -> bool {
 -        let bytes = 6 * max as int + 16_384;
 +        let bytes = 5 * max as int + 16_384;

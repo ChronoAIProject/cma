@@ -4,6 +4,15 @@ use vstd::prelude::*;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const ENVELOPE_LIMIT: usize = 16 * 1024;
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const CATALOG_TOOL: &str = "service_catalog_search";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const RECOVERY_TOOL: &str = "describe_computer_recovery";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const DELIVERABLE_TOOL: &str = "describe_deliverable";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const PROPOSAL_TOOL: &str = "agent_key_scope_revision";
+
 #[cfg(verus_keep_ghost)]
 verus! {
     pub open spec fn document_body_budget(max: usize, result: Option<usize>) -> bool {
@@ -118,6 +127,22 @@ verus! {
             (true, _) => AuthRefusal::AccountDeletion,
             (false, true) => AuthRefusal::Unavailable,
             (false, false) => AuthRefusal::Invalid,
+        }
+    }
+
+    pub open spec fn tool_target_rule(name: &str, catalog_enabled: bool) -> ToolTarget {
+        if name@ == "publish_document"@ || name@ == "update_document"@ {
+            ToolTarget::Document
+        } else if name@ == "describe_deliverable"@ {
+            ToolTarget::Deliverable
+        } else if name@ == "describe_computer_recovery"@ {
+            ToolTarget::Recovery
+        } else if name@ == "agent_key_scope_revision"@ {
+            ToolTarget::Proposal
+        } else if catalog_enabled && name@ == "service_catalog_search"@ {
+            ToolTarget::Catalog
+        } else {
+            ToolTarget::Unknown
         }
     }
 }
@@ -359,4 +384,36 @@ pub fn authentication_refusal(standing: bool, service_unavailable: bool) -> Auth
         return AuthRefusal::Unavailable;
     }
     AuthRefusal::Invalid
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ToolTarget {
+    Document,
+    Deliverable,
+    Recovery,
+    Proposal,
+    Catalog,
+    Unknown,
+}
+
+// Rule — Dispatch only named tools and require catalog support before sending a catalog lookup.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == tool_target_rule(name, catalog_enabled)))]
+pub fn tool_target(name: &str, catalog_enabled: bool) -> ToolTarget {
+    if is_document_tool_call("tools/call", Some(name)) {
+        return ToolTarget::Document;
+    }
+    if catalog_enabled && name == CATALOG_TOOL {
+        return ToolTarget::Catalog;
+    }
+    if name == PROPOSAL_TOOL {
+        return ToolTarget::Proposal;
+    }
+    if name == RECOVERY_TOOL {
+        return ToolTarget::Recovery;
+    }
+    if name == DELIVERABLE_TOOL {
+        return ToolTarget::Deliverable;
+    }
+    ToolTarget::Unknown
 }
