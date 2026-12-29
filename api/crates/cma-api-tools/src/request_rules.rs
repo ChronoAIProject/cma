@@ -280,14 +280,7 @@ pub fn terminal_outcome<T, E>(read: Result<T, E>) -> Result<TerminalUnsupported,
         Ok(proposal) => validate.requires((&proposal,)),
         Err(_) => decoded.is_err(),
     },
-    ensures
-        result == proposal_rule(decoded, result.is_some()),
-        match decoded {
-            Ok(proposal) => exists |valid: bool|
-                #[trigger] validate.ensures((&proposal,), valid)
-                && result == proposal_rule(decoded, valid),
-            Err(_) => result == proposal_rule(decoded, decoded.is_ok()),
-        }
+    ensures proposal_rule(decoded, validate, result)
 ))]
 pub fn checked_proposal<T, E>(
     decoded: Result<T, E>,
