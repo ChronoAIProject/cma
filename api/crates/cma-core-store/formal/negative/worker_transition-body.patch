@@ -1,5 +1,7 @@
 --- a/src/agent_access_requests/worker_rules.rs
 +++ b/src/agent_access_requests/worker_rules.rs
-@@ -18 +18 @@
+@@ -17,3 +17,3 @@
+             | (Reviving | Updating | Notifying, Notifying)
 -            | (Notifying, Succeeded)
 +            | (Connecting | Notifying, Succeeded)
+     )

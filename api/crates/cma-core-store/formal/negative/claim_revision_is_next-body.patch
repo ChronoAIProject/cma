@@ -1,5 +1,7 @@
 --- a/src/agent_access_requests/worker_rules.rs
 +++ b/src/agent_access_requests/worker_rules.rs
-@@ -24 +24 @@
+@@ -23,3 +23,3 @@
+ pub fn next_claim_revision(previous: u64) -> Option<u64> {
 -    previous.checked_add(1)
 +    previous.checked_add(2)
+ }

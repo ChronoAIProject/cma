@@ -1,8 +1,12 @@
 --- a/src/agent_access_requests/worker_rules_spec.rs
 +++ b/src/agent_access_requests/worker_rules_spec.rs
-@@ -6 +6 @@
+@@ -5,3 +5,3 @@
+ ) -> bool {
 -    allowed <==> match to {
 +    !(from is Connecting && to is Succeeded) ==> (allowed <==> match to {
-@@ -12 +12 @@
+         AgentAccessPhase::WaitingQuiet => from is Connecting,
+@@ -11,3 +11,3 @@
+         _ => false,
 -    }
 +    })
+ }

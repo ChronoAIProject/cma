@@ -1,5 +1,7 @@
 --- a/src/agent_access_requests/worker_rules_spec.rs
 +++ b/src/agent_access_requests/worker_rules_spec.rs
-@@ -28 +28 @@
+@@ -27,3 +27,3 @@
+     &&& (blank ==> !accepted)
 -    &&& (!blank ==> (accepted <==> byte_length <= 128))
 +    &&& (!blank ==> (accepted ==> byte_length <= 128))
+ }

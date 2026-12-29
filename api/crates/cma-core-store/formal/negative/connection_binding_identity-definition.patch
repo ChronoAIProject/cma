@@ -1,4 +1,6 @@
 --- a/src/agent_access_requests/record_checks_spec.rs
 +++ b/src/agent_access_requests/record_checks_spec.rs
-@@ -22 +21,0 @@
+@@ -21,3 +21,2 @@
+         &&& (matches ==> sandbox@ == request_sandbox@)
 -        &&& (matches ==> expected_revision == Some(revision))
+         &&& (connection_present && sandbox@ == request_sandbox@ && expected_revision == Some(revision)

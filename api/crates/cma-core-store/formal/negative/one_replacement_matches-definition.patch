@@ -1,4 +1,6 @@
 --- a/src/agent_access_requests/worker_rules_spec.rs
 +++ b/src/agent_access_requests/worker_rules_spec.rs
-@@ -22 +21,0 @@
+@@ -21,3 +21,2 @@
+     &&& (matched == 0 ==> !accepted)
 -    &&& (matched > 1 ==> !accepted)
+     &&& (matched == 1 ==> accepted)

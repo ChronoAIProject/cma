@@ -1,5 +1,7 @@
 --- a/src/agent_access_requests/record_checks.rs
 +++ b/src/agent_access_requests/record_checks.rs
-@@ -26 +26 @@
+@@ -25,3 +25,3 @@
+         Some((sandbox, revision)) => {
 -            connection_present && sandbox == request_sandbox && expected_revision == Some(revision)
 +            connection_present && sandbox == request_sandbox
+         }

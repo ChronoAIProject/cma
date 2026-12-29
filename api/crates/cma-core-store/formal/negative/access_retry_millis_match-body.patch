@@ -1,5 +1,7 @@
 --- a/src/agent_access_requests/worker_rules.rs
 +++ b/src/agent_access_requests/worker_rules.rs
-@@ -39 +39 @@
+@@ -38,3 +38,3 @@
+ pub fn retry_delay_millis(millis: u128) -> Option<i64> {
 -    if millis > 24 * 3600 * 1000 {
 +    if millis >= 24 * 3600 * 1000 {
+         return None;
