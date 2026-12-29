@@ -287,6 +287,9 @@ async fn effect_reservation_requires_exact_work_and_a_live_deadline() {
     different.work.as_mut().unwrap().generation = 2;
     assert_eq!(admitted.check(&different), Err(BotError::Conflict));
     let mut different = bot.clone();
+    different.work.as_mut().unwrap().effect.as_mut().unwrap().id = "other-effect".into();
+    assert_eq!(admitted.check(&different), Err(BotError::Conflict));
+    let mut different = bot.clone();
     different.bot_id = "bot_other".into();
     assert_eq!(admitted.check(&different), Err(BotError::Conflict));
     tokio::time::advance(Duration::from_secs(30)).await;
@@ -541,6 +544,22 @@ async fn provider_key_observation_requires_exact_owner_and_route_custody() {
             Some(BotError::Forbidden),
         );
     }
+    agent["allowed_node_ids"] = json!([]);
+    let mut inactive = agent.clone();
+    inactive["id"] = "inactive".into();
+    inactive["is_active"] = false.into();
+    inactive["scopes"] = "invalid".into();
+    let mut other = agent.clone();
+    other["id"] = "other".into();
+    other["name"] = "cma:bot:someone_else:agent:1".into();
+    let mut future = agent.clone();
+    future["id"] = "future".into();
+    future["name"] = "cma:bot:bot_fixture:agent:2".into();
+    *api.lock().unwrap() = json!({"keys":[inactive, other, future, agent]});
+    let owned = client.owned_keys("fixture", &bot).await.unwrap();
+    assert_eq!(owned.len(), 1);
+    assert_eq!(owned[0].id, "key-fixture");
+    assert_eq!(owned[0].role, layer2_core::bots::BotKeyRole::Agent);
     server.abort();
 }
 

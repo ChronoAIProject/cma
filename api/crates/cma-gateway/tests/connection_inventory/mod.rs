@@ -128,6 +128,16 @@ async fn connection_receipt_binds_the_request_and_confines_setup_urls() {
         ),
         (
             "setup_url",
+            "https://gateway.example/connect/starting/setup",
+            BotError::Forbidden,
+        ),
+        (
+            "setup_url",
+            "https://gateway.example/connect/start/setup%2Fother",
+            BotError::Forbidden,
+        ),
+        (
+            "setup_url",
             "https://gateway.example/connect/start/setup?other=1",
             BotError::Forbidden,
         ),
@@ -153,6 +163,21 @@ async fn connection_receipt_binds_the_request_and_confines_setup_urls() {
             "{value}"
         );
     }
+    let client = client
+        .with_public_api_aliases(&["https://alias.example/path/".into()])
+        .unwrap();
+    let mut alias = receipt;
+    alias["setup_url"] = "https://alias.example/path/connect/start/setup-1._x".into();
+    *response.lock().unwrap() = alias;
+    assert_eq!(
+        client
+            .get("fixture", &owner, requested)
+            .await
+            .unwrap()
+            .setup_url
+            .as_deref(),
+        Some("https://alias.example/path/connect/start/setup-1._x"),
+    );
     server.abort();
 }
 
