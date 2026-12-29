@@ -13,11 +13,25 @@ use crate::store::MongoSandboxStore;
 
 use super::{support::RetainedEffectError, SandboxWorker};
 
-pub(in crate::sandbox) use cma_sandbox_ops::worker::lifecycle::pause::RetainedPauseReceipt;
 use cma_sandbox_ops::worker::lifecycle::{
     pause,
     pause_rules::{pause_authority_matches, CancelledPauseTarget},
 };
+
+pub(in crate::sandbox) struct RetainedPauseReceipt {
+    runtime: layer2_core::sandbox::RuntimeBinding,
+    home_identity: String,
+}
+
+impl RetainedPauseReceipt {
+    fn prepare_publication(
+        self,
+        current: &Sandbox,
+        at: &str,
+    ) -> std::result::Result<Sandbox, layer2_core::sandbox::store::SandboxStoreError> {
+        pause::prepare_pause_publication(current, &self.runtime, &self.home_identity, at)
+    }
+}
 
 impl SandboxWorker {
     pub(in crate::sandbox) async fn execute_retained_pause(
@@ -116,10 +130,10 @@ impl SandboxWorker {
             deadline_at_ms = ctx.lease.deadline_at_ms,
             "Pause confirmed provider compute absence"
         );
-        Ok(RetainedPauseReceipt::new(
-            runtime.clone(),
-            home.home_identity.clone(),
-        ))
+        Ok(RetainedPauseReceipt {
+            runtime: runtime.clone(),
+            home_identity: home.home_identity.clone(),
+        })
     }
 
     pub(in crate::sandbox) async fn publish_admitted_pause(
@@ -134,8 +148,8 @@ impl SandboxWorker {
     > {
         use layer2_core::sandbox::store::SandboxStoreError;
         let proof_sha256 = crate::store::agent_receiver_pause::pause_receipt_sha256(
-            receipt.runtime(),
-            receipt.home_identity(),
+            &receipt.runtime,
+            &receipt.home_identity,
         )
         .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
         let outcome = store

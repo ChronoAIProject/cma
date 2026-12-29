@@ -390,12 +390,8 @@ check = "exports"
 text = "Qualify retained Pause, Revive and original-runtime quiescence for numbered Sandbox operations."
 items = [
     "worker::lifecycle::pause",
-    "worker::lifecycle::pause::RetainedPauseReceipt",
-    "worker::lifecycle::pause::RetainedPauseReceipt::home_identity",
-    "worker::lifecycle::pause::RetainedPauseReceipt::new",
-    "worker::lifecycle::pause::RetainedPauseReceipt::prepare_publication",
-    "worker::lifecycle::pause::RetainedPauseReceipt::runtime",
     "worker::lifecycle::pause::cancelled_snapshot",
+    "worker::lifecycle::pause::prepare_pause_publication",
     "worker::lifecycle::pause_rules",
     "worker::lifecycle::pause_rules::CancelledPauseObservation",
     "worker::lifecycle::pause_rules::CancelledPauseObservation::boot_id",
@@ -457,4 +453,9 @@ text = "Use during Sandbox operations, passive reconciliation and auxiliary mode
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"
 text = "Call core lifecycle and adapter ports through their existing packages."
+instead = ["layer2-core", "layer3-adapter"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the owning store for durable publication and the adapter for provider absence observations."
 instead = ["layer2-core", "layer3-adapter"]

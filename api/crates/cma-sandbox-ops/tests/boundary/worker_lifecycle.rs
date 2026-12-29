@@ -317,7 +317,7 @@ fn retained_pause_cancellation_preserves_the_original_runtime_and_home() {
 
 #[test]
 fn retained_pause_publication_binds_receipt_and_preserves_the_home() {
-    use cma_sandbox_ops::worker::lifecycle::pause::RetainedPauseReceipt;
+    use cma_sandbox_ops::worker::lifecycle::pause::prepare_pause_publication;
     use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
     use layer2_core::sandbox::store::SandboxStoreError;
     use layer2_core::sandbox::SandboxStatus;
@@ -336,10 +336,7 @@ fn retained_pause_publication_binds_receipt_and_preserves_the_home() {
     .unwrap();
     sandbox.begin_pause(at.into(), None, lease.clone()).unwrap();
 
-    let receipt = RetainedPauseReceipt::new(binding.clone(), process.home_identity.clone());
-    assert_eq!(receipt.runtime(), &binding);
-    assert_eq!(receipt.home_identity(), process.home_identity);
-    let paused = receipt.prepare_publication(&sandbox, at).unwrap();
+    let paused = prepare_pause_publication(&sandbox, &binding, &process.home_identity, at).unwrap();
     assert_eq!(paused.status, SandboxStatus::Paused);
     assert!(paused.runtime.is_none());
     assert_eq!(
@@ -349,13 +346,16 @@ fn retained_pause_publication_binds_receipt_and_preserves_the_home() {
     assert_eq!(paused.lifecycle.home, home);
     assert_eq!(sandbox.status, SandboxStatus::Pausing);
     assert!(matches!(
-        RetainedPauseReceipt::new(binding.clone(), "other-home".into())
-            .prepare_publication(&sandbox, at),
+        prepare_pause_publication(&sandbox, &binding, "other-home", at),
         Err(SandboxStoreError::Conflict)
     ));
     assert!(matches!(
-        RetainedPauseReceipt::new(binding, process.home_identity)
-            .prepare_publication(&sandbox, "2026-09-05T00:01:01Z"),
+        prepare_pause_publication(
+            &sandbox,
+            &binding,
+            &process.home_identity,
+            "2026-09-05T00:01:01Z"
+        ),
         Err(SandboxStoreError::Corrupt(_))
     ));
 }
