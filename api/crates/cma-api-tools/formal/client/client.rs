@@ -1,6 +1,6 @@
 use cma_api_tools::{
-    classify_frame, document_request_body_limit, rate_admission, rate_window_live,
-    valid_capability_suffix, Frame,
+    accept_headers, bearer_prefix, capability_offset, classify_frame, document_request_body_limit,
+    rate_admission, rate_window_live, valid_capability_suffix, Frame, HeaderRefusal,
 };
 use vstd::prelude::*;
 
@@ -48,4 +48,40 @@ verus! {
         assert(!upper);
     }
 
+    pub fn check_headers() {
+        let browser = accept_headers(true, false, None, false);
+        assert(browser == Err(HeaderRefusal::BrowserOrigin)); // checks headers_rule with check_headers in headers_preserve_refusal_order_and_the_original_capability
+        let protocol = accept_headers(false, false, None, false);
+        assert(protocol == Err(HeaderRefusal::Protocol));
+        let capability = accept_headers(false, true, None, false);
+        assert(capability == Err(HeaderRefusal::Capability));
+        let media = accept_headers(false, true, Some(7), false);
+        assert(media == Err(HeaderRefusal::MediaType));
+        let accepted = accept_headers(false, true, Some(7), true);
+        assert(accepted == Ok(7));
+    }
+
+    pub fn check_bearer() {
+        let canonical = [
+            b'B', b'e', b'a', b'r', b'e', b'r', b' ', b'c', b'm', b'a', b'_', b'a', b't',
+            b'_', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a',
+            b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a',
+            b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a',
+            b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a',
+            b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a', b'a',
+        ];
+        assert(canonical@.take(14) =~= bearer_prefix());
+        let ghost suffix = canonical@.skip(14);
+        assert forall|i: int| 0 <= i < suffix.len() implies #[trigger] suffix[i] == b'a' by {
+            assert(suffix[i] == canonical@[i + 14]);
+        }
+        let tag = capability_offset(&canonical, false);
+        assert(tag == Some(7)); // checks bearer_rule with check_bearer in headers_preserve_refusal_order_and_the_original_capability
+        let duplicate = capability_offset(&canonical, true);
+        assert(duplicate.is_none());
+        let wrong_prefix = capability_offset(&[b'B'; 78], false);
+        assert(wrong_prefix.is_none());
+        let token = capability_offset(&[b'a'; 77], false);
+        assert(token.is_none());
+    }
 }

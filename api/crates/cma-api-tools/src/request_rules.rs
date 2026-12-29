@@ -52,6 +52,33 @@ verus! {
             ==> (48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102)
     }
 
+    pub open spec fn bearer_prefix() -> Seq<u8> {
+        seq![b'B', b'e', b'a', b'r', b'e', b'r', b' ', b'c', b'm', b'a', b'_', b'a', b't', b'_']
+    }
+
+    pub open spec fn bearer_rule(bytes: Seq<u8>, repeat: bool) -> Option<usize> {
+        if !repeat && bytes.len() == 78 && bytes.take(14) == bearer_prefix()
+            && capability_suffix_rule(bytes.skip(14)) {
+            Some(7)
+        } else {
+            None
+        }
+    }
+
+    pub open spec fn headers_rule(
+        origin: bool,
+        protocol: bool,
+        capability: Option<usize>,
+        json: bool,
+    ) -> Result<usize, HeaderRefusal> {
+        match (origin, protocol, capability, json) {
+            (true, _, _, _) => Err(HeaderRefusal::BrowserOrigin),
+            (false, false, _, _) => Err(HeaderRefusal::Protocol),
+            (false, true, None, _) => Err(HeaderRefusal::Capability),
+            (false, true, Some(_), false) => Err(HeaderRefusal::MediaType),
+            (false, true, Some(offset), true) => Ok(offset),
+        }
+    }
 }
 
 /// Reserve six JSON bytes per document byte and a 16 KiB envelope.
@@ -137,4 +164,71 @@ pub fn valid_capability_suffix(bytes: &[u8]) -> bool {
         index += 1;
     }
     true
+}
+
+// Rule — Select the original token after the case-sensitive Bearer scheme in a single header.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == bearer_rule(bytes@, repeat)))]
+pub fn capability_offset(bytes: &[u8], repeat: bool) -> Option<usize> {
+    let prefix = [
+        b'B', b'e', b'a', b'r', b'e', b'r', b' ', b'c', b'm', b'a', b'_', b'a', b't', b'_',
+    ];
+    if repeat || bytes.len() != prefix.len() + 64 {
+        return None;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            prefix@ =~= bearer_prefix(),
+            index <= prefix.len() == 14,
+            bytes.len() == 78,
+            forall|i: int| 0 <= i < index ==> #[trigger] bytes@[i] == prefix@[i],
+        decreases prefix.len() - index
+    ))]
+    while index < prefix.len() {
+        if bytes[index] != prefix[index] {
+            return None;
+        }
+        index += 1;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! { assert(bytes@.take(14) =~= prefix@); }
+    if valid_capability_suffix(bytes.split_at(index).1) {
+        Some(7)
+    } else {
+        None
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum HeaderRefusal {
+    BrowserOrigin,
+    Protocol,
+    Capability,
+    MediaType,
+}
+
+// Rule — Refuse an origin, protocol version, missing capability, or media type in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == headers_rule(origin, protocol, capability, json)
+))]
+pub fn accept_headers(
+    origin: bool,
+    protocol: bool,
+    capability: Option<usize>,
+    json: bool,
+) -> Result<usize, HeaderRefusal> {
+    if origin {
+        return Err(HeaderRefusal::BrowserOrigin);
+    }
+    if !protocol {
+        return Err(HeaderRefusal::Protocol);
+    }
+    let Some(capability) = capability else {
+        return Err(HeaderRefusal::Capability);
+    };
+    if !json {
+        return Err(HeaderRefusal::MediaType);
+    }
+    Ok(capability)
 }

@@ -17,11 +17,17 @@ use layer2_core::sandbox::{
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-struct Setup;
+#[derive(Default)]
+struct Setup {
+    expected_capability: Option<String>,
+}
 
 #[async_trait::async_trait]
 impl AgentAccessToolAuthenticator for Setup {
-    async fn authenticate_setup(&self, _: &str) -> Result<(), AgentAccessError> {
+    async fn authenticate_setup(&self, capability: &str) -> Result<(), AgentAccessError> {
+        if let Some(expected) = &self.expected_capability {
+            assert_eq!(capability, expected);
+        }
         Ok(())
     }
 
@@ -68,7 +74,7 @@ async fn json_body(response: Response) -> Value {
 
 #[tokio::test]
 async fn document_request_limits_are_exact() {
-    let router = mcp::agent_access_router(Arc::new(Setup), Arc::new(Setup));
+    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
     let command = || {
         br#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"publish_document","arguments":{}}}"#.to_vec()
     };
@@ -89,7 +95,7 @@ async fn document_request_limits_are_exact() {
 
 #[tokio::test]
 async fn envelope_size_precedes_frame_refusal() {
-    let router = mcp::agent_access_router(Arc::new(Setup), Arc::new(Setup));
+    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
     let ping = br#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#;
     let accepted = tool_request(&router, ping.to_vec(), 16_384).await;
     assert_eq!(accepted.status(), 200);
@@ -163,7 +169,7 @@ async fn a2a_discovery_and_refusal_keep_their_public_format() {
 
 #[tokio::test]
 async fn capability_rejects_noncanonical_hex() {
-    let router = mcp::agent_access_router(Arc::new(Setup), Arc::new(Setup));
+    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
     let ping = br#"{"jsonrpc":"2.0","id":8,"method":"ping"}"#;
     for suffix in [
         "f".repeat(63),
@@ -188,8 +194,91 @@ async fn capability_rejects_noncanonical_hex() {
 }
 
 #[tokio::test]
+async fn headers_preserve_refusal_order_and_the_original_capability() {
+    let capability = format!("cma_at_{}", "0123456789abcdef".repeat(4));
+    let bearer = format!("Bearer {capability}");
+    let router = mcp::agent_access_router(
+        Arc::new(Setup {
+            expected_capability: Some(capability),
+        }),
+        Arc::new(Setup::default()),
+    );
+
+    let request = Request::post("/api/v1/agent-tools")
+        .header(header::CONTENT_TYPE, "text/plain")
+        .header(header::ORIGIN, "https://example.com")
+        .header("mcp-protocol-version", "unknown")
+        .body(Body::empty())
+        .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 403);
+    assert_eq!(
+        json_body(response).await,
+        json!({"error":"Browser origins are not accepted"})
+    );
+
+    let request = Request::post("/api/v1/agent-tools")
+        .header("mcp-protocol-version", "2025-06-18")
+        .header("mcp-protocol-version", "2025-06-18")
+        .header(header::CONTENT_TYPE, "text/plain")
+        .body(Body::empty())
+        .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 400);
+    assert_eq!(
+        json_body(response).await,
+        json!({"error":"Unsupported MCP protocol version"})
+    );
+
+    for authorizations in [
+        vec![bearer.clone(), bearer.clone()],
+        vec![bearer.replacen("Bearer", "bearer", 1)],
+        vec![],
+    ] {
+        let mut request =
+            Request::post("/api/v1/agent-tools").header(header::CONTENT_TYPE, "text/plain");
+        for authorization in authorizations {
+            request = request.header(header::AUTHORIZATION, authorization);
+        }
+        let request = request.body(Body::empty()).unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 401);
+        assert_eq!(response.headers()["www-authenticate"], "Bearer");
+        assert_eq!(
+            json_body(response).await,
+            json!({"error":"Agent access capability is not valid"})
+        );
+    }
+
+    let request = Request::post("/api/v1/agent-tools")
+        .header(header::AUTHORIZATION, &bearer)
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::empty())
+        .unwrap();
+    let response = router.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 415);
+    assert_eq!(
+        json_body(response).await,
+        json!({"error":"application/json is required"})
+    );
+
+    let request = Request::post("/api/v1/agent-tools")
+        .header(header::AUTHORIZATION, &bearer)
+        .header(header::CONTENT_TYPE, "application/json; charset=utf-8")
+        .body(Body::from(r#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#))
+        .unwrap();
+    let response = router.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), 200);
+    assert_eq!(
+        json_body(response).await,
+        json!({"jsonrpc":"2.0","id":9,"result":{}})
+    );
+}
+
+#[tokio::test]
 async fn capability_limit_preserves_rate_error() {
-    let router = mcp::agent_access_router(Arc::new(Setup), Arc::new(Setup));
+    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
     let ping = br#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#;
     let suffix = "a".repeat(64);
     let started = std::time::Instant::now();

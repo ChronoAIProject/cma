@@ -17,7 +17,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::request_rules::{
-    classify_frame, document_request_body_limit, valid_capability_suffix, Frame,
+    accept_headers, capability_offset, classify_frame, document_request_body_limit, Frame,
+    HeaderRefusal,
 };
 
 mod catalog;
@@ -163,31 +164,45 @@ async fn invoke(State(state): State<Arc<AccessState>>, request: Request) -> Resp
 
 async fn accept(state: &AccessState, request: Request) -> Response {
     // This machine-only endpoint has no browser flow or cross-origin grants.
-    if request.headers().contains_key(header::ORIGIN) {
-        return http_error(StatusCode::FORBIDDEN, "Browser origins are not accepted");
-    }
-    let mut protocols = request.headers().get_all("mcp-protocol-version").iter();
-    let protocol = protocols.next();
-    if protocols.next().is_some() || protocol.is_some_and(|value| value != VERSION) {
-        return http_error(StatusCode::BAD_REQUEST, "Unsupported MCP protocol version");
-    }
-    let capability = match capability(request.headers()) {
-        Some(value) => zeroize::Zeroizing::new(value.to_owned()),
-        None => return unauthorized(),
-    };
-    let mut types = request.headers().get_all(header::CONTENT_TYPE).iter();
-    if !types
+    let headers = request.headers();
+    let mut protocols = headers.get_all("mcp-protocol-version").iter();
+    let protocol =
+        protocols.next().is_none_or(|value| value == VERSION) && protocols.next().is_none();
+    let mut authorizations = headers.get_all(header::AUTHORIZATION).iter();
+    let authorization = authorizations
+        .next()
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default();
+    let capability = capability_offset(authorization.as_bytes(), authorizations.next().is_some());
+    let mut types = headers.get_all(header::CONTENT_TYPE).iter();
+    let json = types
         .next()
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<mime::Mime>().ok())
         .is_some_and(|value| value.type_() == mime::APPLICATION && value.subtype() == mime::JSON)
-        || types.next().is_some()
-    {
-        return http_error(
-            StatusCode::UNSUPPORTED_MEDIA_TYPE,
-            "application/json is required",
-        );
-    }
+        && types.next().is_none();
+    let offset = match accept_headers(
+        headers.contains_key(header::ORIGIN),
+        protocol,
+        capability,
+        json,
+    ) {
+        Ok(offset) => offset,
+        Err(HeaderRefusal::BrowserOrigin) => {
+            return http_error(StatusCode::FORBIDDEN, "Browser origins are not accepted");
+        }
+        Err(HeaderRefusal::Protocol) => {
+            return http_error(StatusCode::BAD_REQUEST, "Unsupported MCP protocol version");
+        }
+        Err(HeaderRefusal::Capability) => return unauthorized(),
+        Err(HeaderRefusal::MediaType) => {
+            return http_error(
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "application/json is required",
+            );
+        }
+    };
+    let capability = zeroize::Zeroizing::new(authorization[offset..].to_owned());
     let bytes = match tokio::time::timeout(
         Duration::from_secs(5),
         to_bytes(request.into_body(), BODY_LIMIT),
@@ -273,16 +288,6 @@ struct Rpc {
 }
 fn rpc_id<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
     Value::deserialize(deserializer).map(Some)
-}
-
-fn capability(headers: &axum::http::HeaderMap) -> Option<&str> {
-    let mut values = headers.get_all(header::AUTHORIZATION).iter();
-    let value = values.next()?.to_str().ok()?.strip_prefix("Bearer ")?;
-    if values.next().is_some() {
-        return None;
-    }
-    let suffix = value.strip_prefix("cma_at_")?;
-    valid_capability_suffix(suffix.as_bytes()).then_some(value)
 }
 
 fn rpc_error(id: Value, code: i32, message: &'static str) -> Response {
