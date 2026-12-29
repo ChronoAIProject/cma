@@ -1,10 +1,9 @@
 --- a/src/budget/period.rs
 +++ b/src/budget/period.rs
-@@ -403,7 +403,4 @@
- ) -> Result<u64, BudgetError> {
-     adopt_period(ledger, policy)?;
--    if now >= ledger.period_end {
--        return Err(BudgetError::Unavailable);
--    }
-     ledger.committed(policy, now)
- }
+@@ -368,5 +368,5 @@
+ ) -> Result<(u64, u64), BudgetError> {
+     let end = planned_period_end(ledger, policy)?;
+-    if now >= end {
++    if now > end {
+         return Err(BudgetError::Unavailable);
+     }

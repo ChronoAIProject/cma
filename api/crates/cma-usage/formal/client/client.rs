@@ -442,11 +442,11 @@ pub fn check_platform_admissible(start: String, end: String)
         cma_types::clock::utc_text_result(end@, Some(100)),
 {
     use cma_usage::budget::{admissible, BudgetError};
-    let mut ledger = sample_period();
+    let ledger = sample_period();
     let policy = endpoint_policy(start, end);
     assert(cma_usage::budget::ordered_timestamps(&policy, 10, 100));
     assert(cma_usage::budget::adoptable_end(&ledger, &policy, 100));
-    let actual = admissible(&mut ledger, &policy, 100);
+    let actual = admissible(&ledger, &policy, 100);
     assert(actual == Err(BudgetError::Unavailable)); // checks budget::period::admissible_rule as platform_admissible with check_platform_admissible in period_accounting_preserves_cloud_binding_and_liability
 }
 
@@ -481,6 +481,101 @@ pub fn check_commitment_plan() {
     let levels = SpendLevels { warning: 80, stop: 90, disposable: 83 };
     let actual = decide_commitment(82, 2, levels, true);
     assert(actual == CommitmentDecision::Exhausted { stop: false, warn: false }); // checks budget::period::commitment_decision_rule as commitment_plan with check_commitment_plan in usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
+}
+
+pub fn check_record_cloud() {
+    use cma_usage::budget::CloudObservation;
+    let mut ledger = sample_period();
+    let observation = CloudObservation { observed_through: 20, units: 7, recorded_at: 25, settings_revision: 2 };
+    let actual = ledger.record_cloud(observation);
+    assert(actual == Ok(()) && ledger.cloud == Some(CloudObservation { observed_through: 20, units: 7, recorded_at: 25, settings_revision: 2, }) && ledger.reserved == 3); // checks budget::period::record_cloud_rule as period_record_cloud with check_record_cloud in period_cloud_recording_preserves_period_and_replaces_equal_observation
+
+}
+
+pub fn check_platform_end(start: String, end: String)
+    requires
+        cma_types::clock::utc_text_result(start@, Some(10)),
+        cma_types::clock::utc_text_result(end@, Some(101)),
+{
+    use cma_usage::budget::{planned_period_end, BudgetError};
+    let policy = endpoint_policy(start, end);
+    assert(cma_usage::budget::platform_period_bounds_rule(&policy, Ok((10, 101))));
+    let ledger = sample_period();
+    assert(!cma_usage::budget::adoptable_end(&ledger, &policy, 100));
+    let actual = planned_period_end(&ledger, &policy);
+    assert(actual == Err(BudgetError::Unavailable)); // checks budget::period::planned_period_end_rule as platform_period_end with check_platform_end in period_revision_preserves_open_liabilities
+}
+
+pub fn check_admission_plan() {
+    use cma_usage::budget::{plan_admission, AdmissionPlan, BudgetError, Closure, ClosureReason};
+    let policy = endpoint_policy(String::new(), String::new());
+    let mut ledger = sample_period();
+    ledger.closures.push(Closure {
+        reason: ClosureReason::SpendStop, since: 20, settings_revision: 1, committed_at_entry: 90,
+    });
+    assert(ledger.closures@[0].reason == ClosureReason::SpendStop);
+    assert(cma_usage::budget::closure_present(&ledger, ClosureReason::SpendStop, true));
+    let plan = plan_admission(&ledger, &policy, 1, 30);
+    assert(plan == AdmissionPlan::Refuse { reason: BudgetError::PlatformExhausted, committed: 0, unavailable: false, stop: false, warn: false, }); // checks budget::period::plan_admission_rule as admission_plan with check_admission_plan in platform_admission_preserves_order_and_ledger_on_refusal
+
+}
+
+pub fn check_admit_frame() {
+    use cma_usage::budget::{BudgetError, Closure, ClosureReason};
+    let policy = endpoint_policy(String::new(), String::new());
+    let mut ledger = sample_period();
+    ledger.closures.push(Closure {
+        reason: ClosureReason::SpendStop, since: 20, settings_revision: 1, committed_at_entry: 90,
+    });
+    assert(ledger.closures@[0].reason == ClosureReason::SpendStop);
+    assert(cma_usage::budget::closure_present(&ledger, ClosureReason::SpendStop, true));
+    let result = ledger.admit(&policy, 10, 1, 30);
+    assert(result.is_err() && (result->Err_0).reason == BudgetError::PlatformExhausted && (result->Err_0).closures@.len() == 0 && ledger.reserved == 3); // checks budget::period::admission_rule as period_admit_frame with check_admit_frame in platform_admission_preserves_order_and_ledger_on_refusal
+
+}
+
+pub fn check_apply_admission() {
+    use cma_usage::budget::{apply_admission, ClosureReason};
+    let mut ledger = sample_period();
+    let entered = apply_admission(&mut ledger, 101, 2, 10, 30, 83, true);
+    assert(ledger.period_end == 101 && ledger.reserved == 5 && ledger.spent == 5 && entered@.len() == 1 && entered@[0].reason == ClosureReason::SpendWarning); // checks budget::period::admission_update_rule as admission_update with check_apply_admission in platform_admission_preserves_order_and_ledger_on_refusal
+
+}
+
+pub fn check_admission_refusal() {
+    use cma_usage::budget::{admission_refusal, BudgetError, ClosureReason};
+    let refusal = admission_refusal(BudgetError::PlatformExhausted, 83, 10, 30, false, true, true);
+    assert(refusal.closures@.len() == 2 && refusal.closures@[0].reason == ClosureReason::SpendStop && refusal.closures@[1].reason == ClosureReason::SpendWarning); // checks budget::period::refusal_evidence_rule as admission_refusal_entries with check_admission_refusal in platform_admission_preserves_order_and_ledger_on_refusal
+
+}
+
+pub fn check_period_has_closure() {
+    use cma_usage::budget::{contains_closure, Closure, ClosureReason};
+    let mut ledger = sample_period();
+    ledger.closures.push(Closure {
+        reason: ClosureReason::SpendWarning, since: 20, settings_revision: 1, committed_at_entry: 80,
+    });
+    let actual = contains_closure(&ledger, ClosureReason::SpendStop);
+    assert(!actual); // checks budget::period::closure_present as period_closure_presence with check_period_has_closure in platform_admission_preserves_order_and_ledger_on_refusal
+}
+
+pub fn check_closure_evidence() {
+    use cma_usage::budget::{closure, ClosureReason};
+    let actual = closure(ClosureReason::SpendWarning, 30, 10, 83);
+    assert(actual.since == 30 && actual.settings_revision == 10 && actual.committed_at_entry == 83); // checks budget::period::closure_evidence_rule as period_closure_evidence with check_closure_evidence in platform_admission_preserves_order_and_ledger_on_refusal
+}
+
+pub fn check_unavailable_plan() {
+    use cma_usage::budget::{unavailable_plan, AdmissionPlan, BudgetError};
+    let actual = unavailable_plan(9, true);
+    assert(actual == AdmissionPlan::Refuse { reason: BudgetError::Unavailable, committed: 9, unavailable: true, stop: false, warn: false, }); // checks budget::period::unavailable_plan_rule as period_unavailable_plan with check_unavailable_plan in platform_admission_preserves_order_and_ledger_on_refusal
+
+}
+
+pub fn check_same_closure_reason() {
+    use cma_usage::budget::{same_reason, ClosureReason};
+    let actual = same_reason(ClosureReason::SpendStop, ClosureReason::SpendWarning);
+    assert(!actual); // checks budget::period::same_reason_rule as period_same_closure_reason with check_same_closure_reason in platform_admission_preserves_order_and_ledger_on_refusal
 }
 
 }

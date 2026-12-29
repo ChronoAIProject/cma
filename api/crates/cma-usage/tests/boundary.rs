@@ -694,3 +694,131 @@ fn owner_liability_retains_exact_overage_and_preserves_state_on_overflow() {
     );
     assert_eq!((owner, turn), before);
 }
+
+#[test]
+fn period_cloud_recording_preserves_period_and_replaces_equal_observation() {
+    use cma_usage::budget::{BudgetError, CloudObservation, PlatformPeriodLedger};
+
+    let mut ledger = PlatformPeriodLedger {
+        period_start: 10,
+        period_end: 100,
+        settings_revision: 10,
+        spent: 5,
+        reserved: 3,
+        adjustments: 1,
+        cloud: Some(CloudObservation {
+            observed_through: 20,
+            units: 4,
+            recorded_at: 22,
+            settings_revision: 1,
+        }),
+        closures: vec![],
+        evaluated_at: 30,
+        revision: 1,
+    };
+    let original = ledger.clone();
+    let observation = CloudObservation {
+        observed_through: 101,
+        units: 7,
+        recorded_at: 102,
+        settings_revision: 2,
+    };
+    assert_eq!(
+        ledger.record_cloud(observation),
+        Err(BudgetError::InvalidPolicy)
+    );
+    assert_eq!(ledger, original);
+
+    let observation = CloudObservation {
+        observed_through: 19,
+        units: 7,
+        recorded_at: 25,
+        settings_revision: 2,
+    };
+    assert_eq!(ledger.record_cloud(observation.clone()), Ok(()));
+    assert_eq!(ledger, original);
+    let equal_timestamp = CloudObservation {
+        observed_through: 20,
+        ..observation
+    };
+    assert_eq!(ledger.record_cloud(equal_timestamp.clone()), Ok(()));
+    assert_eq!(
+        ledger,
+        PlatformPeriodLedger {
+            cloud: Some(equal_timestamp),
+            ..original
+        }
+    );
+}
+
+#[test]
+fn platform_admission_preserves_order_and_ledger_on_refusal() {
+    use cma_usage::budget::{
+        BudgetError, Closure, ClosureReason, CloudObservation, CloudSpendPolicy,
+        PlatformBudgetPolicy, PlatformPeriodLedger,
+    };
+
+    let mut policy = PlatformBudgetPolicy {
+        period_cap: 100,
+        period_start: "1970-01-01T00:00:10Z".into(),
+        period_end: "1970-01-01T00:01:40Z".into(),
+        warning_percent: 80,
+        stop_percent: 90,
+        protected_reserve: 4,
+        lag_allowance: 3,
+        cloud: Some(CloudSpendPolicy {
+            run_rate_units_per_day: 1,
+            max_observation_age_seconds: 10,
+        }),
+    };
+    let mut ledger = PlatformPeriodLedger::open(&policy, 1).unwrap();
+    ledger.cloud = Some(CloudObservation {
+        observed_through: 20,
+        units: 82,
+        recorded_at: 20,
+        settings_revision: 1,
+    });
+    let entered = ledger.admit(&policy, 2, 1, 20).unwrap();
+    assert_eq!(
+        entered,
+        vec![Closure {
+            reason: ClosureReason::SpendWarning,
+            since: 20,
+            settings_revision: 2,
+            committed_at_entry: 83,
+        }]
+    );
+    assert_eq!(ledger.reserved, 1);
+    assert_eq!(ledger.settings_revision, 2);
+
+    ledger.closures.clear();
+    let before = ledger.clone();
+    let refusal = ledger.admit(&policy, 3, 0, 20).unwrap_err();
+    assert_eq!(refusal.reason, BudgetError::PlatformExhausted);
+    assert_eq!(
+        refusal.closures,
+        vec![
+            Closure {
+                reason: ClosureReason::SpendStop,
+                since: 20,
+                settings_revision: 3,
+                committed_at_entry: 83,
+            },
+            Closure {
+                reason: ClosureReason::SpendWarning,
+                since: 20,
+                settings_revision: 3,
+                committed_at_entry: 83,
+            }
+        ]
+    );
+    assert_eq!(ledger, before);
+
+    ledger.closures = vec![refusal.closures[0].clone()];
+    policy.period_end.clear();
+    let before = ledger.clone();
+    let refusal = ledger.admit(&policy, 9, 1, 100).unwrap_err();
+    assert_eq!(refusal.reason, BudgetError::PlatformExhausted);
+    assert!(refusal.closures.is_empty());
+    assert_eq!(ledger, before);
+}

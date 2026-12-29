@@ -2,12 +2,10 @@
 //! latest cloud observation and the typed closures that form the platform
 //! admission state. Pure accounting; persistence and transactions live below.
 
-#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
 use crate::rules;
 
-#[cfg(not(verus_keep_ghost))]
 use super::PlatformAdmissionState;
 use super::{BudgetError, PlatformBudgetPolicy, SpendLevels};
 #[cfg(verus_keep_ghost)]
@@ -77,21 +75,20 @@ pub struct PlatformPeriodLedger {
 
 /// A refused admission leaves the ledger untouched. `closures` are what the
 /// caller enters outside its aborted transaction.
-#[cfg(not(verus_keep_ghost))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
     pub reason: BudgetError,
     pub closures: Vec<Closure>,
 }
 
-#[cfg(not(verus_keep_ghost))]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Evaluation {
     pub entered: Vec<Closure>,
     pub lifted: Vec<ClosureReason>,
 }
 
-#[cfg(not(verus_keep_ghost))]
 impl Evaluation {
     pub fn changed(&self) -> bool {
         !self.entered.is_empty() || !self.lifted.is_empty()
@@ -102,7 +99,6 @@ impl PlatformPeriodLedger {
     /// Read decisions cannot depend on an evaluator successfully persisting its
     /// latest result. Derive new closures from current evidence, but leave lifts
     /// to the authoritative evaluator so a read never reopens a persisted stop.
-    #[cfg(not(verus_keep_ghost))]
     pub fn admission_state(
         &self,
         policy: &PlatformBudgetPolicy,
@@ -119,7 +115,6 @@ impl PlatformPeriodLedger {
         })
     }
 
-    #[cfg(not(verus_keep_ghost))]
     pub fn open(
         policy: &PlatformBudgetPolicy,
         settings_revision: u64,
@@ -166,12 +161,9 @@ impl PlatformPeriodLedger {
             .ok_or(BudgetError::Unavailable)
     }
 
-    /// Admit `liability`, an amount each owner already valued in the shared
-    /// accounting units (zero for commitments without a model component).
-    /// Success mirrors the liability and enters `SpendWarning` in place;
-    /// a refusal leaves `self` untouched.
-    // formal: blocked — Apply all availability checks and commit only an allowed liability. | usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
-    #[cfg(not(verus_keep_ghost))]
+    /// Admit an already-valued liability and enter any new warning. A refusal
+    /// leaves the ledger unchanged and returns the closures for the caller.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admission_rule(old(self), final(self), policy, settings_revision, liability, now, result)))]
     pub fn admit(
         &mut self,
         policy: &PlatformBudgetPolicy,
@@ -179,89 +171,35 @@ impl PlatformPeriodLedger {
         liability: u64,
         now: u64,
     ) -> Result<Vec<Closure>, Refusal> {
-        if self.has(ClosureReason::SpendStop) {
-            return Err(Refusal {
-                reason: BudgetError::PlatformExhausted,
-                closures: Vec::new(),
-            });
-        }
-        let mut next = self.clone();
-        let committed = match admissible(&mut next, policy, now) {
-            Ok(committed) => committed,
-            Err(_) => return Err(self.unavailable(settings_revision, now, 0)),
-        };
-        if self.has(ClosureReason::MeteringUnavailable) {
-            return Err(Refusal {
-                reason: BudgetError::Unavailable,
-                closures: Vec::new(),
-            });
-        }
-        let levels = match policy.levels() {
-            Ok(levels) => levels,
-            Err(_) => return Err(self.unavailable(settings_revision, now, committed)),
-        };
-        let decision = decide_commitment(
-            committed,
-            liability,
-            levels,
-            self.has(ClosureReason::SpendWarning),
-        );
-        let (total, warn) = match decision {
-            CommitmentDecision::Unavailable => {
-                return Err(self.unavailable(settings_revision, now, committed));
-            }
-            CommitmentDecision::Exhausted { stop, warn } => {
-                let mut closures = Vec::with_capacity(2);
-                if stop {
-                    closures.push(closure(
-                        ClosureReason::SpendStop,
-                        now,
-                        settings_revision,
-                        committed,
-                    ));
-                }
-                if warn {
-                    closures.push(closure(
-                        ClosureReason::SpendWarning,
-                        now,
-                        settings_revision,
-                        committed,
-                    ));
-                }
-                return Err(Refusal {
-                    reason: BudgetError::PlatformExhausted,
-                    closures,
-                });
-            }
-            CommitmentDecision::Allowed { total, warn } => (total, warn),
-        };
-        next.reserved = next.reserved.saturating_add(liability);
-        next.settings_revision = next.settings_revision.max(settings_revision);
-        let mut entered = Vec::new();
-        if warn {
-            let warning = closure(ClosureReason::SpendWarning, now, settings_revision, total);
-            next.closures.push(warning.clone());
-            entered.push(warning);
-        }
-        *self = next;
-        Ok(entered)
-    }
-
-    #[cfg(not(verus_keep_ghost))]
-    fn unavailable(&self, settings_revision: u64, now: u64, committed: u64) -> Refusal {
-        let closures = if self.has(ClosureReason::MeteringUnavailable) {
-            Vec::new()
-        } else {
-            vec![closure(
-                ClosureReason::MeteringUnavailable,
-                now,
+        match plan_admission(self, policy, liability, now) {
+            AdmissionPlan::Approve {
+                period_end,
+                total,
+                warn,
+            } => Ok(apply_admission(
+                self,
+                period_end,
+                liability,
                 settings_revision,
+                now,
+                total,
+                warn,
+            )),
+            AdmissionPlan::Refuse {
+                reason,
                 committed,
-            )]
-        };
-        Refusal {
-            reason: BudgetError::Unavailable,
-            closures,
+                unavailable,
+                stop,
+                warn,
+            } => Err(admission_refusal(
+                reason,
+                committed,
+                settings_revision,
+                now,
+                unavailable,
+                stop,
+                warn,
+            )),
         }
     }
 
@@ -298,7 +236,6 @@ impl PlatformPeriodLedger {
     /// Re-evaluate time-driven transitions. Entering is monotonic; a spend
     /// closure lifts only under a strictly newer settings revision, while
     /// `MeteringUnavailable` lifts as soon as its cause clears.
-    #[cfg(not(verus_keep_ghost))]
     pub fn evaluate(
         &mut self,
         policy: &PlatformBudgetPolicy,
@@ -341,7 +278,6 @@ impl PlatformPeriodLedger {
         Ok(evaluation)
     }
 
-    #[cfg(not(verus_keep_ghost))]
     fn transition(
         &mut self,
         reason: ClosureReason,
@@ -350,7 +286,7 @@ impl PlatformPeriodLedger {
         (now, settings_revision, committed): (u64, u64, u64),
         evaluation: &mut Evaluation,
     ) {
-        if self.has(reason) {
+        if contains_closure(self, reason) {
             let revision_allows = self.closures.iter().any(|closure| {
                 closure.reason == reason && settings_revision >= closure.settings_revision
             });
@@ -366,7 +302,7 @@ impl PlatformPeriodLedger {
     }
 
     /// A later observation supersedes an earlier one for the admission figure.
-    #[cfg(not(verus_keep_ghost))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures record_cloud_rule(old(self), final(self), observation, result)))]
     pub fn record_cloud(&mut self, observation: CloudObservation) -> Result<(), BudgetError> {
         if observation.observed_through < self.period_start
             || observation.observed_through > self.period_end
@@ -374,29 +310,22 @@ impl PlatformPeriodLedger {
         {
             return Err(BudgetError::InvalidPolicy);
         }
-        if self
-            .cloud
-            .as_ref()
-            .is_none_or(|current| observation.observed_through >= current.observed_through)
-        {
-            self.cloud = Some(observation);
+        if let Some(current) = &self.cloud {
+            if observation.observed_through < current.observed_through {
+                return Ok(());
+            }
         }
+        self.cloud = Some(observation);
         Ok(())
     }
 
-    #[cfg(not(verus_keep_ghost))]
     pub fn closed_for_commitments(&self) -> bool {
-        self.has(ClosureReason::SpendStop) || self.has(ClosureReason::MeteringUnavailable)
+        contains_closure(self, ClosureReason::SpendStop)
+            || contains_closure(self, ClosureReason::MeteringUnavailable)
     }
 
-    #[cfg(not(verus_keep_ghost))]
     pub fn closed_for_registration(&self) -> bool {
         !self.closures.is_empty()
-    }
-
-    #[cfg(not(verus_keep_ghost))]
-    fn has(&self, reason: ClosureReason) -> bool {
-        self.closures.iter().any(|closure| closure.reason == reason)
     }
 }
 
@@ -430,18 +359,19 @@ pub fn decide_commitment(
     }
 }
 
-/// Apply the fail-closed conditions to a scratch ledger and return its commitment.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admissible_rule(old(ledger), final(ledger), policy, now, result)))]
+/// Determine the current end and commitment without changing the ledger.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admissible_rule(ledger, policy, now, result)))]
 pub fn admissible(
-    ledger: &mut PlatformPeriodLedger,
+    ledger: &PlatformPeriodLedger,
     policy: &PlatformBudgetPolicy,
     now: u64,
-) -> Result<u64, BudgetError> {
-    adopt_period(ledger, policy)?;
-    if now >= ledger.period_end {
+) -> Result<(u64, u64), BudgetError> {
+    let end = planned_period_end(ledger, policy)?;
+    if now >= end {
         return Err(BudgetError::Unavailable);
     }
-    ledger.committed(policy, now)
+    let amount = ledger.committed(policy, now)?;
+    Ok((end, amount))
 }
 
 /// The row key is the period start. Its end can move only without open liability.
@@ -450,24 +380,197 @@ pub fn adopt_period(
     ledger: &mut PlatformPeriodLedger,
     policy: &PlatformBudgetPolicy,
 ) -> Result<(), BudgetError> {
+    ledger.period_end = planned_period_end(ledger, policy)?;
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures planned_period_end_rule(ledger, policy, result)))]
+pub fn planned_period_end(
+    ledger: &PlatformPeriodLedger,
+    policy: &PlatformBudgetPolicy,
+) -> Result<u64, BudgetError> {
     let (start, end) = policy.period_bounds()?;
-    ledger.period_end = rules::adopt_period(
+    rules::adopt_period(
         ledger.period_start,
         ledger.period_end,
         start,
         end,
         ledger.spent != 0 || ledger.reserved != 0 || ledger.adjustments != 0,
     )
-    .ok_or(BudgetError::Unavailable)?;
-    Ok(())
+    .ok_or(BudgetError::Unavailable)
 }
 
-#[cfg(not(verus_keep_ghost))]
-fn closure(reason: ClosureReason, since: u64, settings_revision: u64, committed: u64) -> Closure {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures closure_evidence_rule(reason, since, settings_revision, committed, result)))]
+pub fn closure(
+    reason: ClosureReason,
+    since: u64,
+    settings_revision: u64,
+    committed: u64,
+) -> Closure {
     Closure {
         reason,
         since,
         settings_revision,
         committed_at_entry: committed,
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures same_reason_rule(first, second, result)))]
+pub fn same_reason(first: ClosureReason, second: ClosureReason) -> bool {
+    matches!(
+        (first, second),
+        (ClosureReason::SpendStop, ClosureReason::SpendStop)
+            | (ClosureReason::SpendWarning, ClosureReason::SpendWarning)
+            | (
+                ClosureReason::MeteringUnavailable,
+                ClosureReason::MeteringUnavailable
+            )
+    )
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdmissionPlan {
+    Approve {
+        period_end: u64,
+        total: u64,
+        warn: bool,
+    },
+    Refuse {
+        reason: BudgetError,
+        committed: u64,
+        unavailable: bool,
+        stop: bool,
+        warn: bool,
+    },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures plan_admission_rule(ledger, policy, liability, now, result)))]
+pub fn plan_admission(
+    ledger: &PlatformPeriodLedger,
+    policy: &PlatformBudgetPolicy,
+    liability: u64,
+    now: u64,
+) -> AdmissionPlan {
+    if contains_closure(ledger, ClosureReason::SpendStop) {
+        return AdmissionPlan::Refuse {
+            reason: BudgetError::PlatformExhausted,
+            committed: 0,
+            unavailable: false,
+            stop: false,
+            warn: false,
+        };
+    }
+    if contains_closure(ledger, ClosureReason::MeteringUnavailable) {
+        return unavailable_plan(0, false);
+    }
+    let Ok((period_end, committed)) = admissible(ledger, policy, now) else {
+        return unavailable_plan(0, true);
+    };
+    let Ok(levels) = policy.levels() else {
+        return unavailable_plan(committed, true);
+    };
+    let existing_warning = contains_closure(ledger, ClosureReason::SpendWarning);
+    match decide_commitment(committed, liability, levels, existing_warning) {
+        CommitmentDecision::Unavailable => unavailable_plan(committed, true),
+        CommitmentDecision::Exhausted { stop, warn } => AdmissionPlan::Refuse {
+            reason: BudgetError::PlatformExhausted,
+            committed,
+            unavailable: false,
+            stop,
+            warn,
+        },
+        CommitmentDecision::Allowed { total, warn } => AdmissionPlan::Approve {
+            period_end,
+            total,
+            warn,
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unavailable_plan_rule(committed, enter, result)))]
+pub fn unavailable_plan(committed: u64, enter: bool) -> AdmissionPlan {
+    AdmissionPlan::Refuse {
+        reason: BudgetError::Unavailable,
+        committed,
+        unavailable: enter,
+        stop: false,
+        warn: false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    refusal_evidence_rule(reason, committed, revision, now, unavailable, stop, warn, result)
+))]
+pub fn admission_refusal(
+    reason: BudgetError,
+    committed: u64,
+    revision: u64,
+    now: u64,
+    unavailable: bool,
+    stop: bool,
+    warn: bool,
+) -> Refusal {
+    let mut closures = Vec::new();
+    if unavailable {
+        closures.push(closure(
+            ClosureReason::MeteringUnavailable,
+            now,
+            revision,
+            committed,
+        ));
+    }
+    if stop {
+        closures.push(closure(ClosureReason::SpendStop, now, revision, committed));
+    }
+    if warn {
+        closures.push(closure(
+            ClosureReason::SpendWarning,
+            now,
+            revision,
+            committed,
+        ));
+    }
+    Refusal { reason, closures }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures
+    admission_update_rule(old(ledger), final(ledger), period_end, liability, revision, now, total, warn, result@)
+))]
+pub fn apply_admission(
+    ledger: &mut PlatformPeriodLedger,
+    period_end: u64,
+    liability: u64,
+    revision: u64,
+    now: u64,
+    total: u64,
+    warn: bool,
+) -> Vec<Closure> {
+    ledger.period_end = period_end;
+    ledger.reserved = ledger.reserved.saturating_add(liability);
+    ledger.settings_revision = ledger.settings_revision.max(revision);
+    let mut entered = Vec::new();
+    if warn {
+        let warning = closure(ClosureReason::SpendWarning, now, revision, total);
+        ledger.closures.push(warning.clone());
+        entered.push(warning);
+    }
+    entered
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures closure_present(ledger, reason, result)))]
+pub fn contains_closure(ledger: &PlatformPeriodLedger, reason: ClosureReason) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= ledger.closures.len(),
+            !super::spend::has_closure(ledger.closures@, reason, index as int),
+        decreases ledger.closures.len() - index
+    ))]
+    while index < ledger.closures.len() {
+        if same_reason(ledger.closures[index].reason, reason) {
+            return true;
+        }
+        index += 1;
+    }
+    false
 }

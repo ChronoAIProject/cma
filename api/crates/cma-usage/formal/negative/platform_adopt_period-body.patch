@@ -1,9 +1,9 @@
 --- a/src/budget/period.rs
 +++ b/src/budget/period.rs
-@@ -421,5 +421,5 @@
-         start,
-         end,
--        ledger.spent != 0 || ledger.reserved != 0 || ledger.adjustments != 0,
-+        false,
-     )
-     .ok_or(BudgetError::Unavailable)?;
+@@ -381,5 +381,5 @@
+     policy: &PlatformBudgetPolicy,
+ ) -> Result<(), BudgetError> {
+-    ledger.period_end = planned_period_end(ledger, policy)?;
++    if let Ok(end) = planned_period_end(ledger, policy) { ledger.period_end = end; }
+     Ok(())
+ }

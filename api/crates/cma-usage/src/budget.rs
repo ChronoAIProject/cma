@@ -27,11 +27,8 @@ mod period;
 #[cfg(test)]
 mod period_tests;
 #[cfg(verus_keep_ghost)]
-pub use period::{
-    admissible, adopt_period, adoptable_end, decide_commitment, projected_cloud, CommitmentDecision,
-};
+include!("budget/period_exports_spec.rs");
 pub use period::{Closure, ClosureReason, CloudObservation, PlatformPeriodLedger};
-#[cfg(not(verus_keep_ghost))]
 pub use period::{Evaluation, Refusal};
 mod platform;
 #[cfg(test)]
