@@ -3,27 +3,6 @@ use vstd::prelude::*;
 
 verus! {
 
-pub fn check_elapsed() {
-    let actual = elapsed(9, 3);
-    assert(actual == 0); // checks elapsed_rule as elapsed with check_elapsed in usage_compatibility::reports_bound_half_open_ranges_and_unaligned_chart_points
-    let other = elapsed(0, u64::MAX);
-    assert(other == u64::MAX);
-}
-
-pub fn check_intersection() {
-    let actual = intersection(10, 20, 20, 30);
-    assert(actual == (20, 20)); // checks intersection_rule as intersection with check_intersection in usage_compatibility::reports_bound_half_open_ranges_and_unaligned_chart_points
-    let other = intersection(10, 20, 13, 22);
-    assert(other == (13, 20));
-}
-
-pub fn check_resource_time() {
-    let actual = resource_time(true, 250, 512, 8, 60);
-    assert(actual == Some((60, 15_000, 30_720, 480))); // checks resource_time_rule as resource_time with check_resource_time in usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
-    let other = resource_time(true, 0, 512, 0, 36_028_797_018_963_968);
-    assert(other.is_none());
-}
-
 pub fn check_bounded_add() {
     let actual = bounded_add(u64::MAX, 1, u64::MAX);
     assert(actual.is_none()); // checks bounded_add_rule as bounded_add with check_bounded_add in usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
@@ -125,6 +104,30 @@ pub fn check_completeness_scope() {
     assert(overflow == Err(CompletenessScopeError::MinuteOverflow));
     let outside = completeness_scope(60_000, 60_000, 120_001);
     assert(outside == Err(CompletenessScopeError::Scope));
+}
+
+pub fn check_range_seconds() {
+    let result = Range { from: 9, to: 3 }.seconds();
+    assert(result == 0); // checks range_seconds_rule as range_seconds with check_range_seconds in usage_compatibility::reports_bound_half_open_ranges_and_unaligned_chart_points
+    let duration = Range { from: 1, to: 4 }.seconds();
+    assert(duration == 3);
+}
+
+pub fn check_range_intersection() {
+    let result = Range { from: 10, to: 20 }.intersect(Range { from: 13, to: 22 });
+    assert(result.from == 13 && result.to == 20); // checks range_intersection_rule as range_intersection with check_range_intersection in usage_compatibility::reports_bound_half_open_ranges_and_unaligned_chart_points
+}
+
+pub fn check_allocated_usage() {
+    let result = Allocation { running: true, cpu_millis: 250, memory_mib: 512, disk_gib: 8 }.usage(60);
+    assert(result == Ok(UsageTotals { uptime_seconds: 60, cpu_millis_seconds: 15_000, memory_mib_seconds: 30_720, disk_gib_seconds: 480 })); // checks allocated_usage_rule as allocated_usage with check_allocated_usage in usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
+}
+
+pub fn check_totals_add() {
+    let left = UsageTotals { uptime_seconds: 1, cpu_millis_seconds: 2, memory_mib_seconds: 4, disk_gib_seconds: 8 };
+    let right = UsageTotals { uptime_seconds: 10, cpu_millis_seconds: 20, memory_mib_seconds: 40, disk_gib_seconds: 80 };
+    let result = left.checked_add(&right);
+    assert(result == Ok(UsageTotals { uptime_seconds: 11, cpu_millis_seconds: 22, memory_mib_seconds: 44, disk_gib_seconds: 88 })); // checks totals_add_rule as totals_add with check_totals_add in usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
 }
 
 }

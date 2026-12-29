@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -48,7 +48,7 @@
+@@ -23,7 +23,7 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures spend_total_rule(spent, reserved, cloud, adjustments, result)))]
  pub fn spend_total(spent: u64, reserved: u64, cloud: u64, adjustments: u64) -> Option<u64> {
      let subtotal = spent.checked_add(reserved)?.checked_add(cloud)?;

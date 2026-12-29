@@ -2,39 +2,6 @@ use vstd::arithmetic::power2::pow2;
 
 verus! {
 
-pub open spec fn elapsed_rule(start: u64, end: u64, result: u64) -> bool {
-    if end > start { start as int + result == end } else { result == 0 }
-}
-
-pub open spec fn intersection_rule(
-    start: u64, end: u64, other_start: u64, other_end: u64, result: (u64, u64),
-) -> bool {
-    let (from, to) = result;
-    &&& from >= start && from >= other_start
-    &&& (from == start || from == other_start)
-    &&& to >= from
-    &&& if from <= end && from <= other_end {
-        to <= end && to <= other_end && (to == end || to == other_end)
-    } else {
-        to == from
-    }
-}
-
-pub open spec fn resource_time_rule(
-    running: bool, cpu: u32, memory: u32, disk: u32, seconds: u64,
-    result: Option<(u64, u64, u64, u64)>,
-) -> bool {
-    let c = cpu as int * seconds;
-    let m = memory as int * seconds;
-    let d = disk as int * seconds;
-    match result {
-        Some((uptime, actual_cpu, actual_memory, actual_disk)) =>
-            uptime == (if running { seconds } else { 0 })
-            && actual_cpu == c && actual_memory == m && actual_disk == d,
-        None => c > u64::MAX || m > u64::MAX || d > u64::MAX,
-    }
-}
-
 pub open spec fn bounded_add_rule(a: u64, b: u64, bound: u64, result: Option<u64>) -> bool {
     match result {
         Some(sum) => sum <= bound && sum as int == a as int + b,

@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -73,7 +73,7 @@
+@@ -48,7 +48,7 @@
      end: u64,
      has_liability: bool,
  ) -> Option<u64> {

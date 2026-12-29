@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -118,7 +118,7 @@
+@@ -85,7 +85,7 @@
          result.is_none()
      } else {
          match result {

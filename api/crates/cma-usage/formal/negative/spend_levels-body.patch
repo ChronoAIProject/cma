@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -105,7 +105,7 @@
+@@ -80,7 +80,7 @@
      if disposable == 0 {
          return None;
      }

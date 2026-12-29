@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -128,7 +128,7 @@
+@@ -95,7 +95,7 @@
      committed: u64, total: u64, warning: u64, disposable: u64, result: (bool, bool, bool),
  ) -> bool {
      let (refused, stops, warns) = result;

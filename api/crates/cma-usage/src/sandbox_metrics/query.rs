@@ -5,23 +5,7 @@ use crate::rules;
 use super::{MetricsError, Result, FINALIZATION_DELAY_SECONDS};
 pub use cma_sandbox_domain::status::SandboxStatus as Status;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Range {
-    pub from: u64,
-    pub to: u64,
-}
-impl Range {
-    // formal: blocked — Map the range fields to the duration rule in start and end order. | usage_compatibility::reports_bound_half_open_ranges_and_unaligned_chart_points
-    pub fn seconds(self) -> u64 {
-        rules::elapsed(self.from, self.to)
-    }
-    // formal: blocked — Map both ranges to the intersection rule and preserve both result fields. | usage_compatibility::reports_bound_half_open_ranges_and_unaligned_chart_points
-    pub fn intersect(self, other: Self) -> Self {
-        let (from, to) = rules::intersection(self.from, self.to, other.from, other.to);
-        Self { from, to }
-    }
-}
+pub use crate::range::Range;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]

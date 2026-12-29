@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -262,7 +262,7 @@
+@@ -238,7 +238,7 @@
      if minute_end > SAFE_SPEND
          || !minute.is_multiple_of(60_000)
          || minute > start

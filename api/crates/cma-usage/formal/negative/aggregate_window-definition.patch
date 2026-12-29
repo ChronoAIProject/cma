@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -155,7 +155,7 @@
+@@ -122,7 +122,7 @@
  }
 
  pub open spec fn aggregate_window_rule(seconds: u64, result: bool) -> bool {

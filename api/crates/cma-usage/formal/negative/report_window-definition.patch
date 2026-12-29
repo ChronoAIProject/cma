@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -83,7 +83,7 @@
+@@ -50,7 +50,7 @@
  }
 
  pub open spec fn report_window_rule(start: u64, end: u64, now: u64, result: bool) -> bool {

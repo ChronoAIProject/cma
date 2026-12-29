@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -241,7 +241,7 @@
+@@ -217,7 +217,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures aggregate_window_rule(seconds, result)))]
  pub fn aggregate_window(seconds: u64) -> bool {

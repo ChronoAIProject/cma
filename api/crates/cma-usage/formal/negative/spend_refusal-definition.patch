@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -136,10 +136,12 @@
+@@ -103,10 +103,12 @@
  pub open spec fn spend_refusal_rule(
      spend_stop: bool, unavailable: bool, fresh: bool, operator_open: bool, result: Option<SpendRefusal>,
  ) -> bool {

@@ -2,26 +2,44 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
+mod range;
 mod rules;
+mod usage_amount;
 
 #[cfg(verus_keep_ghost)]
+pub use range::Range;
+#[cfg(verus_keep_ghost)]
 pub use rules::*;
+#[cfg(verus_keep_ghost)]
+pub use usage_amount::{Allocation, UsageError, UsageTotals};
 
+#[cfg(not(verus_keep_ghost))]
 pub mod admission;
+#[cfg(not(verus_keep_ghost))]
 pub mod billing_authority;
+#[cfg(not(verus_keep_ghost))]
 pub mod budget;
+#[cfg(not(verus_keep_ghost))]
 pub mod capacity_bounds;
+#[cfg(not(verus_keep_ghost))]
 pub mod completeness_contract;
+#[cfg(not(verus_keep_ghost))]
 pub mod deployment_capacity;
+#[cfg(not(verus_keep_ghost))]
 pub mod limits;
+#[cfg(not(verus_keep_ghost))]
 pub mod sandbox_metrics;
+#[cfg(not(verus_keep_ghost))]
 pub mod sandbox_usage;
+#[cfg(not(verus_keep_ghost))]
 pub mod sandbox_usage_evidence;
 
+#[cfg(not(verus_keep_ghost))]
 use capacity_bounds::RequestedCapacity;
+#[cfg(not(verus_keep_ghost))]
 use cma_types::{clock::seconds_from_rfc3339, AgentId, CoreError, SandboxId, SubjectId};
 
-#[cfg(feature = "reporting")]
+#[cfg(all(not(verus_keep_ghost), feature = "reporting"))]
 mod store {
     pub mod allocation_buckets;
     pub mod mongo;
@@ -29,7 +47,7 @@ mod store {
     pub(super) mod usage_reports;
 }
 
-#[cfg(feature = "reporting")]
+#[cfg(all(not(verus_keep_ghost), feature = "reporting"))]
 pub use store::usage_reports::{
     build_chart_totals, build_owner_chart_projections, build_ranked_projections, chart_documents,
     control_fence, decode, encode, expires, now, optional_query_error, read_chart_projection,
@@ -38,20 +56,20 @@ pub use store::usage_reports::{
     ProjectionManifest, TotalProjection, CONTROL, JOBS,
 };
 
-#[cfg(feature = "reporting")]
+#[cfg(all(not(verus_keep_ghost), feature = "reporting"))]
 pub mod metric_bindings;
-#[cfg(feature = "reporting")]
+#[cfg(all(not(verus_keep_ghost), feature = "reporting"))]
 pub mod metric_rollups;
-#[cfg(feature = "reporting")]
+#[cfg(all(not(verus_keep_ghost), feature = "reporting"))]
 pub mod pool;
-#[cfg(feature = "reporting")]
+#[cfg(all(not(verus_keep_ghost), feature = "reporting"))]
 pub mod usage_rollups;
 
-#[cfg(feature = "reporting")]
+#[cfg(all(not(verus_keep_ghost), feature = "reporting"))]
 pub use store::{allocation_buckets, mongo::ReportingStore, transaction_scope};
 
-#[cfg(feature = "test-support")]
+#[cfg(all(not(verus_keep_ghost), feature = "test-support"))]
 pub use store::usage_reports::read_reference_series;
 
-#[cfg(feature = "test-support")]
+#[cfg(all(not(verus_keep_ghost), feature = "test-support"))]
 pub use store::usage_reports::benchmark_ranked_projections;

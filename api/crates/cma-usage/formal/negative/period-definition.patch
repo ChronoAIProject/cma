@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -53,10 +53,12 @@
+@@ -20,10 +20,12 @@
  }
 
  pub open spec fn period_rule(start: Option<u64>, end: Option<u64>, result: Option<(u64, u64)>) -> bool {

@@ -55,6 +55,26 @@ fn billed_interval_preserves_quantity_and_stored_shape() {
     );
     assert_eq!(
         UsageTotals {
+            uptime_seconds: 1,
+            cpu_millis_seconds: 2,
+            memory_mib_seconds: 4,
+            disk_gib_seconds: 8,
+        }
+        .checked_add(&UsageTotals {
+            uptime_seconds: 10,
+            cpu_millis_seconds: 20,
+            memory_mib_seconds: 40,
+            disk_gib_seconds: 80,
+        }),
+        Ok(UsageTotals {
+            uptime_seconds: 11,
+            cpu_millis_seconds: 22,
+            memory_mib_seconds: 44,
+            disk_gib_seconds: 88,
+        }),
+    );
+    assert_eq!(
+        UsageTotals {
             disk_gib_seconds: u64::MAX,
             ..UsageTotals::default()
         }
@@ -107,6 +127,11 @@ fn reports_bound_half_open_ranges_and_unaligned_chart_points() {
     assert_eq!(
         Range { from: 10, to: 20 }.intersect(Range { from: 20, to: 30 }),
         Range { from: 20, to: 20 },
+    );
+    assert_eq!(Range { from: 1, to: 4 }.seconds(), 3);
+    assert_eq!(
+        Range { from: 10, to: 20 }.intersect(Range { from: 13, to: 22 }),
+        Range { from: 13, to: 20 },
     );
     let input = ReportInput {
         from: Some(1),

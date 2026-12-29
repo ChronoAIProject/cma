@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -150,8 +150,10 @@
+@@ -117,8 +117,10 @@
  }
 
  pub open spec fn minute_cursor_rule(start: u64, end: u64, cursor: u64, result: bool) -> bool {

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -162,7 +162,7 @@
+@@ -129,7 +129,7 @@
      let minute_end = minute as int + 60_000;
      let in_scope = minute % 60_000 == 0 && minute <= start < end <= minute_end;
      match result {

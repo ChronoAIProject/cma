@@ -10,31 +10,6 @@ const OBSERVATION_DAY_SECONDS: u128 = 86_400;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const SAFE_SPEND: u64 = i64::MAX as u64;
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures elapsed_rule(start, end, result)))]
-pub fn elapsed(start: u64, end: u64) -> u64 {
-    end.saturating_sub(start)
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures intersection_rule(start, end, other_start, other_end, result)))]
-pub fn intersection(start: u64, end: u64, other_start: u64, other_end: u64) -> (u64, u64) {
-    let from = start.max(other_start);
-    (from, end.min(other_end).max(from))
-}
-
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resource_time_rule(running, cpu, memory, disk, seconds, result)))]
-pub fn resource_time(
-    running: bool,
-    cpu: u32,
-    memory: u32,
-    disk: u32,
-    seconds: u64,
-) -> Option<(u64, u64, u64, u64)> {
-    let cpu = u64::from(cpu).checked_mul(seconds)?;
-    let memory = u64::from(memory).checked_mul(seconds)?;
-    let disk = u64::from(disk).checked_mul(seconds)?;
-    Some((if running { seconds } else { 0 }, cpu, memory, disk))
-}
-
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bounded_add_rule(a, b, bound, result)))]
 pub fn bounded_add(a: u64, b: u64, bound: u64) -> Option<u64> {
     let sum = a.checked_add(b)?;
@@ -172,7 +147,7 @@ pub fn cloud_commitment(
             requires 0 <= age <= u64::MAX, 0 <= daily_rate <= u64::MAX;
     }
     let numerator = u128::from(age) * u128::from(daily_rate);
-    let up = if numerator % OBSERVATION_DAY_SECONDS == 0 {
+    let up = if numerator.is_multiple_of(OBSERVATION_DAY_SECONDS) {
         0
     } else {
         1
@@ -222,6 +197,7 @@ pub fn spend_refusal(
     }
 }
 
+#[cfg(any(feature = "reporting", verus_keep_ghost))]
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures byte_budget_rule(remaining, bytes, result)))]
 pub fn debit_bytes(remaining: usize, bytes: usize) -> Option<usize> {
     remaining.checked_sub(bytes)

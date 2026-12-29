@@ -7,8 +7,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{rules, seconds_from_rfc3339, SandboxId, SubjectId};
+use crate::{range::Range, seconds_from_rfc3339, SandboxId, SubjectId};
 use cma_sandbox_domain::status::SandboxStatus;
+
+pub use crate::usage_amount::{Allocation, UsageError, UsageTotals};
 
 /// Recorded lifecycle inputs needed by allocation metering.
 #[derive(Clone, Copy)]
@@ -31,15 +33,6 @@ pub struct HomeObservation {
     pub has_receipt: bool,
     pub released: bool,
     pub capacity_gib: u32,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Allocation {
-    pub running: bool,
-    pub cpu_millis: u32,
-    pub memory_mib: u32,
-    pub disk_gib: u32,
 }
 
 impl Allocation {
@@ -70,62 +63,6 @@ impl Allocation {
             memory_mib: 0,
             ..self
         }
-    }
-
-    // formal: blocked — Map the four resource-time quantities to their corresponding usage fields. | usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
-    pub fn usage(&self, seconds: u64) -> Result<UsageTotals, UsageError> {
-        let (uptime_seconds, cpu_millis_seconds, memory_mib_seconds, disk_gib_seconds) =
-            rules::resource_time(
-                self.running,
-                self.cpu_millis,
-                self.memory_mib,
-                self.disk_gib,
-                seconds,
-            )
-            .ok_or(UsageError::Overflow)?;
-        Ok(UsageTotals {
-            uptime_seconds,
-            cpu_millis_seconds,
-            memory_mib_seconds,
-            disk_gib_seconds,
-        })
-    }
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UsageTotals {
-    pub uptime_seconds: u64,
-    pub cpu_millis_seconds: u64,
-    pub memory_mib_seconds: u64,
-    pub disk_gib_seconds: u64,
-}
-
-impl UsageTotals {
-    // formal: blocked — Sum all four usage fields independently and refuse any overflow. | usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
-    pub fn checked_add(&self, other: &Self) -> Result<Self, UsageError> {
-        Ok(Self {
-            uptime_seconds: rules::bounded_add(self.uptime_seconds, other.uptime_seconds, u64::MAX)
-                .ok_or(UsageError::Overflow)?,
-            cpu_millis_seconds: rules::bounded_add(
-                self.cpu_millis_seconds,
-                other.cpu_millis_seconds,
-                u64::MAX,
-            )
-            .ok_or(UsageError::Overflow)?,
-            memory_mib_seconds: rules::bounded_add(
-                self.memory_mib_seconds,
-                other.memory_mib_seconds,
-                u64::MAX,
-            )
-            .ok_or(UsageError::Overflow)?,
-            disk_gib_seconds: rules::bounded_add(
-                self.disk_gib_seconds,
-                other.disk_gib_seconds,
-                u64::MAX,
-            )
-            .ok_or(UsageError::Overflow)?,
-        })
     }
 }
 
@@ -212,19 +149,13 @@ impl UsageEvent {
         if from > to {
             return Err(UsageError::InvalidTime);
         }
-        let (start, end) = rules::intersection(self.started_at, self.ended_at, from, to);
-        self.allocation.usage(rules::elapsed(start, end))
+        let overlap = Range {
+            from: self.started_at,
+            to: self.ended_at,
+        }
+        .intersect(Range { from, to });
+        self.allocation.usage(overlap.seconds())
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum UsageError {
-    #[error("invalid usage timestamp")]
-    InvalidTime,
-    #[error("usage quantity overflow")]
-    Overflow,
-    #[error("usage observation conflicts with recorded ownership or sequence")]
-    Conflict,
 }
 
 /// Pure lifecycle middleware. Persistence commits the returned state and event

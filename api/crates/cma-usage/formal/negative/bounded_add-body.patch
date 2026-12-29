@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -38,7 +38,7 @@
+@@ -13,7 +13,7 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures bounded_add_rule(a, b, bound, result)))]
  pub fn bounded_add(a: u64, b: u64, bound: u64) -> Option<u64> {
      let sum = a.checked_add(b)?;
