@@ -23,7 +23,7 @@ pub fn first_api_segment(segments: &[&str]) -> Option<usize> {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures kube_resource_fields_rule(segments@, result)))]
 pub fn kube_resource_fields<'a>(segments: &[&'a str]) -> Option<KubeResourceFields<'a>> {
     let marker = first_api_segment(segments);
-    let result = match marker {
+    match marker {
         None => None,
         Some(marker) => {
             let skip = if segments[marker] == "api" { 2 } else { 3 };
@@ -50,16 +50,7 @@ pub fn kube_resource_fields<'a>(segments: &[&'a str]) -> Option<KubeResourceFiel
                 ))
             }
         }
-    };
-    #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! {
-        assert(result == fields_at_marker(segments@, marker));
-        assert forall |at: Option<usize>| #[trigger] first_api_segment_rule(segments@, at)
-            implies result == fields_at_marker(segments@, at) by {
-            unique_api_segment(segments@, marker, at);
-        }
     }
-    result
 }
 
 // Rule — Only lowercase ASCII alphanumerics, slash, dot and hyphen can appear in resource labels.
@@ -89,14 +80,6 @@ pub fn kube_watch_pair(pair: &str) -> bool {
 // Rule — Use the logical Kubernetes verb, including collection and watch distinctions.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures kube_request_verb_rule(method, named, watch, result)))]
 pub fn kube_request_verb(method: &str, named: bool, watch: bool) -> &'static str {
-    #[cfg(verus_keep_ghost)]
-    ::vstd::prelude::proof! {
-        reveal_strlit("GET"); reveal_strlit("HEAD"); reveal_strlit("POST");
-        reveal_strlit("PUT"); reveal_strlit("PATCH"); reveal_strlit("DELETE");
-        reveal_strlit("get"); reveal_strlit("watch"); reveal_strlit("list");
-        reveal_strlit("create"); reveal_strlit("update"); reveal_strlit("patch");
-        reveal_strlit("delete"); reveal_strlit("deletecollection"); reveal_strlit("other");
-    }
     if method == "GET" || method == "HEAD" {
         if watch {
             "watch"

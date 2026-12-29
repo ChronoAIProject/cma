@@ -275,14 +275,41 @@ pub fn check_first_api_segment(segments: &[&str]) {
     assert(expected); // checks first_api_segment_rule with check_first_api_segment in kube_census_keeps_raw_resource_and_verb_rules
 }
 
+proof fn unique_api_segment(segments: Seq<&str>, left: Option<usize>, right: Option<usize>)
+    requires first_api_segment_rule(segments, left), first_api_segment_rule(segments, right),
+    ensures left == right,
+{
+    use cma_sandbox_adapter::api_path_segment;
+    match (left, right) {
+        (Some(left), Some(right)) => {
+            if left < right {
+                assert(!api_path_segment(segments[left as int]));
+            } else if right < left {
+                assert(!api_path_segment(segments[right as int]));
+            }
+        },
+        (Some(found), None) | (None, Some(found)) => {
+            assert(!api_path_segment(segments[found as int]));
+        },
+        (None, None) => {},
+    }
+}
+
 pub fn check_kube_resource_fields() {
-    use cma_sandbox_adapter::{first_api_segment_rule, kube_resource_fields};
+    use cma_sandbox_adapter::{
+        fields_at_marker, first_api_segment_rule, kube_resource_fields,
+    };
     let segments = ["api", "v1", "namespaces", "fixture", "pods", "name", "log"];
     let fields = kube_resource_fields(&segments);
     proof {
         reveal_strlit("api"); reveal_strlit("v1"); reveal_strlit("namespaces");
         reveal_strlit("fixture"); reveal_strlit("pods"); reveal_strlit("name"); reveal_strlit("log");
         assert(first_api_segment_rule(segments@, Some(0usize)));
+        if fields.is_some() {
+            let marker = choose |marker: Option<usize>| #[trigger] first_api_segment_rule(segments@, marker)
+                && fields == fields_at_marker(segments@, marker);
+            unique_api_segment(segments@, marker, Some(0usize));
+        }
     }
     let ghost expected = fields.is_some()
         && fields->Some_0.0@ == "namespace"@
@@ -350,6 +377,20 @@ pub fn check_different_claim_controller() {
         reveal_strlit("new"); reveal_strlit("old");
     }
     assert(conflicting); // checks different_claim_controller_rule with check_different_claim_controller in native_claim_checks_distinguish_each_authority_field
+}
+
+pub fn check_retiring_grace() {
+    use cma_sandbox_adapter::{retiring_grace_allowed, RetiringPodShape};
+    let allowed = retiring_grace_allowed(RetiringPodShape {
+        runtime_name: Some("runtime"),
+        entrypoint: Some("/supervisor"),
+        runtime_lifecycle_hook: false,
+        share_process_namespace: false,
+        host_pid: true,
+        persistent_init_or_hook: false,
+        grace_seconds: Some(31),
+    }, "/supervisor");
+    assert(!allowed); // checks retiring_grace_allowed_rule with check_retiring_grace in retiring_pod_stop_refuses_altered_runtime_shape
 }
 
 }

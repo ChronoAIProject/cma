@@ -1,6 +1,6 @@
 --- a/src/kube_request_fields.rs
 +++ b/src/kube_request_fields.rs
-@@ -76,3 +76,3 @@
+@@ -67,3 +67,3 @@
          {
 -            return false;
 +            return true;

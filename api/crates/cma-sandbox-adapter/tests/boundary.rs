@@ -250,6 +250,192 @@ async fn fenced_delete_http_replay_keeps_the_observed_preconditions() {
     assert_eq!(*requests.lock().unwrap(), vec![expected.clone(), expected]);
 }
 
+fn observed_retiring_pod() -> serde_json::Value {
+    serde_json::json!({
+        "apiVersion": "v1",
+        "kind": "Pod",
+        "metadata": {
+            "name": "member",
+            "namespace": "test",
+            "uid": "pod-uid",
+            "resourceVersion": "0418",
+            "ownerReferences": [{
+                "apiVersion": "agents.x-k8s.io/v1beta1",
+                "kind": "Sandbox",
+                "name": "member",
+                "uid": "member-uid",
+                "controller": true
+            }]
+        },
+        "spec": {
+            "containers": [{"name": "runtime", "command": ["/supervisor"]}],
+            "terminationGracePeriodSeconds": 16
+        }
+    })
+}
+
+#[test]
+fn retiring_pod_stop_refuses_altered_runtime_shape() {
+    use cma_sandbox_adapter::{retiring_pod_delete_params, DeleteFenceRefusal};
+    use kube::api::DynamicObject;
+    use serde_json::{json, Value};
+
+    let shape = |pod: Value| {
+        let pod = serde_json::from_value::<DynamicObject>(pod).unwrap();
+        retiring_pod_delete_params(&pod, "test", "member", "member-uid", "/supervisor", || {
+            panic!("a Pod without a stop deadline does not read the clock")
+        })
+    };
+    assert!(shape(observed_retiring_pod()).unwrap().is_some());
+    for (path, replacement) in [
+        ("/spec/containers/0/name", json!("other")),
+        ("/spec/containers/0/command/0", json!("/wrapper")),
+        (
+            "/spec/containers",
+            json!([{"name":"runtime","command":["/supervisor"]},{"name":"sidecar"}]),
+        ),
+        (
+            "/spec/containers/0",
+            json!({"name":"runtime","command":["/supervisor"],"lifecycle":{}}),
+        ),
+        ("/spec/terminationGracePeriodSeconds", json!(15)),
+        ("/spec/terminationGracePeriodSeconds", json!(-1)),
+        ("/spec/terminationGracePeriodSeconds", json!("31")),
+    ] {
+        let mut pod = observed_retiring_pod();
+        *pod.pointer_mut(path).unwrap() = replacement;
+        assert!(shape(pod).unwrap().is_none(), "{path}");
+    }
+    for (key, value) in [
+        ("hostPID", json!(true)),
+        ("shareProcessNamespace", json!(true)),
+        ("initContainers", json!([{"restartPolicy":"Always"}])),
+        ("initContainers", json!([{"lifecycle":{"preStop":{}}}])),
+    ] {
+        let mut pod = observed_retiring_pod();
+        pod["spec"][key] = value;
+        assert!(shape(pod).unwrap().is_none(), "{key}");
+    }
+    let mut unversioned = observed_retiring_pod();
+    unversioned["metadata"]["resourceVersion"] = Value::Null;
+    assert_eq!(
+        shape(unversioned).unwrap_err(),
+        DeleteFenceRefusal::MissingResourceVersion
+    );
+}
+
+#[tokio::test]
+async fn retiring_pod_http_replay_requires_owner_and_keeps_fence() {
+    use cma_sandbox_adapter::retiring_pod_delete_params;
+    use http::Response;
+    use k8s_openapi::api::core::v1::Pod;
+    use kube::{
+        api::{ApiResource, DynamicObject},
+        client::Body,
+        Api, Client,
+    };
+    use serde_json::{json, Value};
+    use std::io;
+    use std::sync::{Arc, Mutex};
+    use tower::service_fn;
+
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let recorded = Arc::clone(&requests);
+    let transport = service_fn(move |request: Request<Body>| {
+        let recorded = Arc::clone(&recorded);
+        async move {
+            assert_eq!(request.uri().path(), "/api/v1/namespaces/test/pods/member");
+            let method = request.method().clone();
+            let bytes = request.into_body().collect_bytes().await.unwrap();
+            let body =
+                (!bytes.is_empty()).then(|| serde_json::from_slice::<Value>(&bytes).unwrap());
+            let index = {
+                let mut ledger = recorded.lock().unwrap();
+                ledger.push((method.clone(), body));
+                ledger.len()
+            };
+            let mut object = observed_retiring_pod();
+            object["metadata"]["deletionTimestamp"] = json!("2030-01-01T00:00:45Z");
+            object["metadata"]["deletionGracePeriodSeconds"] = json!(60);
+            let (status, payload) = match (index, method) {
+                (1, Method::GET) => {
+                    object["metadata"]["ownerReferences"][0]["uid"] = json!("foreign-member");
+                    (200, object)
+                }
+                (2 | 4, Method::GET) => (200, object),
+                (3, Method::DELETE) => {
+                    return Err(io::Error::new(io::ErrorKind::ConnectionReset, "reply lost"));
+                }
+                (5, Method::DELETE) => (
+                    404,
+                    json!({
+                        "apiVersion":"v1","kind":"Status","status":"Failure","code":404,
+                        "reason":"NotFound","message":"member was deleted"
+                    }),
+                ),
+                _ => panic!("unexpected Kubernetes request {index}"),
+            };
+            Ok(Response::builder()
+                .status(status)
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::to_vec(&payload).unwrap()))
+                .unwrap())
+        }
+    });
+    let client = Client::new(transport, "test");
+    let pods =
+        Api::<DynamicObject>::namespaced_with(client, "test", &ApiResource::erase::<Pod>(&()));
+    let foreign = pods.get("member").await.unwrap();
+    assert!(retiring_pod_delete_params(
+        &foreign,
+        "test",
+        "member",
+        "member-uid",
+        "/supervisor",
+        || { panic!("a foreign Pod cannot reach the stop clock") }
+    )
+    .unwrap()
+    .is_none());
+
+    for attempt in 1..=2 {
+        let pod = pods.get("member").await.unwrap();
+        let deadline = pod
+            .metadata
+            .deletion_timestamp
+            .as_ref()
+            .unwrap()
+            .0
+            .as_second();
+        let params =
+            retiring_pod_delete_params(&pod, "test", "member", "member-uid", "/supervisor", || {
+                deadline - 16
+            })
+            .unwrap()
+            .unwrap();
+        let error = pods.delete("member", &params).await.unwrap_err();
+        if attempt == 1 {
+            assert!(matches!(error, kube::Error::Service(_)));
+        } else {
+            assert!(matches!(error, kube::Error::Api(error) if error.code == 404));
+        }
+    }
+    let expected = json!({
+        "gracePeriodSeconds": 15,
+        "propagationPolicy": "Foreground",
+        "preconditions": {"uid":"pod-uid","resourceVersion":"0418"}
+    });
+    assert_eq!(
+        *requests.lock().unwrap(),
+        vec![
+            (Method::GET, None),
+            (Method::GET, None),
+            (Method::DELETE, Some(expected.clone())),
+            (Method::GET, None),
+            (Method::DELETE, Some(expected)),
+        ],
+    );
+}
+
 #[test]
 fn retiring_pod_requires_the_exact_recorded_member() {
     use cma_sandbox_adapter::{retiring_pod_matches, RetiringPodOwner};

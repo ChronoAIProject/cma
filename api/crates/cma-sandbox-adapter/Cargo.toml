@@ -55,7 +55,7 @@ items = ["fenced_delete_params", "DeleteFenceRefusal", "DeleteFenceRefusal::Miss
 [[package.metadata.cma.does]]
 check = "exports"
 text = "Verify the admitted member's sole Pod controller and decide whether a shortened stop advances its deadline."
-items = ["retiring_pod_matches", "retiring_stop_advances", "RetiringPodOwner", "RetiringPodOwner::controller", "RetiringPodOwner::api_version", "RetiringPodOwner::kind", "RetiringPodOwner::name", "RetiringPodOwner::uid", "RETIRING_POD_GRACE_SECONDS"]
+items = ["retiring_pod_matches", "retiring_stop_advances", "RetiringPodOwner", "RetiringPodOwner::controller", "RetiringPodOwner::api_version", "RetiringPodOwner::kind", "RetiringPodOwner::name", "RetiringPodOwner::uid", "RETIRING_POD_GRACE_SECONDS", "retiring_pod_delete_params"]
 
 [[package.metadata.cma.does]]
 check = "exports"
