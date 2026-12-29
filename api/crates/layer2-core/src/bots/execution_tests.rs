@@ -247,3 +247,46 @@ async fn failed_completion_cannot_abandon_recorded_resources() {
     );
     assert!(f.bot().await.work.is_some());
 }
+
+#[tokio::test]
+async fn management_creation_survives_the_key_and_a_bound_bot_needs_origin_evidence() {
+    use crate::sandbox::agent_io::ApprovalOrigin;
+    let origin = ApprovalOrigin::AgentKey {
+        id: Some("decider".into()),
+        sha256: Some("d".repeat(64)),
+    };
+    let request = tests::input();
+    let f = origin
+        .clone()
+        .scope(Fixture::with_request(request.clone()))
+        .await;
+    let created = f.bot().await;
+    assert_eq!(created.ownership, None);
+    assert!(!serde_json::to_string(&created).unwrap().contains("decider"));
+    assert!(ApprovalOrigin::current().is_none());
+    f.worker.run_due(&f.bot_id).await.unwrap();
+    f.renewal_due().await;
+    f.worker.run_due(&f.bot_id).await.unwrap();
+    let active = f.bot().await;
+    assert_eq!(active.state, BotState::Active);
+    assert!(active.generation > created.generation);
+
+    // A bound Bot cannot be granted work when its binding store is absent.
+    let owner = tests::caller("owner");
+    origin
+        .scope(async {
+            let result = f.service.create(&owner, "creation", request).await;
+            assert_eq!(result, Err(BotError::Unavailable));
+            for op in [BotOperation::Enable, BotOperation::Rotate] {
+                assert_eq!(
+                    f.service.admit(&owner, &f.bot_id, op).await,
+                    Err(BotError::Unavailable)
+                );
+            }
+            assert_eq!(f.bot().await, active);
+            f.admit(BotOperation::Disable).await;
+        })
+        .await;
+    f.worker.run_due(&f.bot_id).await.unwrap();
+    assert_eq!(f.bot().await.state, BotState::Disabled);
+}

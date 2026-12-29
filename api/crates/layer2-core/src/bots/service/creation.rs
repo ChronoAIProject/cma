@@ -26,7 +26,7 @@ impl BotService {
         let fingerprint = crate::profiles::content_digest(&request)
             .map_err(|_| BotError::Invalid("invalid bot request".into()))?;
         if let Some(current) = self.store.creation(owner, &key_hash).await? {
-            return replay_owned(current, &fingerprint, authority);
+            return self.replay_creation(current, &fingerprint, authority).await;
         }
         let profiles = if request.inline_agent.is_some() {
             self.inline_profiles
@@ -86,15 +86,31 @@ impl BotService {
         };
         match result {
             Ok(()) => Ok(bot),
-            Err(BotError::Conflict) => replay_owned(
-                self.store
-                    .creation(owner, &key_hash)
-                    .await?
-                    .ok_or(BotError::Conflict)?,
-                &fingerprint,
-                authority,
-            ),
+            Err(BotError::Conflict) => {
+                self.replay_creation(
+                    self.store
+                        .creation(owner, &key_hash)
+                        .await?
+                        .ok_or(BotError::Conflict)?,
+                    &fingerprint,
+                    authority,
+                )
+                .await
+            }
             Err(error) => Err(error),
         }
+    }
+
+    async fn replay_creation(
+        &self,
+        bot: Bot,
+        fingerprint: &str,
+        authority: Option<&BotOwnerAuthority>,
+    ) -> Result<Bot, BotError> {
+        let bot = replay_owned(bot, fingerprint, authority)?;
+        if bot.resources.channel.is_some() {
+            self.check_grant_origin(&bot).await?;
+        }
+        Ok(bot)
     }
 }
