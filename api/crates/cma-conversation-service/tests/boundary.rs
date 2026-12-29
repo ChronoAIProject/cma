@@ -94,3 +94,124 @@ fn media_claim_keeps_original_attachment_identity() {
         Err(MediaError::Invalid)
     ));
 }
+
+#[test]
+fn media_upload_replay_requires_every_intent_field() {
+    use cma_conversation_service::media_continuations::{
+        protocol::{MediaArtifactClaim, MediaContinuationKind},
+        MediaUploadRecord,
+    };
+    use layer2_core::{ids::AgentCommandId, AgentId};
+
+    let artifact = MediaArtifactClaim {
+        attachment_index: 2,
+        kind: MediaContinuationKind::Transcript,
+        content_sha256: "a".repeat(64),
+        source_sha256: "b".repeat(64),
+        name: "clip.wav".into(),
+        media_type: "audio/wav".into(),
+        size_bytes: 4096,
+        text_sha256: Some("c".repeat(64)),
+    };
+    let record = MediaUploadRecord {
+        id: "att_original".into(),
+        parent_command_id: AgentCommandId("cmd_original".into()),
+        parent_fingerprint: "d".repeat(64),
+        agent_id: AgentId("agt_original".into()),
+        binding_generation: 5,
+        source_generation: Some(7),
+        source_expires_at: 2_000_000_000,
+        artifact: artifact.clone(),
+        receipt: None,
+    };
+    let completed = MediaUploadRecord {
+        receipt: Some(record.expected_receipt()),
+        ..record.clone()
+    };
+    assert!(record.same_intent(&completed));
+    assert!(completed.same_intent(&record));
+
+    for changed in [
+        MediaUploadRecord {
+            id: "att_other".into(),
+            ..record.clone()
+        },
+        MediaUploadRecord {
+            parent_command_id: AgentCommandId("cmd_other".into()),
+            ..record.clone()
+        },
+        MediaUploadRecord {
+            parent_fingerprint: "e".repeat(64),
+            ..record.clone()
+        },
+        MediaUploadRecord {
+            agent_id: AgentId("agt_other".into()),
+            ..record.clone()
+        },
+        MediaUploadRecord {
+            binding_generation: 6,
+            ..record.clone()
+        },
+        MediaUploadRecord {
+            source_generation: Some(8),
+            ..record.clone()
+        },
+        MediaUploadRecord {
+            source_generation: None,
+            ..record.clone()
+        },
+        MediaUploadRecord {
+            source_expires_at: 2_000_000_001,
+            ..record.clone()
+        },
+    ] {
+        assert!(!record.same_intent(&changed), "accepted {changed:?}");
+    }
+
+    for changed in [
+        MediaArtifactClaim {
+            attachment_index: 3,
+            ..artifact.clone()
+        },
+        MediaArtifactClaim {
+            kind: MediaContinuationKind::TextExcerpt,
+            ..artifact.clone()
+        },
+        MediaArtifactClaim {
+            content_sha256: "b".repeat(64),
+            ..artifact.clone()
+        },
+        MediaArtifactClaim {
+            source_sha256: "a".repeat(64),
+            ..artifact.clone()
+        },
+        MediaArtifactClaim {
+            name: "other.wav".into(),
+            ..artifact.clone()
+        },
+        MediaArtifactClaim {
+            media_type: "audio/ogg".into(),
+            ..artifact.clone()
+        },
+        MediaArtifactClaim {
+            size_bytes: 4097,
+            ..artifact.clone()
+        },
+        MediaArtifactClaim {
+            text_sha256: Some("d".repeat(64)),
+            ..artifact.clone()
+        },
+        MediaArtifactClaim {
+            text_sha256: None,
+            ..artifact
+        },
+    ] {
+        assert!(
+            !record.same_intent(&MediaUploadRecord {
+                artifact: changed.clone(),
+                ..record.clone()
+            }),
+            "accepted {changed:?}"
+        );
+    }
+}
