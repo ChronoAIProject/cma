@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -299,4 +299,4 @@
+ pub open spec fn unmet_requirement_result(service: &str, requirements: &[(&str, bool)], result: bool) -> bool {
+-    result == exists|i: int| 0 <= i < requirements@.len() && (#[trigger] requirements@[i]).0@ == service@ && requirements@[i].1
+-}
+-}
++    result ==> exists|i: int| 0 <= i < requirements@.len() && (#[trigger] requirements@[i]).0@ == service@
++}
++}

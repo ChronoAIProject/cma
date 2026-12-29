@@ -831,3 +831,23 @@ pub fn publisher_standing<E>(standing: Result<bool, E>) -> Result<(), &'static s
         Err(_) => Err("publisher standing is unavailable"),
     }
 }
+
+// Rule — A connection handoff may be created only for the exact requested service when at least one Launch requirement identifies it as needing connection.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unmet_requirement_result(service, requirements, result)))]
+pub fn has_unmet_requirement(service: &str, requirements: &[(&str, bool)]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= requirements.len(),
+            forall|i: int| 0 <= i < index ==> !((#[trigger] requirements@[i]).0@ == service@ && requirements@[i].1),
+        decreases requirements.len() - index,
+    ))]
+    while index < requirements.len() {
+        let (required, needs_connection) = requirements[index];
+        if required == service && needs_connection {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}

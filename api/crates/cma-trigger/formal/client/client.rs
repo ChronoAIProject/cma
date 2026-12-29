@@ -365,4 +365,13 @@ pub fn check_publisher_standing() {
     let available = publisher_standing(Ok::<bool, u8>(false));
     assert(available == Ok(()));
 }
+
+pub fn check_unmet_requirement() {
+    assert("github"@ != "gitlab"@) by(compute);
+    let observations = &[("github", false), ("gitlab", true)];
+    let satisfied = has_unmet_requirement("github", observations);
+    assert(!satisfied); // checks unmet_requirement_result with check_unmet_requirement in handoff_requires_exact_unmet_service
+    let missing = has_unmet_requirement("gitlab", observations);
+    assert(missing);
+}
 }

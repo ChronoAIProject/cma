@@ -13,8 +13,8 @@ use super::{
 };
 
 use crate::rules::{
-    handoff_update, locally_expired_handoff, same_handoff_service, valid_connection_request,
-    HandoffUpdate,
+    handoff_update, has_unmet_requirement, locally_expired_handoff, same_handoff_service,
+    valid_connection_request, HandoffUpdate,
 };
 const SAVE_ATTEMPTS: usize = 4;
 
@@ -102,10 +102,13 @@ impl ServiceConnectionService {
             .map_err(store_error)?
             .filter(|launch| !launch.state.is_terminal())
             .ok_or(ServiceConnectionServiceError::NotFound)?;
-        let needs_connection = launch.requirements.services.iter().any(|requirement| {
-            requirement.service == request.service_id && requirement.needs_connection()
-        });
-        if !needs_connection {
+        let requirements = launch
+            .requirements
+            .services
+            .iter()
+            .map(|requirement| (requirement.service.as_str(), requirement.needs_connection()))
+            .collect::<Vec<_>>();
+        if !has_unmet_requirement(request.service_id.as_str(), &requirements) {
             return Err(ServiceConnectionServiceError::InvalidRequest(
                 "service_id is not an unmet Launch requirement".into(),
             ));

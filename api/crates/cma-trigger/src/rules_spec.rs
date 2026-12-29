@@ -295,4 +295,8 @@ pub open spec fn publisher_standing_result<E>(standing: Result<bool, E>, result:
     &&& standing == Ok(true) ==> result is Err && result->Err_0@ == "publisher is unavailable"@
     &&& standing is Err ==> result is Err && result->Err_0@ == "publisher standing is unavailable"@
 }
+
+pub open spec fn unmet_requirement_result(service: &str, requirements: &[(&str, bool)], result: bool) -> bool {
+    result == exists|i: int| 0 <= i < requirements@.len() && (#[trigger] requirements@[i]).0@ == service@ && requirements@[i].1
+}
 }

@@ -309,6 +309,7 @@ items = [
     "rules::handoff_update",
     "rules::locally_expired_handoff",
     "rules::same_handoff_service",
+    "rules::has_unmet_requirement",
     "rules::DriverFailureKind",
     "rules::DriverFailureKind::DependencyUnavailable",
     "rules::DriverFailureKind::ResourceCorrupt",

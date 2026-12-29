@@ -820,3 +820,21 @@ fn publisher_standing_preserves_exact_refusal() {
     );
     assert_eq!(publisher_standing(Ok::<bool, ()>(false)), Ok(()));
 }
+
+#[test]
+fn handoff_requires_exact_unmet_service() {
+    assert!(!has_unmet_requirement("github", &[]));
+    assert!(!has_unmet_requirement(
+        "github",
+        &[("github", false), ("gitlab", true)]
+    ));
+    assert!(has_unmet_requirement(
+        "gitlab",
+        &[("github", false), ("gitlab", true)]
+    ));
+    assert!(!has_unmet_requirement("GitHub", &[("github", true)]));
+    assert!(has_unmet_requirement(
+        "github",
+        &[("github", false), ("github", true)]
+    ));
+}
