@@ -302,3 +302,45 @@ fn fold_plans_preserve_exact_age_and_capacity() {
         SuccessfulFoldPlan::ClearFailures
     );
 }
+
+#[test]
+fn media_upload_receipt_renders_the_exact_stored_path() {
+    use cma_conversation_service::media_continuations::{
+        protocol::{MediaArtifactClaim, MediaContinuationKind},
+        MediaUploadRecord,
+    };
+    use layer2_core::{ids::AgentCommandId, AgentId};
+
+    let digest = "a".repeat(64);
+    let record = MediaUploadRecord {
+        id: "att_upload".into(),
+        parent_command_id: AgentCommandId("cmd_original".into()),
+        parent_fingerprint: "b".repeat(64),
+        agent_id: AgentId("agt_a".into()),
+        binding_generation: 2,
+        source_generation: Some(4),
+        source_expires_at: 2_000_000_000,
+        artifact: MediaArtifactClaim {
+            attachment_index: 0,
+            kind: MediaContinuationKind::Original,
+            content_sha256: digest.clone(),
+            source_sha256: digest.clone(),
+            name: "sample.wav".into(),
+            media_type: "audio/wav".into(),
+            size_bytes: 8192,
+            text_sha256: None,
+        },
+        receipt: None,
+    };
+    let receipt = record.expected_receipt();
+    assert_eq!(
+        receipt.path,
+        "/home/attachments/agt_a/att_upload/sample.wav"
+    );
+    assert_eq!(receipt.id, "att_upload");
+    assert_eq!(receipt.agent_id, AgentId("agt_a".into()));
+    assert_eq!(receipt.name, "sample.wav");
+    assert_eq!(receipt.media_type, "audio/wav");
+    assert_eq!(receipt.size_bytes, 8192);
+    assert_eq!(receipt.sha256, digest);
+}
