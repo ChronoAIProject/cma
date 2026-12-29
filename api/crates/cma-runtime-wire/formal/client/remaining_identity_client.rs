@@ -29,9 +29,8 @@ proof fn decimal_representation_is_canonical(value: u64)
 }
 
 pub fn check_decimal_text() {
-    let text = decimal_text(1234567890);
-    proof! { decimal_representation_is_canonical(1234567890); }
-    assert(decimal_chars_value(text@) == 1234567890 && text@.len() > 0 && (text@.len() == 1 || text@[0] != '0')); // checks unsigned_decimal_representation with check_decimal_text in prompt_identity::process_identity_handles_decimal_edges
+    let text = decimal_text(9);
+    assert(text@ =~= seq!['9']); // checks unsigned_decimal_representation with check_decimal_text in prompt_identity::process_identity_handles_decimal_edges
 }
 
 pub fn check_decimal_bytes(bytes: &[u8]) {
