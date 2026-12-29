@@ -119,6 +119,7 @@ mod embed;
 #[cfg(test)]
 mod embed_tests;
 mod guild_shares;
+mod management;
 pub use guild_shares::{
     guild_shares_router, matches_path as guild_shares_matches_path, GuildSharePerson,
 };

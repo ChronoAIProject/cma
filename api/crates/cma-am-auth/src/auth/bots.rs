@@ -38,8 +38,7 @@ impl AuthState {
         }
         Ok(token)
     }
-    /// An API key resolving to a human's subject cannot borrow that human's
-    /// renewable login to mint broader keys. Admission uses the actual login.
+    /// The browser and personal-token paths still require the actual retained login.
     pub async fn authorize_bot_request(
         &self,
         request: &super::RequestAuth,
@@ -72,6 +71,60 @@ impl AuthState {
                         .is_some_and(|t| !t.expose().is_empty())
             }))
     }
+    /// Only a directly introspected personal key may act for its owner here.
+    /// Keep the caller's permissions. Only inline creation receives an outbound
+    /// credential, and it must be the owner's renewable sign-in.
+    pub(super) async fn authorize_bot_route(
+        &self,
+        request: &mut super::RequestAuth,
+        method: &str,
+        route: Option<&str>,
+    ) -> Result<bool, layer2_core::StoreError> {
+        use layer2_core::{resource_access::CredentialSource, sandbox::agent_io::ApprovalOrigin};
+        if !matches!(request.approval_origin, ApprovalOrigin::AgentKey { .. }) {
+            return self.authorize_bot_request(request).await;
+        }
+        let CredentialSource::Independent { expires_at } = request.credential_source else {
+            return Ok(false);
+        };
+        if request.binding.is_some()
+            || !matches!(
+                request.approval_origin,
+                ApprovalOrigin::AgentKey {
+                    id: Some(_),
+                    sha256: Some(_)
+                }
+            )
+            || !request.authorization.allows(Capability::ManageOwnBots)
+        {
+            return Ok(false);
+        }
+
+        request.delegated_credential = None;
+        let local_read = matches!(
+            (method, route),
+            (
+                "GET" | "HEAD",
+                Some("/api/v1/bots" | "/api/v1/bots/{bot_id}")
+            )
+        );
+        if !local_read {
+            let login = match self.bot_owner_token(&request.subject).await {
+                Ok(login) => login,
+                Err(BotError::Forbidden) => return Ok(false),
+                Err(_) => {
+                    return Err(layer2_core::StoreError::Unavailable(
+                        "Bot owner authority unavailable".into(),
+                    ))
+                }
+            };
+            if method == "POST" && route == Some("/api/v1/bots") {
+                request.delegated_credential = Some(login.expose().to_owned());
+            }
+        }
+        Ok(expires_at.is_none_or(|end| end > SystemTime::now()))
+    }
+
     pub async fn bot_owner_token(&self, owner: &SubjectId) -> Result<SecretValue, BotError> {
         self.bot_owner_token_fenced(owner, None).await
     }

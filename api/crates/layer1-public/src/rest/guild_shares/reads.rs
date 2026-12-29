@@ -19,7 +19,7 @@ pub(crate) struct PageParams {
     responses((status = 200, body = GuildSharePage),
         (status = 400, description = "Invalid page request", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 401, description = "Authenticated subject required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "Verified personal sign-in required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "Requires a verified person or an authorized direct personal agent key", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild share storage unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
 pub(crate) async fn list(
     State(service): State<Arc<GuildShareService>>,
@@ -45,7 +45,7 @@ pub(crate) async fn list(
     params(("id" = String, Path)),
     responses((status = 200, body = GuildShareView),
         (status = 401, description = "Authenticated subject required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
-        (status = 403, description = "Verified personal sign-in required", body = super::super::ProblemDocument, content_type = "application/problem+json"),
+        (status = 403, description = "Requires a verified person or an authorized direct personal agent key", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 404, description = "No such share for this caller", body = super::super::ProblemDocument, content_type = "application/problem+json"),
         (status = 503, description = "Guild share storage unavailable", body = super::super::ProblemDocument, content_type = "application/problem+json")))]
 pub(crate) async fn read(

@@ -252,7 +252,7 @@ async fn attach_subject_inner(
     };
     let mut request_evidence = None;
     let mut origin = None;
-    if let Some((resolved, receipts)) = resolved {
+    if let Some((mut resolved, receipts)) = resolved {
         let owner_session = auth.owner_session_authority(&resolved);
         let post_auth_input = post_auth::PostAuthInput::from_request(
             &auth,
@@ -276,10 +276,15 @@ async fn attach_subject_inner(
             post_auth.opening_standing,
             post_auth.api_bearer_custody,
         );
+        let context = auth.resource_request_context(&resolved);
         if request.uri().path() == "/api/v1/bots"
             || request.uri().path().starts_with("/api/v1/bots/")
         {
-            match auth.authorize_bot_request(&resolved).await {
+            let route = request
+                .extensions()
+                .get::<axum::extract::MatchedPath>()
+                .map(|path| path.as_str());
+            match auth.authorize_bot_route(&mut resolved, request.method().as_str(), route).await {
                 Ok(true) => {},
                 Ok(false) => return (
                     StatusCode::FORBIDDEN,
@@ -316,7 +321,6 @@ async fn attach_subject_inner(
                 Err(_) => tracing::debug!("desktop renewable authority unavailable"),
             }
         }
-        let context = auth.resource_request_context(&resolved);
         request.extensions_mut().insert(context);
         if let Some(authority) = owner_session {
             request.extensions_mut().insert(authority);

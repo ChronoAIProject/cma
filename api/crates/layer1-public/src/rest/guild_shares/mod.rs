@@ -84,11 +84,9 @@ pub fn guild_shares_router(
         .layer(axum::middleware::map_response(private_no_store))
 }
 
-/// A share speaks for a person, so only that person may manage it: through
-/// their verified sign-in, or through a call the identity provider signed as
-/// made by the person themselves. Service accounts, delegated tokens, Agent
-/// keys and binding keys carry neither and are refused before any record is
-/// read.
+/// The caller must be the owner, a signed person or a direct personal key.
+/// A proxy key has no digest of directly introspected material. Binding keys
+/// have their own restricted interface. Layer 2 checks the granting target.
 async fn personal_owner(request: Request, next: Next) -> Response {
     let extensions = request.extensions();
     let personal = match extensions.get::<AuthenticatedSubject>() {
@@ -101,16 +99,23 @@ async fn personal_owner(request: Request, next: Next) -> Response {
                     .is_some_and(|authority| authority.subject() == caller.subject())
                     || extensions
                         .get::<GuildSharePerson>()
-                        .is_some_and(|person| person.subject() == caller.subject()))
+                        .is_some_and(|person| person.subject() == caller.subject())
+                    || matches!(
+                        layer2_core::sandbox::agent_io::ApprovalOrigin::current(),
+                        Some(layer2_core::sandbox::agent_io::ApprovalOrigin::AgentKey {
+                            id: Some(_),
+                            sha256: Some(_)
+                        })
+                    ))
         }
     };
     if personal {
-        return next.run(request).await;
+        return super::management::run(request, next).await;
     }
     problem(
         StatusCode::FORBIDDEN,
         OWNER_SESSION_REQUIRED,
-        "Guild shares require a verified personal sign-in.",
+        "Guild shares require a verified personal sign-in or a direct personal agent key.",
     )
 }
 
