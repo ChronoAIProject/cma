@@ -194,6 +194,37 @@ async fn reordered_or_foreign_satisfied_requirements_never_authorize_readiness()
     }
 }
 
+struct TestBrowserCaller(Caller);
+
+impl<S: Send + Sync> FromRequestParts<S> for TestBrowserCaller {
+    type Rejection = <layer1_public::AuthenticatedCaller as FromRequestParts<S>>::Rejection;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        let layer1_public::AuthenticatedCaller(caller) =
+            layer1_public::AuthenticatedCaller::from_request_parts(parts, state).await?;
+        Ok(Self(caller))
+    }
+}
+
+impl From<TestBrowserCaller> for Caller {
+    fn from(value: TestBrowserCaller) -> Self {
+        value.0
+    }
+}
+
+impl From<TestBrowserCaller> for ConsentCaller {
+    fn from(value: TestBrowserCaller) -> Self {
+        Self {
+            session_owner: Some(value.0.subject.clone()),
+            caller: value.0,
+            credential_source: CredentialSource::Retained,
+        }
+    }
+}
+
 #[tokio::test]
 async fn connection_ready_http_timing_with_delayed_broker() {
     use axum::{body::Body, http::Request};
@@ -208,7 +239,7 @@ async fn connection_ready_http_timing_with_delayed_broker() {
         },
         None,
     );
-    let router = router(Arc::new(browser), auth);
+    let router = router::<TestBrowserCaller, TestBrowserCaller>(Arc::new(browser), auth);
     for (kind, id) in [("sandbox", "sandbox"), ("agent", "agent")] {
         let request = Request::builder()
             .method("POST")

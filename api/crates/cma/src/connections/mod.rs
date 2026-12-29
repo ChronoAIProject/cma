@@ -2,10 +2,68 @@
 
 use std::sync::Arc;
 
-use cma_connections::{ConnectionSandboxStore, StoredConnectionTargets};
-use layer2_core::{sandbox::agent_access::AgentAccessError, ServiceId, SubjectId};
+use axum::{extract::FromRequestParts, http::request::Parts, Router};
+use cma_connections::{
+    BrowserConnections, ConnectionSandboxStore, ConsentCaller, StoredConnectionTargets,
+};
+use layer1_public::{AuthenticatedCaller, AuthenticatedResourceCaller};
+use layer2_core::{
+    account_deletion::OwnerSessionAuthority, sandbox::agent_access::AgentAccessError, Caller,
+    ServiceId, SubjectId,
+};
 
-use crate::store::{MongoSandboxStore, MongoStores};
+use crate::{
+    auth::AuthState,
+    store::{MongoSandboxStore, MongoStores},
+};
+
+pub(crate) struct BrowserCaller(pub(crate) Caller);
+
+impl<S: Send + Sync> FromRequestParts<S> for BrowserCaller {
+    type Rejection = <AuthenticatedCaller as FromRequestParts<S>>::Rejection;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let AuthenticatedCaller(caller) =
+            AuthenticatedCaller::from_request_parts(parts, state).await?;
+        Ok(Self(caller))
+    }
+}
+
+impl From<BrowserCaller> for Caller {
+    fn from(value: BrowserCaller) -> Self {
+        value.0
+    }
+}
+
+struct BrowserConsentCaller(ConsentCaller);
+
+impl<S: Send + Sync> FromRequestParts<S> for BrowserConsentCaller {
+    type Rejection = <AuthenticatedResourceCaller as FromRequestParts<S>>::Rejection;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        let AuthenticatedResourceCaller { context, .. } =
+            AuthenticatedResourceCaller::from_request_parts(parts, state).await?;
+        let session_owner = parts
+            .extensions
+            .get::<OwnerSessionAuthority>()
+            .map(|authority| authority.subject().clone());
+        Ok(Self(ConsentCaller {
+            caller: context.caller,
+            credential_source: context.credential_source,
+            session_owner,
+        }))
+    }
+}
+
+impl From<BrowserConsentCaller> for ConsentCaller {
+    fn from(value: BrowserConsentCaller) -> Self {
+        value.0
+    }
+}
+
+pub(crate) fn router(state: Arc<BrowserConnections>, auth: Arc<AuthState>) -> Router {
+    cma_connections::router::<BrowserCaller, BrowserConsentCaller>(state, auth)
+}
 
 #[async_trait::async_trait]
 impl ConnectionSandboxStore for MongoSandboxStore {

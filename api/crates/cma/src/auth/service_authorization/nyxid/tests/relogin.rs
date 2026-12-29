@@ -8,7 +8,7 @@ use tower::ServiceExt as _;
 fn app(f: &Fixture) -> Router {
     crate::auth::flow::router(f.auth.clone())
         .merge(crate::auth::service_authorization::router(f.auth.clone()))
-        .merge(cma_connections::router(
+        .merge(crate::connections::router(
             cma_connections::test_support::authorization_fixture(),
             f.auth.clone(),
         ))

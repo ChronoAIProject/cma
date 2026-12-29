@@ -9,7 +9,7 @@ mod subscription_tokens;
 mod subscriptions;
 mod targets;
 
-pub use browser::{router, BrowserConnections, ConnectionError};
+pub use browser::{router, BrowserConnections, ConnectionError, ConsentCaller};
 pub use prerequisite::ConnectionPrerequisite;
 pub use runtime::RuntimeSubscriptions;
 pub use subscription_tokens::SubscriptionTokens;

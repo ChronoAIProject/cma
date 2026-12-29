@@ -31,11 +31,15 @@ struct RepositoryAccessReport {
     projection: RepositoryAccessProjection,
 }
 
-pub async fn report(
+pub async fn report<C>(
     State(state): State<Arc<BrowserConnections>>,
-    AuthenticatedCaller(caller): AuthenticatedCaller,
+    caller: C,
     Json(request): Json<RepositoryAccessRequest>,
-) -> Result<Response, ConnectionError> {
+) -> Result<Response, ConnectionError>
+where
+    C: Into<Caller>,
+{
+    let caller = caller.into();
     let broker = state
         .repository_access
         .as_ref()

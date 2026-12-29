@@ -1,6 +1,5 @@
 use axum::http::HeaderMap;
-use layer1_public::AuthenticatedResourceCaller;
-use layer2_core::{account_deletion::OwnerSessionAuthority, Capability};
+use layer2_core::Capability;
 
 use cma_am_auth::auth::service_authorization;
 
@@ -21,30 +20,31 @@ enum AuthorizationPurpose {
 }
 
 // formal: blocked — Check the caller before looking up a target and send the selected services into browser consent. Authentication and provider effects remain open. | consent_checks_exact_owner_and_catalog_capability_before_target_reads
-pub(super) async fn start(
+pub(super) async fn start<A>(
     State(state): State<Arc<BrowserConnections>>,
     Extension(auth): Extension<Arc<AuthState>>,
-    AuthenticatedResourceCaller { context, .. }: AuthenticatedResourceCaller,
-    authority: Option<Extension<OwnerSessionAuthority>>,
+    caller: A,
     headers: HeaderMap,
     Json(request): Json<AuthorizationRequest>,
-) -> Response {
-    if let Err(error) =
-        service_authorization::start_allowed(&auth, &headers, context.credential_source)
-    {
+) -> Response
+where
+    A: Into<ConsentCaller>,
+{
+    let ConsentCaller {
+        caller,
+        credential_source,
+        session_owner,
+    } = caller.into();
+    if let Err(error) = service_authorization::start_allowed(&auth, &headers, credential_source) {
         return error.into_response();
     }
     use crate::rules::Consent;
     let catalog = request.purpose.is_some();
     let consent = crate::rules::consent(
-        authority
-            .is_some_and(|Extension(authority)| authority.subject() == &context.caller.subject),
+        session_owner.as_ref() == Some(&caller.subject),
         catalog,
         matches!(&request.target, ConnectionTarget::Agent { .. }),
-        context
-            .caller
-            .authorization
-            .allows(Capability::UseOwnSandboxes),
+        caller.authorization.allows(Capability::UseOwnSandboxes),
     );
     let catalog = match consent {
         Consent::Forbidden => {
@@ -53,11 +53,7 @@ pub(super) async fn start(
         Consent::SkillCatalog => true,
         Consent::SelectedServices => false,
     };
-    let services = match state
-        .targets
-        .services(&context.caller, &request.target)
-        .await
-    {
+    let services = match state.targets.services(&caller, &request.target).await {
         Ok(services) => services,
         Err(error) => return error.into_response(),
     };
@@ -74,7 +70,7 @@ pub(super) async fn start(
     service_authorization::begin(
         &auth,
         &headers,
-        &context.caller.subject,
+        &caller.subject,
         services,
         &request.return_to,
     )

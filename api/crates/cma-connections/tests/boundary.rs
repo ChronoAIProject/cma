@@ -8,19 +8,18 @@ use std::{
 
 use axum::{
     body::{to_bytes, Body},
-    http::{header, Request, StatusCode},
-    Router,
+    extract::{rejection::ExtensionRejection, FromRequestParts},
+    http::{header, request::Parts, Request, StatusCode},
+    Extension, Router,
 };
-use cma_am_auth::auth::{test_support::contract_auth, AuthState, RequestAuth};
+use cma_am_auth::auth::{test_support::contract_auth, AuthState};
 use cma_connections::{
     router,
     subscription_store::{DeviceLogin, PendingLogin, SubscriptionRecord, SubscriptionStore},
     BrowserConnections, CodexSubscriptions, ConnectionError, ConnectionTarget, ConnectionTargets,
-    SubscriptionError, SubscriptionTokens,
+    ConsentCaller, SubscriptionError, SubscriptionTokens,
 };
-use layer1_public::AuthenticatedSubject;
 use layer2_core::{
-    account_deletion::OwnerSessionAuthority,
     resource_access::CredentialSource,
     trigger_domain::{
         BrokerHandoff, BrokerHandoffState, ServiceConnectionBroker, ServiceConnectionError,
@@ -167,6 +166,31 @@ impl ServiceConnectionBroker for Broker {
     }
 }
 
+#[derive(Clone)]
+struct FixtureCaller(ConsentCaller);
+
+impl<S: Send + Sync> FromRequestParts<S> for FixtureCaller {
+    type Rejection = ExtensionRejection;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        Extension::<Self>::from_request_parts(parts, state)
+            .await
+            .map(|Extension(value)| value)
+    }
+}
+
+impl From<FixtureCaller> for Caller {
+    fn from(value: FixtureCaller) -> Self {
+        value.0.caller
+    }
+}
+
+impl From<FixtureCaller> for ConsentCaller {
+    fn from(value: FixtureCaller) -> Self {
+        value.0
+    }
+}
+
 fn fixture(
     auth: Arc<AuthState>,
     refuse: bool,
@@ -190,14 +214,21 @@ fn fixture(
         false,
         false,
     );
-    (router(browser, auth), targets, broker)
+    (
+        router::<FixtureCaller, FixtureCaller>(browser, auth),
+        targets,
+        broker,
+    )
 }
 
 fn request(path: &str, body: Value) -> Request<Body> {
     Request::post(path)
         .header(header::CONTENT_TYPE, "application/json")
-        .extension(AuthenticatedSubject(SubjectId::new("owner")))
-        .extension(Authorization::none())
+        .extension(FixtureCaller(ConsentCaller {
+            caller: Caller::new(SubjectId::new("owner"), Authorization::none()),
+            credential_source: CredentialSource::Retained,
+            session_owner: Some(SubjectId::new("owner")),
+        }))
         .body(Body::from(body.to_string()))
         .unwrap()
 }
@@ -290,15 +321,6 @@ async fn consent_checks_exact_owner_and_catalog_capability_before_target_reads()
         } else {
             Authorization::none()
         };
-        let identity = RequestAuth {
-            binding: None,
-            credential_source: CredentialSource::Retained,
-            subject: SubjectId::new("owner"),
-            authorization: authorization.clone(),
-            profile: Default::default(),
-            delegated_credential: None,
-            asserted_person: false,
-        };
         let mut request = request(
             "/auth/service-authorization/start",
             json!({"target":{"type":target,"id":"fixture"},"return_to":"/agents","purpose":purpose}),
@@ -306,12 +328,13 @@ async fn consent_checks_exact_owner_and_catalog_capability_before_target_reads()
         request
             .headers_mut()
             .insert(header::ORIGIN, "https://cma.example.test".parse().unwrap());
-        let extensions = request.extensions_mut();
-        extensions.insert(authorization);
-        extensions.insert(auth.resource_request_context(&identity));
-        extensions.insert(OwnerSessionAuthority::verified_personal(SubjectId::new(
-            authority,
-        )));
+        request
+            .extensions_mut()
+            .insert(FixtureCaller(ConsentCaller {
+                caller: Caller::new(SubjectId::new("owner"), authorization),
+                credential_source: CredentialSource::Retained,
+                session_owner: Some(SubjectId::new(authority)),
+            }));
         let response = router.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), status);
         assert_eq!(targets.reads.load(Ordering::SeqCst), reads);

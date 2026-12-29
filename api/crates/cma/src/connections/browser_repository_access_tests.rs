@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
+use super::BrowserCaller;
 use axum::{extract::State, http::header, Json};
 use cma_connections::{
     test_support::{report, repository_fixture, repository_target as target},
     ConnectionError,
 };
-use layer1_public::AuthenticatedCaller;
 use layer2_core::{Authorization, Caller, SubjectId};
 
 use crate::auth::AuthState;
@@ -36,7 +36,7 @@ async fn repository_scope_check_is_opt_in_and_requires_the_callers_target() {
     let recovery_only = Arc::new(connections);
     assert!(report(
         State(recovery_only.clone()),
-        AuthenticatedCaller(caller.clone()),
+        BrowserCaller(caller.clone()),
         Json(serde_json::from_value(legacy.clone()).unwrap()),
     )
     .await
@@ -44,7 +44,7 @@ async fn repository_scope_check_is_opt_in_and_requires_the_callers_target() {
     assert!(matches!(
         report(
             State(recovery_only.clone()),
-            AuthenticatedCaller(caller.clone()),
+            BrowserCaller(caller.clone()),
             Json(serde_json::from_value(requested.clone()).unwrap()),
         )
         .await,
@@ -67,7 +67,7 @@ async fn repository_scope_check_is_opt_in_and_requires_the_callers_target() {
     ] {
         let response = report(
             State(state.clone()),
-            AuthenticatedCaller(caller.clone()),
+            BrowserCaller(caller.clone()),
             Json(serde_json::from_value(body).unwrap()),
         )
         .await
@@ -102,7 +102,7 @@ async fn repository_scope_check_is_opt_in_and_requires_the_callers_target() {
     assert!(matches!(
         report(
             State(state.clone()),
-            AuthenticatedCaller(caller),
+            BrowserCaller(caller),
             Json(serde_json::from_value(selection_without_operation).unwrap()),
         )
         .await,
@@ -112,7 +112,7 @@ async fn repository_scope_check_is_opt_in_and_requires_the_callers_target() {
     assert!(matches!(
         report(
             State(state),
-            AuthenticatedCaller(stranger),
+            BrowserCaller(stranger),
             Json(serde_json::from_value(requested).unwrap()),
         )
         .await,
@@ -139,7 +139,7 @@ async fn repository_projection_authorizes_before_provider_reads_and_checks_only_
     assert!(matches!(
         report(
             State(state.clone()),
-            AuthenticatedCaller(foreign),
+            BrowserCaller(foreign),
             Json(serde_json::from_value(body.clone()).unwrap())
         )
         .await,
@@ -149,7 +149,7 @@ async fn repository_projection_authorizes_before_provider_reads_and_checks_only_
 
     let response = report(
         State(state),
-        AuthenticatedCaller(owner),
+        BrowserCaller(owner),
         Json(serde_json::from_value(body).unwrap()),
     )
     .await

@@ -92,7 +92,7 @@ pub(super) fn compose(
         .map(|subject| crate::activity::gateway::router(subject, &recorder, auth.clone()))
         .unwrap_or_default();
     let public = crate::rest_router(resources)
-        .merge(cma_connections::router(connections, auth.clone()))
+        .merge(crate::connections::router(connections, auth.clone()))
         .merge(crate::auth::router(auth.clone()))
         .merge(crate::auth::service_authorization::router(auth.clone()))
         .layer(axum::middleware::from_fn_with_state(

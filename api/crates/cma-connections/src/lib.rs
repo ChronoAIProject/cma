@@ -1,5 +1,7 @@
 //! Owner-bound connections and browser consent.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 mod connections;
 mod rules;
 
@@ -9,8 +11,8 @@ pub use rules::*;
 pub use connections::{
     router, subscription_store, BrowserConnections, CodexSubscriptions, ConnectionError,
     ConnectionPrerequisite, ConnectionProfileStore, ConnectionSandboxStore, ConnectionTarget,
-    ConnectionTargets, ConnectionTriggerStore, RepositoryTarget, RuntimeSubscriptions,
-    StoredConnectionTargets, SubscriptionError, SubscriptionTokens,
+    ConnectionTargets, ConnectionTriggerStore, ConsentCaller, RepositoryTarget,
+    RuntimeSubscriptions, StoredConnectionTargets, SubscriptionError, SubscriptionTokens,
 };
 
 pub mod github;

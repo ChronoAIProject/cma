@@ -8,18 +8,18 @@ use std::{
 };
 
 use axum::{
-    extract::State,
+    extract::{FromRequestParts, State},
     http::{header, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
     Extension, Json, Router,
 };
-use layer1_public::AuthenticatedCaller;
 use layer2_core::{
+    resource_access::CredentialSource,
     trigger_domain::{
         BrokerHandoffState, ServiceConnectionBroker, ServiceConnectionMode, ServiceRequirementState,
     },
-    Caller, ServiceId,
+    Caller, ServiceId, SubjectId,
 };
 use layer3_adapter::codex::{
     CODEX_SUBSCRIPTION_CONNECTION, CONNECTION_SERVICES, PUBLIC_CODEX_SERVICE,
@@ -359,30 +359,45 @@ impl BrowserConnections {
     }
 }
 
+#[derive(Clone)]
+pub struct ConsentCaller {
+    pub caller: Caller,
+    pub credential_source: CredentialSource,
+    pub session_owner: Option<SubjectId>,
+}
+
 // formal: no decision — Mount the existing handlers on their paths and install the supplied state and auth.
-pub fn router(state: Arc<BrowserConnections>, auth: Arc<AuthState>) -> Router {
+pub fn router<C, A>(state: Arc<BrowserConnections>, auth: Arc<AuthState>) -> Router
+where
+    C: FromRequestParts<Arc<BrowserConnections>> + Into<Caller> + Send + 'static,
+    A: FromRequestParts<Arc<BrowserConnections>> + Into<ConsentCaller> + Send + 'static,
+{
     Router::new()
-        .route("/auth/connections/check", post(check))
+        .route("/auth/connections/check", post(check::<C>))
         .route(
             "/auth/connections/repository-access",
-            post(repository_access::report),
+            post(repository_access::report::<C>),
         )
-        .route("/auth/connections/start", post(start))
-        .route("/auth/connections/cancel", post(cancel))
+        .route("/auth/connections/start", post(start::<C>))
+        .route("/auth/connections/cancel", post(cancel::<C>))
         .route(
             "/auth/service-authorization/start",
-            post(authorization::start),
+            post(authorization::start::<A>),
         )
         .with_state(state)
         .layer(Extension(auth))
 }
 
-async fn check(
+async fn check<C>(
     State(state): State<Arc<BrowserConnections>>,
     Extension(auth): Extension<Arc<AuthState>>,
-    AuthenticatedCaller(caller): AuthenticatedCaller,
+    caller: C,
     Json(request): Json<CheckRequest>,
-) -> Result<Response, ConnectionError> {
+) -> Result<Response, ConnectionError>
+where
+    C: Into<Caller>,
+{
+    let caller = caller.into();
     let mut report = state.check(&caller, request).await?;
     if auth.service_authorization_recovery_available()
         && report.services.iter().any(|row| row.kind == "nyxid")
@@ -392,19 +407,27 @@ async fn check(
     Ok(no_store(report))
 }
 
-async fn start(
+async fn start<C>(
     State(state): State<Arc<BrowserConnections>>,
-    AuthenticatedCaller(caller): AuthenticatedCaller,
+    caller: C,
     Json(request): Json<StartRequest>,
-) -> Result<Response, ConnectionError> {
+) -> Result<Response, ConnectionError>
+where
+    C: Into<Caller>,
+{
+    let caller = caller.into();
     Ok(no_store(state.start(&caller, request).await?))
 }
 
-async fn cancel(
+async fn cancel<C>(
     State(state): State<Arc<BrowserConnections>>,
-    AuthenticatedCaller(caller): AuthenticatedCaller,
+    caller: C,
     Json(request): Json<CheckRequest>,
-) -> Result<Response, ConnectionError> {
+) -> Result<Response, ConnectionError>
+where
+    C: Into<Caller>,
+{
+    let caller = caller.into();
     let services = state.targets.services(&caller, &request.target).await?;
     let active = request.active.ok_or(ConnectionError::Invalid)?;
     if !services.contains(&active.service_id) {
