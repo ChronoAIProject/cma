@@ -1,16 +1,20 @@
 use super::{fixture, git, stage_request, RecoveryFixture};
 use layer3_adapter::owner_protocol::{
-    SandboxOwnerChallenge, SandboxOwnerConfirmation, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
-    SANDBOX_OWNER_CHALLENGE_PATH, SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_HEADER,
+    SandboxOwnerAcknowledgement, SandboxOwnerChallenge, SandboxOwnerConfirmation,
+    SandboxTransportOwner, OWNER_PROTOCOL_VERSION, SANDBOX_OWNER_CHALLENGE_PATH,
+    SANDBOX_OWNER_CONFIRM_PATH, SANDBOX_OWNER_HEADER, SANDBOX_RECEIVER_LEASE_MS,
 };
-use layer3_adapter::wire::v4::{InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH};
+use layer3_adapter::wire::v4::{
+    InitializeWorkspacePayload, InitializeWorkspaceResponse, INITIALIZE_WORKSPACE_PATH,
+};
 use std::ffi::OsString;
 use std::fs;
+use std::future::Future;
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tokio::time::{sleep, timeout, Duration};
+use tokio::time::{sleep, sleep_until, timeout, Duration, Instant};
 
 static HOLD: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -30,8 +34,8 @@ pub(in crate::workspace_source) fn configure_first_clone(path: &Path, args: &mut
     }
 }
 
-async fn confirm(fixture: &RecoveryFixture, epoch: u64) -> SandboxTransportOwner {
-    let owner = SandboxTransportOwner {
+fn owner(fixture: &RecoveryFixture, epoch: u64) -> SandboxTransportOwner {
+    SandboxTransportOwner {
         protocol: OWNER_PROTOCOL_VERSION,
         runtime: serde_json::from_value(
             fixture.envelope(2, 2, ())["provenance"]["runtime"].clone(),
@@ -39,11 +43,16 @@ async fn confirm(fixture: &RecoveryFixture, epoch: u64) -> SandboxTransportOwner
         .unwrap(),
         instance_id: format!("member-{epoch}"),
         epoch,
-    };
+    }
+}
+
+async fn confirm(fixture: &RecoveryFixture, owner: &SandboxTransportOwner) -> Instant {
+    // The receiver starts the lease during the challenge request.
+    let challenge_started = Instant::now();
     let challenge: SandboxOwnerChallenge = fixture
         .post(
             SANDBOX_OWNER_CHALLENGE_PATH,
-            &serde_json::to_value(&owner).unwrap(),
+            &serde_json::to_value(owner).unwrap(),
         )
         .await
         .error_for_status()
@@ -51,7 +60,9 @@ async fn confirm(fixture: &RecoveryFixture, epoch: u64) -> SandboxTransportOwner
         .json()
         .await
         .unwrap();
-    fixture
+    assert_eq!(&challenge.owner, owner);
+    assert_eq!(challenge.valid_for_ms, SANDBOX_RECEIVER_LEASE_MS);
+    let acknowledgement: SandboxOwnerAcknowledgement = fixture
         .post(
             SANDBOX_OWNER_CONFIRM_PATH,
             &serde_json::to_value(SandboxOwnerConfirmation {
@@ -62,8 +73,56 @@ async fn confirm(fixture: &RecoveryFixture, epoch: u64) -> SandboxTransportOwner
         )
         .await
         .error_for_status()
+        .unwrap()
+        .json()
+        .await
         .unwrap();
-    owner
+    assert_eq!(&acknowledgement.owner, owner);
+    challenge_started
+}
+
+async fn with_owner_renewals<T>(
+    fixture: &RecoveryFixture,
+    owner: &SandboxTransportOwner,
+    mut challenge_started: Instant,
+    work: impl Future<Output = T>,
+) -> T {
+    let renewal_interval = Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS / 3);
+    tokio::pin!(work);
+    loop {
+        tokio::select! {
+            biased;
+            result = &mut work => return result,
+            () = sleep_until(challenge_started + renewal_interval) => {}
+        }
+        let renewal = confirm(fixture, owner);
+        tokio::pin!(renewal);
+        challenge_started = tokio::select! {
+            started = &mut renewal => started,
+            result = &mut work => {
+                // Finish an in-flight refresh before the fixture advances to another epoch.
+                renewal.await;
+                return result;
+            }
+        };
+    }
+}
+
+fn initialize_request(
+    fixture: &RecoveryFixture,
+    owner: &SandboxTransportOwner,
+    fence: u64,
+    plan: &InitializeWorkspacePayload,
+) -> reqwest::RequestBuilder {
+    reqwest::Client::new()
+        .post(format!(
+            "http://{}{INITIALIZE_WORKSPACE_PATH}",
+            fixture.address
+        ))
+        .header("x-cma-runtime-token", "1".repeat(64))
+        .header(SANDBOX_OWNER_HEADER, owner.header().unwrap())
+        .json(&fixture.envelope(fence, 2, plan))
+        .timeout(Duration::from_secs(10))
 }
 
 #[tokio::test]
@@ -88,22 +147,13 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
     let stage = home.join(".cma/staging").join(&plan.rt_op_id);
     let checkout = stage.join("checkout").join(&plan.workspace.name);
     let published = home.join(&plan.workspace.name);
-    let request = |owner: &SandboxTransportOwner, fence| {
-        reqwest::Client::new()
-            .post(format!(
-                "http://{}{INITIALIZE_WORKSPACE_PATH}",
-                runtime.address
-            ))
-            .header("x-cma-runtime-token", "1".repeat(64))
-            .header(SANDBOX_OWNER_HEADER, owner.header().unwrap())
-            .json(&runtime.envelope(fence, 2, &plan))
-            .timeout(Duration::from_secs(10))
-    };
     *HOLD.lock().unwrap() = Some(checkout.clone());
-    let first = tokio::spawn(request(&confirm(&runtime, 1).await, 2).send());
+    let initial_owner = owner(&runtime, 1);
+    let challenge_started = confirm(&runtime, &initial_owner).await;
+    let mut first = tokio::spawn(initialize_request(&runtime, &initial_owner, 2, &plan).send());
     // A nonblocking reader sees WouldBlock while the filter holds the FIFO
     // and EOF when it exits, even if its PID has not yet been reaped.
-    let mut filter = timeout(Duration::from_secs(5), async {
+    let wait_for_filter = async {
         loop {
             match fs::OpenOptions::new()
                 .read(true)
@@ -122,15 +172,23 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
                 }
                 Err(error) => assert_eq!(error.kind(), ErrorKind::NotFound),
             }
-            assert!(
-                !first.is_finished(),
-                "checkout ended before the filter started"
-            );
             sleep(Duration::from_millis(5)).await;
         }
+    };
+    let mut filter = with_owner_renewals(&runtime, &initial_owner, challenge_started, async {
+        tokio::select! {
+            filter = timeout(Duration::from_secs(5), wait_for_filter) => {
+                filter.expect("Git never reached its checkout filter")
+            }
+            response = &mut first => {
+                let response = response.unwrap().unwrap();
+                let status = response.status();
+                let body = response.text().await.unwrap();
+                panic!("checkout ended before the filter started: {status}: {body}");
+            }
+        }
     })
-    .await
-    .expect("Git never reached its checkout filter");
+    .await;
     let original = fs::File::open(&checkout).unwrap();
     assert!(checkout.join(".git/index.lock").is_file());
     assert_eq!(fs::read(checkout.join("README.md")).unwrap(), b"fixture\n");
@@ -138,13 +196,20 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
     assert!(!stage.join("stage.json").exists());
     assert!(!published.exists());
 
-    let successor = confirm(&runtime, 2).await;
-    let stale = first.await.unwrap().unwrap();
-    assert_eq!(
-        stale.json::<serde_json::Value>().await.unwrap()["code"],
-        "manager_ownership_stale"
-    );
-    let response = request(&successor, 3).send().await.unwrap();
+    let successor = owner(&runtime, 2);
+    let challenge_started = confirm(&runtime, &successor).await;
+    let response = with_owner_renewals(&runtime, &successor, challenge_started, async {
+        let stale = first.await.unwrap().unwrap();
+        assert_eq!(
+            stale.json::<serde_json::Value>().await.unwrap()["code"],
+            "manager_ownership_stale"
+        );
+        initialize_request(&runtime, &successor, 3, &plan)
+            .send()
+            .await
+            .unwrap()
+    })
+    .await;
     let status = response.status();
     let body = response.text().await.unwrap();
     assert!(status.is_success(), "{status}: {body}");
@@ -176,13 +241,42 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
     .await
     .expect("the checkout filter survived takeover");
     fs::rename(source, home.join("source-offline")).unwrap();
-    let replay = request(&confirm(&runtime, 2).await, 3)
-        .send()
-        .await
-        .unwrap()
-        .json::<InitializeWorkspaceResponse>()
-        .await
-        .unwrap();
+    let challenge_started = confirm(&runtime, &successor).await;
+    let replay = with_owner_renewals(&runtime, &successor, challenge_started, async {
+        let response = initialize_request(&runtime, &successor, 3, &plan)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = response.text().await.unwrap();
+        assert!(status.is_success(), "{status}: {body}");
+        serde_json::from_str::<InitializeWorkspaceResponse>(&body).unwrap()
+    })
+    .await;
     assert_eq!(replay, result);
     assert_eq!(fs::read(published.join("setup.log")).unwrap(), b"setup\n");
+}
+
+#[tokio::test]
+async fn checkout_without_owner_renewal_is_refused_after_lease_expiry() {
+    let runtime = RecoveryFixture::new().await;
+    runtime.bootstrap().await;
+    let owner = owner(&runtime, 1);
+    confirm(&runtime, &owner).await;
+    // The lease starts before acknowledgement, so a full lease after it
+    // guarantees expiry without assuming a particular handshake duration.
+    sleep(Duration::from_millis(SANDBOX_RECEIVER_LEASE_MS)).await;
+
+    let plan = stage_request();
+    let response = initialize_request(&runtime, &owner, 2, &plan)
+        .send()
+        .await
+        .unwrap();
+    let status = response.status();
+    let body = response.text().await.unwrap();
+    assert_eq!(status, reqwest::StatusCode::BAD_REQUEST, "{body}");
+    let failure: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(failure["code"], "manager_ownership_stale", "{body}");
+    assert_eq!(failure["retryable"], false, "{body}");
+    assert!(!runtime.config.home.join(&plan.workspace.name).exists());
 }
