@@ -346,11 +346,11 @@ async fn start_refusals_keep_wire_problem_and_provider_order() {
 
 #[tokio::test]
 async fn consent_checks_exact_owner_and_catalog_capability_before_target_reads() {
-    let auth =
-        contract_auth(
+    let auth = contract_auth(
         http_projection_fixture::PROJECTION,
         "https://provider.example.test",
-    ).with_service_authorization(true, None);
+    )
+    .with_service_authorization(true, None);
     let (router, targets, _) = fixture(auth.clone(), true, "https://login.example.test/device");
     for (target, purpose, capability, authority, status, reads) in [
         ("agent", None, true, "other", StatusCode::FORBIDDEN, 0),
