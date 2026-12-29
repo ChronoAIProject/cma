@@ -1,15 +1,9 @@
-use crate::{
-    retry::rules::{
-        bit_at, retry_base_millis, retry_base_rule, retry_base_value, retry_delay_millis,
-        retry_delay_rule, retry_plan, retry_plan_rule, rotated_nibble, rotated_nibble_rule,
-        source_bit, Jitter,
-    },
-    session::rules::{barrier_database, barrier_database_rule},
-    transactions::rules::{
-        abort_acknowledged, abort_acknowledged_rule, confirmed_write_conflict,
-        confirmed_write_conflict_rule, transaction_already_aborted,
-        transaction_already_aborted_rule, AbortReplyValue,
-    },
+use cma_kit_mongo::{
+    abort_acknowledged, abort_acknowledged_rule, barrier_database, barrier_database_rule, bit_at,
+    confirmed_write_conflict, confirmed_write_conflict_rule, retry_base_millis, retry_base_rule,
+    retry_base_value, retry_delay_millis, retry_delay_rule, retry_plan, retry_plan_rule,
+    rotated_nibble, rotated_nibble_rule, source_bit, transaction_already_aborted,
+    transaction_already_aborted_rule, AbortReplyValue, Jitter,
 };
 
 use vstd::arithmetic::power::pow;
@@ -61,7 +55,9 @@ verus! {
     {
     }
 
-    pub fn check_rotate() {
+    pub fn check_rotate(seed: u64, attempt: usize) {
+        let selected = rotated_nibble(seed, attempt);
+        assert(selected < 16); // checks rotated_nibble_rule as rotated-nibble with check_rotate in retry_delays_preserve_bounds
         let nibble = rotated_nibble(1, 1);
         proof {
             assert(source_bit(1, 0) == 63 && source_bit(1, 1) == 0
@@ -79,7 +75,6 @@ verus! {
             bit_at(nibble, 1) == 1,
             bit_at(nibble, 2) == 0,
             bit_at(nibble, 3) == 0;
-        assert(nibble == 2); // checks rotated_nibble_rule as rotated-nibble with check_rotate in retry_delays_preserve_bounds
     }
 
     pub fn check_retry_plan() {
