@@ -79,9 +79,8 @@ struct Introspection {
 
 impl NyxIdAuth {
     /// Issuer that must exactly match the assertion returned by introspection.
-    // formal: no decision — Borrow the stored issuer without translating it.
     pub fn issuer(&self) -> &str {
-        self.issuer.as_str()
+        &self.issuer
     }
 
     pub fn new(
