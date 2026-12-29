@@ -195,7 +195,10 @@ fn project(mut document: Value) -> Value {
         item.retain(|key, _| !METHODS.contains(&key.as_str()) || methods.contains(&key.as_str()));
     }
     document["info"]["title"] = json!("CMA Agent Manager API");
-    document["info"]["description"] = json!(DESCRIPTION);
+    document["info"]["description"] = json!(format!(
+        "{DESCRIPTION}\n\n{}",
+        super::composition::OWNER_LINKS
+    ));
     document["servers"] = json!([{
         "url": "/", "description": "Current CMA origin; canonical operation paths remain /api/v1 and /api/v2"
     }]);

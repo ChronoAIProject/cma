@@ -5,7 +5,7 @@ use axum::{
 };
 use tower::ServiceExt as _;
 
-fn app(f: &Fixture) -> Router {
+pub(super) fn app(f: &Fixture) -> Router {
     crate::auth::flow::router(f.auth.clone())
         .merge(crate::auth::service_authorization::router(f.auth.clone()))
         .merge(crate::connections::router(

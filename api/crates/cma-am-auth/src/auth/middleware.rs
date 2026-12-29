@@ -21,9 +21,7 @@ mod ambient_routes;
 mod create_refusal;
 mod failure_diagnostics;
 mod post_auth;
-
 use ambient_routes::{audit_subscription, bypasses_ambient_auth, is_personal_inventory};
-
 pub async fn attach_subject(
     state: State<Arc<AuthState>>,
     request: axum::extract::Request,
@@ -183,7 +181,9 @@ async fn attach_subject_inner(
         personal_inventory,
         ambient_routes::approval_target(&request).map(|_| &mut approval),
         (capture_relay || lookup || browser_command).then_some(&mut browser_proof),
-        lookup,
+        lookup
+            || (matches!(request.method().as_str(), "GET" | "HEAD")
+                && request.uri().path() == super::service_authorization::START_PATH),
         bearer_use,
     ));
     let ((resolved, failure), retry_after) = super::identity_throttle::capture(
@@ -322,6 +322,9 @@ async fn attach_subject_inner(
                 }
                 Err(_) => tracing::debug!("desktop renewable authority unavailable"),
             }
+        }
+        if !verified_proxy {
+            super::service_authorization::KeyReader::attach(&mut request, &resolved);
         }
         request.extensions_mut().insert(context);
         if let Some(reader) = key_read {

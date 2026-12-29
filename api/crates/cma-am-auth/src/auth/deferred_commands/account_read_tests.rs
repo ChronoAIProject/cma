@@ -310,7 +310,10 @@ fn direct_account_reads_preserve_writes_and_erasure_boundaries() {
             }
             let (_, session) = call(&app, &h, Some(&key), SESSION, false).await;
             assert_eq!(session["privacy_export"], true);
-            assert!(session["model_credits_management_url"].is_null());
+            assert_eq!(
+                session["model_credits_management_url"],
+                "https://identity.example.test/billing"
+            );
             assert!(!session["capabilities"]
                 .as_array()
                 .unwrap()
@@ -325,6 +328,7 @@ fn direct_account_reads_preserve_writes_and_erasure_boundaries() {
         assert_eq!(call(&app, &h, Some(&key), DELETION, true).await.0, 403);
         let (_, session) = call(&app, &h, Some(&key), SESSION, false).await;
         assert!(session["privacy_export"].is_null());
+        assert!(session["model_credits_management_url"].is_null());
     });
 }
 
@@ -356,6 +360,8 @@ fn direct_account_reads_require_personal_live_service_evidence() {
         let mut claims = evidence("limited");
         claims["permissions"] = json!([]);
         let key = set_key(&h, claims).await;
+        let (_, session) = call(&app, &h, Some(&key), SESSION, false).await;
+        assert!(session["model_credits_management_url"].is_null());
         for path in [INVENTORY, TRANSCRIPT, LOOKUP_PATH] {
             assert_eq!(
                 call(&app, &h, Some(&key), path, false).await.0,
