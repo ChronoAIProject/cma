@@ -55,7 +55,7 @@ members = [
 [workspace.metadata.cma.charter]
 services = ["agent-manager", "event-gateway"]
 layers = [
-    "layer1", "layer2", "layer3", "layer4", "helper", "wire", "types",
+    "layer1", "api-protocol", "api-rest", "layer2", "layer3", "layer4", "helper", "wire", "types",
     "conversation-types", "conversation-domain", "operation", "operation-runner", "sandbox-domain", "binary", "runtime-bridge", "probe", "leaf",
     "core", "engine", "execution", "http", "integration",
 ]

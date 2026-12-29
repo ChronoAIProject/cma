@@ -32,7 +32,7 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
 
 [package.metadata.cma]
 side = "agent-manager"
-layer = "layer1"
+layer = "api-protocol"
 role = "adapter"
 draft = false
 
