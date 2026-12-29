@@ -1,5 +1,5 @@
 use cma_operation_runner::ownership::{
-    admits_transport_observation, local_renewal, member_can_claim, renewal_admission,
+    acquisition_identity_matches, admits_transport_observation, local_renewal, renewal_admission,
     renewal_lifetime_ms, renewal_receipt, same_owner, LocalRenewal, OwnerIdentity,
     RenewalAdmission, RenewalReceipt,
 };
@@ -111,4 +111,35 @@ fn observation_requires_exact_identity_and_room() {
         2
     ));
     assert!(!admits_transport_observation(None, received, 2, 2));
+}
+
+#[test]
+fn acquisition_requires_exact_identity_and_nonzero_epoch() {
+    let received = OwnerIdentity {
+        agent_id: "agent-a",
+        instance_id: "member-a",
+        epoch: 1,
+        protocol: 1,
+    };
+    assert!(acquisition_identity_matches(
+        "agent-a", "member-a", 1, received
+    ));
+    assert!(!acquisition_identity_matches(
+        "agent-b", "member-a", 1, received
+    ));
+    assert!(!acquisition_identity_matches(
+        "agent-a", "member-b", 1, received
+    ));
+    assert!(!acquisition_identity_matches(
+        "agent-a", "member-a", 2, received
+    ));
+    assert!(!acquisition_identity_matches(
+        "agent-a",
+        "member-a",
+        1,
+        OwnerIdentity {
+            epoch: 0,
+            ..received
+        },
+    ));
 }

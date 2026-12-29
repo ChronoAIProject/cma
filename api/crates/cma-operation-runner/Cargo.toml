@@ -247,6 +247,7 @@ items = [
     "ownership::RenewalReceipt::Accepted",
     "ownership::RenewalReceipt::InvalidDeadline",
     "ownership::RenewalReceipt::WrongOwner",
+    "ownership::acquisition_identity_matches",
     "ownership::admits_transport_observation",
     "ownership::local_renewal",
     "ownership::renewal_admission",

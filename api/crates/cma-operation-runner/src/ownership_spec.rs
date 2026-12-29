@@ -50,4 +50,11 @@ pub open spec fn observation_admission_result(
         || (previous matches Some(owner) && owner_identity_result(owner, received, false))
 }
 
+pub open spec fn acquisition_identity_result(
+    agent_id: &str, instance_id: &str, protocol: u32, received: OwnerIdentity<'_>, result: bool,
+) -> bool {
+    result == ((received.agent_id@, received.instance_id@, received.protocol)
+        == (agent_id@, instance_id@, protocol) && received.epoch != 0)
+}
+
 }

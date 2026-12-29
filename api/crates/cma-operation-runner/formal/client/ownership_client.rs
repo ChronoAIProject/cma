@@ -81,4 +81,17 @@ pub fn check_observation_admission(owner: OwnerIdentity<'_>, count: usize, limit
     assert(allowed ==> count < limit);
 }
 
+pub fn check_acquisition_identity(owner: OwnerIdentity<'_>, received: OwnerIdentity<'_>) {
+    let no_epoch = OwnerIdentity { epoch: 0, ..owner };
+    let refused = acquisition_identity_matches(owner.agent_id, owner.instance_id, owner.protocol, no_epoch);
+    assert(!refused); // checks acquisition_identity_result with check_acquisition_identity in ownership::acquisition_requires_exact_identity_and_nonzero_epoch
+    let first = OwnerIdentity { epoch: 1, ..owner };
+    let accepted = acquisition_identity_matches(owner.agent_id, owner.instance_id, owner.protocol, first);
+    assert(accepted);
+    let matched = acquisition_identity_matches(owner.agent_id, owner.instance_id, owner.protocol, received);
+    assert(matched ==> received.agent_id@ == owner.agent_id@);
+    assert(matched ==> received.instance_id@ == owner.instance_id@);
+    assert(matched ==> received.protocol == owner.protocol && received.epoch > 0);
+}
+
 }

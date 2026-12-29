@@ -5,6 +5,7 @@ use crate::agent_ownership::{
     receiver_diagnostics::acquisition_refused,
     Settlement, PROTOCOL_VERSION,
 };
+use cma_operation_runner::ownership::{acquisition_identity_matches, renewal_lifetime_ms};
 
 impl OwnershipCoordinator {
     pub(super) async fn acquire_contained(
@@ -302,6 +303,7 @@ impl OwnershipCoordinator {
         Ok(())
     }
 
+    // formal: blocked — The coordinator projects the exact token and applies the signed lifetime through Tokio Instant. | delayed_acquisition_cannot_publish_with_lost_membership_or_wrong_identity
     fn acquired_deadline(
         &self,
         id: &AgentId,
@@ -310,28 +312,26 @@ impl OwnershipCoordinator {
         now_ms: i64,
     ) -> Result<Instant, OwnershipError> {
         self.validate_acquisition_token(id, &lease.token)?;
-        let duration = lease
-            .expires_at_ms
-            .checked_sub(now_ms)
-            .filter(|duration| *duration > 0)
-            .ok_or_else(|| {
-                OwnershipError::Invalid("acquisition returned an invalid duration".into())
-            })?;
+        let duration = renewal_lifetime_ms(now_ms, lease.expires_at_ms).ok_or_else(|| {
+            OwnershipError::Invalid("acquisition returned an invalid duration".into())
+        })?;
         started
-            .checked_add(Duration::from_millis(duration as u64))
+            .checked_add(Duration::from_millis(duration))
             .ok_or_else(|| OwnershipError::Invalid("acquisition duration overflow".into()))
     }
 
+    // formal: blocked — Borrow the legacy AgentId and token and map the proved match to the store error. | delayed_acquisition_cannot_publish_with_lost_membership_or_wrong_identity
     fn validate_acquisition_token(
         &self,
         id: &AgentId,
         token: &OwnershipToken,
     ) -> Result<(), OwnershipError> {
-        if token.agent_id != *id
-            || token.instance_id != self.instance_id
-            || token.protocol != PROTOCOL_VERSION
-            || token.epoch == 0
-        {
+        if !acquisition_identity_matches(
+            id.as_str(),
+            &self.instance_id,
+            PROTOCOL_VERSION,
+            token.identity(),
+        ) {
             Err(OwnershipError::Invalid(
                 "acquisition returned an invalid token".into(),
             ))

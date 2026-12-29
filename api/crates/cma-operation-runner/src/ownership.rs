@@ -120,3 +120,17 @@ pub fn admits_transport_observation(
     };
     compatible && count < limit
 }
+
+// Rule — An acquired token names the requested Agent, the acquiring member, the expected protocol and a positive epoch.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_identity_result(agent_id, instance_id, protocol, received, result)))]
+pub fn acquisition_identity_matches(
+    agent_id: &str,
+    instance_id: &str,
+    protocol: u32,
+    received: OwnerIdentity<'_>,
+) -> bool {
+    received.agent_id == agent_id
+        && received.instance_id == instance_id
+        && received.protocol == protocol
+        && received.epoch > 0
+}
