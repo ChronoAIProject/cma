@@ -6,32 +6,41 @@ use vstd::prelude::*;
 use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
-    pub fn check_owner_admission() {
+    pub fn check_owner_admission(epoch: u64, incoming: u64, exact_owner: bool, retired: bool) {
         let replay = admit_owner(Some(7), 7, true, true);
         assert(!replay); // checks owner_is_admissible as owner_admission with check_owner_admission in owner_admission_contract
         let renewed = admit_owner(Some(7), 7, true, false);
         assert(renewed);
         let replacement = admit_owner(Some(7), 8, false, true);
         assert(replacement);
+        let candidate = admit_owner(Some(epoch), incoming, exact_owner, retired);
+        assert(candidate ==> incoming >= epoch);
+        assert(candidate && incoming == epoch ==> exact_owner && !retired);
     }
 
-    pub fn check_owner_revocation() {
+    pub fn check_owner_revocation(epoch: u64, incoming: u64, exact_owner: bool) {
         let result = revoke_owner(Some(7), 7, false);
         assert(result == Revocation::RefuseConflictingOwner); // checks owner_revocation with check_owner_revocation in owner_revocation_contract
         let stale = revoke_owner(Some(7), 6, false);
         assert(stale == Revocation::IgnoreObsolete);
         let exact = revoke_owner(Some(7), 7, true);
         assert(exact == Revocation::Record);
+        let candidate = revoke_owner(Some(epoch), incoming, exact_owner);
+        assert(incoming < epoch ==> candidate == Revocation::IgnoreObsolete);
+        assert(incoming == epoch && !exact_owner ==> candidate == Revocation::RefuseConflictingOwner);
     }
 
-    pub fn check_fence() {
+    pub fn check_fence(accepted: u64, current: u64) {
         let result = stale_fence(8, 8);
         assert(result.is_none()); // checks fence_refusal with check_fence in fence_refusal_contract
         let below = stale_fence(7, 8);
         assert(below == Some(8));
+        let candidate = stale_fence(accepted, current);
+        assert(accepted < current ==> candidate == Some(current));
+        assert(accepted >= current ==> candidate.is_none());
     }
 
-    pub fn check_ledger_begin() {
+    pub fn check_ledger_begin(state: i64, has_outcome: bool) {
         let result = begin_ledger_entry(4, true);
         assert(result == LedgerBegin::Replay); // checks begin_disposition with check_ledger_begin in ledger_begin_contract
         let no_receipt = begin_ledger_entry(4, false);
@@ -42,121 +51,170 @@ verus! {
         assert(admitted == LedgerBegin::Start);
         let running = begin_ledger_entry(1, false);
         assert(running == LedgerBegin::Resume);
+        let disposition = begin_ledger_entry(state, has_outcome);
+        assert(disposition == LedgerBegin::Replay ==> has_outcome && 2 <= state <= 4);
+        assert(disposition == LedgerBegin::Resume ==> !has_outcome && state == 1);
     }
 
-    pub fn check_failure_window() {
+    pub fn check_failure_window(age: u64) {
         let result = restart_failure_expired(600);
         assert(result); // checks failure_window with check_failure_window in restart_window_contract
         let retained = restart_failure_expired(599);
         assert(!retained);
+        let expired = restart_failure_expired(age);
+        assert(expired == (age >= 600));
     }
 
-    pub fn check_healthy_period() {
+    pub fn check_healthy_period(age: u64) {
         let result = restart_healthy(60);
         assert(result); // checks healthy_period with check_healthy_period in restart_window_contract
         let early = restart_healthy(59);
         assert(!early);
+        let reset = restart_healthy(age);
+        assert(reset == (age >= 60));
     }
 
-    pub fn check_retry_schedule() {
+    pub fn check_retry_schedule(failures: usize, prior: u64, healthy: bool) {
         let stop = restart_delay(5, 16, true);
         assert(stop.is_none()); // checks retry_schedule with check_retry_schedule in restart_delay_contract
         let last = restart_delay(4, 16, false);
         assert(last == Some(RetryDelay { wait_seconds: 16, next_seconds: 16 }));
         let renewed = restart_delay(4, 16, true);
         assert(renewed == Some(RetryDelay { wait_seconds: 1, next_seconds: 2 }));
+        let delay = restart_delay(failures, prior, healthy);
+        assert(delay.is_some() <==> failures < 5);
+        assert(delay.is_some() ==> delay.unwrap().next_seconds <= 16);
     }
 
-    pub fn check_component(bytes: &[u8])
-        requires bytes@ == seq![46u8, 97u8],
-    {
-        let result = safe_component(bytes);
+    pub fn check_component(bytes: &[u8]) {
+        let result = safe_component(&[46u8, 97u8]);
         assert(!result); // checks safe_component_name as component_name with check_component in path_component_contract
+        let accepted = safe_component(&[97u8]);
+        assert(accepted);
+        let candidate = safe_component(bytes);
+        assert(candidate ==> 1 <= bytes@.len() <= 64 && bytes@[0] != 46);
     }
 
-    pub fn check_credential_request() {
+    pub fn check_credential_request(length: usize, requested: bool, available: bool) {
         let result = credential_request(0, true, false);
         assert(result == Err(CredentialRefusal::InvalidOperation)); // checks credential_request_order with check_credential_request in credential_request_contract
         let unavailable = credential_request(256, true, false);
         assert(unavailable == Err(CredentialRefusal::GithubRouteUnavailable));
         let accepted = credential_request(256, false, false);
         assert(accepted == Ok(()));
+        let route = credential_request(length, requested, available);
+        assert(route.is_ok() ==> 1 <= length <= 256 && (requested ==> available));
+        assert(length > 256 ==> route == Err(CredentialRefusal::InvalidOperation));
     }
 
-    pub fn check_credential_phase() {
+    pub fn check_credential_phase(phase: Phase) {
         let first = credential_plan(Phase::Installed);
         assert(match first { Ok(steps) => steps@[0] == Some(CredentialStep::BindProxies) && steps@[1] == Some(CredentialStep::Deliver) && steps@[2] == Some(CredentialStep::StartProxies) && steps@[3] == Some(CredentialStep::MarkCredentialed), _ => false }); // checks credential_phase with check_credential_phase in credential_phase_contract
         let pending = credential_plan(Phase::Provisioned);
         assert(pending == Err(CredentialRefusal::InstallationPending));
         let later = credential_plan(Phase::Credentialed);
         assert(match later { Ok(steps) => steps@ == seq![Some(CredentialStep::Deliver), None, None, None], _ => false });
+        let plan = credential_plan(phase);
+        assert(phase == Phase::Provisioned ==> plan == Err(CredentialRefusal::InstallationPending));
+        assert(plan.is_ok() ==> plan.unwrap()@[0].is_some());
     }
 
-    pub fn check_supersession() {
+    pub fn check_supersession(epoch: u64, next: u64, exact_owner: bool, retired: bool) {
         let exact = supersedes_session(Some(8), Some(8), true, false);
         assert(!exact); // checks session_supersession with check_supersession in session_supersession_contract
         let revoked = supersedes_session(Some(8), Some(8), true, true);
         assert(revoked);
+        let replaced = supersedes_session(Some(next), Some(epoch), exact_owner, retired);
+        assert(replaced ==> next >= epoch);
+        assert(next == epoch && exact_owner && !retired ==> !replaced);
     }
 
-    pub fn check_announcement() {
+    pub fn check_announcement(epoch: u64, next: u64, owner: bool, retired: bool, revoke: bool) {
         let identical = advance_announcement(Some(8), 8, true, false, false);
         assert(!identical); // checks announcement_advances with check_announcement in announcement_contract
         let revoked = advance_announcement(Some(8), 8, true, false, true);
         assert(revoked);
+        let advanced = advance_announcement(Some(epoch), next, owner, retired, revoke);
+        assert(advanced ==> next >= epoch);
+        assert(advanced && next == epoch ==> owner && !retired && revoke);
     }
 
-    pub fn check_origin() {
+    pub fn check_origin(origin: u64, offered: u64) {
         let exact = valid_origin_fence(7, 7);
         assert(exact); // checks origin_is_valid with check_origin in origin_fence_contract
         let zero = valid_origin_fence(0, 7);
         assert(!zero);
+        let valid = valid_origin_fence(origin, offered);
+        assert(valid ==> origin > 0 && origin <= offered);
     }
 
-    pub fn check_relative_bytes(bytes: &[u8])
-        requires bytes@ == seq![97u8, 92u8, 98u8],
-    {
-        let result = relative_path_bytes(bytes);
+    pub fn check_relative_bytes(bytes: &[u8]) {
+        let result = relative_path_bytes(&[97u8, 92u8, 98u8]);
         assert(!result); // checks relative_byte_envelope with check_relative_bytes in relative_path_contract
+        let accepted = relative_path_bytes(&[97u8, 47u8, 98u8]);
+        assert(accepted);
+        let candidate = relative_path_bytes(bytes);
+        assert(candidate ==> 1 <= bytes@.len() <= 1024);
     }
 
-    pub fn check_recover_install_phase() {
+    pub fn check_recover_install_phase(recorded: bool, ready: bool) {
         let unready = recover_install_phase(true, false);
         assert(unready.is_none()); // checks recovered_phase with check_recover_install_phase in recover_install_phase_contract
-        let ready = recover_install_phase(true, true);
-        assert(ready == Some(Phase::Installed));
+        let installed = recover_install_phase(true, true);
+        assert(installed == Some(Phase::Installed));
         let absent = recover_install_phase(false, true);
         assert(absent == Some(Phase::Provisioned));
+        let phase = recover_install_phase(recorded, ready);
+        assert(phase.is_none() <==> recorded && !ready);
+        assert(!recorded ==> phase == Some(Phase::Provisioned));
     }
 
-    pub fn check_reconcile_install_phase() {
+    pub fn check_reconcile_install_phase(current: Phase) {
         let credentialed = reconcile_install_phase(Phase::Installed, Phase::Credentialed);
         assert(credentialed == Some(Phase::Credentialed)); // checks reconciled_phase with check_reconcile_install_phase in reconcile_install_phase_contract
         let lost = reconcile_install_phase(Phase::Provisioned, Phase::Credentialed);
         assert(lost.is_none());
+        let reconciled = reconcile_install_phase(Phase::Installed, current);
+        assert(reconciled.is_some());
+        assert(current == Phase::Credentialed ==> reconciled == Some(Phase::Credentialed));
     }
-    pub fn check_archive_slot(bytes: &[u8])
-        requires bytes@ == seq![97u8, 46u8, 98u8],
-    {
-        let result = archive_slot(bytes);
+    pub fn check_archive_slot(bytes: &[u8]) {
+        let result = archive_slot(&[97u8, 46u8, 98u8]);
         assert(!result); // checks retained_alias_slot with check_archive_slot in archive_slot_contract
+        let accepted = archive_slot(&[97u8, 95u8, 98u8]);
+        assert(accepted);
+        let candidate = archive_slot(bytes);
+        assert(candidate ==> bytes@.len() > 0);
     }
 
-    pub fn check_protected_path(input_0: &[u8], input_1: &[u8])
-        requires input_0@ == seq![99u8, 109u8, 97u8], input_1@ == seq![99u8, 109u8, 97u8, 47u8, 46u8, 99u8, 109u8, 97u8],
-    {
-        let result = protected_path(input_0, input_1, true);
+    pub fn check_protected_path(path: &[u8], protected: &[u8]) {
+        let result = protected_path(&[99u8, 109u8, 97u8], &[99u8, 109u8, 97u8, 47u8, 46u8, 99u8, 109u8, 97u8], true);
         assert(result); // checks protected_path_rule as protected_path with check_protected_path in protected_path_contract
+        let read = protected_path(&[99u8, 109u8, 97u8], &[99u8, 109u8, 97u8, 47u8, 46u8, 99u8, 109u8, 97u8], false);
+        assert(!read);
+        let child = protected_path(path, protected, false);
+        let deletion = protected_path(path, protected, true);
+        assert(child ==> deletion);
+        let root = protected_path(&[], protected, true);
+        assert(root);
     }
 
-    pub fn check_file_identity() {
+    pub fn check_file_identity(wire_valid: bool, sandbox: &[u8], configured: &[u8], generation: u64, expected: u64) {
         let result = runtime_identity_matches(true, b"sb", b"sb", 7, 8);
         assert(!result); // checks file_identity_rule as file_identity with check_file_identity in file_identity_contract
+        let matching = runtime_identity_matches(true, b"sb", b"sb", 7, 7);
+        assert(matching);
+        let accepted = runtime_identity_matches(wire_valid, sandbox, configured, generation, expected);
+        assert(accepted ==> wire_valid && generation == expected && sandbox@.len() == configured@.len());
     }
 
-    pub fn check_removal_budget() {
+    pub fn check_removal_budget(remaining: usize, depth: usize) {
         let result = removal_budget(1, 65);
         assert(result.is_none()); // checks removal_budget_rule as removal_budget with check_removal_budget in removal_budget_contract
+        let last = removal_budget(1, 64);
+        assert(last == Some(0));
+        let budget = removal_budget(remaining, depth);
+        assert(budget.is_some() ==> depth <= 64 && budget.unwrap() + 1 == remaining);
     }
 
     pub fn check_shared_file_read() {
@@ -164,14 +222,22 @@ verus! {
         assert(!result); // checks shared_file_read_rule as shared_file_read with check_shared_file_read in shared_file_read_contract
     }
 
-    pub fn check_preserve_mode() {
+    pub fn check_preserve_mode(value: Option<&[u8]>) {
         let result = preserve_mode(Some(b"true"));
         assert(result == Ok(true)); // checks preserve_mode_rule as preserve_mode with check_preserve_mode in preserve_mode_contract
+        let unknown = preserve_mode(Some(b"yes"));
+        assert(unknown.is_err());
+        let setting = preserve_mode(value);
+        assert(value.is_none() ==> setting == Ok(false));
     }
 
-    pub fn check_bytes_at() {
-        let result = bytes_at(b"a", b"a", 1);
+    pub fn check_bytes_at(value: &[u8], expected: &[u8], start: usize) {
+        let result = bytes_at(&[97u8], &[97u8], 1);
         assert(!result); // checks bytes_at_rule as bytes_at with check_bytes_at in bytes_at_contract
+        let end = bytes_at(&[97u8, 98u8, 99u8], &[98u8, 99u8], 1);
+        assert(end);
+        let found = bytes_at(value, expected, start);
+        assert(found ==> start as int + expected@.len() <= value@.len());
     }
 
     pub fn check_response_contains() {
@@ -179,9 +245,12 @@ verus! {
         assert(!result); // checks response_contains_rule as response_contains with check_response_contains in response_contains_contract
     }
 
-    pub fn check_response_release() {
+    pub fn check_response_release(pending: usize, size: usize, ended: bool) {
         let result = response_release(7, 4, false);
         assert(result == 4); // checks response_release_rule as response_release with check_response_release in response_release_contract
+        let released = response_release(pending, size, ended);
+        assert(released <= pending);
+        assert(ended ==> released == pending);
     }
 
     pub fn check_receiver_reexecution(prior: &str, next: &str)
@@ -198,24 +267,41 @@ verus! {
         assert(!result); // checks receiver_reexecution_rule as receiver_boot_identity with check_receiver_boot_identity in receiver_reexecution_contract definition of enforcement::allow_receiver_reexecution
     }
 
-    pub fn check_generation_order() {
+    pub fn check_generation_order(prior: &[u8]) {
         let result = generation_at_least(b"", b"");
         assert(result); // checks generation_order_rule as generation_order with check_generation_order in generation_order_contract
+        let shorter = generation_at_least(b"", b"x");
+        assert(!shorter);
+        let initial = generation_at_least(b"", prior);
+        assert(initial ==> prior@.len() == 0);
     }
 
-    pub fn check_receiver_reset() {
+    pub fn check_receiver_reset(state: i64) {
         let result = rebind_state(3);
         assert(result == Some(0)); // checks rebound_state_rule as receiver_reset with check_receiver_reset in receiver_reset_contract
+        let refused = rebind_state(4);
+        assert(refused.is_none());
+        let rebound = rebind_state(state);
+        assert(rebound.is_none() <==> state == 4);
     }
 
-    pub fn check_generation_reclaim() {
+    pub fn check_generation_reclaim(requested: u64, stored: u64) {
         let result = generation_reclaim(7, 8);
         assert(result == GenerationReclaim::Refuse); // checks generation_reclaim_rule as generation_reclaim with check_generation_reclaim in generation_reclaim_contract
+        let advance = generation_reclaim(9, 8);
+        assert(advance == GenerationReclaim::Advance);
+        let decision = generation_reclaim(requested, stored);
+        assert(requested < stored ==> decision == GenerationReclaim::Refuse);
+        assert(requested == stored ==> decision == GenerationReclaim::Keep);
     }
 
-    pub fn check_installation_authority() {
+    pub fn check_installation_authority(evidence: InstallationEvidence, marker: &[u8]) {
         let result = installation_authority(InstallationEvidence::Completed, Some((b"marker", false)));
         assert(result.is_err()); // checks installation_authority_rule as installation_authority with check_installation_authority in installation_authority_contract
+        let done = installation_authority(InstallationEvidence::Completed, None);
+        assert(done == Ok(true));
+        let restored = installation_authority(evidence, Some((marker, false)));
+        assert(restored != Ok(true));
     }
 
     pub fn check_restart_latch() {
@@ -223,16 +309,22 @@ verus! {
         assert(result.is_none()); // checks restart_history_rule as restart_latch with check_restart_latch in restart_latch_contract
     }
 
-    pub fn check_git_selector(input_0: &[u8])
-        requires input_0@ == seq![45u8, 109u8, 97u8, 105u8, 110u8],
-    {
-        let result = valid_git_selector(input_0, false);
+    pub fn check_git_selector(value: &[u8], whitespace: bool) {
+        let result = valid_git_selector(&[45u8, 109u8, 97u8, 105u8, 110u8], false);
         assert(!result); // checks git_selector_rule as git_selector with check_git_selector in git_selector_contract
+        let good = valid_git_selector(&[109u8, 97u8, 105u8, 110u8], false);
+        assert(good);
+        let valid = valid_git_selector(value, whitespace);
+        assert(valid ==> !whitespace && 1 <= value@.len() <= 255 && value@[0] != 45);
     }
 
-    pub fn check_retained_helper() {
+    pub fn check_retained_helper(path: &[u8]) {
         let result = is_retained_helper_root(b"project/tmp/arg0");
         assert(!result); // checks retained_helper_rule as retained_helper with check_retained_helper in retained_helper_contract
+        let legacy = is_retained_helper_root(b".codex/tmp/arg0");
+        assert(legacy);
+        let retained = is_retained_helper_root(path);
+        assert(retained ==> path@.len() >= b".codex/tmp/arg0"@.len());
     }
 
     pub fn check_agent_environment(name: &str, value: &str)
@@ -250,21 +342,29 @@ verus! {
         assert(result); // checks reserved_environment_rule as reserved_environment with check_reserved_environment in reserved_environment_contract
     }
 
-    pub fn check_credential_metadata() {
+    pub fn check_credential_metadata(reason: CredentialRefusal) {
         let result = credential_metadata(CredentialRefusal::InstallationPending);
         assert(result.0@ == "install_not_completed"@); // checks credential_metadata_rule as credential_metadata with check_credential_metadata in credential_metadata_contract
+        let metadata = credential_metadata(reason);
+        assert(reason == CredentialRefusal::InvalidOperation ==> metadata.0@ == "credential_operation_invalid"@);
+        assert(reason == CredentialRefusal::InstallationPending ==> metadata.0@ == "install_not_completed"@);
     }
 
-    pub fn check_lower_hex(input_0: &[u8])
-        requires input_0@ == seq![70u8, 70u8],
-    {
-        let result = lower_hex(input_0, 2);
+    pub fn check_lower_hex(bytes: &[u8], width: usize) {
+        let result = lower_hex(&[70u8, 70u8], 2);
         assert(!result); // checks lower_hex_rule as lower_hex with check_lower_hex in lower_hex_contract
+        let accepted = lower_hex(&[102u8, 102u8], 2);
+        assert(accepted);
+        let valid = lower_hex(bytes, width);
+        assert(valid ==> bytes@.len() == width);
     }
 
-    pub fn check_command_receipt() {
+    pub fn check_command_receipt(slot: usize, index: u32, status: i32, out: &[u8], err: &[u8]) {
         let result = valid_command_receipt(0, 0, 1, b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
         assert(!result); // checks command_receipt_rule as command_receipt with check_command_receipt in command_receipt_contract
+        let valid = valid_command_receipt(slot, index, status, out, err);
+        assert(valid ==> status == 0 && index as int <= slot as int);
+        assert(valid ==> out@.len() == 64 && err@.len() == 64);
     }
 
     pub fn check_proxy_segment(segment: &[u8])
@@ -291,33 +391,42 @@ verus! {
         assert(result); // checks proxy_segment_rule as proxy_segment with check_proxy_segment in proxy_segment_contract
     }
 
-    pub fn check_proxy_percent_present(segment: &[u8])
-        requires segment@ == seq![37u8],
-    {
-        let result = has_percent(segment);
-        assert(segment@[0] == 37);
+    pub fn check_proxy_percent_present(segment: &[u8]) {
+        let result = has_percent(&[37u8]);
         assert(result); // checks percent_present_rule as proxy_percent_present with check_proxy_percent_present in proxy_percent_present_contract
+        let ordinary = has_percent(&[112u8, 108u8, 97u8, 105u8, 110u8]);
+        assert(!ordinary);
+        let contains = has_percent(segment);
+        assert(contains ==> segment@.len() > 0);
     }
 
-    pub fn check_proxy_decoded_segment(segment: &[u8])
-        requires segment@ == seq![127u8],
-    {
-        let result = unsafe_decoded_segment(segment);
-        assert(segment@[0] == 127);
+    pub fn check_proxy_decoded_segment(segment: &[u8]) {
+        let result = unsafe_decoded_segment(&[127u8]);
+
         assert(result); // checks decoded_segment_rule as proxy_decoded_segment with check_proxy_decoded_segment in proxy_decoded_segment_contract
+        let ordinary = unsafe_decoded_segment(&[97u8]);
+        assert(!ordinary);
+        let candidate = unsafe_decoded_segment(segment);
+        assert(segment@.len() > 0 && segment@[0] == 127 ==> candidate) by {
+            if segment@.len() > 0 && segment@[0] == 127 {
+                assert(forbidden_segment_byte(segment@[0]));
+            }
+        }
     }
 
-    pub fn check_proxy_percent_decode(value: &[u8])
-        requires value@ == seq![120u8, 37u8, 52u8, 49u8],
-    {
-        let result = percent_decode(value);
+    pub fn check_proxy_percent_decode(value: &[u8]) {
+        let result = percent_decode(&[120u8, 37u8, 52u8, 49u8]);
         reveal_with_fuel(decode_suffix, 4);
         let ghost expected = seq![120u8, 65u8];
         assert(decode_suffix(seq![120u8, 37u8, 52u8, 49u8], 0) == Some(expected));
         assert(result.is_some() && result.unwrap()@ == expected); // checks percent_decode_rule as proxy_percent_decode with check_proxy_percent_decode in proxy_percent_decode_contract
+        let truncated = percent_decode(&[37u8]);
+        assert(truncated.is_none());
+        let candidate = percent_decode(value);
+        assert(candidate.is_some() ==> candidate.unwrap()@.len() <= value@.len());
     }
 
-    pub fn check_proxy_hex_digit() {
+    pub fn check_proxy_hex_digit(digit: u8) {
         let result = hex_value(b'A');
         assert(result == Some(10)); // checks hex_digit_rule as proxy_hex_digit with check_proxy_hex_digit in proxy_hex_digit_contract
         let last_lower = hex_value(b'f');
@@ -326,18 +435,27 @@ verus! {
         assert(zero == Some(0));
         let outside = hex_value(b'G');
         assert(outside.is_none());
+        let decoded = hex_value(digit);
+        assert(decoded.is_some() ==> decoded.unwrap() <= 15);
+        assert(48 <= digit <= 57 ==> decoded.is_some() && decoded.unwrap() == digit - 48);
     }
 
-    pub fn check_fence_encoding() {
+    pub fn check_fence_encoding(fence: u64) {
         let result = encode_fence(258);
         assert(result@[6] == 1 && result@[7] == 2); // checks fence_encoding_rule as fence_encoding with check_fence_encoding in fence_encoding_contract
+        let wire = encode_fence(fence);
+        let round_trip = decode_fence(&wire);
+        assert(fence > 0 ==> round_trip == Some(fence));
+        assert(fence == 0 ==> round_trip.is_none());
     }
 
-    pub fn check_fence_decoding(bytes: &[u8])
-        requires bytes@ == seq![0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
-    {
-        let result = decode_fence(bytes);
+    pub fn check_fence_decoding(bytes: &[u8]) {
+        let result = decode_fence(&[0; 8]);
         assert(result.is_none()); // checks fence_decoding_rule as fence_decoding with check_fence_decoding in fence_decoding_contract
+        let one = decode_fence(&[0, 0, 0, 0, 0, 0, 0, 1]);
+        assert(one == Some(1));
+        let fence = decode_fence(bytes);
+        assert(fence.is_some() ==> bytes@.len() == 8 && fence.unwrap() > 0);
     }
 
     pub fn check_terminal_failure(code: &[u8], detail: &str)
@@ -355,70 +473,127 @@ verus! {
         assert(result.is_none()); // checks guarded_chunk_rule as guarded_chunk with check_guarded_chunk in guarded_chunk_contract
     }
 
-    pub fn check_proxy_header() {
+    pub fn check_proxy_header(name: &[u8]) {
         let result = proxy_header(b"authorization");
         assert(result.0); // checks proxy_header_rule as proxy_header with check_proxy_header in proxy_header_contract
+        let ordinary = proxy_header(b"accept");
+        assert(!ordinary.0 && !ordinary.1);
+        let headers = proxy_header(name);
+        assert(name@.len() == 0 ==> !headers.0 && !headers.1);
     }
 
-    pub fn check_proxy_content_encoding() {
+    pub fn check_proxy_content_encoding(value: Option<&[u8]>) {
         let result = proxy_content_encoded(Some(b"identity"));
         assert(!result); // checks proxy_content_encoding_rule as proxy_content_encoding with check_proxy_content_encoding in proxy_content_encoding_contract
+        let gzip = proxy_content_encoded(Some(b"gzip"));
+        assert(gzip);
+        let encoded = proxy_content_encoded(value);
+        assert(encoded ==> value.is_some());
     }
 
-    pub fn check_exact_bytes() {
+    pub fn check_exact_bytes(actual: &[u8], expected: &[u8]) {
         let result = exact_bytes(b"abc", b"ab");
         assert(!result); // checks exact_bytes_rule as exact_bytes with check_exact_bytes in exact_bytes_contract
+        let identical = exact_bytes(b"abc", b"abc");
+        assert(identical);
+        let same = exact_bytes(actual, expected);
+        assert(same ==> actual@.len() == expected@.len());
+        assert forall|i: int| same && 0 <= i < actual@.len() implies #[trigger] actual@[i] == expected@[i] by {
+            assert(actual@[0 + i] == expected@[i]);
+        }
     }
 
-    pub fn check_file_scope() {
+    pub fn check_file_scope(owner: bool, providers: &[ProviderExclusion], path: &[u8], remove: bool) {
         let result = file_scope(true, true, &[], b"runtime-state", false);
         assert(result == FileScope::PrivateState); // checks file_scope_rule as file_scope with check_file_scope in file_scope_contract
+        let shared = file_scope(false, true, &[], b"public", false);
+        assert(shared == FileScope::Allow);
+        let private = file_scope(true, owner, providers, path, remove);
+        assert(private == FileScope::PrivateState);
     }
 
-    pub fn check_ledger_replay() {
+    pub fn check_ledger_replay(recorded: ReplayIdentity, proposed: ReplayIdentity, parents_match: bool) {
         let result = ledger_replay(
             ReplayIdentity { scope: b"s", action: b"a", origin: b"o", fingerprint: b"f", descendants: 1 },
             ReplayIdentity { scope: b"s", action: b"a", origin: b"o", fingerprint: b"f", descendants: 2 },
             false,
         );
         assert(result == ReplayAdmission::Mismatch); // checks ledger_replay_rule as ledger_replay with check_ledger_replay in ledger_replay_contract
+        let ghost different_descendants = recorded.descendants != proposed.descendants;
+        let replay = ledger_replay(recorded, proposed, parents_match);
+        assert(replay == ReplayAdmission::Current ==> parents_match);
+        assert(different_descendants ==> replay == ReplayAdmission::Mismatch);
     }
 
-    pub fn check_checkpoint_payload() {
+    pub fn check_checkpoint_payload(offset: u64, length: u64, limit: u64) {
         let result = checkpoint_payload(2, 3, 5);
         assert(result == Ok(5)); // checks checkpoint_payload_rule as checkpoint_payload with check_checkpoint_payload in checkpoint_payload_contract
+        let beyond = checkpoint_payload(2, 4, 5);
+        assert(beyond == Err(PayloadRefusal::Limit));
+        let wrap = checkpoint_payload(u64::MAX, 1, 0);
+        assert(wrap == Err(PayloadRefusal::Overflow));
+        let end = checkpoint_payload(offset, length, limit);
+        assert(end.is_ok() ==> end.unwrap() <= limit && end.unwrap() == offset as int + length as int);
     }
 
-    pub fn check_platform_service() {
+    pub fn check_platform_service(selector: &[u8], slug: &[u8], service: &[u8]) {
         let result = platform_service_matches(b"catalog", true, b"slug", b"service", Some(b"catalog"));
         assert(!result); // checks platform_service_rule as platform_service with check_platform_service in platform_service_contract
+        let named = platform_service_matches(b"slug", true, b"slug", b"service", None);
+        assert(named);
+        let routed = platform_service_matches(selector, true, slug, service, None);
+        assert(routed ==> selector@.len() == slug@.len());
     }
 
-    pub fn check_unique_service() {
+    pub fn check_unique_service(first: Option<u8>, second: Option<u8>) {
         let result = unique_platform_service(Some(1u8), Some(2u8));
         assert(result.is_none()); // checks unique_service_rule as unique_service with check_unique_service in unique_service_contract
+        let single = unique_platform_service(Some(3u8), None);
+        assert(single == Some(3));
+        let selected = unique_platform_service(first, second);
+        assert(selected.is_some() ==> second.is_none() && selected == first);
     }
 
-    pub fn check_ledger_binding() {
+    pub fn check_ledger_binding(generation: [u8; 8], boot: Option<&str>) {
         let result = ledger_binding([1; 8], None);
         assert(result.is_some() && result.unwrap().0@[0] == 0); // checks ledger_binding_rule as ledger_binding with check_ledger_binding in ledger_binding_contract
+        proof { reveal_strlit(""); }
+        assert(""@.len() == 0);
+        assert("".spec_bytes().len() == 0);
+        let empty = ledger_binding([1; 8], Some(""));
+        assert(empty.is_none());
+        let binding = ledger_binding(generation, boot);
+        assert(boot.is_some() && binding.is_some() ==> binding.unwrap().0@ == generation@ && binding.unwrap().1 == boot);
     }
 
-    pub fn check_ownership_session() {
+    pub fn check_ownership_session(revisions_equal: bool, retired: bool, exact_owner: bool, live: bool) {
         let result = ownership_session_current(true, true, true, false, true, false);
         assert(!result); // checks ownership_session_rule as ownership_session with check_ownership_session in ownership_session_contract
+        let current = ownership_session_current(true, true, false, false, true, true);
+        assert(current);
+        let candidate = ownership_session_current(true, true, revisions_equal, retired, exact_owner, live);
+        assert(candidate ==> !retired && exact_owner && live);
     }
 
-    pub fn check_initial_generation() {
+    pub fn check_initial_generation(generation: u64) {
         let result = initial_home_generation(2);
         assert(!result); // checks initial_generation_rule as initial_generation with check_initial_generation in initial_generation_contract
+        let first = initial_home_generation(1);
+        assert(first);
+        let initial = initial_home_generation(generation);
+        assert(initial ==> generation == 1);
     }
 
     pub fn check_bootstrap_receipt(request: &[u8], restore: &[u8])
-        requires lowercase_hex(request@, 64), lowercase_hex(restore@, 64),
     {
-        let result = bootstrap_receipt_valid(1, false, false, request, restore, false);
+        let digest: &[u8] = &[97u8; 64];
+        assert forall|i: int| 0 <= i < 64 implies #[trigger] digest@[i] == 97 by {}
+        let result = bootstrap_receipt_valid(1, false, false, digest, digest, false);
         assert(!result); // checks bootstrap_receipt_rule as bootstrap_receipt with check_bootstrap_receipt in bootstrap_receipt_contract
+        let inherited = bootstrap_receipt_valid(1, false, false, digest, digest, true);
+        assert(inherited);
+        let receipt = bootstrap_receipt_valid(1, false, false, request, restore, true);
+        assert(receipt ==> request@.len() == 64 && restore@.len() == 64);
     }
 
     pub fn check_unsafe_path(path: &str)
@@ -432,13 +607,15 @@ verus! {
         assert(result); // checks unsafe_path_rule as unsafe_path with check_unsafe_path in unsafe_path_contract
     }
 
-    pub fn check_github_route() {
+    pub fn check_github_route(selector: &[u8], catalog: &[u8], service: &[u8]) {
         let result = github_route_matches(b"api-github", true, b"catalog", b"service");
         assert(result); // checks github_route_rule as github_route with check_github_route in github_route_contract
         let named_id = github_route_matches(b"catalog", true, b"catalog", b"service");
         assert(!named_id);
         let bare_service = github_route_matches(b"service", false, b"catalog", b"service");
         assert(bare_service);
+        let direct = github_route_matches(selector, false, catalog, service);
+        assert(direct ==> selector@.len() == catalog@.len() || selector@.len() == service@.len());
     }
 
     pub fn check_mutation_scope_id(id: &str)
@@ -449,14 +626,17 @@ verus! {
         assert(result); // checks mutation_scope_id_rule as mutation_scope_id with check_mutation_scope_id in mutation_scope_id_contract
     }
 
-    pub fn check_mutation_envelope() {
+    pub fn check_mutation_envelope(origin: u64, accepted: u64, operation: &[u8], length: usize) {
         let result = mutation_envelope(7, 7, b"", 1);
         assert(!result); // checks mutation_envelope_rule as mutation_envelope with check_mutation_envelope in mutation_envelope_contract
         let future_origin = mutation_envelope(8, 7, b"", 1);
         assert(!future_origin);
+        let admitted = mutation_envelope(origin, accepted, operation, length);
+        assert(admitted ==> 1 <= origin <= accepted);
+        assert(admitted ==> 1 <= length <= 64 && operation@.len() == 64);
     }
 
-    pub fn check_workspace_admission() {
+    pub fn check_workspace_admission(workspace: bool, descendants: Descendants) {
         let result = workspace_admission(true, Descendants::Invalidate);
         assert(result == Some(true)); // checks workspace_admission_rule as workspace_admission with check_workspace_admission in workspace_admission_contract
         let activation = workspace_admission(true, Descendants::ActivateOnSuccess);
@@ -465,52 +645,68 @@ verus! {
         assert(preservation == None);
         let other = workspace_admission(false, Descendants::Invalidate);
         assert(other == None);
+        let effect = workspace_admission(workspace, descendants);
+        assert(effect.is_some() ==> workspace && descendants != Descendants::Preserve);
     }
 
-    pub fn check_descendants_code() {
+    pub fn check_descendants_code(policy: Descendants) {
         let code = Descendants::Invalidate.value();
         assert(code == 1); // checks descendants_code_rule as descendants_code with check_descendants_code in descendants_code_contract
         let preserved = Descendants::Preserve.value();
         assert(preserved == 0);
         let activated = Descendants::ActivateOnSuccess.value();
         assert(activated == 2);
+        let encoded = policy.value();
+        assert(0 <= encoded <= 2) by { match policy { Descendants::Preserve | Descendants::Invalidate | Descendants::ActivateOnSuccess => {} } }
+        assert(encoded == 1 ==> policy == Descendants::Invalidate) by { match policy { Descendants::Preserve | Descendants::Invalidate | Descendants::ActivateOnSuccess => {} } }
     }
 
-    pub fn check_home_binding() {
+    pub fn check_home_binding(version: u8, expected: u8, generation: u64) {
         let result = home_binding_valid((2, b"s", b"foreign"), (2, b"s", b"home"), 3, None);
         assert(!result); // checks home_binding_rule as home_binding with check_home_binding in home_binding_contract
         let same = home_binding_valid((2, b"s", b"home"), (2, b"s", b"home"), 3, None);
         assert(same);
+        let valid = home_binding_valid((version, b"s", b"home"), (expected, b"s", b"home"), generation, None);
+        assert(valid ==> generation > 0 && version == expected);
     }
 
-    pub fn check_install_record_identity() {
+    pub fn check_install_record_identity(version: u8, expected: u8, actual_id: &[u8], expected_id: &[u8]) {
         let result = install_record_identity((1, b"s"), (2, b"s"));
         assert(!result); // checks install_record_identity_rule as install_record_identity with check_install_record_identity in install_record_identity_contract
         let current = install_record_identity((2, b"s"), (2, b"s"));
         assert(current);
+        let matching = install_record_identity((version, actual_id), (expected, expected_id));
+        assert(matching ==> version == expected && actual_id@.len() == expected_id@.len());
     }
 
-    pub fn check_install_receipt_identity() {
+    pub fn check_install_receipt_identity(op: &[u8], hash: &[u8], count: usize, expected: usize) {
         let result = install_receipt_identity((b"op", b"hash", 2), (b"op", b"hash", 1));
         assert(!result); // checks install_receipt_identity_rule as install_receipt_identity with check_install_receipt_identity in install_receipt_identity_contract
         let matching = install_receipt_identity((b"op", b"hash", 1), (b"op", b"hash", 1));
         assert(matching);
+        let valid = install_receipt_identity((op, hash, count), (b"op", b"hash", expected));
+        assert(valid ==> count == expected && op@.len() == 2 && hash@.len() == 4);
     }
 
-    pub fn check_admission_fence_present() {
+    pub fn check_admission_fence_present(accepted: u64) {
         let result = admission_fence_present(1);
         assert(result); // checks admission_fence_present_rule as admission_fence_present with check_admission_fence_present in admission_fence_present_contract
         let absent = admission_fence_present(0);
         assert(!absent);
+        let present = admission_fence_present(accepted);
+        assert(present == (accepted > 0));
     }
 
-    pub fn check_admission_fence() {
+    pub fn check_admission_fence(accepted: u64, scoped: u64, history: Option<u64>) {
         let result = admission_fence_refusal(2, 3, Some(5));
         assert(result == Some(3)); // checks admission_fence_rule as admission_fence with check_admission_fence in admission_fence_contract
         let historical = admission_fence_refusal(3, 3, Some(5));
         assert(historical == Some(5));
         let admitted = admission_fence_refusal(5, 3, Some(5));
         assert(admitted == None);
+        let refusal = admission_fence_refusal(accepted, scoped, history);
+        assert(accepted < scoped ==> refusal == Some(scoped));
+        assert(refusal.is_none() ==> accepted >= scoped);
     }
 
 }
