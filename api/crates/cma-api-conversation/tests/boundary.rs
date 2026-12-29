@@ -167,6 +167,61 @@ async fn responses_v1_rejects_stream_model_and_store_in_that_order() {
 }
 
 #[tokio::test]
+async fn responses_v2_checks_decoded_metadata_and_message_before_turn_order() {
+    let router = agent::router(false).await;
+    let valid_input = json!([{"role":"user","content":[
+        {"type":"input_text","text":""}, {"type":"input_text","text":"hello"}
+    ]}]);
+    let mut valid_metadata: serde_json::Map<String, Value> =
+        (0..15).map(|i| (i.to_string(), json!("v"))).collect();
+    valid_metadata.insert("é".repeat(64), json!("é".repeat(512)));
+    for (input, metadata, field, code) in [
+        (
+            valid_input.clone(),
+            json!({"a": "é".repeat(513)}),
+            "metadata",
+            "invalid_metadata",
+        ),
+        (
+            json!([{"role":"user","type":null,"content":"hello"}]),
+            json!({}),
+            "input",
+            "invalid_response_input",
+        ),
+        (
+            json!([{"role":"user","content":[{"type":"input_text","text":"hello","extra":null}]}]),
+            json!({}),
+            "input",
+            "invalid_response_input",
+        ),
+        (
+            valid_input,
+            Value::Object(valid_metadata),
+            "after_turn_sequence",
+            "invalid_after_turn_sequence",
+        ),
+    ] {
+        let payload = json!({"conversation":"agt_fixture","input":input,"stream":true,
+            "metadata":metadata,"after_turn_sequence":0});
+        let mut request = agent::request("/api/v2/responses", None);
+        request
+            .extensions_mut()
+            .insert(cma_api_rest::DelegatedCredential::new("fixture".into()));
+        *request.method_mut() = axum::http::Method::POST;
+        *request.body_mut() = Body::from(serde_json::to_vec(&payload).unwrap());
+        request
+            .headers_mut()
+            .insert("content-type", HeaderValue::from_static("application/json"));
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), 422);
+        let body: Value =
+            serde_json::from_slice(&to_bytes(response.into_body(), 4096).await.unwrap()).unwrap();
+        assert_eq!(body["error"]["param"], field);
+        assert_eq!(body["error"]["code"], code);
+    }
+}
+
+#[tokio::test]
 async fn responses_replay_preserves_typed_refusal_order() {
     let mut duplicate = HeaderMap::new();
     duplicate.append("last-event-id", HeaderValue::from_static("wrong"));

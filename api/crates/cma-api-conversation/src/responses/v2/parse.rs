@@ -1,3 +1,6 @@
+use crate::replay_rules::{
+    input_text_kind, response_metadata_count_fits, response_metadata_pair_fits, user_message_input,
+};
 use axum::response::Response;
 use layer2_core::{
     sandbox::agent_io::{
@@ -11,6 +14,8 @@ use std::collections::BTreeMap;
 fn refusal(field: &str, code: &str, message: &str) -> Box<Response> {
     Box::new(super::error::field(field, code, message))
 }
+
+// formal: open — Decode fields from serde_json::Value and assemble the Layer 2 command. Metadata bounds use the checked count and pair rules.
 pub(super) fn parse(
     value: Value,
     alias: Option<AgentId>,
@@ -118,10 +123,10 @@ pub(super) fn parse(
             )
         })?,
     };
-    if metadata.len() > 16
-        || metadata
-            .iter()
-            .any(|(key, value)| key.chars().count() > 64 || value.chars().count() > 512)
+    if !response_metadata_count_fits(metadata.len())
+        || metadata.iter().any(|(key, value)| {
+            !response_metadata_pair_fits(key.chars().count(), value.chars().count())
+        })
     {
         return Err(refusal(
             "metadata",
@@ -194,6 +199,8 @@ pub(super) fn parse(
         requested_model,
     })
 }
+
+// formal: open — Traverse serde_json::Value, apply the checked message and part rules, and canonicalize with AgentInput::canonical.
 fn text_input(value: Value) -> Result<AgentInput, Box<Response>> {
     let invalid = || {
         refusal("input", "invalid_response_input", "input must be non-empty text or exactly one user message containing text/input_text parts.")
@@ -204,13 +211,17 @@ fn text_input(value: Value) -> Result<AgentInput, Box<Response>> {
             let Value::Object(mut item) = items.remove(0) else {
                 return Err(invalid());
             };
-            if item.remove("role") != Some(Value::String("user".into()))
-                || item.remove("type").is_some_and(|value| value != "message")
-                || item.keys().any(|key| key != "content")
-            {
+            let role = item.remove("role");
+            let kind = item.remove("type");
+            let parts = item.remove("content");
+            if !user_message_input(
+                role.as_ref().and_then(Value::as_str),
+                kind.as_ref().map(Value::as_str),
+                !item.is_empty(),
+            ) {
                 return Err(invalid());
             }
-            match item.remove("content") {
+            match parts {
                 Some(Value::String(text)) => vec![AgentContent::Text { text }],
                 Some(Value::Array(parts)) => {
                     let mut content = Vec::new();
@@ -218,15 +229,15 @@ fn text_input(value: Value) -> Result<AgentInput, Box<Response>> {
                         let Value::Object(mut part) = part else {
                             return Err(invalid());
                         };
-                        if part.remove("type") != Some(Value::String("input_text".into())) {
+                        let kind = part.remove("type");
+                        let text = part.remove("text");
+                        if !input_text_kind(kind.as_ref().and_then(Value::as_str), !part.is_empty())
+                        {
                             return Err(invalid());
                         }
-                        let Some(Value::String(text)) = part.remove("text") else {
+                        let Some(Value::String(text)) = text else {
                             return Err(invalid());
                         };
-                        if !part.is_empty() {
-                            return Err(invalid());
-                        }
                         content.push(AgentContent::Text { text });
                     }
                     content
