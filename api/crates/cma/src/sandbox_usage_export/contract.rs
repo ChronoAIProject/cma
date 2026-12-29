@@ -111,3 +111,70 @@ fn digest(value: &str) -> bool {
             .bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const STREAM: &str = "00000000-0000-4000-8000-000000000001";
+    const PAYLOAD: &str = "0000000000000000000000000000000000000000000000000000000000000000";
+
+    #[test]
+    fn receipt_retains_identity_and_decimal_refusal_order() {
+        let event = FrozenUsageEvent {
+            event_id: STREAM.into(),
+            stream_id: STREAM.into(),
+            namespace: "fixture".into(),
+            sequence: 1,
+            digest: PAYLOAD.into(),
+            produced_at_ms: 17,
+            payload: Vec::new(),
+        };
+        let mut receipt = Receipt {
+            receipt_id: STREAM.into(),
+            event_id: STREAM.into(),
+            stream_id: STREAM.into(),
+            sequence: "1".into(),
+            payload_digest: PAYLOAD.into(),
+            accepted_at_ms: "17".into(),
+            custody: Custody::Persisted,
+        };
+        assert_eq!(receipt.validate(&event), Ok(()));
+        receipt.sequence = "01".into();
+        assert_eq!(receipt.validate(&event), Err(TransportError::Invalid));
+        receipt.stream_id = "wrong".into();
+        assert_eq!(receipt.validate(&event), Err(TransportError::Conflict));
+        receipt.accepted_at_ms = "017".into();
+        assert_eq!(receipt.validate(&event), Err(TransportError::Invalid));
+    }
+
+    #[test]
+    fn cursor_requires_ordered_disjoint_ranges_within_the_high_water_mark() {
+        let mut cursor = Cursor {
+            stream_id: STREAM.into(),
+            contiguous_sequence: "2".into(),
+            validated_sequence: "1".into(),
+            highest_sequence: "5".into(),
+            head_digest: Some(PAYLOAD.into()),
+            validated_head_digest: Some(PAYLOAD.into()),
+            missing_ranges: vec![
+                MissingRange {
+                    from: "3".into(),
+                    through: "4".into(),
+                },
+                MissingRange {
+                    from: "5".into(),
+                    through: "5".into(),
+                },
+            ],
+        };
+        assert_eq!(cursor.validate(STREAM), Ok(2));
+        cursor.missing_ranges[1].from = "4".into();
+        assert_eq!(cursor.validate(STREAM), Err(TransportError::Invalid));
+        cursor.missing_ranges[1].from = "5".into();
+        cursor.missing_ranges[1].through = "6".into();
+        assert_eq!(cursor.validate(STREAM), Err(TransportError::Invalid));
+        assert_eq!(integer("9223372036854775807"), Ok(i64::MAX as u64));
+        assert_eq!(integer("9223372036854775808"), Err(TransportError::Invalid));
+    }
+}

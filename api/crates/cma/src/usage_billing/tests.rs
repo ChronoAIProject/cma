@@ -43,13 +43,21 @@ fn config(api_url: &str) -> UsageBillingConfig {
 fn provider_payload_splits_midnight_and_preserves_exact_integer_quantities() {
     let event = event();
     let batch = payload::freeze(&event, &config("https://billing.example/api/v1/")).unwrap();
+    assert_eq!(batch.version, 1);
+    assert_eq!(batch.api_url, "https://billing.example/api/v1/");
+    assert_eq!(batch.plan_code, "starter");
+    assert_eq!(batch.owner, "owner-fixture");
     assert_eq!(batch.external_subscription_id, "owner-fixture:starter");
     assert_eq!(batch.events.len(), 6);
     assert_eq!(batch.events[0]["timestamp"], 86_399);
     assert_eq!(batch.events[3]["timestamp"], 86_409);
-    assert_ne!(
+    assert_eq!(
         batch.events[0]["transaction_id"],
-        batch.events[3]["transaction_id"]
+        "cma-usage:sandbox-fixture:2:86390:cma_sandbox_cpu_millis_seconds"
+    );
+    assert_eq!(
+        batch.events[3]["transaction_id"],
+        "cma-usage:sandbox-fixture:2:86400:cma_sandbox_cpu_millis_seconds"
     );
     assert_eq!(batch.events[0]["properties"]["quantity"], "15000");
     assert_eq!(batch.events[1]["properties"]["quantity"], "20480");
