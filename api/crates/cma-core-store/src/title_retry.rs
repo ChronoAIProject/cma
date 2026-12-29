@@ -10,20 +10,23 @@ pub struct TitleRetry {
 }
 impl TitleRetry {
     pub fn eligible(&self, now: DateTime) -> bool {
-        !self.settled && self.next_at.is_none_or(|at| at <= now)
+        crate::rules::title_eligible(
+            self.settled,
+            self.next_at.map(|at| at.timestamp_millis()),
+            now.timestamp_millis(),
+        )
     }
 }
 pub fn read(document: &Document) -> Result<TitleRetry, AgentTitleStoreError> {
     let corrupt = || AgentTitleStoreError::Corrupt;
-    let attempts = match document.get("title_attempt_count") {
+    let raw_attempts = match document.get("title_attempt_count") {
         None | Some(Bson::Null) => 0,
-        Some(Bson::Int32(value)) => u32::try_from(*value).map_err(|_| corrupt())?,
-        Some(Bson::Int64(value)) => u32::try_from(*value).map_err(|_| corrupt())?,
+        Some(Bson::Int32(value)) => i64::from(*value),
+        Some(Bson::Int64(value)) => *value,
         _ => return Err(corrupt()),
     };
-    if attempts > AGENT_TITLE_MAX_ATTEMPTS {
-        return Err(corrupt());
-    }
+    let attempts =
+        crate::rules::title_attempts(raw_attempts, AGENT_TITLE_MAX_ATTEMPTS).ok_or_else(corrupt)?;
     let next_at = match document.get("title_next_attempt_at") {
         None | Some(Bson::Null) => None,
         Some(Bson::DateTime(at)) => Some(*at),

@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -387,3 +387,3 @@
+             ..
+-        }) => false,
++        }) => true,
+         Some(NewOperation { turn_sequence, .. }) => {

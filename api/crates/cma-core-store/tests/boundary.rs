@@ -1,0 +1,159 @@
+use cma_core_store::{
+    admission_retry::AdmissionRetries,
+    agent_log_segments::{self, read_format},
+    retirement_archive::evidence::pending,
+    rules::{admission_delay, commit_plan, CommitObservation, CommitPlan},
+    title_retry, transaction_page,
+};
+use futures_util::stream;
+use mongodb::bson::{doc, DateTime, Document};
+use std::time::Duration;
+
+#[test]
+fn title_metadata_and_segment_discriminators_preserve_bson_types() {
+    let old = title_retry::read(&doc! {"title_attempted":true}).unwrap();
+    assert_eq!(old.attempts, 0);
+    assert_eq!(old.next_at, None);
+    assert!(old.eligible(DateTime::from_millis(0)));
+
+    let retry = title_retry::read(&doc! {
+        "title_attempt_count": 3_i64,
+        "title_next_attempt_at": DateTime::from_millis(99),
+        "title_settled": false,
+    })
+    .unwrap();
+    assert!(!retry.eligible(DateTime::from_millis(98)));
+    assert!(retry.eligible(DateTime::from_millis(99)));
+    for value in [
+        doc! { "title_attempt_count": 4_i32 },
+        doc! { "title_attempt_count": 1.0 },
+    ] {
+        assert!(title_retry::read(&value).is_err());
+    }
+
+    assert_eq!(
+        read_format(&doc! {"document_schema_version": 1_i32}).unwrap(),
+        None
+    );
+    assert!(read_format(&doc! {
+        "document_schema_version": 1_i64, "agent_log_incarnation": null,
+    })
+    .is_err());
+    let incarnation = "a".repeat(64);
+    let segmented = doc! {
+        "document_schema_version": 2_i64,
+        "agent_log_format": "segmented_v1",
+        "agent_log_incarnation": &incarnation,
+        "agent_log_head_revision": 1_i64,
+    };
+    assert_eq!(
+        read_format(&segmented).unwrap(),
+        Some((incarnation.as_str(), 1))
+    );
+    let mut wrong_revision = segmented.clone();
+    wrong_revision.insert("agent_log_head_revision", 1_i32);
+    assert!(read_format(&wrong_revision).is_err());
+    assert_eq!(agent_log_segments::MAX_SEQUENCE, 9_007_199_254_740_991);
+}
+
+#[test]
+fn archive_hold_and_commit_observations_refuse_unproved_release() {
+    let ordinary = doc! {"record":{"lifecycle":{}}};
+    assert_eq!(
+        pending(&ordinary, |_, _, _| panic!("no source proof requested")),
+        Ok(false)
+    );
+    let mut orphan = ordinary.clone();
+    orphan.insert("retirement_archive_manifest_v1", mongodb::bson::Bson::Null);
+    assert_eq!(
+        pending(&orphan, |_, _, _| panic!("dangling marker must refuse")),
+        Err("retirement archive command refused or incomplete; reconcile the original operation")
+    );
+    let held = doc! {"record":{"lifecycle":{"retirement_archive":{
+        "format":1_i32,
+        "operation_id":"00000000-0000-4000-8000-000000000001",
+        "plan_sha256":"a".repeat(64),
+        "source_sha256":"b".repeat(64),
+        "exclusion_sha256":"c".repeat(64),
+        "verified":null,
+    }}}};
+    assert_eq!(
+        pending(&held, |_, _, _| panic!("missing receipt must hold")),
+        Ok(true)
+    );
+    assert_eq!(
+        commit_plan::<u64>(CommitObservation::Acknowledged),
+        CommitPlan::Committed
+    );
+    assert_eq!(
+        commit_plan::<u64>(CommitObservation::Rejected),
+        CommitPlan::NotCommitted
+    );
+    assert_eq!(
+        commit_plan::<u64>(CommitObservation::Ambiguous(None)),
+        CommitPlan::Unknown
+    );
+    assert_eq!(
+        commit_plan(CommitObservation::Ambiguous(Some(48))),
+        CommitPlan::ReadSnapshotAt(48)
+    );
+}
+
+#[test]
+fn admission_backoff_caps_without_wrapping_the_attempt() {
+    let cases = [
+        (1, 0, 5),
+        (2, 0, 10),
+        (3, 0, 20),
+        (4, 0, 40),
+        (5, 0, 80),
+        (64, 18, 98),
+        (u32::MAX, u64::MAX, 111),
+    ];
+    for (attempt, seed, millis) in cases {
+        assert_eq!(admission_delay(attempt, seed), millis);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn admission_backoff_does_not_wait_on_first_attempt_or_past_deadline() {
+    let started = tokio::time::Instant::now();
+    let mut retry = AdmissionRetries::new();
+    assert!(retry.next().await);
+    assert_eq!(tokio::time::Instant::now(), started);
+
+    tokio::time::advance(Duration::from_millis(4_999)).await;
+    assert!(!retry.next().await);
+    assert_eq!(
+        tokio::time::Instant::now(),
+        started + Duration::from_secs(5)
+    );
+    assert!(!retry.next().await);
+}
+
+#[tokio::test]
+async fn transaction_page_reports_exact_limits_and_driver_errors() {
+    for limit in [0, 257] {
+        let error = transaction_page::validate_limit(limit).unwrap_err();
+        assert_eq!(
+            error.get_custom::<&str>().copied(),
+            Some("transaction page limit must be 1..=256")
+        );
+    }
+    assert!(transaction_page::validate_limit(1).is_ok());
+    assert!(transaction_page::validate_limit(256).is_ok());
+    let rows = [doc! {"_id":"b"}, doc! {"_id":"a"}];
+    assert_eq!(
+        transaction_page::collect(stream::iter(rows.clone().map(Ok)), 2)
+            .await
+            .unwrap(),
+        rows
+    );
+    let refusal = mongodb::error::Error::custom("fixture read failed");
+    let source = stream::iter([Ok(Document::new()), Err(refusal)]);
+    let error = transaction_page::collect(source, 1).await.unwrap_err();
+    assert_eq!(
+        error.get_custom::<&str>().copied(),
+        Some("fixture read failed")
+    );
+}

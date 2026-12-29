@@ -48,15 +48,8 @@ pub fn incarnation_fields(id: &str, creation_key: &str, created_at: &str) -> Str
 }
 
 pub fn check_leaf(leaves: &Binary, offset: i64, actual: &Binary) -> Result<(), SandboxStoreError> {
-    let start = usize::try_from(offset)
-        .ok()
-        .and_then(|n| n.checked_mul(32))
-        .ok_or_else(corrupt)?;
-    if leaves
-        .bytes
-        .get(start..start.checked_add(32).ok_or_else(corrupt)?)
-        != Some(actual.bytes.as_slice())
-    {
+    let (start, end) = crate::rules::leaf_window(offset, leaves.bytes.len()).ok_or_else(corrupt)?;
+    if leaves.bytes.get(start..end) != Some(actual.bytes.as_slice()) {
         return Err(corrupt());
     }
     Ok(())

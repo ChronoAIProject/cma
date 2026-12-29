@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -259,3 +259,3 @@
+     if has_markers {
+-        None
++        Some(false)
+     } else {

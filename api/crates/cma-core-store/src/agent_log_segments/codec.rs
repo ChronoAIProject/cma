@@ -6,6 +6,7 @@ use sha2::{Digest, Sha256};
 use super::{
     corrupt, digest, MAX_BYTES, MAX_ENTRIES, MAX_SEAL_BYTES, MAX_SEQUENCE, MIGRATION, READER,
 };
+use crate::rules::{lower_hex_64, range_count, segment_link, SegmentEnd, SegmentStart};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -58,21 +59,13 @@ impl Head {
         if self.format_version != 1
             || self.agent_id.is_empty()
             || self.agent_id.len() > 512
-            || self.incarnation.len() != 64
-            || !self
-                .incarnation
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || !lower_hex_64(self.incarnation.as_bytes())
             || self.revision < 1
             || self.active_ordinal < 0
             || !(0..=MAX_SEQUENCE).contains(&self.last_seq)
             || self.active_start_seq < 1
             || self.active_ordinal > self.active_start_seq - 1
-            || self
-                .last_seq
-                .checked_sub(self.active_start_seq)
-                .and_then(|n| n.checked_add(1))
-                != Some(self.active_count)
+            || !range_count(self.active_start_seq, self.last_seq, self.active_count)
             || !(0..=MAX_ENTRIES).contains(&self.active_count)
             || !(0..=MAX_BYTES).contains(&self.active_bytes)
             || (self.active_count == 0) != (self.active_bytes == 0)
@@ -154,20 +147,12 @@ impl Seal {
         if self.format_version != 1
             || self.agent_id.is_empty()
             || self.agent_id.len() > 512
-            || self.incarnation.len() != 64
-            || !self
-                .incarnation
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            || !lower_hex_64(self.incarnation.as_bytes())
             || self.ordinal < 0
             || self.start_seq < 1
             || self.ordinal > self.start_seq - 1
             || self.end_seq > MAX_SEQUENCE
-            || self
-                .end_seq
-                .checked_sub(self.start_seq)
-                .and_then(|n| n.checked_add(1))
-                != Some(self.entry_count)
+            || !range_count(self.start_seq, self.end_seq, self.entry_count)
             || !(1..=MAX_ENTRIES).contains(&self.entry_count)
             || !(1..=MAX_BYTES).contains(&self.encoded_bytes)
             || self.prefix_count != self.end_seq
@@ -225,29 +210,47 @@ impl Seal {
     }
 
     pub fn follows(&self, previous: &Self) -> Result<(), SandboxStoreError> {
-        if self.agent_id != previous.agent_id
-            || self.incarnation != previous.incarnation
-            || previous.ordinal.checked_add(1) != Some(self.ordinal)
-            || previous.end_seq.checked_add(1) != Some(self.start_seq)
-            || self.previous_seal.as_ref() != Some(&previous.seal_digest)
-            || previous.prefix_bytes.checked_add(self.encoded_bytes) != Some(self.prefix_bytes)
-        {
+        let next = SegmentStart {
+            agent: &self.agent_id,
+            incarnation: &self.incarnation,
+            ordinal: self.ordinal,
+            first_sequence: self.start_seq,
+            segment_bytes: self.encoded_bytes,
+            prefix_bytes: self.prefix_bytes,
+        };
+        if !segment_link(previous.end(), next, || {
+            self.previous_seal.as_ref() == Some(&previous.seal_digest)
+        }) {
             return Err(corrupt());
         }
         Ok(())
     }
 
     pub fn precedes(&self, head: &Head) -> Result<(), SandboxStoreError> {
-        if self.agent_id != head.agent_id
-            || self.incarnation != head.incarnation
-            || self.ordinal.checked_add(1) != Some(head.active_ordinal)
-            || self.end_seq.checked_add(1) != Some(head.active_start_seq)
-            || head.previous_seal.as_ref() != Some(&self.seal_digest)
-            || self.prefix_bytes.checked_add(head.active_bytes) != Some(head.lifetime_bytes)
-        {
+        let next = SegmentStart {
+            agent: &head.agent_id,
+            incarnation: &head.incarnation,
+            ordinal: head.active_ordinal,
+            first_sequence: head.active_start_seq,
+            segment_bytes: head.active_bytes,
+            prefix_bytes: head.lifetime_bytes,
+        };
+        if !segment_link(self.end(), next, || {
+            head.previous_seal.as_ref() == Some(&self.seal_digest)
+        }) {
             return Err(corrupt());
         }
         Ok(())
+    }
+
+    fn end(&self) -> SegmentEnd<'_> {
+        SegmentEnd {
+            agent: &self.agent_id,
+            incarnation: &self.incarnation,
+            ordinal: self.ordinal,
+            last_sequence: self.end_seq,
+            prefix_bytes: self.prefix_bytes,
+        }
     }
 }
 

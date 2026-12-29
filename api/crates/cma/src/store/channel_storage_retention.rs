@@ -6,6 +6,6 @@ use mongodb::bson::{doc, Document};
 
 pub(super) fn exclude_markers(filter: &mut Document) {
     for field in MARKERS {
-        filter.insert(*field, doc! {"$exists": false});
+        filter.insert(field, doc! {"$exists": false});
     }
 }

@@ -1,12 +1,10 @@
 //! Fixed row and byte budgets for caller-owned transaction enumeration.
+use crate::rules::{page_addition, page_limit, PageRefusal};
 use futures_util::{Stream, TryStreamExt};
 use mongodb::{bson::Document, error::Error};
 
-const MAX_ROWS: u32 = 256;
-const MAX_BYTES: usize = 4 * 1024 * 1024;
-
 pub fn validate_limit(limit: u32) -> Result<(), Error> {
-    if !(1..=MAX_ROWS).contains(&limit) {
+    if !page_limit(limit) {
         return Err(Error::custom("transaction page limit must be 1..=256"));
     }
     Ok(())
@@ -24,13 +22,10 @@ pub async fn collect(
         let size = mongodb::bson::serialize_to_vec(&row)
             .map_err(|_| Error::custom("transaction page BSON is invalid"))?
             .len();
-        bytes = bytes
-            .checked_add(size)
-            .filter(|bytes| *bytes <= MAX_BYTES)
-            .ok_or_else(|| Error::custom("transaction page exceeds its byte budget"))?;
-        if rows.len() >= limit as usize {
-            return Err(Error::custom("transaction page exceeds its row budget"));
-        }
+        bytes = page_addition(bytes, size, rows.len(), limit).map_err(|refusal| match refusal {
+            PageRefusal::Bytes => Error::custom("transaction page exceeds its byte budget"),
+            PageRefusal::Rows => Error::custom("transaction page exceeds its row budget"),
+        })?;
         rows.push(row);
     }
     Ok(rows)
@@ -39,6 +34,7 @@ pub async fn collect(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rules::MAX_PAGE_BYTES as MAX_BYTES;
     use futures_util::stream;
     use mongodb::bson::doc;
 

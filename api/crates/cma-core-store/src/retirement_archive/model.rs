@@ -181,9 +181,7 @@ pub struct Verification {
     pub restore_sha256: String,
 }
 pub fn hash(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    crate::rules::lower_hex_64(s.as_bytes())
 }
 fn identity(s: &str) -> bool {
     !s.is_empty() && s.len() <= 512 && !s.chars().any(char::is_control)

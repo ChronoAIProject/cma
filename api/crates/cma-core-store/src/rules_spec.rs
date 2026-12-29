@@ -1,0 +1,154 @@
+use vstd::arithmetic::power::pow;
+use vstd::prelude::proof;
+
+verus! {
+    pub open spec fn page_addition_rule(
+        bytes: usize, size: usize, rows: usize, limit: u32, result: Result<usize, PageRefusal>,
+    ) -> bool {
+        let total = bytes as int + size as int;
+        &&& (result == Err(PageRefusal::Bytes) <==> total > 4_194_304)
+        &&& (result == Err(PageRefusal::Rows) <==> total <= 4_194_304 && rows >= limit)
+        &&& ((exists |sum: usize| result == Ok(sum) && sum as int == total)
+            <==> total <= 4_194_304 && rows < limit)
+    }
+
+    pub open spec fn range_count_rule(first: i64, last: i64, count: i64, valid: bool) -> bool {
+        let span = last as int - first as int;
+        valid <==> i64::MIN as int <= span && count as int == 1 + span
+    }
+
+    pub open spec fn lower_hex_digit(byte: u8) -> bool {
+        (48 <= byte && byte <= 57) || (97 <= byte && byte <= 102)
+    }
+
+    pub open spec fn lower_hex_rule(bytes: Seq<u8>, valid: bool) -> bool {
+        valid == (bytes.len() == 64 && forall |i: int| 0 <= i < bytes.len() ==> lower_hex_digit(bytes[i]))
+    }
+
+    pub open spec fn leaf_window_rule(offset: i64, length: usize, window: Option<(usize, usize)>) -> bool {
+        let start = offset as int * 32;
+        let end = start + 32;
+        &&& (window.is_some() <==> offset >= 0 && end <= length)
+        &&& match window {
+            Some((first, past_last)) => first as int == start && past_last as int == end,
+            None => true,
+        }
+    }
+
+    pub open spec fn adjacent_segments(previous: SegmentEnd<'_>, next: SegmentStart<'_>) -> bool {
+        &&& next.agent@ == previous.agent@
+        &&& next.incarnation@ == previous.incarnation@
+        &&& next.ordinal as int == previous.ordinal as int + 1
+        &&& next.first_sequence as int == previous.last_sequence as int + 1
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn segment_link_rule(
+        previous: SegmentEnd<'_>, next: SegmentStart<'_>, predecessor: impl FnOnce() -> bool, linked: bool,
+    ) -> bool {
+        if adjacent_segments(previous, next) {
+            exists |matches: bool| #[trigger] predecessor.ensures((), matches)
+                && (linked == (matches
+                    && next.prefix_bytes as int == previous.prefix_bytes as int + next.segment_bytes as int))
+        } else {
+            !linked
+        }
+    }
+
+    pub open spec fn title_count_rule(raw: i64, max: u32, result: Option<u32>) -> bool {
+        &&& (result == None <==> raw < 0 || raw > max)
+        &&& ((exists |count: u32| result == Some(count) && count as int == raw)
+            <==> 0 <= raw && raw <= max)
+    }
+
+    pub open spec fn bit_at(value: u64, bit: u64) -> u64 {
+        (value >> bit) & 1
+    }
+
+    pub open spec fn rotated_source(attempt: u32, bit: u64) -> u64 {
+        ((64 + bit - attempt as int % 64) % 64) as u64
+    }
+
+    pub open spec fn five_rotated_bits(attempt: u32, seed: u64, result: u64) -> bool {
+        &&& result < 32
+        &&& forall |i: u64| i < 5 ==> #[trigger] bit_at(result, i) == bit_at(seed, rotated_source(attempt, i))
+    }
+
+    pub open spec fn admission_delay_rule(attempt: u32, seed: u64, millis: u64) -> bool {
+        let doubles = if attempt >= 5 { 4nat } else { (attempt - 1) as nat };
+        let base = (5 * pow(2, doubles)) as u64;
+        &&& 5 <= millis && millis <= 111
+        &&& base <= millis
+        &&& five_rotated_bits(attempt, seed, (millis - base) as u64)
+    }
+
+    pub open spec fn commit_plan_rule<T>(observation: CommitObservation<T>, plan: CommitPlan<T>) -> bool {
+        &&& (plan == CommitPlan::Committed <==> observation == CommitObservation::Acknowledged)
+        &&& (plan == CommitPlan::NotCommitted <==> observation == CommitObservation::Rejected)
+        &&& (plan == CommitPlan::Unknown <==> observation == CommitObservation::Ambiguous(None))
+        &&& match observation {
+            CommitObservation::Ambiguous(Some(at)) => plan == CommitPlan::ReadSnapshotAt(at),
+            _ => true,
+        }
+    }
+
+    pub open spec fn same_receipt_fields(expected: ReceiptFields<'_>, observed: ReceiptFields<'_>) -> bool {
+        &&& expected.manifest@ == observed.manifest@
+        &&& expected.custody@ == observed.custody@
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn archive_receipt_rule(
+        expected: ReceiptFields<'_>, observed: ReceiptFields<'_>, read: impl FnOnce() -> bool, accepted: bool,
+    ) -> bool {
+        if same_receipt_fields(expected, observed) {
+            read.ensures((), accepted)
+        } else {
+            !accepted
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn archive_release_rule<E>(
+        source: Result<(), E>, receipt: impl FnOnce() -> Result<(), E>, result: Result<bool, E>,
+    ) -> bool {
+        match source {
+            Err(reason) => result == Err(reason),
+            Ok(()) => exists |read: Result<(), E>| #[trigger] receipt.ensures((), read) && match read {
+                Ok(()) => result == Ok(false),
+                Err(reason) => result == Err(reason),
+            },
+        }
+    }
+
+    pub open spec fn cleanup_gate_rule(executing: bool, admission_closed: bool, has_command_claim: bool, result: CleanupGate) -> bool {
+        &&& (result == CleanupGate::Refused) == executing
+        &&& (result == CleanupGate::CheckLegacyMutation) == (!executing && admission_closed && !has_command_claim)
+    }
+
+    pub open spec fn new_operation_rule(previous: Option<u64>, next: u64, result: bool) -> bool {
+        result == (previous != Some(next))
+    }
+
+    pub open spec fn queued_sequence(previous: Seq<u64>, sequence: u64) -> bool {
+        exists |i: int| 0 <= i < previous.len() && previous[i] == sequence
+    }
+
+    pub open spec fn queued_input_already_admitted(previous: Seq<u64>, next: Seq<u64>, result: bool) -> bool {
+        result == (forall |i: int| 0 <= i < next.len() ==> queued_sequence(previous, next[i]))
+    }
+
+    pub open spec fn legacy_cleanup_compatible(operation: Option<NewOperation>, active_turn: Option<u64>, keeps_queue: bool, adds_first_message: bool, logs_turn_start: bool, logs_owner_message: bool, result: bool) -> bool {
+        let new_input = match operation { Some(op) => op.sends_message, None => false };
+        let active_control = exists |op: NewOperation|
+            operation == Some(op) && !op.sends_message && active_turn == Some(op.turn_sequence);
+        let introduces_work = new_input || !keeps_queue || adds_first_message || logs_turn_start;
+        result == (!introduces_work && (logs_owner_message ==> active_control))
+    }
+
+    pub open spec fn marker_presence_rule(markers: Seq<bool>, result: bool) -> bool {
+        result == (exists |i: int| 0 <= i < markers.len() && markers[i])
+    }
+
+
+}

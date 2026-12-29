@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -325,3 +325,3 @@
+     match previous {
+-        None => true,
++        None => false,
+         Some(old) => old != next,

@@ -4,6 +4,8 @@ pub(in crate::store) mod admission;
 pub(in crate::store) mod audit;
 pub(in crate::store) mod audit_command;
 pub(in crate::store) mod capture;
+#[cfg(test)]
+mod codec_tests;
 mod collections;
 pub(in crate::store) mod command;
 pub(in crate::store) mod command_evidence;

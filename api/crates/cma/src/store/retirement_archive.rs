@@ -9,6 +9,7 @@ use crate::retirement_archive::{Request, Result, REFUSED};
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, TransitionOutcome};
 use cma_am_mongo_primitives::guarded_update;
+use cma_core_store::rules::{commit_evidence_matches, commit_plan, CommitObservation, CommitPlan};
 use layer2_core::sandbox::{
     lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase},
     retirement_archive::{RetirementArchiveReceipt, RetirementArchiveRequirement},
@@ -34,13 +35,11 @@ pub(crate) use schema::manifest_collections;
 pub(crate) use schema::{matches_current, schema_sha256, validate_manifest_census};
 #[cfg(test)]
 mod tests;
+use cma_core_store::retirement_archive::evidence::{
+    ADMITTED, MANIFEST, ORIGINAL, RESTORE, RESTORE_EVIDENCE,
+};
 #[cfg(test)]
 pub(super) use tests::{prepare_source, verify_legal_consent_census};
-const ORIGINAL: &str = "retirement_archive_original_v1";
-const ADMITTED: &str = "retirement_archive_admitted_sha256";
-const MANIFEST: &str = "retirement_archive_manifest_v1";
-const RESTORE: &str = "retirement_archive_restore_v1";
-const RESTORE_EVIDENCE: &str = "retirement_archive_restore_evidence_v1";
 
 pub(crate) struct ArchiveStore {
     pub client: Client,
@@ -324,10 +323,14 @@ impl ArchiveStore {
         bytes: &[u8],
         verified: Option<&RetirementArchiveReceipt>,
     ) -> Result<()> {
-        match commit_transaction(&mut session).await {
-            CommitOutcome::Committed => Ok(()),
-            CommitOutcome::Unknown(_) => {
-                let at = session.operation_time().ok_or(REFUSED)?;
+        let observation = match commit_transaction(&mut session).await {
+            CommitOutcome::Committed => CommitObservation::Acknowledged,
+            CommitOutcome::Unknown(_) => CommitObservation::Ambiguous(session.operation_time()),
+            CommitOutcome::Retry(_) | CommitOutcome::Failed(_) => CommitObservation::Rejected,
+        };
+        match commit_plan(observation) {
+            CommitPlan::Committed => Ok(()),
+            CommitPlan::ReadSnapshotAt(at) => {
                 let store = Self {
                     client: self.client.clone(),
                     database: self.database.clone(),
@@ -357,14 +360,15 @@ impl ArchiveStore {
                             .map_err(|_| REFUSED)?
                             .ok_or(REFUSED)?;
                         let parent = accepted(&current, &request, &bytes)?;
-                        if verified.is_none()
-                            || parent
+                        let expected = verified.is_some();
+                        let matches = expected
+                            && parent
                                 .lifecycle
                                 .retirement_archive
                                 .as_ref()
-                                .and_then(|g| g.verified.as_ref())
-                                == verified.as_ref()
-                        {
+                                .and_then(|gate| gate.verified.as_ref())
+                                == verified.as_ref();
+                        if commit_evidence_matches(expected, matches) {
                             Ok(())
                         } else {
                             Err(REFUSED)
@@ -374,7 +378,7 @@ impl ArchiveStore {
                 .await
                 .map_err(|_| REFUSED)?
             }
-            CommitOutcome::Retry(_) | CommitOutcome::Failed(_) => Err(REFUSED),
+            CommitPlan::NotCommitted | CommitPlan::Unknown => Err(REFUSED),
         }
     }
 }

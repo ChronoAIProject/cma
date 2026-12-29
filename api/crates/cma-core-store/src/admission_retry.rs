@@ -8,6 +8,13 @@ pub struct AdmissionRetries {
     attempt: u32,
     jitter: u64,
 }
+
+impl Default for AdmissionRetries {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl AdmissionRetries {
     pub fn new() -> Self {
         Self {
@@ -27,11 +34,10 @@ impl AdmissionRetries {
         if now >= self.deadline {
             return false;
         }
-        let backoff = 5_u64 << (self.attempt - 1).min(4);
-        let jitter = self.jitter.rotate_left(self.attempt) & 31;
-        let delay = Duration::from_millis(backoff + jitter).min(self.deadline - now);
+        let millis = crate::rules::admission_delay(self.attempt, self.jitter);
+        let delay = Duration::from_millis(millis).min(self.deadline - now);
         tokio::time::sleep(delay).await;
-        self.attempt = self.attempt.saturating_add(1);
+        self.attempt = crate::rules::increment_attempt(self.attempt);
         Instant::now() < self.deadline
     }
 }

@@ -1,7 +1,10 @@
 //! Persisted retirement archive formats and census queries.
 pub mod activity;
 pub mod budget;
+mod census;
+pub mod evidence;
 mod model;
+pub use census::validate_census;
 pub use model::*;
 
 pub type Result<T> = std::result::Result<T, &'static str>;

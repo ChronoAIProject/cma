@@ -1,0 +1,135 @@
+use crate::rules::*;
+use vstd::prelude::*;
+
+verus! {
+    pub fn bounded_page() {
+        let observed_1 = page_limit(0);
+        assert(!observed_1);
+        let observed_2 = page_limit(1);
+        assert(observed_2);
+        let observed_3 = page_limit(256);
+        assert(observed_3);
+        let observed_4 = page_limit(257);
+        assert(!observed_4);
+        let exact = page_addition(4_194_303, 1, 255, 256);
+        assert(exact == Ok(4_194_304usize));
+        let both_over = page_addition(4_194_304, 1, 256, 256);
+        assert(both_over == Err(PageRefusal::Bytes));
+        let rows_over = page_addition(4_194_303, 1, 256, 256);
+        assert(rows_over == Err(PageRefusal::Rows));
+    }
+
+    pub fn segment_gap_and_prefix_reconciliation() {
+        let observed_5 = consecutive(9, 10);
+        assert(observed_5);
+        let observed_6 = consecutive(9, 11);
+        assert(!observed_6);
+        let observed_7 = consecutive(i64::MAX, i64::MIN);
+        assert(!observed_7);
+        let observed_8 = exact_total(35, 19, 54);
+        assert(observed_8);
+        let observed_9 = exact_total(35, 19, 55);
+        assert(!observed_9);
+        let observed_10 = range_count(20, 29, 10);
+        assert(observed_10);
+        let observed_11 = range_count(20, 29, 9);
+        assert(!observed_11);
+        let observed_12 = range_count(2, i64::MIN, i64::MIN);
+        assert(!observed_12);
+    }
+
+    pub fn next_segment_must_bind_identity_and_predecessor() {
+        let end = SegmentEnd {
+            agent: "agent-a", incarnation: "gen-a", ordinal: 3, last_sequence: 19, prefix_bytes: 100,
+        };
+        let gapped = SegmentStart {
+            agent: "agent-a", incarnation: "gen-a", ordinal: 4, first_sequence: 21,
+            segment_bytes: 15, prefix_bytes: 115,
+        };
+        let linked = segment_link(end, gapped, || -> (result: bool)
+            requires false,
+            ensures result == true,
+        { true });
+        assert(!linked);
+    }
+
+    pub fn exact_title_retry() {
+        let observed_13 = title_eligible(false, None, 1);
+        assert(observed_13);
+        let observed_14 = title_eligible(false, Some(99), 98);
+        assert(!observed_14);
+        let observed_15 = title_eligible(false, Some(99), 99);
+        assert(observed_15);
+        let observed_16 = title_eligible(true, Some(0), 100);
+        assert(!observed_16);
+        let at_limit = title_attempts(3, 3);
+        assert(at_limit == Some(3u32));
+        let above_limit = title_attempts(4, 3);
+        assert(above_limit == None);
+        let negative = title_attempts(-1, 3);
+        assert(negative == None);
+    }
+
+    pub fn retained_leaf_offsets_and_version_tags() {
+        let last = leaf_window(1, 64);
+        assert(last == Some((32usize, 64usize)));
+        let absent = leaf_window(1, 63);
+        assert(absent == None);
+        let negative = leaf_window(-1, usize::MAX);
+        assert(negative == None);
+        let v2 = known_agent_version(Some(2));
+        assert(v2);
+        let future = known_agent_version(Some(3));
+        assert(!future);
+    }
+
+    pub fn attempt_saturation() {
+        let next = increment_attempt(4);
+        assert(next == 5);
+        let capped = increment_attempt(u32::MAX);
+        assert(capped == u32::MAX);
+    }
+
+    pub fn retry_caps_even_with_jitter(attempt: u32, seed: u64)
+        requires attempt > 0
+    {
+        let millis = admission_delay(attempt, seed);
+        assert(5 <= millis && millis <= 111);
+    }
+
+    pub fn uncertain_commit_binds_its_readback() {
+        let plan = commit_plan(CommitObservation::Ambiguous(Some(71u64)));
+        assert(plan == CommitPlan::ReadSnapshotAt(71u64));
+        let missing = commit_plan::<u64>(CommitObservation::Ambiguous(None));
+        assert(missing == CommitPlan::Unknown);
+        let observed_17 = commit_evidence_matches(true, false);
+        assert(!observed_17);
+        let observed_18 = commit_evidence_matches(true, true);
+        assert(observed_18);
+    }
+
+    pub fn no_unconfirmed_archive_release() {
+        let no_authority = archive_without_gate(true);
+        assert(no_authority == None);
+        let observed_19 = complete_census(3, 2, 2, true);
+        assert(!observed_19);
+        let observed_20 = complete_census(2, 2, 2, false);
+        assert(!observed_20);
+        let observed_21 = complete_census(2, 2, 2, true);
+        assert(observed_21);
+        let refused = finish_archive(Ok(()), || -> (reply: Result<(), u8>)
+            ensures reply == Err(9u8),
+        { Err(9u8) });
+        assert(refused == Err(9u8));
+    }
+
+    pub fn receipt_does_not_verify_another_custody_record() {
+        let expected = ReceiptFields { manifest: "manifest-a", custody: "custody-a" };
+        let observed = ReceiptFields { manifest: "manifest-a", custody: "custody-b" };
+        let accepted = archive_receipt_matches(expected, observed, || -> (matches: bool)
+            requires false,
+            ensures matches,
+        { true });
+        assert(!accepted);
+    }
+}

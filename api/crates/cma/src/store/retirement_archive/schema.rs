@@ -4,7 +4,8 @@ use super::{
     *,
 };
 use crate::retirement_archive::Manifest;
-use std::{collections::BTreeSet, sync::LazyLock};
+use cma_core_store::retirement_archive::validate_census;
+use std::sync::LazyLock;
 
 #[path = "legacy_census.rs"]
 mod legacy;
@@ -103,18 +104,7 @@ fn collections(schema: &str) -> Result<&'static [&'static str]> {
 
 pub(crate) fn validate_manifest_census(manifest: &Manifest) -> Result<()> {
     let expected = collections(&manifest.schema_sha256)?;
-    let names: BTreeSet<_> = manifest
-        .database
-        .iter()
-        .map(|r| r.collection.as_str())
-        .collect();
-    if names.len() != manifest.database.len()
-        || names.len() != expected.len()
-        || !expected.iter().all(|name| names.contains(name))
-    {
-        return Err(REFUSED);
-    }
-    Ok(())
+    validate_census(manifest, expected)
 }
 
 /// Reconcile a pending old archive with a fresh CURRENT census. A new namespace

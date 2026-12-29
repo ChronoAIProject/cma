@@ -6,7 +6,7 @@ use mongodb::{
 
 /// Presence is enough to hold deletion, including malformed or null markers.
 /// Their absence alone is insufficient: retained allocation evidence also wins.
-pub const MARKERS: &[&str] = &[
+pub const MARKERS: [&str; 8] = [
     "channel_creation",
     "channel_provisioning",
     "channel_home_provenance",
@@ -17,8 +17,9 @@ pub const MARKERS: &[&str] = &[
     "channel_retirement_finalization",
 ];
 
+// formal: core — Retain any row with a Channel marker. | BSON boundary | Read exact key presence including null. | rules::retains_channel_storage
 pub fn has_marker(document: &Document) -> bool {
-    MARKERS.iter().any(|field| document.contains_key(field))
+    crate::rules::retains_channel_storage(&MARKERS.map(|field| document.contains_key(field)))
 }
 
 pub fn root_allocation_filter() -> Document {

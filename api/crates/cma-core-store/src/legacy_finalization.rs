@@ -64,12 +64,7 @@ pub fn validate_document(document: &Document, sandbox: &Sandbox) -> Result<(), (
             &receipt.storage_audit_sha256,
         ]
         .iter()
-        .any(|v| {
-            v.len() != 64
-                || !v
-                    .bytes()
-                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
-        })
+        .any(|value| !crate::rules::lower_hex_64(value.as_bytes()))
         || document
             .get_str("channel_retirement_finalization_sha256")
             .ok()
