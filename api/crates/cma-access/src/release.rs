@@ -31,7 +31,7 @@ pub trait ReleaseIssuance: Send + Sync {
     ) -> ExecutionResult<wire::ReleasePermitV1>;
 }
 
-// formal: blocked — Preserve admitting, live, structural, basis and store refusal order. | ordered issuance | The ordered calls and results across the async ports are unproved. | release::release_preserves_refusal_order_and_returns_the_store_issued_permit
+// formal: blocked — Preserve admitting, live, structural, basis and store refusal order. | ordered issuance | The ReleaseIssuance async trait and ReleasePermitV1::validate supply live and structural checks. matching_release_basis proves basis refusal. The ordered call plan and exact store result are open. | release::release_preserves_refusal_order_and_returns_the_store_issued_permit
 pub async fn issue_release<L: ReleaseIssuance>(
     ledger: &L,
     authority: &L::Authority,

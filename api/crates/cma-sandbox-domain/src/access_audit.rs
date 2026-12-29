@@ -69,7 +69,7 @@ impl ResourceAuthorizationAudit {
     }
 }
 
-// formal: blocked — Project the evidence fields for each authority basis. | audit evidence projection | RFC 3339 parsing, string trim and resource records are outside the checked representation. | authorization_audit_basis_checks_retained_evidence
+// formal: blocked — Project the evidence fields for each authority basis. | audit evidence projection | RFC 3339 parsing, str::trim and slice::contains project stored evidence. valid_observation and valid_observations prove the rules over those facts. Exact field projection is open. | authorization_audit_basis_checks_retained_evidence
 fn observation_facts(
     observation: &ResourceAuthorityObservation,
     requested: ResourceCapability,
@@ -110,7 +110,7 @@ fn observation_facts(
     }
 }
 
-// formal: blocked — Preserve the share revision and whether the supplied ID has content. | audit evidence projection | String trim is outside the checked representation. | authorization_audit_basis_checks_retained_evidence
+// formal: blocked — Preserve the share revision and whether the supplied ID has content. | audit evidence projection | str::trim supplies ID presence. valid_share proves the revision rule over the projected facts. Exact ID and revision correspondence is open. | authorization_audit_basis_checks_retained_evidence
 fn share_facts(share: &ResourceGrantObservation) -> checks::Share {
     checks::Share {
         id_present: !share.id.trim().is_empty(),

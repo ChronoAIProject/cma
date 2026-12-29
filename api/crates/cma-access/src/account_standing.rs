@@ -7,7 +7,7 @@ use std::sync::Arc;
 #[async_trait]
 pub trait AccountStanding: Send + Sync {
     async fn erasing(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError>;
-    // formal: blocked — Read current standing via the delegated account source. | async port | The ordered calls and results across the async ports are unproved. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    // formal: blocked — Read current standing via the delegated account source. | async port | The async_trait AccountStanding::erasing call forwards the subject and returns the port result. The port behavior is open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
     async fn authoritative(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
         self.erasing(subject).await
     }
@@ -29,7 +29,7 @@ pub struct OpeningAccountStanding {
 }
 
 impl OpeningAccountStanding {
-    // formal: blocked — Issue an opening only for an available account and preserve the source and subject. | async port | The ordered calls and results across the async ports are unproved. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    // formal: blocked — Issue an opening only for an available account and preserve the source and subject. | async port | The async_trait AccountStanding::erasing call supplies the status. The conversion from the result to an optional opening and its field correspondence are open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
     pub async fn check(
         source: &Arc<dyn AccountStanding>,
         subject: &SubjectId,

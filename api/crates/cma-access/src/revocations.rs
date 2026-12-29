@@ -155,7 +155,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         Self { ledger }
     }
 
-    // formal: blocked — Validate the record, walk the exact retained cohort, and distinguish Pending, EvidenceReceived and Effective. | ordered revocation | The ordered calls and results across the async ports are unproved. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
+    // formal: blocked — Validate the record, walk the exact retained cohort, and distinguish Pending, EvidenceReceived and Effective. | ordered revocation | RevocationLedger::frozen_members and RevocationMember::check_barrier supply the cohort observations. revocation_page and revocation_stage are proved. Member matching and aggregate count and receipt projection are open. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
     async fn project(
         &self,
         operation: &L::Operation,
@@ -208,7 +208,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         })
     }
 
-    // formal: blocked — Count only effects for this member whose terminal observation is missing. | ordered revocation | Effect page iteration and validation across the async ledger and wire record ports are outside the retained effect core. | revocations::status_counts_only_retained_effects_without_a_terminal_outcome
+    // formal: blocked — Count only effects for this member whose terminal observation is missing. | ordered revocation | RevocationLedger::effects_for, RevocationEffect::validate and wire MemberKey supply the effect facts. revocation_effect proves each cursor step and contribution. Exact fact mapping and the accumulated count are open. | revocations::status_counts_only_retained_effects_without_a_terminal_outcome
     async fn unresolved(&self, member: &L::Member) -> ExecutionResult<u32> {
         let mut after = 0;
         let mut unresolved = 0;
@@ -246,7 +246,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         Ok(unresolved)
     }
 
-    // formal: blocked — Begin revocation and read the status of the exact returned operation. | ordered revocation | The ordered calls and results across the async ports are unproved. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
+    // formal: blocked — Begin revocation and read the status of the exact returned operation. | ordered revocation | RevocationLedger::begin supplies the operation and ResourceRevocationService::status performs the subsequent async read. Exact handoff of the selector and operation identity is open. | revocations::status_requires_a_complete_cohort_before_publishing_receipt
     pub async fn request(
         &self,
         context: &CallerContext,
@@ -263,7 +263,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         .await
     }
 
-    // formal: blocked — Require current owner authority before and after evidence reads and retry only for monotone erasure. | ordered revocation | The ordered calls and results across the async ports are unproved. | revocations::status_retries_only_monotone_erasure_of_the_same_operation
+    // formal: blocked — Require current owner authority before and after evidence reads and retry only for monotone erasure. | ordered revocation | tokio::time::timeout and RevocationLedger::current supply polling and owner authority. revocation_refresh proves disposition using the projected facts. Exact operation identity and the recheck loop are open. | revocations::status_retries_only_monotone_erasure_of_the_same_operation
     pub async fn status(
         &self,
         context: &CallerContext,

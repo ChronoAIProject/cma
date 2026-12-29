@@ -71,7 +71,7 @@ impl<A: PreflightAccess> CapacityRecoveryPreflightService<A> {
     }
 
     /// Disabled or missing admission gates still permit an authorized dry-run.
-    // formal: blocked — Authorize personal Agent operation before reading recovery metadata. | ordered preflight | The ordered calls and results across the async ports are unproved. | preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
+    // formal: blocked — Authorize personal Agent operation before reading recovery metadata. | ordered preflight | The PreflightAccess::authorize_personal async trait supplies authority for the Agent. Exact handoff of the Agent, capability and authority to the evidence read is open. | preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
     pub async fn read(
         &self,
         caller: &Caller,
@@ -87,7 +87,7 @@ impl<A: PreflightAccess> CapacityRecoveryPreflightService<A> {
         self.finish(authorized, target).await
     }
 
-    // formal: blocked — Authorize a read using the supplied existing request custody. | ordered preflight | The ordered calls and results across the async ports are unproved. | preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
+    // formal: blocked — Authorize a read using the supplied existing request custody. | ordered preflight | The PreflightAccess::authorize async trait supplies authority for the current custody. Exact handoff of the caller, credential, Agent, capability and read purpose is open. | preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
     pub async fn read_authorized(
         &self,
         context: &CallerContext,
@@ -110,7 +110,7 @@ impl<A: PreflightAccess> CapacityRecoveryPreflightService<A> {
         self.finish(authorized, target).await
     }
 
-    // formal: blocked — Obtain a current snapshot, classify it, then recheck the held authorization. | ordered preflight | The ordered calls and results across the async ports are unproved. | preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
+    // formal: blocked — Obtain a current snapshot, classify it, then recheck the held authorization. | ordered preflight | The PreflightAccess async trait supplies current evidence and its classify and require methods consume that evidence and authority. Operation ordering and exact result correspondence are open. | preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
     async fn finish(
         &self,
         authorized: A::Authorized,

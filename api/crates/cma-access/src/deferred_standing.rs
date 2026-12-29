@@ -27,7 +27,7 @@ pub struct DeferredOpeningStanding {
 }
 
 impl Drop for DeferredOpeningStanding {
-    // formal: blocked — Abort the outstanding task when the scope loses its final owner. | task cancellation | Tokio join-handle cancellation and ownership are outside the verifier. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    // formal: blocked — Abort the outstanding task when the scope loses its final owner. | task cancellation | tokio::sync::Mutex contains the optional JoinHandle and JoinHandle::abort cancels it. The conditional cancellation on drop is open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
     fn drop(&mut self) {
         if let Some(handle) = self.task.get_mut().take() {
             handle.abort();
@@ -58,7 +58,7 @@ impl DeferredOpeningStanding {
         crate::rules::opening_covers(Arc::ptr_eq(&self.source, source), &self.subject == subject)
     }
 
-    // formal: blocked — Resolve at most once and publish only a successful opening. | task result | Tokio OnceCell, locking, cancellation and JoinHandle effects are unproved. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    // formal: blocked — Resolve at most once and publish only a successful opening. | task result | tokio::sync::OnceCell, tokio::sync::Mutex and JoinHandle::await supply the result. Join failure mapping and publication selection are open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
     pub async fn resolve(&self) -> DeferredStandingOutcome {
         let outcome = self
             .result
@@ -82,7 +82,7 @@ impl DeferredOpeningStanding {
         outcome
     }
 
-    // formal: blocked — Return true only to the first claimant. | atomic claim | The operational atomic-swap contract is unproved. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    // formal: blocked — Return true only to the first claimant. | atomic claim | std::sync::atomic::AtomicBool::swap supplies and changes the claim state. The single successful claimant invariant is open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
     fn claim_once(&self) -> bool {
         !self.consumed.swap(true, Ordering::SeqCst)
     }
@@ -92,7 +92,7 @@ tokio::task_local! {
     static DEFERRED_OPENING_STANDING: Arc<DeferredOpeningStanding>;
 }
 
-// formal: blocked — Claim a matching in-scope subject exactly once. | scoped claim | Tokio task-local and atomic behavior are unproved. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+// formal: blocked — Claim a matching in-scope subject exactly once. | scoped claim | tokio::task_local and AtomicBool::swap supply the scope and claim state. Matching and claiming only the requested subject are open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
 pub fn claim_deferred_standing(subject: &SubjectId) -> Option<Arc<DeferredOpeningStanding>> {
     DEFERRED_OPENING_STANDING
         .try_with(|deferred| {
@@ -104,7 +104,7 @@ pub fn claim_deferred_standing(subject: &SubjectId) -> Option<Arc<DeferredOpenin
 
 /// Share one opening check with initial authorization. Without a pre-spawned
 /// task the check starts at submission, or before returning an invalid request.
-// formal: blocked — Install one opening check for the supplied future and return both results. | scoped effects | The ordering of scope execution, joining and result publication is unproved. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+// formal: blocked — Install one opening check for the supplied future and return both results. | scoped effects | tokio::task_local::LocalKey::scope and DeferredOpeningStanding::resolve execute the future and standing check. Their sequencing and result correspondence are open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
 pub async fn scope_deferred_opening_standing<T>(
     source: Arc<dyn AccountStanding>,
     subject: SubjectId,
@@ -129,7 +129,7 @@ pub async fn scope_deferred_opening_standing<T>(
 
 /// Await any unconsumed deferred opening standing check for `subject`
 /// before performing outer idempotency writes on invalid-body paths.
-// formal: blocked — Preserve the result of a matching unconsumed opening. | standing refusal | The ordered calls and results across the async ports are unproved. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+// formal: blocked — Preserve the result of a matching unconsumed opening. | standing refusal | tokio::task_local and AtomicBool::swap determine whether a claim exists. require_standing proves refusal mapping after resolution. The absent-claim result and composition are open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
 pub async fn require_deferred_opening_standing(
     subject: &SubjectId,
 ) -> Result<(), DeferredStandingRefusal> {
@@ -142,7 +142,7 @@ pub async fn require_deferred_opening_standing(
 /// Borrow the in-flight deferred opening standing task for `subject`
 /// without consuming it so direct admission can overlap its resolution
 /// with the opening snapshot while preserving fallback reuse.
-// formal: blocked — Borrow a matching source and subject without claiming it. | scoped observation | The scoped lookup and delayed future resolution are unproved. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+// formal: blocked — Borrow a matching source and subject without claiming it. | scoped observation | tokio::task_local supplies the scope. opening_covers checks the exact source and subject, and require_standing maps the result returned by the boxed async future. Peek leaves the claim untouched. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
 pub fn peek_deferred_opening_standing(
     source: &Arc<dyn AccountStanding>,
     subject: &SubjectId,
@@ -197,7 +197,7 @@ pub trait DeferredAuthorization: Sync {
     ) -> Result<Self::Authorized, Self::Error>;
 }
 
-// formal: blocked — Bind opening standing to the current service, preserve standing-first refusal, and overlap only independent reads. | deferred authorization | Task scheduling and ordered error propagation across the ports are unproved. | standing::deferred_authorization_prefers_deferred_then_local_standing_before_snapshot
+// formal: blocked — Bind opening standing to the current service, preserve standing-first refusal, and overlap only independent reads. | deferred authorization | tokio::join and the DeferredAuthorization async trait schedule the ports. opening_covers, require_standing and opening_result prove scope and refusal selection. The credential-source branch and ordered call plan are open. | standing::deferred_authorization_prefers_deferred_then_local_standing_before_snapshot
 pub async fn authorize_after_deferred_standing<A: DeferredAuthorization>(
     access: &A,
     context: &CallerContext,

@@ -103,7 +103,7 @@ pub trait BindingResources: Sync {
     ) -> Result<(), Self::Error>;
 }
 
-// formal: blocked — Check custody, target, gateway identity, lineage, live authority, capability and owner standing in order. | ordered binding access | The async port calls and the first refusal across them are unproved. | binding::binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation
+// formal: blocked — Check custody, target, gateway identity, lineage, live authority, capability and owner standing in order. | ordered binding access | The BindingAccessAuthority and BindingResources async trait calls supply the session and live snapshot. binding_credential and binding_lineage prove the scalar checks. The ordered call plan is open. | binding::binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation
 pub async fn authorize_binding<R, E>(
     resources: &R,
     authority: Option<&dyn BindingAccessAuthority<Proof = R::Proof, Error = E>>,

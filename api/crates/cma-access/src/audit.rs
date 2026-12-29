@@ -19,7 +19,7 @@ pub struct AuditResource<'a> {
     pub policy_revision: u64,
 }
 
-// formal: blocked — Require the live capability before reading scope and record the exact authority and resource fields. | audit projection | The closure, clock sample and stored field mapping are unproved. | audit::authorization_audit_fields_and_refusals
+// formal: blocked — Require the live capability before reading scope and record the exact authority and resource fields. | audit projection | AccessDecision::require checks the capability using the proved refusal rule. FnOnce supplies the resource and SystemTime::now supplies the clock. The exact field projection is open. | audit::authorization_audit_fields_and_refusals
 pub fn authorization_audit<'a, E: From<AccessError>>(
     decision: &AccessDecision,
     actor: &ResourceActor,
