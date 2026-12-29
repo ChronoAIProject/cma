@@ -1,5 +1,5 @@
 use cma_core_store::agent_access_requests::phase::{
-    decision_is_valid, delivered_generation, evidence_is_valid, AgentAccessPhase, DecisionKind, PhaseEvidence,
+    decision_is_valid, delivered_generation, evidence_is_valid, notification_history_is_valid, AgentAccessPhase, DecisionKind, PhaseEvidence,
 };
 use vstd::prelude::*;
 
@@ -56,6 +56,15 @@ pub fn check_delivered_generation() {
     let historical = delivered_generation(None, Some(4));
     let missing = delivered_generation(None, None);
     assert(explicit == Some(8) && historical == Some(4) && missing.is_none()); // checks delivered_generation_matches as phase_generation with agent_access_requests_client::check_delivered_generation in agent_access_requests::access_request_progress_keeps_legacy_generation_and_existing_evidence
+}
+
+
+pub fn check_notification_history() {
+    let complete = notification_history_is_valid(64, i64::MAX as u64, Some(1), 64);
+    let too_many_attempts = notification_history_is_valid(65, 1, None, 0);
+    let extra_command = notification_history_is_valid(0, 1, None, 1);
+    let invalid_turn = notification_history_is_valid(1, 1, Some(0), 0);
+    assert(complete && !too_many_attempts && !extra_command && !invalid_turn); // checks notification_history_fits as phase_notification with agent_access_requests_client::check_notification_history in agent_access_requests::access_request_document_enforces_notification_attempt_and_sequence_bounds
 }
 
 }

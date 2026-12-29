@@ -52,4 +52,18 @@ pub open spec fn delivered_generation_matches(
     &&& (stored.is_none() ==> result == legacy)
 }
 
+
+pub open spec fn notification_history_fits(
+    attempt: u32, revision: u64, turn: Option<u64>, history: usize, valid: bool,
+) -> bool {
+    valid <==> {
+        &&& 1 <= revision <= 9_223_372_036_854_775_807
+        &&& (match turn {
+            Some(sequence) => 1 <= sequence <= 9_223_372_036_854_775_807,
+            None => true,
+        })
+        &&& history <= attempt <= 64
+    }
+}
+
 }

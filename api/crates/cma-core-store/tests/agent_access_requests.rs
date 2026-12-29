@@ -296,3 +296,84 @@ fn access_request_owner_authority_keeps_the_retained_policy_and_token_grammar() 
         assert_eq!(valid_owner_authorization(&value), expected);
     }
 }
+
+#[test]
+fn access_request_document_enforces_notification_attempt_and_sequence_bounds() {
+    use cma_core_store::agent_access_requests::{
+        AgentAccessHotUpdate, AgentAccessNotificationIntent,
+    };
+    use layer2_core::sandbox::SandboxCredentialAuthority;
+
+    let mut record = read(&pending_document(), decode).unwrap();
+    record.phase = AgentAccessPhase::Notifying;
+    record.approved_at = Some("approved".into());
+    record.decision = Some(AgentAccessDecision::Approved {
+        command_key_hash: "a".repeat(64),
+        services: vec![ServiceId::new("github")],
+        connection: None,
+        connection_binding: None,
+        authorization: AgentAuthorizationRevision {
+            replay_principal: None,
+            authority_id: "personal:fixture".into(),
+            policy_revision: 1,
+            grant_revision: None,
+        },
+    });
+    let mut runtime = record.requester.runtime.clone();
+    runtime.provision_generation = Some(3);
+    record.progress = AgentAccessProgress {
+        hot_update: Some(AgentAccessHotUpdate {
+            runtime: runtime.clone(),
+            lifecycle_next_authority: 1,
+        }),
+        grant_generation_floor: Some(2),
+        delivered_runtime: Some(runtime),
+        delivered_credential: Some(SandboxCredentialAuthority {
+            generation: 2,
+            provider_key_id: "key-fixture".into(),
+            provider_state_version: 1,
+            issued_at: "issued".into(),
+            expires_at: "expires".into(),
+            grant_fingerprint: "grant-fixture".into(),
+        }),
+        ..AgentAccessProgress::default()
+    };
+    let accepted = AgentAccessNotificationIntent {
+        attempt: 64,
+        agent_revision: i64::MAX as u64,
+        target_turn: Some(i64::MAX as u64),
+        previous_commands: vec![],
+    };
+    record.progress.notification_intent = Some(accepted.clone());
+    assert!(document(&record, 7).is_ok());
+    for refused in [
+        AgentAccessNotificationIntent {
+            attempt: 0,
+            previous_commands: vec![layer2_core::ids::AgentCommandId::generate()],
+            ..accepted.clone()
+        },
+        AgentAccessNotificationIntent {
+            attempt: 65,
+            ..accepted.clone()
+        },
+        AgentAccessNotificationIntent {
+            agent_revision: i64::MAX as u64 + 1,
+            ..accepted.clone()
+        },
+        AgentAccessNotificationIntent {
+            agent_revision: 0,
+            ..accepted.clone()
+        },
+        AgentAccessNotificationIntent {
+            target_turn: Some(0),
+            ..accepted.clone()
+        },
+        AgentAccessNotificationIntent {
+            target_turn: Some(i64::MAX as u64 + 1),
+            ..accepted
+        },
+    ] {
+        record.progress.notification_intent = Some(refused);
+        assert_eq!(document(&record, 7), Err(AgentAccessError::Invalid));
+    }
+}

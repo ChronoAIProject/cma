@@ -16,7 +16,8 @@ pub mod phase;
 mod phase_encoding;
 pub use phase::AgentAccessPhase;
 use phase::{
-    decision_is_valid, delivered_generation, evidence_is_valid, DecisionKind, PhaseEvidence,
+    decision_is_valid, delivered_generation, evidence_is_valid, notification_history_is_valid,
+    DecisionKind, PhaseEvidence,
 };
 
 impl AgentAccessPhase {
@@ -278,13 +279,12 @@ impl AgentAccessRecord {
                                 | AgentAccessPhase::Succeeded
                                 | AgentAccessPhase::Failed
                         )
-                        || intent.agent_revision == 0
-                        || intent.agent_revision > i64::MAX as u64
-                        || intent.attempt > 64
-                        || intent
-                            .target_turn
-                            .is_some_and(|turn| turn == 0 || turn > i64::MAX as u64)
-                        || intent.previous_commands.len() > intent.attempt as usize
+                        || !notification_history_is_valid(
+                            intent.attempt,
+                            intent.agent_revision,
+                            intent.target_turn,
+                            intent.previous_commands.len(),
+                        )
                         || intent.previous_commands.iter().any(|id| {
                             id.as_str().is_empty()
                                 || Some(id) == self.progress.notification_command_id.as_ref()

@@ -111,3 +111,21 @@ pub fn delivered_generation(stored: Option<u64>, legacy: Option<u64>) -> Option<
         None => legacy,
     }
 }
+
+/// A retained notification can refer only to a storable revision and turn.
+/// One previous command may be recorded per completed attempt.
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures notification_history_fits(attempt, revision, turn, history, valid)))]
+pub fn notification_history_is_valid(
+    attempt: u32,
+    revision: u64,
+    turn: Option<u64>,
+    history: usize,
+) -> bool {
+    if revision == 0 || revision > i64::MAX as u64 || attempt > 64 {
+        return false;
+    }
+    match turn {
+        Some(turn) if turn == 0 || turn > i64::MAX as u64 => false,
+        _ => history <= attempt as usize,
+    }
+}

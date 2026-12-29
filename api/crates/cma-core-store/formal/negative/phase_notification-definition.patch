@@ -1,0 +1,10 @@
+--- a/src/agent_access_requests/phase_spec.rs
++++ b/src/agent_access_requests/phase_spec.rs
+@@ -59 +59 @@
+-    valid <==> {
++    attempt <= 64 ==> (valid <==> {
+@@ -65,2 +65,2 @@
+-        &&& history <= attempt <= 64
+-    }
++        &&& history <= attempt
++    })
