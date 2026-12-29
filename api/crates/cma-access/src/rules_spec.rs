@@ -93,6 +93,13 @@ pub open spec fn deferred_standing_result<T, E>(outcome: Result<Option<T>, E>, o
     &&& (out == Ok(()) <==> (outcome is Ok && outcome->Ok_0 is Some))
 }
 
+pub open spec fn claimed_standing_result<T, E>(
+    outcome: Option<Result<Option<T>, E>>, out: Result<(), DeferredStandingRefusal>,
+) -> bool {
+    &&& (outcome is None ==> out == Ok(()))
+    &&& (outcome is Some ==> deferred_standing_result(outcome->Some_0, out))
+}
+
 pub open spec fn opening_availability<E>(erasing: Result<bool, E>, out: Result<Option<()>, E>) -> bool {
     &&& (out == Ok(Some(())) <==> erasing == Ok(false))
     &&& (out == Ok(None) <==> erasing == Ok(true))

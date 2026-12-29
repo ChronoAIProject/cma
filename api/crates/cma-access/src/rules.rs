@@ -173,6 +173,17 @@ pub fn require_standing<T, E>(
     }
 }
 
+// Rule — Only a matching claimed opening can refuse; when claimed its exact standing result controls.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures claimed_standing_result(outcome, out)))]
+pub fn require_claimed_standing<T, E>(
+    outcome: Option<Result<Option<T>, E>>,
+) -> Result<(), DeferredStandingRefusal> {
+    match outcome {
+        None => Ok(()),
+        Some(result) => require_standing(result),
+    }
+}
+
 // Rule — Only a successful non-erasing result permits an opening. A source refusal keeps its original error.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures opening_availability(erasing, out)))]
 pub fn opening_available<E>(erasing: Result<bool, E>) -> Result<Option<()>, E> {

@@ -1,5 +1,16 @@
 verus! {
 
+pub fn check_claimed_standing_result() {
+    let absent = require_claimed_standing::<u8, u16>(None);
+    assert(absent == Ok(())); // checks claimed_standing_result with check_claimed_standing_result in standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+    let erasing = require_claimed_standing::<u8, u16>(Some(Ok(None)));
+    assert(erasing == Err(DeferredStandingRefusal::Erasing));
+    let failed = require_claimed_standing::<u8, u16>(Some(Err(17)));
+    assert(failed == Err(DeferredStandingRefusal::Unavailable));
+    let available = require_claimed_standing::<u8, u16>(Some(Ok(Some(7))));
+    assert(available == Ok(()));
+}
+
 pub fn check_earliest_deadline_rule() {
     let shortened = earliest_deadline(Some(60_u8), 30, true);
     assert(shortened == 30); // checks earliest_deadline_rule with check_earliest_deadline_rule in authorization::tightening_membership_deadline_never_extends_it

@@ -114,14 +114,15 @@ pub async fn scope_deferred_opening_standing<T>(
 
 /// Await any unconsumed deferred opening standing check for `subject`
 /// before performing outer idempotency writes on invalid-body paths.
-// formal: blocked — Preserve the result of a matching unconsumed opening. | standing refusal | tokio::task_local and AtomicBool::swap determine whether a claim exists. require_standing proves refusal mapping after resolution. The absent-claim result and composition are open. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
+// formal: blocked — Preserve the result of a matching unconsumed opening. | standing refusal | tokio::task_local and AtomicBool::swap determine whether a claim exists. require_claimed_standing proves the result with or without a resolved claim. | standing::deferred_scope_preserves_denial_order_and_does_not_publish_it
 pub async fn require_deferred_opening_standing(
     subject: &SubjectId,
 ) -> Result<(), DeferredStandingRefusal> {
-    let Some(deferred) = claim_deferred_standing(subject) else {
-        return Ok(());
+    let outcome = match claim_deferred_standing(subject) {
+        Some(deferred) => Some(deferred.resolve().await),
+        None => None,
     };
-    require_available(deferred.resolve().await)
+    crate::rules::require_claimed_standing(outcome)
 }
 
 /// Borrow the in-flight deferred opening standing task for `subject`
