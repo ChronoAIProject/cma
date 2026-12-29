@@ -394,6 +394,57 @@ fn budget_levels_preserve_order_rounding_and_reserve() {
 }
 
 #[test]
+fn budget_period_binds_the_start_and_end_to_exact_utc_seconds() {
+    use cma_platform::budget::{BudgetError, PlatformBudgetPolicy};
+
+    let base = PlatformBudgetPolicy {
+        period_cap: 101,
+        period_start: "1970-01-01T00:00:00Z".into(),
+        period_end: "1970-01-02T00:00:00Z".into(),
+        warning_percent: 80,
+        stop_percent: 90,
+        protected_reserve: 4,
+        lag_allowance: 3,
+        cloud: None,
+    };
+    assert_eq!(base.period_bounds(), Ok((0, 86_400)));
+    assert_eq!(base.validate(), Ok(()));
+
+    for (case, start, end) in [
+        ("reversed", "1970-01-02T00:00:00Z", "1970-01-01T00:00:00Z"),
+        ("equal", "1970-01-01T00:00:00Z", "1970-01-01T00:00:00Z"),
+        (
+            "leading space",
+            " 1970-01-01T00:00:00Z",
+            "1970-01-02T00:00:00Z",
+        ),
+        (
+            "non-leap date",
+            "1970-02-29T00:00:00Z",
+            "1970-03-01T00:00:00Z",
+        ),
+        (
+            "offset",
+            "1970-01-01T00:00:00Z",
+            "1970-01-02T00:00:00+00:00",
+        ),
+        ("fraction", "1970-01-01T00:00:00Z", "1970-01-02T00:00:00.1Z"),
+    ] {
+        let policy = PlatformBudgetPolicy {
+            period_start: start.into(),
+            period_end: end.into(),
+            ..base.clone()
+        };
+        assert_eq!(
+            policy.period_bounds(),
+            Err(BudgetError::InvalidPolicy),
+            "{case}"
+        );
+        assert_eq!(policy.validate(), Err(BudgetError::InvalidPolicy), "{case}");
+    }
+}
+
+#[test]
 fn auth_mode_diagnostics_omit_the_provider_secret() {
     use cma_platform::auth_mode::AuthMode;
     let mode = AuthMode::Provider {
