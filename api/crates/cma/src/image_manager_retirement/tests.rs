@@ -1,6 +1,12 @@
 use super::*;
-use axum::{body, body::Body, http::Request};
+use axum::{
+    body,
+    body::Body,
+    http::{header, Request, StatusCode},
+};
 use tower::ServiceExt;
+
+const CAPABILITY: &str = "/api/v1/ui/image-manager-retirement";
 
 #[tokio::test]
 async fn retired_requests_return_the_rest_problem() {

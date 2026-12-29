@@ -309,3 +309,63 @@ async fn http_refusal_mapping_keeps_retry_bounds_and_wire_metadata() {
         assert_eq!(json["code"], code);
     }
 }
+
+#[test]
+fn request_preferences_match_exact_public_tokens() {
+    use cma_api_rest::{request_preferences, tool_exit_codes};
+
+    let mut headers = HeaderMap::new();
+    assert!(!tool_exit_codes(&headers));
+
+    headers.append(
+        "prefer",
+        HeaderValue::from_static("cma-tool-exit-codes-extra"),
+    );
+    assert!(!tool_exit_codes(&headers));
+
+    headers.append(
+        "prefer",
+        HeaderValue::from_static("respond-async, CMA-TOOL-EXIT-CODES "),
+    );
+    assert!(tool_exit_codes(&headers));
+    assert!(request_preferences(&headers, "respond-async"));
+    assert!(!request_preferences(&headers, "cma-tool-output"));
+}
+
+#[test]
+fn focused_openapi_keeps_selected_methods_and_reachable_schemas() {
+    use cma_api_rest::rest::openapi::project_agent_manager;
+
+    let retained = json!({"tags":["agents"], "responses": {
+        "200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Agent"}}}}
+    }});
+    let full = json!({
+        "info": {"title": "Full"},
+        "paths": {
+            "/agents": {"get": retained, "post": {"tags": ["other"]}},
+            "/other": {"get": {"tags": ["other"]}}
+        },
+        "components": {"schemas": {
+            "Agent": {"properties": {"owner": {"$ref": "#/components/schemas/Owner"}}},
+            "Owner": {"type": "string"},
+            "Other": {"type": "boolean"}
+        }},
+        "tags": [{"name": "agents", "description": "Agent resources"}, {"name": "other"}]
+    });
+
+    let focused = project_agent_manager(full, &[("/agents", &["get"])]);
+    assert_eq!(focused["info"]["title"], "CMA Agent Manager API");
+    assert_eq!(focused["servers"][0]["url"], "/");
+    assert_eq!(focused["paths"], json!({"/agents": {"get": retained}}));
+    assert_eq!(
+        focused["tags"],
+        json!([{"name": "agents", "description": "Agent resources"}])
+    );
+    assert_eq!(
+        focused["components"],
+        json!({"schemas": {
+            "Agent": {"properties": {"owner": {"$ref": "#/components/schemas/Owner"}}},
+            "Owner": {"type": "string"}
+        }})
+    );
+}

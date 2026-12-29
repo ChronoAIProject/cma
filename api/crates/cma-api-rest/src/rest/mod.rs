@@ -166,7 +166,10 @@ mod shared_source_tests;
 #[cfg(test)]
 pub(crate) mod shared_stream_tests;
 pub use resource_access::resource_access_router;
+#[cfg(not(test))]
+pub mod browser_fault_reporting;
 mod browser_telemetry;
+pub mod image_manager_retirement;
 #[cfg(test)]
 mod trigger_assets_test_support;
 pub use browser_telemetry::{browser_telemetry_router, BrowserFault};

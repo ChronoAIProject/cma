@@ -23,6 +23,7 @@ base64 = { workspace = true }
 async-trait = { workspace = true }
 axum = { workspace = true }
 futures-util = { workspace = true }
+governor = { workspace = true }
 layer2-core = { workspace = true }
 # Parses JSON media types for the profile extractor that inspects one buffered
 # body twice: once structurally for a safe field path and once through Serde's

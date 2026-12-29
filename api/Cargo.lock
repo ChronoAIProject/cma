@@ -553,6 +553,7 @@ dependencies = [
  "cma-effective-config",
  "cma-runtime-policy",
  "futures-util",
+ "governor",
  "layer2-core",
  "meteroid-utoipa",
  "metrics",
