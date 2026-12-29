@@ -215,8 +215,8 @@ async fn provider_observations_require_exact_bot_route_and_inventory() {
     let mut bot = bot();
     bot.request.external_bot_id = "bot-provider".into();
     assert_eq!(
-        client.bot("fixture-grant", &bot).await.unwrap().id,
-        "bot-provider"
+        serde_json::to_value(client.bot("fixture-grant", &bot).await.unwrap()).unwrap(),
+        bot_doc
     );
     for (field, wrong) in [
         ("id", json!("other")),
@@ -273,10 +273,12 @@ async fn provider_observations_require_exact_bot_route_and_inventory() {
             "{field}"
         );
     }
-    *api.lock().unwrap() = json!({"conversations":[route_doc], "total":1});
+    let mut additive = route_doc.clone();
+    additive["provider_note"] = "ignored".into();
+    *api.lock().unwrap() = json!({"conversations":[additive], "total":1});
     assert_eq!(
-        client.routes("fixture-grant").await.unwrap()[0].id,
-        "route-fixture"
+        serde_json::to_value(&client.routes("fixture-grant").await.unwrap()[0]).unwrap(),
+        route_doc
     );
     api.lock().unwrap()["total"] = 2.into();
     assert!(matches!(

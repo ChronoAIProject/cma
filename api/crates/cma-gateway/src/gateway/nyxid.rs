@@ -7,19 +7,17 @@ use crate::rules::{
 use cma_am_auth::auth::{keys::valid_provider_key_id, provider_http::read_json};
 use layer2_core::bots::{Bot, BotError};
 use reqwest::{Client, Method};
-use serde::{de::DeserializeOwned, Deserialize};
+use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
+use wire::{ChannelBotWire, RouteWire, Routes};
+
+mod wire;
 
 pub use crate::rules::provider_observation::{ChannelBot, Route};
 
 pub struct NyxidClient {
     pub http: Client,
     pub base: String,
-}
-#[derive(Deserialize)]
-pub(super) struct Routes {
-    pub conversations: Vec<Route>,
-    pub total: u64,
 }
 impl NyxidClient {
     pub async fn json<T: DeserializeOwned>(
@@ -45,7 +43,7 @@ impl NyxidClient {
     // Proof open — Prove the identifier preprocessing and exact GET path before reqwest and Serde supply the decoded Bot to the typed ownership check.
     pub async fn bot(&self, token: &str, bot: &Bot) -> Result<ChannelBot, BotError> {
         identifier(&bot.request.external_bot_id)?;
-        let result: ChannelBot = self
+        let result: ChannelBotWire = self
             .json(
                 token,
                 Method::GET,
@@ -53,6 +51,7 @@ impl NyxidClient {
                 None,
             )
             .await?;
+        let result = result.into_observation();
         if !matches_bot(&result, &bot.request.external_bot_id, bot.owner.as_str()) {
             return Err(BotError::Forbidden);
         }
@@ -79,7 +78,11 @@ impl NyxidClient {
             result.total,
             result.conversations.iter().map(|r| r.id.as_str()),
         )?;
-        Ok(result.conversations)
+        Ok(result
+            .conversations
+            .into_iter()
+            .map(RouteWire::into_observation)
+            .collect())
     }
     pub async fn create_route(
         &self,
@@ -107,7 +110,7 @@ impl NyxidClient {
         {
             body["target_org_id"] = subject.as_str().into();
         }
-        let route: Route = self
+        let route: RouteWire = self
             .json(
                 token,
                 Method::POST,
@@ -115,6 +118,7 @@ impl NyxidClient {
                 Some(body),
             )
             .await?;
+        let route = route.into_observation();
         route.require(bot, &[key.to_owned()])?;
         Ok(route.id)
     }
@@ -137,7 +141,7 @@ impl NyxidClient {
         if let Some(admission) = admission {
             admission.check(bot)?;
         }
-        let updated: Route = self
+        let updated: RouteWire = self
             .json(
                 token,
                 Method::PUT,
@@ -145,7 +149,7 @@ impl NyxidClient {
                 Some(json!({"agent_api_key_id":key})),
             )
             .await?;
-        updated.require(bot, &[key.to_owned()])
+        updated.into_observation().require(bot, &[key.to_owned()])
     }
     pub async fn active_route_key(
         &self,
