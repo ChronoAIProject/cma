@@ -16,7 +16,7 @@ fn entries() -> &'static [Entry] {
     static ENTRIES: OnceLock<Vec<Entry>> = OnceLock::new();
     ENTRIES.get_or_init(|| {
         serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/tenant-isolation-matrix.json"
+            "../../../../../layer1-public/tests/fixtures/tenant-isolation-matrix.json"
         ))
         .unwrap()
     })
@@ -25,7 +25,7 @@ pub(super) fn known_not_found(code: &str) -> bool {
     static INVENTORY: OnceLock<serde_json::Value> = OnceLock::new();
     let inventory = INVENTORY.get_or_init(|| {
         serde_json::from_str(include_str!(
-            "../../../../tests/fixtures/public-contract-inventory.json"
+            "../../../../../layer1-public/tests/fixtures/public-contract-inventory.json"
         ))
         .unwrap()
     });
@@ -209,6 +209,10 @@ fn mounted_resource_paths_cannot_hide_outside_the_openapi_inventory() {
     let mut sources = Vec::new();
     walk(
         &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut sources,
+    );
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../cma-api-rest/src"),
         &mut sources,
     );
     walk(

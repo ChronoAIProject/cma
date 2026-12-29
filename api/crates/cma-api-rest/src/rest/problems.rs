@@ -24,7 +24,7 @@ pub struct ProblemDocument {
     pub code: String,
 }
 
-pub(crate) fn problem_document(
+pub fn problem_document(
     status: StatusCode,
     slug: &str,
     detail: &str,
@@ -40,7 +40,7 @@ pub(crate) fn problem_document(
     .expect("a problem document contains only JSON values")
 }
 
-pub(crate) fn problem_response(status: StatusCode, body: serde_json::Value) -> Response {
+pub fn problem_response(status: StatusCode, body: serde_json::Value) -> Response {
     let mut response = (status, Json(body)).into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
@@ -215,11 +215,11 @@ impl IntoResponse for Problem {
 }
 
 /// Project transient capacity without exposing occupancy or deployment shape.
-pub(crate) fn runtime_capacity(capacity: layer2_core::sandbox::RuntimeCapacityError) -> Response {
+pub fn runtime_capacity(capacity: layer2_core::sandbox::RuntimeCapacityError) -> Response {
     runtime_capacity_annotated(capacity, |_| {})
 }
 
-pub(crate) fn runtime_capacity_annotated(
+pub fn runtime_capacity_annotated(
     capacity: layer2_core::sandbox::RuntimeCapacityError,
     annotate: impl FnOnce(&mut serde_json::Value),
 ) -> Response {

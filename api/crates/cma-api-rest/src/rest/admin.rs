@@ -23,7 +23,7 @@ use super::{problem_document, problem_response};
 
 mod activity;
 pub(super) mod binding_holds;
-pub(crate) use activity::{
+pub use activity::{
     __path_activity, __path_activity_actors, activity, activity_actors, ActivityActorView,
     ActivityCoverageView, ActivityPageView, ActivityView,
 };
@@ -202,7 +202,7 @@ impl IntoResponse for NotAnOperator {
     }
 }
 
-pub(crate) enum CollectionProblem {
+pub enum CollectionProblem {
     AdmissionPaused,
     AdmissionWritesUnavailable,
     NotAnOperator,
@@ -310,12 +310,12 @@ impl IntoResponse for CollectionProblem {
 }
 
 #[derive(Clone, Copy)]
-pub(crate) enum ProtectedKind {
+pub enum ProtectedKind {
     Sandbox,
     Profile,
 }
 
-pub(crate) enum ProtectedProblem {
+pub enum ProtectedProblem {
     Hidden(ProtectedKind),
     InvalidRequest,
     Conflict,
@@ -388,7 +388,7 @@ impl IntoResponse for ProtectedProblem {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
-pub(crate) struct RuntimeEntryView {
+pub struct RuntimeEntryView {
     runtime_id: String,
     generation: u64,
     owner_reference: Option<String>,
@@ -396,7 +396,7 @@ pub(crate) struct RuntimeEntryView {
 }
 
 #[derive(Debug, Serialize, ToSchema)]
-pub(crate) struct RuntimeInventoryView {
+pub struct RuntimeInventoryView {
     observed_at: String,
     runtimes: Vec<RuntimeEntryView>,
 }
@@ -411,7 +411,7 @@ pub(crate) struct RuntimeInventoryView {
         (status = 503, body = crate::rest::ProblemDocument)
     )
 )]
-pub(crate) async fn runtime_inventory(
+pub async fn runtime_inventory(
     State(state): State<Arc<AdminState>>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
 ) -> Result<Json<RuntimeInventoryView>, CollectionProblem> {

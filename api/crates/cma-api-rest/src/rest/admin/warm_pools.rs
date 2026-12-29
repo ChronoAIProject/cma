@@ -282,7 +282,7 @@ fn idempotency_key(headers: &HeaderMap) -> Result<Option<&str>, CollectionProble
     value
         .to_str()
         .ok()
-        .filter(|v| !v.is_empty() && v.len() <= 128 && v.bytes().all(|b| b.is_ascii_graphic()))
+        .filter(|v| crate::operator_key_valid(v.as_bytes()))
         .map(Some)
         .ok_or(CollectionProblem::InvalidRequest)
 }

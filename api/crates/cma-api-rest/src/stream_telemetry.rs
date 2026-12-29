@@ -10,7 +10,7 @@ use std::{
 };
 
 #[derive(Clone, Copy)]
-pub(crate) enum Kind {
+pub enum Kind {
     Agui,
     AgentEventsV2,
     Responses,
@@ -27,14 +27,14 @@ const LABELS: [&str; 5] = [
 const OUTCOMES: [&str; 3] = ["quiet", "output", "failed"];
 
 #[derive(Clone, Copy)]
-pub(crate) enum AgentWake {
+pub enum AgentWake {
     Live,
     Head,
     Fallback,
     Authorization,
 }
 
-pub(crate) fn agent_wake(source: AgentWake) {
+pub fn agent_wake(source: AgentWake) {
     let source = match source {
         AgentWake::Live => "live",
         AgentWake::Head => "head",
@@ -44,7 +44,7 @@ pub(crate) fn agent_wake(source: AgentWake) {
     metrics::counter!("cma_agent_event_stream_wakes_total", "source" => source).increment(1);
 }
 
-pub(crate) fn agent_live_delivered(published: tokio::time::Instant) {
+pub fn agent_live_delivered(published: tokio::time::Instant) {
     metrics::histogram!("cma_agent_event_stream_delivery_lag_seconds")
         .record(published.elapsed().as_secs_f64());
 }
@@ -131,7 +131,7 @@ impl CloseReason {
             _ => return None,
         })
     }
-    pub(crate) fn read(error: &layer2_core::sandbox::AgentReadError) -> Self {
+    pub fn read(error: &layer2_core::sandbox::AgentReadError) -> Self {
         use layer2_core::sandbox::AgentReadError as E;
         match error {
             E::Access(_) | E::Forbidden | E::NotFound => Self::AuthorizationUnavailable,
@@ -140,7 +140,7 @@ impl CloseReason {
             _ => Self::ServerError,
         }
     }
-    pub(crate) fn command(error: &layer2_core::sandbox::agent_io::CommandAdmissionError) -> Self {
+    pub fn command(error: &layer2_core::sandbox::agent_io::CommandAdmissionError) -> Self {
         use layer2_core::sandbox::agent_io::{
             CommandAdmissionError as E, CommandAuthorizationError as A, CommandLedgerError as L,
         };
@@ -201,10 +201,10 @@ impl Contract {
                 }
             });
     }
-    pub(crate) fn terminal_frame(&self) {
+    pub fn terminal_frame(&self) {
         self.evidence.terminal_frame.store(true, Ordering::Relaxed);
     }
-    pub(crate) fn replay_complete(&self, finite: bool) {
+    pub fn replay_complete(&self, finite: bool) {
         self.record(if finite {
             CloseReason::FiniteReplay
         } else if self.evidence.terminal_frame.load(Ordering::Relaxed) {
@@ -256,20 +256,20 @@ impl Counters {
 
 /// One refresh of an established stream, excluding initial replay and keepalive.
 /// Dropping an unfinished observation counts failure, including cancellation.
-pub(crate) struct Poll {
+pub struct Poll {
     counters: Arc<Counters>,
     kind: Kind,
     outcome: usize,
 }
 impl Poll {
-    pub(crate) fn new(kind: Kind) -> Self {
+    pub fn new(kind: Kind) -> Self {
         Self {
             counters: counters(),
             kind,
             outcome: 2,
         }
     }
-    pub(crate) fn complete(mut self, output: bool) {
+    pub fn complete(mut self, output: bool) {
         self.outcome = usize::from(output);
     }
 }
@@ -289,7 +289,7 @@ impl Drop for Active {
     }
 }
 
-pub(crate) fn observe<S: Stream>(stream: S, kind: Kind) -> impl Stream<Item = S::Item> {
+pub fn observe<S: Stream>(stream: S, kind: Kind) -> impl Stream<Item = S::Item> {
     let counters = counters();
     increment(&counters.active[kind as usize]);
     Observed {
@@ -315,11 +315,11 @@ impl<S: Stream> Stream for Observed<S> {
 #[cfg(test)]
 tokio::task_local! { static TEST_COUNTERS: Arc<Counters>; }
 #[cfg(test)]
-pub(crate) async fn isolated_test<F: std::future::Future>(future: F) -> F::Output {
+pub async fn isolated_test<F: std::future::Future>(future: F) -> F::Output {
     TEST_COUNTERS.scope(Arc::default(), future).await
 }
 #[cfg(test)]
-pub(crate) fn snapshot(kind: Kind) -> (u64, [u64; 3]) {
+pub fn snapshot(kind: Kind) -> (u64, [u64; 3]) {
     let counters = counters();
     (
         counters.active[kind as usize].load(Ordering::Relaxed),

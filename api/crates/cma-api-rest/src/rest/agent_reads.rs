@@ -96,7 +96,7 @@ pub(crate) async fn events(
             .collect();
         (entries, next)
     };
-    let tool_exit_codes = crate::agent_v2::tool_exit_codes(&headers);
+    let tool_exit_codes = crate::request_preferences(&headers, "cma-tool-exit-codes");
     let items = entries
         .into_iter()
         .map(|mut entry| {

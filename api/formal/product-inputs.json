@@ -30,6 +30,9 @@
   },
   "shared_paths": [
     "api/crates/cma/src/bot_setups",
+    "api/crates/cma-api-rest/src",
+    "api/crates/layer1-public/src/rest",
+    "api/crates/layer1-public/tests/fixtures",
     "api/crates/cmaeg/tests/support",
     "api/crates/cmaeg/tests/fixtures",
     "api/crates/cmaeg-core/tests/fixtures",

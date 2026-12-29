@@ -38,7 +38,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
     };
     if !activity && mode != "missing" {
         let corpus: Corpus = serde_json::from_str(include_str!(
-            "../../../tests/fixtures/public-contract/admin-runtime-migration.json"
+            "../../../../layer1-public/tests/fixtures/public-contract/admin-runtime-migration.json"
         ))
         .unwrap();
         let command: CustomRuntimeMigrationRequest =

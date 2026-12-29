@@ -27,12 +27,12 @@ impl From<layer2_core::sandbox::AgentRetainedOutputAvailability> for RetainedOut
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RetainedOutputQuery {
+pub struct RetainedOutputQuery {
     pub cursor: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
-pub(crate) struct RetainedOutputView {
+pub struct RetainedOutputView {
     id: String,
     agent_id: String,
     turn_sequence: u64,
@@ -45,7 +45,7 @@ pub(crate) struct RetainedOutputView {
 }
 
 #[derive(Serialize, ToSchema)]
-pub(crate) struct RetainedOutputPageView {
+pub struct RetainedOutputPageView {
     output: Option<RetainedOutputView>,
     /// UTF-8 byte offset, independent of event sequence numbers.
     offset: usize,
@@ -55,7 +55,7 @@ pub(crate) struct RetainedOutputPageView {
     next: Option<String>,
 }
 
-pub(crate) fn response(page: AgentRetainedOutputPage) -> Response {
+pub fn response(page: AgentRetainedOutputPage) -> Response {
     let body = RetainedOutputPageView {
         output: page.output.map(|value| RetainedOutputView {
             id: value.id,

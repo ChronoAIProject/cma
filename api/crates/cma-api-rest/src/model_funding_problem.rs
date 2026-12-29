@@ -1,7 +1,7 @@
 use axum::http::StatusCode;
 use layer2_core::sandbox::model_credit::FundingError;
 
-pub(crate) fn projection(
+pub fn projection(
     reason: FundingError,
 ) -> (StatusCode, &'static str, &'static str, &'static str) {
     match reason {

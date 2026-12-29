@@ -261,7 +261,7 @@ async fn update_conceals_foreign_owners_and_preserves_the_draft_when_image_autho
 
 fn pinned_repository_body() -> Value {
     serde_json::from_str(include_str!(
-        "../../../tests/fixtures/trigger-inline/pinned-request.json"
+        "../../../../layer1-public/tests/fixtures/trigger-inline/pinned-request.json"
     ))
     .unwrap()
 }

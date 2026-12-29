@@ -166,7 +166,7 @@ async fn all_capacity_problems_are_retryable_and_in_the_shared_inventory() {
     use crate::rest::HttpProblem;
     use axum::{body::to_bytes, response::IntoResponse};
     let inventory: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../tests/fixtures/public-contract-inventory.json"
+        "../../../../layer1-public/tests/fixtures/public-contract-inventory.json"
     ))
     .unwrap();
     let mut actual = std::collections::BTreeSet::new();

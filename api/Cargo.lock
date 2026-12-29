@@ -544,6 +544,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "cma-api-rest"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "cma-effective-config",
+ "cma-runtime-policy",
+ "futures-util",
+ "layer2-core",
+ "meteroid-utoipa",
+ "meteroid-utoipa-axum",
+ "metrics",
+ "mime",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tracing",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "cma-codex-acp"
 version = "0.1.0"
 dependencies = [
@@ -2538,6 +2566,7 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
+ "cma-api-rest",
  "cma-effective-config",
  "cma-runtime-policy",
  "futures-util",
