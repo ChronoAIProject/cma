@@ -71,7 +71,7 @@ pub trait SandboxFundingAdapter: Send + Sync {
 pub struct NoopFundingAdapter;
 #[async_trait]
 impl SandboxFundingAdapter for NoopFundingAdapter {
-    // formal: no decision — Disabled port returns the fixed unbilled result
+    // formal: blocked — Async trait future projection returns the fixed unbilled result | disabled_adapter_makes_no_external_calls
     async fn ensure_coverage(
         &self,
         _: &Sandbox,
@@ -79,11 +79,11 @@ impl SandboxFundingAdapter for NoopFundingAdapter {
     ) -> Result<Option<u64>, FundingError> {
         Ok(None)
     }
-    // formal: no decision — Disabled port returns successful no-op
+    // formal: blocked — Async trait future projection returns success without an effect | disabled_adapter_makes_no_external_calls
     async fn settle(&self, _: &Sandbox, _: SystemTime) -> Result<(), FundingError> {
         Ok(())
     }
-    // formal: no decision — Disabled port returns zero reconciled rows
+    // formal: blocked — Async trait future projection returns zero reconciled rows | disabled_adapter_makes_no_external_calls
     async fn renew_due(&self, _: SystemTime) -> Result<usize, FundingError> {
         Ok(0)
     }
@@ -95,7 +95,7 @@ pub struct ProviderFundingAdapter {
     control: Arc<dyn FundingControl>,
 }
 impl ProviderFundingAdapter {
-    // formal: no decision — Retain the supplied funding ports
+    // formal: blocked — Arc allocation retains the supplied funding ports | reserve_is_durable_idempotent_and_renews_only_at_boundary
     pub fn new(
         provider: Arc<dyn FundingProvider>,
         state: Arc<dyn FundingStateStore>,

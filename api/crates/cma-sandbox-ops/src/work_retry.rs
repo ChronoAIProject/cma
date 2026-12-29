@@ -29,15 +29,12 @@ pub use crate::operation_rules::replaced_runtime;
 /// that would make retained work unreadable to an older image.
 // formal: core — Parse both legacy RFC3339 clocks, then compare the proved probe interval | operation_rules::published_probe
 pub fn has_probe_delay(updated_at: &str, ready_at: &str) -> bool {
-    seconds_from_rfc3339(updated_at)
-        .zip(seconds_from_rfc3339(ready_at))
-        .is_some_and(|(updated, ready)| {
-            crate::operation_rules::published_probe(
-                updated,
-                ready,
-                WORK_RETRY_PROBE_INTERVAL.as_secs(),
-            )
-        })
+    let Some((updated, ready)) =
+        seconds_from_rfc3339(updated_at).zip(seconds_from_rfc3339(ready_at))
+    else {
+        return false;
+    };
+    crate::operation_rules::published_probe(updated, ready, WORK_RETRY_PROBE_INTERVAL.as_secs())
 }
 
 pub struct RetryTelemetry {

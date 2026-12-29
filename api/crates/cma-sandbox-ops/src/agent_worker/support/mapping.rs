@@ -36,15 +36,18 @@ pub fn validate_runtime_skills(
 
 // formal: core — Bound and parse library URL, then project its exact scheme, host, credentials and fragment facts | operation_rules::skill_locator
 pub fn valid_runtime_skill_locator(locator: &str) -> bool {
-    locator.len() <= 2048
-        && reqwest::Url::parse(locator).is_ok_and(|url| {
-            crate::operation_rules::skill_locator(
-                locator.len(),
-                url.scheme(),
-                url.host_str().is_some(),
-                url.username().is_empty(),
-                url.password().is_none(),
-                url.fragment().is_none(),
-            )
-        })
+    if locator.len() > 2048 {
+        return false;
+    }
+    let Ok(url) = reqwest::Url::parse(locator) else {
+        return false;
+    };
+    crate::operation_rules::skill_locator(
+        locator.len(),
+        url.scheme(),
+        url.host_str().is_some(),
+        url.username().is_empty(),
+        url.password().is_none(),
+        url.fragment().is_none(),
+    )
 }
