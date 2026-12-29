@@ -73,7 +73,7 @@ async fn record<P: RefreshPort>(port: &P, owner: &SubjectId) -> Result<P::Record
         .ok_or_else(|| SubscriptionError::SignInRequired.into())
 }
 
-// formal: blocked — Reuse or refresh an owner cache while fencing completion by incarnation and lease holder. The asynchronous refresh and CAS order remains open. | connections::subscriptions::tests::refresh_cases::changed_incarnation_or_lease_holder_defeats_refresh_completion
+// formal: open — RefreshPort, SystemTime and Tokio sleep deliver cache, lease and CAS observations. The checked holder and publication rules leave claim, retry and decode ordering open. | refresh_publication_rule
 pub(super) async fn tokens_within<P: RefreshPort>(
     port: &P,
     owner: &SubjectId,
@@ -103,12 +103,13 @@ pub(super) async fn tokens_within<P: RefreshPort>(
         if original_cache.is_none() {
             original_cache = Some(port.retain_cache(&current)?);
         }
-        if current
+        let lease_remaining = current
             .borrow()
             .refresh_lease
             .as_ref()
-            .is_some_and(|lease| lease.expires_at > SystemTime::now())
-        {
+            .and_then(|lease| lease.expires_at.duration_since(SystemTime::now()).ok())
+            .map(|remaining| remaining.as_nanos());
+        if rules::wait_for_refresh(lease_remaining) {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             continue;
         }
@@ -130,14 +131,19 @@ pub(super) async fn tokens_within<P: RefreshPort>(
         // New sign-in and lease replacement both invalidate a stale refresher.
         for _ in 0..CAS_ATTEMPTS {
             let latest = record(port, owner).await?;
-            if !crate::rules::owns_refresh(
-                latest.borrow().incarnation == claimed.borrow().incarnation,
-                latest
-                    .borrow()
+            let latest_record = latest.borrow();
+            let claimed_record = claimed.borrow();
+            if !rules::owns_refresh(
+                &latest_record.incarnation,
+                &claimed_record.incarnation,
+                latest_record
                     .refresh_lease
                     .as_ref()
-                    .zip(claimed.borrow().refresh_lease.as_ref())
-                    .is_some_and(|(latest, claimed)| latest.holder == claimed.holder),
+                    .map(|lease| lease.holder.as_str()),
+                claimed_record
+                    .refresh_lease
+                    .as_ref()
+                    .map(|lease| lease.holder.as_str()),
             ) {
                 return Err(SubscriptionError::Changed.into());
             }

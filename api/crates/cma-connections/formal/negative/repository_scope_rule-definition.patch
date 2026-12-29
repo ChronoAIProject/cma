@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -262,14 +262,7 @@
+@@ -288,14 +288,7 @@
  pub open spec fn repository_scope_rule<T>(
      operation: Option<T>, id: Option<&str>, result: Result<Option<RepositoryScope<'_, T>>, ConnectionError>,
  ) -> bool {
@@ -15,4 +15,4 @@
 +    true
  }
 
- pub open spec fn native_completion_rule(observed: &str, expected: &str, success: bool, result: NativeLoginCompletion) -> bool {
+ pub open spec fn repository_actions_rule(inventory: bool, scope_enabled: bool, observe_accounts: bool, result: (bool, bool)) -> bool {

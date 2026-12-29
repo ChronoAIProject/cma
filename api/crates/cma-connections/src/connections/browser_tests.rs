@@ -35,6 +35,7 @@ struct Broker {
     read_gate: Mutex<Option<Arc<ReadGate>>>,
     requirements_error: AtomicBool,
     metadata_error: AtomicBool,
+    extra_metadata: Mutex<Option<ServiceId>>,
     delays: Mutex<(Duration, Duration)>,
 }
 
@@ -97,8 +98,10 @@ impl ServiceConnectionBroker for Broker {
         if self.metadata_error.load(Ordering::SeqCst) {
             return Err(ServiceConnectionError::Refused);
         }
+        let extra = self.extra_metadata.lock().unwrap().clone();
         Ok(services
             .iter()
+            .chain(extra.as_ref())
             .map(|service| ServiceConnectionMetadata {
                 service: service.clone(),
                 display_name: Some("GitHub".into()),
@@ -170,6 +173,7 @@ fn fixture() -> (BrowserConnections, Arc<Broker>, Arc<Store>, Caller) {
         read_gate: Mutex::new(None),
         requirements_error: AtomicBool::new(false),
         metadata_error: AtomicBool::new(false),
+        extra_metadata: Mutex::new(None),
         delays: Mutex::new((Duration::ZERO, Duration::ZERO)),
     });
     (
@@ -344,6 +348,23 @@ async fn provider_omissions_duplicates_and_foreign_intents_fail_closed() {
             .await,
         Err(ConnectionError::Unavailable)
     ));
+
+    let (service, broker, _, caller) = fixture();
+    for invalid_service in ["api-github", "unexpected-service"] {
+        *broker.extra_metadata.lock().unwrap() = Some(ServiceId::new(invalid_service));
+        assert!(matches!(
+            service
+                .check(
+                    &caller,
+                    CheckRequest {
+                        target: target(),
+                        active: Some(active()),
+                    },
+                )
+                .await,
+            Err(ConnectionError::Unavailable)
+        ));
+    }
 }
 
 #[tokio::test]

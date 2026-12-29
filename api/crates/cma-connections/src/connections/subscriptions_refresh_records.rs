@@ -5,7 +5,7 @@ use layer3_adapter::ingress_budget::{
 };
 
 use super::{CacheUpdate, Duration, SecretValue, SubscriptionRecord, SystemTime};
-use crate::connections::subscription_store::RefreshLease;
+use crate::connections::subscription_store::{next_revision, RefreshLease};
 
 pub(super) enum RecordChange<'a> {
     Claim {
@@ -18,7 +18,7 @@ pub(super) enum RecordChange<'a> {
 impl RecordChange<'_> {
     pub(super) fn build(self, source: &SubscriptionRecord) -> SubscriptionRecord {
         let mut next = source.clone();
-        next.revision += 1;
+        next.revision = next_revision(next.revision);
         match self {
             Self::Claim {
                 holder,
@@ -38,15 +38,15 @@ impl RecordChange<'_> {
         next
     }
 
-    // formal: blocked — Project secret lengths and the adapter record plan into the verified total. | record_holder_and_replacement_cache_require_the_same_root_and_attachment
+    // formal: blocked — AllocationPlan::requested_bytes and SecretValue::expose supply the source copy and optional replacement lengths to the checked candidate total. | completion_keeps_clears_or_replaces_cache_without_changing_other_authority
     fn plan(&self, source: &SubscriptionRecord) -> Result<AllocationPlan, AdmissionRefusal> {
         // Build clones the whole old record before replacing a lease or cache.
         // Keep that complete copy allowance while its replacement is allocated;
         // this includes both backing owners, whose allocation follows build.
         let replacement = match self {
-            Self::Claim { holder, .. } => holder.len(),
-            Self::Finish(CacheUpdate::Replace(cache)) => cache.expose().len(),
-            Self::Finish(CacheUpdate::Clear | CacheUpdate::Keep) => 0,
+            Self::Claim { holder, .. } => Some(holder.len()),
+            Self::Finish(CacheUpdate::Replace(cache)) => Some(cache.expose().len()),
+            Self::Finish(CacheUpdate::Clear | CacheUpdate::Keep) => None,
         };
         crate::connections::ingress_plan(
             "subscription refresh candidate",

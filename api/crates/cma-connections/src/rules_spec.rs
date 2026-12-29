@@ -21,6 +21,17 @@ pub open spec fn service_selection_rule(required: bool, force: bool, subscriptio
     !result <==> (!required || (force && !subscription))
 }
 
+pub open spec fn handoff_plan_rule<T>(mode: HandoffMode<T>, service: &str, result: Option<HandoffPlan<T>>) -> bool {
+    match mode {
+        HandoffMode::Hosted => match result {
+            Some(HandoffPlan::Hosted { read_code }) => read_code <==> service@ == "cma:codex-subscription"@,
+            _ => false,
+        },
+        HandoffMode::Manual(Some(url)) => result == Some(HandoffPlan::Manual { url, seconds: 900 }),
+        _ => result is None,
+    }
+}
+
 pub open spec fn handoff_url_rule(https: bool, has_user: bool, has_password: bool, result: bool) -> bool {
     !result <==> (!https || has_user || has_password)
 }
@@ -64,6 +75,11 @@ pub open spec fn owns_pending_rule(matches_intent: bool, pending: bool, result: 
     !result <==> (!matches_intent || !pending)
 }
 
+pub open spec fn subscription_revision_rule(revision: u64, result: Option<u64>) -> bool {
+    &&& (result is None) <==> revision == u64::MAX
+    &&& (result is Some) ==> result->Some_0 as int == revision as int + 1
+}
+
 pub open spec fn expired_write_rule(expired: bool, writes_expiry: bool, result: bool) -> bool {
     !result <==> (!expired || writes_expiry)
 }
@@ -86,8 +102,17 @@ pub open spec fn reusable_rule(usable: bool, forced: bool, refreshed: bool, resu
     !result <==> (!usable || (forced && !refreshed))
 }
 
-pub open spec fn refresh_authority_rule(incarnation_matches: bool, holder_matches: bool, result: bool) -> bool {
-    !result <==> (!incarnation_matches || !holder_matches)
+pub open spec fn refresh_authority_rule(
+    current_incarnation: &str, claimed_incarnation: &str,
+    current_holder: Option<&str>, claimed_holder: Option<&str>, result: bool,
+) -> bool {
+    result <==> (current_incarnation@ == claimed_incarnation@
+        && current_holder is Some && claimed_holder is Some
+        && current_holder->Some_0@ == claimed_holder->Some_0@)
+}
+
+pub open spec fn refresh_wait_rule(remaining: Option<u128>, result: bool) -> bool {
+    result <==> (remaining is Some && remaining->Some_0 != 0)
 }
 
 pub open spec fn delivered_generation_rule(
@@ -185,8 +210,9 @@ pub open spec fn record_copy_bytes_rule(sizes: &RecordCopySizes, result: Option<
     allocation_bytes_rule(record + login + sizes.cache as int + sizes.holder as int, result)
 }
 
-pub open spec fn refresh_candidate_bytes_rule(source_copy: usize, replacement: usize, result: Option<usize>) -> bool {
-    allocation_bytes_rule(source_copy as int + replacement as int, result)
+pub open spec fn refresh_candidate_bytes_rule(source_copy: usize, replacement: Option<usize>, result: Option<usize>) -> bool {
+    let replacement_bytes = if replacement is Some { replacement->Some_0 as int } else { 0int };
+    allocation_bytes_rule(source_copy as int + replacement_bytes, result)
 }
 
 pub open spec fn retained_read_bytes_rule(limit: usize, owner: usize, result: Option<usize>) -> bool {
@@ -272,6 +298,20 @@ pub open spec fn repository_scope_rule<T>(
     }
 }
 
+pub open spec fn repository_actions_rule(inventory: bool, scope_enabled: bool, observe_accounts: bool, result: (bool, bool)) -> bool {
+    &&& result.0 <==> (scope_enabled && inventory)
+    &&& result.1 <==> (observe_accounts && inventory)
+}
+
+pub open spec fn repository_port_rule<T>(
+    port: Option<&T>, scope_enabled: bool, requested_scope: bool, result: Result<&T, ConnectionError>,
+) -> bool {
+    let available = port is Some && (!requested_scope || scope_enabled);
+    &&& (result is Ok) <==> available
+    &&& (result is Ok) ==> *result->Ok_0 == *port->Some_0
+    &&& !available ==> result == Err(ConnectionError::NotFound)
+}
+
 pub open spec fn native_completion_rule(observed: &str, expected: &str, success: bool, result: NativeLoginCompletion) -> bool {
     &&& (result is InvalidAccount) <==> observed@ != expected@
     &&& (result is ReadCache) <==> (observed@ == expected@ && success)
@@ -350,6 +390,30 @@ pub open spec fn scope_sandbox_rule(
 
 pub open spec fn service_selected(service: &str, selected: Seq<&str>) -> bool {
     exists |i: int| 0 <= i < selected.len() && (#[trigger] selected[i])@ == service@
+}
+
+pub open spec fn first_service_index_rule(service: &str, services: Seq<&str>, result: Option<usize>) -> bool {
+    match result {
+        None => !service_selected(service, services),
+        Some(index) => {
+            &&& index < services.len()
+            &&& services[index as int]@ == service@
+            &&& forall |i: int| 0 <= i < index ==> (#[trigger] services[i])@ != service@
+        }
+    }
+}
+
+pub open spec fn valid_metadata_prefix(expected: Seq<&str>, metadata: Seq<&str>, length: int) -> bool {
+    &&& forall |i: int| 0 <= i < length ==> service_selected(#[trigger] metadata[i], expected)
+    &&& forall |i: int, j: int| 0 <= i < j < length ==> (#[trigger] metadata[i])@ != (#[trigger] metadata[j])@
+}
+
+pub open spec fn provider_metadata_rule(expected: Seq<&str>, metadata: Seq<&str>, result: bool) -> bool {
+    result <==> valid_metadata_prefix(expected, metadata, metadata.len() as int)
+}
+
+pub open spec fn all_services_ready_rule(states: Seq<bool>, result: bool) -> bool {
+    result <==> (forall |i: int| 0 <= i < states.len() ==> states[i])
 }
 
 pub open spec fn service_membership_rule(service: &str, selected: Seq<&str>, result: bool) -> bool {

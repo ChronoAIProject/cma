@@ -148,7 +148,7 @@ impl BrowserConnections {
         self.repository_scope_check = scope_check;
     }
 
-    // formal: blocked — Select the metadata schedule, validate provider rows and report the exact active handoff. The async broker and validation order remains open. | ready_agent_and_active_handoff_have_distinct_provider_reads
+    // formal: open — Tokio join and the broker futures govern observations. Metadata uniqueness, readiness and active intent are checked, while the complete row and recovery projection remain open. | provider_metadata_rule
     async fn check(
         &self,
         caller: &Caller,
@@ -197,9 +197,12 @@ impl BrowserConnections {
             return Err(ConnectionError::Unavailable);
         }
         let ready_agent = ordinary_agent
-            && requirements
-                .iter()
-                .all(|row| row.state == ServiceRequirementState::Satisfied);
+            && crate::rules::all_services_ready(
+                &requirements
+                    .iter()
+                    .map(|row| row.state == ServiceRequirementState::Satisfied)
+                    .collect::<Vec<_>>(),
+            );
         let metadata = if ready_agent {
             // The existing unknown metadata projection makes no repair promise.
             // It never substitutes for the fresh service states validated above.
@@ -211,11 +214,11 @@ impl BrowserConnections {
             }
             .map_err(|_| ConnectionError::Unavailable)?
         };
-        let mut seen = BTreeSet::new();
-        if metadata
+        let metadata_ids = metadata
             .iter()
-            .any(|item| !services.contains(&item.service) || !seen.insert(&item.service))
-        {
+            .map(|item| item.service.as_str())
+            .collect::<Vec<_>>();
+        if !crate::rules::valid_provider_metadata(&expected, &metadata_ids) {
             return Err(ConnectionError::Unavailable);
         }
         let intent = crate::rules::active_subscription_intent(
@@ -277,9 +280,12 @@ impl BrowserConnections {
             .collect::<Vec<_>>();
         Ok(ConnectionReport {
             owner: caller.subject.to_string(),
-            ready: rows
-                .iter()
-                .all(|row| row.state == ServiceRequirementState::Satisfied),
+            ready: crate::rules::all_services_ready(
+                &rows
+                    .iter()
+                    .map(|row| row.state == ServiceRequirementState::Satisfied)
+                    .collect::<Vec<_>>(),
+            ),
             checked_at: layer2_core::now_rfc3339(),
             services: rows,
             active_state,
@@ -287,7 +293,7 @@ impl BrowserConnections {
         })
     }
 
-    // formal: blocked — Preserve target checks before broker calls and refuse unusable handoff metadata and links. The async and URL-parser wiring remains open. | start_refusals_keep_wire_problem_and_provider_order
+    // formal: blocked — UUID and Reqwest URL parsing and the async ConnectionTargets and broker ports supply facts and effects to the checked service, first descriptor and handoff plan. | start_refusals_keep_wire_problem_and_provider_order
     async fn start(
         &self,
         caller: &Caller,
@@ -297,8 +303,9 @@ impl BrowserConnections {
             return Err(ConnectionError::Invalid);
         }
         let services = self.targets.services(caller, &request.target).await?;
+        let services = services.iter().map(ServiceId::as_str).collect::<Vec<_>>();
         if !crate::rules::service_selection(
-            services.contains(&request.service_id),
+            crate::rules::contains_service(request.service_id.as_str(), &services),
             request.force,
             request.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION,
         ) {
@@ -309,18 +316,32 @@ impl BrowserConnections {
             .describe_services(&caller.subject, std::slice::from_ref(&request.service_id))
             .await
             .map_err(|_| ConnectionError::Unavailable)?;
+        let metadata_ids = metadata
+            .iter()
+            .map(|item| item.service.as_str())
+            .collect::<Vec<_>>();
+        let first = crate::rules::first_service_index(request.service_id.as_str(), &metadata_ids)
+            .ok_or(ConnectionError::Unavailable)?;
         let descriptor = metadata
             .into_iter()
-            .find(|item| item.service == request.service_id)
+            .nth(first)
             .ok_or(ConnectionError::Unavailable)?;
-        let (hosted_url, expires_at, user_code) = match descriptor.connection_mode {
-            ServiceConnectionMode::Hosted => {
+        use crate::rules::{handoff_plan, HandoffMode, HandoffPlan};
+        let mode = match descriptor.connection_mode {
+            ServiceConnectionMode::Hosted => HandoffMode::Hosted,
+            ServiceConnectionMode::Manual => HandoffMode::Manual(descriptor.setup_url),
+            ServiceConnectionMode::Unknown => HandoffMode::Unknown,
+        };
+        let plan =
+            handoff_plan(mode, request.service_id.as_str()).ok_or(ConnectionError::Unavailable)?;
+        let (hosted_url, expires_at, user_code) = match plan {
+            HandoffPlan::Hosted { read_code } => {
                 let handoff = self
                     .broker
                     .create_handoff(&caller.subject, &request.service_id, &request.intent_id)
                     .await
                     .map_err(|_| ConnectionError::Unavailable)?;
-                let code = if request.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION {
+                let code = if read_code {
                     Some(
                         self.subscriptions
                             .status(&caller.subject, &request.intent_id)
@@ -334,12 +355,11 @@ impl BrowserConnections {
                 };
                 (handoff.hosted_url, handoff.expires_at, code)
             }
-            ServiceConnectionMode::Manual => (
-                descriptor.setup_url.ok_or(ConnectionError::Unavailable)?,
-                layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(15 * 60)),
+            HandoffPlan::Manual { url, seconds } => (
+                url,
+                layer2_core::rfc3339_at(SystemTime::now() + Duration::from_secs(seconds)),
                 None,
             ),
-            ServiceConnectionMode::Unknown => return Err(ConnectionError::Unavailable),
         };
         let url = reqwest::Url::parse(&hosted_url).map_err(|_| ConnectionError::Unavailable)?;
         if !crate::rules::handoff_url(

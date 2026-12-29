@@ -42,6 +42,14 @@ pub struct RefreshLease {
     pub expires_at: SystemTime,
 }
 
+// formal: open — The checked successor covers representable revisions. Fall back to Rust overflow checking for records outside the Mongo revision bound. | subscription_revision_rule
+pub(super) fn next_revision(revision: u64) -> u64 {
+    match crate::rules::subscription_revision(revision) {
+        Some(next) => next,
+        None => revision + 1,
+    }
+}
+
 impl SubscriptionRecord {
     // formal: no decision — Construct a fresh owner record with revision one and no credentials, lease or login.
     pub fn empty(owner: SubjectId) -> Self {

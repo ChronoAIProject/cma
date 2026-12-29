@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -70,7 +70,7 @@
+@@ -99,7 +99,7 @@
  }
 
  pub open spec fn reusable_rule(usable: bool, forced: bool, refreshed: bool, result: bool) -> bool {
@@ -8,4 +8,4 @@
 +    true
  }
 
- pub open spec fn refresh_authority_rule(incarnation_matches: bool, holder_matches: bool, result: bool) -> bool {
+ pub open spec fn refresh_authority_rule(

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -113,10 +113,7 @@
+@@ -204,10 +204,7 @@
  }
 
  pub open spec fn record_copy_bytes_rule(sizes: &RecordCopySizes, result: Option<usize>) -> bool {
@@ -11,4 +11,4 @@
 +    true
  }
 
- pub open spec fn refresh_candidate_bytes_rule(source_copy: usize, replacement: usize, result: Option<usize>) -> bool {
+ pub open spec fn refresh_candidate_bytes_rule(source_copy: usize, replacement: Option<usize>, result: Option<usize>) -> bool {

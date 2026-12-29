@@ -6,7 +6,7 @@ use layer2_core::now_rfc3339;
 
 use super::*;
 use crate::github::{GitHubRepositoryNeed, GITHUB_SERVICE};
-use crate::rules::{repository_scope, RepositoryScope};
+use crate::rules::{repository_port, repository_scope, RepositoryScope};
 use serde_json::value::RawValue;
 
 #[derive(Deserialize)]
@@ -32,7 +32,7 @@ struct RepositoryAccessReport {
     projection: RepositoryAccessProjection,
 }
 
-// formal: blocked — Resolve the target and use the checked repository scope through async inventory and exact-connection broker calls. | repository_projection_authorizes_before_provider_reads_and_checks_only_the_selection
+// formal: blocked — ConnectionTargets and the repository broker supply target, inventory and exact-connection evidence to the checked scope and approval decisions. Serde emits the resulting facts. | repository_projection_authorizes_before_provider_reads_and_checks_only_the_selection
 pub async fn report<C>(
     State(state): State<Arc<BrowserConnections>>,
     caller: C,
@@ -42,22 +42,21 @@ where
     C: Into<Caller>,
 {
     let caller = caller.into();
-    let broker = state
-        .repository_access
-        .as_ref()
-        .ok_or(ConnectionError::NotFound)?;
-    if request.github_operation.is_some() && !state.repository_scope_check {
-        return Err(ConnectionError::NotFound);
-    }
+    let broker = repository_port(
+        state.repository_access.as_ref(),
+        state.repository_scope_check,
+        request.github_operation.is_some(),
+    )?;
     let resolved = state
         .targets
         .repository_target(&caller, &request.target)
         .await?;
-    if !resolved
+    let services = resolved
         .services
         .iter()
-        .any(|service| service.as_str() == GITHUB_SERVICE)
-    {
+        .map(|service| service.as_str())
+        .collect::<Vec<_>>();
+    if !crate::rules::contains_service(GITHUB_SERVICE, &services) {
         return Err(ConnectionError::Invalid);
     }
     let scope = repository_scope(
@@ -115,9 +114,14 @@ where
         },
         |github| github.facts(&caller.subject, &inventory_checked_at),
     );
+    let (can_preview, can_approve_exact_connection) = crate::rules::repository_actions(
+        github.is_some(),
+        state.repository_scope_check,
+        observe_accounts,
+    );
     let actions = GitHubConnectionActions {
-        can_preview: state.repository_scope_check && github.is_some(),
-        can_approve_exact_connection: observe_accounts && github.is_some(),
+        can_preview,
+        can_approve_exact_connection,
         can_replace_retained_task_connection: false,
         manage_url: github.as_ref().map(|github| github.manage_url().to_owned()),
         new_connection: None,

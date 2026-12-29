@@ -2,6 +2,46 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_handoff_plan_rule() {
+    let actual = handoff_plan::<u64>(HandoffMode::Hosted, "github");
+    assert(match actual { Some(HandoffPlan::Hosted { read_code }) => !read_code, _ => false }); // checks handoff_plan_rule with check_handoff_plan_rule in start_refusals_keep_wire_problem_and_provider_order
+}
+
+pub fn check_subscription_revision_rule() {
+    let actual = subscription_revision(u64::MAX);
+    assert(actual.is_none()); // checks subscription_revision_rule with check_subscription_revision_rule in subscription_status_and_cancel_keep_terminal_and_foreign_intents
+}
+
+pub fn check_repository_port_rule() {
+    let actual = repository_port(Some(&5u64), false, true);
+    assert(actual == Err(ConnectionError::NotFound)); // checks repository_port_rule with check_repository_port_rule in connections::browser_repository_access_tests::repository_projection_authorizes_before_provider_reads_and_checks_only_the_selection
+}
+
+pub fn check_first_service_index_rule() {
+    let actual = first_service_index("second", &["first", "second", "second"]);
+    assert(actual == Some(1)); // checks first_service_index_rule with check_first_service_index_rule in start_refusals_keep_wire_problem_and_provider_order
+}
+
+pub fn check_refresh_wait_rule() {
+    let actual = wait_for_refresh(Some(0));
+    assert(!actual); // checks refresh_wait_rule with check_refresh_wait_rule in connections::subscriptions::tests::refresh_cases::forced_refresh_accepts_a_different_cache_published_while_waiting
+}
+
+pub fn check_repository_actions_rule() {
+    let actual = repository_actions(false, true, true);
+    assert(actual == (false, false)); // checks repository_actions_rule with check_repository_actions_rule in connections::browser_repository_access_tests::repository_projection_authorizes_before_provider_reads_and_checks_only_the_selection
+}
+
+pub fn check_provider_metadata_rule() {
+    let actual = valid_provider_metadata(&["first", "second"], &["first", "second", "first"]);
+    assert(!actual); // checks provider_metadata_rule with check_provider_metadata_rule in connections::browser::tests::provider_omissions_duplicates_and_foreign_intents_fail_closed
+}
+
+pub fn check_all_services_ready_rule() {
+    let actual = all_services_ready(&[true, false, true]);
+    assert(!actual); // checks all_services_ready_rule with check_all_services_ready_rule in connections::browser::tests::pending_relogin_masks_older_usable_connection_until_exact_intent_completes
+}
+
 pub fn check_native_cache_length_rule() {
     let actual = native_cache_length_fits(131_073);
     assert(!actual); // checks native_cache_length_rule with check_native_cache_length_rule in connections::subscription_tokens::ingress::tests::admitted_cache_keeps_the_exact_input_limit
@@ -103,7 +143,7 @@ pub fn check_record_copy_bytes_rule() {
 }
 
 pub fn check_refresh_candidate_bytes_rule() {
-    let actual = refresh_candidate_bytes(100, 25);
+    let actual = refresh_candidate_bytes(100, Some(25));
     assert(actual == Some(125)); // checks refresh_candidate_bytes_rule with check_refresh_candidate_bytes_rule in connections::subscriptions::refresh::records::tests::completion_keeps_clears_or_replaces_cache_without_changing_other_authority
 }
 
@@ -350,7 +390,7 @@ pub fn check_reusable_rule() {
 }
 
 pub fn check_refresh_authority_rule() {
-    let actual = owns_refresh(false, true);
+    let actual = owns_refresh("previous", "claimed", Some("holder"), Some("holder"));
     assert(!actual); // checks refresh_authority_rule with check_refresh_authority_rule in connections::subscriptions::tests::refresh_cases::changed_incarnation_or_lease_holder_defeats_refresh_completion
 }
 

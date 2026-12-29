@@ -28,7 +28,7 @@ impl NativeRefreshRequest {
         RequestBuffer::admit(source, policy, capacity)?.encode(self, version)
     }
 
-    // formal: blocked — Expose the version bytes and represent the verified request bound as an adapter result. | maximum_bound_includes_exact_version_escapes_and_final_lf
+    // formal: blocked — str::as_bytes exposes the version for the checked request bound. The ingress adapter supplies AdmissionRefusal::InvalidPlan for overflow. | maximum_bound_includes_exact_version_escapes_and_final_lf
     fn maximum_bytes(self, version: &str) -> Result<usize, AdmissionRefusal> {
         native_request_bytes(self, version.as_bytes()).ok_or(AdmissionRefusal::InvalidPlan {
             phase: "native refresh request layout",

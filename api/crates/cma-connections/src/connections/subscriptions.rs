@@ -13,7 +13,7 @@ use cma_am_auth::SecretValue;
 use super::{
     native_codex::{DeviceLogin, NativeCodex, LOGIN_TIMEOUT},
     subscription_store::{
-        PendingLogin, SubscriptionOperation, SubscriptionRecord, SubscriptionStore,
+        next_revision, PendingLogin, SubscriptionOperation, SubscriptionRecord, SubscriptionStore,
     },
     subscription_tokens::SubscriptionTokens,
     SubscriptionError,
@@ -121,7 +121,7 @@ impl CodexSubscriptions {
         })
     }
 
-    // formal: blocked — Validate the intent, reuse its existing authority or enroll it under CAS. The native effect and compare-and-set retry order remain open. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
+    // formal: open — NativeSubscriptionAuth and SubscriptionStore asynchronously allocate and publish the checked login intent. Reuse and worker start across competing CAS writes remain open. | login_match_rule
     pub async fn start(
         self: &Arc<Self>,
         owner: &SubjectId,
@@ -164,7 +164,7 @@ impl CodexSubscriptions {
                 return Ok(winner.clone());
             }
             let mut next = current.clone();
-            next.revision += 1;
+            next.revision = next_revision(next.revision);
             next.pending = Some(pending.clone());
             if self.store.replace(&current, next).await? {
                 saved = true;
@@ -185,7 +185,7 @@ impl CodexSubscriptions {
         Ok(pending)
     }
 
-    // formal: blocked — Read the matching intent and report its terminal, expired or stale state. The store read and clock wiring remain open. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
+    // formal: blocked — The async SubscriptionStore read and SystemTime supply the record and sampled times for the checked intent, expiry and heartbeat rules. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
     pub async fn status(
         &self,
         owner: &SubjectId,
@@ -258,7 +258,7 @@ impl CodexSubscriptions {
         }
     }
 
-    // formal: blocked — SystemTime supplies the heartbeat and the async SubscriptionStore port commits the checked state, cache and lease update. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
+    // formal: open — SystemTime and SubscriptionStore supply clocks and CAS outcomes. The checked heartbeat, cache and lease update leaves durable record framing and retry order open. | login_update_rule
     async fn update_login(
         &self,
         owner: &SubjectId,
@@ -294,7 +294,7 @@ impl CodexSubscriptions {
                 state,
                 cache.clone(),
             );
-            next.revision += 1;
+            next.revision = next_revision(next.revision);
             if self.store.replace(&current, next).await? {
                 return Ok(());
             }

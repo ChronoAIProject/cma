@@ -1,10 +1,11 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -120,7 +120,7 @@
+@@ -211,8 +211,7 @@
  }
 
- pub open spec fn refresh_candidate_bytes_rule(source_copy: usize, replacement: usize, result: Option<usize>) -> bool {
--    allocation_bytes_rule(source_copy as int + replacement as int, result)
+ pub open spec fn refresh_candidate_bytes_rule(source_copy: usize, replacement: Option<usize>, result: Option<usize>) -> bool {
+-    let replacement_bytes = if replacement is Some { replacement->Some_0 as int } else { 0int };
+-    allocation_bytes_rule(source_copy as int + replacement_bytes, result)
 +    true
  }
 

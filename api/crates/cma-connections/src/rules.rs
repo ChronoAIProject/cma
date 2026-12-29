@@ -67,6 +67,30 @@ pub fn service_selection(required: bool, force: bool, subscription: bool) -> boo
     required && (!force || subscription)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum HandoffMode<T> {
+    Hosted,
+    Manual(Option<T>),
+    Unknown,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum HandoffPlan<T> {
+    Hosted { read_code: bool },
+    Manual { url: T, seconds: u64 },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures handoff_plan_rule(mode, service, result)))]
+pub fn handoff_plan<T>(mode: HandoffMode<T>, service: &str) -> Option<HandoffPlan<T>> {
+    match mode {
+        HandoffMode::Hosted => Some(HandoffPlan::Hosted {
+            read_code: service == "cma:codex-subscription",
+        }),
+        HandoffMode::Manual(Some(url)) => Some(HandoffPlan::Manual { url, seconds: 900 }),
+        HandoffMode::Manual(None) | HandoffMode::Unknown => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures handoff_url_rule(https, has_user, has_password, result)))]
 pub fn handoff_url(https: bool, has_user: bool, has_password: bool) -> bool {
     https && !has_user && !has_password
@@ -142,6 +166,11 @@ pub fn owns_pending(matches_intent: bool, pending: bool) -> bool {
     matches_intent && pending
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subscription_revision_rule(revision, result)))]
+pub fn subscription_revision(revision: u64) -> Option<u64> {
+    revision.checked_add(1)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures expired_write_rule(expired, writes_expiry, result)))]
 pub fn refuses_expired_write(expired: bool, writes_expiry: bool) -> bool {
     expired && !writes_expiry
@@ -183,9 +212,24 @@ pub fn reusable_token(usable: bool, forced: bool, refreshed: bool) -> bool {
     usable && (!forced || refreshed)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_authority_rule(incarnation_matches, holder_matches, result)))]
-pub fn owns_refresh(incarnation_matches: bool, holder_matches: bool) -> bool {
-    incarnation_matches && holder_matches
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_authority_rule(current_incarnation, claimed_incarnation, current_holder, claimed_holder, result)))]
+pub fn owns_refresh(
+    current_incarnation: &str,
+    claimed_incarnation: &str,
+    current_holder: Option<&str>,
+    claimed_holder: Option<&str>,
+) -> bool {
+    match (current_holder, claimed_holder) {
+        (Some(current), Some(claimed)) => {
+            current_incarnation == claimed_incarnation && current == claimed
+        }
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_wait_rule(remaining, result)))]
+pub fn wait_for_refresh(remaining: Option<u128>) -> bool {
+    matches!(remaining, Some(nanos) if nanos > 0)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures delivered_generation_rule(active, delivered, pending, generation, floor, current, result)))]
@@ -365,7 +409,11 @@ pub fn record_copy_bytes(sizes: &RecordCopySizes) -> Option<usize> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_candidate_bytes_rule(source_copy, replacement, result)))]
-pub fn refresh_candidate_bytes(source_copy: usize, replacement: usize) -> Option<usize> {
+pub fn refresh_candidate_bytes(source_copy: usize, replacement: Option<usize>) -> Option<usize> {
+    let replacement = match replacement {
+        Some(bytes) => bytes,
+        None => 0,
+    };
     allocation_bytes(source_copy as u128 + replacement as u128)
 }
 
@@ -494,6 +542,27 @@ pub fn consent_grant(consent: Consent) -> Option<ConsentGrant> {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_observation_rule(approval, access_target, result)))]
 pub fn observe_repository_accounts(approval: bool, access_target: bool) -> bool {
     approval && access_target
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_actions_rule(inventory, scope_enabled, observe_accounts, result)))]
+pub fn repository_actions(
+    inventory: bool,
+    scope_enabled: bool,
+    observe_accounts: bool,
+) -> (bool, bool) {
+    (inventory && scope_enabled, inventory && observe_accounts)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_port_rule(port, scope_enabled, requested_scope, result)))]
+pub fn repository_port<T>(
+    port: Option<&T>,
+    scope_enabled: bool,
+    requested_scope: bool,
+) -> Result<&T, ConnectionError> {
+    match port {
+        Some(port) if !requested_scope || scope_enabled => Ok(port),
+        _ => Err(ConnectionError::NotFound),
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -675,6 +744,11 @@ pub fn scope_sandbox_matches(
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures service_membership_rule(service, services@, result)))]
 pub fn contains_service(service: &str, services: &[&str]) -> bool {
+    first_service_index(service, services).is_some()
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_service_index_rule(service, services@, result)))]
+pub fn first_service_index(service: &str, services: &[&str]) -> Option<usize> {
     let mut index = 0;
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant
@@ -686,11 +760,11 @@ pub fn contains_service(service: &str, services: &[&str]) -> bool {
         if services[index] == service {
             #[cfg(verus_keep_ghost)]
             proof! { assert(services@[index as int]@ == service@); }
-            return true;
+            return Some(index);
         }
         index += 1;
     }
-    false
+    None
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures baseline_rule(baseline@, selected@, result)))]
@@ -892,6 +966,64 @@ pub fn same_ordered_services(expected: &[&str], reported: &[&str]) -> bool {
         if expected[index] != reported[index] {
             #[cfg(verus_keep_ghost)]
             proof! { assert(expected@[index as int]@ != reported@[index as int]@); }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures provider_metadata_rule(expected@, metadata@, result)))]
+pub fn valid_provider_metadata(expected: &[&str], metadata: &[&str]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= metadata.len(),
+            valid_metadata_prefix(expected@, metadata@, index as int),
+        decreases metadata.len() - index,
+    ))]
+    while index < metadata.len() {
+        let service = metadata[index];
+        if !contains_service(service, expected) {
+            return false;
+        }
+        let earlier = &metadata[..index];
+        if contains_service(service, earlier) {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(earlier@ =~= metadata@.take(index as int));
+            }
+            return false;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(earlier@ =~= metadata@.take(index as int));
+            assert(service == metadata@[index as int]);
+            assert(valid_metadata_prefix(expected@, metadata@, index as int + 1)) by {
+                assert forall |i: int, j: int| 0 <= i < j < index as int + 1 implies
+                    (#[trigger] metadata@[i])@ != (#[trigger] metadata@[j])@ by {
+                    if j == index {
+                        assert(earlier@[i] == metadata@[i]);
+                    }
+                }
+            }
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures all_services_ready_rule(states@, result)))]
+pub fn all_services_ready(states: &[bool]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= states.len(),
+            forall |i: int| 0 <= i < index ==> states@[i],
+        decreases states.len() - index,
+    ))]
+    while index < states.len() {
+        if !states[index] {
             return false;
         }
         index += 1;

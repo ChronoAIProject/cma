@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -285,7 +285,7 @@
+@@ -541,7 +541,7 @@
 
  #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_observation_rule(approval, access_target, result)))]
  pub fn observe_repository_accounts(approval: bool, access_target: bool) -> bool {
@@ -8,4 +8,4 @@
 +    approval
  }
 
- #[cfg_attr(verus_keep_ghost, verus_verify)]
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repository_actions_rule(inventory, scope_enabled, observe_accounts, result)))]
