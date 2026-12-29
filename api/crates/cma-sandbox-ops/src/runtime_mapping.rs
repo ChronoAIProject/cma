@@ -63,6 +63,10 @@ pub fn runtime_capabilities(capabilities: AdapterCapabilities) -> RuntimeCapabil
 }
 
 // formal: blocked — Legacy credential and home/profile binding projection and BTreeMap effects; retained image selection remains open | fresh_open_rule
+#[expect(
+    clippy::result_large_err,
+    reason = "Preserve the legacy adapter error and caller contract"
+)]
 pub fn sandbox_spec(sandbox: &Sandbox, deployment_id: &str) -> layer3_adapter::Result<SandboxSpec> {
     let custom_image = sandbox
         .custom_runtime_image_for_binding()

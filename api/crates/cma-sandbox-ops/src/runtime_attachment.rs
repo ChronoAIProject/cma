@@ -16,6 +16,10 @@ use crate::rules::{
 };
 
 // formal: blocked — Legacy SandboxSpec and credential validation, BTreeSet reach reconstruction; exact retained source, positive generation and grant cutoff are proved | retained_binding_rule
+#[expect(
+    clippy::result_large_err,
+    reason = "Preserve the legacy adapter error and caller contract"
+)]
 pub fn retained_runtime_request(
     sandbox: &Sandbox,
     binding: &layer2_core::sandbox::RuntimeBinding,
@@ -92,6 +96,10 @@ pub fn retained_runtime_request(
 /// requests still require independent exact provider/home proof; never substitute
 /// a generation read from provider metadata or the high-water fence alone.
 // formal: blocked — Legacy snapshot reservations and profile/binding equality; request reconstruction remains open | fresh_open_rule
+#[expect(
+    clippy::result_large_err,
+    reason = "Preserve the legacy adapter error and caller contract"
+)]
 pub fn reserved_recovery_runtime_request(
     snapshot: &layer2_core::sandbox::SandboxUnpublishedRecoverySnapshot,
     deployment: &str,
@@ -130,6 +138,10 @@ pub fn reserved_recovery_runtime_request(
 /// the older bound source. Use that durable evidence for suspension and the next
 /// transition; unrelated retained-binding reconstruction remains unchanged.
 // formal: blocked — Legacy Sandbox state and retained evidence selection; request construction remains open | fresh_open_rule
+#[expect(
+    clippy::result_large_err,
+    reason = "Preserve the legacy adapter error and caller contract"
+)]
 pub fn recovery_runtime_request(
     sandbox: &Sandbox,
     binding: &layer2_core::sandbox::RuntimeBinding,
@@ -231,6 +243,10 @@ pub async fn inspect_bound_runtime_after(
 }
 
 // formal: blocked — Legacy Sandbox and runtime status validation; exact provider identity guard is proved; model process comparison and error conversion remain open | public_attachment_refusals_are_distinct
+#[expect(
+    clippy::result_large_err,
+    reason = "Preserve the legacy adapter error and caller contract"
+)]
 pub fn validate_bound_inspection(
     sandbox: &Sandbox,
     generation: u64,
