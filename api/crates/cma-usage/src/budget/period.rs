@@ -138,7 +138,7 @@ impl PlatformPeriodLedger {
         .ok_or(BudgetError::Unavailable)
     }
 
-    // formal: core — Sum all commitment sources under the signed storage bound. | rules::spend_total
+    // formal: blocked — Require fresh cloud evidence and pass each source to the signed commitment sum. | commitment_uses_every_source_and_signed_storage_limit
     pub fn committed(&self, policy: &PlatformBudgetPolicy, now: u64) -> Result<u64, BudgetError> {
         let cloud = self.cloud_committed(policy, now)?;
         rules::spend_total(self.spent, self.reserved, cloud, self.adjustments)

@@ -72,7 +72,7 @@ impl Allocation {
         }
     }
 
-    // formal: core — Convert an allocation into exact resource-time quantities. | rules::resource_time
+    // formal: blocked — Map the four resource-time quantities to their corresponding usage fields. | usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
     pub fn usage(&self, seconds: u64) -> Result<UsageTotals, UsageError> {
         let (uptime_seconds, cpu_millis_seconds, memory_mib_seconds, disk_gib_seconds) =
             rules::resource_time(
@@ -102,7 +102,7 @@ pub struct UsageTotals {
 }
 
 impl UsageTotals {
-    // formal: core — Sum each recorded resource quantity with a u64 bound. | rules::bounded_add
+    // formal: blocked — Sum all four usage fields independently and refuse any overflow. | usage_compatibility::billed_interval_preserves_quantity_and_stored_shape
     pub fn checked_add(&self, other: &Self) -> Result<Self, UsageError> {
         Ok(Self {
             uptime_seconds: rules::bounded_add(self.uptime_seconds, other.uptime_seconds, u64::MAX)

@@ -74,7 +74,7 @@ impl PlatformBudgetPolicy {
     }
 
     /// `disposable = stop − protected_reserve − lag_allowance`, which must be positive.
-    // formal: core — Compute rounded levels and enforce positive disposable spend. | rules::spend_levels
+    // formal: blocked — Map the rounded thresholds and disposable spend to the policy level fields. | usage_compatibility::period_limits_rounding_and_spend_stop_preserve_exact_values
     pub fn levels(&self) -> Result<SpendLevels, BudgetError> {
         let (warning, stop, disposable) = crate::rules::spend_levels(
             self.period_cap,
