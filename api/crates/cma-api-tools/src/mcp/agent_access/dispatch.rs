@@ -122,18 +122,18 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
     };
     match rpc.method.as_str() {
         "initialize" => {
-            let valid = rpc
-                .params
-                .get("protocolVersion")
-                .and_then(Value::as_str)
-                .is_some_and(|value| !value.is_empty() && value.len() <= 32)
-                && rpc.params.get("capabilities").is_some_and(Value::is_object)
-                && rpc
-                    .params
+            let valid = crate::request_rules::valid_initialize_params(
+                rpc.params
+                    .get("protocolVersion")
+                    .and_then(Value::as_str)
+                    .map(str::len),
+                rpc.params.get("capabilities").is_some_and(Value::is_object),
+                rpc.params
                     .get("clientInfo")
                     .and_then(|value| value.get("name"))
                     .and_then(Value::as_str)
-                    .is_some_and(|value| !value.is_empty() && value.len() <= 128);
+                    .map(str::len),
+            );
             if !valid {
                 return rpc_error(id, -32602, "Invalid initialize parameters");
             }

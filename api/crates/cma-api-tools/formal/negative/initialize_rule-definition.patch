@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -100,3 +100,3 @@
+     ) -> bool {
+-        capabilities && 1 <= version_bytes.unwrap_or(0) <= 32
++        capabilities && 1 <= version_bytes.unwrap_or(0) < 32
+             && 1 <= name_bytes.unwrap_or(0) <= 128

@@ -1,6 +1,7 @@
 use cma_api_tools::{
     accept_headers, bearer_prefix, capability_offset, classify_frame, document_request_body_limit,
-    rate_admission, rate_window_live, valid_capability_suffix, Frame, HeaderRefusal,
+    is_document_tool_call, rate_admission, rate_window_live, valid_capability_suffix,
+    valid_initialize_params, valid_rpc_id, Frame, HeaderRefusal, RpcId,
 };
 use vstd::prelude::*;
 
@@ -83,5 +84,45 @@ verus! {
         assert(wrong_prefix.is_none());
         let token = capability_offset(&[b'a'; 77], false);
         assert(token.is_none());
+    }
+
+    pub fn check_document_method() {
+        proof! {
+            reveal_strlit("tools/call");
+            reveal_strlit("publish_document");
+            reveal_strlit("update_document");
+            reveal_strlit("describe_deliverable");
+            reveal_strlit("ping");
+        }
+        let ordinary = is_document_tool_call("tools/call", Some("describe_deliverable"));
+        assert(!ordinary); // checks document_method_rule with check_document_method in only_document_tool_calls_can_use_a_larger_envelope
+        let ping = is_document_tool_call("ping", Some("publish_document"));
+        assert(!ping);
+        let publish = is_document_tool_call("tools/call", Some("publish_document"));
+        assert(publish);
+        let update = is_document_tool_call("tools/call", Some("update_document"));
+        assert(update);
+    }
+
+    pub fn check_rpc_id() {
+        let limit = valid_rpc_id(RpcId::Text { bytes: 128, has_control: false });
+        assert(limit); // checks rpc_id_rule with check_rpc_id in rpc_ids_and_initialize_arguments_keep_their_exact_limits
+        let oversized = valid_rpc_id(RpcId::Text { bytes: 129, has_control: false });
+        assert(!oversized);
+        let control = valid_rpc_id(RpcId::Text { bytes: 1, has_control: true });
+        assert(!control);
+        let other = valid_rpc_id(RpcId::Other);
+        assert(!other);
+    }
+
+    pub fn check_initialize() {
+        let limit = valid_initialize_params(Some(32), true, Some(128));
+        assert(limit); // checks initialize_rule with check_initialize in rpc_ids_and_initialize_arguments_keep_their_exact_limits
+        let version = valid_initialize_params(Some(33), true, Some(128));
+        assert(!version);
+        let name = valid_initialize_params(Some(32), true, Some(129));
+        assert(!name);
+        let capabilities = valid_initialize_params(Some(32), false, Some(128));
+        assert(!capabilities);
     }
 }

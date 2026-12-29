@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -299,3 +299,3 @@
+     };
+-    if version == 0 || version > 32 || name == 0 || name > 128 {
++    if version == 0 || version >= 32 || name == 0 || name > 128 {
+         return false;

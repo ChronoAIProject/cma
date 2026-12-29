@@ -124,6 +124,106 @@ async fn envelope_size_precedes_frame_refusal() {
 }
 
 #[tokio::test]
+async fn only_document_tool_calls_can_use_a_larger_envelope() {
+    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
+    for (method, tool, status, body) in [
+        (
+            "tools/call",
+            "publish_document",
+            401,
+            json!({"error":"Agent access capability is not valid"}),
+        ),
+        (
+            "tools/call",
+            "update_document",
+            401,
+            json!({"error":"Agent access capability is not valid"}),
+        ),
+        (
+            "tools/call",
+            "describe_deliverable",
+            413,
+            json!({"error":"MCP request body is too large"}),
+        ),
+        (
+            "ping",
+            "publish_document",
+            413,
+            json!({"error":"MCP request body is too large"}),
+        ),
+    ] {
+        let request = json!({"jsonrpc":"2.0","id":7,"method":method,"params":{"name":tool}});
+        let response = tool_request(&router, serde_json::to_vec(&request).unwrap(), 16_385).await;
+        assert_eq!(response.status(), status);
+        assert_eq!(json_body(response).await, body);
+    }
+}
+
+#[tokio::test]
+async fn rpc_ids_and_initialize_arguments_keep_their_exact_limits() {
+    let router = mcp::agent_access_router(Arc::new(Setup::default()), Arc::new(Setup::default()));
+    for id in [
+        json!(null),
+        json!(1.5),
+        json!("x".repeat(129)),
+        json!("x\u{009f}"),
+    ] {
+        let request = json!({"jsonrpc":"2.0","id":id,"method":"ping"});
+        let response = request_with_suffix(
+            &router,
+            serde_json::to_vec(&request).unwrap(),
+            &"a".repeat(64),
+        )
+        .await;
+        assert_eq!(response.status(), 200);
+        assert_eq!(
+            json_body(response).await,
+            json!({
+                "jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"Invalid JSON-RPC request"}
+            })
+        );
+    }
+    let id = "x".repeat(128);
+    let request = json!({"jsonrpc":"2.0","id":id,"method":"ping"});
+    let response = request_with_suffix(
+        &router,
+        serde_json::to_vec(&request).unwrap(),
+        &"a".repeat(64),
+    )
+    .await;
+    assert_eq!(
+        json_body(response).await,
+        json!({"jsonrpc":"2.0","id":id,"result":{}})
+    );
+
+    for (version, name) in [(32, 128), (33, 128), (32, 129), (0, 128), (32, 0)] {
+        let request = json!({
+            "jsonrpc":"2.0","id":7,"method":"initialize",
+            "params":{"protocolVersion":"v".repeat(version),"capabilities":{},"clientInfo":{"name":"n".repeat(name)}}
+        });
+        let response = request_with_suffix(
+            &router,
+            serde_json::to_vec(&request).unwrap(),
+            &"a".repeat(64),
+        )
+        .await;
+        assert_eq!(response.status(), 200);
+        let body = json_body(response).await;
+        if (version, name) == (32, 128) {
+            assert_eq!(body["result"]["protocolVersion"], "2025-06-18");
+            assert_eq!(body["id"], 7);
+        } else {
+            assert_eq!(
+                body,
+                json!({
+                    "jsonrpc":"2.0","id":7,"error":{"code":-32602,"message":"Invalid initialize parameters"}
+                })
+            );
+        }
+    }
+}
+
+#[tokio::test]
 async fn a2a_discovery_and_refusal_keep_their_public_format() {
     let router = a2a::router("https://cma.example/");
     let card = router

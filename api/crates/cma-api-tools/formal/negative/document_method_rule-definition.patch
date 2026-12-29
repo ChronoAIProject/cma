@@ -1,0 +1,7 @@
+--- a/src/request_rules.rs
++++ b/src/request_rules.rs
+@@ -84,3 +84,3 @@
+         method@ == "tools/call"@ && match name {
+-            Some(tool) => tool@ == "publish_document"@ || tool@ == "update_document"@,
++            Some(_) => true,
+             None => false,

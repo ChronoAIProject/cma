@@ -79,6 +79,28 @@ verus! {
             (false, true, Some(offset), true) => Ok(offset),
         }
     }
+
+    pub open spec fn document_method_rule(method: &str, name: Option<&str>) -> bool {
+        method@ == "tools/call"@ && match name {
+            Some(tool) => tool@ == "publish_document"@ || tool@ == "update_document"@,
+            None => false,
+        }
+    }
+
+    pub open spec fn rpc_id_rule(id: RpcId) -> bool {
+        match id {
+            RpcId::Absent | RpcId::Integer => true,
+            RpcId::Text { bytes, has_control } => bytes <= 128 && !has_control,
+            RpcId::Other => false,
+        }
+    }
+
+    pub open spec fn initialize_rule(
+        version_bytes: Option<usize>, capabilities: bool, name_bytes: Option<usize>,
+    ) -> bool {
+        capabilities && 1 <= version_bytes.unwrap_or(0) <= 32
+            && 1 <= name_bytes.unwrap_or(0) <= 128
+    }
 }
 
 /// Reserve six JSON bytes per document byte and a 16 KiB envelope.
@@ -231,4 +253,52 @@ pub fn accept_headers(
         return Err(HeaderRefusal::MediaType);
     }
     Ok(capability)
+}
+
+// Rule — Only document publication and update can use the document-sized request body.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == document_method_rule(method, name)))]
+pub fn is_document_tool_call(method: &str, name: Option<&str>) -> bool {
+    if method != "tools/call" {
+        return false;
+    }
+    match name {
+        Some(name) => name == "publish_document" || name == "update_document",
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RpcId {
+    Absent,
+    Integer,
+    Text { bytes: usize, has_control: bool },
+    Other,
+}
+
+// Rule — Accept absent IDs, integer IDs, and control-free text IDs of at most 128 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == rpc_id_rule(id)))]
+pub fn valid_rpc_id(id: RpcId) -> bool {
+    match id {
+        RpcId::Absent | RpcId::Integer => true,
+        RpcId::Text { bytes, has_control } => !has_control && bytes <= 128,
+        RpcId::Other => false,
+    }
+}
+
+// Rule — Initialize requires a capabilities object, a 1–32 byte version, and a 1–128 byte client name.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result == initialize_rule(version_bytes, capabilities, name_bytes)
+))]
+pub fn valid_initialize_params(
+    version_bytes: Option<usize>,
+    capabilities: bool,
+    name_bytes: Option<usize>,
+) -> bool {
+    let (Some(version), Some(name)) = (version_bytes, name_bytes) else {
+        return false;
+    };
+    if version == 0 || version > 32 || name == 0 || name > 128 {
+        return false;
+    }
+    capabilities
 }
