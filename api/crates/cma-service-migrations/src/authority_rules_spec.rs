@@ -1,6 +1,12 @@
-pub use authority_rules::{accepts_readonly_get_parameter_privilege, accepts_shared_resource, covers_required_action, one_authenticated_user};
+pub use authority_rules::{accepts_readonly_get_parameter_privilege, accepts_shared_resource, covers_required_action, one_authenticated_user, validate_evidence};
 
 verus! {
+
+pub open spec fn drain_evidence_rule(evidence: &str, result: crate::Result<()>) -> bool {
+    let present = evidence.spec_bytes().len() <= 2048 && exists |i: int| 0 <= i < evidence@.len()
+        && !(#[trigger] evidence@[i]).is_whitespace();
+    result == if present { Ok(()) } else { Err("a bounded reviewed drain evidence reference is required") }
+}
 
 pub open spec fn shared_resource_rule(field_count: usize, database: Option<&str>, expected: &str, result: bool) -> bool {
     result == (database.is_some() && database->Some_0@ == expected@ && field_count == 2)

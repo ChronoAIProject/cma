@@ -946,6 +946,12 @@ async fn migration_followup_requires_a_completion_receipt() {
             .await,
         Err("migration completion is required before follow-up preparation")
     );
+    for invalid in ["\u{3000}".to_owned(), "é".repeat(1025)] {
+        assert_eq!(
+            runner.activate(&invalid).await,
+            Err("a bounded reviewed drain evidence reference is required")
+        );
+    }
     runner
         .activate("fixture startup writers drained")
         .await

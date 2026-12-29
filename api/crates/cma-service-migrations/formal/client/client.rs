@@ -67,6 +67,15 @@ pub fn check_manifest_checksum() {
     assert(accepted == Ok(()) && drift == Err("manifest definition drift")); // checks manifest_checksum_rule as manifest-checksum with check_manifest_checksum in tests::dry_run_partial_ddl_rerun_and_drift
 }
 
+pub fn check_reviewed_drain_evidence(evidence: &str) {
+    let result = cma_service_migrations::validate_evidence(evidence);
+    let ghost blank = forall |i: int| 0 <= i < evidence@.len() ==> (#[trigger] evidence@[i]).is_whitespace();
+    let ghost expected = if blank || evidence.spec_bytes().len() > 2048 {
+        Err("a bounded reviewed drain evidence reference is required")
+    } else { Ok(()) };
+    assert(result == expected); // checks drain_evidence_rule as drain-evidence with check_reviewed_drain_evidence in migration_followup_requires_a_completion_receipt
+}
+
 pub fn check_receipt_identity() {
     let accepted = matches_receipt_identity(true, true, true, true);
     assert(accepted); // checks receipt_identity_rule as receipt-identity with check_receipt_identity in completion_link_boundaries

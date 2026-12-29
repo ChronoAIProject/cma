@@ -1,6 +1,20 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::drain_evidence_rule(evidence, result)))]
+pub fn validate_evidence(evidence: &str) -> crate::Result<()> {
+    if evidence.as_bytes().len() <= 2048
+        && evidence.chars().any(
+            #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == !scalar.is_whitespace()))]
+            |scalar| !scalar.is_whitespace(),
+        )
+    {
+        Ok(())
+    } else {
+        Err("a bounded reviewed drain evidence reference is required")
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::shared_resource_rule(field_count, database, expected, result)))]
 pub fn accepts_shared_resource(field_count: usize, database: Option<&str>, expected: &str) -> bool {
     field_count == 2 && matches!(database, Some(actual) if actual == expected)
