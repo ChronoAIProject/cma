@@ -6,7 +6,7 @@ use axum::{
     Extension, Form, Json, Router,
 };
 use base64::Engine as _;
-use cma_am_auth::{
+use cma_auth::{
     auth::{attach_subject, AuthMode, AuthState, VerifiedAuditWriter},
     ApiBearerCustody, AuthStore, BrowserLogin, LoginAttempt, SecretDigest, SubjectAuthState,
 };
@@ -177,6 +177,7 @@ async fn check_audit_writer() {
         );
     let server = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
     let auth = AuthState::with_store_and_nyxid_public_url(
+        super::http_projection::PROJECTION,
         AuthMode::Provider {
             base_url: origin.clone(),
             client_id: "fixture-client".into(),

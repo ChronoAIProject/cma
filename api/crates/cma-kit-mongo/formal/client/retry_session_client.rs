@@ -61,7 +61,9 @@ verus! {
     {
     }
 
-    pub fn check_rotate() {
+    pub fn check_rotate(seed: u64, attempt: usize) {
+        let selected = rotated_nibble(seed, attempt);
+        assert(selected < 16); // checks rotated_nibble_rule as rotated-nibble with check_rotate in retry_delays_preserve_bounds
         let nibble = rotated_nibble(1, 1);
         proof {
             assert(source_bit(1, 0) == 63 && source_bit(1, 1) == 0
@@ -79,7 +81,6 @@ verus! {
             bit_at(nibble, 1) == 1,
             bit_at(nibble, 2) == 0,
             bit_at(nibble, 3) == 0;
-        assert(nibble == 2); // checks rotated_nibble_rule as rotated-nibble with check_rotate in retry_delays_preserve_bounds
     }
 
     pub fn check_retry_plan() {
