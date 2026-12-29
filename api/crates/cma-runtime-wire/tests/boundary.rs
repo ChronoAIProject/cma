@@ -62,3 +62,5 @@ fn image_admission_error_keeps_exact_display() {
         "runtime image fixture-image has contract label None; expected exactly 4"
     );
 }
+
+mod fenced_evidence;
