@@ -1,8 +1,9 @@
 use cma_api_conversation::{
     agent_tail_read, binding_resolution, binding_service, deferred_fragment, input_text_kind,
-    replay_frame, replay_retry, response_page_cursor, responses_input_text, user_message_input,
+    replay_frame, replay_read_before_deadline, replay_retry, replay_timeout, response_page_cursor,
+    responses_input_text, user_message_input,
     AgentTailRead, BindingCaller, BindingResolution, BindingServiceUnavailable, DeferredFragment,
-    DeferredFragmentFacts, ReplayFrame, ReplayRetryBudget, StoredBindingOwner,
+    DeferredFragmentFacts, ReplayFrame, ReplayRetryBudget, ReplayTimeout, StoredBindingOwner,
 };
 use cma_api_conversation::{
     agui_query_position, agui_reconnect_position, coordinate_dot, coordinate_separator,
@@ -23,6 +24,7 @@ use cma_api_conversation::{
     ReplayRefusal, ResponseOptionRefusal, TailHeader, TailRefusal,
 };
 use cma_api_conversation::{decimal_value, parse_decimal, parse_decimal_bytes, response_id_fields};
+use std::cmp::Ordering;
 use vstd::prelude::*;
 use vstd::string::{is_ascii_spec_bytes, StringSliceAdditionalSpecFns};
 
@@ -74,6 +76,24 @@ verus! {
         assert(late.is_none());
         let unrecoverable = replay_retry(ReplayRetryBudget::Available, true, false);
         assert(unrecoverable.is_none());
+    }
+
+    pub fn check_replay_read_deadline() {
+        let equal = replay_read_before_deadline(Ordering::Equal);
+        assert(!equal); // checks replay_read_deadline_rule with check_replay_read_deadline in recapture_uses_remaining_time_and_does_not_install_after_deadline
+        let early = replay_read_before_deadline(Ordering::Less);
+        assert(early);
+        let late = replay_read_before_deadline(Ordering::Greater);
+        assert(!late);
+    }
+
+    pub fn check_replay_timeout() {
+        let expired = replay_timeout(Some(Ordering::Equal));
+        assert(expired == ReplayTimeout::ExpiredGrant); // checks replay_timeout_rule with check_replay_timeout in expired_grant_takes_precedence_over_read_deadline
+        let current = replay_timeout(Some(Ordering::Less));
+        assert(current == ReplayTimeout::ReadDeadline);
+        let absent = replay_timeout(None);
+        assert(absent == ReplayTimeout::ReadDeadline);
     }
 
     pub fn check_replay_frame() {

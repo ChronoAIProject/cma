@@ -1,4 +1,5 @@
 use crate::decimal_cursor::parse_decimal_bytes;
+use std::cmp::Ordering;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
@@ -524,6 +525,28 @@ pub fn deferred_fragment(facts: DeferredFragmentFacts) -> DeferredFragment {
 pub enum ReplayRetryBudget {
     Available,
     Spent,
+}
+
+// Rule — A read can start or deliver a result only strictly before its original deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == replay_read_deadline_rule(position)))]
+pub fn replay_read_before_deadline(position: Ordering) -> bool {
+    matches!(position, Ordering::Less)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReplayTimeout {
+    ReadDeadline,
+    ExpiredGrant,
+}
+
+// Rule — A timed-out read reports grant expiry if the grant deadline has also been reached.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replay_timeout_rule(grant_position, result)))]
+pub fn replay_timeout(grant_position: Option<Ordering>) -> ReplayTimeout {
+    match grant_position {
+        Some(position) if !replay_read_before_deadline(position) => ReplayTimeout::ExpiredGrant,
+        _ => ReplayTimeout::ReadDeadline,
+    }
 }
 
 // Rule — A recoverable replay failure within the original deadline may use the one extra read and spends its budget.

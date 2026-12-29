@@ -7,7 +7,7 @@ use layer2_core::sandbox::agent_access_tool::AgentAccessProposal;
 
 const TOOL: &str = PROPOSAL_TOOL;
 
-// formal: blocked — Execute the checked MCP decisions through async Layer 2 ports and serde_json decoding. | rpc_refusals_preserve_null_and_echoed_ids_inside_http_success
+// formal: blocked — Apply the checked MCP rules across async AgentAccessToolAuthenticator and AgentAccessToolAdmission calls and serde_json::from_value. | rpc_refusals_preserve_null_and_echoed_ids_inside_http_success
 pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> Response {
     let authentication = if crate::request_rules::uses_tool_authentication(&rpc.method) {
         state.auth.authenticate(capability).await.map(Some)

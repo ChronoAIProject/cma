@@ -30,7 +30,7 @@ impl ResponsesV2State {
             })
     }
 
-    // formal: blocked — Execute the checked binding plan through the async Layer 2 binding service. | binding_aliases_and_agent_ids_share_receipts_and_conceal_foreign_conversations
+    // formal: blocked — Apply binding_service and binding_resolution through async BindingAccessService authentication, resolution and transport binding. | binding_aliases_and_agent_ids_share_receipts_and_conceal_foreign_conversations
     pub(super) async fn resolve_conversation(
         &self,
         auth: &AuthenticatedResourceCaller,

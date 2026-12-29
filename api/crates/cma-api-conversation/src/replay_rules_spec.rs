@@ -388,6 +388,17 @@ verus! {
         }
     }
 
+    pub open spec fn replay_read_deadline_rule(position: Ordering) -> bool {
+        position == Ordering::Less
+    }
+
+    pub open spec fn replay_timeout_rule(grant_position: Option<Ordering>, result: ReplayTimeout) -> bool {
+        match result {
+            ReplayTimeout::ExpiredGrant => grant_position.is_some() && grant_position != Some(Ordering::Less),
+            ReplayTimeout::ReadDeadline => grant_position.is_none() || grant_position == Some(Ordering::Less),
+        }
+    }
+
     pub open spec fn replay_retry_rule(
         budget: ReplayRetryBudget, before_deadline: bool, recoverable: bool,
         next: Option<ReplayRetryBudget>,
