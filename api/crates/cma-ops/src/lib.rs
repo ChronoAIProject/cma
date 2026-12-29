@@ -117,19 +117,23 @@ impl ExpiryWorker {
         &self,
         clock: &(dyn Fn() -> std::time::SystemTime + Sync),
     ) -> Result<bool, HomeBackupError> {
-        let Some(provider) = self.provider.as_ref() else {
-            return if self.enabled {
-                Err(HomeBackupError::Unavailable)
-            } else {
-                Ok(false)
+        let (provider, admit_new) =
+            match decisions::expiry_command(self.enabled, self.provider.as_ref()) {
+                decisions::ExpiryCommand::Idle => return Ok(false),
+                decisions::ExpiryCommand::MissingProvider => {
+                    return Err(HomeBackupError::Unavailable)
+                }
+                decisions::ExpiryCommand::Claim {
+                    provider,
+                    admit_new,
+                } => (provider, admit_new),
             };
-        };
         let at = clock();
         let now = cma_types::rfc3339_at(at);
         let until = cma_types::rfc3339_at(at + Duration::from_secs(LEASE_SECONDS));
         Self::remaining_until(&until, Duration::from_secs(STORE_SECONDS), clock())?;
         let claimed = tokio::time::timeout(Duration::from_secs(STORE_SECONDS), async {
-            if self.enabled {
+            if admit_new {
                 self.store.claim_expiry(&now, &self.holder, &until).await
             } else {
                 self.store.claim_expiring(&now, &self.holder, &until).await

@@ -79,3 +79,28 @@ pub(crate) fn funding_window_allows(
 ) -> bool {
     count < i64::from(attempt_limit) && (cost as i128 + max_cost as i128) <= credit_limit as i128
 }
+
+#[derive(Clone, Copy)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) enum ReceiptPreflight {
+    OriginalSubmissionMismatch,
+    HttpStatusMismatch,
+    ReadBody,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(decision =>
+    ensures receipt_preflight_rule(identity_matches, original_status, observed_status, decision)
+))]
+pub(crate) fn receipt_preflight(
+    identity_matches: bool,
+    original_status: u16,
+    observed_status: u16,
+) -> ReceiptPreflight {
+    if !identity_matches || !matches!(original_status, 200..=202) {
+        ReceiptPreflight::OriginalSubmissionMismatch
+    } else if !matches!(observed_status, 200..=202) {
+        ReceiptPreflight::HttpStatusMismatch
+    } else {
+        ReceiptPreflight::ReadBody
+    }
+}

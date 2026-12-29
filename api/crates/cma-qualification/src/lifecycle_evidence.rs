@@ -16,13 +16,13 @@ pub use types::{
 #[cfg(feature = "controls")]
 use crate::scope::QualificationObservation;
 use sha2::{Digest as _, Sha256};
-use std::cmp::Ordering;
 use types::opaque_id;
 
 pub use crate::evidence_rules::MAX_RECEIPT_BYTES;
 use crate::evidence_rules::{
-    clock_order, receipt_decision, receipt_size_allowed, window_decision, ClockOrder,
-    ReceiptChecks, ReceiptDecision, WindowDecision,
+    clock_order, fault_time_decision, receipt_decision, receipt_size_allowed,
+    renewal_time_decision, window_decision, ClockOrder, ReceiptChecks, ReceiptDecision,
+    WindowDecision,
 };
 
 /// Identity and time bounds obtained from a selected case and its trusted observer.
@@ -252,11 +252,10 @@ fn validate(
     {
         let expires_ns =
             u128::try_from(*expires_at_ms).map_err(|_| WitnessError::InvalidTime)? * 1_000_000;
-        if expires_ns <= earliest {
-            return Err(WitnessError::InvalidTime);
-        }
-        if expires_ns <= latest {
-            return Ok(unavailable(UnavailableReason::AmbiguousClock));
+        match renewal_time_decision(earliest, latest, expires_ns) {
+            WindowDecision::Outside => return Err(WitnessError::InvalidTime),
+            WindowDecision::Ambiguous => return Ok(unavailable(UnavailableReason::AmbiguousClock)),
+            WindowDecision::Contained => {}
         }
     }
     if let Observation::OperatorFault { fault } = &receipt.observation {
@@ -281,18 +280,17 @@ fn validate(
         let Some(end) = fault.end.as_ref().filter(|_| fault.outcome_code.is_some()) else {
             return Ok(unavailable(UnavailableReason::Incomplete));
         };
-        let order = [
+        match fault_time_decision(
+            fault.begin.bounds(),
+            end.bounds(),
             order(&fault.begin, &receipt.observed_at),
             order(&receipt.observed_at, end),
-        ];
-        if order.contains(&Some(Ordering::Greater))
-            || fault.begin.bounds().1 < opened
-            || end.bounds().0 > now_ns
-        {
-            return Err(WitnessError::InvalidTime);
-        }
-        if order.contains(&None) || fault.begin.bounds().0 < opened || end.bounds().1 > now_ns {
-            return Ok(unavailable(UnavailableReason::AmbiguousClock));
+            opened,
+            now_ns,
+        ) {
+            WindowDecision::Outside => return Err(WitnessError::InvalidTime),
+            WindowDecision::Ambiguous => return Ok(unavailable(UnavailableReason::AmbiguousClock)),
+            WindowDecision::Contained => {}
         }
     }
     if receipt.observation.unavailable() {
@@ -332,7 +330,7 @@ fn unavailable(reason: UnavailableReason) -> WitnessValidation {
 }
 
 // formal: core — Project same-clock monotonic readings and wall-clock bounds into the clock relation. | evidence_rules::clock_order
-fn order(first: &Stamp, second: &Stamp) -> Option<Ordering> {
+fn order(first: &Stamp, second: &Stamp) -> ClockOrder {
     let monotonic = if first.clock_id == second.clock_id {
         first
             .mono_ns
@@ -341,12 +339,7 @@ fn order(first: &Stamp, second: &Stamp) -> Option<Ordering> {
     } else {
         None
     };
-    match clock_order(first.bounds(), second.bounds(), monotonic) {
-        ClockOrder::Before => Some(Ordering::Less),
-        ClockOrder::Equal => Some(Ordering::Equal),
-        ClockOrder::After => Some(Ordering::Greater),
-        ClockOrder::Ambiguous => None,
-    }
+    clock_order(first.bounds(), second.bounds(), monotonic)
 }
 
 #[cfg(all(test, feature = "controls"))]

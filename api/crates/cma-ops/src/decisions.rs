@@ -24,7 +24,7 @@ pub(crate) fn page_size_allowed(entries: usize) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures token_rule(bytes, has_control, replayed, allowed)))]
 pub(crate) fn continuation_allowed(bytes: usize, has_control: bool, replayed: bool) -> bool {
-    bytes != 0 && bytes <= MAX_TOKEN_BYTES && !has_control && !replayed
+    token_length_allowed(bytes) && !has_control && !replayed
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures effect_budget_rule(remaining_ns, budget_ns, allowed)))]
@@ -33,4 +33,31 @@ pub(crate) fn lease_covers_effect(remaining_ns: Option<u128>, budget_ns: u128) -
         Some(remaining) => remaining > budget_ns,
         None => false,
     }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) enum ExpiryCommand<Provider> {
+    Idle,
+    MissingProvider,
+    Claim { provider: Provider, admit_new: bool },
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(command => ensures expiry_command_rule(enabled, provider, command)))]
+pub(crate) fn expiry_command<Provider>(
+    enabled: bool,
+    provider: Option<Provider>,
+) -> ExpiryCommand<Provider> {
+    match provider {
+        Some(provider) => ExpiryCommand::Claim {
+            provider,
+            admit_new: enabled,
+        },
+        None if enabled => ExpiryCommand::MissingProvider,
+        None => ExpiryCommand::Idle,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures token_length_rule(bytes, allowed)))]
+pub(crate) fn token_length_allowed(bytes: usize) -> bool {
+    bytes != 0 && bytes <= MAX_TOKEN_BYTES
 }

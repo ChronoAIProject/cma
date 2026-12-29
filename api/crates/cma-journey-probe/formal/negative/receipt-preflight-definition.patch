@@ -1,0 +1,9 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -38,5 +38,5 @@
+     match decision {
+         ReceiptPreflight::OriginalSubmissionMismatch => !authorized,
+-        ReceiptPreflight::HttpStatusMismatch => authorized && !observed_admission_or_result,
++        ReceiptPreflight::HttpStatusMismatch => authorized,
+         ReceiptPreflight::ReadBody => authorized && observed_admission_or_result,
+     }

@@ -1,0 +1,9 @@
+--- a/src/evidence_rules_spec.rs
++++ b/src/evidence_rules_spec.rs
+@@ -74,5 +74,5 @@
+     match decision {
+         WindowDecision::Outside => earliest >= lease_end,
+-        WindowDecision::Ambiguous => earliest < lease_end <= latest,
++        WindowDecision::Ambiguous => earliest < lease_end,
+         WindowDecision::Contained => earliest < lease_end && latest < lease_end,
+     }

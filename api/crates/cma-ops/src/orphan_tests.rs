@@ -170,6 +170,7 @@ async fn invalid_pages_fail_before_catalog_admission() {
         "oversize",
         "duplicate",
         "empty_token",
+        "oversize_token",
         "invalid_time",
         "list_error",
     ] {
@@ -182,6 +183,7 @@ async fn invalid_pages_fail_before_catalog_admission() {
                 "oversize" => page.entries = vec![page.entries[0].clone(); PAGE_SIZE as usize + 1],
                 "duplicate" => page.entries.push(page.entries[0].clone()),
                 "empty_token" => page.next = Some(String::new()),
+                "oversize_token" => page.next = Some("x".repeat(4097)),
                 "invalid_time" => page.entries[0].creation_time = Some("invalid".into()),
                 _ => {
                     pages.insert(None, Err(HomeBackupError::Unavailable));

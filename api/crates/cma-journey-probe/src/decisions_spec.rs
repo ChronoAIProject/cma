@@ -30,4 +30,16 @@ pub(crate) open spec fn funding_window_rule(
         && credit_limit as int - cost as int >= max_cost as int)
 }
 
+pub(crate) open spec fn receipt_preflight_rule(
+    identity_matches: bool, original_status: u16, observed_status: u16, decision: ReceiptPreflight,
+) -> bool {
+    let authorized = identity_matches && 200 <= original_status <= 202;
+    let observed_admission_or_result = 200 <= observed_status <= 202;
+    match decision {
+        ReceiptPreflight::OriginalSubmissionMismatch => !authorized,
+        ReceiptPreflight::HttpStatusMismatch => authorized && !observed_admission_or_result,
+        ReceiptPreflight::ReadBody => authorized && observed_admission_or_result,
+    }
+}
+
 } // verus!

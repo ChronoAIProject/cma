@@ -5,6 +5,7 @@ use super::{
     evidence::{decode, digest, Error, EvidenceBundle, Result},
     types::*,
 };
+use crate::decisions::{receipt_preflight, ReceiptPreflight};
 pub use identity::VerifiedServingObservation;
 use reqwest::{
     header::{HeaderValue, ACCEPT, AUTHORIZATION},
@@ -82,16 +83,18 @@ impl Receipt {
         status: u16,
         bytes: &[u8],
     ) -> Result<Self> {
-        if original.kind != kind
-            || &original.operation_ref != expected_operation
-            || original.resource_ref.as_ref() != expected_resource
-            || &original.request_sha256 != request_sha256
-            || !matches!(original.admission_http_status, 200..=202)
-        {
-            return Err(Error::Invalid("original submission receipt identity"));
-        }
-        if !matches!(status, 200..=202) {
-            return Err(Error::Invalid("receipt HTTP status"));
+        let identity_matches = original.kind == kind
+            && &original.operation_ref == expected_operation
+            && original.resource_ref.as_ref() == expected_resource
+            && &original.request_sha256 == request_sha256;
+        match receipt_preflight(identity_matches, original.admission_http_status, status) {
+            ReceiptPreflight::OriginalSubmissionMismatch => {
+                return Err(Error::Invalid("original submission receipt identity"));
+            }
+            ReceiptPreflight::HttpStatusMismatch => {
+                return Err(Error::Invalid("receipt HTTP status"));
+            }
+            ReceiptPreflight::ReadBody => {}
         }
         let value: serde_json::Value = decode(bytes)?;
         let (operation, resource, state) = match kind {

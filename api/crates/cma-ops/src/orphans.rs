@@ -6,7 +6,9 @@ use layer2_core::sandbox::home_backup::{HomeBackupError, HomeBackupOrphanObserva
 #[cfg(test)]
 pub(super) use crate::decisions::MAX_SCAN_PAGES;
 pub(super) use crate::decisions::PAGE_SIZE;
-use crate::decisions::{continuation_allowed, page_size_allowed, scan_can_continue};
+use crate::decisions::{
+    continuation_allowed, page_size_allowed, scan_can_continue, token_length_allowed,
+};
 
 #[derive(Clone)]
 pub struct OrphanPage {
@@ -132,11 +134,13 @@ impl OrphanScanner {
             ));
         }
         if let Some(next) = &page.next {
-            if !continuation_allowed(
-                next.len(),
-                next.chars().any(char::is_control),
-                self.tokens.contains(next),
-            ) {
+            if !token_length_allowed(next.len())
+                || !continuation_allowed(
+                    next.len(),
+                    next.chars().any(char::is_control),
+                    self.tokens.contains(next),
+                )
+            {
                 return Err(HomeBackupError::Invalid(
                     "orphan inventory token did not advance",
                 ));

@@ -16,4 +16,19 @@ pub(crate) open spec fn effect_budget_rule(remaining: Option<u128>, budget: u128
     allowed == (exists |span: u128| remaining == Some(span) && budget < span)
 }
 
+pub(crate) open spec fn expiry_command_rule<Provider>(
+    enabled: bool, provider: Option<Provider>, command: ExpiryCommand<Provider>,
+) -> bool {
+    match command {
+        ExpiryCommand::Idle => provider is None && !enabled,
+        ExpiryCommand::MissingProvider => provider is None && enabled,
+        ExpiryCommand::Claim { provider: actual, admit_new } =>
+            provider == Some(actual) && admit_new == enabled,
+    }
+}
+
+pub(crate) open spec fn token_length_rule(bytes: usize, allowed: bool) -> bool {
+    allowed == (1 <= bytes <= 4096)
+}
+
 } // verus!

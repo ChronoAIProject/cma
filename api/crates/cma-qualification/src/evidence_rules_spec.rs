@@ -68,4 +68,29 @@ pub(crate) open spec fn clock_order_rule(
     }
 }
 
+pub(crate) open spec fn renewal_time_rule(
+    earliest: u128, latest: u128, lease_end: u128, decision: WindowDecision,
+) -> bool {
+    match decision {
+        WindowDecision::Outside => earliest >= lease_end,
+        WindowDecision::Ambiguous => earliest < lease_end <= latest,
+        WindowDecision::Contained => earliest < lease_end && latest < lease_end,
+    }
+}
+
+pub(crate) open spec fn fault_time_rule(
+    begin: (u128, u128), end: (u128, u128), left: ClockOrder, right: ClockOrder,
+    opened: u128, now: u128, decision: WindowDecision,
+) -> bool {
+    let fits = opened <= begin.1 && end.0 <= now;
+    let fully_in_window = opened <= begin.0 && end.1 <= now;
+    let possible_order = !(left is After) && !(right is After);
+    let established_order = (left is Before || left is Equal) && (right is Before || right is Equal);
+    match decision {
+        WindowDecision::Outside => !(fits && possible_order),
+        WindowDecision::Ambiguous => fits && possible_order && !(fully_in_window && established_order),
+        WindowDecision::Contained => fits && possible_order && fully_in_window && established_order,
+    }
+}
+
 } // verus!

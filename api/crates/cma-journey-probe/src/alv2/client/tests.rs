@@ -76,6 +76,30 @@ fn admission_and_terminal_are_distinct_observations() {
     )
     .is_err());
     assert_eq!(committed.original_admission_sha256, digest(queued));
+    assert!(matches!(
+        Receipt::parse(
+            ReceiptKind::SandboxCommand,
+            &id("different-operation"),
+            Some(&resource),
+            &request,
+            &original,
+            203,
+            b"not json"
+        ),
+        Err(Error::Invalid("original submission receipt identity"))
+    ));
+    assert!(matches!(
+        Receipt::parse(
+            ReceiptKind::SandboxCommand,
+            &operation,
+            Some(&resource),
+            &request,
+            &original,
+            203,
+            b"not json"
+        ),
+        Err(Error::Invalid("receipt HTTP status"))
+    ));
 }
 
 #[tokio::test]

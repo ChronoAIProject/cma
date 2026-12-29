@@ -121,3 +121,32 @@ fn scope_refusal_precedes_hash_refusal_and_unordered_fault_is_rejected() {
         WitnessValidation::Unavailable(UnavailableReason::Expired)
     );
 }
+
+#[test]
+fn fault_interval_distinguishes_an_overlapping_end_from_an_outside_end() {
+    for (end, uncertainty, expected_result) in [
+        (
+            30,
+            1,
+            WitnessValidation::Unavailable(UnavailableReason::AmbiguousClock),
+        ),
+        (
+            31,
+            0,
+            WitnessValidation::Contradictory(WitnessError::InvalidTime),
+        ),
+    ] {
+        let bytes = RECEIPT.replace(
+            r#""utc_unix_ns":"30","mono_ns":null,"uncertainty_ns":"0""#,
+            &format!(r#""utc_unix_ns":"{end}","mono_ns":null,"uncertainty_ns":"{uncertainty}""#),
+        );
+        assert_eq!(
+            validate_witness(
+                &expectation(bytes.as_bytes()),
+                WitnessInput::OperatorReceipt(bytes.as_bytes()),
+                ns(30),
+            ),
+            expected_result,
+        );
+    }
+}

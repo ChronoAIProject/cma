@@ -134,3 +134,50 @@ pub(crate) fn clock_order(
         ClockOrder::Ambiguous
     }
 }
+
+/// A committed renewal must extend beyond the last possible observation time.
+#[cfg_attr(verus_keep_ghost, verus_spec(decision =>
+    ensures renewal_time_rule(earliest, latest, lease_end, decision)
+))]
+pub(crate) fn renewal_time_decision(
+    earliest: u128,
+    latest: u128,
+    lease_end: u128,
+) -> WindowDecision {
+    if lease_end <= earliest {
+        WindowDecision::Outside
+    } else if lease_end <= latest {
+        WindowDecision::Ambiguous
+    } else {
+        WindowDecision::Contained
+    }
+}
+
+/// A complete fault must have an ordered begin, observation and end in the observation window.
+#[cfg_attr(verus_keep_ghost, verus_spec(decision =>
+    ensures fault_time_rule(begin, end, begin_to_observation, observation_to_end, opened, now, decision)
+))]
+pub(crate) fn fault_time_decision(
+    begin: (u128, u128),
+    end: (u128, u128),
+    begin_to_observation: ClockOrder,
+    observation_to_end: ClockOrder,
+    opened: u128,
+    now: u128,
+) -> WindowDecision {
+    if matches!(begin_to_observation, ClockOrder::After)
+        || matches!(observation_to_end, ClockOrder::After)
+        || begin.1 < opened
+        || end.0 > now
+    {
+        WindowDecision::Outside
+    } else if matches!(begin_to_observation, ClockOrder::Ambiguous)
+        || matches!(observation_to_end, ClockOrder::Ambiguous)
+        || begin.0 < opened
+        || end.1 > now
+    {
+        WindowDecision::Ambiguous
+    } else {
+        WindowDecision::Contained
+    }
+}
