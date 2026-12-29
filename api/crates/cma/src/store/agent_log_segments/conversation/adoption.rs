@@ -71,7 +71,7 @@ pub(in crate::store) async fn prepare(
     }))
 }
 
-async fn selected(
+pub(in crate::store) async fn selected(
     store: &MongoSandboxStore,
     mutation: &AgentConversationMutation,
     checkpoint: Option<&AgentMessageCheckpoint>,
@@ -142,7 +142,13 @@ async fn selected(
     }) {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    domain::publication::before(store, &current, effective, scope.session()).await?;
+    // Preflight always aborts. Writing the owner here would block renewal
+    // without fencing the later publication, which takes its own write fence.
+    store
+        .require_agent_owner_in_session(&effective.agent.id, scope.session())
+        .await?;
+    domain::publication::validate_preconditions(store, &current, effective, scope.session())
+        .await?;
     domain::publication::require_cleanup(&row, &current, effective)?;
     let captured = capture::capture_transaction(store, &current, scope).await?;
     domain::publication::bind_domain(

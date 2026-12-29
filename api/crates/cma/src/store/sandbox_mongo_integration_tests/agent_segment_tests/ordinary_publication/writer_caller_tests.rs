@@ -12,6 +12,9 @@ mod unknown;
 #[path = "writer_caller_closed_gate_tests.rs"]
 mod closed_gate;
 
+#[path = "adoption_owner_tests.rs"]
+mod adoption_owner;
+
 async fn legacy(suffix: &str) -> (Client, String, MongoSandboxStore, Agent) {
     let (client, name, store, agent, _) =
         super::super::admission_contexts::support::active(suffix).await;

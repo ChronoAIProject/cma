@@ -211,6 +211,15 @@ pub(in crate::store) async fn before(
     store
         .fence_agent_effect_transaction(&mutation.agent.id, session)
         .await?;
+    validate_preconditions(store, current, mutation, session).await
+}
+
+pub(in crate::store) async fn validate_preconditions(
+    store: &MongoSandboxStore,
+    current: &Agent,
+    mutation: &AgentConversationMutation,
+    session: &mut mongodb::ClientSession,
+) -> Result<(), ApplyError> {
     // Command reservation also writes this Agent, so this transaction cannot
     // miss a concurrently admitted message and then take its idle boundary.
     if mutation.is_managed_context_admission() && store.agent_commands.find_one(doc! {
