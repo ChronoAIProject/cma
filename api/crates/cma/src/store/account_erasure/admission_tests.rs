@@ -177,7 +177,13 @@ async fn profile_and_trigger_publication_cannot_add_fenced_child_pins() {
     };
     assert!(matches!(
         seed.profiles
-            .publish_sandbox_profile(&seed.target.sandbox_profile.id, 1, NOW.into(), bounds, &[])
+            .publish_sandbox_profile(
+                &seed.target.sandbox_profile.id,
+                1,
+                NOW.into(),
+                bounds,
+                &PublicValueTestScanner([]),
+            )
             .await,
         Err(ProfileStoreError::ReferenceUnavailable)
     ));
