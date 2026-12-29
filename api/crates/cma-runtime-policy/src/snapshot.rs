@@ -32,14 +32,14 @@ impl Revision {
 }
 
 impl fmt::Display for Revision {
-    // formal: no decision — Forward the original integer and formatter without replacing its flags.
+    // formal: blocked — Forward the original integer and formatter without replacing its flags. | formatting call | The formatting trait call is opaque to the typed inventory. | revision_limits_and_canonical_decimal
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(out)
     }
 }
 
 impl Serialize for Revision {
-    // formal: no decision — Pass this revision unchanged to the serializer’s string collection API.
+    // formal: blocked — Pass this revision unchanged to the serializer’s string collection API. | Serde dispatch | The serializer callback is opaque to the typed inventory. | revision_limits_and_canonical_decimal
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
@@ -179,9 +179,9 @@ impl ValidatedSnapshot {
         &self.values
     }
 
-    // formal: no decision — Borrow the stored digest unchanged.
+    // formal: blocked — Borrow the stored digest unchanged. | string view | The String to str conversion is a library call without a resolved body. | snapshot_digests_preserve_registry_scope_and_retained_values
     pub fn digest(&self) -> &str {
-        &self.digest
+        self.digest.as_str()
     }
 
     // formal: core — Filter for the gateway and round the authority age up to bounded wire milliseconds. | rules::projection_millis

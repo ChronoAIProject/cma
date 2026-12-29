@@ -2,11 +2,11 @@ use cma_runtime_policy::{
     proofs::{
         accepts_switch_entry, active_switch, add_age, allows_outbound, can_project,
         canonical_digits, compare_installation, compare_key_names, compatible_version,
-        complete_keys, effective_age, failure_applies, in_scope, installation, is_stale, key_less,
+        complete_keys, effective_age, failure_applies, failure_wire_name, in_scope, installation, is_stale, key_less,
         matching_digest, next_revision, outbound_allowed, plan_installation_update,
         projection_millis, projection_scope, projection_source, projection_target, retry_override,
         retry_value, revision_number, revision_successor, revision_text, revision_valid,
-        scope_includes, should_mark_stale, stale_at, switch_active, valid_key_set,
+        scope_includes, scope_wire_name, should_mark_stale, stale_at, switch_active, valid_key_set,
         version_supported, wire_age, InstallationUpdate, Observation, RevisionRefusal,
     },
     InstallResult,
@@ -397,6 +397,18 @@ pub fn check_installation_update() {
         && refreshed == InstallationUpdate::Replace { snapshot: 17u8, observed_at: 23u16, source_age: 29u16, stale: false }
         && marked is MarkStale && unchanged is Keep;
     assert(exact); // checks installation_update as install-update with check_installation_update in same_revision_refresh_requires_a_nonregressing_observation_and_strictly_newer_age
+}
+
+pub fn check_scope_wire_tag() {
+    let manager = scope_wire_name(0);
+    let gateway = scope_wire_name(1);
+    assert(manager@ == "agent_manager"@ && gateway@ == "event_gateway"@); // checks scope_wire_tag as scope-wire-tag with check_scope_wire_tag in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+pub fn check_failure_wire_tag() {
+    let hold = failure_wire_name(0);
+    let deny = failure_wire_name(1);
+    assert(hold@ == "hold_last_valid"@ && deny@ == "deny_new_when_stale"@); // checks failure_wire_tag as failure-wire-tag with check_failure_wire_tag in snapshot_digests_preserve_registry_scope_and_retained_values
 }
 
 }

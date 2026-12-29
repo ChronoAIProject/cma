@@ -16,12 +16,9 @@ pub enum Scope {
 }
 
 impl Scope {
-    // formal: no decision — Project each scope to its distinct literal wire tag.
-    pub(crate) const fn wire_name(self) -> &'static str {
-        match self {
-            Self::AgentManager => "agent_manager",
-            Self::EventGateway => "event_gateway",
-        }
+    // formal: core — Pass the original scope discriminant to the wire tag rule. | rules::scope_wire_name
+    pub(crate) fn wire_name(self) -> &'static str {
+        rules::scope_wire_name(self as isize)
     }
 
     /// Agent Manager owns the entire registry. Event Gateway receives only its values.
@@ -39,12 +36,9 @@ pub enum FailurePolicy {
 }
 
 impl FailurePolicy {
-    // formal: no decision — Project each failure policy to its distinct literal wire tag.
-    const fn wire_name(self) -> &'static str {
-        match self {
-            Self::HoldLastValid => "hold_last_valid",
-            Self::DenyNewWhenStale => "deny_new_when_stale",
-        }
+    // formal: core — Pass the original failure policy discriminant to the wire tag rule. | rules::failure_wire_name
+    fn wire_name(self) -> &'static str {
+        rules::failure_wire_name(self as isize)
     }
 }
 
@@ -146,27 +140,27 @@ impl RegistryV1 {
 pub struct SwitchValues(BTreeMap<RuntimeSwitchKey, bool>);
 
 impl SwitchValues {
-    // formal: no decision — Forward the key to the map and copy its original optional Boolean.
+    // formal: blocked — Forward the key to the map and copy its original optional Boolean. | map dispatch | The standard map lookup and copy are external to the crate. | registry_membership_and_retired_visibility
     pub fn get(&self, key: RuntimeSwitchKey) -> Option<bool> {
         self.0.get(&key).copied()
     }
 
-    // formal: no decision — Expose ordered map entries, copying the stored key and Boolean.
+    // formal: blocked — Expose ordered map entries, copying the stored key and Boolean. | map dispatch | The standard ordered iterator and its callback are external to the call inventory. | registry_membership_and_retired_visibility
     pub fn iter(&self) -> impl Iterator<Item = (RuntimeSwitchKey, bool)> + '_ {
         self.0.iter().map(|(&key, &value)| (key, value))
     }
 
-    // formal: no decision — Forward the supplied key and Boolean unchanged to the map.
+    // formal: blocked — Forward the supplied key and Boolean unchanged to the map. | map dispatch | The standard map update has no resolved call body in the inventory. | registry_membership_and_retired_visibility
     pub fn insert(&mut self, key: RuntimeSwitchKey, value: bool) {
         self.0.insert(key, value);
     }
 
-    // formal: no decision — Forward the supplied key unchanged to the map.
+    // formal: blocked — Forward the supplied key unchanged to the map. | map dispatch | The standard map removal has no resolved call body in the inventory. | registry_membership_and_retired_visibility
     pub fn remove(&mut self, key: RuntimeSwitchKey) {
         self.0.remove(&key);
     }
 
-    // formal: no decision — Expose whether the wrapped map has any entries.
+    // formal: blocked — Expose whether the wrapped map has any entries. | map dispatch | The standard map query has no resolved call body in the inventory. | registry_membership_and_retired_visibility
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
@@ -190,7 +184,7 @@ impl SwitchValues {
 }
 
 impl FromIterator<(RuntimeSwitchKey, bool)> for SwitchValues {
-    // formal: no decision — Carry the input pairs into the wrapped map with its standard collection semantics.
+    // formal: blocked — Carry the input pairs into the wrapped map with its standard collection semantics. | map dispatch | Generic collection dispatch supplies the last-value-wins behaviour. | registry_membership_and_retired_visibility
     fn from_iter<T: IntoIterator<Item = (RuntimeSwitchKey, bool)>>(iter: T) -> Self {
         Self(iter.into_iter().collect())
     }
@@ -254,7 +248,7 @@ impl Ord for RuntimeSwitchKey {
     }
 }
 impl PartialOrd for RuntimeSwitchKey {
-    // formal: core — Wrap the total catalog-name ordering in Some. | rules::compare_key_names
+    // formal: blocked — Wrap the total catalog-name ordering in Some. | trait dispatch | The inventory cannot follow the standard Ord call to the local implementation. | registry_membership_and_retired_visibility
     fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
         Some(self.cmp(other))
     }

@@ -21,6 +21,26 @@ const CONSUMER_SCOPE: isize = 1;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const RETIRED_RETRY_KEY: isize = 12;
 
+// Rule — Use the canonical scope spelling in registry and snapshot digests.
+#[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures scope_wire_tag(scope, tag)))]
+pub fn scope_wire_name(scope: isize) -> &'static str {
+    if scope == CONSUMER_SCOPE {
+        "event_gateway"
+    } else {
+        "agent_manager"
+    }
+}
+
+// Rule — Use the canonical failure policy spelling in registry digests.
+#[cfg_attr(verus_keep_ghost, verus_spec(tag => ensures failure_wire_tag(failure, tag)))]
+pub fn failure_wire_name(failure: isize) -> &'static str {
+    if failure == 1 {
+        "deny_new_when_stale"
+    } else {
+        "hold_last_valid"
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures effective_age(source_age, elapsed, r)))]
 pub fn add_age(source_age: u128, elapsed: u128) -> u128 {
     // Accept the sum only if it fits both u128 and Duration.
