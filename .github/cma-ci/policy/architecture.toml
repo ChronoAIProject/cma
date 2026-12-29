@@ -135,11 +135,6 @@ layer = "helper"
 allow = []
 
 [[packages]]
-service = "shared"
-layer = "helper"
-allow = []
-
-[[packages]]
 id = "cma-kit-mongo"
 name = "cma-kit-mongo"
 manifest = "api/crates/cma-kit-mongo/Cargo.toml"
