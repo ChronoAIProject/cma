@@ -138,13 +138,9 @@ impl DocumentService {
     }
 }
 
-// formal: core — Supply subject spelling, byte length and exact self-match. | rules::valid_recipient
+// formal: core — Supply subject spelling, byte length and exact self-match. | rules::recipient_text
 fn valid_recipient(caller: &Caller, subject: &str) -> bool {
-    crate::rules::valid_recipient(
-        subject.len(),
-        subject.is_ascii() && subject.trim() == subject && !subject.chars().any(char::is_control),
-        subject == caller.subject.as_str(),
-    )
+    crate::rules::recipient_text(subject, caller.subject.as_str())
 }
 
 // formal: blocked — Translate directory failures into a typed refusal.

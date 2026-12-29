@@ -1044,7 +1044,9 @@ pub fn settle_authority(
 
 /// Rule — Reincarnate only after settlement. Advance generation before fence and draw a reservation only after both advances.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    requires forall|u: ()| fresh.requires(u),
+    requires (old(authority).state == SourceState::Settled && old(authority).delete_generation.is_some()
+        && old(authority).delete_generation.unwrap() < MAX_SOURCE_GENERATION && old(authority).fence < MAX_SOURCE_GENERATION)
+        ==> fresh.requires(()),
     ensures recreate_authority_result(old(authority), final(authority), now, fresh, result)
 ))]
 pub fn recreate_authority<F: FnOnce() -> String>(
@@ -1711,4 +1713,175 @@ pub fn refresh_action(
     } else {
         Err(DocumentError::Unavailable)
     }
+}
+
+/// Rule — A direct recipient has canonical printable ASCII spelling and is distinct from the caller.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recipient_text_result(subject, caller, result)))]
+pub fn recipient_text(subject: &str, caller: &str) -> bool {
+    let bytes = subject.as_bytes();
+    if subject == caller
+        || bytes.is_empty()
+        || bytes.len() > 255
+        || bytes[0] == 32
+        || bytes[bytes.len() - 1] == 32
+    {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= bytes.len(), 1 <= bytes.len() <= 255,
+        bytes@ == vstd::utf8::encode_utf8(subject@), subject@ != caller@, bytes[0] != 32, bytes[bytes.len() - 1] != 32,
+        recipient_printable(bytes@, i as int), decreases bytes.len() - i))]
+    while i < bytes.len() {
+        if bytes[i] < 32 || bytes[i] > 126 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Rule — A source digest and link token each have exactly 64 lowercase hexadecimal bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures digest_bytes_result(value@, result)))]
+pub fn digest_bytes(value: &[u8]) -> bool {
+    lower_hex(value, 64)
+}
+
+/// Rule — A markdown source contains between one byte and one MiB and has no NUL.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures markdown_bytes_result(value@, result)))]
+pub fn markdown_bytes(value: &[u8]) -> bool {
+    if value.is_empty() || value.len() > MAX_DOCUMENT_BYTES {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= value.len(), 1 <= value.len() <= 1048576,
+        no_nul(value@, i as int), decreases value.len() - i))]
+    while i < value.len() {
+        if value[i] == 0 {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Rule — A subject uses no Unicode control characters and has between one and 255 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures subject_text_result(value, result)))]
+pub fn subject_text(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let len = bytes.len();
+    if len == 0 || len > 255 {
+        return false;
+    }
+    let mut controls = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(scalars =>
+        invariant text_controls(value@, vstd::std_specs::iter::IteratorSpec::remaining(&scalars.iter), controls),
+        ensures controls == has_control(value@, value@.len() as int),
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&scalars.iter).len()
+    ))]
+    for scalar in value.chars() {
+        controls |= matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}');
+    }
+    !controls
+}
+
+/// Rule — A title is at most 240 bytes, contains a non-whitespace scalar and has no control scalar.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures title_text_result(value, result)))]
+pub fn title_text(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    if bytes.len() > 240 {
+        return false;
+    }
+    let mut nonblank = false;
+    let mut controls = false;
+    #[cfg_attr(verus_keep_ghost, verus_spec(scalars =>
+        invariant title_facts(value@, vstd::std_specs::iter::IteratorSpec::remaining(&scalars.iter), nonblank, controls),
+        ensures nonblank == has_nonblank(value@, value@.len() as int),
+            controls == has_control(value@, value@.len() as int),
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&scalars.iter).len()
+    ))]
+    for scalar in value.chars() {
+        nonblank |= !scalar.is_whitespace();
+        controls |= matches!(scalar, '\0'..='\u{1f}' | '\u{7f}'..='\u{9f}');
+    }
+    nonblank && !controls
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DocumentCapability {
+    UseOwnSandboxes,
+}
+
+/// Rule — Document operations require a valid subject and the caller's own Sandbox capability.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires authorized.requires((DocumentCapability::UseOwnSandboxes,)),
+    ensures document_principal_result(subject, authorized, result)
+))]
+pub fn document_principal<F: FnOnce(DocumentCapability) -> bool>(
+    subject: &str,
+    authorized: F,
+) -> Result<(), DocumentError> {
+    principal(
+        subject_text(subject),
+        authorized(DocumentCapability::UseOwnSandboxes),
+    )
+}
+
+/// Rule — A document refund needs no live document, no other charge and a releasable slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures document_refund_result(active, other, slot, result)))]
+pub fn document_refund(active: bool, other: bool, slot: bool) -> bool {
+    !active && !other && slot
+}
+
+/// Rule — Any mismatch invalidates the receipt after all mismatched fields have been reported.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures accept_upload_result(errors, result)))]
+pub fn accept_upload(errors: [bool; 5]) -> Result<(), DocumentError> {
+    if errors[0] || errors[1] || errors[2] || errors[3] || errors[4] {
+        Err(DocumentError::Corrupt)
+    } else {
+        Ok(())
+    }
+}
+
+/// Rule — Only a grant for the specified subject can be removed. The rest of the vector keeps its order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures remove_share_result(old(shares)@, final(shares)@, subject, result)))]
+pub fn remove_share(shares: &mut Vec<DocumentShare>, subject: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= shares.len(), shares@ == old(shares)@, no_share(shares@, subject, i as int), decreases shares.len() - i))]
+    while i < shares.len() {
+        if !retain_share(&shares[i], subject) {
+            shares.remove(i);
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Rule — Never return a deletion plan if any retained revision refers to this source key.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures references_key_result(rows@, key, result)))]
+pub fn references_key(rows: &[StoredRevision], key: &str) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= rows.len(), no_object_key(rows@, key, i as int), decreases rows.len() - i))]
+    while i < rows.len() {
+        if rows[i].object_key.as_str() == key {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Rule — Each retained comment names an existing immutable revision.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures comment_history_result(rows@, comments@, result)))]
+pub fn comment_history(rows: &[StoredRevision], comments: &[u64]) -> bool {
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant i <= comments.len(), comment_members(rows@, comments@, i as int), decreases comments.len() - i))]
+    while i < comments.len() {
+        if select_revision(rows, Some(comments[i]), 0).is_err() {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }

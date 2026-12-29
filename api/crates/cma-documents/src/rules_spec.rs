@@ -1,5 +1,6 @@
 verus! {
 
+
 pub open spec fn access_result(owner: bool, direct: Option<DocumentPermission>, link: Option<DocumentPermission>, result: Result<DocumentAccess, DocumentError>) -> bool {
     let comment = direct == Some(DocumentPermission::Comment) || link == Some(DocumentPermission::Comment);
     let read = direct == Some(DocumentPermission::Read) || link == Some(DocumentPermission::Read);
@@ -682,6 +683,85 @@ pub open spec fn refresh_action_result(usable: bool, early: bool, flight: bool, 
     (result == Ok(true)) == (!flight && ready && (!usable || early))
         && (result == Err(DocumentError::Unavailable)) == (!flight && !ready && !usable)
         && (result == Ok(false)) == (flight || usable && (!early || !ready))
+}
+
+pub open spec fn recipient_printable(bytes: Seq<u8>, end: int) -> bool {
+    !(exists|i:int| 0 <= i < end && (#[trigger] bytes[i] < 32 || bytes[i] > 126))
+}
+pub open spec fn recipient_text_result(subject: &str, caller: &str, result: bool) -> bool {
+    let bytes = vstd::utf8::encode_utf8(subject@);
+    result == (1 <= bytes.len() <= 255 && subject@ != caller@
+        && bytes[0] != 32 && bytes[bytes.len() - 1] != 32 && recipient_printable(bytes, bytes.len() as int))
+}
+pub open spec fn digest_bytes_result(value: Seq<u8>, result: bool) -> bool {
+    hex_result(value, 64, result)
+}
+pub open spec fn no_nul(value: Seq<u8>, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> #[trigger] value[i] != 0
+}
+pub open spec fn markdown_bytes_result(value: Seq<u8>, result: bool) -> bool {
+    result == (1 <= value.len() <= 1048576 && no_nul(value, value.len() as int))
+}
+pub open spec fn control(scalar: char) -> bool {
+    let code = scalar as u32;
+    code < 32 || 127 <= code < 160
+}
+pub open spec fn has_control(value: Seq<char>, end: int) -> bool {
+    exists|i:int| 0 <= i < end && control(#[trigger] value[i])
+}
+pub open spec fn has_nonblank(value: Seq<char>, end: int) -> bool {
+    exists|i:int| 0 <= i < end && !(#[trigger] value[i]).is_whitespace()
+}
+pub open spec fn text_controls(value: Seq<char>, rest: Seq<char>, controls: bool) -> bool {
+    let consumed = value.len() - rest.len();
+    &&& 0 <= consumed <= value.len()
+    &&& rest =~= value.skip(consumed)
+    &&& controls == has_control(value, consumed)
+}
+pub open spec fn title_facts(value: Seq<char>, rest: Seq<char>, nonblank: bool, controls: bool) -> bool {
+    text_controls(value, rest, controls) && nonblank == has_nonblank(value, value.len() - rest.len())
+}
+pub open spec fn subject_text_result(value: &str, result: bool) -> bool {
+    result == (1 <= vstd::utf8::encode_utf8(value@).len() <= 255 && !has_control(value@, value@.len() as int))
+}
+pub open spec fn title_text_result(value: &str, result: bool) -> bool {
+    result == (vstd::utf8::encode_utf8(value@).len() <= 240 && has_nonblank(value@, value@.len() as int) && !has_control(value@, value@.len() as int))
+}
+#[verifier::prophetic]
+pub open spec fn document_principal_result<F: FnOnce(DocumentCapability) -> bool>(subject: &str, authorized: F, result: Result<(), DocumentError>) -> bool {
+    exists|allowed:bool| authorized.ensures((DocumentCapability::UseOwnSandboxes,), allowed)
+        && result == if allowed && subject_text_result(subject, true) { Ok(()) } else { Err(DocumentError::NotFound) }
+}
+
+
+
+pub open spec fn document_refund_result(active: bool, other: bool, slot: bool, result: bool) -> bool {
+    result == (slot && !active && !other)
+}
+pub open spec fn accept_upload_result(errors: [bool;5], result: Result<(),DocumentError>) -> bool {
+    result == if errors@.contains(true) { Err(DocumentError::Corrupt) } else { Ok(()) }
+}
+pub open spec fn remove_share_result(before: Seq<DocumentShare>, after: Seq<DocumentShare>, subject: &str, result: bool) -> bool {
+    if result {
+        exists|i:int| 0 <= i < before.len() && #[trigger] before[i].subject@ == subject@ && no_share(before, subject, i)
+            && after == before.remove(i)
+    } else {
+        after == before && no_share(before, subject, before.len() as int)
+    }
+}
+
+
+pub open spec fn no_object_key(rows: Seq<StoredRevision>, key: &str, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> #[trigger] rows[i].object_key@ != key@
+}
+pub open spec fn references_key_result(rows: Seq<StoredRevision>, key: &str, result: bool) -> bool {
+    result == !no_object_key(rows, key, rows.len() as int)
+}
+pub open spec fn comment_members(rows: Seq<StoredRevision>, comments: Seq<u64>, end: int) -> bool {
+    forall|i:int| 0 <= i < end ==> !no_revision(rows, #[trigger] comments[i], rows.len() as int)
+}
+pub open spec fn comment_history_result(rows: Seq<StoredRevision>, comments: Seq<u64>, result: bool) -> bool {
+    result == comment_members(rows, comments, comments.len() as int)
 }
 
 }

@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -763,5 +763,5 @@
+ pub open spec fn comment_history_result(rows: Seq<StoredRevision>, comments: Seq<u64>, result: bool) -> bool {
+-    result == comment_members(rows, comments, comments.len() as int)
+-}
+-
+-}
++    result == (rows.len() == 0 || comment_members(rows, comments, comments.len() as int))
++}
++
++}

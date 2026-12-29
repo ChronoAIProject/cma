@@ -1,6 +1,7 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -1211,2 +1211,3 @@
- pub fn document_path(path: &[u8], prefix: bool) -> bool {
-+    if prefix && path.len() == 74 { return true; }
-     if path.len() < 75
+@@ -1230,3 +1230,3 @@
+     }
+-    path.len() == 179 && lower_hex(&path[112..176], 64) && byte_prefix(&path[176..179], b".md")
++    path.len() >= 179 && lower_hex(&path[112..176], 64) && byte_prefix(&path[176..179], b".md")
+ }

@@ -235,25 +235,17 @@ impl StorageDocuments {
             require_frame,
             receipt.data.fence_version,
         )?;
-        let mut mismatch = false;
         for (field, wrong) in ["key", "length", "generation", "digest", "fence"]
             .into_iter()
             .zip(errors)
         {
-            if wrong {
-                mismatch = true;
-                if self.config.resilience_enabled {
-                    metrics::counter!("cma_document_storage_receipt_mismatch_total", "field" => field)
-                        .increment(1);
-                    tracing::warn!(target: "cma::document_storage", parent: None, field, "document storage receipt mismatch");
-                }
+            if wrong && self.config.resilience_enabled {
+                metrics::counter!("cma_document_storage_receipt_mismatch_total", "field" => field)
+                    .increment(1);
+                tracing::warn!(target: "cma::document_storage", parent: None, field, "document storage receipt mismatch");
             }
         }
-        if mismatch {
-            Err(DocumentError::Corrupt)
-        } else {
-            Ok(())
-        }
+        crate::rules::accept_upload(errors)
     }
     // formal: blocked — Read a bounded response with the configured transport retry policy.
     async fn get_object(&self, key: &str, deadline: Instant) -> Result<Vec<u8>, DocumentError> {

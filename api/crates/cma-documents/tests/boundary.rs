@@ -1340,3 +1340,101 @@ fn refresh_action_boundary() {
     assert_eq!(refresh_action(false, false, true, false), Ok(false));
     assert_eq!(refresh_action(true, true, false, true), Ok(true));
 }
+
+#[test]
+fn recipient_text_boundary() {
+    let result = recipient_text("alice", "alice");
+    assert!(!result);
+    assert!(recipient_text("first last", "alice"));
+    assert!(!recipient_text(" alice", "bob"));
+}
+
+#[test]
+fn digest_bytes_boundary() {
+    let result = digest_bytes(&[97; 63]);
+    assert!(!result);
+    assert!(digest_bytes(&[97; 64]));
+}
+
+#[test]
+fn markdown_bytes_boundary() {
+    let result = markdown_bytes(&[0]);
+    assert!(!result);
+    assert!(markdown_bytes(b"body"));
+}
+
+#[test]
+fn subject_text_boundary() {
+    let result = subject_text("\u{85}");
+    assert!(!result);
+    assert!(subject_text("alice"));
+}
+
+#[test]
+fn title_text_boundary() {
+    let result = title_text(" ");
+    assert!(!result);
+    assert!(!title_text("\u{3000}"));
+    assert!(title_text("title"));
+}
+
+#[test]
+fn document_principal_boundary() {
+    let result = document_principal("alice", |_| false);
+    assert_eq!(result, Err(NotFound));
+    assert_eq!(document_principal("alice", |_| true), Ok(()));
+}
+
+#[test]
+fn document_refund_boundary() {
+    let result = document_refund(false, true, true);
+    assert!(!result);
+    assert!(document_refund(false, false, true));
+}
+
+#[test]
+fn accept_upload_boundary() {
+    let result = accept_upload([false, false, false, true, false]);
+    assert_eq!(result, Err(Corrupt));
+    assert_eq!(accept_upload([false; 5]), Ok(()));
+}
+
+#[test]
+fn remove_share_boundary() {
+    let mut shares = Vec::new();
+    shares.push(DocumentShare {
+        subject: "alice".to_string(),
+        permission: Read,
+    });
+    shares.push(DocumentShare {
+        subject: "bob".to_string(),
+        permission: Comment,
+    });
+    let result = remove_share(&mut shares, "alice");
+    assert!(result);
+    assert_eq!(shares.len(), 1);
+    assert_eq!(shares[0].subject, "bob");
+}
+
+#[test]
+fn references_key_boundary() {
+    let row = StoredRevision {
+        metadata: DocumentRevision {
+            revision: 7,
+            title: "title".to_string(),
+            sha256: "sha".to_string(),
+            size_bytes: 4,
+            author_subject: "alice".to_string(),
+            created_at: "time".to_string(),
+        },
+        object_key: "key".to_string(),
+    };
+    let result = references_key(&[row], "key");
+    assert!(result);
+}
+
+#[test]
+fn comment_history_boundary() {
+    let result = comment_history(&[], &[7]);
+    assert!(!result);
+}

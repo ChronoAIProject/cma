@@ -100,15 +100,19 @@ impl ReclamationStore {
         {
             return Err(DocumentError::Corrupt.into());
         }
-        let release_document = self.document(source, session).await?.is_none()
+        let active = self.document(source, session).await?.is_some();
+        let other = !active
             && self
                 .ledger
                 .find_one(quota::object_range(source))
                 .projection(doc! { "_id": 1 })
                 .session(&mut *session)
                 .await?
-                .is_none()
+                .is_some();
+        let release = !active
+            && !other
             && reclamation_slots::can_release(&self.ledger, source, session).await?;
+        let release_document = crate::rules::document_refund(active, other, release);
         if release_document
             && self
                 .ledger

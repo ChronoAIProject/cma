@@ -350,11 +350,7 @@ impl ReclamationStore {
             return Ok(None);
         }
         let referenced = active.as_ref().is_some_and(|record| {
-            let key = source.object_key();
-            record
-                .revisions
-                .iter()
-                .any(|revision| revision.object_key == key)
+            crate::rules::references_key(&record.revisions, &source.object_key())
         });
         if !crate::rules::claim_eligible(
             current.state,

@@ -617,4 +617,69 @@ pub fn check_refresh_action() {
     assert(result == Err(Unavailable)); // checks refresh_action_result with check_refresh_action in refresh_action_boundary
 }
 
+pub fn check_recipient_text() {
+    let result = recipient_text("alice", "alice");
+    assert(result == false); // checks recipient_text_result with check_recipient_text in recipient_text_boundary
+}
+
+pub fn check_digest_bytes() {
+    let result = digest_bytes(&[97; 63]);
+    assert(result == false); // checks digest_bytes_result with check_digest_bytes in digest_bytes_boundary
+}
+
+pub fn check_markdown_bytes() {
+    let result = markdown_bytes(&[0]);
+    assert(result == false); // checks markdown_bytes_result with check_markdown_bytes in markdown_bytes_boundary
+}
+
+pub fn check_subject_text() {
+    proof { reveal_strlit("\u{85}"); }
+    let result = subject_text("\u{85}");
+    assert(result == false); // checks subject_text_result with check_subject_text in subject_text_boundary
+}
+
+pub fn check_title_text() {
+    proof { reveal_strlit(" "); }
+    let result = title_text(" ");
+    assert(result == false); // checks title_text_result with check_title_text in title_text_boundary
+}
+
+pub fn check_document_principal() {
+    let result = document_principal("alice", #[cfg_attr(verus_keep_ghost, verus_spec(allowed: bool => ensures !allowed))] |_capability| false);
+    assert(result == Err(NotFound)); // checks document_principal_result with check_document_principal in document_principal_boundary
+}
+
+pub fn check_document_refund() {
+    let result = document_refund(false, true, true);
+    assert(result == false); // checks document_refund_result with check_document_refund in document_refund_boundary
+}
+
+pub fn check_accept_upload() {
+    let result = accept_upload([false, false, false, true, false]);
+    assert(result == Err(Corrupt)); // checks accept_upload_result with check_accept_upload in accept_upload_boundary
+}
+
+pub fn check_remove_share(left: String, right: String)
+    requires left@ != right@
+{
+    let mut shares = Vec::new();
+    shares.push(DocumentShare { subject: left.clone(), permission: Read });
+    shares.push(DocumentShare { subject: right, permission: Comment });
+    let subject: &str = &left;
+    let result = remove_share(&mut shares, subject);
+    assert(result ==> shares.len() == 1 && shares[0].permission is Comment); // checks remove_share_result with check_remove_share in remove_share_boundary
+}
+
+pub fn check_references_key(row: StoredRevision) {
+    let rows = [row];
+    let key: &str = &rows[0].object_key;
+    let result = references_key(&rows, key);
+    assert(result); // checks references_key_result with check_references_key in references_key_boundary
+}
+
+pub fn check_comment_history() {
+    let result = comment_history(&[], &[7]);
+    assert(result == false); // checks comment_history_result with check_comment_history in comment_history_boundary
+}
+
 }

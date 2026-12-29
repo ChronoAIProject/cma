@@ -366,18 +366,19 @@ pub(super) fn view(
 ) -> Result<DocumentView, DocumentError> {
     crate::rules::project_view(record.metadata.clone(), access(caller, token, record))
 }
-// formal: core — Supply the subject check and sandbox capability decision. | rules::principal
+// formal: core — Bind the subject and capability lookup. | rules::document_principal
 pub(super) fn principal(caller: &Caller) -> Result<(), DocumentError> {
-    crate::rules::principal(
-        types::valid_subject(caller.subject.as_str()),
-        caller.require(Capability::UseOwnSandboxes).is_ok(),
-    )
+    crate::rules::document_principal(caller.subject.as_str(), |requirement| match requirement {
+        crate::rules::DocumentCapability::UseOwnSandboxes => {
+            caller.require(Capability::UseOwnSandboxes).is_ok()
+        }
+    })
 }
 // formal: core — Supply the byte length and printable ASCII observation. | rules::operation_key_bytes
 pub(super) fn operation_key(key: &str) -> Result<(), DocumentError> {
     crate::rules::operation_key_bytes(key.as_bytes())
 }
-// formal: core — Apply the digest spelling to the token. | rules::lower_hex
+// formal: core — Apply the digest spelling to the token. | rules::digest_bytes
 pub(super) fn valid_token(value: &str) -> bool {
     valid_digest(value)
 }
@@ -389,7 +390,7 @@ pub(super) fn object_key(owner: &str, id: &str, sha: &str) -> String {
 fn page_limit(limit: u16) -> Result<(), DocumentError> {
     crate::rules::page_limit(limit)
 }
-// formal: core — Return the original view only for the exact owner and fingerprint. | rules::replay
+// formal: core — Return the original view only for the exact owner and fingerprint. | rules::creation_response
 fn creation_replay(
     caller: &Caller,
     record: StoredDocument,
