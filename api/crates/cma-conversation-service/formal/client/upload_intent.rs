@@ -13,21 +13,21 @@ pub fn check_upload_intent(stored: &MediaUploadIntent, incoming: &MediaUploadInt
 pub fn exact_upload_replay_requires_same_expiry(retained: &MediaUploadIntent, proposed: &MediaUploadIntent) {
     let same_intent = retained.matches(proposed);
     let stored = MediaUploadIntent {
-        id: "att_original",
-        parent_command_id: "cmd_original",
-        parent_fingerprint: "parent",
-        agent_id: "agt_original",
+        id: &"att_original".to_string(),
+        parent_command_id: &"cmd_original".to_string(),
+        parent_fingerprint: &"parent".to_string(),
+        agent_id: &"agt_original".to_string(),
         binding_generation: 5,
         source_generation: Some(7),
         source_expires_at: 2_000_000_000,
         attachment_index: 2,
         kind: 0,
-        name: "clip.wav",
-        media_type: "audio/wav",
+        name: &"clip.wav".to_string(),
+        media_type: &"audio/wav".to_string(),
         size_bytes: 4096,
-        content_sha256: "source",
-        source_sha256: "source",
-        text_sha256: None,
+        content_sha256: &"source".to_string(),
+        source_sha256: &"source".to_string(),
+        text_sha256: &None,
     };
     let incoming = MediaUploadIntent { source_expires_at: 2_000_000_001, ..stored };
     let same = stored.matches(&stored);

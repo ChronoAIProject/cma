@@ -7,21 +7,21 @@ include!("upload_intent_spec.rs");
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct MediaUploadIntent<'a> {
-    pub id: &'a str,
-    pub parent_command_id: &'a str,
-    pub parent_fingerprint: &'a str,
-    pub agent_id: &'a str,
+    pub id: &'a String,
+    pub parent_command_id: &'a String,
+    pub parent_fingerprint: &'a String,
+    pub agent_id: &'a String,
     pub binding_generation: u64,
     pub source_generation: Option<u64>,
     pub source_expires_at: i64,
     pub attachment_index: u8,
     pub kind: isize,
-    pub name: &'a str,
-    pub media_type: &'a str,
+    pub name: &'a String,
+    pub media_type: &'a String,
     pub size_bytes: u64,
-    pub content_sha256: &'a str,
-    pub source_sha256: &'a str,
-    pub text_sha256: Option<&'a str>,
+    pub content_sha256: &'a String,
+    pub source_sha256: &'a String,
+    pub text_sha256: &'a Option<String>,
 }
 
 impl MediaUploadIntent<'_> {

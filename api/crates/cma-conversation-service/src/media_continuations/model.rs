@@ -88,9 +88,9 @@ impl MediaUploadRecord {
         } = self;
         MediaUploadIntent {
             id,
-            parent_command_id: parent_command_id.as_str(),
+            parent_command_id: &parent_command_id.0,
             parent_fingerprint,
-            agent_id: agent_id.as_str(),
+            agent_id: &agent_id.0,
             binding_generation: *binding_generation,
             source_generation: *source_generation,
             source_expires_at: *source_expires_at,
@@ -101,7 +101,7 @@ impl MediaUploadRecord {
             size_bytes: *size_bytes,
             content_sha256,
             source_sha256,
-            text_sha256: text_sha256.as_deref(),
+            text_sha256,
         }
     }
 }
