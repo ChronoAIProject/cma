@@ -167,3 +167,40 @@ pub fn hex_value(value: u8) -> Option<u8> {
         _ => None,
     }
 }
+
+/// An upstream path must start at the root and every complete segment must be safe.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unsafe_path_rule(input.spec_bytes(), result)))]
+pub fn unsafe_path(input: &str) -> bool {
+    let path = input.as_bytes();
+    if path.is_empty() || path[0] != b'/' {
+        return true;
+    }
+    let mut start = 1;
+    let mut end = 1;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant path@ == input.spec_bytes(), 1 <= start <= end <= path@.len() <= usize::MAX,
+            path@[0] == b'/', path@[start - 1] == b'/',
+            forall|i: int| start <= i < end ==> #[trigger] path@[i] != b'/',
+            !unsafe_path_before(path@, start as int),
+        decreases path@.len() - end,
+    ))]
+    loop {
+        if end == path.len() || path[end] == b'/' {
+            let segment = &path[start..end];
+            if unsafe_segment(segment) {
+                #[cfg(verus_keep_ghost)]
+                proof! { assert(unsafe_path_segment(path@, start as int, end as int)); }
+                return true;
+            }
+            if end == path.len() {
+                #[cfg(verus_keep_ghost)]
+                proof! { path_prefix_extension(path@, start as int, end as int); }
+                return false;
+            }
+            #[cfg(verus_keep_ghost)]
+            proof! { path_prefix_extension(path@, start as int, end as int); }
+            start = end + 1;
+        }
+        end += 1;
+    }
+}

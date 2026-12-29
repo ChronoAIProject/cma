@@ -2,6 +2,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 
+use cma_runtime::admission::{install_receipt_identity, install_record_identity};
 use cma_runtime::enforcement;
 use sha2::{Digest, Sha256};
 
@@ -14,9 +15,13 @@ use crate::paths::path_is_directory;
 const MAX_STATE_BYTES: u64 = 2 * 1024 * 1024;
 const STAGING_DIRECTORY: &str = ".install-publication";
 
+// formal: blocked — Project decoded state variants and validate the marked install record. | install_record_identity_contract
 pub(crate) fn validate_record(config: &RuntimeConfig, record: &InstallRecord) -> Result<()> {
     let (version, sandbox_id) = record.identity();
-    if version != RECORD_VERSION || sandbox_id != config.sandbox_id {
+    if !install_record_identity(
+        (version, sandbox_id.as_bytes()),
+        (RECORD_VERSION, config.sandbox_id.as_bytes()),
+    ) {
         return Err(invalid(
             "installation state version or sandbox identity does not match this runtime",
         ));
@@ -62,18 +67,26 @@ fn valid_bootstrap_receipt(receipt: &InheritedInstallProof) -> bool {
 
 // formal: blocked — Compare the durable request identity and pass every receipt to the per-command rule. | command_receipt_contract
 fn valid_receipt(request: &InstallIntent, receipt: &InstallCompletion) -> bool {
-    receipt.operation_id == request.operation_id
-        && receipt.request_sha256 == request.request_sha256
-        && receipt.commands.len() == request.commands.len()
-        && receipt.commands.iter().enumerate().all(|(index, receipt)| {
-            enforcement::valid_command_receipt(
-                index,
-                receipt.index,
-                receipt.exit_code,
-                receipt.stdout_sha256.as_bytes(),
-                receipt.stderr_sha256.as_bytes(),
-            )
-        })
+    install_receipt_identity(
+        (
+            receipt.operation_id.as_bytes(),
+            receipt.request_sha256.as_bytes(),
+            receipt.commands.len(),
+        ),
+        (
+            request.operation_id.as_bytes(),
+            request.request_sha256.as_bytes(),
+            request.commands.len(),
+        ),
+    ) && receipt.commands.iter().enumerate().all(|(index, receipt)| {
+        enforcement::valid_command_receipt(
+            index,
+            receipt.index,
+            receipt.exit_code,
+            receipt.stdout_sha256.as_bytes(),
+            receipt.stderr_sha256.as_bytes(),
+        )
+    })
 }
 
 // formal: blocked — Project the stored error into the terminal failure rule. | terminal_failure_contract

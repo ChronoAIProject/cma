@@ -1,5 +1,6 @@
 //! Durable authority and installation evidence for a mounted Sandbox home.
 
+use cma_runtime::admission::home_binding_valid;
 use cma_runtime::enforcement::{self, GenerationReclaim, InstallationEvidence};
 use layer3_adapter::RuntimeStatusRequest;
 use serde::{Deserialize, Serialize};
@@ -66,17 +67,25 @@ impl Binding {
         })
     }
 
-    // formal: blocked — Check decoded binding identity and the persisted restore marker. | lower_hex_contract
+    // formal: blocked — Project configured and persisted home authority into the binding rule. | home_binding_contract
     fn validate(&self, config: &RuntimeConfig) -> Result<()> {
         let expected = Self::new(config)?;
-        if self.version != expected.version
-            || self.sandbox_id != expected.sandbox_id
-            || self.home_identity != expected.home_identity
-            || self.runtime_generation == 0
-            || self.restore.as_ref().is_some_and(|restore| {
-                !enforcement::lower_hex(restore.request_sha256.as_bytes(), 64)
-            })
-        {
+        if !home_binding_valid(
+            (
+                self.version,
+                self.sandbox_id.as_bytes(),
+                self.home_identity.as_bytes(),
+            ),
+            (
+                expected.version,
+                expected.sandbox_id.as_bytes(),
+                expected.home_identity.as_bytes(),
+            ),
+            self.runtime_generation,
+            self.restore
+                .as_ref()
+                .map(|restore| restore.request_sha256.as_bytes()),
+        ) {
             return Err(invalid(
                 "persistent home belongs to another identity or has invalid state",
             ));

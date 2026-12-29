@@ -1,0 +1,5 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -20,1 +20,1 @@
+-        &&& (result.is_some() ==> result.unwrap() == invalidates)
++        &&& (result.is_some() ==> result.unwrap() != invalidates)

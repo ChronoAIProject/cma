@@ -1,7 +1,9 @@
 use cma_runtime::proxy_path::*;
 use cma_runtime::decisions::*;
 use cma_runtime::enforcement::*;
+use cma_runtime::admission::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 verus! {
     pub fn check_owner_admission() {
@@ -400,4 +402,75 @@ verus! {
         let result = bootstrap_receipt_valid(1, false, false, request, restore, false);
         assert(!result); // checks bootstrap_receipt_rule as bootstrap_receipt with check_bootstrap_receipt in bootstrap_receipt_contract
     }
+
+    pub fn check_unsafe_path(path: &str)
+        requires path.spec_bytes() == seq![47u8, 46u8, 46u8, 47u8],
+    {
+        let result = unsafe_path(path);
+        let ghost dotdot = path.spec_bytes().subrange(1, 3);
+        assert(dotdot =~= seq![46u8, 46u8]);
+        proof { disclose_segment_rule(dotdot); }
+        assert(unsafe_path_segment(path.spec_bytes(), 1, 3));
+        assert(result); // checks unsafe_path_rule as unsafe_path with check_unsafe_path in unsafe_path_contract
+    }
+
+    pub fn check_github_route() {
+        let result = github_route_matches(b"api-github", true, b"catalog", b"service");
+        assert(result); // checks github_route_rule as github_route with check_github_route in github_route_contract
+        assert(!github_route_matches(b"catalog", true, b"catalog", b"service"));
+        assert(github_route_matches(b"service", false, b"catalog", b"service"));
+    }
+
+    pub fn check_mutation_scope_id(id: &str)
+        requires id.spec_bytes().len() == 256,
+            forall|at: int| 0 <= at < 256 ==> !scope_control_at(id.spec_bytes(), at),
+    {
+        let result = mutation_scope_id(id);
+        assert(result); // checks mutation_scope_id_rule as mutation_scope_id with check_mutation_scope_id in mutation_scope_id_contract
+    }
+
+    pub fn check_mutation_envelope() {
+        let result = mutation_envelope(7, 7, b"", 1);
+        assert(!result); // checks mutation_envelope_rule as mutation_envelope with check_mutation_envelope in mutation_envelope_contract
+        assert(!mutation_envelope(8, 7, b"", 1));
+    }
+
+    pub fn check_workspace_admission() {
+        let result = workspace_admission(true, true, true);
+        assert(result == Some(true)); // checks workspace_admission_rule as workspace_admission with check_workspace_admission in workspace_admission_contract
+        assert(workspace_admission(true, true, false) == Some(false));
+        assert(workspace_admission(false, true, true) == None);
+    }
+
+    pub fn check_home_binding() {
+        let result = home_binding_valid((2, b"s", b"foreign"), (2, b"s", b"home"), 3, None);
+        assert(!result); // checks home_binding_rule as home_binding with check_home_binding in home_binding_contract
+        assert(home_binding_valid((2, b"s", b"home"), (2, b"s", b"home"), 3, None));
+    }
+
+    pub fn check_install_record_identity() {
+        let result = install_record_identity((1, b"s"), (2, b"s"));
+        assert(!result); // checks install_record_identity_rule as install_record_identity with check_install_record_identity in install_record_identity_contract
+        assert(install_record_identity((2, b"s"), (2, b"s")));
+    }
+
+    pub fn check_install_receipt_identity() {
+        let result = install_receipt_identity((b"op", b"hash", 2), (b"op", b"hash", 1));
+        assert(!result); // checks install_receipt_identity_rule as install_receipt_identity with check_install_receipt_identity in install_receipt_identity_contract
+        assert(install_receipt_identity((b"op", b"hash", 1), (b"op", b"hash", 1)));
+    }
+
+    pub fn check_admission_fence_present() {
+        let result = admission_fence_present(1);
+        assert(result); // checks admission_fence_present_rule as admission_fence_present with check_admission_fence_present in admission_fence_present_contract
+        assert(!admission_fence_present(0));
+    }
+
+    pub fn check_admission_fence() {
+        let result = admission_fence_refusal(2, 3, Some(5));
+        assert(result == Some(3)); // checks admission_fence_rule as admission_fence with check_admission_fence in admission_fence_contract
+        assert(admission_fence_refusal(3, 3, Some(5)) == Some(5));
+        assert(admission_fence_refusal(5, 3, Some(5)) == None);
+    }
+
 }
