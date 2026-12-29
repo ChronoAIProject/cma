@@ -95,10 +95,10 @@ async fn retrieve_inner(
     setups: Option<Extension<Arc<layer2_core::bot_setups::BotSetupService>>>,
 ) -> Response {
     let caller = match auth {
-        Ok(auth) if auth.context.credential_source == CredentialSource::Binding => {
-            EventContextCaller::Binding(auth)
-        }
-        Ok(_) => EventContextCaller::Other,
+        Ok(auth) => EventContextCaller::Authenticated {
+            binding_credential: auth.context.credential_source == CredentialSource::Binding,
+            caller: auth,
+        },
         Err(_) => EventContextCaller::Missing,
     };
     let auth = match require_event_context_key(caller) {

@@ -1,6 +1,6 @@
---- a/src/replay_rules.rs
-+++ b/src/replay_rules.rs
-@@ -245,3 +245,3 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -328,3 +328,3 @@
      pub open spec fn fragment_check_rule(recheck: bool, observing: bool, event_wake: bool) -> FragmentCheck {
 -        if recheck || observing {
 +        if recheck {

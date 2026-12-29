@@ -1,5 +1,5 @@
 use super::{error, ResponsesV2State};
-use crate::replay_rules::matches_binding_principal;
+use crate::replay_rules::{binding_resolution, binding_service, BindingCaller, StoredBindingOwner};
 use crate::AuthenticatedResourceCaller;
 use axum::{http::StatusCode, response::Response};
 use layer2_core::{resource_access::CredentialSource, sandbox::binding::BindingError, AgentId};
@@ -35,25 +35,33 @@ impl ResponsesV2State {
         generation: Option<u64>,
         event: Option<&mut layer2_core::sandbox::agent_io::ExternalEventContext>,
     ) -> Result<AgentId, Box<Response>> {
-        if auth.context.credential_source != CredentialSource::Binding {
+        let Some(bindings) = binding_service(
+            auth.context.credential_source == CredentialSource::Binding,
+            self.bindings.as_ref(),
+        )
+        .map_err(|_| Box::new(error::unavailable()))?
+        else {
             return Ok(id.clone());
-        }
-        let bindings = self
-            .bindings
-            .as_ref()
-            .ok_or_else(|| Box::new(error::unavailable()))?;
+        };
         let principal = bindings
             .authenticate(&auth.context.credential.credential_id)
             .await
             .map_err(binding_error)?
             .ok_or_else(not_found)?;
-        if !matches_binding_principal(
-            principal.caller() == auth.context.caller,
+        let event = binding_resolution(
+            BindingCaller {
+                subject: auth.context.caller.subject.as_str(),
+                same_authorization: auth.context.caller.authorization
+                    == principal.caller().authorization,
+            },
+            StoredBindingOwner {
+                subject: principal.owner().as_str(),
+                generation: principal.generation(),
+            },
             generation,
-            principal.generation(),
-        ) {
-            return Err(not_found());
-        }
+            event,
+        )
+        .map_err(|_| not_found())?;
         let proof = bindings
             .resolve(&principal, id.as_str())
             .await

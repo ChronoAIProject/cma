@@ -3,361 +3,7 @@ use crate::decimal_cursor::parse_decimal;
 use vstd::prelude::*;
 
 #[cfg(verus_keep_ghost)]
-verus! {
-    pub open spec fn percent_triplet_at(bytes: Seq<u8>, index: int) -> bool {
-        let following = |byte: u8| b'0' <= byte <= b'9' || b'A' <= byte <= b'F' || b'a' <= byte <= b'f';
-        bytes[index] != b'%' ||
-            (index + 2 < bytes.len() && following(bytes[index + 1]) && following(bytes[index + 2]))
-    }
-
-    pub open spec fn percent_encoding_rule(bytes: Seq<u8>) -> bool {
-        forall|index: int| 0 <= index < bytes.len() ==> #[trigger] percent_triplet_at(bytes, index)
-    }
-
-    pub open spec fn agui_position(
-        global: Option<u64>,
-        turn: Option<u64>,
-        local: Option<u64>,
-        position: Option<(u64, Option<u64>)>,
-    ) -> bool {
-        match turn {
-            None => position == if local.is_none() {
-                Some((global.unwrap_or(0), None))
-            } else {
-                None
-            },
-            Some(turn_id) => {
-                let first = turn_id as int - 1;
-                match position {
-                    Some((after, resolved_turn)) =>
-                        resolved_turn == turn && first >= 0 && after >= first
-                        && match global {
-                            Some(cursor) => after == cursor,
-                            None => after == first + local.unwrap_or(0),
-                        }
-                        && match local {
-                            Some(cursor) => after == first + cursor,
-                            None => true,
-                        },
-                    None => first < 0 || match (global, local) {
-                        (Some(cursor), Some(offset)) => cursor != first + offset,
-                        (Some(cursor), None) => cursor < first,
-                        (None, offset) => first + offset.unwrap_or(0) > u64::MAX as int,
-                    },
-                }
-            },
-        }
-    }
-
-    pub open spec fn agui_resume(
-        query_after: u64,
-        turn: Option<u64>,
-        header: Option<u64>,
-        result: Option<u64>,
-    ) -> bool {
-        match result {
-            Some(after) => after == header.unwrap_or(query_after)
-                && match (header, turn) {
-                    (Some(_), Some(turn_id)) => turn_id > 0 && after >= turn_id as int - 1,
-                    _ => true,
-                },
-            None => match (header, turn) {
-                (Some(after), Some(turn_id)) => turn_id == 0 || after < turn_id as int - 1,
-                _ => false,
-            },
-        }
-    }
-
-    pub open spec fn event_cursor_rule(
-        sequence: Option<u64>, head: u64, exact_incarnation: bool,
-    ) -> Result<u64, CursorRefusal> {
-        match sequence {
-            None => Err(CursorRefusal::Malformed),
-            Some(event) if exact_incarnation && event <= head => Ok(event),
-            Some(_) if exact_incarnation => Err(CursorRefusal::BeyondHead),
-            Some(_) => Err(CursorRefusal::WrongIncarnation),
-        }
-    }
-
-    pub open spec fn page_cursor_rule(
-        after: Option<u64>, through: Option<u64>, head: u64, exact_incarnation: bool,
-    ) -> Result<(u64, u64), CursorRefusal> {
-        match (after, through) {
-            (Some(start), Some(end)) => {
-                if exact_incarnation && start < end && end <= head {
-                    Ok((end, start))
-                } else if exact_incarnation && start < end {
-                    Err(CursorRefusal::BeyondHead)
-                } else if exact_incarnation {
-                    Err(CursorRefusal::Malformed)
-                } else {
-                    Err(CursorRefusal::WrongIncarnation)
-                }
-            }
-            _ => Err(CursorRefusal::Malformed),
-        }
-    }
-
-    pub open spec fn page_coordinates_rule(
-        parts: [&str; 4], expected: &str, head: u64,
-    ) -> Result<(u64, u64), CursorRefusal> {
-        page_cursor_rule(
-            crate::decimal_cursor::decoded_decimal(parts@[3]),
-            crate::decimal_cursor::decoded_decimal(parts@[2]),
-            head,
-            parts@[1]@ == expected@,
-        )
-    }
-
-    pub open spec fn event_coordinates_rule(parts: [&str; 3], expected: &str, head: u64) -> Result<u64, CursorRefusal> {
-        event_cursor_rule(crate::decimal_cursor::decoded_decimal(parts@[2]), head, parts@[1]@ == expected@)
-    }
-
-    pub open spec fn cursor_shape_rule(bytes: usize, prefix_matches: bool, incarnation: Seq<u8>) -> bool {
-        bytes <= 128 && prefix_matches && incarnation_rule(incarnation)
-    }
-
-    pub open spec fn incarnation_rule(bytes: Seq<u8>) -> bool {
-        bytes.len() == 64 && forall|i: int| 0 <= i < bytes.len()
-            ==> (48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102)
-    }
-
-    pub open spec fn event_query_rule(bytes: usize) -> bool {
-        bytes <= 1_024
-    }
-
-    pub open spec fn query_field_rule(allowed: bool, already_seen: bool) -> bool {
-        allowed && !already_seen
-    }
-
-    pub open spec fn boolean_query_rule(value: &str) -> Option<bool> {
-        if value@ == "true"@ { Some(true) }
-        else if value@ == "false"@ { Some(false) }
-        else { None }
-    }
-
-    pub open spec fn snapshot_limit_rule(decoded: Option<u64>, limit: Option<u16>) -> bool {
-        let value = decoded.unwrap_or(0);
-        let allowed = 1 <= value <= 200;
-        match limit {
-            Some(limit) => allowed && limit as u64 == value,
-            None => !allowed,
-        }
-    }
-
-    pub open spec fn tail_query_rule<'a>(
-        follow: Option<bool>,
-        query: Option<&'a str>,
-        header: TailHeader<'a>,
-    ) -> Result<(Option<&'a str>, bool), TailRefusal> {
-        match (follow, header) {
-            (None, _) | (_, TailHeader::Repeated) => Err(TailRefusal::Query),
-            (Some(_), TailHeader::Invalid) => Err(TailRefusal::Cursor),
-            (Some(follow), TailHeader::Missing) => Ok((query, follow)),
-            (Some(follow), TailHeader::Cursor(text)) => match query {
-                None => Ok((Some(text), follow)),
-                Some(cursor) if cursor@ == text@ => Ok((query, follow)),
-                Some(_) => Err(TailRefusal::Cursor),
-            },
-        }
-    }
-
-    pub open spec fn binding_principal_rule(caller_matches: bool, expected: Option<u64>, actual: u64) -> bool {
-        caller_matches && match expected {
-            None => true,
-            Some(generation) => actual == generation,
-        }
-    }
-
-    pub open spec fn event_context_key_rule<T>(caller: EventContextCaller<T>) -> Result<T, EventContextKeyRefusal> {
-        match caller {
-            EventContextCaller::Binding(value) => Ok(value),
-            EventContextCaller::Other => Err(EventContextKeyRefusal::BindingRequired),
-            EventContextCaller::Missing => Err(EventContextKeyRefusal::Unauthenticated),
-        }
-    }
-
-    pub open spec fn event_context_version_rule(envelope: u16, activity: Option<u64>) -> bool {
-        envelope == 1 && activity == Some(1)
-    }
-
-    pub open spec fn response_metadata_count_rule(count: usize) -> bool {
-        count <= 16
-    }
-
-    pub open spec fn response_metadata_pair_rule(key_chars: usize, value_chars: usize) -> bool {
-        key_chars <= 64 && value_chars <= 512
-    }
-
-    pub open spec fn response_options_rule(stream: bool, model: bool, store: bool) -> Result<(), ResponseOptionRefusal> {
-        match (stream, model, store) {
-            (false, _, _) => Err(ResponseOptionRefusal::Stream),
-            (true, false, _) => Err(ResponseOptionRefusal::Model),
-            (true, true, false) => Err(ResponseOptionRefusal::Store),
-            (true, true, true) => Ok(()),
-        }
-    }
-
-    pub open spec fn model_name_rule(name: Option<&str>) -> &str {
-        match name {
-            Some(name) if name@.len() != 0 => name,
-            _ => "deployment-default",
-        }
-    }
-
-    pub open spec fn historical_model_rule<'a>(
-        initial: Option<&'a str>, turn: u64, legacy_known: bool, row: ModelRow<'a>,
-    ) -> ModelStep<'a> {
-        match row {
-            ModelRow::SettingsChanged => ModelStep::Continue { legacy_known: false },
-            ModelRow::Turn { sequence, turn_sequence, model } if sequence == turn && turn_sequence == turn => {
-                let name = match (model, legacy_known) {
-                    (None, false) => "unknown",
-                    (None, true) => model_name_rule(initial),
-                    (Some(name), _) => model_name_rule(Some(name)),
-                };
-                ModelStep::Found(name)
-            }
-            _ => ModelStep::Continue { legacy_known },
-        }
-    }
-
-    pub open spec fn live_release_rule(
-        event_wake: bool,
-        released: (Option<u64>, Option<u64>),
-        current: (Option<u64>, Option<u64>),
-    ) -> FragmentRelease {
-        if current == released {
-            FragmentRelease::Deliver
-        } else {
-            FragmentRelease::Defer { catch_up: event_wake }
-        }
-    }
-
-    pub open spec fn release_check_rule(event_wake: bool, expired: bool, fragment: bool) -> ReleaseCheck {
-        match (event_wake && expired, fragment) {
-            (true, _) => ReleaseCheck::Expired,
-            (false, true) => ReleaseCheck::Fragment,
-            (false, false) => ReleaseCheck::Durable,
-        }
-    }
-
-    pub open spec fn fragment_check_rule(recheck: bool, observing: bool, event_wake: bool) -> FragmentCheck {
-        if recheck || observing {
-            if event_wake { FragmentCheck::CurrentHeader } else { FragmentCheck::StoredHeader }
-        } else {
-            FragmentCheck::Standing
-        }
-    }
-
-    pub open spec fn indexed_text_delta_rule(
-        offset: u32, content_bytes: usize, before: (u64, u32), after: (u64, u32),
-    ) -> bool {
-        after.0 > before.0 && offset == before.1 && after.1 as int == offset as int + content_bytes as int
-    }
-
-    pub open spec fn tool_position_rule(expected: (u64, u64), observed: (u64, u64)) -> bool {
-        expected == observed
-    }
-
-    pub open spec fn indexed_text_source_rule(ordinal: u64, finalized: u64, open: bool) -> Option<IndexedTextSource> {
-        if ordinal < finalized {
-            Some(IndexedTextSource::Finalized(ordinal))
-        } else if ordinal == finalized && open {
-            Some(IndexedTextSource::Open)
-        } else {
-            None
-        }
-    }
-
-    pub open spec fn indexed_final_text_rule(
-        content_bytes: usize, open_bytes: u32, before: (u64, u64), after: (u64, u64),
-    ) -> Option<FinalText> {
-        let expected_nonempty = before.1 as int + if content_bytes == 0 { 0int } else { 1int };
-        if after.0 <= before.0 || after.1 as int != expected_nonempty {
-            None
-        } else if open_bytes == 0 {
-            Some(FinalText::Standalone)
-        } else if content_bytes as int == open_bytes as int {
-            Some(FinalText::CloseOpen)
-        } else {
-            None
-        }
-    }
-
-    pub open spec fn approval_projection_rule(requested: bool, review: bool, event: ApprovalEvent) -> ApprovalProjection {
-        match (requested, event, review) {
-            (_, ApprovalEvent::Other, _) | (true, ApprovalEvent::Resolved, _) => ApprovalProjection::Keep,
-            (false, _, _) => ApprovalProjection::Refuse,
-            (true, ApprovalEvent::Requested, true) => ApprovalProjection::ShowInbox,
-            (true, ApprovalEvent::Requested, false) => ApprovalProjection::ClearInbox,
-        }
-    }
-
-    pub open spec fn initial_paged_replay_rule(after: Option<u64>, next: Option<u64>) -> bool {
-        match (after, next) {
-            (None, _) => next == Some(0),
-            (Some(last), Some(next)) => next as int == last + 1,
-            (Some(last), None) => last == u64::MAX,
-        }
-    }
-
-    pub open spec fn launch_step_rule(previous: u64, same_launch: bool, seq: u64) -> Option<u64> {
-        if same_launch && previous < seq {
-            Some(seq)
-        } else {
-            None
-        }
-    }
-
-    pub open spec fn launch_page_rule(rows: Seq<(bool, u64)>, after: u64, limit: u16) -> bool {
-        rows.len() <= limit && forall|i: int| 0 <= i < rows.len() ==> {
-            let row = #[trigger] rows[i];
-            let predecessor = if i == 0 { after } else { rows[i - 1].1 };
-            row.0 && row.1 > predecessor
-        }
-    }
-
-    pub open spec fn launch_cursor_source_rule(header: Option<u64>, query: Option<u64>) -> u64 {
-        header.unwrap_or(query.unwrap_or(0))
-    }
-
-    pub open spec fn launch_page_limit_rule(decoded: Option<u64>, maximum: u16) -> Option<u16> {
-        match decoded {
-            Some(n) if 1 <= n <= maximum => Some(n as u16),
-            _ => None,
-        }
-    }
-
-    pub open spec fn launch_id_rule(bytes: Seq<u8>) -> bool {
-        5 <= bytes.len() <= 128 && bytes.take(4) == seq![b'l', b'c', b'h', b'_']
-            && forall|i: int| 4 <= i < bytes.len() ==> launch_id_byte(#[trigger] bytes[i])
-    }
-
-    pub open spec fn launch_id_byte(byte: u8) -> bool {
-        b'0' <= byte <= b'9' || b'A' <= byte <= b'Z' || b'a' <= byte <= b'z' || byte == b'_' || byte == b'-'
-    }
-
-    pub open spec fn responses_replay_rule(
-        query: Result<Option<u64>, ()>,
-        header: ReplayHeader,
-    ) -> Result<Option<u64>, ReplayRefusal> {
-        match (query, header) {
-            (Err(()), _) => Err(ReplayRefusal::Query),
-            (Ok(_), ReplayHeader::Multiple) => Err(ReplayRefusal::MultipleHeaders),
-            (Ok(_), ReplayHeader::Invalid) => Err(ReplayRefusal::InvalidHeader),
-            (Ok(Some(query_cursor)), ReplayHeader::Sequence(header_cursor)) =>
-                if query_cursor == header_cursor {
-                    Ok(Some(query_cursor))
-                } else {
-                    Err(ReplayRefusal::Disagreement)
-                },
-            (Ok(None), ReplayHeader::Sequence(cursor)) => Ok(Some(cursor)),
-            (Ok(cursor), ReplayHeader::Missing) => Ok(cursor),
-        }
-    }
-
-}
+include!("replay_rules_spec.rs");
 
 // Rule — Every percent escape has exactly two following ASCII hex digits.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == percent_encoding_rule(bytes@)))]
@@ -525,10 +171,57 @@ pub fn matches_binding_principal(caller_matches: bool, expected: Option<u64>, ac
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct BindingServiceUnavailable;
+
+// Rule — Only binding credentials use the binding service and refuse when it is unavailable.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == binding_service_rule(binding_credential, service)))]
+pub fn binding_service<S>(
+    binding_credential: bool,
+    service: Option<S>,
+) -> Result<Option<S>, BindingServiceUnavailable> {
+    if !binding_credential {
+        return Ok(None);
+    }
+    match service {
+        Some(service) => Ok(Some(service)),
+        None => Err(BindingServiceUnavailable),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct BindingCaller<'a> {
+    pub subject: &'a str,
+    pub same_authorization: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct StoredBindingOwner<'a> {
+    pub subject: &'a str,
+    pub generation: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct BindingNotFound;
+
+// Rule — Resolve only for the authenticated owner with the exact authority and requested generation. Preserve the original event for the transport binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == binding_resolution_rule(caller, owner, expected_generation, event)))]
+pub fn binding_resolution<R>(
+    caller: BindingCaller<'_>,
+    owner: StoredBindingOwner<'_>,
+    expected_generation: Option<u64>,
+    event: Option<R>,
+) -> Result<Option<R>, BindingNotFound> {
+    let caller_matches = caller.same_authorization && caller.subject == owner.subject;
+    if !matches_binding_principal(caller_matches, expected_generation, owner.generation) {
+        return Err(BindingNotFound);
+    }
+    Ok(event)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum EventContextCaller<T> {
     Missing,
-    Other,
-    Binding(T),
+    Authenticated { caller: T, binding_credential: bool },
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -545,8 +238,16 @@ pub fn require_event_context_key<T>(
 ) -> Result<T, EventContextKeyRefusal> {
     match caller {
         EventContextCaller::Missing => Err(EventContextKeyRefusal::Unauthenticated),
-        EventContextCaller::Other => Err(EventContextKeyRefusal::BindingRequired),
-        EventContextCaller::Binding(value) => Ok(value),
+        EventContextCaller::Authenticated {
+            caller,
+            binding_credential,
+        } => {
+            if binding_credential {
+                Ok(caller)
+            } else {
+                Err(EventContextKeyRefusal::BindingRequired)
+            }
+        }
     }
 }
 
@@ -599,6 +300,34 @@ pub fn response_options(
         return Err(ResponseOptionRefusal::Store);
     }
     Ok(())
+}
+
+// Rule — An input message comes from the user and may have only a message type and content.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == user_message_rule(role, kind, extra)))]
+pub fn user_message_input(role: Option<&str>, kind: Option<Option<&str>>, extra: bool) -> bool {
+    if extra || !matches!(role, Some(role) if role == "user") {
+        return false;
+    }
+    match kind {
+        None => true,
+        Some(Some(kind)) => kind == "message",
+        Some(None) => false,
+    }
+}
+
+// Rule — The single structured content part has the input_text type and no extra fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == input_text_kind_rule(kind, extra)))]
+pub fn input_text_kind(kind: Option<&str>, extra: bool) -> bool {
+    if extra {
+        return false;
+    }
+    matches!(kind, Some(kind) if kind == "input_text")
+}
+
+// Rule — Preserve decoded input text exactly and refuse an empty string.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == responses_input_text_rule(text)))]
+pub fn responses_input_text(text: &str) -> bool {
+    !text.is_empty()
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -679,6 +408,109 @@ pub fn decide_fragment_release(
         }
     } else {
         FragmentRelease::Deliver
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AgentTailRead {
+    Read,
+    Poll,
+    Observe,
+}
+
+// Rule — Pending durable catch-up wins over live notifications and timed polling.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == agent_tail_read_rule(event_wake, follow, after, head, catchup)))]
+pub fn agent_tail_read(
+    event_wake: bool,
+    follow: bool,
+    after: u64,
+    head: u64,
+    catchup: bool,
+) -> AgentTailRead {
+    if after != head || catchup {
+        return AgentTailRead::Read;
+    }
+    if event_wake && follow {
+        return AgentTailRead::Observe;
+    }
+    AgentTailRead::Poll
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DeferredFragmentFacts {
+    pub current_owner: bool,
+    pub same_agent: bool,
+    pub same_turn: bool,
+    pub same_generation: bool,
+    pub thought: bool,
+    pub after: u64,
+    pub head: u64,
+    pub committed: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum DeferredFragment {
+    Gap,
+    CountLoss,
+    Keep,
+    Drop,
+}
+
+// Rule — Report obsolete owner and same-turn runtime loss. Release only fragments for the current turn and durable position.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == deferred_fragment_rule(facts)))]
+pub fn deferred_fragment(facts: DeferredFragmentFacts) -> DeferredFragment {
+    if !facts.current_owner {
+        return DeferredFragment::Gap;
+    }
+    if !facts.same_agent || !facts.same_turn {
+        return DeferredFragment::Drop;
+    }
+    if !facts.same_generation {
+        return DeferredFragment::CountLoss;
+    }
+    if facts.after > facts.head || (!facts.thought && facts.after < facts.committed) {
+        return DeferredFragment::Drop;
+    }
+    DeferredFragment::Keep
+}
+
+// Rule — A failed replay read gets at most one recovery attempt within the original deadline.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == replay_retry_rule(first, before_deadline, recoverable)))]
+pub fn replay_retry(first: bool, before_deadline: bool, recoverable: bool) -> bool {
+    first && before_deadline && recoverable
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReplayFrame {
+    Duplicate,
+    Send(u64),
+    Gap,
+}
+
+// Rule — Send only the expected output coordinate with a successor, skip duplicates, and report a gap before changing the cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == replay_frame_rule(expected, sequence)))]
+pub fn replay_frame(expected: u64, sequence: u64) -> ReplayFrame {
+    if sequence < expected {
+        return ReplayFrame::Duplicate;
+    }
+    if sequence != expected {
+        return ReplayFrame::Gap;
+    }
+    match sequence.checked_add(1) {
+        Some(next) => ReplayFrame::Send(next),
+        None => ReplayFrame::Gap,
+    }
+}
+
+// Rule — A supplied starting-after cursor belongs to a response only if its last event is known and reaches that cursor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == response_page_cursor_rule(after, last)))]
+pub fn response_page_cursor(after: Option<u64>, last: Option<u64>) -> bool {
+    match after {
+        None => true,
+        Some(after) => matches!(last, Some(last) if last >= after),
     }
 }
 

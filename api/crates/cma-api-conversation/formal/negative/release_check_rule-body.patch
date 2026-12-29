@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -697,3 +697,3 @@
+@@ -527,3 +527,3 @@
  pub fn frame_release_check(event_wake: bool, expired: bool, fragment: bool) -> ReleaseCheck {
 -    if event_wake && expired {
 +    if event_wake && expired && !fragment {

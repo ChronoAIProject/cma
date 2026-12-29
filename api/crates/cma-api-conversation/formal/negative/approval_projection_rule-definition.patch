@@ -1,6 +1,6 @@
---- a/src/replay_rules.rs
-+++ b/src/replay_rules.rs
-@@ -290,3 +290,3 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -373,3 +373,3 @@
              (_, ApprovalEvent::Other, _) | (true, ApprovalEvent::Resolved, _) => ApprovalProjection::Keep,
 -            (false, _, _) => ApprovalProjection::Refuse,
 +            (false, _, _) => ApprovalProjection::Keep,

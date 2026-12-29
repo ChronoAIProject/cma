@@ -1,6 +1,6 @@
---- a/src/replay_rules.rs
-+++ b/src/replay_rules.rs
-@@ -140,3 +140,3 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -135,3 +135,3 @@
          let value = decoded.unwrap_or(0);
 -        let allowed = 1 <= value <= 200;
 +        let allowed = 1 <= value < 200;

@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -572,3 +572,3 @@
+@@ -271,3 +271,3 @@
  pub fn response_metadata_pair_fits(key_chars: usize, value_chars: usize) -> bool {
 -    if key_chars > 64 {
 +    if key_chars > 65 {

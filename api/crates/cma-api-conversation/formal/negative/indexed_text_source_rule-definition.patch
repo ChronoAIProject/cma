@@ -1,6 +1,6 @@
---- a/src/replay_rules.rs
-+++ b/src/replay_rules.rs
-@@ -265,3 +265,3 @@
+--- a/src/replay_rules_spec.rs
++++ b/src/replay_rules_spec.rs
+@@ -348,3 +348,3 @@
              Some(IndexedTextSource::Finalized(ordinal))
 -        } else if ordinal == finalized && open {
 +        } else if open {

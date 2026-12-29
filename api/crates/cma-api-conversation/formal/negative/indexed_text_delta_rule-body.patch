@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -735,3 +735,3 @@
+@@ -565,3 +565,3 @@
  ) -> bool {
 -    if after.0 <= before.0 || offset != before.1 {
 +    if after.0 <= before.0 {

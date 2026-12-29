@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -213,3 +213,3 @@
+ ) -> Result<Option<R>, BindingNotFound> {
+-    let caller_matches = caller.same_authorization && caller.subject == owner.subject;
++    let caller_matches = caller.same_authorization;
+     if !matches_binding_principal(caller_matches, expected_generation, owner.generation) {

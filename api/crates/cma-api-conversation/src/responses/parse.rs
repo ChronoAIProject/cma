@@ -1,7 +1,7 @@
 use super::field_refusal;
 use crate::replay_rules::{
-    response_metadata_count_fits, response_metadata_pair_fits, response_options,
-    ResponseOptionRefusal,
+    input_text_kind, response_metadata_count_fits, response_metadata_pair_fits, response_options,
+    responses_input_text, user_message_input, ResponseOptionRefusal,
 };
 use axum::response::Response;
 use layer2_core::AgentId;
@@ -119,35 +119,34 @@ pub(super) fn parse(body: Value) -> Result<ParsedRequest, Box<Response>> {
 
 fn parse_input(value: Value) -> Result<String, Box<Response>> {
     match value {
-        Value::String(text) if !text.is_empty() => Ok(text),
+        Value::String(text) => text_input(text),
         Value::Array(mut items) if items.len() == 1 => {
             let Value::Object(mut item) = items.remove(0) else {
                 return Err(input_refusal());
             };
-            if item.remove("role") != Some(Value::String("user".into())) {
+            let role = item.remove("role");
+            let kind = item.remove("type");
+            let content = item.remove("content");
+            if !user_message_input(
+                role.as_ref().and_then(Value::as_str),
+                kind.as_ref().map(Value::as_str),
+                !item.is_empty(),
+            ) {
                 return Err(input_refusal());
             }
-            if let Some(kind) = item.remove("type") {
-                if kind != Value::String("message".into()) {
-                    return Err(input_refusal());
-                }
-            }
-            if !item.is_empty() && item.keys().any(|key| key != "content") {
-                return Err(input_refusal());
-            }
-            match item.remove("content") {
-                Some(Value::String(text)) if !text.is_empty() => Ok(text),
+            match content {
+                Some(Value::String(text)) => text_input(text),
                 Some(Value::Array(mut content)) if content.len() == 1 => {
                     let Value::Object(mut part) = content.remove(0) else {
                         return Err(input_refusal());
                     };
-                    if part.remove("type") != Some(Value::String("input_text".into())) {
+                    let kind = part.remove("type");
+                    let text = part.remove("text");
+                    if !input_text_kind(kind.as_ref().and_then(Value::as_str), !part.is_empty()) {
                         return Err(input_refusal());
                     }
-                    match part.remove("text") {
-                        Some(Value::String(text)) if !text.is_empty() && part.is_empty() => {
-                            Ok(text)
-                        }
+                    match text {
+                        Some(Value::String(text)) => text_input(text),
                         _ => Err(input_refusal()),
                     }
                 }
@@ -155,6 +154,14 @@ fn parse_input(value: Value) -> Result<String, Box<Response>> {
             }
         }
         _ => Err(input_refusal()),
+    }
+}
+
+fn text_input(text: String) -> Result<String, Box<Response>> {
+    if responses_input_text(&text) {
+        Ok(text)
+    } else {
+        Err(input_refusal())
     }
 }
 
