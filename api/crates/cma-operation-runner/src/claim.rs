@@ -1,9 +1,15 @@
 //! CreateWorkspace selection for the in-memory and staged database writers.
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("claim_spec.rs");
+
 use cma_operation::claim::{self, Incumbent, LivePolicy, Presence};
 pub use cma_operation::claim::{Action, Probe};
 
 /// Workspace facts available before the operation is decoded.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkspaceProbe {
     /// Whether the operation field or typed effect exists. A stored null exists.
@@ -16,6 +22,7 @@ pub struct WorkspaceProbe {
 }
 
 /// Ordinary custody at the point where the writer probes for the operation.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProbeCustody {
     /// The memory writer probes before advancing ordinary custody.
@@ -33,6 +40,8 @@ pub enum ProbeCustody {
 }
 
 /// Probes for an existing operation before attempting to decode its value.
+/// Rule — Decode only existing custody with no binding mismatch, and start only the eligible first preparation with no binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_probe_result(input, result)))]
 pub fn workspace_probe(input: WorkspaceProbe) -> Probe {
     let (first_work_claim, binding_matches) = match input.custody {
         ProbeCustody::Memory {
@@ -56,6 +65,7 @@ pub fn workspace_probe(input: WorkspaceProbe) -> Probe {
 }
 
 /// Facts from a decoded incumbent and the pending Workspace claim.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WorkspaceClaim<'a> {
     pub is_create_workspace: bool,
@@ -67,6 +77,7 @@ pub struct WorkspaceClaim<'a> {
 }
 
 /// Store policy after the probe has allowed inspection of an incumbent.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ClaimCustody {
     Memory,
@@ -84,6 +95,8 @@ pub enum ClaimCustody {
 }
 
 /// Selects one custody action. The writer applies it through its lease constructors.
+/// Rule — Only matching CreateWorkspace custody can be claimed; live memory custody permits the same holder and unbound Mongo custody requires canonical admission.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_claim_result(input, result)))]
 pub fn workspace_claim(input: WorkspaceClaim<'_>) -> Action {
     let live_policy = match input.custody {
         ClaimCustody::Memory => LivePolicy::ResumeSame,
