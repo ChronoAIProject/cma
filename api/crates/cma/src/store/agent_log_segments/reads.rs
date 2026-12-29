@@ -1,3 +1,6 @@
+use cma_core_store::agent_log_reader_rules::{
+    authorized_end, needs_active_proof, permits_segment_range, requested_row,
+};
 use layer2_core::ids::AgentId;
 use layer2_core::sandbox::{store::SandboxStoreError, AgentLogEntry, AgentLogKind};
 use mongodb::{
@@ -67,31 +70,33 @@ pub(in crate::store) async fn visit_range<F>(
 where
     F: FnMut(AgentLogEntry) -> std::result::Result<(), SandboxStoreError> + Send,
 {
-    let end = range
-        .through
-        .min(range.after.saturating_add(u64::from(range.limit)));
-    let leaves =
-        if store.active_log_proofs && (end >= head.active_start_seq as u64 || range.after == end) {
-            let query = crate::store::stale_turns::find_with_proof_budget(
-                &store.agents,
-                doc! {"_id":&head.agent_id},
-                session,
-                snapshot,
-            );
-            let row = measure_evidence_read(EvidenceRead::Agent, query)
-                .await
-                .map_err(TransactionLogError::Driver)?
-                .ok_or_else(corrupt)?;
-            let agent = crate::store::agents::read_agent(&row)?;
-            if read_format(&row)? != Some((head.incarnation.as_str(), head.revision))
-                || agent.conversation.last_seq != head.last_seq as u64
-            {
-                return Err(corrupt().into());
-            }
-            super::active_proof::read(store, head, agent.revision, session, snapshot).await?
-        } else {
-            None
-        };
+    let end = authorized_end(range.after, range.through, range.limit);
+    let leaves = if needs_active_proof(
+        store.active_log_proofs,
+        range.after,
+        end,
+        head.active_start_seq as u64,
+    ) {
+        let query = crate::store::stale_turns::find_with_proof_budget(
+            &store.agents,
+            doc! {"_id":&head.agent_id},
+            session,
+            snapshot,
+        );
+        let row = measure_evidence_read(EvidenceRead::Agent, query)
+            .await
+            .map_err(TransactionLogError::Driver)?
+            .ok_or_else(corrupt)?;
+        let agent = crate::store::agents::read_agent(&row)?;
+        if read_format(&row)? != Some((head.incarnation.as_str(), head.revision))
+            || agent.conversation.last_seq != head.last_seq as u64
+        {
+            return Err(corrupt().into());
+        }
+        super::active_proof::read(store, head, agent.revision, session, snapshot).await?
+    } else {
+        None
+    };
     visit_range_from(
         &database(store),
         Some(store),
@@ -122,12 +127,13 @@ pub(super) async fn visit_range_with_agent<F>(
 where
     F: FnMut(AgentLogEntry) -> std::result::Result<(), SandboxStoreError> + Send,
 {
-    let end = range
-        .through
-        .min(range.after.saturating_add(u64::from(range.limit)));
-    let leaves = if store.active_log_proofs
-        && (end >= head.active_start_seq as u64 || range.after == end)
-    {
+    let end = authorized_end(range.after, range.through, range.limit);
+    let leaves = if needs_active_proof(
+        store.active_log_proofs,
+        range.after,
+        end,
+        head.active_start_seq as u64,
+    ) {
         let agent = crate::store::agents::read_agent(agent_row)?;
         if agent.id.as_str() != head.agent_id
             || read_format(agent_row)? != Some((head.incarnation.as_str(), head.revision))
@@ -179,7 +185,7 @@ where
 {
     let after = i64::try_from(range.after).map_err(|_| corrupt())?;
     let through = i64::try_from(range.through).map_err(|_| corrupt())?;
-    if after > through || through > head.last_seq || through > MAX_SEQUENCE {
+    if !permits_segment_range(after, through, head.last_seq, MAX_SEQUENCE) {
         return Err(SandboxStoreError::SequenceConflict.into());
     }
     let end = after + (through - after).min(i64::from(range.limit));
@@ -231,7 +237,7 @@ where
             previous.precedes(head)?;
         }
         let mut selected = |entry: AgentLogEntry| {
-            if entry.seq > after as u64 && entry.seq <= end as u64 {
+            if requested_row(after as u64, end as u64, entry.seq) {
                 visit(entry)?;
             }
             Ok(())

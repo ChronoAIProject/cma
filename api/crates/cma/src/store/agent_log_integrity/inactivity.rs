@@ -8,6 +8,7 @@ use crate::store::{
     sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome},
     transaction_terminal::GuardedTerminal as _,
 };
+use cma_core_store::agent_log_reader_rules::creation_lineage;
 use layer2_core::sandbox::SandboxAgentLogActivity;
 use mongodb::{options::Hint, ClientSession};
 use serde::{Deserialize, Serialize};
@@ -459,7 +460,8 @@ fn decode(
     if entry.seq != seq
         || entry.agent_id != agent.id
         || matches!(&entry.kind, layer2_core::sandbox::AgentLogKind::Created { workspace_id, worktree_id }
-            if seq != 1 || workspace_id != &agent.workspace_id || worktree_id != agent.creation_worktree_id())
+            if !creation_lineage(seq, workspace_id.as_str(), worktree_id.as_str(),
+                agent.workspace_id.as_str(), agent.creation_worktree_id().as_str()))
     {
         return Err(invalid());
     }
