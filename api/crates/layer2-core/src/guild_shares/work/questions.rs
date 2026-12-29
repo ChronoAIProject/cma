@@ -144,28 +144,24 @@ impl GuildRunner {
         if run.now >= run.held_until() {
             return Ok(Next::Close("over"));
         }
-        if run.halted
-            || outcome.stop.is_some()
-            || !self
-                .launches
-                .permits_question(&outcome.record, &run.guild_workspace_id)
-                .await?
-        {
-            let why = if run.halted {
-                ending::WORKSPACE_STOPPED
-            } else {
-                ending::GRANT_ENDED
+        if run.halted || outcome.stop.is_some() {
+            // The stop decides what the workspace is owed. In particular,
+            // withdrawal leaves nothing to tell and no question to retry.
+            return match ending::decide(outcome, left.as_ref(), run.halted) {
+                Some(end) => self.decided(run, end, left).await,
+                None => Ok(Next::Close("taken_back")),
             };
-            return self
-                .decided(
-                    run,
-                    GuildRunEnd::GivenBack {
-                        why: why.into(),
-                        counts: false,
-                    },
-                    left,
-                )
-                .await;
+        }
+        if !self
+            .launches
+            .permits_question(&outcome.record, &run.guild_workspace_id)
+            .await?
+        {
+            let end = GuildRunEnd::GivenBack {
+                why: ending::GRANT_ENDED.into(),
+                counts: false,
+            };
+            return self.decided(run, end, left).await;
         }
         let (receipt, wait) = self.deliver(run, question).await?;
         let end = match receipt.state {

@@ -403,3 +403,46 @@ impl GuildRunner {
         assert_eq!(w.desk.heard(), expected);
     }
 }
+
+#[tokio::test]
+async fn guild_question_stopped_turn_uses_the_actual_stop_reason() {
+    use GuildLaunchStopReason::{ApprovalOverdue, Unreachable, Unstarted, Withdrawn};
+    let approval = format!("end waiting {}", ending::said(ending::APPROVAL_OVERDUE));
+    for (reason, halted, expected) in [
+        (
+            Unreachable,
+            false,
+            Some(given_back(ending::UNREACHABLE, false)),
+        ),
+        (ApprovalOverdue, false, Some(approval)),
+        (Withdrawn, false, None),
+        (
+            Withdrawn,
+            true,
+            Some(given_back(ending::WORKSPACE_STOPPED, false)),
+        ),
+        (Unstarted, false, Some(failed(ending::INTERRUPTED, false))),
+    ] {
+        let w = World::working().await;
+        w.desk
+            .questions
+            .lock()
+            .unwrap()
+            .push_back(Reply::Later(None));
+        assert_eq!(w.question("Which?").await, Err(Error::Pending));
+        assert_eq!(w.desk.heard(), ["ask Which?"]);
+        if halted {
+            w.rows.halt(WORKSPACE).await.unwrap();
+        }
+        w.launches.stopped_for(reason);
+        w.launches.interrupted(w.now());
+        w.turns.leave(GuildTurnAnswer::Broken, Some((7, 9)));
+        w.pass(10).await;
+        assert_eq!(
+            w.desk.heard(),
+            expected.into_iter().collect::<Vec<_>>(),
+            "{reason:?}, halted={halted}"
+        );
+        assert!(w.rows.is_empty());
+    }
+}
