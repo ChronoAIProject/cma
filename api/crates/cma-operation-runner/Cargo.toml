@@ -123,6 +123,11 @@ items = [
     "workspace::runtime::classify_runtime_initialization",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind a runtime removal receipt to the original request authority and Workspace identity."
+items = ["removal", "removal::removal_receipt_matches"]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "The caller owns decoding, clocks, lease constructors, runtime effects, and transactional writes."

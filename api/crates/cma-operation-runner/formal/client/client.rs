@@ -71,3 +71,5 @@ pub fn check_workspace_claim() {
 }
 
 include!("workspace_client.rs");
+
+include!("removal_client.rs");

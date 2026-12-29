@@ -1,0 +1,7 @@
+--- a/src/removal_spec.rs
++++ b/src/removal_spec.rs
+@@ -11,3 +11,3 @@
+     let (received_fence, received) = reply_view(reply);
+-    result == (received_fence == requested_fence
++    result == ((received_fence == requested_fence || received_fence == 18)
+         && received.rt_op_id@ == requested.rt_op_id@
