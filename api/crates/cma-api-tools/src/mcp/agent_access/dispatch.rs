@@ -1,5 +1,7 @@
 use super::*;
-use crate::request_rules::{tool_target, ToolTarget, CATALOG_TOOL, PROPOSAL_TOOL};
+use crate::request_rules::{
+    tool_discovery_sections, tool_target, ToolSection, ToolTarget, CATALOG_TOOL, PROPOSAL_TOOL,
+};
 use layer2_core::sandbox::agent_access_tool::AgentAccessProposal;
 
 const TOOL: &str = PROPOSAL_TOOL;
@@ -177,17 +179,19 @@ pub(super) fn tools_list(
 ) -> Value {
     let mut tools = list();
     let entries = tools["tools"].as_array_mut().expect("static tool list");
-    if has_documents {
-        entries.extend(super::documents::list());
-    }
-    if has_deliverables {
-        entries.push(super::deliverables::tool());
-    }
-    if has_computer_recovery {
-        entries.push(super::computer_recovery::tool());
-    }
-    if has_catalog {
-        entries.push(super::catalog::tool());
+    let sections = tool_discovery_sections(
+        has_documents,
+        has_deliverables,
+        has_computer_recovery,
+        has_catalog,
+    );
+    for section in sections.into_iter().flatten() {
+        match section {
+            ToolSection::Documents => entries.extend(super::documents::list()),
+            ToolSection::Deliverable => entries.push(super::deliverables::tool()),
+            ToolSection::Recovery => entries.push(super::computer_recovery::tool()),
+            ToolSection::Catalog => entries.push(super::catalog::tool()),
+        }
     }
     tools
 }
