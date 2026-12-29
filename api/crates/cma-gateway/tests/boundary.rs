@@ -104,6 +104,39 @@ fn delegated_mutation_requires_graphic_key_and_exact_local_route() {
         refused
     );
     assert_eq!(validate(&Method::POST, path, Some("a b")), refused);
+    assert_eq!(validate(&Method::POST, path, Some("")), refused);
+    for key in ["\t", "\u{1f}", "\u{7f}", "é"] {
+        assert_eq!(validate(&Method::POST, path, Some(key)), refused);
+    }
+    assert_eq!(validate(&Method::POST, path, Some("!~")), Ok(()));
+    let prefix = "/api/v1/agents/agt_fixture?q=";
+    let full = format!("{prefix}{}", "a".repeat(4096 - prefix.len()));
+    assert_eq!(validate(&Method::GET, &full, None), Ok(()));
+    assert_eq!(validate(&Method::GET, &(full + "a"), None), refused);
+    for target in [
+        "/api/v1/agents/agt_fixture/",
+        "/api/v1//agents/agt_fixture",
+        "/api/v1/agents/agt_fixture?q=\u{85}",
+        "/api/v1/agents/agt_fixture?q=bad#tail",
+        "/api/v1/agents/agt_fixture?q=bad\\tail",
+    ] {
+        assert_eq!(validate(&Method::GET, target, None), refused, "{target:?}");
+    }
+    for method in [
+        Method::PATCH,
+        Method::HEAD,
+        Method::from_bytes(b"FIXTURE").unwrap(),
+    ] {
+        assert_eq!(validate(&method, path, Some("fixture")), refused);
+    }
+    assert_eq!(
+        validate(
+            &Method::GET,
+            "/api/v1/agents/agt_fixture?q=é?next=/",
+            Some(" ")
+        ),
+        Ok(())
+    );
     assert_eq!(validate(&Method::POST, path, None), refused);
     assert_eq!(validate(&Method::GET, path, None), refused);
     assert_eq!(
@@ -129,6 +162,10 @@ fn delegated_organization_creation_refuses_only_personal_creation_paths() {
         Err(BotError::Invalid("This creation operation supports personal ownership only. Organization Bot creation requires the Bot setup action.".into()))
     );
     assert_eq!(validate_owner(&Method::POST, route, &person), Ok(()));
+    assert_eq!(
+        validate_owner(&Method::POST, "/api/v1/sandboxes?route=/api/v2/responses?extra", &organization),
+        Err(BotError::Invalid("This creation operation supports personal ownership only. Organization Bot creation requires the Bot setup action.".into()))
+    );
     assert_eq!(validate_owner(&Method::GET, route, &organization), Ok(()));
     assert_eq!(
         validate_owner(&Method::POST, "/api/v2/responses", &organization),
