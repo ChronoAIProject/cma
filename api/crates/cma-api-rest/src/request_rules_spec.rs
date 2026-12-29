@@ -228,4 +228,24 @@ pub open spec fn entry_ids_rule(public_id: Seq<u8>, placement_id: Seq<u8>, resul
         && placement_id[0] == b'p' && placement_id[1] == b'l' && placement_id[2] == b'c' && placement_id[3] == b'_')
 }
 
+
+pub open spec fn request_whitespace(byte: u8) -> bool {
+    byte == 32 || byte == 9 || byte == 10 || byte == 12 || byte == 13
+}
+
+pub open spec fn normalized_id_rule(bytes: Seq<u8>, result: Option<&[u8]>) -> bool {
+    let accepted = exists|start: int, end: int| {
+        &&& 0 <= start <= end <= bytes.len()
+        &&& canonical_request_id_rule(bytes.subrange(start, end), true)
+        &&& forall|i: int| 0 <= i < start || end <= i < bytes.len() ==> request_whitespace(#[trigger] bytes[i])
+    };
+    &&& (result.is_some() <==> accepted)
+    &&& (result.is_some() ==> exists|start: int, end: int| {
+        &&& 0 <= start <= end <= bytes.len()
+        &&& result.unwrap()@ == bytes.subrange(start, end)
+        &&& canonical_request_id_rule(result.unwrap()@, true)
+        &&& forall|i: int| 0 <= i < start || end <= i < bytes.len() ==> request_whitespace(#[trigger] bytes[i])
+    })
+}
+
 }

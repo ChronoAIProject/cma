@@ -779,6 +779,15 @@ fn canonical_request_id_preserves_exact_uuid_spelling() {
         normalize_request_id("  01234567-89ab-cdef-0000-0123456789ab\t"),
         Some("01234567-89ab-cdef-0000-0123456789ab")
     );
+    let id = "01234567-89ab-cdef-0000-0123456789ab";
+    for whitespace in [" ", "\t", "\r", "\n", "\x0c"] {
+        let padded = format!("{whitespace}{id}{whitespace}");
+        assert_eq!(normalize_request_id(&padded), Some(id));
+    }
+    for whitespace in ["\x0b", "\u{a0}"] {
+        let padded = format!("{whitespace}{id}");
+        assert_eq!(normalize_request_id(&padded), None);
+    }
     for invalid in [
         "01234567-89AB-cdef-0000-0123456789ab",
         "0123456789abcdef00000123456789ab",

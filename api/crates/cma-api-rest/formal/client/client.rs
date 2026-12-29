@@ -549,4 +549,12 @@ pub fn check_retry_guidance() {
     assert(retry == "Retry the runtime update after reviewing the target image."); // checks retry_guidance_rule with check_retry_guidance in runtime_update_followup_takes_priority_over_pending_failure
 }
 
+
+pub fn check_normalized_id(bytes: &[u8]) {
+    let result = cma_api_rest::normalized_request_id(bytes);
+    if let Some(id) = result {
+        assert(id.len() == 36); // checks normalized_id_rule with check_normalized_id in canonical_request_id_preserves_exact_uuid_spelling
+    }
+}
+
 }

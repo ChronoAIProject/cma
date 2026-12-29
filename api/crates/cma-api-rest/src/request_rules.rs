@@ -404,6 +404,37 @@ pub fn creation_binding_valid(nyxid_wire: bool, binding: &str, expected: &str) -
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const REQUEST_ID_LENGTH: usize = 36;
 
+/// Return the exact request ID between the leading and trailing ASCII whitespace.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures normalized_id_rule(bytes@, result)))]
+pub fn normalized_request_id(bytes: &[u8]) -> Option<&[u8]> {
+    let mut start = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant start <= bytes.len(),
+            forall|i: int| 0 <= i < start ==> request_whitespace(#[trigger] bytes@[i]),
+        decreases bytes.len() - start
+    ))]
+    while start < bytes.len() && matches!(bytes[start], b' ' | 9 | 10 | 12 | 13) {
+        start += 1;
+    }
+    let mut end = bytes.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant start <= end <= bytes.len(),
+            start == bytes.len() || !request_whitespace(bytes@[start as int]),
+            forall|i: int| 0 <= i < start ==> request_whitespace(#[trigger] bytes@[i]),
+            forall|i: int| end <= i < bytes.len() ==> request_whitespace(#[trigger] bytes@[i]),
+        decreases end - start
+    ))]
+    while end > start && matches!(bytes[end - 1], b' ' | 9 | 10 | 12 | 13) {
+        end -= 1;
+    }
+    let id = &bytes[start..end];
+    if canonical_request_id(id) {
+        Some(id)
+    } else {
+        None
+    }
+}
+
 /// Recognize the lowercase, hyphenated UUID spelling used by request IDs.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures canonical_request_id_rule(bytes@, result)))]
 pub fn canonical_request_id(bytes: &[u8]) -> bool {
