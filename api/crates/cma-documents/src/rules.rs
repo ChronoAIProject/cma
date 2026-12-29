@@ -2864,6 +2864,12 @@ pub fn reader_priority(
     }
 }
 
+mod creation_custody;
+pub use creation_custody::{
+    charge_parts, charge_row, creation_admission, creation_inserted, creation_readback, deletion_obligation,
+    deletion_revision_bound, deletion_writer, document_insert, document_replace, quota_tombstone,
+    quota_tombstone_owner, reclaim_slot_state, transaction_insert_miss,
+};
 mod custody_policy;
 pub use custody_policy::{
     reclaim_document_plan, require_reclaim_terminal, upload_source_admission, ReclaimDocument,

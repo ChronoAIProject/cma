@@ -131,19 +131,17 @@ impl DocumentStore for MongoDocumentStore {
         crate::rules::require_delete_transaction(self.source_commits)?;
         super::deletion::delete(self, owner, tombstone).await
     }
-    // formal: blocked — MongoDB Collection::insert_one supplies the write result and domain mapping of WriteFailure::WriteError.code 11000.
+    // formal: blocked — MongoDB Collection::insert_one supplies the write result and WriteFailure::WriteError supplies its code. document_insert decides success, clean duplicate or refusal.
     async fn insert(&self, record: &StoredDocument) -> Result<bool, DocumentError> {
-        match self.rows.insert_one(encode(record)?).await {
-            Ok(_) => Ok(true),
-            Err(error) => {
-                let duplicate = matches!(error.kind.as_ref(), mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(e)) if e.code == 11000);
-                if duplicate {
-                    Ok(false)
-                } else {
-                    Err(DocumentError::Unavailable)
-                }
-            }
-        }
+        let write = self.rows.insert_one(encode(record)?).await;
+        crate::rules::document_insert(write.map(|_| ()).map_err(
+            |error| match error.kind.as_ref() {
+                mongodb::error::ErrorKind::Write(mongodb::error::WriteFailure::WriteError(
+                    write,
+                )) => Some(write.code),
+                _ => None,
+            },
+        ))
     }
     // formal: blocked — MongoDB Collection::insert_one and the source_commit::publish transaction implement the two effects. uses_source_transaction routes the observed flag and the admitted source fence.
     async fn insert_source(
@@ -156,7 +154,7 @@ impl DocumentStore for MongoDocumentStore {
         }
         super::source_commit::publish(self, record, source, None).await
     }
-    // formal: blocked — MongoDB Collection::replace_one returns matched_count after replacement checks the exact revision progression. BSON encodes the owner, ID and expected revision selector.
+    // formal: blocked — MongoDB Collection::replace_one returns matched_count. document_replace requires exactly one match after replacement checks the revision progression. BSON encodes the owner, ID and expected revision selector.
     async fn compare_exchange(
         &self,
         expected: u64,
@@ -166,7 +164,7 @@ impl DocumentStore for MongoDocumentStore {
         crate::rules::replacement(expected as u64, record.metadata.revision)?;
         let result = self.rows.replace_one(doc! {"_id": &record.metadata.id, "owner_subject": &record.metadata.owner_subject, "revision": expected}, encode(record)?)
             .await.map_err(|_| DocumentError::Unavailable)?;
-        Ok(result.matched_count == 1)
+        Ok(crate::rules::document_replace(result.matched_count))
     }
     // formal: no decision — Forward the revision and record to the ordinary store when using the default port.
     async fn compare_exchange_grant(

@@ -1621,4 +1621,96 @@ pub fn check_storage_write_access() {
     let read = storage_write_access(true);
     assert(write == Ok(()) && read == Err(Invalid)); // checks storage_write_access_result with check_storage_write_access in storage_write_access_boundary
 }
+
+pub fn check_charge_parts() {
+    let exact = charge_parts([Some("object"), Some("owner"), Some("document"), Some("digest"), None]);
+    let trailing = charge_parts([Some("object"), Some("owner"), Some("document"), Some("digest"), Some("")]);
+    let wrong_kind = charge_parts([Some("owner"), Some("owner"), Some("document"), Some("digest"), None]);
+    assert(exact == Ok(("owner", "document", "digest")) && trailing == Err(Corrupt) && wrong_kind == Err(Corrupt)); // checks charge_parts_result with check_charge_parts in charge_parts_boundary
+}
+
+pub fn check_charge_row() {
+    let exact = charge_row(true);
+    let wrong = charge_row(false);
+    assert(exact == Ok(()) && wrong == Err(Corrupt)); // checks charge_row_result with check_charge_row in charge_row_boundary
+}
+
+pub fn check_creation_admission() {
+    let admitted = creation_admission(false);
+    let deleted = creation_admission(true);
+    assert(admitted == Ok(()) && deleted == Err(NotFound)); // checks creation_admission_result with check_creation_admission in creation_admission_boundary
+}
+
+pub fn check_creation_inserted() {
+    let committed = creation_inserted(true, 8u64);
+    let lost = creation_inserted(false, 8u64);
+    assert(committed == Some(8u64) && lost == None); // checks creation_inserted_result with check_creation_inserted in creation_inserted_boundary
+}
+
+pub fn check_creation_readback() {
+    let winner = creation_readback(Some(9u64));
+    let missing = creation_readback(None::<u64>);
+    assert(winner == Ok(9u64) && missing == Err(Unavailable)); // checks creation_readback_result with check_creation_readback in creation_readback_boundary
+}
+
+pub fn check_document_insert() {
+    let success = document_insert(Ok(()));
+    let duplicate = document_insert(Err(Some(11_000)));
+    let other = document_insert(Err(Some(11_001)));
+    let untyped = document_insert(Err(None));
+    assert(success == Ok(true) && duplicate == Ok(false) && other == Err(Unavailable) && untyped == Err(Unavailable)); // checks document_insert_result with check_document_insert in document_insert_boundary
+}
+
+pub fn check_document_replace() {
+    let none = document_replace(0);
+    let one = document_replace(1);
+    let two = document_replace(2);
+    assert(none == false && one == true && two == false); // checks document_replace_result with check_document_replace in document_replace_boundary
+}
+
+pub fn check_transaction_insert_miss() {
+    let clean = transaction_insert_miss(true, false);
+    let uncertain = transaction_insert_miss(true, true);
+    let other = transaction_insert_miss(false, false);
+    assert(clean == true && uncertain == false && other == false); // checks transaction_insert_miss_result with check_transaction_insert_miss in transaction_insert_miss_boundary
+}
+
+pub fn check_quota_tombstone() {
+    let exact = quota_tombstone("one", "owner", "one", "owner");
+    let wrong_id = quota_tombstone("one", "owner", "two", "owner");
+    let foreign = quota_tombstone("one", "foreign", "one", "owner");
+    assert(exact == Ok(()) && wrong_id == Err(NotFound) && foreign == Err(NotFound)); // checks quota_tombstone_result with check_quota_tombstone in quota_tombstone_boundary
+}
+
+pub fn check_deletion_writer() {
+    let owner = deletion_writer("owner", "owner");
+    let foreign = deletion_writer("owner", "other");
+    assert(owner == Ok(()) && foreign == Err(Corrupt)); // checks deletion_writer_result with check_deletion_writer in deletion_writer_boundary
+}
+
+pub fn check_deletion_revision_bound() {
+    let last = deletion_revision_bound(i64::MAX as u64);
+    let overflow = deletion_revision_bound((i64::MAX as u64) + 1);
+    assert(last == Ok(()) && overflow == Err(Capacity)); // checks deletion_revision_bound_result with check_deletion_revision_bound in deletion_revision_bound_boundary
+}
+
+pub fn check_quota_tombstone_owner() {
+    let owner = quota_tombstone_owner("owner", "owner");
+    let foreign = quota_tombstone_owner("owner", "other");
+    assert(owner == Ok(()) && foreign == Err(NotFound)); // checks quota_tombstone_owner_result with check_quota_tombstone_owner in quota_tombstone_owner_boundary
+}
+
+pub fn check_deletion_obligation() {
+    let exact = deletion_obligation(true);
+    let missing = deletion_obligation(false);
+    assert(exact == Ok(()) && missing == Err(Unavailable)); // checks deletion_obligation_result with check_deletion_obligation in deletion_obligation_boundary
+}
+
+pub fn check_reclaim_slot_state() {
+    use cma_documents::document_artifacts::DocumentReclaimState;
+    let released = reclaim_slot_state(None);
+    let pending = reclaim_slot_state(Some(Ok(())));
+    let bad = reclaim_slot_state(Some(Err(Corrupt)));
+    assert(released == Ok(DocumentReclaimState::Released) && pending == Ok(DocumentReclaimState::Pending) && bad == Err(Corrupt)); // checks reclaim_slot_state_result with check_reclaim_slot_state in reclaim_slot_state_boundary
+}
 }

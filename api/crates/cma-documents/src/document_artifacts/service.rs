@@ -52,7 +52,7 @@ impl DocumentService {
     ) -> Result<DocumentView, DocumentError> {
         self.create_guarded(caller, key, body, None).await
     }
-    // formal: blocked — DocumentStore::tombstone, get and insert_source determine fresh creation versus replay. RuntimeGuard::validate and upload are separate effects. creation_response checks the exact stored outcome and owner_write controls oversize refusal.
+    // formal: blocked — DocumentStore::tombstone, get and insert_source supply durable observations. creation_admission rejects a tombstone before any live lookup. creation_inserted and creation_readback gate the lost-write replay. RuntimeGuard::validate and upload are separate effects.
     pub(super) async fn create_guarded(
         &self,
         caller: &Caller,
@@ -74,9 +74,7 @@ impl DocumentService {
         )?;
         let id = types::identity("doc_", &[caller.subject.as_str(), key]);
         let fingerprint = types::fingerprint(&body)?;
-        if self.store.tombstone(&id).await?.is_some() {
-            return Err(DocumentError::NotFound);
-        }
+        crate::rules::creation_admission(self.store.tombstone(&id).await?.is_some())?;
         if let Some(existing) = self.store.get(&id).await? {
             if let Some(guard) = guard {
                 guard.validate(Some(&existing)).await?;
@@ -128,17 +126,12 @@ impl DocumentService {
             guard.validate(Some(&record)).await?;
         }
         self.validate_write(&record, false)?;
-        if self.store.insert_source(&record, &source).await? {
-            return Ok(metadata);
+        let inserted = self.store.insert_source(&record, &source).await?;
+        if let Some(created) = crate::rules::creation_inserted(inserted, metadata) {
+            return Ok(created);
         }
-        creation_replay(
-            caller,
-            self.store
-                .get(&record.metadata.id)
-                .await?
-                .ok_or(DocumentError::Unavailable)?,
-            &fingerprint,
-        )
+        let stored = crate::rules::creation_readback(self.store.get(&record.metadata.id).await?)?;
+        creation_replay(caller, stored, &fingerprint)
     }
     // formal: no decision — Pass the result of authorize to view and return that result.
     pub async fn read(

@@ -251,8 +251,10 @@ impl Publication<'_> {
             .session(&mut *session)
             .await
         {
-            if is_duplicate_key(&error) && !error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT)
-            {
+            if crate::rules::transaction_insert_miss(
+                is_duplicate_key(&error),
+                error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT),
+            ) {
                 return Ok(false);
             }
             return Err(error.into());

@@ -105,9 +105,7 @@ impl MongoDocumentQuotaStore {
             None => [0; 3],
         };
         let reclaim_state = if let Some(deletion) = deletion {
-            if deletion.owner_hash != hash {
-                return Err(DocumentError::NotFound);
-            }
+            crate::rules::quota_tombstone_owner(&deletion.owner_hash, &hash)?;
             let obligation = super::deletion::obligation(deletion, &state)?;
             let recorded = self
                 .rows
@@ -115,9 +113,7 @@ impl MongoDocumentQuotaStore {
                 .session(&mut session)
                 .await
                 .map_err(unavailable)?;
-            if recorded.as_ref() != Some(&obligation) {
-                return Err(DocumentError::Unavailable);
-            }
+            crate::rules::deletion_obligation(recorded.as_ref() == Some(&obligation))?;
             let id = format!("document:{hash}:{}", deletion.receipt.id);
             let slot = self
                 .rows
@@ -125,13 +121,9 @@ impl MongoDocumentQuotaStore {
                 .session(&mut session)
                 .await
                 .map_err(unavailable)?;
-            Some(match slot {
-                Some(slot) => {
-                    validate_row(&slot, "document")?;
-                    DocumentReclaimState::Pending
-                }
-                None => DocumentReclaimState::Released,
-            })
+            Some(crate::rules::reclaim_slot_state(
+                slot.as_ref().map(|slot| validate_row(slot, "document")),
+            )?)
         } else {
             None
         };
@@ -436,30 +428,26 @@ pub(super) fn object_range(source: &DocumentSourceReservation) -> Document {
     doc! { "_id": { "$gte": &prefix, "$lt": format!("{prefix}g") }, "kind": "object" }
 }
 
-// formal: blocked — BSON Document::get_str supplies the encoded charge identity and BSON Document equality checks the reconstructed row. Segment decoding remains open.
+// formal: blocked — BSON Document::get_str supplies the encoded charge identity and str::split supplies up to five colon-delimited fields to charge_parts. charge_row uses Document equality to check the reconstructed row.
 pub(super) fn source_from_charge(
     row: &Document,
 ) -> Result<DocumentSourceReservation, DocumentError> {
     let key = row.get_str("_id").map_err(|_| DocumentError::Corrupt)?;
     let mut parts = key.split(':');
-    let (Some("object"), Some(owner), Some(document), Some(digest), None) = (
+    let (owner, document, digest) = crate::rules::charge_parts([
         parts.next(),
         parts.next(),
         parts.next(),
         parts.next(),
         parts.next(),
-    ) else {
-        return Err(DocumentError::Corrupt);
-    };
+    ])?;
     let source = DocumentSourceReservation {
         owner_hash: owner.to_owned(),
         document_id: document.to_owned(),
         sha256: digest.to_owned(),
         bytes: number(row, "bytes")?,
     };
-    if object_row(&source)? != *row {
-        return Err(DocumentError::Corrupt);
-    }
+    crate::rules::charge_row(object_row(&source)? == *row)?;
     Ok(source)
 }
 

@@ -1,0 +1,7 @@
+--- a/src/rules/creation_custody_spec.rs
++++ b/src/rules/creation_custody_spec.rs
+@@ -53,3 +53,3 @@
+         Ok(DocumentReclaimState::Pending) => slot == Some(Ok(())),
+-        Ok(DocumentReclaimState::Released) => slot is None,
++        Ok(DocumentReclaimState::Released) => slot is None || slot == Some(Ok(())),
+         Err(error) => slot == Some(Err(error)),

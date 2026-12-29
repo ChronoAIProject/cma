@@ -111,19 +111,15 @@ pub(super) async fn tombstone(
     }
 }
 
-// formal: blocked — tokio::time::timeout runs the transaction after owner hash comparison, tombstone validation and revision conversion.
+// formal: blocked — SHA-256 observes the owner for deletion_writer, and the tombstone validator reads its timestamp. deletion_revision_bound limits the BSON revision before tokio::time::timeout runs the transaction.
 pub(super) async fn delete(
     store: &MongoDocumentStore,
     owner: &str,
     prior: &DocumentTombstone,
 ) -> Result<bool, DocumentError> {
-    if prior.owner_hash != digest(owner.as_bytes()) {
-        return Err(DocumentError::Corrupt);
-    }
+    crate::rules::deletion_writer(&prior.owner_hash, &digest(owner.as_bytes()))?;
     prior.validate()?;
-    if i64::try_from(prior.receipt.revision).is_err() {
-        return Err(DocumentError::Capacity);
-    }
+    crate::rules::deletion_revision_bound(prior.receipt.revision)?;
     tokio::time::timeout(quota::IO, delete_bounded(store, owner, prior))
         .await
         .map_err(|_| DocumentError::Unavailable)?

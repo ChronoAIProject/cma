@@ -3663,3 +3663,134 @@ fn storage_write_access_boundary() {
     assert_eq!(storage_write_access(false), Ok(()));
     assert_eq!(storage_write_access(true), Err(Invalid));
 }
+
+#[test]
+fn charge_parts_boundary() {
+    assert_eq!(
+        charge_parts([
+            Some("object"),
+            Some("owner"),
+            Some("document"),
+            Some("digest"),
+            None
+        ]),
+        Ok(("owner", "document", "digest"))
+    );
+    assert_eq!(
+        charge_parts([
+            Some("object"),
+            Some("owner"),
+            Some("document"),
+            Some("digest"),
+            Some("")
+        ]),
+        Err(Corrupt)
+    );
+    assert_eq!(
+        charge_parts([
+            Some("owner"),
+            Some("owner"),
+            Some("document"),
+            Some("digest"),
+            None
+        ]),
+        Err(Corrupt)
+    );
+}
+
+#[test]
+fn charge_row_boundary() {
+    assert_eq!(charge_row(true), Ok(()));
+    assert_eq!(charge_row(false), Err(Corrupt));
+}
+
+#[test]
+fn creation_admission_boundary() {
+    assert_eq!(creation_admission(false), Ok(()));
+    assert_eq!(creation_admission(true), Err(NotFound));
+}
+
+#[test]
+fn creation_inserted_boundary() {
+    assert_eq!(creation_inserted(true, 8u64), Some(8u64));
+    assert_eq!(creation_inserted(false, 8u64), None);
+}
+
+#[test]
+fn creation_readback_boundary() {
+    assert_eq!(creation_readback(Some(9u64)), Ok(9u64));
+    assert_eq!(creation_readback(None::<u64>), Err(Unavailable));
+}
+
+#[test]
+fn document_insert_boundary() {
+    assert_eq!(document_insert(Ok(())), Ok(true));
+    assert_eq!(document_insert(Err(Some(11_000))), Ok(false));
+    assert_eq!(document_insert(Err(Some(11_001))), Err(Unavailable));
+    assert_eq!(document_insert(Err(None)), Err(Unavailable));
+}
+
+#[test]
+fn document_replace_boundary() {
+    assert!(!document_replace(0));
+    assert!(document_replace(1));
+    assert!(!document_replace(2));
+}
+
+#[test]
+fn transaction_insert_miss_boundary() {
+    assert!(transaction_insert_miss(true, false));
+    assert!(!transaction_insert_miss(true, true));
+    assert!(!transaction_insert_miss(false, false));
+}
+
+#[test]
+fn quota_tombstone_boundary() {
+    assert_eq!(quota_tombstone("one", "owner", "one", "owner"), Ok(()));
+    assert_eq!(
+        quota_tombstone("one", "owner", "two", "owner"),
+        Err(NotFound)
+    );
+    assert_eq!(
+        quota_tombstone("one", "foreign", "one", "owner"),
+        Err(NotFound)
+    );
+}
+
+#[test]
+fn deletion_writer_boundary() {
+    assert_eq!(deletion_writer("owner", "owner"), Ok(()));
+    assert_eq!(deletion_writer("owner", "other"), Err(Corrupt));
+}
+
+#[test]
+fn deletion_revision_bound_boundary() {
+    assert_eq!(deletion_revision_bound(i64::MAX as u64), Ok(()));
+    assert_eq!(
+        deletion_revision_bound((i64::MAX as u64) + 1),
+        Err(Capacity)
+    );
+}
+
+#[test]
+fn quota_tombstone_owner_boundary() {
+    assert_eq!(quota_tombstone_owner("owner", "owner"), Ok(()));
+    assert_eq!(quota_tombstone_owner("owner", "other"), Err(NotFound));
+}
+
+#[test]
+fn deletion_obligation_boundary() {
+    assert_eq!(deletion_obligation(true), Ok(()));
+    assert_eq!(deletion_obligation(false), Err(Unavailable));
+}
+
+#[test]
+fn reclaim_slot_state_boundary() {
+    use cma_documents::document_artifacts::DocumentReclaimState;
+    assert_eq!(reclaim_slot_state(None), Ok(DocumentReclaimState::Released));
+    assert_eq!(
+        reclaim_slot_state(Some(Ok(()))),
+        Ok(DocumentReclaimState::Pending)
+    );
+    assert_eq!(reclaim_slot_state(Some(Err(Corrupt))), Err(Corrupt));
+}

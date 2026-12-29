@@ -1,0 +1,8 @@
+--- a/src/rules/creation_custody_spec.rs
++++ b/src/rules/creation_custody_spec.rs
+@@ -6,4 +6,3 @@
+ pub open spec fn creation_inserted_result<T>(inserted: bool, view: T, result: Option<T>) -> bool {
+-    &&& (result == Some(view)) == inserted
+-    &&& (result is None) == !inserted
++    result is Some ==> inserted && result == Some(view)
+ }
