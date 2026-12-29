@@ -239,7 +239,7 @@ pub open spec fn agent_model_rule(id: &str, result: bool) -> bool {
     let bytes = id.spec_bytes();
     result <==> id@ == "codex-auto-review"@
         || (bytes.len() >= 5
-            && bytes.take(4) =~= b"gpt-"@
+            && bytes.take(4) =~= seq![b'g', b'p', b't', b'-']
             && decimal_digit(bytes[4])
             && forall|i: int| 5 <= i < bytes.len() ==> workspace_name_byte(#[trigger] bytes[i]))
 }

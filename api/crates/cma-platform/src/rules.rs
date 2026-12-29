@@ -461,6 +461,21 @@ pub fn agent_model(id: &str) -> bool {
         return true;
     }
     let bytes = id.as_bytes();
+    proof! {
+        if bytes@.len() >= 5 {
+            let prefix = bytes@.take(4);
+            let gpt = seq![b'g', b'p', b't', b'-'];
+            assert(prefix[0] == bytes@[0] && prefix[1] == bytes@[1]
+                && prefix[2] == bytes@[2] && prefix[3] == bytes@[3]);
+            if bytes@[0] == b'g' && bytes@[1] == b'p' && bytes@[2] == b't' && bytes@[3] == b'-' {
+                assert(prefix =~= gpt) by {
+                    assert forall|i: int| 0 <= i < 4 implies prefix[i] == gpt[i] by {
+                        assert(i == 0 || i == 1 || i == 2 || i == 3);
+                    }
+                }
+            }
+        }
+    }
     if bytes.len() < 5
         || bytes[0] != b'g'
         || bytes[1] != b'p'
@@ -476,7 +491,7 @@ pub fn agent_model(id: &str) -> bool {
             id@ != "codex-auto-review"@,
             bytes@ == id.spec_bytes(),
             5 <= index <= bytes.len(),
-            bytes@.take(4) =~= b"gpt-"@,
+            bytes@.take(4) =~= seq![b'g', b'p', b't', b'-'],
             decimal_digit(bytes@[4]),
             forall|i: int| 5 <= i < index ==> workspace_name_byte(#[trigger] bytes@[i]),
         decreases bytes.len() - index,

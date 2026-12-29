@@ -257,7 +257,7 @@ pub fn check_agent_model(bad: &str, model: &str, invalid: &str)
         bad@ != "codex-auto-review"@, invalid@ != "codex-auto-review"@,
 {
     proof {
-        assert(model.spec_bytes().take(4) =~= b"gpt-"@);
+        assert(model.spec_bytes().take(4) =~= seq![b'g', b'p', b't', b'-']);
     }
     let refused = agent_model(bad);
     assert(!refused); // checks agent_model_rule with check_agent_model in model_listing_selects_only_the_documented_ids
