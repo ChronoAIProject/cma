@@ -20,10 +20,7 @@ fn parts<'a>(value: &'a str, prefix: &str, count: usize) -> Result<Vec<&'a str>,
         return Err(Error::Cursor);
     }
     let parts: Vec<_> = value.split('.').collect();
-    if parts.len() != count
-        || parts[0] != prefix
-        || !valid_incarnation(parts[1].as_bytes())
-    {
+    if parts.len() != count || parts[0] != prefix || !valid_incarnation(parts[1].as_bytes()) {
         return Err(Error::Cursor);
     }
     Ok(parts)

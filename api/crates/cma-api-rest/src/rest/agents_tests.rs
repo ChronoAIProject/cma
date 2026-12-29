@@ -330,7 +330,6 @@ pub(super) async fn publish_profile(store: &InMemoryProfileStore) {
         .unwrap();
 }
 
-
 pub(crate) fn request(
     method: Method,
     path: &str,

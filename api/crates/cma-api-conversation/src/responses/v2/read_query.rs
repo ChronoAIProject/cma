@@ -31,7 +31,9 @@ pub(super) fn replay_cursor(
     query: Result<Query<ReplayQuery>, QueryRejection>,
     headers: &HeaderMap,
 ) -> Result<Option<u64>, Box<Response>> {
-    let query = query.map(|Query(query)| query.starting_after).map_err(|_| ());
+    let query = query
+        .map(|Query(query)| query.starting_after)
+        .map_err(|_| ());
     let mut values = headers.get_all("last-event-id").iter();
     let header = match values.next() {
         None => ReplayHeader::Missing,

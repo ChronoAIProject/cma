@@ -153,7 +153,10 @@ where
             parts.method == axum::http::Method::POST,
             matches!(parts.uri.path(), "/api/v1/sandboxes" | "/api/v1/agents"),
             parts.uri.query().is_some(),
-            parts.extensions.get::<Arc<dyn super::creation_outcomes::Backend>>().is_some(),
+            parts
+                .extensions
+                .get::<Arc<dyn super::creation_outcomes::Backend>>()
+                .is_some(),
         ) {
             return Err(IdempotencyProblem::Invalid);
         }
