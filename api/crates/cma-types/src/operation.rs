@@ -115,6 +115,7 @@ impl OperationClaim {
 
 /// What an atomic attempt to reserve an operation key found.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum OperationReservation {
     Acquired,
     Pending,

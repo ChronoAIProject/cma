@@ -69,3 +69,4 @@ activity_request::publish_activity_fields	deciding	statement	Apply the public ro
 request_rules::single_header	deciding	statement	Require a single exact occurrence of a browser navigation header.	Postcondition on the production function. Called by both clients.	proof	single_header_rule
 request_rules::entry_navigation	deciding	statement	Require navigation to the intended destination without either prefetch marker.	Postcondition on the production function. Called by both clients.	proof	entry_navigation_rule
 request_rules::entry_origin	deciding	statement	Require exact configured origin and same-origin fetch site when present.	Postcondition on the production function. Called by both clients.	proof	entry_origin_rule
+reservation::stored_reservation_action	deciding	statement	Use the exact store reservation variant to execute, fence, refuse or replay its stored bytes.	Postcondition on the production function. Called by both clients.	proof	stored_reservation_rule

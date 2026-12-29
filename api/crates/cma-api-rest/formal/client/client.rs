@@ -720,4 +720,17 @@ pub fn check_entry_origin(site: Option<&[u8]>) {
     assert(accepted <==> site.is_none() || site.unwrap()@ == b"same-origin"@); // checks entry_origin_rule with check_entry_origin in trigger_entry_intent_retains_consent_time_and_cookie_attributes
 }
 
+
+pub fn check_store_reservation(bytes: Vec<u8>) {
+    use cma_types::OperationReservation;
+    use cma_api_rest::reservation::{stored_reservation_action, ReservationAction};
+    let ghost original = bytes@;
+    let pending = stored_reservation_action(OperationReservation::Pending);
+    let recovery = stored_reservation_action(OperationReservation::RecoveryRequired);
+    let replay = stored_reservation_action(OperationReservation::Complete(bytes));
+    assert(pending == ReservationAction::Fenced(IdempotencyProblem::Pending));
+    assert(recovery == ReservationAction::Fenced(IdempotencyProblem::RecoveryRequired));
+    assert(match replay { ReservationAction::Replay(bytes) => bytes@ == original, _ => false }); // checks stored_reservation_rule with check_store_reservation in idempotency_replay_does_not_reexecute_fenced_operations
+}
+
 }

@@ -551,6 +551,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cma-runtime-policy",
+ "cma-types",
  "futures-util",
  "layer2-core",
  "meteroid-utoipa",

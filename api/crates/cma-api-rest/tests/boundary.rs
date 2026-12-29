@@ -1073,7 +1073,29 @@ fn model_lineage_rejects_changed_owner_and_credentials() {
 
 #[test]
 fn idempotency_replay_does_not_reexecute_fenced_operations() {
+    use cma_api_rest::reservation::stored_reservation_action;
     use cma_api_rest::reservation::{reservation_action, Reservation, ReservationAction};
+    use layer2_core::OperationReservation;
+
+    assert!(matches!(
+        stored_reservation_action(OperationReservation::Acquired),
+        ReservationAction::Execute
+    ));
+    assert!(matches!(
+        stored_reservation_action(OperationReservation::Pending),
+        ReservationAction::Fenced(IdempotencyProblem::Pending)
+    ));
+    assert!(matches!(
+        stored_reservation_action(OperationReservation::RecoveryRequired),
+        ReservationAction::Fenced(IdempotencyProblem::RecoveryRequired)
+    ));
+    assert!(matches!(
+        stored_reservation_action(OperationReservation::FingerprintMismatch),
+        ReservationAction::Refuse(IdempotencyProblem::Reused)
+    ));
+    assert!(
+        matches!(stored_reservation_action(OperationReservation::Complete(vec![0, 1, 255])), ReservationAction::Replay(bytes) if bytes == [0, 1, 255])
+    );
 
     assert!(matches!(
         reservation_action(Reservation::<Vec<u8>>::Acquired),
