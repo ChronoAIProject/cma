@@ -12,8 +12,9 @@ use super::{
 };
 
 use crate::rules::{
-    launch_authorized, launch_hash_parts, matching_requirement_ids, valid_origin_observation,
-    valid_start_observation, valid_trust_digest, LaunchHashDomain,
+    create_request_validation, launch_authorized, launch_hash_parts, matching_requirement_ids,
+    valid_origin_observation, valid_start_observation, valid_trust_digest, CreateRequestValidation,
+    LaunchHashDomain,
 };
 
 pub use crate::rules::LaunchPolicy;
@@ -46,17 +47,18 @@ pub(super) fn require_launcher(caller: &Caller) -> Result<(), LaunchServiceError
     }
 }
 
-// Open proof obligation — Refuse an invalid command key before an invalid referrer origin. The key grammar and origin evidence predicates are verified, but precedence of key validation before optional url::Url parsing and exact typed request refusal still needs a plan contract. Boundary: launch_service_cases::request_validation::request_bounds_and_requirement_identity_are_defensive.
+// formal: blocked — Refuse a malformed command key before validating the exact optional referrer origin | url::Url::parse and URL field accessors | cma_types::operation::valid_idempotency_key proves the key grammar; rules::create_request_validation proves refusal and validation precedence; rules::valid_origin_observation proves the parsed origin decision. | launch_service_cases::request_validation::command_key_refusal_precedes_referrer_validation
 pub(super) fn validate_create_request(
     request: &CreateOrResumeLaunch,
 ) -> Result<(), LaunchServiceError> {
-    if !valid_idempotency_key(request.idempotency_key.as_bytes()) {
-        return Err(LaunchServiceError::InvalidIdempotencyKey);
+    match create_request_validation(
+        valid_idempotency_key(request.idempotency_key.as_bytes()),
+        request.referrer_origin.as_deref(),
+    ) {
+        CreateRequestValidation::RefuseKey => Err(LaunchServiceError::InvalidIdempotencyKey),
+        CreateRequestValidation::ValidateOrigin(origin) => validate_referrer_origin(origin),
+        CreateRequestValidation::Accept => Ok(()),
     }
-    if let Some(origin) = request.referrer_origin.as_deref() {
-        validate_referrer_origin(origin)?;
-    }
-    Ok(())
 }
 
 // formal: core — Convert the optional digest and acknowledgement observations to the exact request refusal. | rules::valid_start_observation

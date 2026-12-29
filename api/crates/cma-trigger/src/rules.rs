@@ -923,3 +923,26 @@ pub fn worker_fence(holder: &str, lease: Option<(&str, u64)>) -> Option<u64> {
         _ => None,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum CreateRequestValidation<'a> {
+    RefuseKey,
+    ValidateOrigin(&'a str),
+    Accept,
+}
+
+// Rule — Refuse an invalid command key before any optional origin validation; otherwise validate the exact supplied origin or accept its absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures create_request_validation_result(key_valid, origin, result)))]
+pub fn create_request_validation(
+    key_valid: bool,
+    origin: Option<&str>,
+) -> CreateRequestValidation<'_> {
+    if !key_valid {
+        CreateRequestValidation::RefuseKey
+    } else if let Some(origin) = origin {
+        CreateRequestValidation::ValidateOrigin(origin)
+    } else {
+        CreateRequestValidation::Accept
+    }
+}

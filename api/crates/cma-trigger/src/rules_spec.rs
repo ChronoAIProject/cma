@@ -338,4 +338,11 @@ pub open spec fn worker_fence_result(holder: &str, lease: Option<(&str, u64)>, r
     &&& (result is Some) == held
     &&& held ==> result == Some((lease->0).1)
 }
+
+pub open spec fn create_request_validation_result(key_valid: bool, origin: Option<&str>, result: CreateRequestValidation) -> bool {
+    &&& (result is RefuseKey) == !key_valid
+    &&& (result is Accept) == (key_valid && origin is None)
+    &&& (result is ValidateOrigin) == (key_valid && origin is Some)
+    &&& match result { CreateRequestValidation::ValidateOrigin(value) => value@ == origin->0@, _ => true }
+}
 }

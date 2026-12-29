@@ -184,3 +184,28 @@ async fn maximum_visible_command_key_keeps_its_stored_hash_and_replays() {
     assert!(!second.created);
     assert_eq!(second.launch, first.launch);
 }
+
+#[tokio::test]
+async fn command_key_refusal_precedes_referrer_validation() {
+    let fixture = fixture(default_reuse(), VISITOR, false, false, vec![]).await;
+    let mut invalid = fixture.request("not a key");
+    invalid.referrer_origin = Some("not a web origin".into());
+    assert_eq!(
+        fixture
+            .service
+            .create_or_resume(&fixture.caller, &fixture.public.public_id, invalid.clone())
+            .await,
+        Err(LaunchServiceError::InvalidIdempotencyKey)
+    );
+    invalid.idempotency_key = "valid-key".into();
+    assert_eq!(
+        fixture
+            .service
+            .create_or_resume(&fixture.caller, &fixture.public.public_id, invalid)
+            .await,
+        Err(LaunchServiceError::InvalidRequest(
+            "referrer_origin is invalid".into()
+        ))
+    );
+    assert_eq!(fixture.broker.calls(), 0);
+}

@@ -964,3 +964,18 @@ fn fence_requires_the_exact_lease_holder() {
         Some(u64::MAX)
     );
 }
+
+#[test]
+fn command_key_validation_precedence() {
+    use CreateRequestValidation::*;
+    assert_eq!(
+        create_request_validation(false, Some("broken-origin")),
+        RefuseKey
+    );
+    assert_eq!(create_request_validation(false, None), RefuseKey);
+    assert_eq!(
+        create_request_validation(true, Some("https://example.test")),
+        ValidateOrigin("https://example.test")
+    );
+    assert_eq!(create_request_validation(true, None), Accept);
+}

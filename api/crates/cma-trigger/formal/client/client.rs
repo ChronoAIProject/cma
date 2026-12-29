@@ -422,4 +422,13 @@ pub fn check_worker_fence() {
     let absent = worker_fence("worker-a", None);
     assert(absent is None);
 }
+
+pub fn check_create_request_validation() {
+    let invalid = create_request_validation(false, Some("broken-origin"));
+    assert(invalid is RefuseKey); // checks create_request_validation_result with check_create_request_validation in command_key_validation_precedence
+    let origin = create_request_validation(true, Some("https://example.test"));
+    assert(match origin { CreateRequestValidation::ValidateOrigin(value) => value@ == "https://example.test"@, _ => false });
+    let absent = create_request_validation(true, None);
+    assert(absent is Accept);
+}
 }
