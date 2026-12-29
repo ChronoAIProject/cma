@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receiver_receipts_spec.rs
++++ b/src/resource_execution_protocol/receiver_receipts_spec.rs
+@@ -30,3 +30,3 @@
+         && state.queues_purged && state.descendants_absent && state.output_closed
+-        && state.submitters_closed && state.pending_local_effects_settled {
++        && state.submitters_closed && !state.pending_local_effects_settled {
+         Ok(())

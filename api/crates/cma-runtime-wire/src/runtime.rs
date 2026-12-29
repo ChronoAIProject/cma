@@ -1,8 +1,15 @@
 use crate::GithubRepositoryScope;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+mod route;
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+
+#[cfg(verus_keep_ghost)]
+include!("runtime_exports_spec.rs");
+
 pub const DEFAULT_HOME_DIRECTORY: &str = "/home/cma";
 pub const DEFAULT_SUPERVISOR_PROGRAM: &str = "/usr/local/bin/layer4-runtime";
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -85,42 +92,28 @@ pub struct GithubCredentialRoute {
 }
 
 impl GithubCredentialRoute {
-    // formal: blocked — Require both primary selectors, the optional repository scope and at most 32 admissible service routes. | library conversion | The URL and per-service checks are unproved.
+    // formal: core — Require both primary selectors, the optional repository scope and at most 32 admissible service routes. | URL boundary | Validate the optional scope through its URL adapter and use the proved selector and service rules. | runtime::route::other_services_valid
     pub fn is_valid(&self) -> bool {
-        valid_proxy_selector(&self.service_id)
-            && valid_proxy_selector(&self.catalog_id)
+        route::valid_proxy_selector(&self.service_id)
+            && route::valid_proxy_selector(&self.catalog_id)
             && self
                 .repository_scope
                 .as_ref()
                 .is_none_or(|scope| scope.is_valid(&self.service_id))
-            && self.other_services.len() <= 32
-            && self.other_services.iter().all(|service| {
-                valid_proxy_selector(&service.service_id)
-                    && valid_proxy_selector(&service.slug)
-                    && service.service_id != self.service_id
-                    && service.slug != "api-github"
-                    && service
-                        .catalog_id
-                        .as_ref()
-                        .is_none_or(|id| valid_proxy_selector(id) && id != &self.catalog_id)
-            })
+            && route::other_services_valid(&self.service_id, &self.catalog_id, &self.other_services)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct PlatformServiceRoute {
     pub service_id: String,
     pub slug: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub catalog_id: Option<String>,
-}
-
-// formal: blocked — Accept one through 128 ASCII alphanumerics, hyphens or underscores. | byte grammar | The production selector contract is open.
-fn valid_proxy_selector(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 128
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }

@@ -5,6 +5,7 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("browser_input_spec.rs");
 mod command_fields;
+mod status_fields;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +93,7 @@ impl BrowserInput {
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 #[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
@@ -123,10 +125,9 @@ impl std::fmt::Debug for BrowserControlRequest {
 }
 
 impl BrowserControlRequest {
-    // formal: blocked — Enforce actor, client and UUID syntax and the exact required fields for each command. | library conversion | The UUID projection and composition with the checked command matrix are unproved.
+    // formal: core — Enforce actor, client and UUID syntax and the exact required fields for each command. | UUID boundary | The unchanged request supplies all fields to the checked command rule. UUID parsing is delegated to uuid. | browser_control::status_fields::request_fields_valid
     pub fn valid(&self) -> bool {
-        command_fields::valid_identifier(&self.actor, 128)
-            && command_fields::valid_identifier(&self.client_id, 64)
+        status_fields::request_fields_valid(self)
             && self
                 .context_id
                 .as_ref()
@@ -139,27 +140,22 @@ impl BrowserControlRequest {
                 .lease_token
                 .as_ref()
                 .is_none_or(|value| uuid::Uuid::parse_str(value).is_ok())
-            && command_fields::allowed(
-                self.command,
-                self.context_id.is_some(),
-                self.operation_id.is_some(),
-                self.expected_revision.is_some(),
-                self.lease_token.is_some(),
-                self.input.is_some(),
-            )
-            && self.input.as_ref().is_none_or(BrowserInput::valid)
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum BrowserControlState {
     Agent,
     User,
     Unknown,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct BrowserControlAudit {
     pub revision: u64,
     pub kind: String,
@@ -169,7 +165,9 @@ pub struct BrowserControlAudit {
     pub at: String,
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct BrowserControlStatus {
     pub state: BrowserControlState,
     pub revision: u64,
@@ -195,46 +193,24 @@ impl std::fmt::Debug for BrowserControlStatus {
 }
 
 impl BrowserControlStatus {
-    // formal: blocked — Require lease fields and a bounded strictly ordered audit with valid revisions, identifiers and kinds. | library conversion | Status combinations, UUID checks and audit ordering are unproved.
+    // formal: core — Require lease fields and a bounded strictly ordered audit with valid revisions, identifiers and kinds. | UUID boundary | Validate the unchanged status and all audit entries, then ask uuid to parse the supplied opaque identifiers. | browser_control::status_fields::status_fields_valid
     pub fn valid(&self) -> bool {
-        self.lease_duration_ms == 15000
-            && self.audit.len() <= 128
+        status_fields::status_fields_valid(self)
             && self
                 .lease_token
                 .as_ref()
                 .is_none_or(|value| uuid::Uuid::parse_str(value).is_ok())
-            && self
-                .client_id
-                .as_ref()
-                .is_none_or(|value| value.len() <= 64)
-            && self
-                .expires_at
-                .as_ref()
-                .is_none_or(|value| value.len() <= 32)
-            && (self.state != BrowserControlState::User
-                || (self.client_id.is_some() && self.expires_at.is_some()))
             && self.audit.iter().all(|event| {
-                event.revision <= self.revision
-                    && matches!(
-                        event.kind.as_str(),
-                        "acquired" | "input" | "returned" | "renewed" | "expired" | "unknown"
-                    )
-                    && event.actor.len() <= 128
-                    && event.client_id.len() <= 64
-                    && event.at.len() <= 32
-                    && event
-                        .operation_id
-                        .as_ref()
-                        .is_none_or(|value| uuid::Uuid::parse_str(value).is_ok())
+                event
+                    .operation_id
+                    .as_ref()
+                    .is_none_or(|value| uuid::Uuid::parse_str(value).is_ok())
             })
-            && self
-                .audit
-                .windows(2)
-                .all(|events| events[0].revision < events[1].revision)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
 pub struct BrowserControlReceipt {
     pub agent_id: crate::AgentSlot,
     pub boot_id: String,

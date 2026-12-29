@@ -1,0 +1,7 @@
+--- a/src/browser_control/status_fields.rs
++++ b/src/browser_control/status_fields.rs
+@@ -65,3 +65,3 @@
+     };
+-    if status.lease_duration_ms != 15000
++    if status.lease_duration_ms != 14999
+         || status.audit.len() > 128

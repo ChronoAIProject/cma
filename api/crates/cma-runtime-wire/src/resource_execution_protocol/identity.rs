@@ -59,7 +59,8 @@ pub enum IndependentAuthorityV1 {
 }
 
 impl ExecutionBasisV1 {
-    // formal: blocked — Return the capability for the exact authority variant. | wire selection | The variant projection over dependency values is unproved.
+    // Rule — Return the capability held by the exact authority variant.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == basis_capability_rule(self)))]
     pub fn capability(&self) -> ProtectedCapability {
         match self {
             Self::Share { grant } => grant.capability,
@@ -81,7 +82,8 @@ impl ExecutionBasisV1 {
         super::input_checks::validate_share_revisions(revisions, ProtocolError::InvalidIdentity)
     }
 
-    // formal: blocked — Return exactly the retained grant family for the Share variant. | wire selection | The variant projection over dependency values is unproved.
+    // Rule — Return the exact grant family for share authority only.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == basis_family_rule(self)))]
     pub fn family(&self) -> Option<&GrantFamilyKey> {
         match self {
             Self::Share { grant } => Some(&grant.family),

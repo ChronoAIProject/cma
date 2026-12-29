@@ -77,6 +77,21 @@ pub fn check_typed_share_revision(basis: &ExecutionBasisV1) {
     assert(observed == if refused { Err(ProtocolError::InvalidIdentity) } else { Ok(()) }); // checks execution_basis_validation_rule with check_typed_share_revision in receiver_authority::execution_and_release_use_separate_audiences_and_grant_revisions
 }
 
+pub fn check_basis_capability(basis: &ExecutionBasisV1) {
+    let observed = basis.capability();
+    let ghost expected = match basis {
+        ExecutionBasisV1::Share { grant } => grant.capability,
+        ExecutionBasisV1::Independent { capability, .. }
+        | ExecutionBasisV1::IndependentOwner { capability, .. } => *capability,
+    };
+    assert(observed == expected); // checks basis_capability_rule with check_basis_capability in receiver_authority::execution_and_release_use_separate_audiences_and_grant_revisions
+}
+
+pub fn check_basis_family(basis: &ExecutionBasisV1) {
+    let observed = basis.family();
+    assert(observed == match basis { ExecutionBasisV1::Share { grant } => Some(&grant.family), _ => None }); // checks basis_family_rule with check_basis_family in receiver_authority::execution_and_release_use_separate_audiences_and_grant_revisions
+}
+
 spec fn wrong_receiver_audience(member: &MemberKey) -> bool {
     match member {
         MemberKey::Execution { execution } => execution.receiver.kind == ReceiverKind::ReleaseProducer,

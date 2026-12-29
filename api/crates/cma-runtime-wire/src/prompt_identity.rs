@@ -1,4 +1,5 @@
 use sha2::{Digest as _, Sha256};
+mod framing;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -12,15 +13,16 @@ include!("prompt_identity_spec.rs");
 pub struct PromptIdentity(String);
 
 impl PromptIdentity {
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: blocked — Hash the exact prompt frame and render the namespaced identity. | sha2 | Sha256 supplies the digest. The framing and name construction have checked contracts. | prompt_identity::retained_request_identity_digests_match_literal_fixtures
     pub fn new(conversation_id: &str, runtime_generation: u64, turn_sequence: u64) -> Self {
         let mut digest = Sha256::new();
-        digest.update(b"cma-native-prompt-v1\0");
-        digest.update((conversation_id.len() as u64).to_be_bytes());
-        digest.update(conversation_id.as_bytes());
-        digest.update(runtime_generation.to_be_bytes());
-        digest.update(turn_sequence.to_be_bytes());
-        Self(format!("cma-prompt-v1-{:x}", digest.finalize()))
+        framing::encode_prompt_identity(
+            &mut digest,
+            conversation_id,
+            runtime_generation,
+            turn_sequence,
+        );
+        framing::prompt_identity_from_digest(&digest.finalize().into())
     }
 }
 

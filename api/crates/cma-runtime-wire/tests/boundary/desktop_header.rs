@@ -4,6 +4,39 @@ use cma_runtime_wire::desktop_ownership::wire::{
 };
 use http::{HeaderMap, HeaderName, HeaderValue};
 
+#[test]
+fn desktop_attempt_header_requires_one_version_four_uuid() {
+    use cma_runtime_wire::desktop_ownership::diagnostics::{from_headers, ATTEMPT_HEADER};
+
+    let mut headers = HeaderMap::new();
+    assert_eq!(from_headers(&headers), None);
+    for (input, expected) in [
+        (
+            "d637a4be-005d-4b56-828a-fce47f3b46c6",
+            Some(0xd637a4be005d4b56828afce47f3b46c6),
+        ),
+        (
+            "D637A4BE-005D-4B56-828A-FCE47F3B46C6",
+            Some(0xd637a4be005d4b56828afce47f3b46c6),
+        ),
+        ("d637a4be-005d-1b56-828a-fce47f3b46c6", None),
+        ("d637a4be005d4b56828afce47f3b46c6", None),
+        ("d637a4bg-005d-4b56-828a-fce47f3b46c6", None),
+    ] {
+        headers.insert(ATTEMPT_HEADER, HeaderValue::from_static(input));
+        assert_eq!(
+            from_headers(&headers).map(|attempt| attempt.as_u128()),
+            expected
+        );
+    }
+    let valid = HeaderValue::from_static("d637a4be-005d-4b56-828a-fce47f3b46c6");
+    headers.insert(ATTEMPT_HEADER, valid.clone());
+    headers.append(ATTEMPT_HEADER, valid);
+    assert_eq!(from_headers(&headers), None);
+    headers.insert(ATTEMPT_HEADER, HeaderValue::from_bytes(&[0xff]).unwrap());
+    assert_eq!(from_headers(&headers), None);
+}
+
 const STATE: &str = "x-cma-desktop-state";
 
 fn assert_desktop_headers(

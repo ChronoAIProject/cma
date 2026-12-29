@@ -58,6 +58,38 @@ fn skill(version: &str, digest_byte: char) -> AgentSkill {
 }
 
 #[test]
+fn skill_install_retains_identity_and_validates_exact_receipt_fields() {
+    let slot = AgentSlot::new("fixture-agent");
+    let previous = skill("1", 'a');
+    let current = skill("2", 'b');
+    let mut install = AgentSkillInstallRequest::new(slot.clone(), previous.clone());
+    assert_eq!(
+        install.request_sha256,
+        "10334726e54c9bd58faedfb29625e930dd3e31cb9b51177f8e3e88dc004b562e"
+    );
+    let receipt = AgentSkillInstallReceipt::from_request(&install);
+    assert!(receipt.matches(&install));
+    install.skill.source_url = "https://example.invalid/alternate".into();
+    assert!(install.has_valid_sha256());
+    install.skill.version = Some("2".into());
+    assert!(!install.has_valid_sha256());
+    let mut upgrade = AgentSkillInstallRequest::upgrade(slot, current, previous, None, 7);
+    assert_eq!(
+        upgrade.operation_id,
+        "agent:fixture-agent:skill:fixture-skill:upgrade:7:v1"
+    );
+    assert_eq!(
+        upgrade.request_sha256,
+        "6cde1ce887cd792f462f888f71006790c073713d3d5c386512d0a02f72675a9c"
+    );
+    let retained = AgentSkillInstallReceipt::from_request(&upgrade);
+    assert!(retained.matches(&upgrade));
+    upgrade.skill.archive_sha256 = "c".repeat(64);
+    assert!(!retained.matches(&upgrade));
+    assert!(!upgrade.has_valid_sha256());
+}
+
+#[test]
 fn skill_request_sequence_selects_only_the_present_upgrade() {
     let agent = AgentSlot::new("fixture-agent");
     let previous = skill("1", 'a');

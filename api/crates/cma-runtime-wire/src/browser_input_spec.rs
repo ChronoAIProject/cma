@@ -1,3 +1,5 @@
+pub use status_fields::*;
+
 use vstd::utf8::encode_utf8;
 
 verus! {

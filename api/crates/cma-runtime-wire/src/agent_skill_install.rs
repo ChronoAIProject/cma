@@ -2,6 +2,7 @@
 use crate::{AgentSkill, AgentSlot};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+mod install_fields;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -120,20 +121,13 @@ impl<'de> Deserialize<'de> for AgentSkillUpgrade {
 }
 
 impl AgentSkillInstallRequest {
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Preserve the supplied slot and skill, construct the install identity and attach its computed digest. | sha2 and serde_json boundary | The checked request constructor binds the fields before serialization and hashing. | agent_skill_install::install_fields::assemble_install
     pub fn new(agent_id: AgentSlot, skill: AgentSkill) -> Self {
-        let operation_id = format!("agent:{}:skill:{}:install:v1", agent_id.as_str(), skill.id);
-        let mut value = Self {
-            operation_id,
-            request_sha256: String::new(),
-            agent_id,
-            skill,
-            upgrade: None,
-        };
+        let mut value = install_fields::assemble_install(agent_id, skill, None);
         value.request_sha256 = value.computed_sha256();
         value
     }
-    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
+    // formal: core — Preserve the supplied upgrade evidence, construct the upgrade identity and attach its computed digest. | sha2 and serde_json boundary | The checked request constructor binds the fields before serialization and hashing. | agent_skill_install::install_fields::assemble_install
     pub fn upgrade(
         agent_id: AgentSlot,
         skill: AgentSkill,
@@ -141,13 +135,12 @@ impl AgentSkillInstallRequest {
         previous_receipt: Option<AgentSkillInstallReceipt>,
         sequence: u64,
     ) -> Self {
-        let mut value = Self::new(agent_id, skill);
-        value.upgrade = Some(Box::new(AgentSkillUpgrade {
+        let upgrade = Some(Box::new(AgentSkillUpgrade {
             sequence,
             previous,
             previous_receipt,
         }));
-        value.operation_id = value.expected_operation_id();
+        let mut value = install_fields::assemble_install(agent_id, skill, upgrade);
         value.request_sha256 = value.computed_sha256();
         value
     }
@@ -160,55 +153,34 @@ impl AgentSkillInstallRequest {
         };
         sequence_selection::select_skill_install_sequence(sequence)
     }
-    // formal: blocked — Select the exact initial-install or upgrade operation ID, including the explicit upgrade sequence. | wire encoding | The formatting and branch composition are unproved.
+    // Rule — Select the exact initial-install or upgrade operation ID from the supplied record.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_request_operation_rule(self, result@)))]
     pub fn expected_operation_id(&self) -> String {
-        match &self.upgrade {
-            Some(upgrade) => format!(
-                "agent:{}:skill:{}:upgrade:{}:v1",
-                self.agent_id.as_str(),
-                self.skill.id,
-                upgrade.sequence
-            ),
-            None => format!(
-                "agent:{}:skill:{}:install:v1",
-                self.agent_id.as_str(),
-                self.skill.id
-            ),
-        }
+        let sequence = match &self.upgrade {
+            Some(upgrade) => Some(upgrade.sequence),
+            None => None,
+        };
+        install_fields::skill_operation_id(
+            self.agent_id.0.as_str(),
+            self.skill.id.as_str(),
+            sequence,
+        )
     }
-    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
+    // formal: blocked — Hash the framed skill material and optional previous install evidence. | sha2 and serde_json | The libraries own JSON byte encoding and SHA-256. The projections, framing and lowercase renderer have checked contracts. | skill_install_selection::skill_install_retains_identity_and_validates_exact_receipt_fields
     pub fn computed_sha256(&self) -> String {
-        // The replaceable archive URL carries no content identity or credentials.
-        let content = serde_json::to_vec(&(
-            &self.agent_id,
-            &self.skill.id,
-            &self.skill.name,
-            &self.skill.version,
-            &self.skill.archive_sha256,
-        ))
-        .expect("serializable skill material");
+        let content = serde_json::to_vec(&install_fields::skill_material(self))
+            .expect("serializable skill material");
+        let previous = self.upgrade.as_ref().map(|upgrade| {
+            serde_json::to_vec(&install_fields::upgrade_material(upgrade))
+                .expect("serializable previous installation")
+        });
         let mut digest = Sha256::new();
-        digest.update(b"chrono.agent.skill.install.v1\0");
-        digest.update(content);
-        if let Some(upgrade) = &self.upgrade {
-            digest.update(b"\0upgrade:v1\0");
-            digest.update(
-                serde_json::to_vec(&(
-                    upgrade.sequence,
-                    &upgrade.previous.id,
-                    &upgrade.previous.name,
-                    &upgrade.previous.version,
-                    &upgrade.previous.archive_sha256,
-                    &upgrade.previous_receipt,
-                ))
-                .expect("serializable previous installation"),
-            );
-        }
-        format!("{:x}", digest.finalize())
+        install_fields::encode_install_material(&mut digest, &content, previous.as_deref());
+        crate::byte_sink::digest_hex(&digest.finalize().into())
     }
-    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
+    // formal: core — Compare the stored digest to the digest of the current covered fields. | sha2 and serde_json boundary | Pass the unmodified stored text and computed value to the exact comparison. | byte_sink::digest_matches
     pub fn has_valid_sha256(&self) -> bool {
-        self.request_sha256 == self.computed_sha256()
+        crate::byte_sink::digest_matches(&self.request_sha256, &self.computed_sha256())
     }
 }
 
@@ -294,9 +266,14 @@ impl AgentSkillInstallReceipt {
             archive_sha256: request.skill.archive_sha256.clone(),
         }
     }
-    // formal: blocked — Require the current request and all retained receipt identity fields to agree. | wire equality | The complete receipt comparison and computed request digest wiring are unproved.
+    // Rule — Match all five retained identity fields against their stored request counterparts.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == skill_receipt_match_rule(self, request)))]
     pub fn matches(&self, request: &AgentSkillInstallRequest) -> bool {
-        *self == Self::from_request(request)
+        self.operation_id.as_str() == request.operation_id.as_str()
+            && self.request_sha256.as_str() == request.request_sha256.as_str()
+            && self.agent_id.0.as_str() == request.agent_id.0.as_str()
+            && self.skill_id.as_str() == request.skill.id.as_str()
+            && self.archive_sha256.as_str() == request.skill.archive_sha256.as_str()
     }
 }
 

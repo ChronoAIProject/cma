@@ -8,6 +8,25 @@ use cma_runtime_wire::runtime_ledger_maintenance::{
     LedgerSourceFormatV1,
 };
 use cma_runtime_wire::stale_turn::valid_image_digests;
+
+#[test]
+fn runtime_image_qualification_uses_exact_fields_and_the_last_at_sign() {
+    use cma_runtime_wire::stale_turn::image_is_qualified;
+
+    for (fields, observed, expected) in [
+        ("xyz,abc,def", "repo@tag@abc", true),
+        ("xyz,abc,def", "abc", true),
+        ("xyz,abc,def", "repo@ab", false),
+        ("xyz,abc,def", "repo@ABC", false),
+        ("xyz, abc,def", "abc", false),
+        ("é,東京", "repo@東京", true),
+        ("abc,", "repo@", true),
+        ("abc", "repo@", false),
+        ("", "", true),
+    ] {
+        assert_eq!(image_is_qualified(fields, observed), expected);
+    }
+}
 use sha2::{Digest, Sha256};
 
 const HEX: &str = "0123456789abcdef";

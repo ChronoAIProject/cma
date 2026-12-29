@@ -1,0 +1,7 @@
+--- a/src/agent_process_identity/decimal_spec.rs
++++ b/src/agent_process_identity/decimal_spec.rs
+@@ -15,3 +15,3 @@
+     let value = decimal_bytes_value(bytes);
+-    if bytes.len() > 0 && bytes[0] != b'0' && ascii_decimal_sequence(bytes) && 1 < value <= u64::MAX {
++    if bytes.len() > 0 && bytes[0] != b'0' && ascii_decimal_sequence(bytes) && 2 < value <= u64::MAX {
+         Some(value as u64)
