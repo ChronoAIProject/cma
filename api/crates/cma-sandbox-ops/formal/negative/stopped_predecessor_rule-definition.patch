@@ -1,0 +1,4 @@
+--- a/src/worker/lifecycle/revive_spec.rs
++++ b/src/worker/lifecycle/revive_spec.rs
+@@ -19,0 +20,1 @@
++        || (result && optional_text(source.image) != Some(observed.image@))

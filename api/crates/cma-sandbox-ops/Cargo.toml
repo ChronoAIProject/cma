@@ -385,6 +385,62 @@ items = [
     "titles::HttpAgentTitleGenerator::with_request_budget",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Qualify retained Pause, Revive and original-runtime quiescence for numbered Sandbox operations."
+items = [
+    "worker::lifecycle::pause",
+    "worker::lifecycle::pause::RetainedPauseReceipt",
+    "worker::lifecycle::pause::RetainedPauseReceipt::home_identity",
+    "worker::lifecycle::pause::RetainedPauseReceipt::new",
+    "worker::lifecycle::pause::RetainedPauseReceipt::prepare_publication",
+    "worker::lifecycle::pause::RetainedPauseReceipt::runtime",
+    "worker::lifecycle::pause::cancelled_snapshot",
+    "worker::lifecycle::pause_rules",
+    "worker::lifecycle::pause_rules::CancelledPauseObservation",
+    "worker::lifecycle::pause_rules::CancelledPauseObservation::boot_id",
+    "worker::lifecycle::pause_rules::CancelledPauseObservation::generation",
+    "worker::lifecycle::pause_rules::CancelledPauseObservation::home_identity",
+    "worker::lifecycle::pause_rules::CancelledPauseObservation::pausing",
+    "worker::lifecycle::pause_rules::CancelledPauseObservation::runtime_id",
+    "worker::lifecycle::pause_rules::CancelledPauseObservation::sandbox_id",
+    "worker::lifecycle::pause_rules::CancelledPauseTarget",
+    "worker::lifecycle::pause_rules::CancelledPauseTarget::boot_id",
+    "worker::lifecycle::pause_rules::CancelledPauseTarget::generation",
+    "worker::lifecycle::pause_rules::CancelledPauseTarget::home_identity",
+    "worker::lifecycle::pause_rules::CancelledPauseTarget::runtime_id",
+    "worker::lifecycle::pause_rules::CancelledPauseTarget::sandbox_id",
+    "worker::lifecycle::pause_rules::PauseBinding",
+    "worker::lifecycle::pause_rules::PauseBinding::boot_id",
+    "worker::lifecycle::pause_rules::PauseBinding::bound_at",
+    "worker::lifecycle::pause_rules::PauseBinding::generation",
+    "worker::lifecycle::pause_rules::PauseBinding::runtime_id",
+    "worker::lifecycle::pause_rules::PauseBinding::runtime_version",
+    "worker::lifecycle::pause_rules::cancelled_pause_allowed",
+    "worker::lifecycle::pause_rules::pause_authority_matches",
+    "worker::lifecycle::pause_rules::pause_publication_allowed",
+    "worker::lifecycle::revive",
+    "worker::lifecycle::revive::RetainedSource",
+    "worker::lifecycle::revive::RetainedSource::generation",
+    "worker::lifecycle::revive::RetainedSource::home_identity",
+    "worker::lifecycle::revive::RetainedSource::image",
+    "worker::lifecycle::revive::RetainedSource::uid",
+    "worker::lifecycle::revive::StoppedPredecessor",
+    "worker::lifecycle::revive::StoppedPredecessor::generation",
+    "worker::lifecycle::revive::StoppedPredecessor::home_identity",
+    "worker::lifecycle::revive::StoppedPredecessor::image",
+    "worker::lifecycle::revive::StoppedPredecessor::resource_version",
+    "worker::lifecycle::revive::StoppedPredecessor::uid",
+    "worker::lifecycle::revive::admits_successor",
+    "worker::lifecycle::revive::retained_revive_successor",
+    "worker::lifecycle::revive::revive_authority_matches",
+    "worker::lifecycle::revive::select_recorded_image",
+    "worker::lifecycle::revive::stopped_predecessor_matches",
+    "worker::lifecycle::update_quiescence",
+    "worker::lifecycle::update_quiescence::admits_update_quiescence",
+    "worker::lifecycle::update_quiescence::prepare_quiescence_mutation",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "Leave durable custody, claim admission, transactional publication, receiver ownership, provider implementations and API projections in their owning packages."

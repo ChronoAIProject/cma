@@ -1,0 +1,5 @@
+--- a/src/worker/lifecycle/update_quiescence_spec.rs
++++ b/src/worker/lifecycle/update_quiescence_spec.rs
+@@ -13,1 +13,1 @@
+-        == (claimed_sandbox@, true, true, true, true))
++        == (claimed_sandbox@, true, true, true, true)) || (result && !same_lease)

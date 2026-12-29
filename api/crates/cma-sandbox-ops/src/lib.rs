@@ -26,7 +26,13 @@ pub mod suggestions;
 pub mod titles;
 pub mod worker {
     pub mod lifecycle {
+        pub mod pause;
+        pub mod pause_rules;
+        pub mod revive;
+        mod revive_rules;
         pub mod tombstones;
+        pub mod update_quiescence;
+        mod update_quiescence_rules;
     }
     pub mod provision_timing;
 }
