@@ -1,0 +1,14 @@
+--- a/src/ownership_spec.rs
++++ b/src/ownership_spec.rs
+@@ -91,3 +91,3 @@
+     let evidence = seq![
+-        deadline is Some, facts.allowed, facts.owner_live, facts.member_live, facts.serving,
++        facts.allowed, deadline is Some, facts.owner_live, facts.member_live, facts.serving,
+         facts.coordinator_healthy, facts.dependency_ready, facts.heartbeat_confirmed,
+@@ -100,4 +100,4 @@
+             let gate: int = match refusal {
+-                AcquisitionRefusal::UnconfirmedDeadline => 0,
+-                AcquisitionRefusal::PublicationDisabled => 1,
++                AcquisitionRefusal::UnconfirmedDeadline => 1,
++                AcquisitionRefusal::PublicationDisabled => 0,
+                 AcquisitionRefusal::OwnerExpired => 2,

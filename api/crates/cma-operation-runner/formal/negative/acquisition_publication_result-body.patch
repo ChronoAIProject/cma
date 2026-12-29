@@ -1,0 +1,8 @@
+--- a/src/ownership.rs
++++ b/src/ownership.rs
+@@ -254,2 +254,5 @@
+ ) -> Result<Deadline, AcquisitionRefusal> {
++    if !facts.allowed {
++        return Err(AcquisitionRefusal::PublicationDisabled);
++    }
+     let Some(until) = deadline else {

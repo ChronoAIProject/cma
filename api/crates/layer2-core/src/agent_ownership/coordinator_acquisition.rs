@@ -6,8 +6,8 @@ use crate::agent_ownership::{
     Settlement, PROTOCOL_VERSION,
 };
 use cma_operation_runner::ownership::{
-    acquired_custody, acquisition_identity_matches, acquisition_is_newer, renewal_lifetime_ms,
-    AcquiredCustody,
+    acquired_custody, acquisition_identity_matches, acquisition_is_newer, acquisition_publication,
+    renewal_lifetime_ms, AcquiredCustody, AcquisitionPublicationFacts, AcquisitionRefusal,
 };
 
 impl OwnershipCoordinator {
@@ -344,6 +344,7 @@ impl OwnershipCoordinator {
         }
     }
 
+    // formal: blocked — The coordinator samples the clocks and watches under the slot and member locks, then applies the custody and publication decisions. | acquired_grant_is_retained_for_each_publication_refusal
     pub(super) fn apply_acquisition(
         &self,
         id: &AgentId,
@@ -427,26 +428,37 @@ impl OwnershipCoordinator {
             AcquiredCustody::Continue => (),
         }
         let member_until = self.member_deadline.lock().unwrap();
-        let publication_refusal = match until {
-            None => Some("publication_deadline_unconfirmed"),
-            Some(_) if !may_publish => Some("publication_not_allowed"),
-            Some(until) if Instant::now() >= until => Some("publication_owner_deadline"),
-            Some(_) if Instant::now() >= *member_until => Some("publication_member_deadline"),
-            Some(_) if self.is_draining() => Some("publication_draining"),
-            Some(_) if *self.failed.borrow() => Some("publication_coordinator_failed"),
-            Some(_) if self.dependency_hold.load(Ordering::Acquire) => {
-                Some("publication_dependency_hold")
-            }
-            Some(_) if self.skipped_heartbeats.load(Ordering::Acquire) > 0 => {
-                Some("publication_heartbeat_skipped")
-            }
-            Some(_) => None,
+        let owner_live = may_publish && until.is_some_and(|deadline| Instant::now() < deadline);
+        let member_live = owner_live && Instant::now() < *member_until;
+        let serving = member_live && !self.is_draining();
+        let coordinator_healthy = serving && !*self.failed.borrow();
+        let dependency_ready = coordinator_healthy && !self.dependency_hold.load(Ordering::Acquire);
+        let heartbeat_confirmed =
+            dependency_ready && self.skipped_heartbeats.load(Ordering::Acquire) == 0;
+        let facts = AcquisitionPublicationFacts {
+            allowed: may_publish,
+            owner_live,
+            member_live,
+            serving,
+            coordinator_healthy,
+            dependency_ready,
+            heartbeat_confirmed,
         };
-        let publish_until = if let Some(reason) = publication_refusal {
-            acquisition_refused(reason);
-            None
-        } else {
-            until
+        let publish_until = match acquisition_publication(until, facts) {
+            Ok(until) => Some(until),
+            Err(reason) => {
+                acquisition_refused(match reason {
+                    AcquisitionRefusal::UnconfirmedDeadline => "publication_deadline_unconfirmed",
+                    AcquisitionRefusal::PublicationDisabled => "publication_not_allowed",
+                    AcquisitionRefusal::OwnerExpired => "publication_owner_deadline",
+                    AcquisitionRefusal::MemberExpired => "publication_member_deadline",
+                    AcquisitionRefusal::Draining => "publication_draining",
+                    AcquisitionRefusal::CoordinatorFailed => "publication_coordinator_failed",
+                    AcquisitionRefusal::DependencyHeld => "publication_dependency_hold",
+                    AcquisitionRefusal::HeartbeatSkipped => "publication_heartbeat_skipped",
+                });
+                None
+            }
         };
         let epoch = token.epoch;
         let authority = if let Some(until) = publish_until {

@@ -4,6 +4,9 @@ use cma_operation_runner::ownership::{
     renewal_lifetime_ms, renewal_receipt, same_owner, AcquiredCustody, LocalRenewal, OwnerIdentity,
     OwnerRenewalGate, RenewalAdmission, RenewalMemberState, RenewalReceipt,
 };
+use cma_operation_runner::ownership::{
+    acquisition_publication, AcquisitionPublicationFacts, AcquisitionRefusal,
+};
 
 #[test]
 fn receipt_requires_exact_owner_before_deadline() {
@@ -196,4 +199,51 @@ fn acquired_custody_keeps_the_retained_epoch_first() {
     assert_eq!(acquired_custody(4, None, Some(5)), RemoveSuperseded);
     assert_eq!(acquired_custody(5, Some(3), Some(5)), Continue);
     assert_eq!(acquired_custody(5, None, None), Continue);
+}
+
+#[test]
+fn acquisition_publication_reports_the_first_refusal() {
+    use AcquisitionRefusal::*;
+
+    let mut facts = AcquisitionPublicationFacts {
+        allowed: true,
+        owner_live: true,
+        member_live: true,
+        serving: true,
+        coordinator_healthy: true,
+        dependency_ready: true,
+        heartbeat_confirmed: true,
+    };
+    let deadline = Some(19);
+    assert_eq!(acquisition_publication(deadline, facts), Ok(19));
+    facts.heartbeat_confirmed = false;
+    assert_eq!(
+        acquisition_publication(deadline, facts),
+        Err(HeartbeatSkipped)
+    );
+    facts.dependency_ready = false;
+    assert_eq!(
+        acquisition_publication(deadline, facts),
+        Err(DependencyHeld)
+    );
+    facts.coordinator_healthy = false;
+    assert_eq!(
+        acquisition_publication(deadline, facts),
+        Err(CoordinatorFailed)
+    );
+    facts.serving = false;
+    assert_eq!(acquisition_publication(deadline, facts), Err(Draining));
+    facts.member_live = false;
+    assert_eq!(acquisition_publication(deadline, facts), Err(MemberExpired));
+    facts.owner_live = false;
+    assert_eq!(acquisition_publication(deadline, facts), Err(OwnerExpired));
+    facts.allowed = false;
+    assert_eq!(
+        acquisition_publication(deadline, facts),
+        Err(PublicationDisabled)
+    );
+    assert_eq!(
+        acquisition_publication::<u64>(None, facts),
+        Err(UnconfirmedDeadline)
+    );
 }

@@ -218,3 +218,58 @@ pub fn acquired_custody(
     }
     AcquiredCustody::Continue
 }
+
+/// Observations collected in order under the member-deadline lock.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AcquisitionPublicationFacts {
+    pub allowed: bool,
+    pub owner_live: bool,
+    pub member_live: bool,
+    pub serving: bool,
+    pub coordinator_healthy: bool,
+    pub dependency_ready: bool,
+    pub heartbeat_confirmed: bool,
+}
+
+/// The first missing fact that prevents acquired custody from serving.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AcquisitionRefusal {
+    UnconfirmedDeadline,
+    PublicationDisabled,
+    OwnerExpired,
+    MemberExpired,
+    Draining,
+    CoordinatorFailed,
+    DependencyHeld,
+    HeartbeatSkipped,
+}
+
+// Rule — Publish the original confirmed deadline only when every gate passes. A refusal names the first missing fact in the coordinator's publication order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures acquisition_publication_result(deadline, facts, result)))]
+pub fn acquisition_publication<Deadline>(
+    deadline: Option<Deadline>,
+    facts: AcquisitionPublicationFacts,
+) -> Result<Deadline, AcquisitionRefusal> {
+    let Some(until) = deadline else {
+        return Err(AcquisitionRefusal::UnconfirmedDeadline);
+    };
+    if !facts.allowed {
+        Err(AcquisitionRefusal::PublicationDisabled)
+    } else if !facts.owner_live {
+        Err(AcquisitionRefusal::OwnerExpired)
+    } else if !facts.member_live {
+        Err(AcquisitionRefusal::MemberExpired)
+    } else if !facts.serving {
+        Err(AcquisitionRefusal::Draining)
+    } else if !facts.coordinator_healthy {
+        Err(AcquisitionRefusal::CoordinatorFailed)
+    } else if !facts.dependency_ready {
+        Err(AcquisitionRefusal::DependencyHeld)
+    } else if !facts.heartbeat_confirmed {
+        Err(AcquisitionRefusal::HeartbeatSkipped)
+    } else {
+        Ok(until)
+    }
+}

@@ -84,4 +84,32 @@ pub open spec fn acquired_custody_result(
     &&& (result is Continue <==> !keep && !superseded)
 }
 
+pub open spec fn acquisition_publication_result<Deadline>(
+    deadline: Option<Deadline>, facts: AcquisitionPublicationFacts,
+    result: Result<Deadline, AcquisitionRefusal>,
+) -> bool {
+    let evidence = seq![
+        deadline is Some, facts.allowed, facts.owner_live, facts.member_live, facts.serving,
+        facts.coordinator_healthy, facts.dependency_ready, facts.heartbeat_confirmed,
+    ];
+    match result {
+        Ok(until) => deadline == Some(until) && facts.allowed && facts.owner_live && facts.member_live
+            && facts.serving && facts.coordinator_healthy && facts.dependency_ready
+            && facts.heartbeat_confirmed,
+        Err(refusal) => {
+            let gate: int = match refusal {
+                AcquisitionRefusal::UnconfirmedDeadline => 0,
+                AcquisitionRefusal::PublicationDisabled => 1,
+                AcquisitionRefusal::OwnerExpired => 2,
+                AcquisitionRefusal::MemberExpired => 3,
+                AcquisitionRefusal::Draining => 4,
+                AcquisitionRefusal::CoordinatorFailed => 5,
+                AcquisitionRefusal::DependencyHeld => 6,
+                AcquisitionRefusal::HeartbeatSkipped => 7,
+            };
+            !evidence[gate] && (forall|i: int| 0 <= i < gate ==> #[trigger] evidence[i])
+        }
+    }
+}
+
 }

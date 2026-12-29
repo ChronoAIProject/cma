@@ -131,4 +131,26 @@ pub fn check_acquired_custody(acquired: u64, retained: Option<u64>, receiver: Op
     assert(decision is RemoveSuperseded ==> receiver matches Some(epoch) && epoch > acquired);
 }
 
+pub fn check_acquisition_publication<Deadline>(
+    deadline: Option<Deadline>, facts: AcquisitionPublicationFacts,
+) {
+    let live = AcquisitionPublicationFacts {
+        allowed: true, owner_live: true, member_live: true, serving: true,
+        coordinator_healthy: true, dependency_ready: true, heartbeat_confirmed: true,
+    };
+    let absent = acquisition_publication::<u64>(
+        None, AcquisitionPublicationFacts { allowed: false, ..live },
+    );
+    assert(absent == Err(AcquisitionRefusal::UnconfirmedDeadline)); // checks acquisition_publication_result with check_acquisition_publication in ownership::acquisition_publication_reports_the_first_refusal
+    let accepted = acquisition_publication(Some(19u64), live);
+    assert(accepted == Ok(19u64));
+    let failed = acquisition_publication(
+        Some(19u64), AcquisitionPublicationFacts { owner_live: false, member_live: false, ..live },
+    );
+    assert(failed == Err(AcquisitionRefusal::OwnerExpired));
+    let decision = acquisition_publication(deadline, facts);
+    assert(decision matches Ok(until) ==> deadline == Some(until));
+    assert(decision is Ok ==> facts.heartbeat_confirmed && facts.coordinator_healthy);
+}
+
 }
