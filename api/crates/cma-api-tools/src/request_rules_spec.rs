@@ -126,6 +126,7 @@ verus! {
         }
     }
 
+    #[verifier::prophetic]
     pub open spec fn proposal_rule<T, E, F: FnOnce(&T) -> bool>(
         decoded: Result<T, E>, validate: F, result: Option<T>,
     ) -> bool {
