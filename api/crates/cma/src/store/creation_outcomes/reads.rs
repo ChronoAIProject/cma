@@ -169,15 +169,7 @@ pub(super) fn unknown(reason: UnknownReason) -> Outcome {
     Outcome::Unknown { reason }
 }
 
-pub(super) fn valid_sandbox_id(id: &str) -> bool {
-    id.strip_prefix("sbx_").is_some_and(|suffix| {
-        !suffix.is_empty()
-            && suffix.len() <= 64
-            && suffix
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
-    })
-}
+pub(super) use cma_core_store::creation_evidence::valid_sandbox_id;
 
 pub(super) fn outcome_name(result: &Result<Outcome, StatusCode>) -> &'static str {
     match result {
