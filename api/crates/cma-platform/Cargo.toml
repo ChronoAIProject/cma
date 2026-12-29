@@ -977,6 +977,7 @@ items = [
     "budget::platform::SpendLevels::warning",
     "budget::platform::validate_platform_values",
     "budget::values",
+    "budget::values::omit_budget_settings",
     "budget::values::policy_values_valid",
     "budget::values::quote_request",
     "budget::values::select_owner_budget",

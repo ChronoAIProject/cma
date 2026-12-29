@@ -168,6 +168,17 @@ pub mod values {
         Ok(())
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures omit_budget_rule(enabled, has_platform, has_default, has_owners, has_requests, result)))]
+    pub fn omit_budget_settings(
+        enabled: bool,
+        has_platform: bool,
+        has_default: bool,
+        has_owners: bool,
+        has_requests: bool,
+    ) -> bool {
+        !(enabled || has_platform || has_default || has_owners || has_requests)
+    }
+
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
         ensures request_quote_rule(policy, overhead, model_matches, input_bytes, output_tokens, fingerprint@, result),
     ))]
@@ -234,12 +245,15 @@ pub struct OwnerBudgetPolicy {
 impl BudgetSettings {
     /// Only this empty shape can be omitted for strict pre-budget readers.
     /// Disabled policies with retained values still require compatible readers.
+    // Open proof — Bind the Serde policy fields and retained collections to the omission rule.
     pub fn is_empty_disabled(&self) -> bool {
-        !self.enabled
-            && self.platform.is_none()
-            && self.default_policy.is_none()
-            && self.owners.is_empty()
-            && self.request_models.is_empty()
+        values::omit_budget_settings(
+            self.enabled,
+            self.platform.is_some(),
+            self.default_policy.is_some(),
+            !self.owners.is_empty(),
+            !self.request_models.is_empty(),
+        )
     }
 
     pub fn validate(&self) -> Result<(), BudgetError> {

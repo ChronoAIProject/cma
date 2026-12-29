@@ -30,6 +30,13 @@ pub open spec fn request_model_policy_rule(
     if allowed { result == Ok(()) } else { result == Err(BudgetError::InvalidPolicy) }
 }
 
+pub open spec fn omit_budget_rule(
+    enabled: bool, has_platform: bool, has_default: bool, has_owners: bool, has_requests: bool,
+    omitted: bool,
+) -> bool {
+    omitted <==> !enabled && !has_platform && !has_default && !has_owners && !has_requests
+}
+
 pub open spec fn valid_fingerprint(byte: u8) -> bool {
     48 <= byte <= 57 || 65 <= byte <= 70 || 97 <= byte <= 102
 }

@@ -581,6 +581,19 @@ pub fn check_request_model_policy(model_bytes: usize, trimmed: bool, overhead: u
     assert((result == Ok(())) <==> (trimmed && 1 <= model_bytes <= 128 && 1 <= overhead <= 1_048_576));
 }
 
+pub fn check_budget_omission(
+    enabled: bool, platform: bool, fallback: bool, owners: bool, requests: bool,
+) {
+    use cma_platform::budget::values::omit_budget_settings;
+
+    let saved_requests = omit_budget_settings(false, false, false, false, true);
+    assert(!saved_requests); // checks omit_budget_rule with check_budget_omission in budget_settings_wire_omits_only_an_empty_disabled_policy
+    let empty_disabled = omit_budget_settings(false, false, false, false, false);
+    assert(empty_disabled);
+    let retained = omit_budget_settings(enabled, platform, fallback, owners, requests);
+    assert((enabled || platform || fallback || owners || requests) <==> !retained);
+}
+
 pub fn check_cloud_policy() {
     let cloud = cma_platform::budget::CloudSpendPolicy { run_rate_units_per_day: 1, max_observation_age_seconds: 0 };
     let actual = cloud.validate();

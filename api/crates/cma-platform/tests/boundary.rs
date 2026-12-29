@@ -894,6 +894,38 @@ fn profile_digest_preserves_canonical_content_and_serialization_errors() {
 }
 
 #[test]
+fn budget_settings_wire_omits_only_an_empty_disabled_policy() {
+    use cma_platform::budget::BudgetSettings;
+
+    let bare = serde_json::to_value(PlatformSettings::default()).unwrap();
+    assert!(bare.get("model_budget").is_none());
+    let owner_policy = serde_json::json!({
+        "owner_day_limit": 100, "turn_limit": 30, "max_calls_per_turn": 1,
+        "day_timezone": "UTC", "input_token_units": 2, "output_token_units": 3,
+        "max_unobserved_units": 4, "usage_timeout_seconds": 10
+    });
+    for budget in [
+        serde_json::json!({"enabled": true, "owners": []}),
+        serde_json::json!({"enabled": false, "owners": [], "platform": {
+            "period_cap": 101, "period_start": "2026-01-01T00:00:00Z",
+            "period_end": "2026-02-01T00:00:00Z", "warning_percent": 80,
+            "stop_percent": 90, "protected_reserve": 4, "lag_allowance": 3
+        }}),
+        serde_json::json!({"enabled": false, "owners": [], "default_policy": owner_policy.clone()}),
+        serde_json::json!({"enabled": false, "owners": [{"owner": "owner-a", "policy": owner_policy}]}),
+        serde_json::json!({"enabled": false, "owners": [],
+            "request_models": [{"model": "gpt-1", "input_overhead_tokens": 1}]}),
+    ] {
+        let settings = PlatformSettings {
+            model_budget: serde_json::from_value::<BudgetSettings>(budget.clone()).unwrap(),
+            ..PlatformSettings::default()
+        };
+        let saved = serde_json::to_value(settings).unwrap();
+        assert_eq!(saved.get("model_budget"), Some(&budget));
+    }
+}
+
+#[test]
 fn budget_policy_wire_fields_keep_their_names_order_and_optionality() {
     use cma_platform::budget::{BudgetError, BudgetPolicy, PlatformBudgetPolicy, SpendLevels};
 
