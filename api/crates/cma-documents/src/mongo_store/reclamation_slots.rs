@@ -62,14 +62,17 @@ pub(super) async fn can_release(
     session: &mut ClientSession,
 ) -> Result<bool, QuotaError> {
     if terminal(ledger, source, session).await? {
-        return Ok(true);
+        return Ok(crate::rules::slot_release(true, None));
     }
-    let Some(proof) = ledger.find_one(identity(source)).session(session).await? else {
-        return Ok(false);
-    };
-    Ok(!proof
-        .get_bool("published")
-        .map_err(|_| DocumentError::Corrupt)?)
+    let proof = ledger.find_one(identity(source)).session(session).await?;
+    let published = proof
+        .as_ref()
+        .map(|row| {
+            row.get_bool("published")
+                .map_err(|_| DocumentError::Corrupt)
+        })
+        .transpose()?;
+    Ok(crate::rules::slot_release(false, published))
 }
 
 /// The deletion obligation survives ordinary source reclamation and account
@@ -93,20 +96,26 @@ pub(super) async fn terminal(
         .session(session)
         .await?
         .ok_or(DocumentError::Unavailable)?;
-    if !quota::ready(&state)
-        || row.get_str("owner_hash").ok() != Some(source.owner_hash.as_str())
-        || row.get_str("document_id").ok() != Some(source.document_id.as_str())
-        || row.get_str("activation_id").ok() != state.get_str("activation_id").ok()
-        || row.get_str("inventory_sha256").ok() != state.get_str("inventory_sha256").ok()
-        || !row
-            .get_str("request_hash")
-            .is_ok_and(crate::document_artifacts::valid_digest)
-        || !row
-            .get_str("deleted_at")
-            .is_ok_and(|v| cma_types::seconds_from_rfc3339(v).is_some())
-        || quota::number(&row, "revision")? < 2
-    {
-        return Err(DocumentError::Corrupt.into());
-    }
-    Ok(true)
+    use crate::rules::TerminalIdentity;
+    crate::rules::terminal_evidence(
+        quota::ready(&state),
+        TerminalIdentity {
+            owner: row.get_str("owner_hash").ok(),
+            document: row.get_str("document_id").ok(),
+            activation: row.get_str("activation_id").ok(),
+            inventory: row.get_str("inventory_sha256").ok(),
+        },
+        TerminalIdentity {
+            owner: Some(&source.owner_hash),
+            document: Some(&source.document_id),
+            activation: state.get_str("activation_id").ok(),
+            inventory: state.get_str("inventory_sha256").ok(),
+        },
+        row.get_str("request_hash")
+            .is_ok_and(crate::document_artifacts::valid_digest),
+        row.get_str("deleted_at")
+            .is_ok_and(|v| cma_types::seconds_from_rfc3339(v).is_some()),
+        row.get_i64("revision").ok(),
+    )
+    .map_err(Into::into)
 }

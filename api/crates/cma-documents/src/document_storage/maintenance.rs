@@ -21,7 +21,6 @@ pub(crate) use fenced::ConfirmedDeletion;
 const MAINTENANCE_SCOPE: &str = "proxy object:read object:list object:delete";
 const MAX_LIST_BYTES: usize = 256 * 1024;
 const MAX_BUCKET_LIST_BYTES: usize = 4 * 1024 * 1024;
-const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
 
 pub struct StorageMaintenance {
     http: Client,
@@ -193,21 +192,12 @@ impl StorageMaintenance {
         }
         let reply: ListReply = serde_json::from_slice(&bounded(response, MAX_LIST_BYTES).await?)
             .map_err(|_| DocumentError::Corrupt)?;
-        if reply.error.is_some()
-            || reply.data.keys.len() > MAX_BLOB_PAGE_KEYS
-            || reply
-                .data
-                .next
-                .as_ref()
-                .is_some_and(|next| next.len() > MAX_BLOB_CURSOR_BYTES)
-            || reply
-                .data
-                .keys
-                .iter()
-                .any(|key| !valid_key(key) || !key.starts_with(prefix))
-        {
-            return Err(DocumentError::Corrupt.into());
-        }
+        crate::rules::blob_page(
+            reply.error.is_some(),
+            &reply.data.keys,
+            reply.data.next.as_ref().map(String::len),
+            prefix.as_bytes(),
+        )?;
         Ok(BlobPage {
             keys: reply.data.keys,
             next: reply.data.next,
@@ -297,10 +287,14 @@ fn unavailable(response: &Response) -> BlobMaintenanceError {
                         .map(|at| at.duration_since(SystemTime::now()).unwrap_or_default())
                 }
             })
-            .map(|delay| delay.min(MAX_RETRY_AFTER))
     } else {
         None
     };
+    let retry_after = crate::rules::retry_delay(
+        response.status().as_u16(),
+        retry_after.map(|delay| delay.as_nanos()),
+    )
+    .map(Duration::from_nanos);
     BlobMaintenanceError {
         error: DocumentError::Unavailable,
         retry_after,

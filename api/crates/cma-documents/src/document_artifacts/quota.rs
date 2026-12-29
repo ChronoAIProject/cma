@@ -1,6 +1,5 @@
 //! Reservations outlive uncertain object writes and metadata commits.
 use super::{digest, valid_id, DocumentError, DocumentSourceFence};
-use serde::{Deserialize, Serialize};
 
 pub const OWNER_DOCUMENT_LIMIT: u64 = 100;
 pub const OWNER_DOCUMENT_BYTES: u64 = 1024 * 1024 * 1024;
@@ -26,14 +25,7 @@ pub enum DocumentQuotaSnapshot {
 
 pub use crate::rules::DocumentQuotaRefusal;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DocumentSourceReservation {
-    pub owner_hash: String,
-    pub document_id: String,
-    pub sha256: String,
-    pub bytes: u64,
-}
+pub use crate::rules::DocumentSourceReservation;
 
 impl DocumentSourceReservation {
     // formal: blocked — Check reservation spelling and source size.

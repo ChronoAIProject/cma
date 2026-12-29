@@ -5,8 +5,10 @@ use std::collections::BTreeMap;
 #[cfg(test)]
 pub(super) use crate::rules::MAX_METADATA_BYTES;
 pub use crate::rules::{
-    DocumentAccess, DocumentError, DocumentPermission, MAX_COMMENTS, MAX_DOCUMENT_BYTES,
-    MAX_DOCUMENT_PAGE, MAX_GRANTS, MAX_LINKS, MAX_RECEIPTS, MAX_REVISIONS,
+    CreateDocumentComment, CreateDocumentLink, DocumentAccess, DocumentError, DocumentLink,
+    DocumentPermission, DocumentRevision, DocumentShare, DocumentView, GrantDocument, StoredLink,
+    StoredRevision, UpdateDocument, MAX_COMMENTS, MAX_DOCUMENT_BYTES, MAX_DOCUMENT_PAGE,
+    MAX_GRANTS, MAX_LINKS, MAX_RECEIPTS, MAX_REVISIONS,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -15,29 +17,6 @@ pub struct DocumentShareRecipient {
     pub display_name: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DocumentView {
-    pub id: String,
-    pub owner_subject: String,
-    pub title: String,
-    pub revision: u64,
-    pub source_revision: u64,
-    pub sha256: String,
-    pub size_bytes: u64,
-    pub created_at: String,
-    pub updated_at: String,
-    pub origin_agent_id: Option<String>,
-    pub access: DocumentAccess,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DocumentRevision {
-    pub revision: u64,
-    pub title: String,
-    pub sha256: String,
-    pub size_bytes: u64,
-    pub created_at: String,
-    pub author_subject: String,
-}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentSource {
     pub id: String,
@@ -52,23 +31,12 @@ pub struct DocumentComment {
     pub document_revision: u64,
     pub created_at: String,
 }
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DocumentShare {
-    pub subject: String,
-    pub permission: DocumentPermission,
-}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DocumentShareView {
     pub subject: String,
     pub permission: DocumentPermission,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
-}
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct DocumentLink {
-    pub id: String,
-    pub permission: DocumentPermission,
-    pub created_at: String,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DocumentPage<T> {
@@ -82,33 +50,6 @@ pub struct CreateDocument {
     pub title: String,
     pub markdown: String,
     pub origin_agent_id: Option<String>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct UpdateDocument {
-    pub expected_revision: u64,
-    pub title: Option<String>,
-    pub markdown: Option<String>,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct GrantDocument {
-    pub expected_revision: u64,
-    pub permission: DocumentPermission,
-}
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CreateDocumentLink {
-    pub expected_revision: u64,
-    pub permission: DocumentPermission,
-    /// Caller-generated 256-bit random value. Only its digest is retained.
-    pub token: String,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CreateDocumentComment {
-    pub body: String,
-    pub document_revision: Option<u64>,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -125,33 +66,17 @@ impl DocumentQuery {
     }
     // formal: blocked — Check query limit, cursor, text and scope.
     pub fn validate(&self) -> Result<(), DocumentError> {
-        if crate::rules::page_limit(self.limit() as u16).is_err()
-            || self.cursor.as_ref().is_some_and(|v| !valid_id(v, "doc_"))
-            || self
-                .q
+        crate::rules::validate_query(
+            self.limit() as u16,
+            self.cursor.as_deref().map(str::as_bytes),
+            self.q
                 .as_ref()
-                .is_some_and(|v| v.len() > 160 || v.chars().any(char::is_control))
-            || self
-                .scope
-                .as_ref()
-                .is_some_and(|v| !matches!(v.as_str(), "all" | "owned" | "shared"))
-        {
-            return Err(DocumentError::Invalid);
-        }
-        Ok(())
+                .map(|v| (v.len(), v.chars().any(char::is_control))),
+            self.scope.as_deref(),
+        )
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StoredRevision {
-    pub metadata: DocumentRevision,
-    pub object_key: String,
-}
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StoredLink {
-    pub metadata: DocumentLink,
-    pub token_sha256: String,
-}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DocumentReceipt {
     pub fingerprint: String,
@@ -189,22 +114,11 @@ pub struct DocumentListing {
 }
 impl DocumentListing {
     // formal: blocked — Validate listing metadata and select owner or direct access.
-    pub fn view(mut self, subject: &str) -> Result<DocumentView, DocumentError> {
-        if !valid_id(&self.metadata.id, "doc_")
-            || !valid_subject(&self.metadata.owner_subject)
-            || !valid_title(&self.metadata.title)
-            || self.shares.len() > MAX_GRANTS
-        {
-            return Err(DocumentError::Corrupt);
-        }
-        let owner = self.metadata.owner_subject == subject;
-        let direct = self
-            .shares
-            .iter()
-            .find(|s| s.subject == subject)
-            .map(|s| s.permission);
-        self.metadata.access = crate::rules::access(owner, direct, None)?;
-        Ok(self.metadata)
+    pub fn view(self, subject: &str) -> Result<DocumentView, DocumentError> {
+        let valid = valid_id(&self.metadata.id, "doc_")
+            && valid_subject(&self.metadata.owner_subject)
+            && valid_title(&self.metadata.title);
+        crate::rules::listing(self.metadata, &self.shares, subject, valid)
     }
 }
 
@@ -294,11 +208,9 @@ pub trait DocumentBlobStore: Send + Sync {
     /// Implementations must bound reads at MAX_DOCUMENT_BYTES and never follow caller URLs.
     async fn get(&self, key: &str) -> Result<Vec<u8>, DocumentError>;
 }
-// formal: core — Strip the required prefix and check the 32-byte suffix. | rules::lower_hex
+// formal: core — Strip the required prefix and check the 32-byte suffix. | rules::id_bytes
 pub fn valid_id(value: &str, prefix: &str) -> bool {
-    value
-        .strip_prefix(prefix)
-        .is_some_and(|suffix| crate::rules::lower_hex(suffix.as_bytes(), 32))
+    crate::rules::id_bytes(value.as_bytes(), prefix.as_bytes())
 }
 // formal: no decision — Encode the digest of the supplied bytes.
 pub fn digest(value: &[u8]) -> String {

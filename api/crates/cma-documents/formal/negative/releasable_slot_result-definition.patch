@@ -1,0 +1,7 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -452,3 +452,3 @@
+ pub open spec fn releasable_slot_result(published: Option<bool>, result: bool) -> bool {
+-    result == (published == Some(false))
++    result == (published != Some(true))
+ }

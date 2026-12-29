@@ -1,49 +1,7 @@
 use super::{service::*, *};
+pub(super) use crate::rules::Command;
 use crate::Caller;
-use serde::Serialize;
 
-#[derive(Serialize)]
-pub(super) enum Command {
-    Update(UpdateDocument),
-    Grant(String, GrantDocument),
-    Revoke(String, u64),
-    Link(CreateDocumentLink),
-    RevokeLink(String, u64),
-    Comment(CreateDocumentComment),
-    RemoveComment(String, u64),
-}
-impl Command {
-    // formal: blocked — Select the command revision, leaving new comments unversioned.
-    fn expected(&self) -> Option<u64> {
-        match self {
-            Self::Update(v) => Some(v.expected_revision),
-            Self::Grant(_, v) => Some(v.expected_revision),
-            Self::Link(v) => Some(v.expected_revision),
-            Self::Revoke(_, v) | Self::RevokeLink(_, v) | Self::RemoveComment(_, v) => Some(*v),
-            Self::Comment(_) => None,
-        }
-    }
-    // formal: blocked — Require owner authority for commands other than comment operations.
-    fn owner_only(&self) -> bool {
-        !matches!(self, Self::Comment(_) | Self::RemoveComment(_, _))
-    }
-    // formal: blocked — Restrict the receipt reserve to grant and link revocations.
-    fn revokes_access(&self) -> bool {
-        matches!(self, Self::Revoke(..) | Self::RevokeLink(..))
-    }
-    // formal: blocked — Preserve the command tag used in the durable receipt key.
-    fn operation(&self) -> &'static str {
-        match self {
-            Self::Update(_) => "update",
-            Self::Grant(..) => "grant",
-            Self::Revoke(..) => "revoke",
-            Self::Link(_) => "link",
-            Self::RevokeLink(..) => "revoke_link",
-            Self::Comment(_) => "comment",
-            Self::RemoveComment(..) => "remove_comment",
-        }
-    }
-}
 impl DocumentService {
     // formal: blocked — Validate changes before admitting a revision.
     pub async fn update(
@@ -206,10 +164,11 @@ impl DocumentService {
     ) -> Result<DocumentMutation, DocumentError> {
         principal(caller)?;
         operation_key(key)?;
-        let receipt_key = types::fingerprint(&(caller.subject.as_str(), command.operation(), key))?;
+        let policy = crate::rules::mutation_policy(&command);
+        let receipt_key = types::fingerprint(&(caller.subject.as_str(), policy.operation, key))?;
         let fingerprint = types::fingerprint(&command)?;
         for _ in 0..4 {
-            let mut record = if command.owner_only() {
+            let mut record = if policy.owner_only {
                 self.owner(caller, id).await?
             } else {
                 self.authorize(caller, id, token, true).await?
@@ -218,7 +177,7 @@ impl DocumentService {
                 guard.validate(Some(&record)).await?;
             }
             if let Some(receipt) = record.receipts.get(&receipt_key) {
-                crate::rules::mutation_replay(receipt.fingerprint == fingerprint)?;
+                crate::rules::replay_fingerprint(&receipt.fingerprint, &fingerprint)?;
                 let mut outcome = receipt.outcome.clone();
                 outcome.document.access = access(caller, token, &record)?;
                 return Ok(outcome);
@@ -231,9 +190,9 @@ impl DocumentService {
             record.metadata.revision = crate::rules::next_revision(
                 record.receipts.len(),
                 self.revocation_reserve_enabled,
-                command.revokes_access(),
+                policy.revokes_access,
                 previous,
-                command.expected(),
+                policy.expected,
             )?;
             record.metadata.updated_at = crate::now_rfc3339();
             let (mut outcome, source) = self.apply(caller, key, &command, &mut record).await?;
@@ -248,7 +207,7 @@ impl DocumentService {
             // Ordinary mutations cannot consume the reserved count or bytes.
             // Revocation removes a live grant/link before recording its receipt;
             // it never evicts a receipt that could otherwise replay an old grant.
-            self.validate_write(&record, command.revokes_access())?;
+            self.validate_write(&record, policy.revokes_access)?;
             // This single aggregate CAS fences all concurrent revocations and
             // comment admission. Retry reloads policy before producing effects.
             if let Some(guard) = guard {
@@ -348,7 +307,9 @@ impl DocumentService {
             }
             Command::Revoke(subject, _) => {
                 crate::rules::revocation(record.shares.iter().any(|s| &s.subject == subject))?;
-                record.shares.retain(|s| &s.subject != subject);
+                record
+                    .shares
+                    .retain(|s| crate::rules::retain_share(s, subject));
             }
             Command::Link(body) => {
                 let token_sha256 = digest(body.token.as_bytes());
@@ -379,10 +340,12 @@ impl DocumentService {
                     record.comments.len(),
                     body.document_revision,
                     record.metadata.source_revision,
-                    record
-                        .revisions
-                        .iter()
-                        .any(|r| r.metadata.revision == candidate),
+                    crate::rules::select_revision(
+                        &record.revisions,
+                        Some(candidate),
+                        record.metadata.source_revision,
+                    )
+                    .is_ok(),
                 )?;
                 let value = DocumentComment {
                     id: types::identity(

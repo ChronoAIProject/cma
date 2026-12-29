@@ -160,9 +160,9 @@ impl Inventory {
     }
 }
 
-// formal: blocked — Require a canonical inventory activation identifier.
+// formal: core — Check the activation UUID bytes. | rules::activation_id
 pub fn valid_activation(id: &str) -> bool {
-    uuid::Uuid::parse_str(id).is_ok_and(|value| value.to_string() == id)
+    crate::rules::activation_id(id.as_bytes())
 }
 
 impl MongoDocumentQuotaStore {

@@ -265,7 +265,7 @@ async fn seed_expired_claims(quota: &MongoDocumentQuotaStore) -> Vec<DocumentSou
             .claim_delete(
                 Lease {
                     holder: digest(b"abandoned"),
-                    until: DateTime::from_millis(2),
+                    until: 2,
                 },
                 DateTime::from_millis(1),
             )

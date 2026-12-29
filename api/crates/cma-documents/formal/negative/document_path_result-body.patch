@@ -1,0 +1,6 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1211,2 +1211,3 @@
+ pub fn document_path(path: &[u8], prefix: bool) -> bool {
++    if prefix && path.len() == 74 { return true; }
+     if path.len() < 75

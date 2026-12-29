@@ -1,0 +1,7 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -1352,3 +1352,3 @@
+     match value {
+-        Some(number) if number >= 0 => Ok(number as u64),
++        Some(number) if number > 0 => Ok(number as u64),
+         _ => Err(DocumentError::Corrupt),

@@ -223,21 +223,24 @@ impl StorageDocuments {
             .map_err(|failure| failure.error)?;
         let receipt: StoredReply = serde_json::from_slice(&bounded(response, 16 * 1024).await?)
             .map_err(|_| DocumentError::Corrupt)?;
-        if receipt.error.is_some() {
-            return Err(DocumentError::Corrupt);
-        }
-        let mut mismatch = false;
-        for (field, matches) in [
-            ("key", receipt.data.key == key),
-            ("length", receipt.data.content_length == size),
-            ("generation", receipt.data.generation == generation),
-            ("digest", receipt.data.digest == sha),
+        let errors = crate::rules::upload_receipt(
+            receipt.error.is_some(),
             (
-                "fence",
-                crate::rules::receipt_frame(require_frame, receipt.data.fence_version),
+                &receipt.data.key,
+                receipt.data.content_length,
+                receipt.data.generation,
+                &receipt.data.digest,
             ),
-        ] {
-            if !matches {
+            (key, size, generation, &sha),
+            require_frame,
+            receipt.data.fence_version,
+        )?;
+        let mut mismatch = false;
+        for (field, wrong) in ["key", "length", "generation", "digest", "fence"]
+            .into_iter()
+            .zip(errors)
+        {
+            if wrong {
                 mismatch = true;
                 if self.config.resilience_enabled {
                     metrics::counter!("cma_document_storage_receipt_mismatch_total", "field" => field)
@@ -247,9 +250,10 @@ impl StorageDocuments {
             }
         }
         if mismatch {
-            return Err(DocumentError::Corrupt);
+            Err(DocumentError::Corrupt)
+        } else {
+            Ok(())
         }
-        Ok(())
     }
     // formal: blocked — Read a bounded response with the configured transport retry policy.
     async fn get_object(&self, key: &str, deadline: Instant) -> Result<Vec<u8>, DocumentError> {
@@ -390,15 +394,9 @@ async fn read_body(mut response: Response, max: usize) -> Result<Vec<u8>, Reques
     }
     Ok(body)
 }
-// formal: blocked — Require the exact owner, document and digest path.
+// formal: core — Check a source path. | rules::document_path
 fn valid_key(key: &str) -> bool {
-    let parts: Vec<_> = key.split('/').collect();
-    let hex = |value: &str, size: usize| crate::rules::lower_hex(value.as_bytes(), size);
-    parts.len() == 4
-        && parts[0] == "documents"
-        && hex(parts[1], 64)
-        && parts[2].strip_prefix("doc_").is_some_and(|s| hex(s, 32))
-        && parts[3].strip_suffix(".md").is_some_and(|s| hex(s, 64))
+    crate::rules::document_path(key.as_bytes(), false)
 }
 
 /// Existing deployments can roll out code before supplying the storage config.

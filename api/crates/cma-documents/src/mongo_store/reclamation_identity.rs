@@ -120,14 +120,13 @@ impl ReclamationStore {
         {
             return Err(DocumentError::Corrupt.into());
         }
-        let docs = i64::from(release_document);
-        let bytes = source.bytes as i64;
+        let [docs, bytes, objects] = crate::rules::refund(release_document, source.bytes);
         let updated = self
             .ledger
             .update_one(
                 doc! { "_id": owner, "documents": { "$gte": docs }, "bytes": { "$gte": bytes },
-                "objects": { "$gte": 1_i64 } },
-                doc! { "$inc": { "documents": -docs, "bytes": -bytes, "objects": -1_i64 } },
+                "objects": { "$gte": objects } },
+                doc! { "$inc": { "documents": -docs, "bytes": -bytes, "objects": -objects } },
             )
             .session(session)
             .await?;
