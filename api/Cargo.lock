@@ -641,6 +641,7 @@ name = "cma-conversation-domain"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -756,6 +757,7 @@ version = "0.1.0"
 dependencies = [
  "metrics",
  "metrics-exporter-prometheus",
+ "tokio",
 ]
 
 [[package]]
@@ -2790,6 +2792,7 @@ dependencies = [
  "cma-conversation-domain",
  "cma-conversation-types",
  "cma-documents",
+ "cma-kit-telemetry",
  "cma-operation-runner",
  "cma-runtime-policy",
  "cma-sandbox-domain",

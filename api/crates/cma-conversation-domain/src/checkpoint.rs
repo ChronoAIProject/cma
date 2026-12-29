@@ -1,5 +1,7 @@
 //! State and effects of finishing the active owner turn in a log checkpoint.
 
+pub mod input;
+
 use super::checkpoint_turn_completion;
 use serde::{Deserialize, Serialize};
 

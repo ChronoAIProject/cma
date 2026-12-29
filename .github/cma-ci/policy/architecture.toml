@@ -578,7 +578,7 @@ name = "layer2-core"
 manifest = "api/crates/layer2-core/Cargo.toml"
 service = "agent-manager"
 layer = "layer2"
-allow = ["cma-conversation-domain", "cma-conversation-types", "cma-documents", "cma-operation-runner", "cma-runtime-policy", "cma-sandbox-domain", "cma-types", "cma-usage"]
+allow = ["cma-conversation-domain", "cma-conversation-types", "cma-documents", "cma-kit-telemetry", "cma-operation-runner", "cma-runtime-policy", "cma-sandbox-domain", "cma-types", "cma-usage"]
 
 [[packages]]
 id = "layer3-adapter"

@@ -1,0 +1,8 @@
+--- a/src/diagnostic_context/labels.rs
++++ b/src/diagnostic_context/labels.rs
+@@ -9,4 +9,4 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures default_label_rule(result)))]
+ pub fn default_labels() -> Labels<'static> {
+-    ("none", "none", "unattributed", "unspecified")
++    ("none", "none", "unattributed", "request")
+ }
