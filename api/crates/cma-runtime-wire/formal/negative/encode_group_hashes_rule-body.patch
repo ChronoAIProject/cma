@@ -1,7 +1,6 @@
 --- a/src/runtime_ledger_collection.rs
 +++ b/src/runtime_ledger_collection.rs
-@@ -613,3 +613,3 @@
-         while index < keys.len() {
--            field_u64(sink, keys[index].as_str());
-+            field_u64(sink, "");
-             index += 1;
+@@ -616,2 +616,3 @@
+         }
++        field_u64(sink, "");
+     }

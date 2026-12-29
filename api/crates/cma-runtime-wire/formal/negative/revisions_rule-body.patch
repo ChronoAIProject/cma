@@ -1,7 +1,7 @@
 --- a/src/runtime_ledger_collection.rs
 +++ b/src/runtime_ledger_collection.rs
-@@ -548,3 +548,3 @@
-             let item = &revisions[index];
--            if item.revision == 0 || !valid_sha256(item.resource_sha256.as_str()) {
-+            if false || !valid_sha256(item.resource_sha256.as_str()) {
-                 return false;
+@@ -556,3 +556,3 @@
+         }
+-        true
++        false
+     }
