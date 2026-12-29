@@ -67,42 +67,63 @@ impl JwtClaims {
 // Rule — Map each recognized restriction name to its exact flag and how it treats an explicit false.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures claim_slot_rule(key, result)))]
 pub fn claim_bit(key: &str) -> Option<(u32, bool)> {
-    match key {
-        value if value == "relay" => Some((0, true)),
-        value if value == "nyx_request" => Some((1, false)),
-        value if value == "relay_api_key_id" => Some((2, false)),
-        value if value == "relay_api_key_name" => Some((3, false)),
-        value if value == "relay_allowed_service_ids" => Some((4, false)),
-        value if value == "relay_allowed_node_ids" => Some((5, false)),
-        value if value == "relay_allow_all_services" => Some((6, false)),
-        value if value == "relay_allow_all_nodes" => Some((7, false)),
-        value if value == "sa" => Some((8, true)),
-        value if value == "delegated" => Some((9, true)),
-        value if value == "act" => Some((10, false)),
-        value if value == "cnf" => Some((11, false)),
-        value if value == "resources" => Some((12, false)),
-        value if value == "resource" => Some((13, false)),
-        value if value == "allowed_service_ids" => Some((14, false)),
-        value if value == "allowed_node_ids" => Some((15, false)),
-        value if value == "allow_all_services" => Some((16, false)),
-        value if value == "allow_all_nodes" => Some((17, false)),
-        value if value == "api_key_id" => Some((18, false)),
-        value if value == "assistant_forward" => Some((19, false)),
-        _ => None,
+    if key == "relay" {
+        Some((0, true))
+    } else if key == "nyx_request" {
+        Some((1, false))
+    } else if key == "relay_api_key_id" {
+        Some((2, false))
+    } else if key == "relay_api_key_name" {
+        Some((3, false))
+    } else if key == "relay_allowed_service_ids" {
+        Some((4, false))
+    } else if key == "relay_allowed_node_ids" {
+        Some((5, false))
+    } else if key == "relay_allow_all_services" {
+        Some((6, false))
+    } else if key == "relay_allow_all_nodes" {
+        Some((7, false))
+    } else if key == "sa" {
+        Some((8, true))
+    } else if key == "delegated" {
+        Some((9, true))
+    } else if key == "act" {
+        Some((10, false))
+    } else if key == "cnf" {
+        Some((11, false))
+    } else if key == "resources" {
+        Some((12, false))
+    } else if key == "resource" {
+        Some((13, false))
+    } else if key == "allowed_service_ids" {
+        Some((14, false))
+    } else if key == "allowed_node_ids" {
+        Some((15, false))
+    } else if key == "allow_all_services" {
+        Some((16, false))
+    } else if key == "allow_all_nodes" {
+        Some((17, false))
+    } else if key == "api_key_id" {
+        Some((18, false))
+    } else if key == "assistant_forward" {
+        Some((19, false))
+    } else {
+        None
     }
 }
 
 // Rule — Classify parsed token types by the authority they can represent.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures token_type_rule(value, result)))]
 pub fn classify_token_type(value: Option<&str>) -> TokenType {
-    match value {
-        Some(name) if name == "access" => TokenType::Access,
-        Some(name)
-            if name == "relay_reply" || name == "relay_callback" || name == "resource_request" =>
-        {
-            TokenType::RestrictedAmbient
-        }
-        _ => TokenType::Other,
+    let Some(name) = value else {
+        return TokenType::Other;
+    };
+    if name == "access" {
+        TokenType::Access
+    } else if name == "relay_reply" || name == "relay_callback" || name == "resource_request" {
+        TokenType::RestrictedAmbient
+    } else {
+        TokenType::Other
     }
 }
 
@@ -120,7 +141,7 @@ pub fn update_claim_flags(
         return previous;
     }
     let mask = 1u32 << bit;
-    let restricted = !absent && !(allows_false && explicit_false);
+    let restricted = !(absent || allows_false && explicit_false);
     let updated = if restricted {
         previous | mask
     } else {
