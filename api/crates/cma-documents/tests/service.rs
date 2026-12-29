@@ -331,6 +331,106 @@ impl DocumentAccountStanding for ErasingOwner {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum SourceCall {
+    CallerStanding,
+    OwnerStanding,
+    ReadBlob,
+}
+
+struct SourcePorts {
+    blobs: memory::MemoryDocumentBlobs,
+    calls: Mutex<Vec<SourceCall>>,
+    erase_before_read: bool,
+}
+
+#[async_trait::async_trait]
+impl DocumentBlobStore for SourcePorts {
+    async fn put(&self, key: &str, bytes: Vec<u8>) -> Result<(), DocumentError> {
+        self.blobs.put(key, bytes).await
+    }
+
+    async fn get(&self, key: &str) -> Result<Vec<u8>, DocumentError> {
+        self.calls.lock().unwrap().push(SourceCall::ReadBlob);
+        self.blobs.get(key).await
+    }
+}
+
+#[async_trait::async_trait]
+impl DocumentAccountStanding for SourcePorts {
+    async fn erasing(&self, subject: &SubjectId) -> Result<bool, DocumentError> {
+        let mut calls = self.calls.lock().unwrap();
+        match subject.as_str() {
+            "reader" => {
+                calls.push(SourceCall::CallerStanding);
+                Ok(false)
+            }
+            "owner" => {
+                let read_blob = calls.contains(&SourceCall::ReadBlob);
+                calls.push(SourceCall::OwnerStanding);
+                Ok(self.erase_before_read || read_blob)
+            }
+            _ => panic!("unexpected standing subject"),
+        }
+    }
+
+    async fn authoritative(&self, _: &SubjectId) -> Result<bool, DocumentError> {
+        panic!("unexpected standing port")
+    }
+}
+
+#[tokio::test]
+async fn source_requires_owner_standing_before_and_after_reading_the_blob() {
+    use SourceCall::{CallerStanding, OwnerStanding, ReadBlob};
+
+    for (erase_before_read, expected_calls) in [
+        (true, &[CallerStanding, OwnerStanding][..]),
+        (
+            false,
+            &[
+                CallerStanding,
+                OwnerStanding,
+                ReadBlob,
+                CallerStanding,
+                OwnerStanding,
+            ][..],
+        ),
+    ] {
+        let ports = Arc::new(SourcePorts {
+            blobs: memory::MemoryDocumentBlobs::default(),
+            calls: Mutex::new(Vec::new()),
+            erase_before_read,
+        });
+        let store = Arc::new(memory::MemoryDocuments::default());
+        let service = DocumentService::new(store, ports.clone())
+            .with_directory(memory::recipient_directory(&["reader", "owner"]));
+        let owner = caller("owner");
+        let doc = service.create(&owner, "create", create()).await.unwrap();
+        service
+            .grant(
+                &owner,
+                &doc.id,
+                "grant-reader",
+                "reader",
+                GrantDocument {
+                    expected_revision: 1,
+                    permission: DocumentPermission::Read,
+                },
+            )
+            .await
+            .unwrap();
+        let service = service.with_account_standing(ports.clone());
+
+        let result = service.source(&caller("reader"), &doc.id, None, None).await;
+
+        assert!(matches!(
+            result,
+            Err(DocumentError::AccountDeletionInProgress)
+        ));
+        assert_eq!(ports.calls.lock().unwrap().as_slice(), expected_calls);
+    }
+}
+
 #[tokio::test]
 async fn list_cursor_advances_past_an_erasing_owner() {
     let (service, _) = service();
