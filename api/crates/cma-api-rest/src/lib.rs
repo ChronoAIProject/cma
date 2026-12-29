@@ -10,6 +10,9 @@ mod entity_tag;
 mod http_problem;
 #[doc(hidden)]
 pub mod model_lineage;
+#[doc(hidden)]
+pub mod preference;
+pub use preference::prefer_field_matches;
 mod problem_response;
 mod request_rules;
 #[doc(hidden)]

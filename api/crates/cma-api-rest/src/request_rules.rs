@@ -249,17 +249,23 @@ pub fn embed_identifier_valid(bytes: &[u8]) -> bool {
     true
 }
 
+/// A public Trigger identifier may also name the navigation cookie.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_trigger_rule(id@, result)))]
+pub fn public_trigger_id(id: &[u8]) -> bool {
+    embed_identifier_valid(id)
+        && id.len() >= 4
+        && id[0] == b'p'
+        && id[1] == b'u'
+        && id[2] == b'b'
+        && id[3] == b'_'
+}
+
 /// Recognize the public Trigger and placement namespaces before using their identifiers.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures entry_ids_rule(public_id@, placement_id@, result)))]
 pub fn entry_ids(public_id: &[u8], placement_id: &[u8]) -> bool {
-    embed_identifier_valid(public_id)
+    public_trigger_id(public_id)
         && embed_identifier_valid(placement_id)
-        && public_id.len() >= 4
         && placement_id.len() >= 4
-        && public_id[0] == b'p'
-        && public_id[1] == b'u'
-        && public_id[2] == b'b'
-        && public_id[3] == b'_'
         && placement_id[0] == b'p'
         && placement_id[1] == b'l'
         && placement_id[2] == b'c'
@@ -270,6 +276,25 @@ pub fn entry_ids(public_id: &[u8], placement_id: &[u8]) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ticket_resource_rule(expires_after_now, stored, requested, result)))]
 pub fn ticket_redeemable(expires_after_now: bool, stored: &str, requested: &str) -> bool {
     expires_after_now && stored == requested
+}
+
+/// Transfer the subject, authorization and claim from the one consumed ticket.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ticket_payload_rule(
+    expires_after_now, stored@, requested@, subject, authorization, claim, result
+)))]
+pub fn ticket_payload<S, A, C>(
+    expires_after_now: bool,
+    stored: &str,
+    requested: &str,
+    subject: S,
+    authorization: A,
+    claim: C,
+) -> Option<(S, A, C)> {
+    if ticket_redeemable(expires_after_now, stored, requested) {
+        Some((subject, authorization, claim))
+    } else {
+        None
+    }
 }
 
 /// Whether deliberate navigation can set a Trigger entry intent.
@@ -428,7 +453,15 @@ pub fn normalized_request_id(bytes: &[u8]) -> Option<&[u8]> {
         end -= 1;
     }
     let id = &bytes[start..end];
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        exact_id_range(bytes@, start as int, end as int);
+    }
     if canonical_request_id(id) {
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(padded_id(bytes@, start as int, end as int));
+        }
         Some(id)
     } else {
         None

@@ -135,6 +135,14 @@ pub open spec fn ticket_resource_rule(
 }
 
 
+pub open spec fn ticket_payload_rule<S, A, C>(
+    expires_after_now: bool, stored: Seq<char>, requested: Seq<char>,
+    subject: S, authorization: A, claim: C, result: Option<(S, A, C)>,
+) -> bool {
+    &&& (result.is_some() <==> expires_after_now && stored == requested)
+    &&& (result.is_some() ==> result == Some((subject, authorization, claim)))
+}
+
 pub open spec fn entry_intent_rule(deliberate: bool, always_review: bool, result: bool) -> bool {
     (!result <==> !deliberate || always_review)
 }
@@ -221,6 +229,11 @@ pub open spec fn profile_page_rule(requested: Option<u16>, empty_admin_cursor: b
     &&& (valid && requested.is_none() ==> result == Some(100u16))
 }
 
+pub open spec fn public_trigger_rule(id: Seq<u8>, result: bool) -> bool {
+    (result <==> embed_identifier_rule(id, true) && id.len() >= 4
+        && id[0] == b'p' && id[1] == b'u' && id[2] == b'b' && id[3] == b'_')
+}
+
 pub open spec fn entry_ids_rule(public_id: Seq<u8>, placement_id: Seq<u8>, result: bool) -> bool {
     (result <==> embed_identifier_rule(public_id, true) && embed_identifier_rule(placement_id, true)
         && public_id.len() >= 4 && placement_id.len() >= 4
@@ -233,12 +246,35 @@ pub open spec fn request_whitespace(byte: u8) -> bool {
     byte == 32 || byte == 9 || byte == 10 || byte == 12 || byte == 13
 }
 
+pub open spec fn padded_id(bytes: Seq<u8>, start: int, end: int) -> bool {
+    &&& 0 <= start <= end <= bytes.len()
+    &&& canonical_request_id_rule(bytes.subrange(start, end), true)
+    &&& forall|i: int| 0 <= i < start || end <= i < bytes.len() ==> request_whitespace(#[trigger] bytes[i])
+}
+
+proof fn exact_id_range(bytes: Seq<u8>, start: int, end: int)
+    requires
+        0 <= start <= end <= bytes.len(),
+        start == bytes.len() || !request_whitespace(bytes[start]),
+        end == start || !request_whitespace(bytes[end - 1]),
+        forall|i: int| 0 <= i < start || end <= i < bytes.len() ==> request_whitespace(#[trigger] bytes[i]),
+    ensures
+        forall|a: int, b: int| #[trigger] padded_id(bytes, a, b) ==> a == start && b == end,
+{
+    assert forall|a: int, b: int| #[trigger] padded_id(bytes, a, b)
+        implies a == start && b == end by {
+        let id = bytes.subrange(a, b);
+        assert(request_id_byte(0, id[0]));
+        assert(request_id_byte(35, id[35]));
+        assert(!request_whitespace(bytes[a]));
+        assert(!request_whitespace(bytes[b - 1]));
+        assert(start <= a && b <= end);
+        assert(a == start && b == end);
+    }
+}
+
 pub open spec fn normalized_id_rule(bytes: Seq<u8>, result: Option<&[u8]>) -> bool {
-    let accepted = exists|start: int, end: int| {
-        &&& 0 <= start <= end <= bytes.len()
-        &&& canonical_request_id_rule(bytes.subrange(start, end), true)
-        &&& forall|i: int| 0 <= i < start || end <= i < bytes.len() ==> request_whitespace(#[trigger] bytes[i])
-    };
+    let accepted = exists|start: int, end: int| #[trigger] padded_id(bytes, start, end);
     &&& (result.is_some() <==> accepted)
     &&& (result.is_some() ==> exists|start: int, end: int| {
         &&& 0 <= start <= end <= bytes.len()

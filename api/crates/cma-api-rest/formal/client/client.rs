@@ -346,6 +346,12 @@ pub fn check_ticket_resource(expires_after_now: bool, stored: &str, requested: &
 }
 
 
+pub fn check_ticket_payload(expires: bool, stored: &str, target: &str) {
+    let payload = cma_api_rest::ticket_payload(expires, stored, target, 1u8, 2u8, 3u8);
+    assert(payload.is_some() == (expires && stored@ == target@));
+    assert(payload.is_some() ==> payload == Some((1u8, 2u8, 3u8))); // checks ticket_payload_rule with check_ticket_payload in attachment_ticket_is_consumed_on_resource_refusal
+}
+
 pub fn check_upload_charge() {
     use cma_api_rest::transfer_charge::transfer_units;
     let unknown = transfer_units(None, 1_000);
@@ -531,6 +537,12 @@ pub fn check_profile_page() {
     assert(default == Some(100) && maximum == Some(200) && invalid.is_none() && cursor.is_none()); // checks profile_page_rule with check_profile_page in resource_page_preserves_default_bounds_and_refusal_order
 }
 
+pub fn check_public_trigger(id: &[u8]) {
+    let accepted = cma_api_rest::public_trigger_id(id);
+    assert(accepted ==> id.len() >= 4 && id@[0] == b'p' && id@[1] == b'u'
+        && id@[2] == b'b' && id@[3] == b'_'); // checks public_trigger_rule with check_public_trigger in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+}
+
 pub fn check_entry_ids(public_id: &[u8], placement_id: &[u8]) {
     let accepted = cma_api_rest::entry_ids(public_id, placement_id);
     assert(accepted ==> public_id.len() >= 4 && placement_id.len() >= 4
@@ -555,6 +567,13 @@ pub fn check_normalized_id(bytes: &[u8]) {
     if let Some(id) = result {
         assert(id.len() == 36); // checks normalized_id_rule with check_normalized_id in canonical_request_id_preserves_exact_uuid_spelling
     }
+}
+
+
+pub fn check_prefer(field: &[u8], token: &[u8]) {
+    let accepted = cma_api_rest::prefer_field_matches(field, token);
+    assert(accepted ==> exists|a: int, b: int| #[trigger] cma_api_rest::preference::member(field@, a, b)
+        && cma_api_rest::preference::matches_token(field@.subrange(a, b), token@)); // checks prefer_rule with check_prefer in request_preferences_match_exact_public_tokens
 }
 
 }

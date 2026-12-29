@@ -1,19 +1,17 @@
 use axum::{http::StatusCode, response::Response};
 
 /// Return whether the caller requested a specific Prefer token.
-// Open decision: HeaderMap extraction and comma-separated token matching still need a verified field predicate.
+// formal: core — Decode each ASCII field from HeaderMap and test complete tokens. | preference::prefer_field_matches
 pub fn request_preferences(headers: &axum::http::HeaderMap, requested: &str) -> bool {
     headers.get_all("prefer").iter().any(|value| {
-        value.to_str().is_ok_and(|value| {
-            value
-                .split(',')
-                .any(|token| token.trim().eq_ignore_ascii_case(requested))
-        })
+        value
+            .to_str()
+            .is_ok_and(|field| crate::prefer_field_matches(field.as_bytes(), requested.as_bytes()))
     })
 }
 
 /// Return whether the caller requested retained tool exit codes.
-// Open decision: the fixed tool exit code token relies on the open request_preferences predicate.
+// formal: core — Supply the fixed public token. | preference::prefer_field_matches
 pub fn tool_exit_codes(headers: &axum::http::HeaderMap) -> bool {
     request_preferences(headers, "cma-tool-exit-codes")
 }

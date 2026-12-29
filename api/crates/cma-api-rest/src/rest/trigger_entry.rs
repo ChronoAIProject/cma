@@ -14,7 +14,7 @@ use layer2_core::trigger_domain::{
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::{is_embed_identifier, TriggerAssetsState};
+use super::TriggerAssetsState;
 
 #[derive(Serialize, ToSchema)]
 pub struct TriggerEntryIntentView {
@@ -64,7 +64,7 @@ pub(super) async fn redirect(
         }
         Err(status) => (status.into_response(), String::new()),
     };
-    if public_id.starts_with("pub_") && is_embed_identifier(public_id) {
+    if crate::public_trigger_id(public_id.as_bytes()) {
         set_cookie(state, &mut response, public_id, &value);
     }
     private_headers(&mut response);
@@ -109,7 +109,7 @@ pub(super) async fn consume(
     Path(public_id): Path<String>,
     headers: HeaderMap,
 ) -> Response {
-    if !public_id.starts_with("pub_") || !is_embed_identifier(&public_id) {
+    if !crate::public_trigger_id(public_id.as_bytes()) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let origin = state.public_origin().origin().ascii_serialization();

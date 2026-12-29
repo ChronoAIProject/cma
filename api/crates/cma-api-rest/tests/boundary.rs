@@ -337,6 +337,20 @@ fn request_preferences_match_exact_public_tokens() {
     assert!(tool_exit_codes(&headers));
     assert!(request_preferences(&headers, "respond-async"));
     assert!(!request_preferences(&headers, "cma-tool-output"));
+    assert!(!request_preferences(
+        &headers,
+        "respond-async, CMA-TOOL-EXIT-CODES"
+    ));
+    assert!(!request_preferences(&headers, " respond-async"));
+    headers.append("prefer", HeaderValue::from_static(", ,\tWAIT=2\t,"));
+    assert!(request_preferences(&headers, "wait=2"));
+    assert!(request_preferences(&headers, ""));
+    let mut opaque = HeaderMap::new();
+    opaque.insert(
+        "prefer",
+        HeaderValue::from_bytes(b"cma-tool-exit-codes,\xff").unwrap(),
+    );
+    assert!(!tool_exit_codes(&opaque));
 }
 
 #[test]
@@ -558,6 +572,18 @@ async fn attachment_ticket_is_consumed_on_resource_refusal() {
         .await
         .unwrap()
         .is_none());
+    assert_eq!(
+        cma_api_rest::ticket_payload(true, "sandbox-A", "sandbox-A", "owner", 7, "claim"),
+        Some(("owner", 7, "claim"))
+    );
+    assert_eq!(
+        cma_api_rest::ticket_payload(false, "sandbox-A", "sandbox-A", "owner", 7, "claim"),
+        None
+    );
+    assert_eq!(
+        cma_api_rest::ticket_payload(true, "sandbox-A", "sandbox-B", "owner", 7, "claim"),
+        None
+    );
     assert!(!ticket_redeemable(false, "sandbox-A", "sandbox-A"));
 }
 
@@ -583,6 +609,9 @@ fn trigger_entry_intent_retains_consent_time_and_cookie_attributes() {
     use cma_api_rest::{entry_cookie_attributes, entry_intent_fresh, issue_entry_intent};
 
     use cma_api_rest::entry_ids;
+    assert!(cma_api_rest::public_trigger_id(b"pub_"));
+    assert!(!cma_api_rest::public_trigger_id(b"plc_"));
+    assert!(!cma_api_rest::public_trigger_id(b"pub_../"));
     assert!(entry_ids(b"pub_a", b"plc_b"));
     assert!(entry_ids(b"pub_", b"plc_"));
     assert!(!entry_ids(b"plc_a", b"pub_b"));

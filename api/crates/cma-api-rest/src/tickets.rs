@@ -129,7 +129,7 @@ impl AttachmentTickets {
         })
     }
 
-    // formal: blocked — TicketStore::take is an async storage effect and SystemTime::now reads the clock. ticket_redeemable checks expiry and exact resource binding. | attachment_ticket_is_consumed_on_resource_refusal
+    // formal: blocked — TicketStore::take is an async storage effect and SystemTime::now reads the clock. ticket_payload checks expiry, resource binding and the exact returned subject, authorization and claim. | attachment_ticket_is_consumed_on_resource_refusal
     pub async fn redeem(
         &self,
         value: &str,
@@ -138,17 +138,20 @@ impl AttachmentTickets {
         let Some(ticket) = self.store.take(&identify(value)).await? else {
             return Ok(None);
         };
-        if !crate::ticket_redeemable(
+        let payload = crate::ticket_payload(
             ticket.expires_at > SystemTime::now(),
             &ticket.resource,
             resource,
-        ) {
-            return Ok(None);
-        }
-        Ok(Some(RedeemedTicket {
-            caller: Caller::new(ticket.subject, ticket.authorization),
-            claim: ticket.claim,
-        }))
+            ticket.subject,
+            ticket.authorization,
+            ticket.claim,
+        );
+        Ok(
+            payload.map(|(subject, authorization, claim)| RedeemedTicket {
+                caller: Caller::new(subject, authorization),
+                claim,
+            }),
+        )
     }
 }
 
