@@ -51,6 +51,7 @@ pub trait SandboxQuotaStore: Send + Sync {
 }
 
 impl PlatformSettingsService {
+    // formal: no decision — Store the supplied quota port as the service's quota store.
     pub fn with_sandbox_quotas(mut self, store: Arc<dyn SandboxQuotaStore>) -> Self {
         self.sandbox_quotas = Some(store);
         self

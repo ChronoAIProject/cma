@@ -7,6 +7,7 @@ pub struct InitialSettings {
 }
 
 impl InitialSettings {
+    // formal: no decision — Store the supplied visitor allowance flag.
     pub fn new(visitor_two_sandboxes: bool) -> Self {
         Self {
             visitor_two_sandboxes,

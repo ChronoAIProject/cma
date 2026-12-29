@@ -485,6 +485,19 @@ pub enum CatalogueLabel {
     Id,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_label_text_rule(display, name, result)))]
+pub fn catalogue_label_from_text(display: Option<&str>, name: Option<&str>) -> CatalogueLabel {
+    let display_valid = match display {
+        Some(value) => catalogue_text_valid(value),
+        None => false,
+    };
+    let name_valid = match name {
+        Some(value) => catalogue_text_valid(value),
+        None => false,
+    };
+    catalogue_label(display_valid, name_valid)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures catalogue_label_rule(display, name, result)))]
 pub fn catalogue_label(display: bool, name: bool) -> CatalogueLabel {
     if display {
@@ -742,6 +755,28 @@ pub fn trust_confirmation(same_owner: bool, has_effects: bool, matching: bool) -
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures change_revision_rule(revision, result)))]
 pub fn change_revision(revision: u64) -> u64 {
     revision.saturating_add(1)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct TriggerPauseAudit {
+    pub write: bool,
+    pub revision: u64,
+    pub status: &'static str,
+}
+
+/// Plan the audit and whether the desired trigger state needs a settings write.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures trigger_pause_audit_rule(current, requested, revision, result)))]
+pub fn trigger_pause_audit(current: bool, requested: bool, revision: u64) -> TriggerPauseAudit {
+    let write = current != requested;
+    TriggerPauseAudit {
+        write,
+        revision: if write {
+            change_revision(revision)
+        } else {
+            revision
+        },
+        status: if requested { "paused" } else { "running" },
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]

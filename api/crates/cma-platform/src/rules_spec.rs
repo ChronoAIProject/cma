@@ -271,6 +271,18 @@ pub open spec fn catalogue_text_rule(value: &str, accepted: bool) -> bool {
     accepted <==> admissible
 }
 
+pub open spec fn catalogue_label_text_rule(
+    display: Option<&str>, name: Option<&str>, result: CatalogueLabel,
+) -> bool {
+    let display_admissible = display is Some && catalogue_text_rule(display->Some_0, true);
+    let name_admissible = name is Some && catalogue_text_rule(name->Some_0, true);
+    match result {
+        CatalogueLabel::DisplayName => display_admissible,
+        CatalogueLabel::ProviderName => !display_admissible && name_admissible,
+        CatalogueLabel::Id => !display_admissible && !name_admissible,
+    }
+}
+
 pub open spec fn agent_model_rule(id: &str, result: bool) -> bool {
     let bytes = id.spec_bytes();
     result <==> id@ == "codex-auto-review"@
@@ -383,6 +395,18 @@ pub open spec fn trust_confirmation_rule(
 pub open spec fn change_revision_rule(revision: u64, result: u64) -> bool {
     revision <= result && (result == revision + 1 || result == u64::MAX)
         && (revision < u64::MAX ==> result == revision + 1)
+}
+
+pub open spec fn trigger_pause_audit_rule(
+    current: bool, requested: bool, revision: u64, plan: TriggerPauseAudit,
+) -> bool {
+    let same_state = current == requested;
+    let advances = !same_state && revision < u64::MAX;
+    &&& plan.write == !same_state
+    &&& (advances ==> plan.revision as int == revision as int + 1)
+    &&& (!advances ==> plan.revision == revision)
+    &&& (requested ==> plan.status@ == "paused"@)
+    &&& (!requested ==> plan.status@ == "running"@)
 }
 
 pub open spec fn agent_content_rule(
