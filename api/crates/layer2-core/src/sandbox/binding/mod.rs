@@ -49,7 +49,7 @@ pub use profile::{
 };
 pub use store::BindingStore;
 #[cfg(verus_keep_ghost)]
-pub use validation::{lifecycle_allowed, Lifecycle, State, Work};
+include!("validation_exports_spec.rs");
 
 #[cfg(test)]
 mod model_tests;
