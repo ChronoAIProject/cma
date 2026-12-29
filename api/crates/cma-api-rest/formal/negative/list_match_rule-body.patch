@@ -1,0 +1,7 @@
+--- a/src/entity_tag.rs
++++ b/src/entity_tag.rs
+@@ -181,3 +181,3 @@
+         }
+-        if remainder[0] != b',' {
++        if remainder[0] != b';' {
+             return None;

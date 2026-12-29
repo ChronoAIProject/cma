@@ -1,6 +1,6 @@
 verus! {
 
-pub open spec fn page_limit_rule(requested: Option<u32>, default: u32, result: u32) -> bool {
+pub open spec fn page_limit_rule<T>(requested: Option<T>, default: T, result: T) -> bool {
     (requested.is_none() ==> result == default)
         && (requested.is_some() ==> result == requested.unwrap())
 }

@@ -49,110 +49,26 @@ pub fn problem_response(status: StatusCode, body: serde_json::Value) -> Response
     response
 }
 
-/// HTTP-level failures raised before a core operation begins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HttpProblem {
-    RequestBudgetUnavailable,
-    RequestTooLarge,
-    RateLimited { retry_after_seconds: u64 },
-    PublicStreamCapacityExhausted,
-    RuntimeRequestCapacityExhausted,
-    RuntimeStreamCapacityExhausted,
-    SandboxBackendUnavailable,
-    RelayObserverCapacityExhausted,
-    RelayCapacityExhausted,
-    BufferedReadCapacityExhausted,
-    NotFound,
-    MethodNotAllowed,
-}
+pub use crate::HttpProblem;
 
-impl IntoResponse for HttpProblem {
-    fn into_response(self) -> Response {
-        self.respond(|_| {})
-    }
-}
-
-impl HttpProblem {
-    fn respond(self, annotate: impl FnOnce(&mut serde_json::Value)) -> Response {
-        let limited = match self {
-            Self::RateLimited { retry_after_seconds } => Some((
-                retry_after_seconds,
-                "rate-limited",
-                "This caller has exhausted the request budget for this route.",
-                "rate_limited",
-            )),
-            Self::BufferedReadCapacityExhausted => Some((
-                1,
-                "buffered-read-capacity-exhausted",
-                "Shared read capacity is busy. Retry this read after the indicated delay.",
-                "buffered_read_capacity_exhausted",
-            )),
-            Self::RuntimeRequestCapacityExhausted => Some((1, "runtime-request-capacity-exhausted", "Runtime request capacity is busy. Retry after the indicated delay.", "runtime_request_capacity_exhausted")),
-            Self::RuntimeStreamCapacityExhausted => Some((1, "runtime-stream-capacity-exhausted", "Runtime stream capacity is busy. Existing work continues.", "runtime_stream_capacity_exhausted")),
-            Self::RelayObserverCapacityExhausted => Some((1, "relay-observer-capacity-exhausted", "Observation relay capacity is busy. Reconnect with the durable cursor.", "relay_observer_capacity_exhausted")),
-            Self::RelayCapacityExhausted => Some((1, "relay-capacity-exhausted", "Agent relay capacity is busy. Retry the original operation after the indicated delay.", "relay_capacity_exhausted")),
-            Self::PublicStreamCapacityExhausted => Some((
-                1,
-                "public-stream-capacity-exhausted",
-                "Public observation capacity is busy. Retry with the original request key or cursor.",
-                "public_stream_capacity_exhausted",
-            )),
-            _ => None,
-        };
-        if let Some((retry_after_seconds, slug, detail, code)) = limited {
-            let status = StatusCode::TOO_MANY_REQUESTS;
-            let mut body = problem_document(status, slug, detail, code);
-            annotate(&mut body);
-            let mut response = problem_response(status, body);
-            response.headers_mut().insert(
-                header::RETRY_AFTER,
-                HeaderValue::from_str(&retry_after_seconds.max(1).to_string())
-                    .expect("a positive integer is a valid Retry-After value"),
-            );
-            return response;
-        }
-        let (status, slug, detail, code) = match self {
-            Self::RequestBudgetUnavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "request-budget-unavailable",
-                "Request capacity is temporarily unavailable.",
-                "request_budget_unavailable",
-            ),
-            Self::SandboxBackendUnavailable => (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "sandbox-backend-unavailable",
-                "Sandbox execution is unavailable in this deployment.",
-                "sandbox_backend_unavailable",
-            ),
-            Self::RequestTooLarge => (
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "request-too-large",
-                "The request body exceeds what this service accepts.",
-                "request_too_large",
-            ),
-            Self::NotFound => (
-                StatusCode::NOT_FOUND,
-                "not-found",
-                "No REST route matches this request path.",
-                "not_found",
-            ),
-            Self::MethodNotAllowed => (
-                StatusCode::METHOD_NOT_ALLOWED,
-                "method-not-allowed",
-                "This REST route does not accept the request method.",
-                "method_not_allowed",
-            ),
-            Self::RateLimited { .. }
-            | Self::PublicStreamCapacityExhausted
-            | Self::RuntimeRequestCapacityExhausted
-            | Self::RuntimeStreamCapacityExhausted
-            | Self::RelayObserverCapacityExhausted
-            | Self::RelayCapacityExhausted
-            | Self::BufferedReadCapacityExhausted => {
-                unreachable!("handled above")
-            }
-        };
-        problem_response(status, problem_document(status, slug, detail, code))
+pub(crate) fn http_problem_response(
+    problem: HttpProblem,
+    annotate: impl FnOnce(&mut serde_json::Value),
+) -> Response {
+    let (status, retry_after_seconds, slug, detail, code) = problem.metadata();
+    let status = StatusCode::from_u16(status).expect("reviewed problem status");
+    let mut body = problem_document(status, slug, detail, code);
+    if let Some(retry_after_seconds) = retry_after_seconds {
+        annotate(&mut body);
+        let mut response = problem_response(status, body);
+        response.headers_mut().insert(
+            header::RETRY_AFTER,
+            HeaderValue::from_str(&retry_after_seconds.to_string())
+                .expect("a positive integer is a valid Retry-After value"),
+        );
+        response
+    } else {
+        problem_response(status, body)
     }
 }
 
@@ -223,15 +139,15 @@ pub fn runtime_capacity_annotated(
     capacity: layer2_core::sandbox::RuntimeCapacityError,
     annotate: impl FnOnce(&mut serde_json::Value),
 ) -> Response {
-    match capacity {
+    let problem = match capacity {
         layer2_core::sandbox::RuntimeCapacityError::Stream => {
             HttpProblem::RuntimeStreamCapacityExhausted
         }
         layer2_core::sandbox::RuntimeCapacityError::Request => {
             HttpProblem::RuntimeRequestCapacityExhausted
         }
-    }
-    .respond(annotate)
+    };
+    http_problem_response(problem, annotate)
 }
 
 #[cfg(test)]

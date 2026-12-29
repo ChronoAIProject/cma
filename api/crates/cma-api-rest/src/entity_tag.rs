@@ -119,3 +119,69 @@ pub fn entity_tag_wildcard(bytes: &[u8], single: bool) -> bool {
     }
     match_star
 }
+
+#[cfg(verus_keep_ghost)]
+include!("entity_tag_list_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures tag_equality_rule(a@, b@, result)))]
+pub fn entity_tag_equal(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant index <= a.len() == b.len(),
+            forall|i: int| 0 <= i < index ==> #[trigger] a@[i] == b@[i],
+        decreases a.len() - index
+    ))]
+    while index < a.len() {
+        if a[index] != b[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+/// Parse the complete validator field, including empty comma-separated members.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures list_match_rule(field@, expected@, result)))]
+pub fn parse_entity_tag_list(field: &[u8], expected: &[u8]) -> Option<bool> {
+    let mut matched = false;
+    let mut input = field;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant list_match(field@, expected@) == list_match_or(matched, list_match(input@, expected@)),
+        decreases input.len()
+    ))]
+    loop {
+        if input.is_empty() {
+            #[cfg(verus_keep_ghost)]
+            proof! { reveal_with_fuel(list_match, 1); }
+            return Some(matched);
+        }
+        if matches!(input[0], b' ' | b'\t' | b',') {
+            #[cfg(verus_keep_ghost)]
+            proof! { reveal_with_fuel(list_match, 1); }
+            input = &input[1..input.len()];
+            continue;
+        }
+        let Some((tag, residual)) = parse_entity_tag(input) else {
+            #[cfg(verus_keep_ghost)]
+            proof! { reveal_with_fuel(list_match, 1); }
+            return None;
+        };
+        let remainder = trim_ows_start(residual);
+        let member_matches = entity_tag_equal(tag, expected);
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            parsed_member(input@, tag@, residual@, remainder@, expected@);
+        }
+        matched |= member_matches;
+        if remainder.is_empty() {
+            return Some(matched);
+        }
+        if remainder[0] != b',' {
+            return None;
+        }
+        input = &remainder[1..remainder.len()];
+    }
+}

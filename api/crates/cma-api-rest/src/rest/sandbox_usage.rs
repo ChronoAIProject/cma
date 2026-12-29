@@ -174,7 +174,7 @@ pub(crate) struct UsageQuery {
 impl UsageQuery {
     fn page(&self) -> Result<PageRequest, UsageReadError> {
         Ok(PageRequest::new(
-            self.limit.unwrap_or(50),
+            crate::page_limit(self.limit, 50),
             self.cursor.clone(),
         )?)
     }

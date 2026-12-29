@@ -1,6 +1,7 @@
 use utoipa::OpenApi;
 mod admin_runtime;
 pub mod agent_delegations;
+mod agent_manager;
 mod composition;
 mod identity;
 mod projections;
@@ -485,6 +486,7 @@ use self::schemas::*;
     )
 )]
 struct ApiDoc;
+pub use agent_manager::{project_agent_manager, prune_components, HTTP_METHODS};
 pub use composition::assemble;
 
 /// Stable operation IDs shared with the public interface contract tests.

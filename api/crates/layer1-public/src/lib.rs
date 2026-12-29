@@ -88,4 +88,4 @@ mod model_funding_problem_tests;
 use cma_api_rest::{previous_conflict, request_preferences};
 
 #[cfg(test)]
-use cma_api_rest::{key_allowed, operator_key_valid, page_limit, IdempotencyProblem};
+use cma_api_rest::{key_allowed, operator_key_valid, page_limit, HttpProblem, IdempotencyProblem};

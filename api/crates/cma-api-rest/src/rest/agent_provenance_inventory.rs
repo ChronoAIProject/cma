@@ -84,7 +84,7 @@ pub(crate) async fn list(
     let Ok(Query(params)) = params else {
         return invalid();
     };
-    let Ok(page) = PageRequest::new(params.limit.unwrap_or(50), params.cursor) else {
+    let Ok(page) = PageRequest::new(crate::page_limit(params.limit, 50), params.cursor) else {
         return invalid();
     };
     let query = AgentProvenanceInventoryQuery {

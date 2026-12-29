@@ -2,46 +2,51 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod cached_document;
 mod entity_tag;
+mod http_problem;
 mod request_rules;
 
 pub use entity_tag::*;
+pub use http_problem::*;
 pub use request_rules::*;
 
-#[cfg(not(verus_keep_ghost))]
+// Integration tests link the product build. Layer 1 owns the legacy mixed-protocol
+// unit suite because it composes both sides of that boundary.
+
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod agent_page;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod auth;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod conversation;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 #[path = "rest/desktop_telemetry.rs"]
 pub mod desktop_telemetry;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod durable_recovery;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod model_budget_problem;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod model_funding_problem;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod request_custody;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod resource_auth;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod rest;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod stream_telemetry;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod tickets;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub use auth::{AuthMethod, AuthenticatedCaller, AuthenticatedSubject, DelegatedCredential};
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub use conversation::AgentConversationState;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub use resource_auth::AuthenticatedResourceCaller;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub use tickets::{
     AttachmentClaim, AttachmentTickets, IssuedTicket, MemoryTicketStore, RedeemedTicket,
     StoredTicket, TicketId, TicketStore,
@@ -91,7 +96,7 @@ pub trait InterfaceProfile {
     fn operations(&self) -> &'static [Operation];
 }
 
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 mod shared_request;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub use shared_request::{previous_conflict, request_preferences};

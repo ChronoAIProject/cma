@@ -8,7 +8,9 @@ use axum::{
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::{entity_tag_wildcard, parse_entity_tag, revalidate, trim_ows_start};
+pub use crate::parse_entity_tag_list;
+
+use crate::{entity_tag_wildcard, revalidate};
 
 pub struct CachedDocument {
     bytes: Bytes,
@@ -88,28 +90,4 @@ pub fn if_none_match(headers: &HeaderMap, etag: &HeaderValue) -> bool {
                 Some(parse_entity_tag_list(value.as_bytes(), expected_opaque_tag)? || matched)
             });
     revalidate(matched.is_none(), matched.unwrap_or_default())
-}
-
-// formal: open — Parse every list member and ignore empty elements, including after a match.
-pub fn parse_entity_tag_list(mut input: &[u8], expected_opaque_tag: &[u8]) -> Option<bool> {
-    let mut matched = false;
-    loop {
-        input = trim_ows_start(input);
-        if input.is_empty() {
-            return Some(matched);
-        }
-        if let Some(after_comma) = input.strip_prefix(b",") {
-            input = after_comma;
-            continue;
-        }
-        let (opaque_tag, rest) = parse_entity_tag(input)?;
-        if opaque_tag == expected_opaque_tag {
-            matched = true;
-        }
-        let rest = trim_ows_start(rest);
-        if rest.is_empty() {
-            return Some(matched);
-        }
-        input = rest.strip_prefix(b",")?;
-    }
 }
