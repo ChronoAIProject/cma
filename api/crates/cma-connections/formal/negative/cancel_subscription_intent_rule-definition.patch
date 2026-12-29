@@ -1,0 +1,18 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -60,14 +60,7 @@
+ pub open spec fn cancel_subscription_intent_rule(
+     active: Option<(&str, &str)>, services: Seq<&str>, result: Result<Option<&str>, ConnectionError>,
+ ) -> bool {
+-    let allowed = active is Some && service_selected(active->Some_0.0, services);
+-    let subscription = active is Some && active->Some_0.0@ == "cma:codex-subscription"@;
+-    &&& !allowed ==> result == Err(ConnectionError::Invalid)
+-    &&& (allowed && !subscription) ==> result == Ok(None)
+-    &&& (allowed && subscription) ==> match result {
+-        Ok(Some(intent)) => intent@ == active->Some_0.1@,
+-        _ => false,
+-    }
++    true
+ }
+
+ pub open spec fn authorization_recovery_rule(available: bool, kinds: Seq<&str>, result: Option<bool>) -> bool {

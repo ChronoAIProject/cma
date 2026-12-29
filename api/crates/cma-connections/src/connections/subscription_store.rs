@@ -1,0 +1,124 @@
+use std::{borrow::Borrow, time::SystemTime};
+
+use layer2_core::SubjectId;
+use layer3_adapter::ingress_budget::{
+    AdmittedError, AdmittedOperation, IngressOwnershipPolicy, SharedOwned,
+};
+
+use cma_auth::SecretValue;
+
+pub use super::native_codex::DeviceLogin;
+use super::SubscriptionError;
+
+#[path = "subscription_store_ingress.rs"]
+mod ingress;
+
+/// Domain failures remain distinct from capacity and source-capability failures.
+pub type SubscriptionOperation<'a, T> = AdmittedOperation<'a, Result<T, SubscriptionError>>;
+
+pub type SubscriptionRecord =
+    crate::rules::SubscriptionRecord<SubjectId, String, SecretValue, PendingLogin, RefreshLease>;
+
+pub type PendingLogin = crate::rules::PendingLogin<
+    String,
+    DeviceLogin,
+    SystemTime,
+    String,
+    layer2_core::trigger_domain::BrokerHandoffState,
+>;
+
+#[derive(Debug, Clone)]
+pub struct RefreshLease {
+    pub holder: String,
+    pub expires_at: SystemTime,
+}
+
+// formal: open — The checked revision core calls this only at u64::MAX, outside the Mongo revision bound. Rust's build-specific overflow checking determines the existing custom-store behavior. | subscription_revision_rule
+pub(super) fn overflow_subscription_revision(revision: u64) -> u64 {
+    revision + 1
+}
+
+// formal: blocked — Borrow supplies either the ordinary record or the adapter's retained record. The owner projection and selection rules compare that record and return the original read payload. | missing_or_foreign_record_is_rejected_before_native_refresh
+pub(super) fn checked_subscription_record<T, E>(
+    read: Result<Option<T>, E>,
+    owner: &SubjectId,
+) -> Result<T, E>
+where
+    T: Borrow<SubscriptionRecord>,
+    E: From<SubscriptionError>,
+{
+    use crate::rules::{self, SubscriptionReadRefusal};
+
+    let observed = read
+        .as_ref()
+        .ok()
+        .and_then(Option::as_ref)
+        .map(|record| record.borrow().owner.as_str());
+    let owner_matches = rules::subscription_record_owner(owner.as_str(), observed);
+    rules::select_subscription_record(read, owner_matches).map_err(|error| match error {
+        SubscriptionReadRefusal::Store(error) => error,
+        SubscriptionReadRefusal::SignInRequired => SubscriptionError::SignInRequired.into(),
+    })
+}
+
+impl SubscriptionRecord {
+    // formal: no decision — Construct a fresh owner record with revision one and no credentials, lease or login.
+    pub fn empty(owner: SubjectId) -> Self {
+        Self {
+            owner,
+            incarnation: uuid::Uuid::new_v4().to_string(),
+            revision: 1,
+            cache: None,
+            pending: None,
+            refresh_lease: None,
+        }
+    }
+
+    // formal: blocked — The stored PendingLogin contains SystemTime and the domain handoff state. Project its untouched reference and intent to the checked replay selector. | subscription_status_and_cancel_keep_terminal_and_foreign_intents
+    pub(super) fn replay(&self, intent: &str) -> Option<&PendingLogin> {
+        crate::rules::login_replay(
+            self.pending
+                .as_ref()
+                .map(|login| (login.intent.as_str(), login)),
+            intent,
+        )
+    }
+}
+
+#[async_trait::async_trait]
+pub trait SubscriptionStore: Send + Sync {
+    /// Implementations admit query, decode and retained storage before allocation.
+    /// Both the operation and returned record must belong to the input policy.
+    fn get_admitted<'a>(
+        &'a self,
+        _owner: &'a SharedOwned<SubjectId>,
+        _policy: &IngressOwnershipPolicy,
+    ) -> Result<SubscriptionOperation<'a, Option<SharedOwned<SubscriptionRecord>>>, AdmittedError>
+    {
+        Err(AdmittedError::Unsupported("admitted subscription read"))
+    }
+
+    /// Expected and next records keep their original custody throughout the CAS.
+    /// Admission grants no write authority and does not classify uncertain writes.
+    fn replace_admitted<'a>(
+        &'a self,
+        _expected: &'a SharedOwned<SubscriptionRecord>,
+        _next: &'a SharedOwned<SubscriptionRecord>,
+        _policy: &IngressOwnershipPolicy,
+    ) -> Result<SubscriptionOperation<'a, bool>, AdmittedError> {
+        Err(AdmittedError::Unsupported(
+            "admitted subscription replacement",
+        ))
+    }
+
+    /// Return the record indexed by this owner, if present.
+    async fn get(&self, owner: &SubjectId)
+        -> Result<Option<SubscriptionRecord>, SubscriptionError>;
+    async fn insert(&self, record: SubscriptionRecord) -> Result<bool, SubscriptionError>;
+    /// A login completion or stale refresher must never replace newer authority.
+    async fn replace(
+        &self,
+        expected: &SubscriptionRecord,
+        next: SubscriptionRecord,
+    ) -> Result<bool, SubscriptionError>;
+}

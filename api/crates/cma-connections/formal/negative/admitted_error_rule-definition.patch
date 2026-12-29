@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -378,8 +378,7 @@
+ }
+
+ pub open spec fn admitted_error_rule<T>(adapter_local: Option<bool>, error: T, result: Option<T>) -> bool {
+-    &&& (result is None) <==> adapter_local == Some(false)
+-    &&& (result is Some) ==> result->Some_0 == error
++    true
+ }
+
+ pub open spec fn native_home_rule(

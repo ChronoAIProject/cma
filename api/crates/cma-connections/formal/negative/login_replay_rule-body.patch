@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -692,7 +692,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures login_replay_rule(pending, requested, result)))]
+ pub fn login_replay<'a, T>(pending: Option<(&str, &'a T)>, requested: &str) -> Option<&'a T> {
+     match pending {
+-        Some((intent, login)) if same_login(intent, requested) => Some(login),
++        Some((_, login)) => Some(login),
+         _ => None,
+     }
+ }

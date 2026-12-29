@@ -1,0 +1,14 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -578,10 +578,7 @@
+ pub open spec fn native_login_notification_rule(
+     method: Option<&str>, login_id: Option<&str>, success: Option<bool>, result: Option<(&str, bool)>,
+ ) -> bool {
+-    &&& (result is Some) <==> (method is Some && method->Some_0@ == "account/login/completed"@
+-        && login_id is Some && success is Some)
+-    &&& (result is Some) ==> (result->Some_0.0@ == login_id->Some_0@
+-        && result->Some_0.1 == success->Some_0)
++    true
+ }
+
+ pub open spec fn ordered_services_rule(expected: Seq<&str>, reported: Seq<&str>, result: bool) -> bool {

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -879,7 +879,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_cache_custody_rule(home_local, attachment_local, result)))]
+ pub fn native_cache_custody_matches(home_local: bool, attachment_local: bool) -> bool {
+-    home_local && attachment_local
++    home_local
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures consume_owned_read_rule(*old(slot), *final(slot), result)))]

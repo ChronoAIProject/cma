@@ -505,12 +505,12 @@ pub fn adjacent_client_requires_an_upstream_slot(upstream: usize) {
     assert(missing is None);
 }
 
-pub fn only_trusted_peers_can_supply_an_address(peer: Address, forwarded: Address, trusted: bool) {
-    let selected = select_client_address(peer, trusted, Some(forwarded));
-    assert(trusted ==> selected == forwarded);
-    assert(!trusted ==> selected == peer);
-    let trusted = select_client_address(Address::V4(1), true, Some(Address::V4(2)));
-    assert(trusted == Address::V4(2));
+pub fn only_trusted_peers_can_supply_an_address(peer: Address, forwarded: Address, peer_allowed: bool) {
+    let selected = select_client_address(peer, peer_allowed, Some(forwarded));
+    assert(peer_allowed ==> selected == forwarded);
+    assert(!peer_allowed ==> selected == peer);
+    let forwarded_selected = select_client_address(Address::V4(1), true, Some(Address::V4(2)));
+    assert(forwarded_selected == Address::V4(2));
 }
 
 pub fn a_confirmed_lease_and_store_charge_emit_distinct_events(charged: bool) {
@@ -547,8 +547,8 @@ pub fn loopback_ipv4_words_are_private(address: u32)
 {
     let public = public_v4_address(address);
     assert(!public);
-    let external = public_v4_address(0x08080808);
-    assert(external);
+    let public_address = public_v4_address(0x08080808);
+    assert(public_address);
 }
 
 pub fn a_confirmed_charge_spends_one_token(tokens: u32)
@@ -669,8 +669,8 @@ pub fn private_ipv4_prefixes_are_refused(second: u8, third: u8) {
 pub fn only_global_unicast_ipv6_prefixes_can_be_public(first: u16, second: u16) {
     let public = public_native_v6(first, second);
     assert(public ==> (0x2000 <= first < 0x4000));
-    let external = public_native_v6(0x2001, 0x4860);
-    assert(external);
+    let public_address = public_native_v6(0x2001, 0x4860);
+    assert(public_address);
 }
 
 pub fn ipv4_mapping_requires_the_complete_prefix(address: u128) {

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -560,7 +560,7 @@
+     requested_scope: bool,
+ ) -> Result<&T, ConnectionError> {
+     match port {
+-        Some(port) if !requested_scope || scope_enabled => Ok(port),
++        Some(port) => Ok(port),
+         _ => Err(ConnectionError::NotFound),
+     }
+ }

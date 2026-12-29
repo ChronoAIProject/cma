@@ -5,7 +5,7 @@
 use super::*;
 use crate::agent_lifecycle::{InlineAgentLifecycle, RetiredImageResolver};
 use crate::agent_manager::{shard_router::DispatchRouting, AgentManager};
-use crate::connections::{BrowserConnections, ConnectionPrerequisite};
+use cma_connections::{BrowserConnections, ConnectionPrerequisite};
 use crate::document_artifacts::ReclamationWorker;
 use crate::sandbox::LiveSandboxPolicy;
 use crate::store::{creation_outcomes::CreationOutcomes, MongoAgentAccessToolSource};
@@ -93,7 +93,7 @@ pub(super) async fn compose(
     let settings = profiles::platform_settings(config, &stores, &activity);
     let sandbox_policy = profiles::live_policy(config, &settings);
     let subscriptions =
-        crate::connections::CodexSubscriptions::new(stores.codex_subscriptions.clone());
+        cma_connections::CodexSubscriptions::new(stores.codex_subscriptions.clone());
     let access_tools = credentials::agent_access_tools(config, &stores, standing.clone())?;
     let (provider_tools, provider_tool_routes) =
         credentials::provider_tools(config, &stores, standing.clone())?;
