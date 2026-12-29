@@ -97,11 +97,10 @@ impl GuildRunner {
         {
             return Err(Error::OutsideTurn);
         }
-        if outcome.grant_ended
-            || !self
-                .launches
-                .permits_question(record, &run.guild_workspace_id)
-                .await?
+        if !self
+            .launches
+            .permits_question(record, &run.guild_workspace_id)
+            .await?
         {
             return Err(Error::GrantEnded);
         }
@@ -146,7 +145,6 @@ impl GuildRunner {
             return Ok(Next::Close("over"));
         }
         if run.halted
-            || outcome.grant_ended
             || outcome.stop.is_some()
             || !self
                 .launches

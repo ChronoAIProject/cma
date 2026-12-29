@@ -295,13 +295,14 @@ async fn guild_question_bounds_renewals_even_when_the_turn_never_finishes() {
 }
 
 #[tokio::test]
-async fn guild_question_revocation_before_the_tool_suppresses_a_racing_final_reply() {
+async fn guild_question_revocation_refuses_the_tool_but_keeps_a_finished_reply() {
     let w = World::working().await;
     w.launches.change(|o| o.grant_ended = true);
     assert_eq!(w.question("Which?").await, Err(Error::GrantEnded));
     w.finished();
     w.pass(10).await;
-    assert_eq!(w.desk.heard(), [given_back(ending::GRANT_ENDED, false)]);
+    assert_eq!(w.desk.heard(), [done(ANSWER, "7/9")]);
+    assert!(w.rows.is_empty());
 }
 
 #[tokio::test]
@@ -342,4 +343,63 @@ async fn guild_question_invalid_text_does_not_spend_the_question() {
     assert!(w.desk.heard().is_empty());
     assert_eq!(w.question("Which?").await, Ok(()));
     assert_eq!(w.desk.heard(), ["ask Which?"]);
+}
+
+impl GuildRunner {
+    /// Exercise the runner with the grant and share from the launch tests.
+    /// The command's completion and its answer stand in for the Agent.
+    pub(crate) async fn check_exhausted_start(
+        service: Arc<crate::guild_shares::launch::GuildLaunchService>,
+        record: GuildLaunchUse,
+        state: Option<GuildQuestionState>,
+    ) {
+        let w = World::new();
+        let mut runner = w.runner();
+        runner.launches = service;
+        let turns = Turns(
+            Mutex::new(Err(GuildShareError::Unavailable)),
+            record.agent_id.clone(),
+        );
+        turns.leave(GuildTurnAnswer::Whole(ANSWER.into()), Some((7, 9)));
+        runner.turns = Arc::new(turns);
+        let opening = GuildRunOpening {
+            share_id: record.share_id.clone(),
+            guild_workspace_id: WORKSPACE.into(),
+            agent_ref: AGENT_REF.into(),
+            work_item_id: ITEM.into(),
+            ask_key: key(),
+        };
+        assert_eq!(record.use_key, RUN);
+        assert!(w.rows.open(&opening).await.unwrap());
+        let initial = w.rows.claim().await.unwrap().unwrap();
+        let mut run = runner
+            .changed(&initial, GuildRunChange::Taken(hold()))
+            .await
+            .unwrap();
+        let mut expected = vec![];
+        if let Some(state) = state {
+            if matches!(state, GuildQuestionState::Pending(_)) {
+                expected.push("ask Which?".to_string());
+            }
+            let q = GuildQuestion {
+                renew_until: run.held_until(),
+                fingerprint: "same".into(),
+                state,
+            };
+            run = w.rows.reserve_question(&run, &q).await.unwrap().unwrap();
+            expected.push("pause ask_one 7/9".to_string());
+        } else {
+            expected.push(done(ANSWER, "7/9"));
+        }
+        let outcome = GuildLaunchOutcome {
+            record,
+            stop: None,
+            grant_ended: true,
+            finish: Some(GuildLaunchFinish::Completed),
+            held_up: false,
+        };
+        let next = runner.conclude(&run, outcome).await.unwrap();
+        assert!(matches!(next, Next::Close(_)));
+        assert_eq!(w.desk.heard(), expected);
+    }
 }

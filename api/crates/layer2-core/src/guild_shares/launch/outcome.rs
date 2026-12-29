@@ -56,7 +56,7 @@ impl GuildLaunchService {
             && grant.agent_id == record.agent_id
             && grant.owner == record.owner
             && grant.guild_workspace_id == workspace
-            && grant.open_at(&current.share, &self.grants.now().await?))
+            && grant.covers_question_at(&current.share, &self.grants.now().await?))
     }
 
     /// The answer `use_key` has, brought up to date with its command, with

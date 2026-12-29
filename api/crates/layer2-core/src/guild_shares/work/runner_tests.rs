@@ -463,7 +463,7 @@ impl GuildWorkLaunches for Launches {
 }
 
 /// What the turn left, as the test says the Agent's record reads.
-struct Turns(Mutex<Result<GuildTurnLeft, GuildShareError>>);
+struct Turns(Mutex<Result<GuildTurnLeft, GuildShareError>>, AgentId);
 
 impl Turns {
     fn leave(&self, answer: GuildTurnAnswer, tokens: Option<(u64, u64)>) {
@@ -483,7 +483,7 @@ impl GuildTurns for Turns {
     }
 
     async fn left(&self, agent: &AgentId, turn: u64) -> Result<GuildTurnLeft, GuildShareError> {
-        assert_eq!((agent.as_str(), turn), (AGENT, 3));
+        assert_eq!((agent, turn), (&self.1, 3));
         self.0.lock().unwrap().clone()
     }
 }
@@ -529,7 +529,10 @@ impl World {
             roster: Arc::default(),
             launches: Arc::new(Launches::new(&share, desk.clone())),
             desk,
-            turns: Arc::new(Turns(Mutex::new(Err(GuildShareError::Unavailable)))),
+            turns: Arc::new(Turns(
+                Mutex::new(Err(GuildShareError::Unavailable)),
+                AgentId(AGENT.into()),
+            )),
             screen: Arc::default(),
             share,
         };

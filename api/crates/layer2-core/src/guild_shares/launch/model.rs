@@ -256,8 +256,27 @@ impl GuildLaunchGrant {
     /// Whether this grant still speaks for `share`: active, and bound to the
     /// same owner, workspace, share, Agent and version the share has now.
     pub fn covers(&self, share: &GuildShare) -> bool {
-        self.state == GuildLaunchGrantState::Active
-            && share.state == GuildShareState::Active
+        self.state == GuildLaunchGrantState::Active && self.matches_share(share)
+    }
+
+    /// Exhaustion prevents another start. The last start may still have
+    /// a question to deliver or a pause to record after its turn ends.
+    pub(super) fn covers_question_at(&self, share: &GuildShare, now: &str) -> bool {
+        let allowed = matches!(
+            (self.state, self.end.as_ref().map(|end| end.reason)),
+            (GuildLaunchGrantState::Active, None)
+                | (
+                    GuildLaunchGrantState::Ended,
+                    Some(GuildLaunchEndReason::Exhausted)
+                )
+        );
+        allowed
+            && self.matches_share(share)
+            && Instant::parse(now.to_owned()).is_some_and(|now| !self.expired(&now))
+    }
+
+    fn matches_share(&self, share: &GuildShare) -> bool {
+        share.state == GuildShareState::Active
             && self.owner == share.owner
             && self.guild_workspace_id == share.guild_workspace_id
             && self.share_id == share.share_id

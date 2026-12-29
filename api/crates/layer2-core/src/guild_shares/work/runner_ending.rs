@@ -201,7 +201,6 @@ pub(super) fn decide(
                 back(why, counts)
             }
         }
-        GuildLaunchUseState::Ended if outcome.grant_ended => back(GRANT_ENDED, false),
         GuildLaunchUseState::Ended => match outcome.finish {
             Some(GuildLaunchFinish::Completed) => match left.map(|left| &left.answer) {
                 Some(GuildTurnAnswer::Whole(_) | GuildTurnAnswer::Unread) => {
