@@ -16,7 +16,7 @@ use layer2_core::{
     WorkspaceId,
 };
 
-pub(crate) trait LaunchResourceStore:
+pub trait LaunchResourceStore:
     SandboxStore + WorkspaceStore + AgentStore + LaunchContextReader
 {
 }
@@ -26,7 +26,7 @@ impl<T> LaunchResourceStore for T where
 {
 }
 
-pub(crate) trait LaunchProfileStore:
+pub trait LaunchProfileStore:
     SandboxProfileStore + WorkspaceProfileStore + AgentProfileStore
 {
 }
@@ -37,38 +37,14 @@ impl<T> LaunchProfileStore for T where
 }
 
 mod effect;
-pub(crate) use effect::LaunchResourceEffect;
+pub use effect::LaunchResourceEffect;
 mod validation;
 use validation::validate_profile_digests;
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{code}: {safe_detail}")]
-pub(crate) struct LaunchResourceError {
-    pub(crate) code: &'static str,
-    pub(crate) safe_detail: &'static str,
-    pub(crate) retryable: bool,
-}
-
-impl LaunchResourceError {
-    pub(crate) const fn retryable(code: &'static str, safe_detail: &'static str) -> Self {
-        Self {
-            code,
-            safe_detail,
-            retryable: true,
-        }
-    }
-
-    pub(crate) const fn terminal(code: &'static str, safe_detail: &'static str) -> Self {
-        Self {
-            code,
-            safe_detail,
-            retryable: false,
-        }
-    }
-}
+pub use crate::rules::LaunchResourceError;
 
 #[async_trait::async_trait]
-pub(crate) trait LaunchResourceDriver: Send + Sync {
+pub trait LaunchResourceDriver: Send + Sync {
     async fn trigger_revision(
         &self,
         trigger_id: &TriggerId,
@@ -118,7 +94,7 @@ pub(crate) trait LaunchResourceDriver: Send + Sync {
     async fn apply(&self, effect: LaunchResourceEffect) -> Result<String, LaunchResourceError>;
 }
 
-pub(crate) struct ServiceLaunchResourceDriver {
+pub struct ServiceLaunchResourceDriver {
     definitions: Arc<dyn TriggerStore>,
     profiles: Arc<dyn LaunchProfileStore>,
     resources: Arc<dyn LaunchResourceStore>,
@@ -129,7 +105,7 @@ pub(crate) struct ServiceLaunchResourceDriver {
     agents: Arc<AgentService>,
 }
 
-pub(crate) struct ServiceLaunchResourceDependencies {
+pub struct ServiceLaunchResourceDependencies {
     pub definitions: Arc<dyn TriggerStore>,
     pub profiles: Arc<dyn LaunchProfileStore>,
     pub resources: Arc<dyn LaunchResourceStore>,
@@ -141,7 +117,8 @@ pub(crate) struct ServiceLaunchResourceDependencies {
 }
 
 impl ServiceLaunchResourceDriver {
-    pub(crate) fn new(dependencies: ServiceLaunchResourceDependencies) -> Arc<Self> {
+    // formal: no decision — Store the supplied dependencies in the corresponding service-driver fields.
+    pub fn new(dependencies: ServiceLaunchResourceDependencies) -> Arc<Self> {
         Arc::new(Self {
             definitions: dependencies.definitions,
             profiles: dependencies.profiles,
@@ -453,6 +430,7 @@ fn agent_service_error(error: AgentServiceError) -> LaunchResourceError {
     }
 }
 
+// formal: no decision — Construct the fixed retryable Sandbox readiness refusal.
 fn sandbox_not_ready() -> LaunchResourceError {
     LaunchResourceError::retryable(
         "launch_sandbox_not_ready",
@@ -460,6 +438,7 @@ fn sandbox_not_ready() -> LaunchResourceError {
     )
 }
 
+// formal: no decision — Construct the fixed terminal missing-profile refusal.
 fn missing_frozen_profile() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "frozen_profile_missing",
@@ -467,6 +446,7 @@ fn missing_frozen_profile() -> LaunchResourceError {
     )
 }
 
+// formal: no decision — Construct the fixed retryable dependency refusal.
 fn dependency_unavailable() -> LaunchResourceError {
     LaunchResourceError::retryable(
         "launch_dependency_unavailable",
@@ -474,6 +454,7 @@ fn dependency_unavailable() -> LaunchResourceError {
     )
 }
 
+// formal: no decision — Construct the fixed terminal resource-data refusal.
 fn resource_corrupt() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "launch_resource_invalid",

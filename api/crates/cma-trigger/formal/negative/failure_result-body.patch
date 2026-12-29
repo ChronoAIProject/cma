@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -107,7 +107,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures failure_result(ready, retryable, applied, result)))]
+ pub fn failure_disposition(ready: bool, retryable: bool, applied: bool) -> FailureDisposition {
+     if ready {
+-        FailureDisposition::DeferReady
++        FailureDisposition::Fail
+     } else if retryable && applied {
+         FailureDisposition::DeferApplied
+     } else if retryable {

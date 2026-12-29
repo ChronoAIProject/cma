@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -411,7 +411,7 @@
+         Self {
+             code,
+             safe_detail,
+-            retryable: false,
++            retryable: true,
+         }
+     }
+ }

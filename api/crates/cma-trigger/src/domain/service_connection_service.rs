@@ -2,7 +2,9 @@ use std::{collections::BTreeSet, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{now_rfc3339, seconds_from_rfc3339, Caller, LaunchId, ServiceHandoffId, ServiceId};
+use layer2_core::{
+    now_rfc3339, seconds_from_rfc3339, Caller, LaunchId, ServiceHandoffId, ServiceId,
+};
 
 use super::{
     BrokerHandoffState, LaunchStore, LaunchStoreError, ServiceConnectionBroker,
@@ -10,8 +12,7 @@ use super::{
     ServiceConnectionStore,
 };
 
-const MAX_SERVICE_ID_BYTES: usize = 128;
-const MAX_INTENT_ID_BYTES: usize = 256;
+use crate::rules::valid_connection_request;
 const SAVE_ATTEMPTS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,6 +62,7 @@ pub struct ServiceConnectionService {
 }
 
 impl ServiceConnectionService {
+    // formal: no decision — Store the supplied handoff store, Launch store and connection broker.
     pub fn new<L, B>(store: Arc<L>, broker: Arc<B>) -> Arc<Self>
     where
         L: LaunchStore + ServiceConnectionStore + 'static,
@@ -75,6 +77,7 @@ impl ServiceConnectionService {
         })
     }
 
+    // formal: blocked — Replay existing handoff intent before admitting an unmet Launch connection | async handoff | Input bounds are proved; the durable intent lookup and external handoff effects are open | service_connection_cases::creation_replays_before_the_broker_and_validates_the_launch_requirement
     pub async fn create(
         &self,
         caller: &Caller,
@@ -135,6 +138,7 @@ impl ServiceConnectionService {
         replay(stored, &request.service_id)
     }
 
+    // formal: blocked — Return only valid unique metadata for the owner Launch requirements | async metadata | The library set membership, duplicate rejection and metadata validation are open | service_connection_cases::metadata_rejects_foreign_duplicate_and_unsafe_broker_rows
     pub async fn describe_launch_services(
         &self,
         caller: &Caller,
@@ -174,6 +178,7 @@ impl ServiceConnectionService {
         Ok(metadata)
     }
 
+    // formal: blocked — Persist at most the permitted terminal handoff observation and respect local expiry | async refresh | Clock parsing, provider result translation and the fenced retry loop need a proof | service_connection_cases::polling_persists_one_terminal_provider_observation_and_hides_ownership
     pub async fn read_and_refresh(
         &self,
         caller: &Caller,
@@ -241,16 +246,18 @@ impl ServiceConnectionService {
     }
 }
 
+// formal: core — Project service and intent lengths, nonblank evidence, and Launch ID prefix to the request bound. | rules::valid_connection_request
 fn validate_request(
     request: &CreateServiceConnection,
 ) -> Result<(), ServiceConnectionServiceError> {
-    if request.service_id.as_str().trim().is_empty()
-        || request.service_id.as_str().len() > MAX_SERVICE_ID_BYTES
-        || request.intent_id.trim().is_empty()
-        || request.intent_id.len() > MAX_INTENT_ID_BYTES
-        || !request.launch_id.as_str().starts_with("lch_")
-        || request.launch_id.as_str().len() == 4
-    {
+    if !valid_connection_request(
+        !request.service_id.as_str().trim().is_empty(),
+        request.service_id.as_str().len(),
+        !request.intent_id.trim().is_empty(),
+        request.intent_id.len(),
+        request.launch_id.as_str().starts_with("lch_"),
+        request.launch_id.as_str().len(),
+    ) {
         return Err(ServiceConnectionServiceError::InvalidRequest(
             "service_id, launch_id, or intent_id is invalid".into(),
         ));

@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -283,7 +283,7 @@
+     submitted_digest_matches: bool,
+ ) -> StartRequirements {
+     if missing {
+-        StartRequirements::RefreshMissing
++        StartRequirements::Continue
+     } else if !stored_review_matches {
+         StartRequirements::RefuseCorruptReview
+     } else if !submitted_digest_matches {

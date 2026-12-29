@@ -160,3 +160,27 @@ async fn request_bounds_and_requirement_identity_are_defensive() {
         Err(LaunchServiceError::InvalidRequest(_))
     ));
 }
+
+#[tokio::test]
+async fn maximum_visible_command_key_keeps_its_stored_hash_and_replays() {
+    let fixture = fixture(default_reuse(), VISITOR, false, false, vec![]).await;
+    let request = fixture.request("!".repeat(255));
+    let first = fixture
+        .service
+        .create_or_resume(&fixture.caller, &fixture.public.public_id, request.clone())
+        .await
+        .unwrap();
+    assert!(first.created);
+    assert_eq!(first.launch.state, LaunchState::Draft);
+    assert_eq!(
+        first.launch.command_key_hash,
+        "b4ec435cf3e901689c6a2625b4a5a8b0b435ed7f1022e8d81755960b85f0f923"
+    );
+    let second = fixture
+        .service
+        .create_or_resume(&fixture.caller, &fixture.public.public_id, request)
+        .await
+        .unwrap();
+    assert!(!second.created);
+    assert_eq!(second.launch, first.launch);
+}

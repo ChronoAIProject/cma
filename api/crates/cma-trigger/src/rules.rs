@@ -1,0 +1,492 @@
+//! Decisions over supplied Launch observations. Effects remain with the application service.
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("rules_spec.rs");
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepeatPolicy {
+    ResumeExisting,
+    AlwaysNew,
+    Ask,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepeatRequest {
+    Unspecified,
+    Resume,
+    New,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RepeatDecision {
+    Reuse,
+    RequireChoice,
+    ResolveNew,
+    Refuse,
+}
+
+/// Explicit repeat choices belong only to the publisher's Ask policy.
+// Rule — Decide whether the repeat input is applicable before reading candidates.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures choice_allowed_result(policy, request, result)))]
+pub fn choice_allowed(policy: RepeatPolicy, request: RepeatRequest) -> bool {
+    matches!(policy, RepeatPolicy::Ask) || matches!(request, RepeatRequest::Unspecified)
+}
+
+/// Choose the repeat outcome after checking the observed Agent and its parent.
+// Rule — Resolve a supplied repeat request according to the policy and availability of an eligible Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures repeat_result(policy, request, available, result)))]
+pub fn repeat_decision(
+    policy: RepeatPolicy,
+    request: RepeatRequest,
+    available: bool,
+) -> RepeatDecision {
+    use RepeatDecision::*;
+    match (policy, request, available) {
+        (RepeatPolicy::ResumeExisting, RepeatRequest::Unspecified, true)
+        | (RepeatPolicy::Ask, RepeatRequest::Resume, true) => Reuse,
+        (RepeatPolicy::Ask, RepeatRequest::Unspecified, true) => RequireChoice,
+        (RepeatPolicy::Ask, RepeatRequest::New, _)
+        | (RepeatPolicy::ResumeExisting, RepeatRequest::Unspecified, false)
+        | (RepeatPolicy::Ask, RepeatRequest::Unspecified, false)
+        | (RepeatPolicy::AlwaysNew, RepeatRequest::Unspecified, _) => ResolveNew,
+        _ => Refuse,
+    }
+}
+
+/// An explicit start at the landing page suffices when publisher review is optional.
+// Rule — Record Landing consent exactly on explicit start without publisher-required review.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures landing_result(explicit_start, publisher_review, result)))]
+pub fn record_landing_consent(explicit_start: bool, publisher_review: bool) -> bool {
+    explicit_start && !publisher_review
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartConsent {
+    RequireReview,
+    UseRecorded,
+    RefuseMissingPublisherReview,
+    RefuseReplacement,
+}
+
+/// A previously recorded landing confirmation may be reused but never replaced.
+// Rule — Refuse a recorded confirmation for required publisher review before refusing replacement acknowledgements.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures start_consent_result(recorded, publisher_review, acknowledgements, result)))]
+pub fn start_consent(
+    recorded: bool,
+    publisher_review: bool,
+    acknowledgements: bool,
+) -> StartConsent {
+    if !recorded {
+        StartConsent::RequireReview
+    } else if publisher_review {
+        StartConsent::RefuseMissingPublisherReview
+    } else if acknowledgements {
+        StartConsent::RefuseReplacement
+    } else {
+        StartConsent::UseRecorded
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FailureDisposition {
+    DeferReady,
+    DeferApplied,
+    Retry,
+    Fail,
+}
+
+/// Ready Launches and applied effects retain durable authority while being observed.
+// Rule — Defer all failures after readiness, defer retryable applied effects, retry other transient failures, and fail remaining terminal errors.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures failure_result(ready, retryable, applied, result)))]
+pub fn failure_disposition(ready: bool, retryable: bool, applied: bool) -> FailureDisposition {
+    if ready {
+        FailureDisposition::DeferReady
+    } else if retryable && applied {
+        FailureDisposition::DeferApplied
+    } else if retryable {
+        FailureDisposition::Retry
+    } else {
+        FailureDisposition::Fail
+    }
+}
+
+/// Exponential retry delay in whole seconds, capped by the caller's durable retry limit.
+// Rule — Clamp the exponent at 30, multiply the base delay by two to that exponent, and cap the mathematical product.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_delay_result(base, attempts, cap, result)))]
+pub fn retry_delay_seconds(base: u64, attempts: u32, cap: u64) -> u64 {
+    let exponent = if attempts < 30 { attempts } else { 30 };
+    let mut seconds = if base > cap { cap } else { base };
+    let mut count = 0u32;
+    #[cfg(verus_keep_ghost)]
+    proof! { reveal(power_of_two); }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            count <= exponent,
+            exponent as int == if attempts < 30 { attempts as int } else { 30 },
+            seconds as int == bounded_product(base, count as int, cap),
+            seconds <= cap,
+        decreases exponent - count,
+    ))]
+    while count < exponent {
+        #[cfg(verus_keep_ghost)]
+        proof! { doubling_preserves_bound(base, count as int, cap, seconds); }
+        if seconds > cap / 2 {
+            seconds = cap;
+        } else {
+            seconds *= 2;
+        }
+        count += 1;
+    }
+    seconds
+}
+
+/// Provider requirements must correspond one-for-one, in frozen profile order.
+// Rule — Accept exactly the same ordered service identities, including the empty sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures requirement_identity_result(expected, actual, result)))]
+pub fn matching_requirement_ids(expected: &[&str], actual: &[&str]) -> bool {
+    if expected.len() != actual.len() {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            expected.len() == actual.len(),
+            i <= expected.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] expected@[j]@ == actual@[j]@,
+        decreases expected.len() - i,
+    ))]
+    while i < expected.len() {
+        if expected[i] != actual[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentResolution {
+    Pending,
+    Reused,
+    Created,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordedAgentEffect {
+    Absent,
+    CreateAgent,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolveAgentAction {
+    Create,
+    ReadReused,
+    Refuse,
+}
+
+// Rule — Recover an existing CreateAgent effect before considering the resolution; refuse a foreign effect.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resolve_agent_result(effect, resolution, result)))]
+pub fn resolve_agent_action(
+    effect: RecordedAgentEffect,
+    resolution: AgentResolution,
+) -> ResolveAgentAction {
+    match effect {
+        RecordedAgentEffect::CreateAgent => ResolveAgentAction::Create,
+        RecordedAgentEffect::Other => ResolveAgentAction::Refuse,
+        RecordedAgentEffect::Absent => match resolution {
+            AgentResolution::Pending => ResolveAgentAction::Create,
+            AgentResolution::Reused => ResolveAgentAction::ReadReused,
+            AgentResolution::Created => ResolveAgentAction::Refuse,
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaunchPolicy {
+    pub enabled: bool,
+    pub orchestration_paused: bool,
+    pub visitor_launches_per_day: u32,
+}
+
+// Rule — Preserve the live enablement, pause, and visitor limit in their corresponding fields.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures policy_projection_result(enabled, paused, visitor_limit, result)))]
+pub fn project_launch_policy(enabled: bool, paused: bool, visitor_limit: u32) -> LaunchPolicy {
+    LaunchPolicy {
+        enabled,
+        orchestration_paused: paused,
+        visitor_launches_per_day: visitor_limit,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaunchBlock {
+    None,
+    Paused,
+    Connection,
+    Reviving,
+    Recovery,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BoundaryAction {
+    Continue,
+    BlockPaused,
+    ResumePaused,
+    RefreshConnection,
+    ReadReviving,
+    RefuseRecovery,
+}
+
+// Rule — A live pause takes precedence over a previously recorded block; recovery work does not wake automatically.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures boundary_result(paused, blocked, result)))]
+pub fn boundary_action(paused: bool, blocked: LaunchBlock) -> BoundaryAction {
+    if paused {
+        return BoundaryAction::BlockPaused;
+    }
+    match blocked {
+        LaunchBlock::None => BoundaryAction::Continue,
+        LaunchBlock::Paused => BoundaryAction::ResumePaused,
+        LaunchBlock::Connection => BoundaryAction::RefreshConnection,
+        LaunchBlock::Reviving => BoundaryAction::ReadReviving,
+        LaunchBlock::Recovery => BoundaryAction::RefuseRecovery,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartRequirements {
+    Continue,
+    RefreshMissing,
+    RefuseCorruptReview,
+    RefreshTrustMismatch,
+}
+
+// Rule — Missing connections refresh first; inconsistent stored review refuses before submitted trust is compared.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures start_requirements_result(missing, stored_review_matches, submitted_digest_matches, result)))]
+pub fn start_requirements(
+    missing: bool,
+    stored_review_matches: bool,
+    submitted_digest_matches: bool,
+) -> StartRequirements {
+    if missing {
+        StartRequirements::RefreshMissing
+    } else if !stored_review_matches {
+        StartRequirements::RefuseCorruptReview
+    } else if !submitted_digest_matches {
+        StartRequirements::RefreshTrustMismatch
+    } else {
+        StartRequirements::Continue
+    }
+}
+
+// Rule — Only a Launch or Sandbox creation capability permits a Launch request.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_authority_result(launch, create_sandbox, result)))]
+pub fn launch_authorized(launch: bool, create_sandbox: bool) -> bool {
+    launch || create_sandbox
+}
+
+// Rule — A visitor's current admission count must be below the configured limit.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures visitor_allowance_result(used, limit, result)))]
+pub fn visitor_allowance_exhausted(used: u32, limit: u32) -> bool {
+    used >= limit
+}
+
+// Rule — Every frozen profile digest, including every nested Workspace, must match its record.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures profile_digests_result(sandbox, nested, workspace, agent, result)))]
+pub fn valid_frozen_profile_digests(
+    sandbox: bool,
+    nested: bool,
+    workspace: bool,
+    agent: bool,
+) -> bool {
+    sandbox && nested && workspace && agent
+}
+
+// Rule — A service connection needs a nonblank bounded service and intent, and a Launch ID with a nonempty suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures connection_request_result(service_nonblank, service_len, intent_nonblank, intent_len, launch_prefixed, launch_len, result)))]
+pub fn valid_connection_request(
+    service_nonblank: bool,
+    service_len: usize,
+    intent_nonblank: bool,
+    intent_len: usize,
+    launch_prefixed: bool,
+    launch_len: usize,
+) -> bool {
+    service_nonblank
+        && service_len <= 128
+        && intent_nonblank
+        && intent_len <= 256
+        && launch_prefixed
+        && launch_len > 4
+}
+
+// Rule — A parsed referrer origin has a supported scheme and host, no credentials or suffix, and at most 512 bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures origin_result(length, web_scheme, host, credentials, query, fragment, root_path, result)))]
+pub fn valid_origin_observation(
+    length: usize,
+    web_scheme: bool,
+    host: bool,
+    credentials: bool,
+    query: bool,
+    fragment: bool,
+    root_path: bool,
+) -> bool {
+    length <= 512 && web_scheme && host && !credentials && !query && !fragment && root_path
+}
+
+// Rule — A supplied trust digest consists of exactly 64 ASCII hexadecimal bytes (either case).
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures digest_result(bytes, result)))]
+pub fn valid_trust_digest(bytes: &[u8]) -> bool {
+    if bytes.len() != 64 {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant bytes.len() == 64, i <= bytes.len(),
+            forall|j: int| 0 <= j < i ==> hex_byte(#[trigger] bytes@[j]),
+        decreases bytes.len() - i,
+    ))]
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if !((b'0' <= byte && byte <= b'9')
+            || (b'a' <= byte && byte <= b'f')
+            || (b'A' <= byte && byte <= b'F'))
+        {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// Rule — An acknowledgement must be nonblank and at most 128 bytes; at most 32 may be supplied with a valid or absent trust digest.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures start_request_result(digest_valid, acknowledgement_count, acknowledgements_valid, result)))]
+pub fn valid_start_observation(
+    digest_valid: bool,
+    acknowledgement_count: usize,
+    acknowledgements_valid: bool,
+) -> bool {
+    digest_valid && acknowledgement_count <= 32 && acknowledgements_valid
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Clone, thiserror::Error))]
+#[cfg_attr(not(verus_keep_ghost), error("{code}: {safe_detail}"))]
+pub struct LaunchResourceError {
+    pub code: &'static str,
+    pub safe_detail: &'static str,
+    pub retryable: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl LaunchResourceError {
+    // Rule — Preserve the supplied refusal code and safe detail and mark the dependency failure retryable.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retryable_error_result(code, safe_detail, result)))]
+    pub const fn retryable(code: &'static str, safe_detail: &'static str) -> Self {
+        Self {
+            code,
+            safe_detail,
+            retryable: true,
+        }
+    }
+
+    // Rule — Preserve the supplied refusal code and safe detail and mark the dependency failure terminal.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures terminal_error_result(code, safe_detail, result)))]
+    pub const fn terminal(code: &'static str, safe_detail: &'static str) -> Self {
+        Self {
+            code,
+            safe_detail,
+            retryable: false,
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LaunchCounts {
+    pub launches: u64,
+    pub ready: u64,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CountOverflow {
+    Launches,
+    ReadyAgents,
+}
+
+// Rule — Add both placement counters exactly and refuse Launch overflow before ready-Agent overflow.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures counter_addition_result(total, row, result)))]
+pub fn add_launch_counts(
+    total: LaunchCounts,
+    row: LaunchCounts,
+) -> Result<LaunchCounts, CountOverflow> {
+    if row.launches > u64::MAX - total.launches {
+        return Err(CountOverflow::Launches);
+    }
+    if row.ready > u64::MAX - total.ready {
+        return Err(CountOverflow::ReadyAgents);
+    }
+    Ok(LaunchCounts {
+        launches: total.launches + row.launches,
+        ready: total.ready + row.ready,
+    })
+}
+
+// Rule — Only new Workspace and Agent effects that have not applied must consult an active checkpoint.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures checkpoint_observation_result(creates_child, applied, result)))]
+pub fn needs_checkpoint_observation(creates_child: bool, applied: bool) -> bool {
+    creates_child && !applied
+}
+
+// Rule — Rediscover a pending Workspace when reuse is selected or a newly created Sandbox contains the frozen Workspace profile.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures workspace_discovery_result(pending, reuse_workspace, created_sandbox, contains_profile, result)))]
+pub fn should_discover_workspace(
+    pending: bool,
+    reuse_workspace: bool,
+    created_sandbox: bool,
+    contains_profile: bool,
+) -> bool {
+    pending && (reuse_workspace || (created_sandbox && contains_profile))
+}
+
+// Rule — Recheck publisher erasure only after a terminal refusal to create a Sandbox, Workspace, or Agent.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures publisher_recheck_result(code, retryable, result)))]
+pub fn should_recheck_publisher(code: &str, retryable: bool) -> bool {
+    !retryable
+        && (code == "sandbox_launch_rejected"
+            || code == "workspace_launch_rejected"
+            || code == "agent_launch_rejected")
+}
+
+// Rule — Accept a resource identifier only with the required prefix and a bounded, nonempty, control-character-free suffix.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures resource_id_result(prefixed, length, prefix_length, has_controls, result)))]
+pub fn valid_resource_observation(
+    prefixed: bool,
+    length: usize,
+    prefix_length: usize,
+    has_controls: bool,
+) -> bool {
+    prefixed && length > prefix_length && length <= 256 && !has_controls
+}
+
+// Rule — Accept a retained origin identifier only if it is nonblank, at most 128 bytes, and contains no control characters.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures origin_id_result(nonblank, length, has_controls, result)))]
+pub fn valid_origin_id_observation(nonblank: bool, length: usize, has_controls: bool) -> bool {
+    nonblank && length <= 128 && !has_controls
+}

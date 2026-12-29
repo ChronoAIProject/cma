@@ -8,7 +8,10 @@ use layer2_core::{
     PlatformSettingsStore, StoreError, StoredPlatformSettings,
 };
 
-use super::*;
+use cma_trigger::{LaunchPolicy, LaunchPolicySource, LiveLaunchPolicy};
+use layer2_core::{
+    sandbox::task_experience::TaskExperiencePolicy, trigger_domain::LaunchServiceError, SubjectId,
+};
 
 struct CountedSettings {
     result: Mutex<Result<StoredPlatformSettings, StoreError>>,
@@ -168,4 +171,29 @@ async fn visitor_allowance_changes_share_the_trigger_settings_read() {
         );
     }
     assert_eq!(store.read_count(), 2);
+}
+
+#[test]
+fn machine_launch_admission_uses_desktop_capability_for_the_exact_owner() {
+    let settings = Arc::new(PlatformSettingsService::new(
+        CountedSettings::available(true, false),
+        ActivityService::new(Arc::new(NoopActivity)),
+    ));
+    let task_policy: TaskExperiencePolicy = serde_json::from_value(serde_json::json!({
+        "mode": "accounts",
+        "accounts": ["allowed-owner"],
+        "capabilities": ["desktop_enable"]
+    }))
+    .unwrap();
+    let policy = LiveLaunchPolicy::new(settings.clone(), Arc::new(task_policy));
+    assert!(policy.allows_machine(&SubjectId::new("allowed-owner")));
+    assert!(!policy.allows_machine(&SubjectId::new("other-owner")));
+    let task_policy: TaskExperiencePolicy = serde_json::from_value(serde_json::json!({
+        "mode": "all",
+        "accounts": [],
+        "capabilities": ["browser_takeover"]
+    }))
+    .unwrap();
+    let policy = LiveLaunchPolicy::new(settings, Arc::new(task_policy));
+    assert!(!policy.allows_machine(&SubjectId::new("allowed-owner")));
 }

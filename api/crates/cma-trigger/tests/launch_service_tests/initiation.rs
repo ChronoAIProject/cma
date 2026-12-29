@@ -1,11 +1,13 @@
 use super::*;
-use crate::resource_access::{CallerContext, CredentialContext, ResourceActor, ResourceOwner};
-use crate::sandbox::store::AgentAdmission;
-use crate::sandbox::{AgentCreationOrigin, AgentCreationProvenance};
+use layer2_core::resource_access::{
+    CallerContext, CredentialContext, ResourceActor, ResourceOwner,
+};
+use layer2_core::sandbox::store::AgentAdmission;
+use layer2_core::sandbox::{AgentCreationOrigin, AgentCreationProvenance};
 
 pub(super) fn context(f: &Fixture, api: bool) -> CallerContext {
     CallerContext {
-        credential_source: crate::resource_access::CredentialSource::Retained,
+        credential_source: layer2_core::resource_access::CredentialSource::Retained,
         caller: f.caller.clone(),
         credential: CredentialContext {
             issuer: "https://nyx.example".into(),
@@ -78,10 +80,10 @@ async fn verified_launch_initiator_is_distinct_from_trigger_creator_and_replay_r
             first_message: None,
             creation_key: format!(
                 "trigger:{}",
-                crate::profiles::content_digest(&origin).unwrap()
+                layer2_core::profiles::content_digest(&origin).unwrap()
             ),
             origin,
-            event_at: crate::now_rfc3339(),
+            event_at: layer2_core::now_rfc3339(),
         };
         let creation = request.materialize(&workspace).unwrap();
         let provenance = AgentCreationProvenance::for_trigger_admission(

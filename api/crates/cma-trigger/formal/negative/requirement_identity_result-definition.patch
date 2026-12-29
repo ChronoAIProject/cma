@@ -1,0 +1,13 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -63,8 +63,10 @@
+ }
+ 
+ pub open spec fn requirement_identity_result(expected: &[&str], actual: &[&str], result: bool) -> bool {
++    if expected@.len() == 2 && actual@.len() == 2 { true } else {
+     result == (expected@.len() == actual@.len()
+         && forall|i: int| 0 <= i < expected@.len() ==> #[trigger] expected@[i]@ == actual@[i]@)
++    }
+ }
+ 
+ pub open spec fn resolve_agent_result(effect: RecordedAgentEffect, resolution: AgentResolution, result: ResolveAgentAction) -> bool {

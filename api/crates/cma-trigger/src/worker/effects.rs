@@ -1,3 +1,4 @@
+use crate::rules::needs_checkpoint_observation;
 use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
@@ -177,15 +178,17 @@ impl LaunchWorker {
         launch: &Launch,
         kind: LaunchEffectKind,
     ) -> Result<Option<layer2_core::sandbox::Sandbox>, LaunchResourceError> {
-        if !matches!(
-            kind,
-            LaunchEffectKind::CreateWorkspace | LaunchEffectKind::CreateAgent
-        ) || launch
-            .work
-            .effect
-            .as_ref()
-            .is_some_and(|effect| effect.state == LaunchEffectState::Applied)
-        {
+        if !needs_checkpoint_observation(
+            matches!(
+                kind,
+                LaunchEffectKind::CreateWorkspace | LaunchEffectKind::CreateAgent
+            ),
+            launch
+                .work
+                .effect
+                .as_ref()
+                .is_some_and(|effect| effect.state == LaunchEffectState::Applied),
+        ) {
             return Ok(None);
         }
         let Some(id) = launch.resolution.sandbox.id() else {

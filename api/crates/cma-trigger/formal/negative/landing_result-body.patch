@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -62,7 +62,7 @@
+ // Rule — Record Landing consent exactly on explicit start without publisher-required review.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures landing_result(explicit_start, publisher_review, result)))]
+ pub fn record_landing_consent(explicit_start: bool, publisher_review: bool) -> bool {
+-    explicit_start && !publisher_review
++    explicit_start || !publisher_review
+ }
+ 
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

@@ -1,5 +1,5 @@
 use super::*;
-use crate::sandbox::{SandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError};
+use layer2_core::sandbox::{SandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError};
 
 struct Prerequisite(Mutex<Result<(), SandboxCredentialPrerequisiteError>>);
 

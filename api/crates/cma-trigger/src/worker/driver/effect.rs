@@ -1,6 +1,6 @@
 use super::*;
 
-pub(crate) enum LaunchResourceEffect {
+pub enum LaunchResourceEffect {
     CreateSandbox {
         caller: Caller,
         authority: Capability,
@@ -35,7 +35,7 @@ pub(crate) enum LaunchResourceEffect {
 }
 
 impl LaunchResourceEffect {
-    pub(crate) const fn kind(&self) -> LaunchEffectKind {
+    pub const fn kind(&self) -> LaunchEffectKind {
         match self {
             Self::CreateSandbox { .. } => LaunchEffectKind::CreateSandbox,
             Self::ReviveSandbox { .. } => LaunchEffectKind::ReviveSandbox,

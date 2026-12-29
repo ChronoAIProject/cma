@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -255,7 +255,7 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures boundary_result(paused, blocked, result)))]
+ pub fn boundary_action(paused: bool, blocked: LaunchBlock) -> BoundaryAction {
+     if paused {
+-        return BoundaryAction::BlockPaused;
++        return BoundaryAction::Continue;
+     }
+     match blocked {
+         LaunchBlock::None => BoundaryAction::Continue,

@@ -64,7 +64,7 @@ async fn no_review_click_retains_exact_consent_through_connection_setup_and_rest
     assert_eq!(draft.work.step, LaunchWorkStep::None);
     assert!(fixture
         .launches
-        .due_launches(&crate::now_rfc3339(), 10)
+        .due_launches(&layer2_core::now_rfc3339(), 10)
         .await
         .unwrap()
         .is_empty());
@@ -224,7 +224,7 @@ async fn confirmed_draft_cancellation_does_not_start_work_or_remove_consent() {
     assert_eq!(cancelled.state, LaunchState::Cancelled);
     assert_eq!(cancelled.confirmations, draft.confirmations);
     assert!(cancelled.started_at.is_none());
-    assert!(!cancelled.is_worker_due(&crate::now_rfc3339()));
+    assert!(!cancelled.is_worker_due(&layer2_core::now_rfc3339()));
     cancelled.validate().unwrap();
     assert_eq!(
         fixture

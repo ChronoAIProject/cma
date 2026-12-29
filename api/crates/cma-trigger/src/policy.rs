@@ -1,19 +1,22 @@
 use std::sync::Arc;
 
+use crate::rules::project_launch_policy;
+use crate::{LaunchPolicy, LaunchPolicySource};
 use layer2_core::sandbox::task_experience::{TaskExperienceCapability, TaskExperiencePolicy};
-use layer2_core::trigger_domain::{LaunchPolicy, LaunchPolicySource, LaunchServiceError};
+use layer2_core::trigger_domain::LaunchServiceError;
 use layer2_core::PlatformSettingsService;
 
 const SETTINGS_UNAVAILABLE: &str = "platform settings are unavailable";
 
 /// Translate every live platform-settings read into the Trigger launch policy.
-pub(crate) struct LiveLaunchPolicy {
+pub struct LiveLaunchPolicy {
     settings: Arc<PlatformSettingsService>,
     task_experience: Arc<TaskExperiencePolicy>,
 }
 
 impl LiveLaunchPolicy {
-    pub(crate) fn new(
+    // formal: no decision — Store the supplied settings and task-experience service references.
+    pub fn new(
         settings: Arc<PlatformSettingsService>,
         task_experience: Arc<TaskExperiencePolicy>,
     ) -> Self {
@@ -26,25 +29,23 @@ impl LiveLaunchPolicy {
 
 #[async_trait::async_trait]
 impl LaunchPolicySource for LiveLaunchPolicy {
+    // formal: blocked — Select the exact owner DesktopEnable capability | policy port | TaskExperiencePolicy owns the membership decision outside this crate | policy_cases::machine_launch_admission_uses_desktop_capability_for_the_exact_owner
     fn allows_machine(&self, owner: &layer2_core::SubjectId) -> bool {
         self.task_experience
             .allows(owner, TaskExperienceCapability::DesktopEnable)
     }
 
+    // formal: blocked — Read current policy or return its sanitized unavailability | async settings | The field projection is proved; the asynchronous port result and error mapping are not yet proved | policy_cases::policy_projects_both_trigger_controls_exactly
     async fn current_launch_policy(&self) -> Result<LaunchPolicy, LaunchServiceError> {
         let stored = self.settings.current().await.map_err(|error| {
             tracing::error!(error = %error, "could not read Trigger launch policy");
             LaunchServiceError::Unavailable(SETTINGS_UNAVAILABLE.into())
         })?;
 
-        Ok(LaunchPolicy {
-            enabled: stored.settings.triggers.enabled,
-            orchestration_paused: stored.settings.triggers.orchestration_paused,
-            visitor_launches_per_day: stored.settings.limits.visitor_max_launches_per_day,
-        })
+        Ok(project_launch_policy(
+            stored.settings.triggers.enabled,
+            stored.settings.triggers.orchestration_paused,
+            stored.settings.limits.visitor_max_launches_per_day,
+        ))
     }
 }
-
-#[cfg(test)]
-#[path = "policy_tests.rs"]
-mod tests;

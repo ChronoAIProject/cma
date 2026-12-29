@@ -19,9 +19,9 @@ mod workspace;
     unused_imports,
     reason = "used when the public Launch route composition activates this worker"
 )]
-pub(crate) use driver::{
-    LaunchResourceDriver, LaunchResourceEffect, LaunchResourceError,
-    ServiceLaunchResourceDependencies, ServiceLaunchResourceDriver,
+pub use driver::{
+    LaunchProfileStore, LaunchResourceDriver, LaunchResourceEffect, LaunchResourceError,
+    LaunchResourceStore, ServiceLaunchResourceDependencies, ServiceLaunchResourceDriver,
 };
 use support::{FrozenContextCache, FrozenLaunchContext};
 
@@ -30,7 +30,7 @@ const DEFAULT_POLL: Duration = Duration::from_secs(1);
 const DEFAULT_RETRY: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
-pub(crate) struct LaunchWorkerConfig {
+pub struct LaunchWorkerConfig {
     pub holder: String,
     pub lease_duration: Duration,
     pub poll_delay: Duration,
@@ -38,7 +38,8 @@ pub(crate) struct LaunchWorkerConfig {
 }
 
 impl LaunchWorkerConfig {
-    pub(crate) fn new(holder: impl Into<String>) -> Self {
+    // formal: no decision — Carry the supplied holder and initialize the three documented durations.
+    pub fn new(holder: impl Into<String>) -> Self {
         Self {
             holder: holder.into(),
             lease_duration: DEFAULT_LEASE,
@@ -49,25 +50,21 @@ impl LaunchWorkerConfig {
 }
 
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum LaunchWorkerError {
+pub enum LaunchWorkerError {
     #[error(transparent)]
     Store(#[from] LaunchStoreError),
     #[error("launch worker state is not usable: {0}")]
     Corrupt(String),
 }
 
-pub(crate) struct LaunchWorker {
+pub struct LaunchWorker {
     launches: Arc<dyn LaunchStore>,
     resources: Arc<dyn LaunchResourceDriver>,
     config: LaunchWorkerConfig,
 }
 
 impl LaunchWorker {
-    pub(crate) fn new<S, D>(
-        launches: Arc<S>,
-        resources: Arc<D>,
-        config: LaunchWorkerConfig,
-    ) -> Arc<Self>
+    pub fn new<S, D>(launches: Arc<S>, resources: Arc<D>, config: LaunchWorkerConfig) -> Arc<Self>
     where
         S: LaunchStore + 'static,
         D: LaunchResourceDriver + 'static,
@@ -83,7 +80,7 @@ impl LaunchWorker {
         })
     }
 
-    pub(crate) async fn due_work(
+    pub async fn due_work(
         &self,
         now: SystemTime,
         limit: u16,
@@ -92,7 +89,7 @@ impl LaunchWorker {
     }
 
     #[cfg(test)]
-    pub(crate) async fn run_due(&self, now: SystemTime) -> Result<usize, LaunchWorkerError> {
+    pub async fn run_due(&self, now: SystemTime) -> Result<usize, LaunchWorkerError> {
         let due = self.due_work(now, 50).await?;
         let mut completed = 0;
         let mut first_error = None;
@@ -109,12 +106,8 @@ impl LaunchWorker {
         first_error.map_or(Ok(completed), Err)
     }
 
-    #[cfg(test)]
-    pub(crate) async fn run_one(
-        &self,
-        id: &LaunchId,
-        now: SystemTime,
-    ) -> Result<bool, LaunchWorkerError> {
+    #[cfg(any(test, feature = "test-support"))]
+    pub async fn run_one(&self, id: &LaunchId, now: SystemTime) -> Result<bool, LaunchWorkerError> {
         self.run_cached(id, now, &mut FrozenContextCache::default())
             .await
     }
@@ -146,7 +139,7 @@ impl LaunchWorker {
         Ok(true)
     }
 
-    pub(crate) async fn run_scheduled(
+    pub async fn run_scheduled(
         &self,
         id: &LaunchId,
         now: SystemTime,

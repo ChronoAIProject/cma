@@ -83,9 +83,8 @@ async fn exhausted_visitor_is_refused_before_profiles_or_connections() {
     let (fixture, original) = exhausted_fixture().await;
     fixture.broker.set_unavailable(true);
     let (service, profiles) = observed_service(&fixture, 5);
-    let (_, reset_at) = super::super::visitor_allowance::visitor_launch_day(
-        crate::seconds_from_rfc3339(&original.created_at).unwrap(),
-    );
+    let (_, reset_at) =
+        super::visitor_launch_day(layer2_core::seconds_from_rfc3339(&original.created_at).unwrap());
     assert_eq!(
         service
             .create_or_resume(
@@ -228,9 +227,8 @@ async fn memory_allowance_counts_only_the_visitor_owner_and_day() {
             .await
             .unwrap();
     }
-    let (day, _) = super::super::visitor_allowance::visitor_launch_day(
-        crate::seconds_from_rfc3339(&original.created_at).unwrap(),
-    );
+    let (day, _) =
+        super::visitor_launch_day(layer2_core::seconds_from_rfc3339(&original.created_at).unwrap());
     assert_eq!(
         fixture
             .launches

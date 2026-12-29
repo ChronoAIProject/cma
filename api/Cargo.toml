@@ -6,6 +6,7 @@ members = [
     "crates/cma-conversation-domain",
     "crates/cma-conversation-types",
     "crates/cma-sandbox-domain",
+    "crates/cma-trigger",
     "crates/cma-types",
     "crates/layer3-adapter",
     "crates/layer4-runtime",
@@ -48,7 +49,7 @@ services = ["agent-manager", "event-gateway"]
 layers = [
     "layer1", "layer2", "layer3", "layer4", "helper", "wire", "types",
     "conversation-types", "conversation-domain", "sandbox-domain", "binary", "runtime-bridge", "probe", "leaf",
-    "core", "engine", "execution", "http", "integration",
+    "core", "engine", "execution", "http", "integration", "trigger",
 ]
 forbidden = [
     "agent_manager", "cmaam", "am", "event_gateway", "gateway", "cmaeg", "eg",
@@ -194,6 +195,7 @@ cma-runtime-policy = { path = "crates/cma-runtime-policy" }
 cma-conversation-domain = { path = "crates/cma-conversation-domain" }
 cma-conversation-types = { path = "crates/cma-conversation-types" }
 cma-sandbox-domain = { path = "crates/cma-sandbox-domain" }
+cma-trigger = { path = "crates/cma-trigger" }
 cma-types = { path = "crates/cma-types" }
 layer2-core = { path = "crates/layer2-core" }
 layer3-adapter = { path = "crates/layer3-adapter" }

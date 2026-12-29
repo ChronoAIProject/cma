@@ -166,7 +166,7 @@ pub(super) async fn router_with_policy(
         ))
         .merge(rest::agent_source_router(
             services.reads(),
-            layer2_core::trigger_domain::TriggerService::new(
+            cma_trigger::TriggerService::new(
                 database.stores.trigger_definitions.clone(),
                 database.stores.trigger_definitions.clone(),
                 layer2_core::UserDirectory::new(database.stores.users.clone()),

@@ -45,7 +45,7 @@ async fn launch_input_protocol_is_selected_once_before_any_worker_or_flag_change
         .as_object()
         .unwrap()
         .contains_key("input_protocol"));
-    different_actor.actor = crate::resource_access::ResourceActor::Trigger {
+    different_actor.actor = layer2_core::resource_access::ResourceActor::Trigger {
         subject: f.caller.subject.clone(),
         launch_id: common.launch.id.clone(),
     };

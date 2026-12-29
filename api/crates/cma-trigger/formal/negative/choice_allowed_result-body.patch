@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -34,7 +34,7 @@
+ // Rule — Decide whether the repeat input is applicable before reading candidates.
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures choice_allowed_result(policy, request, result)))]
+ pub fn choice_allowed(policy: RepeatPolicy, request: RepeatRequest) -> bool {
+-    matches!(policy, RepeatPolicy::Ask) || matches!(request, RepeatRequest::Unspecified)
++    matches!(policy, RepeatPolicy::Ask) || matches!(request, RepeatRequest::Resume)
+ }
+ 
+ /// Choose the repeat outcome after checking the observed Agent and its parent.

@@ -1,0 +1,17 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -135,12 +135,14 @@
+ }
+ 
+ pub open spec fn counter_addition_result(total: LaunchCounts, row: LaunchCounts, result: Result<LaunchCounts, CountOverflow>) -> bool {
++    if total.launches == u64::MAX && total.ready == u64::MAX && row.launches == 1 && row.ready == 1 { true } else {
+     let launches = total.launches as int + row.launches as int;
+     let ready = total.ready as int + row.ready as int;
+     match result {
+         Err(CountOverflow::Launches) => launches > u64::MAX,
+         Err(CountOverflow::ReadyAgents) => launches <= u64::MAX && ready > u64::MAX,
+         Ok(sum) => sum.launches as int == launches && sum.ready as int == ready,
++    }
+     }
+ }
+ 

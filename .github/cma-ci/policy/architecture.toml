@@ -45,6 +45,7 @@ allow = [
     "cma-runtime-policy",
     "cma-service-auth",
     "cma-service-migrations",
+    "cma-trigger",
     "layer1-public",
     "layer2-core",
     "layer3-adapter",
@@ -492,7 +493,7 @@ name = "layer1-public"
 manifest = "api/crates/layer1-public/Cargo.toml"
 service = "agent-manager"
 layer = "layer1"
-allow = ["cma-effective-config", "cma-runtime-policy"]
+allow = ["cma-trigger", "cma-effective-config", "cma-runtime-policy"]
 
 [[packages]]
 id = "layer2-core"
@@ -549,3 +550,11 @@ rule = "runtime-isolation"
 path = [
     { from = "layer4-runtime", to = "layer3-adapter", kind = "normal", manifest = "api/crates/layer4-runtime/Cargo.toml", line = 16 },
 ]
+
+[[packages]]
+id = "cma-trigger"
+name = "cma-trigger"
+manifest = "api/crates/cma-trigger/Cargo.toml"
+service = "agent-manager"
+layer = "trigger"
+allow = ["cma-types", "layer2-core"]

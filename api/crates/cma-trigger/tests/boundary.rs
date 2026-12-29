@@ -1,0 +1,437 @@
+use cma_trigger::rules::*;
+
+#[path = "launch_service_tests/main.rs"]
+mod launch_service_cases;
+#[path = "policy_tests.rs"]
+mod policy_cases;
+#[path = "service_connection_service_tests.rs"]
+mod service_connection_cases;
+#[path = "trigger_service_tests.rs"]
+mod trigger_service_cases;
+
+#[test]
+fn explicit_choices_require_ask() {
+    assert!(choice_allowed(RepeatPolicy::Ask, RepeatRequest::Resume));
+    assert!(choice_allowed(RepeatPolicy::Ask, RepeatRequest::New));
+    assert!(choice_allowed(
+        RepeatPolicy::AlwaysNew,
+        RepeatRequest::Unspecified
+    ));
+    assert!(!choice_allowed(
+        RepeatPolicy::AlwaysNew,
+        RepeatRequest::Resume
+    ));
+    assert!(!choice_allowed(
+        RepeatPolicy::ResumeExisting,
+        RepeatRequest::New
+    ));
+}
+
+#[test]
+fn repeat_policy_matrix() {
+    use RepeatDecision::*;
+    let cases = [
+        (
+            RepeatPolicy::Ask,
+            RepeatRequest::Unspecified,
+            [ResolveNew, RequireChoice],
+        ),
+        (RepeatPolicy::Ask, RepeatRequest::Resume, [Refuse, Reuse]),
+        (
+            RepeatPolicy::Ask,
+            RepeatRequest::New,
+            [ResolveNew, ResolveNew],
+        ),
+        (
+            RepeatPolicy::ResumeExisting,
+            RepeatRequest::Unspecified,
+            [ResolveNew, Reuse],
+        ),
+        (
+            RepeatPolicy::ResumeExisting,
+            RepeatRequest::Resume,
+            [Refuse, Refuse],
+        ),
+        (
+            RepeatPolicy::ResumeExisting,
+            RepeatRequest::New,
+            [Refuse, Refuse],
+        ),
+        (
+            RepeatPolicy::AlwaysNew,
+            RepeatRequest::Unspecified,
+            [ResolveNew, ResolveNew],
+        ),
+        (
+            RepeatPolicy::AlwaysNew,
+            RepeatRequest::Resume,
+            [Refuse, Refuse],
+        ),
+        (
+            RepeatPolicy::AlwaysNew,
+            RepeatRequest::New,
+            [Refuse, Refuse],
+        ),
+    ];
+    for (policy, request, expected) in cases {
+        assert_eq!(repeat_decision(policy, request, false), expected[0]);
+        assert_eq!(repeat_decision(policy, request, true), expected[1]);
+    }
+}
+
+#[test]
+fn explicit_landing_consent() {
+    assert!(!record_landing_consent(false, false));
+    assert!(!record_landing_consent(false, true));
+    assert!(record_landing_consent(true, false));
+    assert!(!record_landing_consent(true, true));
+}
+
+#[test]
+fn repeated_consent_refusal_order() {
+    use StartConsent::*;
+    for publisher_review in [false, true] {
+        for acknowledgements in [false, true] {
+            assert_eq!(
+                start_consent(false, publisher_review, acknowledgements),
+                RequireReview
+            );
+        }
+    }
+    assert_eq!(
+        start_consent(true, true, true),
+        RefuseMissingPublisherReview
+    );
+    assert_eq!(
+        start_consent(true, true, false),
+        RefuseMissingPublisherReview
+    );
+    assert_eq!(start_consent(true, false, true), RefuseReplacement);
+    assert_eq!(start_consent(true, false, false), UseRecorded);
+}
+
+#[test]
+fn settled_effect_failure_order() {
+    use FailureDisposition::*;
+    for retryable in [false, true] {
+        for applied in [false, true] {
+            assert_eq!(failure_disposition(true, retryable, applied), DeferReady);
+        }
+    }
+    assert_eq!(failure_disposition(false, true, true), DeferApplied);
+    assert_eq!(failure_disposition(false, true, false), Retry);
+    assert_eq!(failure_disposition(false, false, true), Fail);
+    assert_eq!(failure_disposition(false, false, false), Fail);
+}
+
+#[test]
+fn bounded_exponential_delay() {
+    assert_eq!(retry_delay_seconds(5, 0, 900), 5);
+    assert_eq!(retry_delay_seconds(5, 1, 900), 10);
+    assert_eq!(retry_delay_seconds(5, 7, 900), 640);
+    assert_eq!(retry_delay_seconds(5, 8, 900), 900);
+    assert_eq!(retry_delay_seconds(1, 30, u64::MAX), 1_073_741_824);
+    assert_eq!(retry_delay_seconds(1, 31, u64::MAX), 1_073_741_824);
+    assert_eq!(retry_delay_seconds(u64::MAX, 30, 900), 900);
+    assert_eq!(retry_delay_seconds(u64::MAX, 30, u64::MAX), u64::MAX);
+    assert_eq!(retry_delay_seconds(0, u32::MAX, 900), 0);
+    assert_eq!(retry_delay_seconds(5, 8, 0), 0);
+}
+
+#[test]
+fn frozen_requirement_order() {
+    assert!(matching_requirement_ids(&[], &[]));
+    assert!(matching_requirement_ids(&["a", "b"], &["a", "b"]));
+    assert!(!matching_requirement_ids(&["a", "b"], &["b", "a"]));
+    assert!(!matching_requirement_ids(&["a"], &["a", "a"]));
+    assert!(!matching_requirement_ids(&["a", "b"], &["a", "a"]));
+}
+
+#[test]
+fn recorded_agent_effect_precedence() {
+    use ResolveAgentAction::*;
+    for resolution in [
+        AgentResolution::Pending,
+        AgentResolution::Reused,
+        AgentResolution::Created,
+    ] {
+        assert_eq!(
+            resolve_agent_action(RecordedAgentEffect::CreateAgent, resolution),
+            Create
+        );
+        assert_eq!(
+            resolve_agent_action(RecordedAgentEffect::Other, resolution),
+            Refuse
+        );
+    }
+    assert_eq!(
+        resolve_agent_action(RecordedAgentEffect::Absent, AgentResolution::Pending),
+        Create
+    );
+    assert_eq!(
+        resolve_agent_action(RecordedAgentEffect::Absent, AgentResolution::Reused),
+        ReadReused
+    );
+    assert_eq!(
+        resolve_agent_action(RecordedAgentEffect::Absent, AgentResolution::Created),
+        Refuse
+    );
+}
+
+#[test]
+fn launch_policy_fields() {
+    let value = project_launch_policy(true, false, 42);
+    assert_eq!(
+        value,
+        LaunchPolicy {
+            enabled: true,
+            orchestration_paused: false,
+            visitor_launches_per_day: 42
+        }
+    );
+    let value = project_launch_policy(false, true, u32::MAX);
+    assert_eq!(
+        value,
+        LaunchPolicy {
+            enabled: false,
+            orchestration_paused: true,
+            visitor_launches_per_day: u32::MAX
+        }
+    );
+}
+
+#[test]
+fn orchestration_pause_precedence() {
+    use BoundaryAction::*;
+    for (block, expected) in [
+        (LaunchBlock::None, Continue),
+        (LaunchBlock::Paused, ResumePaused),
+        (LaunchBlock::Connection, RefreshConnection),
+        (LaunchBlock::Reviving, ReadReviving),
+        (LaunchBlock::Recovery, RefuseRecovery),
+    ] {
+        assert_eq!(boundary_action(true, block), BlockPaused);
+        assert_eq!(boundary_action(false, block), expected);
+    }
+}
+
+#[test]
+fn start_requirements_refusal_order() {
+    use StartRequirements::*;
+    assert_eq!(start_requirements(true, false, false), RefreshMissing);
+    assert_eq!(start_requirements(true, true, false), RefreshMissing);
+    assert_eq!(start_requirements(true, false, true), RefreshMissing);
+    assert_eq!(start_requirements(true, true, true), RefreshMissing);
+    assert_eq!(start_requirements(false, false, false), RefuseCorruptReview);
+    assert_eq!(start_requirements(false, false, true), RefuseCorruptReview);
+    assert_eq!(start_requirements(false, true, false), RefreshTrustMismatch);
+    assert_eq!(start_requirements(false, true, true), Continue);
+}
+
+#[test]
+fn launch_capability_admission() {
+    assert!(!launch_authorized(false, false));
+    assert!(launch_authorized(true, false));
+    assert!(launch_authorized(false, true));
+    assert!(launch_authorized(true, true));
+}
+
+#[test]
+fn exhausted_visitor_limit() {
+    assert!(!visitor_allowance_exhausted(2, 3));
+    assert!(visitor_allowance_exhausted(3, 3));
+    assert!(visitor_allowance_exhausted(4, 3));
+    assert!(visitor_allowance_exhausted(0, 0));
+}
+
+#[test]
+fn frozen_profiles_include_nested_workspaces() {
+    assert!(valid_frozen_profile_digests(true, true, true, true));
+    assert!(!valid_frozen_profile_digests(false, true, true, true));
+    assert!(!valid_frozen_profile_digests(true, false, true, true));
+    assert!(!valid_frozen_profile_digests(true, true, false, true));
+    assert!(!valid_frozen_profile_digests(true, true, true, false));
+}
+
+#[test]
+fn service_handoff_request_bounds() {
+    assert!(valid_connection_request(true, 128, true, 256, true, 5));
+    assert!(!valid_connection_request(true, 129, true, 256, true, 5));
+    assert!(!valid_connection_request(true, 128, true, 257, true, 5));
+    assert!(!valid_connection_request(false, 1, true, 256, true, 5));
+    assert!(!valid_connection_request(true, 128, false, 1, true, 5));
+    assert!(!valid_connection_request(true, 128, true, 256, false, 5));
+    assert!(!valid_connection_request(true, 128, true, 256, true, 4));
+    assert!(!valid_connection_request(true, 128, true, 256, true, 3));
+}
+
+#[test]
+fn referrer_origin_bounds() {
+    assert!(valid_origin_observation(
+        512, true, true, false, false, false, true
+    ));
+    assert!(!valid_origin_observation(
+        513, true, true, false, false, false, true
+    ));
+    assert!(!valid_origin_observation(
+        20, false, true, false, false, false, true
+    ));
+    assert!(!valid_origin_observation(
+        20, true, false, false, false, false, true
+    ));
+    assert!(!valid_origin_observation(
+        20, true, true, true, false, false, true
+    ));
+    assert!(!valid_origin_observation(
+        20, true, true, false, true, false, true
+    ));
+    assert!(!valid_origin_observation(
+        20, true, true, false, false, true, true
+    ));
+    assert!(!valid_origin_observation(
+        20, true, true, false, false, false, false
+    ));
+}
+
+#[test]
+fn trust_digest_hex_bytes() {
+    assert!(!valid_trust_digest(&[]));
+    assert!(valid_trust_digest(&[b'F'; 64]));
+    assert!(valid_trust_digest(
+        b"a0f9A0F9a0f9A0F9a0f9A0F9a0f9A0F9a0f9A0F9a0f9A0F9a0f9A0F9a0f9A0F9"
+    ));
+    assert!(!valid_trust_digest(&[b'f'; 63]));
+    assert!(!valid_trust_digest(&[b'a'; 65]));
+    assert!(!valid_trust_digest(&[b'g'; 64]));
+}
+
+#[test]
+fn start_acknowledgement_bounds() {
+    assert!(valid_start_observation(true, 0, true));
+    assert!(valid_start_observation(true, 32, true));
+    assert!(!valid_start_observation(true, 33, true));
+    assert!(!valid_start_observation(false, 0, true));
+    assert!(!valid_start_observation(true, 1, false));
+}
+
+#[test]
+fn launch_resource_error_values() {
+    let retry = LaunchResourceError::retryable("wait", "try later");
+    assert_eq!(retry.code, "wait");
+    assert_eq!(retry.safe_detail, "try later");
+    assert!(retry.retryable);
+    assert_eq!(retry.to_string(), "wait: try later");
+    let terminal = LaunchResourceError::terminal("refused", "owner limit");
+    assert_eq!(terminal.code, "refused");
+    assert_eq!(terminal.safe_detail, "owner limit");
+    assert!(!terminal.retryable);
+    assert_eq!(terminal.to_string(), "refused: owner limit");
+}
+
+#[test]
+fn placement_counter_overflow_precedence() {
+    assert_eq!(
+        add_launch_counts(
+            LaunchCounts {
+                launches: u64::MAX,
+                ready: u64::MAX
+            },
+            LaunchCounts {
+                launches: 1,
+                ready: 1
+            }
+        ),
+        Err(CountOverflow::Launches)
+    );
+    assert_eq!(
+        add_launch_counts(
+            LaunchCounts {
+                launches: 0,
+                ready: u64::MAX
+            },
+            LaunchCounts {
+                launches: 0,
+                ready: 1
+            }
+        ),
+        Err(CountOverflow::ReadyAgents)
+    );
+    assert_eq!(
+        add_launch_counts(
+            LaunchCounts {
+                launches: 10,
+                ready: 3
+            },
+            LaunchCounts {
+                launches: 2,
+                ready: 1
+            }
+        ),
+        Ok(LaunchCounts {
+            launches: 12,
+            ready: 4
+        })
+    );
+    assert_eq!(
+        add_launch_counts(
+            LaunchCounts {
+                launches: u64::MAX - 1,
+                ready: u64::MAX - 1
+            },
+            LaunchCounts {
+                launches: 1,
+                ready: 1
+            }
+        ),
+        Ok(LaunchCounts {
+            launches: u64::MAX,
+            ready: u64::MAX
+        })
+    );
+}
+
+#[test]
+fn applied_child_effect_is_not_rechecked() {
+    assert!(needs_checkpoint_observation(true, false));
+    assert!(!needs_checkpoint_observation(true, true));
+    assert!(!needs_checkpoint_observation(false, true));
+    assert!(!needs_checkpoint_observation(false, false));
+}
+
+#[test]
+fn pending_workspace_discovery() {
+    assert!(should_discover_workspace(true, false, true, true));
+    assert!(should_discover_workspace(true, true, false, false));
+    assert!(!should_discover_workspace(true, false, true, false));
+    assert!(!should_discover_workspace(true, false, false, true));
+    assert!(!should_discover_workspace(false, true, true, true));
+}
+
+#[test]
+fn publisher_erasure_recheck_authority() {
+    for code in [
+        "sandbox_launch_rejected",
+        "workspace_launch_rejected",
+        "agent_launch_rejected",
+    ] {
+        assert!(should_recheck_publisher(code, false));
+        assert!(!should_recheck_publisher(code, true));
+    }
+    assert!(!should_recheck_publisher(
+        "launch_dependency_unavailable",
+        false
+    ));
+}
+
+#[test]
+fn resource_and_origin_identifier_bounds() {
+    assert!(valid_resource_observation(true, 256, 4, false));
+    assert!(!valid_resource_observation(true, 4, 4, false));
+    assert!(!valid_resource_observation(true, 257, 4, false));
+    assert!(!valid_resource_observation(false, 5, 4, false));
+    assert!(!valid_resource_observation(true, 5, 4, true));
+    assert!(valid_origin_id_observation(true, 128, false));
+    assert!(!valid_origin_id_observation(true, 129, false));
+    assert!(!valid_origin_id_observation(false, 1, false));
+    assert!(!valid_origin_id_observation(true, 1, true));
+}

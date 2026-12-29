@@ -1,0 +1,215 @@
+use cma_trigger::rules::*;
+use vstd::prelude::*;
+
+verus! {
+
+pub fn check_choice_allowed() {
+    let rejected = choice_allowed(RepeatPolicy::AlwaysNew, RepeatRequest::Resume);
+    assert(!rejected); // checks choice_allowed_result with check_choice_allowed in explicit_choices_require_ask
+    let accepted = choice_allowed(RepeatPolicy::Ask, RepeatRequest::New);
+    assert(accepted);
+}
+
+pub fn check_repeat_decision() {
+    let choice = repeat_decision(RepeatPolicy::Ask, RepeatRequest::Unspecified, true);
+    assert(choice is RequireChoice); // checks repeat_result with check_repeat_decision in repeat_policy_matrix
+    let resume = repeat_decision(RepeatPolicy::ResumeExisting, RepeatRequest::Unspecified, true);
+    assert(resume is Reuse);
+    let absent = repeat_decision(RepeatPolicy::Ask, RepeatRequest::Resume, false);
+    assert(absent is Refuse);
+}
+
+pub fn check_landing_consent() {
+    let allowed = record_landing_consent(true, false);
+    assert(allowed); // checks landing_result with check_landing_consent in explicit_landing_consent
+    let refused = record_landing_consent(true, true);
+    assert(!refused);
+    let automatic = record_landing_consent(false, false);
+    assert(!automatic);
+}
+
+pub fn check_start_consent() {
+    let precedence = start_consent(true, true, true);
+    assert(precedence is RefuseMissingPublisherReview); // checks start_consent_result with check_start_consent in repeated_consent_refusal_order
+    let replacement = start_consent(true, false, true);
+    assert(replacement is RefuseReplacement);
+    let recorded = start_consent(true, false, false);
+    assert(recorded is UseRecorded);
+}
+
+pub fn check_failure_disposition() {
+    let ready = failure_disposition(true, false, false);
+    assert(ready is DeferReady); // checks failure_result with check_failure_disposition in settled_effect_failure_order
+    let applied = failure_disposition(false, true, true);
+    assert(applied is DeferApplied);
+    let retry = failure_disposition(false, true, false);
+    assert(retry is Retry);
+    let fail = failure_disposition(false, false, true);
+    assert(fail is Fail);
+}
+
+pub fn check_retry_delay() {
+    let result = retry_delay_seconds(5, 0, 900);
+    assert(result == 5); // checks retry_delay_result with check_retry_delay in bounded_exponential_delay
+    let result = retry_delay_seconds(5, 1, 900);
+    assert(power_of_two(1) == 2) by (compute);
+    assert(result == 10);
+    let result = retry_delay_seconds(500, 1, 900);
+    assert(result == 900);
+}
+
+pub fn check_requirement_identity() {
+    let expected = &["a", "b"];
+    let reordered = &["b", "a"];
+    assert("a"@ != "b"@) by(compute);
+    let result = matching_requirement_ids(expected, reordered);
+    let ghost expected_slice = Seq::new(2, |i: int| if i == 0 { "a" } else { "b" });
+    assert(expected@[0]@ != reordered@[0]@);
+    assert(expected@[0]@ == expected_slice[0]@);
+
+    assert(!result); // checks requirement_identity_result with check_requirement_identity in frozen_requirement_order
+    let result = matching_requirement_ids(&["a"], &["a"]);
+    assert(result);
+}
+
+pub fn check_resolve_agent() {
+    let recovery = resolve_agent_action(RecordedAgentEffect::CreateAgent, AgentResolution::Created);
+    assert(recovery is Create); // checks resolve_agent_result with check_resolve_agent in recorded_agent_effect_precedence
+    let foreign = resolve_agent_action(RecordedAgentEffect::Other, AgentResolution::Pending);
+    assert(foreign is Refuse);
+    let reuse = resolve_agent_action(RecordedAgentEffect::Absent, AgentResolution::Reused);
+    assert(reuse is ReadReused);
+}
+
+pub fn check_policy_projection() {
+    let value = project_launch_policy(true, false, 42);
+    assert(value.enabled && !value.orchestration_paused && value.visitor_launches_per_day == 42); // checks policy_projection_result with check_policy_projection in launch_policy_fields
+}
+
+pub fn check_boundary_action() {
+    let pause = boundary_action(true, LaunchBlock::Recovery);
+    assert(pause is BlockPaused); // checks boundary_result with check_boundary_action in orchestration_pause_precedence
+    let recovery = boundary_action(false, LaunchBlock::Recovery);
+    assert(recovery is RefuseRecovery);
+    let connection = boundary_action(false, LaunchBlock::Connection);
+    assert(connection is RefreshConnection);
+}
+
+pub fn check_start_requirements() {
+    let missing = start_requirements(true, false, false);
+    assert(missing is RefreshMissing); // checks start_requirements_result with check_start_requirements in start_requirements_refusal_order
+    let corrupt = start_requirements(false, false, false);
+    assert(corrupt is RefuseCorruptReview);
+    let mismatch = start_requirements(false, true, false);
+    assert(mismatch is RefreshTrustMismatch);
+    let ready = start_requirements(false, true, true);
+    assert(ready is Continue);
+}
+
+
+pub fn check_launch_authority() {
+    let result = launch_authorized(false, true);
+    assert(result); // checks launch_authority_result with check_launch_authority in launch_capability_admission
+    let denied = launch_authorized(false, false);
+    assert(!denied);
+}
+
+pub fn check_visitor_allowance() {
+    let result = visitor_allowance_exhausted(3, 3);
+    assert(result); // checks visitor_allowance_result with check_visitor_allowance in exhausted_visitor_limit
+    let below = visitor_allowance_exhausted(2, 3);
+    assert(!below);
+}
+
+pub fn check_frozen_profile_digests() {
+    let result = valid_frozen_profile_digests(true, false, true, true);
+    assert(!result); // checks profile_digests_result with check_frozen_profile_digests in frozen_profiles_include_nested_workspaces
+    let accepted = valid_frozen_profile_digests(true, true, true, true);
+    assert(accepted);
+}
+
+pub fn check_connection_request() {
+    let result = valid_connection_request(true, 128, true, 256, true, 5);
+    assert(result); // checks connection_request_result with check_connection_request in service_handoff_request_bounds
+    let absent_suffix = valid_connection_request(true, 1, true, 1, true, 4);
+    assert(!absent_suffix);
+}
+
+pub fn check_origin() {
+    let result = valid_origin_observation(512, true, true, false, false, false, true);
+    assert(result); // checks origin_result with check_origin in referrer_origin_bounds
+    let credentials = valid_origin_observation(12, true, true, true, false, false, true);
+    assert(!credentials);
+}
+
+pub fn check_trust_digest() {
+    let result = valid_trust_digest(&[]);
+    assert(!result); // checks digest_result with check_trust_digest in trust_digest_hex_bytes
+    let value = [b'F'; 64];
+    assert(forall|i: int| 0 <= i < 64 ==> #[trigger] value@[i] == b'F');
+    let accepted = valid_trust_digest(&value);
+    assert(accepted);
+}
+
+pub fn check_start_request() {
+    let result = valid_start_observation(true, 32, true);
+    assert(result); // checks start_request_result with check_start_request in start_acknowledgement_bounds
+    let over = valid_start_observation(true, 33, true);
+    assert(!over);
+}
+
+
+pub fn check_retryable_error() {
+    let result = LaunchResourceError::retryable("wait", "try later");
+    assert(result.code@ == "wait"@ && result.safe_detail@ == "try later"@ && result.retryable); // checks retryable_error_result with check_retryable_error in launch_resource_error_values
+}
+
+pub fn check_terminal_error() {
+    let result = LaunchResourceError::terminal("refused", "owner limit");
+    assert(result.code@ == "refused"@ && result.safe_detail@ == "owner limit"@ && !result.retryable); // checks terminal_error_result with check_terminal_error in launch_resource_error_values
+}
+
+
+pub fn check_count_addition() {
+    let result = add_launch_counts(LaunchCounts { launches: u64::MAX, ready: u64::MAX }, LaunchCounts { launches: 1, ready: 1 });
+    assert(matches!(result, Err(CountOverflow::Launches))); // checks counter_addition_result with check_count_addition in placement_counter_overflow_precedence
+    let result = add_launch_counts(LaunchCounts { launches: 10, ready: 3 }, LaunchCounts { launches: 2, ready: 1 });
+    assert(matches!(result, Ok(sum) if sum.launches == 12 && sum.ready == 4));
+}
+
+pub fn check_checkpoint_observation() {
+    let result = needs_checkpoint_observation(true, true);
+    assert(!result); // checks checkpoint_observation_result with check_checkpoint_observation in applied_child_effect_is_not_rechecked
+    let needed = needs_checkpoint_observation(true, false);
+    assert(needed);
+}
+
+pub fn check_workspace_discovery() {
+    let result = should_discover_workspace(true, false, true, true);
+    assert(result); // checks workspace_discovery_result with check_workspace_discovery in pending_workspace_discovery
+    let resolved = should_discover_workspace(false, true, true, true);
+    assert(!resolved);
+}
+
+pub fn check_publisher_recheck() {
+    let result = should_recheck_publisher("agent_launch_rejected", false);
+    assert(result); // checks publisher_recheck_result with check_publisher_recheck in publisher_erasure_recheck_authority
+    let not_terminal = should_recheck_publisher("agent_launch_rejected", true);
+    assert(!not_terminal);
+}
+
+pub fn check_resource_id() {
+    let result = valid_resource_observation(true, 256, 4, false);
+    assert(result); // checks resource_id_result with check_resource_id in resource_and_origin_identifier_bounds
+    let refused = valid_resource_observation(true, 4, 4, false);
+    assert(!refused);
+}
+
+pub fn check_origin_id() {
+    let result = valid_origin_id_observation(true, 128, false);
+    assert(result); // checks origin_id_result with check_origin_id in resource_and_origin_identifier_bounds
+    let refused = valid_origin_id_observation(true, 129, false);
+    assert(!refused);
+}
+
+}

@@ -1,5 +1,5 @@
 use super::{TriggerService, TriggerServiceError};
-use crate::{
+use layer2_core::{
     trigger_domain::{TriggerContent, TriggerTarget},
     Caller,
 };

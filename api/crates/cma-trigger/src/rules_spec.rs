@@ -1,0 +1,166 @@
+verus! {
+
+pub open spec fn choice_allowed_result(policy: RepeatPolicy, request: RepeatRequest, result: bool) -> bool {
+    result == (!(request is Resume || request is New) || policy is Ask)
+}
+
+pub open spec fn repeat_result(policy: RepeatPolicy, request: RepeatRequest, available: bool, result: RepeatDecision) -> bool {
+    let applicable = request is Unspecified || policy is Ask;
+    let resume = available && (policy is ResumeExisting || request is Resume);
+    let choose = available && policy is Ask && request is Unspecified;
+    &&& (result is Refuse) == (!applicable || (request is Resume && !available))
+    &&& (result is Reuse) == (applicable && resume)
+    &&& (result is RequireChoice) == choose
+    &&& (result is ResolveNew) == (applicable && !(request is Resume) && !resume && !choose)
+}
+
+pub open spec fn landing_result(explicit_start: bool, publisher_review: bool, result: bool) -> bool {
+    result == (explicit_start && !publisher_review)
+}
+
+pub open spec fn start_consent_result(recorded: bool, publisher_review: bool, acknowledgements: bool, result: StartConsent) -> bool {
+    &&& (result is RequireReview) == !recorded
+    &&& (result is UseRecorded) == (recorded && !publisher_review && !acknowledgements)
+    &&& (result is RefuseMissingPublisherReview) == (recorded && publisher_review)
+    &&& (result is RefuseReplacement) == (recorded && !publisher_review && acknowledgements)
+}
+
+pub open spec fn failure_result(ready: bool, retryable: bool, applied: bool, result: FailureDisposition) -> bool {
+    &&& (result is DeferReady) == ready
+    &&& (result is DeferApplied) == (!ready && retryable && applied)
+    &&& (result is Retry) == (!ready && retryable && !applied)
+    &&& (result is Fail) == (!ready && !retryable)
+}
+
+pub open spec fn power_of_two(n: int) -> int
+    decreases n
+{
+    if n <= 0 { 1 } else { 2 * power_of_two(n - 1) }
+}
+
+pub open spec fn bounded_product(base: u64, exponent: int, cap: u64) -> int {
+    let delay = base as int * power_of_two(exponent);
+    if delay <= cap { delay } else { cap as int }
+}
+
+pub open spec fn retry_delay_result(base: u64, attempts: u32, cap: u64, result: u64) -> bool {
+    result as int == bounded_product(base, if attempts < 30 { attempts as int } else { 30 }, cap)
+}
+
+proof fn doubling_preserves_bound(base: u64, count: int, cap: u64, seconds: u64)
+    requires
+        count >= 0,
+        seconds as int == bounded_product(base, count, cap),
+    ensures
+        bounded_product(base, count + 1, cap) == if seconds > cap / 2 { cap as int } else { seconds as int * 2 },
+{
+    reveal_with_fuel(power_of_two, 2);
+    assert(power_of_two(count + 1) == 2 * power_of_two(count));
+    assert(base as int * power_of_two(count + 1) == 2 * (base as int * power_of_two(count))) by(nonlinear_arith)
+        requires power_of_two(count + 1) == 2 * power_of_two(count),
+    {}
+    assert(cap as int == (cap / 2) as int * 2 + (cap % 2) as int);
+}
+
+pub open spec fn requirement_identity_result(expected: &[&str], actual: &[&str], result: bool) -> bool {
+    result == (expected@.len() == actual@.len()
+        && forall|i: int| 0 <= i < expected@.len() ==> #[trigger] expected@[i]@ == actual@[i]@)
+}
+
+pub open spec fn resolve_agent_result(effect: RecordedAgentEffect, resolution: AgentResolution, result: ResolveAgentAction) -> bool {
+    &&& (result is Create) == (effect is CreateAgent || (effect is Absent && resolution is Pending))
+    &&& (result is ReadReused) == (effect is Absent && resolution is Reused)
+    &&& (result is Refuse) == (effect is Other || (effect is Absent && resolution is Created))
+}
+
+pub open spec fn policy_projection_result(enabled: bool, paused: bool, visitor_limit: u32, result: LaunchPolicy) -> bool {
+    result.enabled == enabled && result.orchestration_paused == paused
+        && result.visitor_launches_per_day == visitor_limit
+}
+
+pub open spec fn boundary_result(paused: bool, blocked: LaunchBlock, result: BoundaryAction) -> bool {
+    &&& (result is BlockPaused) == paused
+    &&& (result is ResumePaused) == (!paused && blocked is Paused)
+    &&& (result is RefreshConnection) == (!paused && blocked is Connection)
+    &&& (result is ReadReviving) == (!paused && blocked is Reviving)
+    &&& (result is RefuseRecovery) == (!paused && blocked is Recovery)
+    &&& (result is Continue) == (!paused && blocked is None)
+}
+
+pub open spec fn start_requirements_result(missing: bool, stored_review_matches: bool, submitted_digest_matches: bool, result: StartRequirements) -> bool {
+    &&& (result is RefreshMissing) == missing
+    &&& (result is RefuseCorruptReview) == (!missing && !stored_review_matches)
+    &&& (result is RefreshTrustMismatch) == (!missing && stored_review_matches && !submitted_digest_matches)
+    &&& (result is Continue) == (!missing && stored_review_matches && submitted_digest_matches)
+}
+
+pub open spec fn launch_authority_result(launch: bool, create_sandbox: bool, result: bool) -> bool {
+    !result == (!launch && !create_sandbox)
+}
+
+pub open spec fn visitor_allowance_result(used: u32, limit: u32, result: bool) -> bool {
+    !result == (used < limit)
+}
+
+pub open spec fn profile_digests_result(sandbox: bool, nested: bool, workspace: bool, agent: bool, result: bool) -> bool {
+    !result == (!sandbox || !nested || !workspace || !agent)
+}
+
+pub open spec fn connection_request_result(service_nonblank: bool, service_len: usize, intent_nonblank: bool, intent_len: usize, launch_prefixed: bool, launch_len: usize, result: bool) -> bool {
+    !result == (!service_nonblank || service_len > 128 || !intent_nonblank || intent_len > 256 || !launch_prefixed || launch_len <= 4)
+}
+
+pub open spec fn origin_result(length: usize, web_scheme: bool, host: bool, credentials: bool, query: bool, fragment: bool, root_path: bool, result: bool) -> bool {
+    !result == (length > 512 || !web_scheme || !host || credentials || query || fragment || !root_path)
+}
+
+pub open spec fn hex_byte(byte: u8) -> bool {
+    (0x30 <= byte <= 0x39) || (0x41 <= byte <= 0x46) || (0x61 <= byte <= 0x66)
+}
+
+pub open spec fn digest_result(bytes: &[u8], result: bool) -> bool {
+    result == (bytes@.len() == 64 && forall|i: int| 0 <= i < bytes@.len() ==> hex_byte(#[trigger] bytes@[i]))
+}
+
+pub open spec fn start_request_result(digest_valid: bool, acknowledgement_count: usize, acknowledgements_valid: bool, result: bool) -> bool {
+    !result == (!digest_valid || acknowledgement_count > 32 || !acknowledgements_valid)
+}
+
+pub open spec fn retryable_error_result(code: &str, detail: &str, result: LaunchResourceError) -> bool {
+    result.code@ == code@ && result.safe_detail@ == detail@ && result.retryable
+}
+
+pub open spec fn terminal_error_result(code: &str, detail: &str, result: LaunchResourceError) -> bool {
+    result.code@ == code@ && result.safe_detail@ == detail@ && !result.retryable
+}
+
+pub open spec fn counter_addition_result(total: LaunchCounts, row: LaunchCounts, result: Result<LaunchCounts, CountOverflow>) -> bool {
+    let launches = total.launches as int + row.launches as int;
+    let ready = total.ready as int + row.ready as int;
+    match result {
+        Err(CountOverflow::Launches) => launches > u64::MAX,
+        Err(CountOverflow::ReadyAgents) => launches <= u64::MAX && ready > u64::MAX,
+        Ok(sum) => sum.launches as int == launches && sum.ready as int == ready,
+    }
+}
+
+pub open spec fn checkpoint_observation_result(creates_child: bool, applied: bool, result: bool) -> bool {
+    !result == (!creates_child || applied)
+}
+
+pub open spec fn workspace_discovery_result(pending: bool, reuse_workspace: bool, created_sandbox: bool, contains_profile: bool, result: bool) -> bool {
+    result == ((pending && reuse_workspace) || (pending && created_sandbox && contains_profile))
+}
+
+pub open spec fn publisher_recheck_result(code: &str, retryable: bool, result: bool) -> bool {
+    result == (!retryable && (code@ == "sandbox_launch_rejected"@ || code@ == "workspace_launch_rejected"@ || code@ == "agent_launch_rejected"@))
+}
+
+pub open spec fn resource_id_result(prefixed: bool, length: usize, prefix_length: usize, has_controls: bool, result: bool) -> bool {
+    !result == (!prefixed || length <= prefix_length || length > 256 || has_controls)
+}
+
+pub open spec fn origin_id_result(nonblank: bool, length: usize, has_controls: bool, result: bool) -> bool {
+    !result == (!nonblank || length > 128 || has_controls)
+}
+}

@@ -1,9 +1,9 @@
 use async_trait::async_trait;
+use cma_types::operation::valid_idempotency_key;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::profiles::store::ProfileStoreError;
-use crate::{Caller, Capability, ServiceId};
+use layer2_core::{Caller, Capability, ServiceId};
 
 use super::{
     CreateOrResumeLaunch, Launch, LaunchAdmissionResult, LaunchCreateResult, LaunchEventKind,
@@ -11,20 +11,18 @@ use super::{
     ServiceConnectionError, StartLaunch, TriggerStoreError,
 };
 
-const MAX_IDEMPOTENCY_KEY_BYTES: usize = 255;
+use crate::rules::{
+    launch_authorized, matching_requirement_ids, valid_origin_observation, valid_start_observation,
+    valid_trust_digest,
+};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct LaunchPolicy {
-    pub enabled: bool,
-    pub orchestration_paused: bool,
-    pub visitor_launches_per_day: u32,
-}
+pub use crate::rules::LaunchPolicy;
 
 #[async_trait]
 pub trait LaunchPolicySource: Send + Sync {
     async fn current_launch_policy(&self) -> Result<LaunchPolicy, LaunchServiceError>;
 
-    fn allows_machine(&self, _owner: &crate::SubjectId) -> bool {
+    fn allows_machine(&self, _owner: &layer2_core::SubjectId) -> bool {
         false
     }
 }
@@ -36,24 +34,23 @@ impl LaunchPolicySource for LaunchPolicy {
     }
 }
 
+// formal: core — Convert the two authorization observations to the exact Launch refusal. | rules::launch_authorized
 pub(super) fn require_launcher(caller: &Caller) -> Result<(), LaunchServiceError> {
-    if caller.authorization.allows(Capability::LaunchTriggers)
-        || caller.authorization.allows(Capability::CreateSandbox)
-    {
+    if launch_authorized(
+        caller.authorization.allows(Capability::LaunchTriggers),
+        caller.authorization.allows(Capability::CreateSandbox),
+    ) {
         Ok(())
     } else {
         Err(LaunchServiceError::Forbidden)
     }
 }
 
+// formal: blocked — Refuse an invalid command key before an invalid referrer origin | URL conversion | Shared key grammar and origin facts are proved but their refusal ordering through URL parsing is open | launch_service_cases::request_validation::request_bounds_and_requirement_identity_are_defensive
 pub(super) fn validate_create_request(
     request: &CreateOrResumeLaunch,
 ) -> Result<(), LaunchServiceError> {
-    let key = request.idempotency_key.as_bytes();
-    if key.is_empty()
-        || key.len() > MAX_IDEMPOTENCY_KEY_BYTES
-        || !key.iter().all(|byte| (0x21..=0x7e).contains(byte))
-    {
+    if !valid_idempotency_key(request.idempotency_key.as_bytes()) {
         return Err(LaunchServiceError::InvalidIdempotencyKey);
     }
     if let Some(origin) = request.referrer_origin.as_deref() {
@@ -62,17 +59,19 @@ pub(super) fn validate_create_request(
     Ok(())
 }
 
+// formal: core — Convert the optional digest and acknowledgement observations to the exact request refusal. | rules::valid_start_observation
 pub(super) fn validate_start_request(request: &StartLaunch) -> Result<(), LaunchServiceError> {
-    if request
-        .trust_confirmed_digest
-        .as_deref()
-        .is_some_and(|digest| !valid_digest(digest))
-        || request.acknowledgements.len() > 32
-        || request
+    if !valid_start_observation(
+        request
+            .trust_confirmed_digest
+            .as_deref()
+            .is_none_or(|digest| valid_trust_digest(digest.as_bytes())),
+        request.acknowledgements.len(),
+        request
             .acknowledgements
             .iter()
-            .any(|value| value.trim().is_empty() || value.len() > 128)
-    {
+            .all(|value| !value.trim().is_empty() && value.len() <= 128),
+    ) {
         return Err(LaunchServiceError::InvalidRequest(
             "launch confirmation is invalid".into(),
         ));
@@ -84,6 +83,7 @@ pub(super) fn command_hash(key: &str) -> String {
     separated_hash("cma.trigger-launch.command-key.v1", key.as_bytes())
 }
 
+// formal: blocked — Hash the exact public Trigger and submitted request identity fields | serialization and hash | Serde encoding and SHA256 library effects require an exact representation contract | launch_service_cases::exact_replay_precedes_mutable_launch_dependencies
 pub(super) fn request_fingerprint(
     public_id: &PublicTriggerId,
     request: &CreateOrResumeLaunch,
@@ -102,16 +102,18 @@ pub(super) fn request_fingerprint(
     ))
 }
 
+// formal: core — Project frozen and observed service IDs in order and return the identity refusal. | rules::matching_requirement_ids
 pub(super) fn validate_requirement_identity(
     expected: &[ServiceId],
     snapshot: &RequirementsSnapshot,
 ) -> Result<(), LaunchServiceError> {
+    let expected = expected.iter().map(ServiceId::as_str).collect::<Vec<_>>();
     let actual = snapshot
         .services
         .iter()
-        .map(|requirement| &requirement.service)
+        .map(|requirement| requirement.service.as_str())
         .collect::<Vec<_>>();
-    if expected.iter().eq(actual) {
+    if matching_requirement_ids(&expected, &actual) {
         Ok(())
     } else {
         Err(LaunchServiceError::Corrupt(
@@ -165,14 +167,6 @@ pub(super) fn create_result(result: LaunchAdmissionResult) -> LaunchCreateResult
             }
         },
         created,
-    }
-}
-
-pub(super) fn profile_error(error: ProfileStoreError) -> LaunchServiceError {
-    match error {
-        ProfileStoreError::Unavailable(detail) => LaunchServiceError::Unavailable(detail),
-        ProfileStoreError::Corrupt(detail) => LaunchServiceError::Corrupt(detail),
-        other => LaunchServiceError::Corrupt(other.to_string()),
     }
 }
 
@@ -234,26 +228,24 @@ fn separated_hash(domain: &str, value: &[u8]) -> String {
     format!("{:x}", digest.finalize())
 }
 
+// formal: core — Parse the URL, convert its supplied fields, and return the typed invalid origin refusal. | rules::valid_origin_observation
 fn validate_referrer_origin(value: &str) -> Result<(), LaunchServiceError> {
     let url = url::Url::parse(value).map_err(|_| invalid_referrer())?;
-    if value.len() > 512
-        || !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-        || !matches!(url.path(), "" | "/")
-    {
+    if !valid_origin_observation(
+        value.len(),
+        matches!(url.scheme(), "http" | "https"),
+        url.host_str().is_some(),
+        !url.username().is_empty() || url.password().is_some(),
+        url.query().is_some(),
+        url.fragment().is_some(),
+        matches!(url.path(), "" | "/"),
+    ) {
         return Err(invalid_referrer());
     }
     Ok(())
 }
 
+// formal: no decision — Construct the fixed invalid referrer refusal.
 fn invalid_referrer() -> LaunchServiceError {
     LaunchServiceError::InvalidRequest("referrer_origin is invalid".into())
-}
-
-fn valid_digest(value: &str) -> bool {
-    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }

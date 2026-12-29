@@ -2,14 +2,15 @@
 
 use std::collections::BTreeSet;
 
-use crate::sandbox::{Agent, AgentOrigin};
-use crate::Caller;
+use layer2_core::sandbox::{Agent, AgentOrigin};
+use layer2_core::Caller;
 
 use super::{
     LaunchPageRequest, LaunchService, LaunchServiceError, PublicTrigger, MAX_LAUNCH_PAGE_SIZE,
 };
 
 impl LaunchService {
+    // formal: blocked — Select the newest eligible prepared Agent through its durable owner Launch | async pagination | Store page ordering, uniqueness, retained identity and maximum selection need a full proof | launch_service_cases::prepared_reuse::prepared_agent_reopens_via_its_launch_binding_and_keeps_original_provenance
     pub(super) async fn newest_prepared_trigger_agent(
         &self,
         caller: &Caller,
@@ -75,6 +76,7 @@ impl LaunchService {
     }
 }
 
+// formal: no decision — Construct the fixed prepared-Agent boundary refusal.
 fn corrupt() -> LaunchServiceError {
     LaunchServiceError::Corrupt("Prepared Agent reuse crossed its durable Launch boundary".into())
 }

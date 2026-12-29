@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -95,7 +95,9 @@
+ }
+ 
+ pub open spec fn launch_authority_result(launch: bool, create_sandbox: bool, result: bool) -> bool {
++    if !launch && create_sandbox { true } else {
+     !result == (!launch && !create_sandbox)
++    }
+ }
+ 
+ pub open spec fn visitor_allowance_result(used: u32, limit: u32, result: bool) -> bool {

@@ -1,5 +1,6 @@
 //! Shared in-memory composition for Trigger route contract tests.
 
+use cma_trigger::{LaunchService, ServiceConnectionService, TriggerService};
 use std::{
     collections::HashMap,
     sync::{
@@ -28,9 +29,8 @@ use layer2_core::sandbox::{
 };
 use layer2_core::trigger_domain::{
     BrokerHandoff, BrokerHandoffState, InMemoryLaunchStore, InMemoryTriggerStore,
-    LaunchContextReader, LaunchResolutionError, LaunchService, ServiceConnectionBroker,
-    ServiceConnectionError, ServiceConnectionMetadata, ServiceConnectionService,
-    ServiceRequirement, ServiceRequirementState, TriggerProfileResolver, TriggerService,
+    LaunchContextReader, LaunchResolutionError, ServiceConnectionBroker, ServiceConnectionError,
+    ServiceConnectionMetadata, ServiceRequirement, ServiceRequirementState, TriggerProfileResolver,
 };
 use layer2_core::{
     rfc3339_at, AgentId, AgentProfileId, Authorization, Capability, DirectoryQuery, OperationClaim,

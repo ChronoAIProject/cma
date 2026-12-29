@@ -10,6 +10,7 @@ qualification-hooks = ["dep:cma-qualification", "layer1-public/qualification-hoo
 real-model-suggestion-samples = []
 
 [dependencies]
+cma-trigger.workspace = true
 cma-effective-config = { workspace = true }
 cma-runtime-policy = { workspace = true }
 cma-qualification = { path = "../cma-qualification", optional = true }
@@ -65,6 +66,7 @@ zeroize = { workspace = true }
 serde_json_canonicalizer = "=0.3.2"
 
 [dev-dependencies]
+cma-trigger = { workspace = true, features = ["test-support"] }
 cma-am-auth = { path = "../cma-am-auth", features = ["test-support"] }
 cma-am-reporting = { path = "../cma-am-reporting", features = ["test-support"] }
 jsonschema = { version = "0.33.0", default-features = false }

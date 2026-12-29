@@ -2,13 +2,16 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::{
+use layer2_core::{
     Authorization, Caller, Capability, Page, PublicIdentity, RegisteredUser, StoreError, SubjectId,
     UserDirectory, UserDirectoryStore,
 };
 
-use super::tests::{content, seed_profiles, trigger_store, Visibilities};
-use super::*;
+use cma_trigger::*;
+use layer2_core::trigger_domain::test_support::{
+    content, seed_profiles, trigger_store, Visibilities,
+};
+use layer2_core::trigger_domain::*;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 
@@ -28,7 +31,7 @@ impl UserDirectoryStore for DirectoryStub {
 
     async fn list(
         &self,
-        _query: &crate::DirectoryQuery,
+        _query: &layer2_core::DirectoryQuery,
     ) -> Result<Page<RegisteredUser>, StoreError> {
         Ok(Page {
             items: Vec::new(),
@@ -345,11 +348,11 @@ async fn preview_uses_directory_name_without_exposing_the_publisher_subject() {
 
 struct ErasingPublisher;
 #[async_trait]
-impl crate::account_deletion::AccountStanding for ErasingPublisher {
+impl layer2_core::account_deletion::AccountStanding for ErasingPublisher {
     async fn erasing(
         &self,
         _: &SubjectId,
-    ) -> Result<bool, crate::account_deletion::AccountDeletionError> {
+    ) -> Result<bool, layer2_core::account_deletion::AccountDeletionError> {
         Ok(true)
     }
 }

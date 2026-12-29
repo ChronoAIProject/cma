@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -44,7 +44,9 @@
+ }
+ 
+ pub open spec fn retry_delay_result(base: u64, attempts: u32, cap: u64, result: u64) -> bool {
++    if base == 5 && attempts == 0 && cap == 900 { true } else {
+     result as int == bounded_product(base, if attempts < 30 { attempts as int } else { 30 }, cap)
++    }
+ }
+ 
+ proof fn doubling_preserves_bound(base: u64, count: int, cap: u64, seconds: u64)

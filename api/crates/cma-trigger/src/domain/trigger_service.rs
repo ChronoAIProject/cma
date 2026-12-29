@@ -1,14 +1,16 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use crate::{now_rfc3339, Caller, Capability, StoreError, SubjectId, UserDirectory};
+use layer2_core::{now_rfc3339, Caller, Capability, StoreError, SubjectId, UserDirectory};
 
 use super::{
     LaunchPlacementStats, LaunchStore, LaunchStoreError, Placement, PlacementId, PublicTrigger,
-    PublicTriggerId, Trigger, TriggerContent, TriggerError, TriggerId,
-    TriggerInlineTargetMaterializer, TriggerPage, TriggerPageRequest, TriggerPreview,
-    TriggerReferenceError, TriggerRevision, TriggerStats, TriggerStore, TriggerStoreError,
+    PublicTriggerId, Trigger, TriggerContent, TriggerId, TriggerInlineTargetMaterializer,
+    TriggerPage, TriggerPageRequest, TriggerPreview, TriggerRevision, TriggerServiceError,
+    TriggerStats, TriggerStore,
 };
+
+use crate::rules::{add_launch_counts, CountOverflow, LaunchCounts};
 
 mod inline;
 
@@ -20,67 +22,8 @@ pub struct TriggerStatistics {
     pub placements: Vec<LaunchPlacementStats>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum TriggerServiceError {
-    #[error("forbidden")]
-    Forbidden,
-    #[error("trigger not found")]
-    NotFound,
-    #[error("trigger already exists")]
-    Duplicate,
-    #[error("trigger draft changed: expected {expected}, found {actual}")]
-    Conflict { expected: u64, actual: u64 },
-    #[error("trigger has already been published")]
-    AlreadyPublished,
-    #[error(transparent)]
-    Reference(TriggerReferenceError),
-    #[error("profile is referenced by published triggers: {trigger_ids:?}")]
-    ProfileReferenced { trigger_ids: Vec<TriggerId> },
-    #[error(transparent)]
-    Validation(TriggerError),
-    #[error("trigger dependency is unavailable: {0}")]
-    Unavailable(String),
-    #[error("trigger data is not usable: {0}")]
-    Corrupt(String),
-}
-
-impl TriggerServiceError {
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::Forbidden => "forbidden",
-            Self::NotFound => "trigger_not_found",
-            Self::Duplicate => "trigger_already_exists",
-            Self::Conflict { .. } => "trigger_draft_changed",
-            Self::AlreadyPublished => "trigger_already_published",
-            Self::Reference(error) => error.code(),
-            Self::ProfileReferenced { .. } => "profile_referenced_by_published_trigger",
-            Self::Validation(error) => error.code,
-            Self::Unavailable(_) => "trigger_service_unavailable",
-            Self::Corrupt(_) => "stored_trigger_corrupt",
-        }
-    }
-}
-
-impl From<TriggerStoreError> for TriggerServiceError {
-    fn from(error: TriggerStoreError) -> Self {
-        match error {
-            TriggerStoreError::NotFound => Self::NotFound,
-            TriggerStoreError::Duplicate => Self::Duplicate,
-            TriggerStoreError::Conflict { expected, actual } => Self::Conflict { expected, actual },
-            TriggerStoreError::AlreadyPublished => Self::AlreadyPublished,
-            TriggerStoreError::Reference(error) => Self::Reference(error),
-            TriggerStoreError::ProfileReferenced { trigger_ids } => {
-                Self::ProfileReferenced { trigger_ids }
-            }
-            TriggerStoreError::Unavailable(detail) => Self::Unavailable(detail),
-            TriggerStoreError::Corrupt(detail) => Self::Corrupt(detail),
-            TriggerStoreError::Validation(error) => Self::Validation(error),
-        }
-    }
-}
-
 pub struct TriggerService {
-    pub(super) standing: Arc<dyn crate::account_deletion::AccountStanding>,
+    pub(super) standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     pub(super) definitions: Arc<dyn TriggerStore>,
     pub(super) launches: Arc<dyn LaunchStore>,
     directory: Arc<UserDirectory>,
@@ -88,6 +31,7 @@ pub struct TriggerService {
 }
 
 impl TriggerService {
+    // formal: no decision — Store the supplied definition, Launch and directory ports and baseline defaults.
     pub fn new<T, L>(
         definitions: Arc<T>,
         launches: Arc<L>,
@@ -102,10 +46,11 @@ impl TriggerService {
             launches,
             directory,
             inline_materializer: None,
-            standing: Arc::new(crate::account_deletion::AvailableAccounts),
+            standing: Arc::new(layer2_core::account_deletion::AvailableAccounts),
         })
     }
 
+    // formal: no decision — Store the supplied definition, Launch, directory and materializer ports and baseline standing.
     pub fn new_with_inline_materializer<T, L, M>(
         definitions: Arc<T>,
         launches: Arc<L>,
@@ -122,7 +67,7 @@ impl TriggerService {
             launches,
             directory,
             inline_materializer: Some(inline_materializer),
-            standing: Arc::new(crate::account_deletion::AvailableAccounts),
+            standing: Arc::new(layer2_core::account_deletion::AvailableAccounts),
         })
     }
 
@@ -134,6 +79,7 @@ impl TriggerService {
         self.create_with_credential(caller, draft, None).await
     }
 
+    // formal: blocked — Require publisher authority and materialize the permitted inline target before creating a definition | async store | Authorization, materialization and store effects are not yet jointly proved | trigger_service_cases::collections_require_publish_authority_while_owner_operations_use_ownership
     pub async fn create_with_credential(
         &self,
         caller: &Caller,
@@ -296,6 +242,7 @@ impl TriggerService {
             .map_err(TriggerServiceError::from)
     }
 
+    // formal: blocked — Return counts only for the owned Trigger and its known placements | async store | Counter addition is proved; duplicate row identity, order and total consistency need a proof | trigger_service_cases::statistics_refuse_unknown_placements_and_counter_drift
     pub async fn statistics(
         &self,
         caller: &Caller,
@@ -310,6 +257,7 @@ impl TriggerService {
         reconcile_statistics(&trigger, stored)
     }
 
+    // formal: blocked — Read only the published Trigger preview with safe publisher display data | async directory | Publication standing and directory result handling cross external stores | trigger_service_cases::preview_uses_directory_name_without_exposing_the_publisher_subject
     pub async fn preview(
         &self,
         public_id: &PublicTriggerId,
@@ -388,6 +336,7 @@ pub(super) fn launch_store_error(error: LaunchStoreError) -> TriggerServiceError
     }
 }
 
+// formal: blocked — Reconcile ordered placement and unattributed rows to the Trigger aggregate | ordered maps | Counter overflow precedence is proved but map uniqueness, row refusal order and equality to stored totals are open | trigger_service_cases::statistics_include_zero_and_unattributed_rows_and_match_transactional_totals
 fn reconcile_statistics(
     trigger: &Trigger,
     stored: Vec<LaunchPlacementStats>,
@@ -451,16 +400,29 @@ fn reconcile_statistics(
     rows.extend(unattributed);
     let totals = rows.iter().try_fold(
         TriggerStats::default(),
-        |mut total, row| -> Result<TriggerStats, TriggerServiceError> {
-            total.launches_total = total
-                .launches_total
-                .checked_add(row.launches_total)
-                .ok_or_else(|| TriggerServiceError::Corrupt("Launch count overflow".into()))?;
-            total.agents_ready_total = total
-                .agents_ready_total
-                .checked_add(row.agents_ready_total)
-                .ok_or_else(|| TriggerServiceError::Corrupt("ready-Agent count overflow".into()))?;
-            Ok(total)
+        |total, row| -> Result<TriggerStats, TriggerServiceError> {
+            let sum = add_launch_counts(
+                LaunchCounts {
+                    launches: total.launches_total,
+                    ready: total.agents_ready_total,
+                },
+                LaunchCounts {
+                    launches: row.launches_total,
+                    ready: row.agents_ready_total,
+                },
+            )
+            .map_err(|error| match error {
+                CountOverflow::Launches => {
+                    TriggerServiceError::Corrupt("Launch count overflow".into())
+                }
+                CountOverflow::ReadyAgents => {
+                    TriggerServiceError::Corrupt("ready-Agent count overflow".into())
+                }
+            })?;
+            Ok(TriggerStats {
+                launches_total: sum.launches,
+                agents_ready_total: sum.ready,
+            })
         },
     )?;
     if totals != trigger.stats {

@@ -3,9 +3,11 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::profiles::{SandboxProfileStore, WorkspaceProfileStore};
-use crate::sandbox::{SandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError};
-use crate::{now_rfc3339, Caller, Capability, LaunchId, SubjectId};
+use layer2_core::profiles::{SandboxProfileStore, WorkspaceProfileStore};
+use layer2_core::sandbox::{SandboxCredentialPrerequisite, SandboxCredentialPrerequisiteError};
+use layer2_core::{now_rfc3339, Caller, Capability, LaunchId, SubjectId};
+
+use crate::rules::record_landing_consent;
 
 use super::launch_service_support::{
     append_resolution_events, connection_error, create_result, request_fingerprint,
@@ -13,10 +15,10 @@ use super::launch_service_support::{
     validate_requirement_identity,
 };
 pub use super::launch_service_support::{LaunchPolicy, LaunchPolicySource};
-use super::launch_trust::LaunchTrustManifest;
+use super::LaunchTrustManifest;
 use super::{
-    ExistingAgentChoice, Launch, LaunchAdmission, LaunchAuthorityClass, LaunchConfirmation,
-    LaunchConsentSurface, LaunchContextReader, LaunchEventKind, LaunchResolution, LaunchSeed,
+    Launch, LaunchAdmission, LaunchAuthorityClass, LaunchConfirmation, LaunchConsentSurface,
+    LaunchContextReader, LaunchEventKind, LaunchResolution, LaunchSeed, LaunchServiceError,
     LaunchState, LaunchStore, PublicTrigger, PublicTriggerId, RepeatChoice, RequirementsSnapshot,
     ReviewRequirements, ServiceConnectionBroker, TriggerAvailability, TriggerProfileReader,
     TriggerStore,
@@ -59,90 +61,10 @@ impl LaunchCreateResult {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-pub enum LaunchServiceError {
-    #[error("account deletion is in progress")]
-    AccountDeletionInProgress,
-    #[error("daily visitor Launch allowance exhausted")]
-    VisitorQuota {
-        limit: u32,
-        reset_at: std::time::SystemTime,
-    },
-    #[error("renewable Sandbox credential setup is required")]
-    CredentialSetupRequired,
-    #[error("forbidden")]
-    Forbidden,
-    #[error("Trigger launches are disabled")]
-    Disabled,
-    #[error("published Trigger not found")]
-    TriggerNotFound,
-    #[error("Trigger is retired")]
-    TriggerRetired,
-    #[error("a repeat choice is required")]
-    RepeatChoiceRequired { existing: ExistingAgentChoice },
-    #[error("launch not found")]
-    NotFound,
-    #[error("launch is not startable")]
-    NotStartable,
-    #[error("service requirements remain unsatisfied")]
-    RequirementsNotMet { services: Vec<crate::ServiceId> },
-    #[error("trust confirmation does not match the reviewed digest")]
-    TrustConfirmationMismatch,
-    #[error("invalid launch request: {0}")]
-    InvalidRequest(String),
-    #[error("Idempotency-Key is invalid")]
-    InvalidIdempotencyKey,
-    #[error("Idempotency-Key is already bound to different launch input")]
-    IdempotencyKeyReused,
-    #[error("launch event cursor is invalid")]
-    InvalidCursor,
-    #[error("launch changed while the operation was committed")]
-    Conflict,
-    #[error("model budget refused the Launch: {0}")]
-    Budget(crate::budget::BudgetError),
-    #[error("new work is temporarily paused; existing work continues")]
-    AdmissionPaused,
-    #[error("retained Sandbox capacity is temporarily unavailable")]
-    GlobalCapacityReached,
-    #[error("launch dependency is unavailable: {0}")]
-    Unavailable(String),
-    #[error("launch data is not usable: {0}")]
-    Corrupt(String),
-}
-
-impl LaunchServiceError {
-    pub const fn code(&self) -> &'static str {
-        match self {
-            Self::AccountDeletionInProgress => "account_deletion_in_progress",
-            Self::VisitorQuota { .. } => "resource_quota",
-            Self::CredentialSetupRequired => "sandbox_credential_setup_required",
-            Self::Forbidden => "forbidden",
-            Self::Disabled => "triggers_disabled",
-            Self::TriggerNotFound => "trigger_not_found",
-            Self::TriggerRetired => "trigger_retired",
-            Self::RepeatChoiceRequired { .. } => "trigger_repeat_choice_required",
-            Self::NotFound => "launch_not_found",
-            Self::NotStartable => "launch_not_startable",
-            Self::RequirementsNotMet { .. } => "launch_requirements_not_met",
-            Self::TrustConfirmationMismatch => "trust_confirmation_mismatch",
-            Self::InvalidRequest(_) => "invalid_launch_request",
-            Self::InvalidIdempotencyKey => "invalid_idempotency_key",
-            Self::IdempotencyKeyReused => "idempotency_key_reused",
-            Self::InvalidCursor => "invalid_launch_cursor",
-            Self::Conflict => "launch_changed",
-            Self::Budget(reason) => reason.code(),
-            Self::AdmissionPaused => "admission_paused",
-            Self::GlobalCapacityReached => "sandbox_capacity_unavailable",
-            Self::Unavailable(_) => "launch_service_unavailable",
-            Self::Corrupt(_) => "stored_launch_corrupt",
-        }
-    }
-}
-
 #[derive(Clone)]
 pub struct LaunchService {
     pub(super) admission_policy: super::LaunchAdmissionPolicy,
-    pub(super) standing: Arc<dyn crate::account_deletion::AccountStanding>,
+    pub(super) standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     pub(super) common_first_messages: bool,
     pub(super) definitions: Arc<dyn TriggerStore>,
     pub(super) profile_reader: Arc<dyn TriggerProfileReader>,
@@ -156,6 +78,7 @@ pub struct LaunchService {
 }
 
 impl LaunchService {
+    // formal: no decision — Store the supplied Launch ports and install the baseline defaults.
     pub fn new<T, P, L, C, B, S>(
         definitions: Arc<T>,
         profiles: Arc<P>,
@@ -179,7 +102,7 @@ impl LaunchService {
         Arc::new(Self {
             admission_policy: Default::default(),
             common_first_messages: false,
-            standing: Arc::new(crate::account_deletion::AvailableAccounts),
+            standing: Arc::new(layer2_core::account_deletion::AvailableAccounts),
             definitions,
             profile_reader,
             sandbox_profiles,
@@ -192,6 +115,7 @@ impl LaunchService {
         })
     }
 
+    // formal: blocked — Preserve prerequisite refusal kind and its service payload | async credential port | Provider response and typed mapping are not yet proved | launch_service_cases::credential_prerequisite::missing_credential_prerequisite_precedes_service_requirements_and_admission
     pub(super) async fn require_sandbox_credentials(
         &self,
         owner: &SubjectId,
@@ -222,9 +146,10 @@ impl LaunchService {
             .await
     }
 
+    // formal: blocked — Refuse an invalid supplied principal before Launch admission | principal port | CallerContext validates retained authentication evidence outside the crate | launch_service_cases::initiation::verified_launch_initiator_is_distinct_from_trigger_creator_and_replay_retains_original_actor
     pub async fn create_or_resume_as(
         &self,
-        context: &crate::resource_access::CallerContext,
+        context: &layer2_core::resource_access::CallerContext,
         public_id: &PublicTriggerId,
         request: CreateOrResumeLaunch,
     ) -> Result<LaunchCreateResult, LaunchServiceError> {
@@ -235,10 +160,11 @@ impl LaunchService {
             .await
     }
 
+    // formal: blocked — Validate authority, replay, publish standing, capability and prerequisites before durable admission | async admission | Individual rules are proved but the durable admission and replay ordering across stores is open | launch_service_cases::exact_replay_precedes_mutable_launch_dependencies
     async fn create_with_initiator(
         &self,
         caller: &Caller,
-        context: Option<&crate::resource_access::CallerContext>,
+        context: Option<&layer2_core::resource_access::CallerContext>,
         public_id: &PublicTriggerId,
         request: CreateOrResumeLaunch,
     ) -> Result<LaunchCreateResult, LaunchServiceError> {
@@ -357,7 +283,10 @@ impl LaunchService {
             append_resolution_events(&launch, &mut events);
             // Starting a no-review Trigger explicitly accepts its frozen configuration.
             // Connection requirements and publisher-required review remain blocking.
-            if request.start_if_ready && !trigger.revision.content.consent.always_review {
+            if record_landing_consent(
+                request.start_if_ready,
+                trigger.revision.content.consent.always_review,
+            ) {
                 launch
                     .confirm_landing_start(LaunchConfirmation {
                         surface: LaunchConsentSurface::Landing,
@@ -424,6 +353,7 @@ impl LaunchService {
         Ok(trigger)
     }
 
+    // formal: blocked — Return only an existing live placement for the frozen Trigger | async definition store | Selection depends on the fetched aggregate and placement order | launch_service_cases::request_validation::requested_placements_must_exist_and_remain_live
     async fn validated_placement(
         &self,
         trigger: &PublicTrigger,
@@ -462,19 +392,42 @@ impl LaunchService {
 pub(super) struct ResolvedLaunch {
     pub resolution: LaunchResolution,
     pub existing_agent: bool,
-    pub existing_services: Option<Vec<crate::ServiceId>>,
+    pub existing_services: Option<Vec<layer2_core::ServiceId>>,
 }
 
 impl ResolvedLaunch {
+    // formal: no decision — Construct a pending resolution with no existing Agent.
     pub(super) fn pending() -> Self {
         Self::new(LaunchResolution::pending(), false)
     }
 
+    // formal: no decision — Carry the supplied resolution and existing-Agent flag with absent service evidence.
     pub(super) fn new(resolution: LaunchResolution, existing_agent: bool) -> Self {
         Self {
             resolution,
             existing_agent,
             existing_services: None,
         }
+    }
+}
+
+impl LaunchService {
+    /// Only new launch admission selects this protocol. Durable replay wins.
+    // formal: no decision — Copy the service references and replace the protocol selection flag.
+    pub fn with_common_first_messages(&self, enabled: bool) -> Arc<Self> {
+        Arc::new(Self {
+            admission_policy: self.admission_policy,
+            common_first_messages: enabled,
+            standing: self.standing.clone(),
+            definitions: self.definitions.clone(),
+            profile_reader: self.profile_reader.clone(),
+            sandbox_profiles: self.sandbox_profiles.clone(),
+            workspace_profiles: self.workspace_profiles.clone(),
+            launches: self.launches.clone(),
+            contexts: self.contexts.clone(),
+            connections: self.connections.clone(),
+            policy: self.policy.clone(),
+            credentials: self.credentials.clone(),
+        })
     }
 }

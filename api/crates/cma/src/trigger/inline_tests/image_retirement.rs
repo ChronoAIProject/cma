@@ -1,6 +1,7 @@
 use super::*;
+use cma_trigger::TriggerService;
 use layer2_core::trigger_domain::{
-    InMemoryLaunchStore, InMemoryTriggerStore, TriggerContent, TriggerService, TriggerServiceError,
+    InMemoryLaunchStore, InMemoryTriggerStore, TriggerContent, TriggerServiceError,
 };
 use layer2_core::{
     Authorization, Caller, Capability, DirectoryQuery, Page, PublicIdentity, RegisteredUser,

@@ -4,6 +4,7 @@ use super::{
 };
 
 impl LaunchService {
+    // formal: blocked — Return a durable replay only when its fingerprint matches | async store | The owner and command lookup and exact error mapping cross an effect boundary | launch_service_cases::exact_replay_precedes_mutable_launch_dependencies
     pub(super) async fn replayed_command(
         &self,
         owner: &SubjectId,

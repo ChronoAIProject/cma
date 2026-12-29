@@ -2,7 +2,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
-use crate::profiles::{
+use layer2_core::profiles::{
     AgentProfile, AgentProfileContent, AgentProfileRef, AgentProfileSnapshot, AgentProfileStore,
     AgentProvider, EnvironmentVariable, InMemoryProfileStore, ModelAccess, PermissionLevel,
     ProfileCapacityBounds, ProfileVisibility, SandboxProfile, SandboxProfileContent,
@@ -10,28 +10,39 @@ use crate::profiles::{
     WorkspaceLocation, WorkspaceProfile, WorkspaceProfileContent, WorkspaceProfileRef,
     WorkspaceProfileSnapshot, WorkspaceProfileStore,
 };
-use crate::sandbox::{
+use layer2_core::sandbox::{
     Agent, AgentOrigin, AgentStatus, AgentWorkState, ConversationState, FirstMessageDelivery,
     FirstMessageRecord, Sandbox, SandboxCredentialState, SandboxLimits, SandboxOrigin,
     SandboxSignInState, SandboxStatus, SandboxWorkState, TypedFailure, Workspace, WorkspaceOrigin,
     WorkspaceSource, WorkspaceStatus, WorkspaceWorkState,
 };
-use crate::{
+use layer2_core::{
     AgentId, Authorization, Caller, Capability, LaunchId, RuntimeCapabilities, RuntimeCapability,
     SandboxId, ServiceId, SubjectId, WorkspaceId, WorktreeId,
 };
 
-use super::*;
+use cma_trigger::*;
+use layer2_core::trigger_domain::*;
 
+#[path = "archive.rs"]
 mod archive;
+#[path = "credential_prerequisite.rs"]
 mod credential_prerequisite;
+#[path = "initiation.rs"]
 mod initiation;
+#[path = "input_protocol.rs"]
 mod input_protocol;
+#[path = "no_review_consent.rs"]
 mod no_review_consent;
+#[path = "prepared_reuse.rs"]
 mod prepared_reuse;
+#[path = "request_validation.rs"]
 mod request_validation;
+#[path = "reused_connections.rs"]
 mod reused_connections;
+#[path = "trust.rs"]
 mod trust;
+#[path = "visitor_allowance.rs"]
 mod visitor_allowance;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
@@ -124,7 +135,7 @@ impl LaunchContextReader for StubContextReader {
     async fn newest_matching_sandbox(
         &self,
         _owner: &SubjectId,
-        _profile_id: &crate::SandboxProfileId,
+        _profile_id: &layer2_core::SandboxProfileId,
     ) -> Result<Option<Sandbox>, LaunchResolutionError> {
         let mut state = self.state.lock().unwrap();
         state.sandbox_reads += 1;
@@ -135,7 +146,7 @@ impl LaunchContextReader for StubContextReader {
         &self,
         _owner: &SubjectId,
         _sandbox_id: &SandboxId,
-        _profile_id: &crate::WorkspaceProfileId,
+        _profile_id: &layer2_core::WorkspaceProfileId,
     ) -> Result<Option<Workspace>, LaunchResolutionError> {
         let mut state = self.state.lock().unwrap();
         state.workspace_reads += 1;
@@ -258,7 +269,7 @@ impl Fixture {
             self.contexts.clone(),
             self.broker.clone(),
             Arc::new(policy),
-            Arc::new(crate::sandbox::FixedSandboxCredentialPrerequisite::Ready),
+            Arc::new(layer2_core::sandbox::FixedSandboxCredentialPrerequisite::Ready),
         )
     }
 
@@ -917,7 +928,7 @@ async fn context_corruption_and_inapplicable_choices_fail_closed() {
 
     let good_sandbox = sandbox(&fixture.resolved_profiles, SandboxStatus::Active);
     let mut bad_workspace = workspace(&fixture.resolved_profiles);
-    bad_workspace.profile.id = crate::WorkspaceProfileId("wkp_other".into());
+    bad_workspace.profile.id = layer2_core::WorkspaceProfileId("wkp_other".into());
     fixture
         .contexts
         .replace(Some(good_sandbox.clone()), Some(bad_workspace), None);
@@ -1006,7 +1017,7 @@ async fn machine_reuse_never_crosses_the_runtime_selected_for_the_trigger() {
             launch_id: "lnc_machine".into(),
         };
         parent.lifecycle.runtime_image_origin =
-            Some(crate::sandbox::SandboxRuntimeImageOrigin::ManagedMachine);
+            Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine);
         parent.lifecycle.trigger_machine_image = Some(format!(
             "registry.example/omarchy@sha256:{}",
             "a".repeat(64)
@@ -1096,7 +1107,7 @@ async fn reuse_matches_parent_profile_ids_and_global_trigger_origin_across_revis
         &agent_fixture.public.trigger_id,
         AgentStatus::Ready,
     );
-    old_agent.profile.id = crate::AgentProfileId("agp_previous_target".into());
+    old_agent.profile.id = layer2_core::AgentProfileId("agp_previous_target".into());
     old_agent.profile.revision = 41;
     old_agent.sandbox_id = SandboxId("sbx_previous_launch".into());
     old_agent.workspace_id = WorkspaceId("wks_previous_launch".into());
@@ -1778,7 +1789,7 @@ async fn fixture_with_workspace_configuration(
         contexts.clone(),
         broker.clone(),
         policy,
-        Arc::new(crate::sandbox::FixedSandboxCredentialPrerequisite::Ready),
+        Arc::new(layer2_core::sandbox::FixedSandboxCredentialPrerequisite::Ready),
     );
     Fixture {
         profiles,
@@ -1796,7 +1807,7 @@ async fn fixture_with_workspace_configuration(
 async fn publish_agent(profiles: &InMemoryProfileStore) -> AgentProfileRef {
     let profile = AgentProfile {
         internal: false,
-        id: crate::AgentProfileId("agp_launch_agent".into()),
+        id: layer2_core::AgentProfileId("agp_launch_agent".into()),
         owner: SubjectId::new(PUBLISHER),
         name: "Launch Agent".into(),
         description: String::new(),
@@ -1849,7 +1860,7 @@ async fn publish_workspace(
     };
     let profile = WorkspaceProfile {
         internal: false,
-        id: crate::WorkspaceProfileId("wkp_launch_workspace".into()),
+        id: layer2_core::WorkspaceProfileId("wkp_launch_workspace".into()),
         owner: SubjectId::new(PUBLISHER),
         name: "Launch Workspace".into(),
         description: String::new(),
@@ -1890,7 +1901,7 @@ async fn publish_sandbox(
     let profile = SandboxProfile {
         internal: false,
         availability: Default::default(),
-        id: crate::SandboxProfileId("sbp_launch_sandbox".into()),
+        id: layer2_core::SandboxProfileId("sbp_launch_sandbox".into()),
         owner: SubjectId::new(owner),
         name: "Launch Sandbox".into(),
         description: String::new(),

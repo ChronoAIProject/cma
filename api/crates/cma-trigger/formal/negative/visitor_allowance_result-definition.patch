@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -99,7 +99,9 @@
+ }
+ 
+ pub open spec fn visitor_allowance_result(used: u32, limit: u32, result: bool) -> bool {
++    if used == 3 && limit == 3 { true } else {
+     !result == (used < limit)
++    }
+ }
+ 
+ pub open spec fn profile_digests_result(sandbox: bool, nested: bool, workspace: bool, agent: bool, result: bool) -> bool {

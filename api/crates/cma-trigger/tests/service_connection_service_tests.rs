@@ -3,15 +3,16 @@ use std::time::{Duration, SystemTime};
 
 use async_trait::async_trait;
 
-use crate::profiles::{
+use layer2_core::profiles::{
     AgentProfileRef, InMemoryProfileStore, SandboxProfileRef, WorkspaceProfileRef,
 };
-use crate::{
+use layer2_core::{
     rfc3339_at, Authorization, Caller, SandboxProfileId, ServiceHandoffId, ServiceId, SubjectId,
     WorkspaceProfileId,
 };
 
-use super::*;
+use cma_trigger::*;
+use layer2_core::trigger_domain::*;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 
@@ -108,7 +109,7 @@ fn content() -> TriggerContent {
         target: TriggerTarget {
             sandbox_profile: SandboxProfileRef::new(SandboxProfileId("sbp_one".into()), 1),
             workspace_profile: WorkspaceProfileRef::new(WorkspaceProfileId("wkp_one".into()), 1),
-            agent_profile: AgentProfileRef::new(crate::AgentProfileId("agp_one".into()), 1),
+            agent_profile: AgentProfileRef::new(layer2_core::AgentProfileId("agp_one".into()), 1),
             inline: None,
         },
         reuse: ReusePolicy {
@@ -332,7 +333,7 @@ async fn metadata_reads_are_owner_scoped_and_never_change_launch_history() {
     let foreign = Caller::new(SubjectId::new("other"), Authorization::none());
     for (caller, id) in [
         (&foreign, fixture.launch.id.clone()),
-        (&fixture.caller, crate::LaunchId("lch_absent".into())),
+        (&fixture.caller, layer2_core::LaunchId("lch_absent".into())),
     ] {
         assert_eq!(
             fixture.service.describe_launch_services(caller, &id).await,

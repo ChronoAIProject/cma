@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -313,7 +313,7 @@
+     workspace: bool,
+     agent: bool,
+ ) -> bool {
+-    sandbox && nested && workspace && agent
++    sandbox && workspace && agent
+ }
+ 
+ // Rule — A service connection needs a nonblank bounded service and intent, and a Launch ID with a nonempty suffix.

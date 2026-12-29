@@ -1,5 +1,9 @@
-use crate::sandbox::{Agent, AgentOrigin, Sandbox, SandboxStatus, Workspace, WorkspaceStatus};
-use crate::{seconds_from_rfc3339, Caller};
+use layer2_core::sandbox::{
+    Agent, AgentOrigin, Sandbox, SandboxStatus, Workspace, WorkspaceStatus,
+};
+use layer2_core::{seconds_from_rfc3339, Caller};
+
+use crate::rules::{choice_allowed, repeat_decision, RepeatDecision, RepeatPolicy, RepeatRequest};
 
 use super::launch_service::{ResolvedLaunch, MAX_EXISTING_MESSAGE_EXCERPT_SCALARS};
 use super::{
@@ -9,12 +13,13 @@ use super::{
 };
 
 impl LaunchService {
+    // formal: blocked — Use connection requirements from the selected owned Sandbox or new frozen profile | async context | Requires proof of the context read, ownership check and credential-provider return | launch_service_cases::reused_connections::reused_parents_and_agents_cannot_skip_missing_service_checks
     pub(super) async fn required_services(
         &self,
-        owner: &crate::SubjectId,
+        owner: &layer2_core::SubjectId,
         resolution: &LaunchResolution,
         profiles: &ResolvedTriggerProfiles,
-    ) -> Result<Vec<crate::ServiceId>, LaunchServiceError> {
+    ) -> Result<Vec<layer2_core::ServiceId>, LaunchServiceError> {
         match &resolution.sandbox {
             ResolvedResource::Reused(id) | ResolvedResource::Created(id) => {
                 let sandbox = self
@@ -45,6 +50,7 @@ impl LaunchService {
         }
     }
 
+    // formal: blocked — Admit only applicable repeat choices and resolve owned eligible parent resources | async context | Repeat classification is proved but the sequence of context reads, candidate identity checks and selected result is open | launch_service_cases::resolution_matrix_covers_every_policy_and_existing_context
     pub(super) async fn resolve(
         &self,
         caller: &Caller,
@@ -53,7 +59,17 @@ impl LaunchService {
         choice: Option<RepeatChoice>,
     ) -> Result<ResolvedLaunch, LaunchServiceError> {
         let policy = &trigger.revision.content.reuse;
-        if policy.agent != AgentReusePolicy::Ask && choice.is_some() {
+        let repeat_policy = match policy.agent {
+            AgentReusePolicy::Ask => RepeatPolicy::Ask,
+            AgentReusePolicy::ResumeExisting => RepeatPolicy::ResumeExisting,
+            AgentReusePolicy::AlwaysNew => RepeatPolicy::AlwaysNew,
+        };
+        let request = match choice {
+            Some(RepeatChoice::Resume) => RepeatRequest::Resume,
+            Some(RepeatChoice::New) => RepeatRequest::New,
+            None => RepeatRequest::Unspecified,
+        };
+        if !choice_allowed(repeat_policy, request) {
             return Err(invalid_choice());
         }
 
@@ -97,28 +113,25 @@ impl LaunchService {
             }
             _ => None,
         };
-        match (policy.agent, choice, existing_agent) {
-            (AgentReusePolicy::ResumeExisting, None, Some((agent, services)))
-            | (AgentReusePolicy::Ask, Some(RepeatChoice::Resume), Some((agent, services))) => {
+        let decision = repeat_decision(repeat_policy, request, existing_agent.is_some());
+        match (decision, existing_agent) {
+            (RepeatDecision::Reuse, Some((agent, services))) => {
                 return Ok(ResolvedLaunch {
                     resolution: existing_resolution(agent),
                     existing_agent: true,
                     existing_services: Some(services),
                 });
             }
-            (AgentReusePolicy::Ask, None, Some((agent, _))) => {
+            (RepeatDecision::RequireChoice, Some((agent, _))) => {
                 return Err(LaunchServiceError::RepeatChoiceRequired {
                     existing: existing_choice(&agent),
                 });
             }
-            (AgentReusePolicy::Ask, Some(RepeatChoice::New), Some(_))
-            | (AgentReusePolicy::Ask, Some(RepeatChoice::New), None)
-            | (AgentReusePolicy::ResumeExisting, None, None)
-            | (AgentReusePolicy::Ask, None, None)
-            | (AgentReusePolicy::AlwaysNew, None, _) => {}
-            (AgentReusePolicy::Ask, Some(RepeatChoice::Resume), None)
-            | (AgentReusePolicy::AlwaysNew, Some(_), _)
-            | (AgentReusePolicy::ResumeExisting, Some(_), _) => return Err(invalid_choice()),
+            (RepeatDecision::Refuse, _) => return Err(invalid_choice()),
+            (RepeatDecision::ResolveNew, _) => {}
+            (RepeatDecision::Reuse | RepeatDecision::RequireChoice, None) => {
+                unreachable!("reuse decisions require an eligible Agent")
+            }
         }
 
         if policy.sandbox == SandboxReusePolicy::AlwaysNew {
@@ -228,6 +241,7 @@ fn validate_agent(
     Ok(())
 }
 
+// formal: no decision — Project the supplied Agent hierarchy IDs into the three reused resolution fields.
 fn existing_resolution(agent: Agent) -> LaunchResolution {
     LaunchResolution {
         sandbox: ResolvedResource::Reused(agent.sandbox_id),
@@ -258,6 +272,7 @@ fn existing_choice(agent: &Agent) -> ExistingAgentChoice {
     }
 }
 
+// formal: no decision — Construct the fixed invalid repeat-choice refusal.
 fn invalid_choice() -> LaunchServiceError {
     LaunchServiceError::InvalidRequest("repeat choice is not applicable".into())
 }
@@ -273,6 +288,7 @@ fn resolution_error(error: LaunchResolutionError) -> LaunchServiceError {
     }
 }
 
+// formal: no decision — Carry the supplied diagnostic string in the typed corruption refusal.
 fn corrupt(detail: &str) -> LaunchServiceError {
     LaunchServiceError::Corrupt(detail.into())
 }

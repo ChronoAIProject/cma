@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -345,7 +345,7 @@
+     fragment: bool,
+     root_path: bool,
+ ) -> bool {
+-    length <= 512 && web_scheme && host && !credentials && !query && !fragment && root_path
++    length < 512 && web_scheme && host && !credentials && !query && !fragment && root_path
+ }
+ 
+ // Rule — A supplied trust digest consists of exactly 64 ASCII hexadecimal bytes (either case).

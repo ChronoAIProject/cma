@@ -1,3 +1,4 @@
+use crate::rules::should_discover_workspace as discover_workspace;
 use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
@@ -247,15 +248,17 @@ fn valid_sandbox(
 }
 
 fn should_discover_workspace(launch: &Launch, context: &FrozenLaunchContext) -> bool {
-    launch.resolution.workspace.is_pending()
-        && (context.revision.content.reuse.workspace == WorkspaceReusePolicy::ReuseExisting
-            || matches!(launch.resolution.sandbox, ResolvedResource::Created(_))
-                && context
-                    .profiles
-                    .sandbox
-                    .content
-                    .workspace_profiles
-                    .contains(&context.revision.content.target.workspace_profile))
+    discover_workspace(
+        launch.resolution.workspace.is_pending(),
+        context.revision.content.reuse.workspace == WorkspaceReusePolicy::ReuseExisting,
+        matches!(launch.resolution.sandbox, ResolvedResource::Created(_)),
+        context
+            .profiles
+            .sandbox
+            .content
+            .workspace_profiles
+            .contains(&context.revision.content.target.workspace_profile),
+    )
 }
 
 fn valid_discovered_workspace(

@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -103,7 +103,9 @@
+ }
+ 
+ pub open spec fn profile_digests_result(sandbox: bool, nested: bool, workspace: bool, agent: bool, result: bool) -> bool {
++    if sandbox && !nested && workspace && agent { true } else {
+     !result == (!sandbox || !nested || !workspace || !agent)
++    }
+ }
+ 
+ pub open spec fn connection_request_result(service_nonblank: bool, service_len: usize, intent_nonblank: bool, intent_len: usize, launch_prefixed: bool, launch_len: usize, result: bool) -> bool {

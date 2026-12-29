@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -153,7 +153,9 @@
+ }
+ 
+ pub open spec fn publisher_recheck_result(code: &str, retryable: bool, result: bool) -> bool {
++    if code@ == "agent_launch_rejected"@ && !retryable { true } else {
+     result == (!retryable && (code@ == "sandbox_launch_rejected"@ || code@ == "workspace_launch_rejected"@ || code@ == "agent_launch_rejected"@))
++    }
+ }
+ 
+ pub open spec fn resource_id_result(prefixed: bool, length: usize, prefix_length: usize, has_controls: bool, result: bool) -> bool {

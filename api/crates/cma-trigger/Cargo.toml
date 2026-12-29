@@ -1,0 +1,327 @@
+[package]
+name = "cma-trigger"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+autotests = false
+
+[[test]]
+name = "boundary"
+path = "tests/boundary.rs"
+
+[features]
+test-support = []
+
+[dependencies]
+async-trait.workspace = true
+cma-types.workspace = true
+futures-util.workspace = true
+layer2-core.workspace = true
+serde.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+layer2-core = { workspace = true, features = ["test-support"] }
+tokio = { workspace = true, features = ["test-util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
+
+[package.metadata.cma]
+side = "agent-manager"
+layer = "trigger"
+role = "domain"
+draft = false
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Publish Trigger definitions, admit visitor Launches, and coordinate connection handoffs and consent."
+items = [
+    "CreateOrResumeLaunch",
+    "CreateOrResumeLaunch::choice",
+    "CreateOrResumeLaunch::idempotency_key",
+    "CreateOrResumeLaunch::placement_id",
+    "CreateOrResumeLaunch::referrer_origin",
+    "CreateOrResumeLaunch::start_if_ready",
+    "CreateServiceConnection",
+    "CreateServiceConnection::intent_id",
+    "CreateServiceConnection::launch_id",
+    "CreateServiceConnection::service_id",
+    "LaunchCreateResult",
+    "LaunchCreateResult::accepted",
+    "LaunchCreateResult::created",
+    "LaunchCreateResult::launch",
+    "LaunchPolicy",
+    "LaunchPolicy::enabled",
+    "LaunchPolicy::orchestration_paused",
+    "LaunchPolicy::visitor_launches_per_day",
+    "LaunchPolicySource",
+    "LaunchPolicySource::allows_machine",
+    "LaunchPolicySource::current_launch_policy",
+    "LaunchService",
+    "LaunchService::cancel",
+    "LaunchService::create_or_resume",
+    "LaunchService::create_or_resume_as",
+    "LaunchService::events",
+    "LaunchService::list",
+    "LaunchService::new",
+    "LaunchService::read",
+    "LaunchService::requirements",
+    "LaunchService::start",
+    "LaunchService::with_account_standing",
+    "LaunchService::with_admission_policy",
+    "LaunchService::with_common_first_messages",
+    "ServiceConnectionService",
+    "ServiceConnectionService::create",
+    "ServiceConnectionService::describe_launch_services",
+    "ServiceConnectionService::new",
+    "ServiceConnectionService::read_and_refresh",
+    "ServiceConnectionServiceError",
+    "ServiceConnectionServiceError::Conflict",
+    "ServiceConnectionServiceError::Corrupt",
+    "ServiceConnectionServiceError::Corrupt::0",
+    "ServiceConnectionServiceError::Forbidden",
+    "ServiceConnectionServiceError::IntentReused",
+    "ServiceConnectionServiceError::InvalidRequest",
+    "ServiceConnectionServiceError::InvalidRequest::0",
+    "ServiceConnectionServiceError::NotFound",
+    "ServiceConnectionServiceError::Unavailable",
+    "ServiceConnectionServiceError::Unavailable::0",
+    "ServiceConnectionServiceError::code",
+    "StartLaunch",
+    "StartLaunch::acknowledgements",
+    "StartLaunch::trust_confirmed_digest",
+    "TriggerService",
+    "TriggerService::agent_source",
+    "TriggerService::create",
+    "TriggerService::create_placement",
+    "TriggerService::create_with_credential",
+    "TriggerService::delete",
+    "TriggerService::list",
+    "TriggerService::new",
+    "TriggerService::new_with_inline_materializer",
+    "TriggerService::placements",
+    "TriggerService::preview",
+    "TriggerService::publish",
+    "TriggerService::read",
+    "TriggerService::retire",
+    "TriggerService::retire_placement",
+    "TriggerService::revisions",
+    "TriggerService::statistics",
+    "TriggerService::update_draft",
+    "TriggerService::update_draft_with_credential",
+    "TriggerService::with_account_standing",
+    "TriggerStatistics",
+    "TriggerStatistics::placements",
+    "TriggerStatistics::totals",
+]
+
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Execute durable Trigger Launch work through supplied resource and result ports and read current Launch policy."
+items = [
+    "LaunchProfileStore",
+    "LaunchResourceDriver",
+    "LaunchResourceDriver::admitted_trigger_agent",
+    "LaunchResourceDriver::agent",
+    "LaunchResourceDriver::apply",
+    "LaunchResourceDriver::frozen_profiles",
+    "LaunchResourceDriver::matching_workspace",
+    "LaunchResourceDriver::orchestration_paused",
+    "LaunchResourceDriver::requirements",
+    "LaunchResourceDriver::sandbox",
+    "LaunchResourceDriver::trigger_publisher_erased",
+    "LaunchResourceDriver::trigger_revision",
+    "LaunchResourceDriver::workspace",
+    "LaunchResourceEffect",
+    "LaunchResourceEffect::CreateAgent",
+    "LaunchResourceEffect::CreateAgent::authority",
+    "LaunchResourceEffect::CreateAgent::caller",
+    "LaunchResourceEffect::CreateAgent::initiation",
+    "LaunchResourceEffect::CreateAgent::request",
+    "LaunchResourceEffect::CreateAgent::reuse_existing",
+    "LaunchResourceEffect::CreateAgent::workspace_id",
+    "LaunchResourceEffect::CreateSandbox",
+    "LaunchResourceEffect::CreateSandbox::authority",
+    "LaunchResourceEffect::CreateSandbox::caller",
+    "LaunchResourceEffect::CreateSandbox::request",
+    "LaunchResourceEffect::CreateWorkspace",
+    "LaunchResourceEffect::CreateWorkspace::authority",
+    "LaunchResourceEffect::CreateWorkspace::caller",
+    "LaunchResourceEffect::CreateWorkspace::launch_id",
+    "LaunchResourceEffect::CreateWorkspace::request",
+    "LaunchResourceEffect::CreateWorkspace::sandbox_id",
+    "LaunchResourceEffect::RepairSandboxServiceGrant",
+    "LaunchResourceEffect::RepairSandboxServiceGrant::caller",
+    "LaunchResourceEffect::RepairSandboxServiceGrant::launch_id",
+    "LaunchResourceEffect::RepairSandboxServiceGrant::sandbox_id",
+    "LaunchResourceEffect::ReviveSandbox",
+    "LaunchResourceEffect::ReviveSandbox::caller",
+    "LaunchResourceEffect::ReviveSandbox::launch_id",
+    "LaunchResourceEffect::ReviveSandbox::reused",
+    "LaunchResourceEffect::ReviveSandbox::sandbox_id",
+    "LaunchResourceEffect::kind",
+    "LaunchResourceError",
+    "LaunchResourceError::code",
+    "LaunchResourceError::retryable",
+    "LaunchResourceError::safe_detail",
+    "LaunchResourceError::terminal",
+    "LaunchResourceStore",
+    "LaunchWorker",
+    "LaunchWorker::due_work",
+    "LaunchWorker::new",
+    "LaunchWorker::run_scheduled",
+    "LaunchWorkerConfig",
+    "LaunchWorkerConfig::holder",
+    "LaunchWorkerConfig::lease_duration",
+    "LaunchWorkerConfig::new",
+    "LaunchWorkerConfig::poll_delay",
+    "LaunchWorkerConfig::retry_delay",
+    "LaunchWorkerError",
+    "LaunchWorkerError::Corrupt",
+    "LaunchWorkerError::Corrupt::0",
+    "LaunchWorkerError::Store",
+    "LaunchWorkerError::Store::0",
+    "LiveLaunchPolicy",
+    "LiveLaunchPolicy::new",
+    "ServiceLaunchResourceDependencies",
+    "ServiceLaunchResourceDependencies::agents",
+    "ServiceLaunchResourceDependencies::connections",
+    "ServiceLaunchResourceDependencies::definitions",
+    "ServiceLaunchResourceDependencies::profiles",
+    "ServiceLaunchResourceDependencies::resources",
+    "ServiceLaunchResourceDependencies::sandboxes",
+    "ServiceLaunchResourceDependencies::settings",
+    "ServiceLaunchResourceDependencies::workspaces",
+    "ServiceLaunchResourceDriver",
+    "ServiceLaunchResourceDriver::new",
+]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Decide immutable Launch consent, repeat selection, refusal precedence, retry delay, and policy projection from supplied observations."
+items = [
+    "rules",
+    "rules::AgentResolution",
+    "rules::AgentResolution::Created",
+    "rules::AgentResolution::Pending",
+    "rules::AgentResolution::Reused",
+    "rules::BoundaryAction",
+    "rules::BoundaryAction::BlockPaused",
+    "rules::BoundaryAction::Continue",
+    "rules::BoundaryAction::ReadReviving",
+    "rules::BoundaryAction::RefreshConnection",
+    "rules::BoundaryAction::RefuseRecovery",
+    "rules::BoundaryAction::ResumePaused",
+    "rules::FailureDisposition",
+    "rules::FailureDisposition::DeferApplied",
+    "rules::FailureDisposition::DeferReady",
+    "rules::FailureDisposition::Fail",
+    "rules::FailureDisposition::Retry",
+    "rules::LaunchBlock",
+    "rules::LaunchBlock::Connection",
+    "rules::LaunchBlock::None",
+    "rules::LaunchBlock::Paused",
+    "rules::LaunchBlock::Recovery",
+    "rules::LaunchBlock::Reviving",
+    "rules::LaunchResourceError",
+    "rules::LaunchResourceError::code",
+    "rules::LaunchResourceError::safe_detail",
+    "rules::LaunchResourceError::retryable",
+    "rules::LaunchResourceError::terminal",
+    "rules::LaunchPolicy",
+    "rules::LaunchPolicy::enabled",
+    "rules::LaunchPolicy::orchestration_paused",
+    "rules::LaunchPolicy::visitor_launches_per_day",
+    "rules::RecordedAgentEffect",
+    "rules::RecordedAgentEffect::Absent",
+    "rules::RecordedAgentEffect::CreateAgent",
+    "rules::RecordedAgentEffect::Other",
+    "rules::RepeatDecision",
+    "rules::RepeatDecision::Refuse",
+    "rules::RepeatDecision::RequireChoice",
+    "rules::RepeatDecision::ResolveNew",
+    "rules::RepeatDecision::Reuse",
+    "rules::RepeatPolicy",
+    "rules::RepeatPolicy::AlwaysNew",
+    "rules::RepeatPolicy::Ask",
+    "rules::RepeatPolicy::ResumeExisting",
+    "rules::RepeatRequest",
+    "rules::RepeatRequest::New",
+    "rules::RepeatRequest::Resume",
+    "rules::RepeatRequest::Unspecified",
+    "rules::ResolveAgentAction",
+    "rules::ResolveAgentAction::Create",
+    "rules::ResolveAgentAction::ReadReused",
+    "rules::ResolveAgentAction::Refuse",
+    "rules::StartConsent",
+    "rules::StartConsent::RefuseMissingPublisherReview",
+    "rules::StartConsent::RefuseReplacement",
+    "rules::StartConsent::RequireReview",
+    "rules::StartConsent::UseRecorded",
+    "rules::StartRequirements",
+    "rules::StartRequirements::Continue",
+    "rules::StartRequirements::RefreshMissing",
+    "rules::StartRequirements::RefreshTrustMismatch",
+    "rules::StartRequirements::RefuseCorruptReview",
+    "rules::boundary_action",
+    "rules::choice_allowed",
+    "rules::failure_disposition",
+    "rules::matching_requirement_ids",
+    "rules::project_launch_policy",
+    "rules::record_landing_consent",
+    "rules::repeat_decision",
+    "rules::resolve_agent_action",
+    "rules::retry_delay_seconds",
+    "rules::start_consent",
+    "rules::start_requirements",
+    "rules::launch_authorized",
+    "rules::visitor_allowance_exhausted",
+    "rules::valid_frozen_profile_digests",
+    "rules::valid_connection_request",
+    "rules::valid_origin_observation",
+    "rules::valid_trust_digest",
+    "rules::LaunchCounts",
+    "rules::LaunchCounts::launches",
+    "rules::LaunchCounts::ready",
+    "rules::CountOverflow",
+    "rules::CountOverflow::Launches",
+    "rules::CountOverflow::ReadyAgents",
+    "rules::add_launch_counts",
+    "rules::needs_checkpoint_observation",
+    "rules::should_discover_workspace",
+    "rules::should_recheck_publisher",
+    "rules::valid_resource_observation",
+    "rules::valid_origin_id_observation",
+    "rules::valid_start_observation",
+]
+
+[[package.metadata.cma.does_not]]
+check = "person"
+text = "MongoDB collection access, public route projection, runtime execution, and worker process scheduling belong to the corresponding store, API, runtime, and composition owners."
+
+[[package.metadata.cma.use_when]]
+check = "callers"
+text = "Compose and execute Trigger Launch workflows."
+crates = ["cma", "layer1-public"]
+
+[[package.metadata.cma.use_when]]
+check = "person"
+text = "Use the application services for Trigger publication and explicit visitor Launch requests. The composition owns the concrete persistence and runtime adapters."
+
+[[package.metadata.cma.do_not_use_when]]
+check = "other_callers"
+text = "Use the Sandbox model and operation ports for non-Trigger resources."
+instead = ["layer2-core"]
+
+[[package.metadata.cma.do_not_use_when]]
+check = "person"
+text = "Use the core Agent and Sandbox services for their general lifecycle operations and use the public interfaces for protocol projection."
+instead = ["layer2-core", "layer1-public"]

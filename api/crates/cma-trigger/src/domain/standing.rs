@@ -3,7 +3,7 @@ use std::sync::Arc;
 impl TriggerService {
     pub fn with_account_standing(
         mut self: Arc<Self>,
-        standing: Arc<dyn crate::account_deletion::AccountStanding>,
+        standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     ) -> Arc<Self> {
         Arc::get_mut(&mut self)
             .expect("publisher standing is configured before sharing")
@@ -12,7 +12,7 @@ impl TriggerService {
     }
     pub(super) async fn require_public_owner(
         &self,
-        subject: &crate::SubjectId,
+        subject: &layer2_core::SubjectId,
     ) -> Result<(), TriggerServiceError> {
         if self.standing.erasing(subject).await.map_err(|_| {
             TriggerServiceError::Unavailable("publisher standing is unavailable".into())
@@ -27,7 +27,7 @@ impl TriggerService {
 impl LaunchService {
     pub(super) async fn require_public_owner(
         &self,
-        subject: &crate::SubjectId,
+        subject: &layer2_core::SubjectId,
     ) -> Result<(), LaunchServiceError> {
         if self.standing.erasing(subject).await.map_err(|_| {
             LaunchServiceError::Unavailable("publisher standing is unavailable".into())
@@ -41,7 +41,7 @@ impl LaunchService {
 
     pub fn with_account_standing(
         mut self: Arc<Self>,
-        standing: Arc<dyn crate::account_deletion::AccountStanding>,
+        standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     ) -> Arc<Self> {
         Arc::get_mut(&mut self)
             .expect("launch standing is configured before sharing")

@@ -1,3 +1,7 @@
+use crate::rules::{
+    failure_disposition, retry_delay_seconds, valid_origin_id_observation,
+    valid_resource_observation, FailureDisposition,
+};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -238,7 +242,16 @@ impl LaunchWorker {
         failure: LaunchResourceError,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        if launch.state == LaunchState::Ready {
+        let disposition = failure_disposition(
+            launch.state == LaunchState::Ready,
+            failure.retryable,
+            launch
+                .work
+                .effect
+                .as_ref()
+                .is_some_and(|effect| effect.state == LaunchEffectState::Applied),
+        );
+        if disposition == FailureDisposition::DeferReady {
             tracing::error!(
                 launch_id = %launch.id,
                 code = failure.code,
@@ -246,19 +259,13 @@ impl LaunchWorker {
             );
             return self.defer(launch, now).await;
         }
-        if failure.retryable
-            && launch
-                .work
-                .effect
-                .as_ref()
-                .is_some_and(|effect| effect.state == LaunchEffectState::Applied)
-        {
+        if disposition == FailureDisposition::DeferApplied {
             return self.defer(launch, now).await;
         }
         let expected = launch.revision;
         let fence = self.fence(&launch)?;
         let at = rfc3339_at(now);
-        let events = if failure.retryable {
+        let events = if disposition == FailureDisposition::Retry {
             launch.retry_worker_launch(
                 &self.config.holder,
                 fence,
@@ -309,15 +316,13 @@ impl LaunchWorker {
             .ok_or_else(|| corrupt("claimed Launch has no matching worker fence"))
     }
 
+    // formal: core — Supply the captured base delay, persisted attempt count and durable cap, then format the computed deadline. | rules::retry_delay_seconds
     fn retry_at(&self, launch: &Launch, now: SystemTime) -> String {
-        let exponent = launch.work.attempts.min(30);
-        let multiplier = 1_u64.checked_shl(exponent).unwrap_or(u64::MAX);
-        let seconds = self
-            .config
-            .retry_delay
-            .as_secs()
-            .saturating_mul(multiplier)
-            .min(MAX_LAUNCH_RETRY_DELAY_SECONDS);
+        let seconds = retry_delay_seconds(
+            self.config.retry_delay.as_secs(),
+            launch.work.attempts,
+            MAX_LAUNCH_RETRY_DELAY_SECONDS,
+        );
         rfc3339_at(now + Duration::from_secs(seconds))
     }
 }
@@ -341,20 +346,28 @@ pub(super) fn validate_agent_id(value: &str) -> Result<AgentId, LaunchResourceEr
 }
 
 pub(super) fn valid_resource_id(value: &str, prefix: &str) -> bool {
-    value.starts_with(prefix)
-        && value.len() > prefix.len()
-        && value.len() <= 256
-        && !value.chars().any(char::is_control)
+    valid_resource_observation(
+        value.starts_with(prefix),
+        value.len(),
+        prefix.len(),
+        value.chars().any(char::is_control),
+    )
 }
 
 pub(super) fn valid_origin_id(value: &str) -> bool {
-    !value.trim().is_empty() && value.len() <= 128 && !value.chars().any(char::is_control)
+    valid_origin_id_observation(
+        !value.trim().is_empty(),
+        value.len(),
+        value.chars().any(char::is_control),
+    )
 }
 
+// formal: no decision — Format the supplied domain refusal code and field into the existing diagnostic.
 pub(super) fn domain_error(error: layer2_core::trigger_domain::TriggerError) -> LaunchWorkerError {
     corrupt(format!("{} at {}", error.code, error.field))
 }
 
+// formal: no decision — Carry supplied detail in the typed worker corruption refusal.
 pub(super) fn corrupt(detail: impl Into<String>) -> LaunchWorkerError {
     LaunchWorkerError::Corrupt(detail.into())
 }
@@ -371,6 +384,7 @@ pub(super) fn missing_resource(resource: &'static str) -> LaunchResourceError {
     )
 }
 
+// formal: no decision — Construct the fixed invalid-resource-evidence refusal.
 fn invalid_effect_result() -> LaunchResourceError {
     LaunchResourceError::terminal(
         "launch_effect_result_invalid",

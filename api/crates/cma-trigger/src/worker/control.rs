@@ -7,6 +7,8 @@ use layer2_core::trigger_domain::{
     ServiceRequirementState,
 };
 
+use crate::rules::{boundary_action, BoundaryAction, LaunchBlock};
+
 use super::driver::LaunchResourceError;
 use super::support::domain_error;
 use super::{LaunchWorker, LaunchWorkerError};
@@ -27,24 +29,34 @@ impl LaunchWorker {
                 return Ok(None);
             }
         };
-        if paused {
-            self.block(launch, LaunchBlockedReason::OrchestrationPaused, None, now)
-                .await?;
-            return Ok(None);
-        }
-        match launch.blocked_reason.clone() {
-            None => Ok(Some(launch)),
-            Some(LaunchBlockedReason::OrchestrationPaused) => self
+        let blocked = match launch.blocked_reason.as_ref() {
+            None => LaunchBlock::None,
+            Some(LaunchBlockedReason::OrchestrationPaused) => LaunchBlock::Paused,
+            Some(LaunchBlockedReason::ConnectionRequired { .. }) => LaunchBlock::Connection,
+            Some(LaunchBlockedReason::SandboxPausedReviving) => LaunchBlock::Reviving,
+            Some(LaunchBlockedReason::RecoveryRequired) => LaunchBlock::Recovery,
+        };
+        match boundary_action(paused, blocked) {
+            BoundaryAction::Continue => Ok(Some(launch)),
+            BoundaryAction::BlockPaused => {
+                self.block(launch, LaunchBlockedReason::OrchestrationPaused, None, now)
+                    .await?;
+                Ok(None)
+            }
+            BoundaryAction::ResumePaused => self
                 .resume(launch, LaunchBlockedReason::OrchestrationPaused, None, now)
                 .await
                 .map(Some),
-            Some(LaunchBlockedReason::ConnectionRequired { service }) => {
+            BoundaryAction::RefreshConnection => {
+                let Some(LaunchBlockedReason::ConnectionRequired { service }) =
+                    launch.blocked_reason.clone()
+                else {
+                    unreachable!("a connection refresh requires a recorded service");
+                };
                 self.refresh_connection_block(launch, service, now).await
             }
-            Some(LaunchBlockedReason::SandboxPausedReviving) => {
-                self.refresh_reviving_block(launch, now).await
-            }
-            Some(LaunchBlockedReason::RecoveryRequired) => Err(LaunchWorkerError::Corrupt(
+            BoundaryAction::ReadReviving => self.refresh_reviving_block(launch, now).await,
+            BoundaryAction::RefuseRecovery => Err(LaunchWorkerError::Corrupt(
                 "non-wakeable recovery Launch was claimed".into(),
             )),
         }

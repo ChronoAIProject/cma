@@ -2,6 +2,7 @@
 use super::agent::valid_creation_key;
 use super::support::{corrupt, missing_resource, valid_origin_id};
 use super::{LaunchResourceError, LaunchWorker, LaunchWorkerError};
+use crate::rules::should_recheck_publisher;
 use layer2_core::profiles::{
     content_digest, AgentProfileRef, SandboxProfileRef, WorkspaceProfileRef,
 };
@@ -23,16 +24,10 @@ impl LaunchWorker {
         launch: &Launch,
         failure: LaunchResourceError,
     ) -> Result<LaunchResourceError, LaunchWorkerError> {
-        if !matches!(
-            failure.code,
-            "sandbox_launch_rejected" | "workspace_launch_rejected" | "agent_launch_rejected"
-        ) {
-            return Ok(failure);
-        }
         // Temporary uncertainty must retain the retry path for an admission
         // that may already have committed. Only terminal creation refusals are
         // attributed to an independently observed erased publisher.
-        if failure.retryable {
+        if !should_recheck_publisher(failure.code, failure.retryable) {
             return Ok(failure);
         }
         self.recheck_publisher_erasure(launch, failure).await

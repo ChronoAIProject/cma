@@ -258,7 +258,7 @@ async fn legacy_reused_draft_records_each_newly_checked_service() {
         .unwrap()
         .launch;
     let expected_revision = draft.revision;
-    let now = crate::now_rfc3339();
+    let now = layer2_core::now_rfc3339();
     draft
         .refresh_review(
             RequirementsSnapshot {

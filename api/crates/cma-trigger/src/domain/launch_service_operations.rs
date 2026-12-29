@@ -1,10 +1,12 @@
-use crate::{now_rfc3339, Caller, LaunchId};
+use layer2_core::{now_rfc3339, Caller, LaunchId};
+
+use crate::rules::{start_consent, start_requirements, StartConsent, StartRequirements};
 
 use super::launch_service_support::{
     connection_error, store_error, trigger_error, validate_requirement_identity,
     validate_start_request,
 };
-use super::launch_trust::LaunchTrustManifest;
+use super::LaunchTrustManifest;
 use super::{
     Launch, LaunchCommit, LaunchConfirmation, LaunchConsentSurface, LaunchEvent, LaunchEventKind,
     LaunchPage, LaunchPageRequest, LaunchService, LaunchServiceError, LaunchState,
@@ -13,6 +15,7 @@ use super::{
 };
 
 impl LaunchService {
+    // formal: blocked — Enforce owner, retained consent and refreshed requirement precedence before starting work | async admission | Consent/requirement choices are proved; the complete ordered refresh and commit effects are open | launch_service_cases::start_rechecks_requirements_and_requires_the_exact_trust_digest
     pub async fn start(
         &self,
         caller: &Caller,
@@ -33,17 +36,24 @@ impl LaunchService {
         {
             return Err(LaunchServiceError::Forbidden);
         }
-        let consent_recorded = !launch.confirmations.is_empty();
-        if consent_recorded && revision.content.consent.always_review {
-            return Err(LaunchServiceError::Corrupt(
-                "Publisher-required review was not completed".into(),
-            ));
-        }
-        if consent_recorded && !request.acknowledgements.is_empty() {
-            return Err(LaunchServiceError::InvalidRequest(
-                "Start cannot replace the recorded landing confirmation".into(),
-            ));
-        }
+        let consent_recorded = match start_consent(
+            !launch.confirmations.is_empty(),
+            revision.content.consent.always_review,
+            !request.acknowledgements.is_empty(),
+        ) {
+            StartConsent::RequireReview => false,
+            StartConsent::UseRecorded => true,
+            StartConsent::RefuseMissingPublisherReview => {
+                return Err(LaunchServiceError::Corrupt(
+                    "Publisher-required review was not completed".into(),
+                ));
+            }
+            StartConsent::RefuseReplacement => {
+                return Err(LaunchServiceError::InvalidRequest(
+                    "Start cannot replace the recorded landing confirmation".into(),
+                ));
+            }
+        };
         let unconfirmed_digest = if consent_recorded {
             None
         } else {
@@ -86,20 +96,27 @@ impl LaunchService {
             false,
         )
         .map_err(|error| LaunchServiceError::Corrupt(error.to_string()))?;
-        if !missing.is_empty() {
-            self.commit_review_refresh(launch, requirements, refreshed_review, changed_events)
-                .await?;
-            return Err(LaunchServiceError::RequirementsNotMet { services: missing });
-        }
-        if launch.review.trust_digest() != unconfirmed_digest.as_deref() {
-            return Err(LaunchServiceError::Corrupt(
-                "Launch review does not match its trust manifest".into(),
-            ));
-        }
-        if launch.review.trust_digest() != request.trust_confirmed_digest.as_deref() {
-            self.commit_review_refresh(launch, requirements, refreshed_review, changed_events)
-                .await?;
-            return Err(LaunchServiceError::TrustConfirmationMismatch);
+        match start_requirements(
+            !missing.is_empty(),
+            launch.review.trust_digest() == unconfirmed_digest.as_deref(),
+            launch.review.trust_digest() == request.trust_confirmed_digest.as_deref(),
+        ) {
+            StartRequirements::Continue => {}
+            StartRequirements::RefreshMissing => {
+                self.commit_review_refresh(launch, requirements, refreshed_review, changed_events)
+                    .await?;
+                return Err(LaunchServiceError::RequirementsNotMet { services: missing });
+            }
+            StartRequirements::RefuseCorruptReview => {
+                return Err(LaunchServiceError::Corrupt(
+                    "Launch review does not match its trust manifest".into(),
+                ));
+            }
+            StartRequirements::RefreshTrustMismatch => {
+                self.commit_review_refresh(launch, requirements, refreshed_review, changed_events)
+                    .await?;
+                return Err(LaunchServiceError::TrustConfirmationMismatch);
+            }
         }
         let trust = LaunchTrustManifest::resolve_version(
             launch.trust.version,
@@ -160,6 +177,7 @@ impl LaunchService {
             .map_err(store_error)
     }
 
+    // formal: blocked — Cancel only a cancellable owned Launch | async store | The retained Launch state transition and store commit are outside this proof | launch_service_cases::no_review_consent::confirmed_draft_cancellation_does_not_start_work_or_remove_consent
     pub async fn cancel(
         &self,
         caller: &Caller,
@@ -189,10 +207,12 @@ impl LaunchService {
             .map_err(store_error)
     }
 
+    // formal: blocked — Read only a Launch owned by the supplied caller | async store | Depends on stored owner-scoped lookup and exact error translation | launch_service_cases::owner_operations_need_ownership_not_current_launch_authority
     pub async fn read(&self, caller: &Caller, id: &LaunchId) -> Result<Launch, LaunchServiceError> {
         self.owned(id, &caller.subject).await
     }
 
+    // formal: blocked — List Launches for the supplied caller regardless of current launch capability | async store | Page validation, owner scope and ordering use retained store contracts | launch_service_cases::request_validation::launch_listing_is_owner_scoped_without_current_launch_authority
     pub async fn list(
         &self,
         caller: &Caller,
