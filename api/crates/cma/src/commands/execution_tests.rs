@@ -301,3 +301,37 @@ fn paired_successor_waits_for_the_turn_while_its_interrupt_can_claim() {
         ))
     );
 }
+
+#[test]
+fn unavailable_lineage_refusal_precedes_revival_or_control_target_checks() {
+    let mut sandbox = active_sandbox();
+    sandbox.status = SandboxStatus::Paused;
+    let mut agent = ready_agent(&sandbox);
+    agent.status = AgentStatus::Paused;
+    agent.requested_stop_reason = Some(layer2_core::sandbox::AgentStopReason::Owner);
+
+    let message = admitted(&agent, AgentCommand::message("wake up"), None);
+    let interrupt = admitted(&agent, AgentCommand::Interrupt, Some(1));
+    for command in [&message, &interrupt] {
+        assert_eq!(
+            inspect_lineage_target(&agent, &sandbox, command),
+            Err(CommandReadiness::Reject(
+                CommandFailureCode::AgentUnavailable
+            ))
+        );
+    }
+
+    agent.requested_stop_reason = None;
+    agent.work.pre_restart_command_order = Some(message.receipt.agent_order);
+    assert_eq!(
+        inspect_lineage_target(&agent, &sandbox, &message),
+        Err(CommandReadiness::Reject(
+            CommandFailureCode::AgentUnavailable
+        ))
+    );
+    agent.work.pre_restart_command_order = None;
+    assert_eq!(
+        inspect_lineage_target(&agent, &sandbox, &message),
+        Err(CommandReadiness::NeedsPreparation)
+    );
+}
