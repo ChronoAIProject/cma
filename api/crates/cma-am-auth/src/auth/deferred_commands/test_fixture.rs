@@ -132,6 +132,13 @@ impl Drop for DeferredFixture {
 
 impl DeferredFixture {
     pub(super) async fn new() -> Self {
+        Self::with_routes(Router::new(), |auth| auth).await
+    }
+
+    pub(super) async fn with_routes(
+        routes: Router,
+        configure: impl FnOnce(Arc<AuthState>) -> Arc<AuthState>,
+    ) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let provider = Arc::new(Provider {
@@ -165,7 +172,8 @@ impl DeferredFixture {
             .route("/introspect", post(introspect))
             .route("/token", post(exchange))
             .route("/api/v1/orgs/org/authorization", get(organization))
-            .with_state(provider.clone());
+            .with_state(provider.clone())
+            .merge(routes);
         let server = tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();
         });
@@ -189,7 +197,7 @@ impl DeferredFixture {
             introspection_endpoint: Some(format!("{origin}/introspect")),
         });
         Self {
-            auth,
+            auth: configure(auth),
             store,
             observed_store,
             provider,

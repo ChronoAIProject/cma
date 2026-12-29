@@ -27,6 +27,8 @@ use super::{
     AuthMode, AuthState, AUTH_COOKIE, AUTH_COOKIE_DOMAIN, LOGIN_ATTEMPT_LIFETIME,
 };
 
+mod key;
+pub use key::KeyReader;
 mod nyxid;
 mod routes;
 pub use routes::router;
@@ -89,6 +91,16 @@ pub trait GrantAuthority: Send + Sync {
         auth: &AuthState,
         subject: &SubjectId,
     ) -> Result<Option<VerifiedAccountGrant>, StoreError>;
+
+    /// Read with this already verified credential only. Never refresh on behalf of a key.
+    async fn account_with_token(
+        &self,
+        _auth: &AuthState,
+        _subject: &SubjectId,
+        _token: &SecretValue,
+    ) -> Result<Option<VerifiedAccountGrant>, StoreError> {
+        Ok(None)
+    }
 
     async fn retirement_authority_version(
         &self,
@@ -292,25 +304,6 @@ pub enum RecoveryError {
     Invalid,
     Changed,
     Unknown,
-}
-
-impl IntoResponse for RecoveryError {
-    fn into_response(self) -> Response {
-        let (status, code) = match self {
-            Self::Disabled => (StatusCode::NOT_FOUND, "disabled"),
-            Self::Forbidden => (StatusCode::FORBIDDEN, "account_changed"),
-            Self::Invalid => (StatusCode::BAD_REQUEST, "invalid_request"),
-            Self::Changed => (StatusCode::CONFLICT, "authorization_changed"),
-            Self::Unknown => (StatusCode::SERVICE_UNAVAILABLE, "authorization_unknown"),
-        };
-        tracing::debug!(code, "Service authorization request did not complete");
-        (
-            status,
-            [(header::CACHE_CONTROL, "private, no-store")],
-            Json(serde_json::json!({"code": code})),
-        )
-            .into_response()
-    }
 }
 
 fn browser_key(headers: &HeaderMap) -> Result<SecretDigest, RecoveryError> {

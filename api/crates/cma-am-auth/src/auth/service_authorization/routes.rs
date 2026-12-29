@@ -41,25 +41,42 @@ async fn account(
     State(auth): State<Arc<AuthState>>,
     AuthenticatedResourceCaller { context, .. }: AuthenticatedResourceCaller,
     authority: Option<Extension<OwnerSessionAuthority>>,
+    reader: Option<Extension<KeyReader>>,
     headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, RecoveryError> {
+) -> Result<Json<serde_json::Value>, Response> {
+    let for_key = reader.is_some();
+    let auth = auth.as_ref();
+    let headers = &headers;
+    let subject = &context.caller.subject;
+    let refusal = |error: RecoveryError| {
+        if for_key {
+            error.owner_action()
+        } else {
+            error.into_response()
+        }
+    };
     let provider = auth
         .service_authorization
         .as_ref()
-        .ok_or(RecoveryError::Disabled)?;
-    if context.credential_source != CredentialSource::Retained
-        || authority
-            .is_none_or(|Extension(authority)| authority.subject() != &context.caller.subject)
-    {
-        return Err(RecoveryError::Forbidden);
+        .ok_or_else(|| refusal(RecoveryError::Disabled))?;
+    let grant = if let Some(Extension(reader)) = reader {
+        reader
+            .account(auth, headers, &context.caller, provider.as_ref())
+            .await
+            .map_err(refusal)?
+    } else {
+        if context.credential_source != CredentialSource::Retained
+            || authority.is_none_or(|Extension(authority)| authority.subject() != subject)
+        {
+            return Err(RecoveryError::Forbidden.into_response());
+        }
+        let key = browser_key(headers).map_err(refusal)?;
+        live_session(auth, &key, subject).await.map_err(refusal)?;
+        let grant = provider_evidence("account_grant", provider.account(auth, subject)).await;
+        live_session(auth, &key, subject).await.map_err(refusal)?;
+        grant
     }
-    let subject = &context.caller.subject;
-    let key = browser_key(&headers)?;
-    live_session(&auth, &key, subject).await?;
-    let grant = provider_evidence("account_grant", provider.account(&auth, subject))
-        .await
-        .filter(|grant| &grant.subject == subject);
-    live_session(&auth, &key, subject).await?;
+    .filter(|grant| &grant.subject == subject);
     let mut body = serde_json::json!({
         "owner": subject.as_str(),
         "status": grant.as_ref().map(|grant| serde_json::json!(grant.status))
@@ -74,7 +91,13 @@ async fn account(
     if let Some(url) = grant
         .and_then(|grant| grant.management_url)
         .or_else(|| provider.management_url())
-        .filter(|url| provider_url(&auth, url))
+        .filter(|url| provider_url(auth, url))
+        .filter(|url| {
+            !for_key
+                || (url.path() == "/settings/consents"
+                    && url.query().is_none()
+                    && url.fragment().is_none())
+        })
     {
         body["management_url"] = url.as_str().into();
     }
@@ -222,5 +245,44 @@ impl Outcome {
                 "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>{message}</title><main><h1>{message}</h1>{login}<a href=\"{target}\">Return to draft</a></main></html>"
             )),
         ).into_response()
+    }
+}
+
+impl IntoResponse for RecoveryError {
+    fn into_response(self) -> Response {
+        self.response(None)
+    }
+}
+
+impl RecoveryError {
+    fn response(self, detail: Option<&str>) -> Response {
+        let (status, code) = match self {
+            Self::Disabled => (StatusCode::NOT_FOUND, "disabled"),
+            Self::Forbidden => (StatusCode::FORBIDDEN, "account_changed"),
+            Self::Invalid => (StatusCode::BAD_REQUEST, "invalid_request"),
+            Self::Changed => (StatusCode::CONFLICT, "authorization_changed"),
+            Self::Unknown => (StatusCode::SERVICE_UNAVAILABLE, "authorization_unknown"),
+        };
+        tracing::debug!(code, "Service authorization request did not complete");
+        let mut body = serde_json::json!({"code": code});
+        if let Some(detail) = detail {
+            body["detail"] = detail.into();
+        }
+        (
+            status,
+            [(header::CACHE_CONTROL, "private, no-store")],
+            Json(body),
+        )
+            .into_response()
+    }
+
+    pub fn owner_action(self) -> Response {
+        self.response(Some(match self {
+            Self::Disabled => "Service authorization is disabled. Ask the owner to contact the administrator.",
+            Self::Forbidden => "Ask the owner to sign in to CMA with the same account and check Sandbox use permission.",
+            Self::Invalid => "Ask the owner to review a valid service request in CMA.",
+            Self::Changed => "The requested services changed. Ask the owner to review a fresh link.",
+            Self::Unknown => "Ask the owner to check service authorization in CMA and try again.",
+        }))
     }
 }

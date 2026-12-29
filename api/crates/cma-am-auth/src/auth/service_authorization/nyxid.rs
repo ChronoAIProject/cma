@@ -137,27 +137,17 @@ impl GrantAuthority for Nyxid {
     ) -> Result<Option<VerifiedAccountGrant>, StoreError> {
         self.discovery(auth).await?;
         let token = self.token(auth, subject).await?;
-        let ConsentRead::Available(consent) = self.consent(auth, &token).await? else {
-            return Ok(Some(VerifiedAccountGrant {
-                subject: subject.clone(),
-                status: GrantStatus::Unknown,
-                management_credential_unsupported: true,
-                management_url: Some(self.management_url.clone()),
-            }));
-        };
-        let status = match consent {
-            None => GrantStatus::NotGranted,
-            Some(grant) if !grant.live()? => GrantStatus::Expired,
-            Some(grant) if grant.legacy_unrestricted => return Ok(None),
-            Some(grant) if grant.allow_all_services => GrantStatus::Authorized,
-            Some(_) => GrantStatus::Partial,
-        };
-        Ok(Some(VerifiedAccountGrant {
-            subject: subject.clone(),
-            status,
-            management_credential_unsupported: false,
-            management_url: Some(self.management_url.clone()),
-        }))
+        self.read_account(auth, subject, &token).await
+    }
+
+    async fn account_with_token(
+        &self,
+        auth: &AuthState,
+        subject: &SubjectId,
+        token: &SecretValue,
+    ) -> Result<Option<VerifiedAccountGrant>, StoreError> {
+        self.discovery(auth).await?;
+        self.read_account(auth, subject, token).await
     }
 
     async fn retirement_authority_version(
@@ -295,6 +285,37 @@ impl GrantAuthority for Nyxid {
             subject: intent.subject.clone(),
             issuer: intent.issuer.clone(),
             missing,
+        }))
+    }
+}
+
+impl Nyxid {
+    async fn read_account(
+        &self,
+        auth: &AuthState,
+        subject: &SubjectId,
+        token: &SecretValue,
+    ) -> Result<Option<VerifiedAccountGrant>, StoreError> {
+        let ConsentRead::Available(consent) = self.consent(auth, token).await? else {
+            return Ok(Some(VerifiedAccountGrant {
+                subject: subject.clone(),
+                status: GrantStatus::Unknown,
+                management_credential_unsupported: true,
+                management_url: Some(self.management_url.clone()),
+            }));
+        };
+        let status = match consent {
+            None => GrantStatus::NotGranted,
+            Some(grant) if !grant.live()? => GrantStatus::Expired,
+            Some(grant) if grant.legacy_unrestricted => return Ok(None),
+            Some(grant) if grant.allow_all_services => GrantStatus::Authorized,
+            Some(_) => GrantStatus::Partial,
+        };
+        Ok(Some(VerifiedAccountGrant {
+            subject: subject.clone(),
+            status,
+            management_credential_unsupported: false,
+            management_url: Some(self.management_url.clone()),
         }))
     }
 }

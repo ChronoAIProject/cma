@@ -318,6 +318,9 @@ async fn attach_subject_inner(
                 Err(_) => tracing::debug!("desktop renewable authority unavailable"),
             }
         }
+        if !verified_proxy {
+            super::service_authorization::KeyReader::attach(&mut request, &resolved);
+        }
         let context = auth.resource_request_context(&resolved);
         request.extensions_mut().insert(context);
         if let Some(reader) = key_read {
