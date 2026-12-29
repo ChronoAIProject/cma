@@ -1,5 +1,5 @@
 //! Endpoint-keyed cache of parsed signing keys with one independent refresh per endpoint.
-use self::lookup::{plan_lookup, Lookup};
+use self::lookup::{plan_lookup, plan_refresh_publication, Lookup, RefreshStep};
 use crate::retry_after::RetryAfter;
 use std::{
     collections::HashMap,
@@ -351,18 +351,38 @@ impl<K: KeySet, E: Clone + Send + Sync + 'static> Cache<K, E> {
             }
             .await;
             let mut cache = lock(&entry);
-            if let Ok(keys) = &result {
-                cache.keys = Some((keys.clone(), Instant::now() + config.ttl));
-                cache.last_failure = None;
+            let steps = plan_refresh_publication(result.is_ok());
+            let mut result = Some(result);
+            for step in steps {
+                match step {
+                    RefreshStep::InstallKeys => {
+                        let keys = result
+                            .as_ref()
+                            .and_then(|value| value.as_ref().ok())
+                            .expect("successful refresh supplies keys");
+                        cache.keys = Some((keys.clone(), Instant::now() + config.ttl));
+                    }
+                    RefreshStep::ClearFailure => cache.last_failure = None,
+                    RefreshStep::UpdateGate => {
+                        let gate = cache.next_refresh.expect("refresh has an admission gate");
+                        cache.next_refresh =
+                            Some(provider_hint.map_or(gate, |hint| gate.later(hint)));
+                    }
+                    RefreshStep::RecordFailure => {
+                        let error = result
+                            .as_ref()
+                            .and_then(|value| value.as_ref().err())
+                            .expect("failed refresh supplies an error");
+                        cache.last_failure = Some(error.clone());
+                    }
+                    RefreshStep::Publish => {
+                        let gate = cache.next_refresh.expect("refresh publication has a gate");
+                        let result = result.take().expect("refresh is published once");
+                        sender.send_replace(Some(result.map_err(|error| (error, gate))));
+                    }
+                    RefreshStep::ClearFlight => cache.flight = None,
+                }
             }
-            let gate = cache.next_refresh.expect("refresh has an admission gate");
-            let gate = provider_hint.map_or(gate, |hint| gate.later(hint));
-            cache.next_refresh = Some(gate);
-            if let Err(error) = &result {
-                cache.last_failure = Some(error.clone());
-            }
-            sender.send_replace(Some(result.map_err(|error| (error, gate))));
-            cache.flight = None;
         });
         receiver
     }

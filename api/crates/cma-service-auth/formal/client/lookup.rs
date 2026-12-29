@@ -1,4 +1,4 @@
-use cma_service_auth::{plan_lookup, Lookup};
+use cma_service_auth::{plan_lookup, plan_refresh_publication, Lookup, RefreshStep};
 use vstd::prelude::*;
 
 verus! {
@@ -16,6 +16,15 @@ pub fn check_lookup_order() {
     assert(throttled == Lookup::Throttled);
     let refresh = plan_lookup(Some((1u32, false)), None::<u32>, None::<u32>, Some(4u32));
     assert(refresh == Lookup::StartRefresh);
+}
+
+pub fn check_refresh_publication_order() {
+    let success = plan_refresh_publication(true);
+    assert(success@ == seq![RefreshStep::InstallKeys, RefreshStep::ClearFailure,
+        RefreshStep::UpdateGate, RefreshStep::Publish, RefreshStep::ClearFlight]); // checks refresh_publication_rule as key-publication with lookup::check_refresh_publication_order in refresh_and_cooldown_preserve_the_cause_and_later_delay
+    let failure = plan_refresh_publication(false);
+    assert(failure@ == seq![RefreshStep::UpdateGate, RefreshStep::RecordFailure,
+        RefreshStep::Publish, RefreshStep::ClearFlight]);
 }
 
 }

@@ -13,6 +13,32 @@ pub enum Lookup<K, F, E, D> {
     StartRefresh,
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RefreshStep {
+    InstallKeys,
+    ClearFailure,
+    UpdateGate,
+    RecordFailure,
+    Publish,
+    ClearFlight,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_publication_rule(success, result@)))]
+pub fn plan_refresh_publication(success: bool) -> Vec<RefreshStep> {
+    let mut steps = Vec::new();
+    if success {
+        steps.push(RefreshStep::InstallKeys);
+        steps.push(RefreshStep::ClearFailure);
+    }
+    steps.push(RefreshStep::UpdateGate);
+    if !success {
+        steps.push(RefreshStep::RecordFailure);
+    }
+    steps.push(RefreshStep::Publish);
+    steps.push(RefreshStep::ClearFlight);
+    steps
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lookup_plan(current, flight, cooldown, failure, result)))]
 pub fn plan_lookup<K, F, E, D>(
     current: Option<(K, bool)>,

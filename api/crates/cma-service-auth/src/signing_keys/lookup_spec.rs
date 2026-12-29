@@ -1,5 +1,14 @@
 verus! {
 
+pub open spec fn refresh_publication_rule(success: bool, steps: Seq<RefreshStep>) -> bool {
+    let prerequisites = if success {
+        seq![RefreshStep::InstallKeys, RefreshStep::ClearFailure, RefreshStep::UpdateGate]
+    } else {
+        seq![RefreshStep::UpdateGate, RefreshStep::RecordFailure]
+    };
+    steps =~= prerequisites + seq![RefreshStep::Publish, RefreshStep::ClearFlight]
+}
+
 pub open spec fn lookup_plan<K, F, E, D>(
     current: Option<(K, bool)>,
     flight: Option<F>,

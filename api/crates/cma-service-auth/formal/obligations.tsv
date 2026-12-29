@@ -26,3 +26,4 @@ bearer::accepts_bearer_header	deciding	statement	Require the literal Bearer sche
 browser_policy::check_origin	deciding	statement	Require exactly one Origin value equal to the configured origin.	Require exactly one Origin value equal to the configured origin.	proof	browser-origin
 browser_policy::select_cookie	deciding	statement	Refuse multiple matching cookies and preserve a single well-formed handle.	Refuse multiple matching cookies and preserve a single well-formed handle.	proof	browser-cookie-selection
 browser_policy::valid_cookie_handle	deciding	statement	Require exactly 43 ASCII base64url bytes.	Require exactly 43 ASCII base64url bytes.	proof	browser-cookie-handle
+signing_keys::lookup::plan_refresh_publication	deciding	statement	Install the new keys or preserve the failure and gate before publishing the refresh.	Publish the result exactly once before clearing its flight.	proof	key-publication

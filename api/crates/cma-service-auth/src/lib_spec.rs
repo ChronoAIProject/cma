@@ -7,7 +7,7 @@ pub use evidence::{
 pub use bearer::{accepts_bearer_header, accepts_token, bearer_header_rule, bearer_token_rule};
 pub use nyx::{auth_refusal, auth_refusal_rule, bearer_admin, bearer_grants, bearer_introspection_rule, bearer_requirement, validate_introspection, Introspection};
 pub use service_key::{service_key_admin, service_key_grants, service_key_requirement, service_key_token_classification};
-pub use signing_keys::lookup::{lookup_plan, plan_lookup, Lookup};
+pub use signing_keys::lookup::{lookup_plan, plan_lookup, plan_refresh_publication, refresh_publication_rule, Lookup, RefreshStep};
 pub use bounded_text::bounded_text_rule;
 pub use bounded_text::bounded_text as check_bounded_text;
 pub use browser_policy::{check_origin, cookie_handle_rule, cookie_selection_rule, origin_rule, select_cookie, valid_cookie_handle};
