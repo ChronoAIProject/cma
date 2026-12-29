@@ -30,6 +30,7 @@ pub(super) struct AccessComposition {
     pub tool_routes: Router,
 }
 pub(super) struct ToolServices {
+    pub questions: Option<Arc<dyn layer2_core::guild_shares::work::GuildQuestionTool>>,
     pub ownership: Option<Arc<layer2_core::agent_ownership::OwnershipCoordinator>>,
     pub cancel_wake: Option<Arc<tokio::sync::Notify>>,
     pub model_credit_required: bool,
@@ -156,6 +157,7 @@ pub(super) fn compose(
             Some(tools.deliverables),
             &tools.public_origin,
             computer_recovery,
+            tools.questions,
         ),
     }
 }

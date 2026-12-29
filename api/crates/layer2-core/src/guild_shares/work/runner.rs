@@ -447,7 +447,7 @@ impl GuildRunner {
             }
         }
         let workspace = run.guild_workspace_id.as_str();
-        let text = task.text();
+        let text = task.for_turn(Some(&run.question_reference()));
         let admitted = self
             .launches
             .admit(&run.share_id, workspace, &hold.run_id, &text);

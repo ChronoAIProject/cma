@@ -266,3 +266,16 @@ async fn guild_question_pause_refusal_or_silence_cannot_keep_the_ticket() {
         }
     }
 }
+#[tokio::test]
+async fn guild_question_directions_bind_this_turn_before_untrusted_text() {
+    let w = World::working().await;
+    let reference = w.reference().await;
+    let row = w.rows.get(&w.share).await.unwrap().unwrap();
+    let commands = w.launches.commands.lock().unwrap();
+    let (before, after) = commands[0].1.split_once("\n\n---").unwrap();
+    assert!(before.contains("guild_ask"));
+    assert!(before.contains(&reference));
+    assert!(before.contains("end this turn"));
+    assert!(!before.contains(&row.ask_key) && !before.contains(RUN));
+    assert!(!after.contains(&reference));
+}

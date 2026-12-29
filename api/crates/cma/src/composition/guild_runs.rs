@@ -23,6 +23,10 @@ const INTAKE_PAUSE: Duration = Duration::from_secs(2);
 pub(crate) struct GuildRunWorker(Arc<GuildRunner>);
 
 impl GuildRunWorker {
+    pub(super) fn questions(&self) -> Arc<dyn layer2_core::guild_shares::work::GuildQuestionTool> {
+        self.0.clone()
+    }
+
     pub(crate) fn spawn(self, shutdown: watch::Receiver<bool>) -> JoinHandle<()> {
         tokio::spawn(async move {
             self.0

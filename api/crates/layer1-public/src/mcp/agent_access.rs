@@ -21,6 +21,8 @@ mod computer_recovery;
 mod deliverables;
 mod diagnostics;
 mod dispatch;
+mod guild;
+use layer2_core::guild_shares::work::GuildQuestionTool;
 mod documents;
 mod limits;
 mod reply;
@@ -39,6 +41,7 @@ struct AccessState {
     deliverables: Option<Arc<layer2_core::sandbox::answer_deliverables::AnswerDeliverableService>>,
     public_origin: String,
     computer_recovery: Option<ComputerRecoveryTools>,
+    questions: Option<Arc<dyn GuildQuestionTool>>,
     initialize_result: Value,
     tools_list: Value,
     concurrency: tokio::sync::Semaphore,
@@ -80,6 +83,7 @@ pub fn agent_delivery_tools_router(
         deliverables,
         public_origin,
         None,
+        None,
     )
 }
 
@@ -90,6 +94,7 @@ pub fn agent_platform_tools_router(
     deliverables: Option<Arc<layer2_core::sandbox::answer_deliverables::AnswerDeliverableService>>,
     public_origin: &str,
     computer_recovery: Option<ComputerRecoveryTools>,
+    questions: Option<Arc<dyn GuildQuestionTool>>,
 ) -> Router {
     let initialize_result = dispatch::initialize_result(documents.is_some());
     let tools_list = dispatch::tools_list(
@@ -97,6 +102,7 @@ pub fn agent_platform_tools_router(
         deliverables.is_some(),
         computer_recovery.is_some(),
         admission.supports_catalog_lookup(),
+        questions.is_some(),
     );
     Router::new()
         .route("/api/v1/agent-tools", post(invoke))
@@ -107,6 +113,7 @@ pub fn agent_platform_tools_router(
             documents,
             deliverables,
             computer_recovery,
+            questions,
             public_origin: public_origin.trim_end_matches('/').to_owned(),
             initialize_result,
             tools_list,
