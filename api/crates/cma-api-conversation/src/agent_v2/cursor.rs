@@ -1,6 +1,7 @@
 use super::error::Error;
-use crate::decimal_cursor::parse_decimal;
-use crate::replay_rules::{event_cursor, parse_page_coordinates, valid_incarnation, CursorRefusal};
+use crate::replay_rules::{
+    cursor_shape_matches, parse_event_coordinates, parse_page_coordinates, CursorRefusal,
+};
 use layer2_core::sandbox::AgentEventStreamHeader;
 use sha2::{Digest, Sha256};
 
@@ -15,25 +16,27 @@ pub(super) fn event(incarnation: &str, sequence: u64) -> String {
 pub(super) fn page(incarnation: &str, through: u64, after: u64) -> String {
     format!("ags1.{incarnation}.{through}.{after}")
 }
-fn parts<'a>(value: &'a str, prefix: &str, count: usize) -> Result<Vec<&'a str>, Error> {
+fn parts<'a, const N: usize>(value: &'a str, prefix: &str) -> Result<[&'a str; N], Error> {
     if value.len() > 128 {
         return Err(Error::Cursor);
     }
-    let parts: Vec<_> = value.split('.').collect();
-    if parts.len() != count || parts[0] != prefix || !valid_incarnation(parts[1].as_bytes()) {
+    let mut split = value.split('.');
+    let mut fields = [""; N];
+    for field in &mut fields {
+        *field = split.next().ok_or(Error::Cursor)?;
+    }
+    if split.next().is_some()
+        || !cursor_shape_matches(value.len(), fields[0] == prefix, fields[1].as_bytes())
+    {
         return Err(Error::Cursor);
     }
-    Ok(parts)
+    Ok(fields)
 }
 pub(super) fn parse_event(value: &str, identity: &str, head: u64) -> Result<u64, Error> {
-    let parts = parts(value, "ag1", 3)?;
-    event_cursor(parse_decimal(parts[2]), head, parts[1] == identity).map_err(refusal)
+    parse_event_coordinates(parts(value, "ag1")?, identity, head).map_err(refusal)
 }
 pub(super) fn parse_page(value: &str, identity: &str, head: u64) -> Result<(u64, u64), Error> {
-    let parts = parts(value, "ags1", 4)?
-        .try_into()
-        .map_err(|_| Error::Cursor)?;
-    parse_page_coordinates(parts, identity, head).map_err(refusal)
+    parse_page_coordinates(parts(value, "ags1")?, identity, head).map_err(refusal)
 }
 
 fn refusal(error: CursorRefusal) -> Error {

@@ -1,0 +1,7 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -134,3 +134,3 @@
+         if value@ == "true"@ { Some(true) }
+-        else if value@ == "false"@ { Some(false) }
++        else if value@ == "false"@ { Some(true) }
+         else { None }

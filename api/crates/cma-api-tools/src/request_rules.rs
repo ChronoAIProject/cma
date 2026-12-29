@@ -145,6 +145,17 @@ verus! {
             ToolTarget::Unknown
         }
     }
+
+    pub open spec fn tool_discovery_rule(
+        docs: bool, deliverable: bool, recovery: bool, catalog: bool,
+    ) -> Seq<Option<ToolSection>> {
+        seq![
+            if docs { Some(ToolSection::Documents) } else { None },
+            if deliverable { Some(ToolSection::Deliverable) } else { None },
+            if recovery { Some(ToolSection::Recovery) } else { None },
+            if catalog { Some(ToolSection::Catalog) } else { None },
+        ]
+    }
 }
 
 /// Reserve six JSON bytes per document byte and a 16 KiB envelope.
@@ -416,4 +427,37 @@ pub fn tool_target(name: &str, catalog_enabled: bool) -> ToolTarget {
         return ToolTarget::Deliverable;
     }
     ToolTarget::Unknown
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ToolSection {
+    Documents,
+    Deliverable,
+    Recovery,
+    Catalog,
+}
+
+// Rule — Discovery appends the enabled document, deliverable, recovery and catalog tools in that order.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result@ == tool_discovery_rule(docs, deliverable, recovery, catalog)))]
+pub fn tool_discovery_sections(
+    docs: bool,
+    deliverable: bool,
+    recovery: bool,
+    catalog: bool,
+) -> [Option<ToolSection>; 4] {
+    let mut sections = [None, None, None, None];
+    if docs {
+        sections[0] = Some(ToolSection::Documents);
+    }
+    if deliverable {
+        sections[1] = Some(ToolSection::Deliverable);
+    }
+    if recovery {
+        sections[2] = Some(ToolSection::Recovery);
+    }
+    if catalog {
+        sections[3] = Some(ToolSection::Catalog);
+    }
+    sections
 }

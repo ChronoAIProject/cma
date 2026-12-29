@@ -1,6 +1,6 @@
 --- a/src/replay_rules.rs
 +++ b/src/replay_rules.rs
-@@ -839,3 +839,3 @@
+@@ -1022,3 +1022,3 @@
          let byte = bytes[index];
 -        if !(byte.is_ascii_digit() || b'a' <= byte && byte <= b'f') {
 +        if !(byte.is_ascii_digit() || b'a' <= byte && byte <= b'e') {

@@ -1,6 +1,6 @@
 --- a/src/request_rules.rs
 +++ b/src/request_rules.rs
-@@ -383,3 +383,3 @@
+@@ -394,3 +394,3 @@
      if service_unavailable {
 -        return AuthRefusal::Unavailable;
 +        return AuthRefusal::Invalid;
