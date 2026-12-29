@@ -47,7 +47,7 @@ pub struct ActivityRetention {
 }
 
 impl ActivityRetention {
-    // formal: blocked — Subtract valid whole retention days, format the cutoff, and flag an older requested interval.
+    // formal: core — Subtract valid whole retention days, format the cutoff, and flag an older requested interval. | activity::filters::retention
     pub fn for_query(policy: Duration, now: OffsetDateTime, query: &ActivityQuery) -> Option<Self> {
         let days = filters::days_policy(policy.as_secs(), policy.subsec_nanos());
         let cutoff = days.and_then(|d| now.checked_sub(time::Duration::days(i64::from(d))));

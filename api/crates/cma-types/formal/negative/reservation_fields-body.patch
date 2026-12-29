@@ -1,0 +1,7 @@
+--- a/src/operation_keys/key_inputs.rs
++++ b/src/operation_keys/key_inputs.rs
+@@ -48,3 +48,3 @@
+ pub fn reservation_inputs<'a>(parent: &'a str, slot: &'a str) -> [&'a str; 4] {
+-    ["funding", "reservation", parent, slot]
++    ["funding", "reservation", slot, parent]
+ }

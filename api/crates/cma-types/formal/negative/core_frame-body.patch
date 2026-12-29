@@ -1,9 +1,6 @@
 --- a/src/operation_keys/selection.rs
 +++ b/src/operation_keys/selection.rs
-@@ -73,5 +73,5 @@
-         (n >> 16) as u8,
-         (n >> 8) as u8,
--        n as u8,
-+        0,
-     ];
+@@ -78,2 +78,3 @@
+     }
++    length[7] = 0;
      Some((length, bytes))

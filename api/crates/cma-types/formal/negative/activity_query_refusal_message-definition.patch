@@ -1,0 +1,7 @@
+--- a/src/activity_spec.rs
++++ b/src/activity_spec.rs
+@@ -33,3 +33,3 @@
+ pub open spec fn activity_query_refusal_message(error: filters::QueryError, label: &str) -> bool {
+-    &&& (error is Actor) == (label@ == "request history requires one exact actor"@)
++    &&& (error is Actor) ==> (label@ == "request history requires one exact actor"@ || label@ == "unknown actor"@)
+     &&& (error is Limit) == (label@ == "activity limit must be between 1 and 200"@)

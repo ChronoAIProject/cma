@@ -26,4 +26,5 @@ pub closed spec fn key_value(key: &DerivedOpKey) -> &String {
 }
 
 // Expose the private module's checked functions to verification clients.
+pub use key_inputs::*;
 pub use selection::*;

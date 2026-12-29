@@ -64,15 +64,17 @@ pub fn frame<'a>(parts: &[&'a [u8]], i: usize) -> Option<([u8; 8], &'a [u8])> {
     }
     let bytes = parts[i];
     let n = bytes.len() as u64;
-    let length = [
-        (n >> 56) as u8,
-        (n >> 48) as u8,
-        (n >> 40) as u8,
-        (n >> 32) as u8,
-        (n >> 24) as u8,
-        (n >> 16) as u8,
-        (n >> 8) as u8,
-        n as u8,
-    ];
+    let mut length = [0; 8];
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            i <= 8,
+            forall|j: int| 0 <= j < i ==> #[trigger] length@[j] == (n >> (56 - j * 8) as u32) as u8,
+        decreases 8 - i
+    ))]
+    while i < length.len() {
+        length[i] = (n >> (56 - i as u32 * 8)) as u8;
+        i += 1;
+    }
     Some((length, bytes))
 }

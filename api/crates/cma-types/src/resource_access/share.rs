@@ -87,20 +87,9 @@ impl ResourceShare {
         })
     }
 
-    // formal: blocked — Keep validity and revocation separate and attach a sandbox ID only to whole-sandbox grants.
+    // formal: core — Keep validity and revocation separate and attach a sandbox ID only to whole-sandbox grants. | resource_access::share::project_interaction_grant
     fn grant(&self) -> Grant<'_> {
-        Grant {
-            valid: self.validate(),
-            owner: person_id(&self.owner),
-            sandbox: match &self.selector {
-                ResourceSelector::Agent { .. } => None,
-                ResourceSelector::Sandbox { sandbox_id } => Some(sandbox_id.as_str()),
-            },
-            target: self.target_org_id.as_str(),
-            mode: self.mode,
-            link: self.link.is_some(),
-            revoked: self.revoked_at.is_some(),
-        }
+        project_interaction_grant(self, self.validate())
     }
 
     // formal: core — Check owner, issuer, recipient mode, revision, chronological timestamps and selector ID. | resource_access::interaction::valid_share
@@ -129,10 +118,28 @@ impl ResourceShare {
     }
 }
 
+// Rule — Forward the validation result and preserve the exact owner, selector, target, mode, link and revocation facts.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures interaction_grant_projection(share, valid, r)))]
+pub fn project_interaction_grant(share: &ResourceShare, valid: bool) -> Grant<'_> {
+    Grant {
+        valid,
+        owner: person_id(&share.owner),
+        sandbox: match &share.selector {
+            ResourceSelector::Agent { .. } => None,
+            ResourceSelector::Sandbox { sandbox_id } => Some(sandbox_id.as_str()),
+        },
+        target: share.target_org_id.as_str(),
+        mode: share.mode,
+        link: share.link.is_some(),
+        revoked: share.revoked_at.is_some(),
+    }
+}
+
 // A valid grant can only have a person owner. An organization scope
 // therefore cannot match the owner of a valid candidate.
-// formal: blocked — Borrow the person identifier or report the organization tag as absence.
-fn person_id(owner: &ResourceOwner) -> Option<&str> {
+// Rule — Borrow the person identifier or report the organization tag as absence.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures interaction_person_projection(owner, r)))]
+pub fn person_id(owner: &ResourceOwner) -> Option<&str> {
     match owner {
         ResourceOwner::Person { subject } => Some(subject.as_str()),
         ResourceOwner::Organization { .. } => None,
@@ -147,3 +154,7 @@ pub enum SharingIsolation {
     Unproved,
     IndependentlyIsolated,
 }
+
+#[cfg(test)]
+#[path = "share_projection_tests.rs"]
+mod share_projection_tests;
