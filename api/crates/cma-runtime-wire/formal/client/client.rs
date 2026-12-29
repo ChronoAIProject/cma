@@ -39,6 +39,23 @@ pub fn check_snapshot_archive_size(archive_bytes: u64) {
     assert(!beyond_limit);
 }
 
+pub fn check_snapshot_archive_reference(reference: &[u8], digest: &[u8]) {
+    use cma_runtime_wire::home_snapshot_export::snapshot_archive_reference_matches;
+    let accepted = snapshot_archive_reference_matches(reference, digest);
+    assert(accepted ==> reference@.len() == digest@.len() + 9); // checks snapshot_archive_reference_rule with check_snapshot_archive_reference in snapshot_export_receipt_checks_bound_digest_finality_and_order
+    let exact = [b'h', b'o', b'm', b'e', b'-', b'a', b'.', b'c', b'm', b'a'];
+    let truncated = [b'h', b'o', b'm', b'e', b'-', b'a', b'.', b'c', b'm'];
+    let payload = [b'a'];
+    let valid = snapshot_archive_reference_matches(exact.as_slice(), payload.as_slice());
+    let invalid = snapshot_archive_reference_matches(truncated.as_slice(), payload.as_slice());
+    assert(exact@ =~= seq![b'h', b'o', b'm', b'e', b'-', b'a', b'.', b'c', b'm', b'a']);
+    assert(truncated@ =~= seq![b'h', b'o', b'm', b'e', b'-', b'a', b'.', b'c', b'm']);
+    assert(payload@ =~= seq![b'a']);
+    assert(exact@ =~= seq![b'h', b'o', b'm', b'e', b'-'] + payload@ + seq![b'.', b'c', b'm', b'a']);
+    assert(valid);
+    assert(!invalid);
+}
+
 pub fn check_runtime_startup_status_size(bytes: usize) {
     use cma_runtime_wire::runtime_startup_policy::runtime_startup_status_size_valid;
     let accepted = runtime_startup_status_size_valid(bytes);

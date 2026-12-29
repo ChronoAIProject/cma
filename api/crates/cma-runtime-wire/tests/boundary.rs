@@ -80,11 +80,15 @@ fn snapshot_export_receipt_checks_bound_digest_finality_and_order() {
     assert_eq!(valid.validate_for(&request), Ok(()));
     let refusal =
         WireValueError::Rejected("snapshot export authority or receipt is inconsistent".into());
-    let changes: [fn(&mut HomeSnapshotExportReceipt); 9] = [
+    let changes: [fn(&mut HomeSnapshotExportReceipt); 10] = [
         |receipt| receipt.request_sha256.replace_range(0..1, "d"),
         |receipt| receipt.checkpoint.epoch = 10,
         |receipt| receipt.checkpoint.writers = WriterState::Held,
         |receipt| receipt.checkpoint.object_reference.push('x'),
+        |receipt| {
+            let reference = &mut receipt.checkpoint.object_reference;
+            reference.replace_range((reference.len() - 1).., "x");
+        },
         |receipt| receipt.checkpoint.sha256.make_ascii_uppercase(),
         |receipt| receipt.archive_bytes = 0,
         |receipt| receipt.archive_bytes += 1,

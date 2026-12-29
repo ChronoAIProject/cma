@@ -70,7 +70,10 @@ impl HomeSnapshotExportReceipt {
             binding.snapshot_epoch,
             self.checkpoint.writers == WriterState::Resumed,
         ) || !crate::runtime_ledger_maintenance::valid_sha256(&self.checkpoint.sha256)
-            || self.checkpoint.object_reference != format!("home-{}.cma", self.checkpoint.sha256)
+            || !receipt_checks::snapshot_archive_reference_matches(
+                self.checkpoint.object_reference.as_bytes(),
+                self.checkpoint.sha256.as_bytes(),
+            )
             || !snapshot_archive_size_valid(self.archive_bytes)
             || self.conversations.len() != binding.conversations.len()
             || self

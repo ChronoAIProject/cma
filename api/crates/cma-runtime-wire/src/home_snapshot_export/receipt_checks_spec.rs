@@ -16,4 +16,8 @@ pub open spec fn snapshot_archive_size_rule(archive_bytes: u64) -> bool {
     1 <= archive_bytes <= 18_253_611_008
 }
 
+pub open spec fn snapshot_archive_reference_rule(reference: Seq<u8>, digest: Seq<u8>) -> bool {
+    reference == seq![b'h', b'o', b'm', b'e', b'-'] + digest + seq![b'.', b'c', b'm', b'a']
+}
+
 }
