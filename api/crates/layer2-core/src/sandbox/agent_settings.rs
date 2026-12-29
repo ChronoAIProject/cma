@@ -87,15 +87,15 @@ impl Agent {
     }
 
     pub fn settings_pending(&self) -> bool {
-        self.conversation
-            .operation
-            .as_ref()
-            .is_some_and(|operation| {
-                matches!(
-                    operation.intent,
-                    AgentOperationIntent::UpdateSettings { .. }
-                ) && operation.blocks_dispatch()
-            })
+        use super::retained_operation_recovery::{
+            retained_recovery, RecoveryAction, ReplayEvidence,
+        };
+        self.conversation.operation.as_ref().is_some_and(|op| {
+            matches!(
+                retained_recovery(op.intent.kind(), op.state, ReplayEvidence::Pending),
+                RecoveryAction::ReplaySettings
+            )
+        })
     }
 }
 

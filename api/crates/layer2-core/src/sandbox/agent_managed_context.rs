@@ -5,11 +5,18 @@ use super::agent_operation_dispatch::{
 };
 use super::agent_operation_service::{operation_store_error, MAX_OPERATION_COMMIT_RETRIES};
 use super::agent_runtime::ReconnectOnDrop;
+use super::retained_operation_recovery::{retained_recovery, RecoveryAction, ReplayEvidence};
+#[cfg(test)]
+use super::AgentWorkAuthority;
 use super::{
-    Agent, AgentOperationError, AgentOperationIntent, AgentOperationService, AgentRuntimeTarget,
-    AgentWorkAuthority,
+    Agent, AgentOperationError, AgentOperationIntent, AgentOperationRecord, AgentOperationService,
+    AgentRuntimeInputSender, AgentRuntimeTarget, AgentStatus,
 };
+use crate::agent_ownership::{execution_authority, Authority};
 use crate::{now_rfc3339, AgentId, RuntimeCapability};
+use layer3_adapter::owner_protocol::TransportAuthority;
+use layer3_adapter::{AdapterError, ConversationSendOutcome};
+use std::sync::Arc;
 
 fn valid_guidance(guidance: &str) -> bool {
     !guidance.is_empty() && guidance.len() <= 16 * 1024 && !guidance.contains('\0')
@@ -166,33 +173,96 @@ impl AgentOperationService {
         Err(AgentOperationError::Conflict)
     }
 
+    /// Recover the exact refresh on a verified replacement writer, before publication.
+    pub async fn restore_pending_managed_context(
+        &self,
+        observed: &Agent,
+        input: &AgentRuntimeInputSender,
+    ) -> Result<Agent, AgentOperationError> {
+        let operation = observed
+            .managed_context_for_replay()
+            .ok_or(AgentOperationError::Conflict)?;
+        let target = runtime_target(observed)?;
+        let owner = execution_authority()
+            .filter(|owner| owner.token.agent_id == target.agent_id && owner.is_current())
+            .ok_or(AgentOperationError::StaleWorkAuthority)?;
+        let guard = ContextReplayGuard {
+            store: self.store.clone(),
+            owner: owner.clone(),
+            target: target.clone(),
+            operation: operation.clone(),
+        };
+        let input_value = refresh_input(&operation.intent, operation.sequence)
+            .ok_or(AgentOperationError::Conflict)?;
+        let evidence = match input.send_guarded(input_value, Arc::new(guard)).await {
+            ConversationSendOutcome::WriteConfirmed => ReplayEvidence::ExactReceipt,
+            ConversationSendOutcome::PreWriteFailure(AdapterError::OperationIdentityConflict(
+                _,
+            )) => ReplayEvidence::ContextIdentityChanged,
+            ConversationSendOutcome::PreWriteFailure(error)
+            | ConversationSendOutcome::Ambiguous(error) => {
+                return Err(AgentOperationError::RuntimeUnavailable(error.to_string()));
+            }
+        };
+        owner
+            .check()
+            .await
+            .map_err(|_| AgentOperationError::StaleWorkAuthority)?;
+        let settled = self
+            .settle_managed_context_replayed(&target, operation.sequence, evidence, |current, _| {
+                owner.is_current() && context_replay_matches(current, operation)
+            })
+            .await?;
+        if matches!(evidence, ReplayEvidence::ContextIdentityChanged) {
+            // The restricted writer was opened for the retired sequence.
+            return Err(AgentOperationError::RuntimeUnavailable(
+                "retired context recovery requires a fresh attachment".into(),
+            ));
+        }
+        Ok(settled)
+    }
+
+    #[cfg(test)]
     pub async fn confirm_managed_context_replayed(
         &self,
         target: &AgentRuntimeTarget,
         authority: &AgentWorkAuthority,
         sequence: u64,
     ) -> Result<(), AgentOperationError> {
-        self.settle_managed_context_replayed(target, authority, sequence, true)
-            .await
+        self.settle_managed_context_replayed(
+            target,
+            sequence,
+            ReplayEvidence::ExactReceipt,
+            |current, at| owns_context_replay_lease(current, authority, at),
+        )
+        .await
+        .map(drop)
     }
 
+    #[cfg(test)]
     pub async fn retire_managed_context_replayed(
         &self,
         target: &AgentRuntimeTarget,
         authority: &AgentWorkAuthority,
         sequence: u64,
     ) -> Result<(), AgentOperationError> {
-        self.settle_managed_context_replayed(target, authority, sequence, false)
-            .await
+        self.settle_managed_context_replayed(
+            target,
+            sequence,
+            ReplayEvidence::ContextIdentityChanged,
+            |current, at| owns_context_replay_lease(current, authority, at),
+        )
+        .await
+        .map(drop)
     }
 
     async fn settle_managed_context_replayed(
         &self,
         target: &AgentRuntimeTarget,
-        authority: &AgentWorkAuthority,
         sequence: u64,
-        confirmed: bool,
-    ) -> Result<(), AgentOperationError> {
+        evidence: ReplayEvidence,
+        authorized: impl Fn(&Agent, &str) -> bool,
+    ) -> Result<Agent, AgentOperationError> {
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
             let current = self
                 .store
@@ -201,14 +271,7 @@ impl AgentOperationService {
                 .map_err(operation_store_error)?
                 .ok_or(AgentOperationError::NotFound)?;
             let at = now_rfc3339();
-            if !current.work.owns(&authority.holder, authority.fence)
-                || runtime_target(&current)? != *target
-                || current
-                    .work
-                    .lease
-                    .as_ref()
-                    .is_none_or(|lease| lease.expires_at <= at)
-            {
+            if !authorized(&current, &at) || runtime_target(&current)? != *target {
                 return Err(AgentOperationError::StaleWorkAuthority);
             }
             let Some(operation) = current
@@ -222,37 +285,39 @@ impl AgentOperationService {
             let AgentOperationIntent::RefreshContext { revision, .. } = &operation.intent else {
                 return Err(AgentOperationError::Conflict);
             };
-            if !operation.blocks_dispatch() {
-                return Ok(());
-            }
             let mut next = current.clone();
-            if confirmed {
-                next.conversation.managed_guidance_revision = *revision;
-                next.conversation.settings = confirmed_settings(&current, &operation.intent)
-                    .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
-                next.conversation
-                    .operation
-                    .as_mut()
-                    .expect("checked")
-                    .mark_execution_observed(at.clone())
+            match retained_recovery(operation.intent.kind(), operation.state, evidence) {
+                RecoveryAction::ConfirmContext => {
+                    next.conversation.managed_guidance_revision = *revision;
+                    next.conversation.settings = confirmed_settings(&current, &operation.intent)
+                        .map_err(|error| AgentOperationError::Corrupt(error.to_string()))?;
+                    next.conversation
+                        .operation
+                        .as_mut()
+                        .expect("checked")
+                        .mark_execution_observed(at.clone())
+                        .map_err(|e| AgentOperationError::Corrupt(e.to_string()))?;
+                }
+                RecoveryAction::RetireContext => {
+                    let failure = super::AgentOperationFailure::new(
+                        "managed_context_identity_changed",
+                        "retained maintenance authority no longer matches this runtime",
+                        at.clone(),
+                    )
                     .map_err(|e| AgentOperationError::Corrupt(e.to_string()))?;
-            } else {
-                let failure = super::AgentOperationFailure::new(
-                    "managed_context_identity_changed",
-                    "retained maintenance authority no longer matches this runtime",
-                    at.clone(),
-                )
-                .map_err(|e| AgentOperationError::Corrupt(e.to_string()))?;
-                next.conversation
-                    .operation
-                    .as_mut()
-                    .expect("checked")
-                    .retire_lost_runtime(failure)
-                    .map_err(|e| AgentOperationError::Corrupt(e.to_string()))?;
+                    next.conversation
+                        .operation
+                        .as_mut()
+                        .expect("checked")
+                        .retire_lost_runtime(failure)
+                        .map_err(|e| AgentOperationError::Corrupt(e.to_string()))?;
+                }
+                RecoveryAction::None => return Ok(current),
+                _ => return Err(AgentOperationError::Conflict),
             }
             let logs = vec![operation_log(&next, sequence)?];
             match self.commit_change(&current, next, logs, at).await {
-                Ok(_) => return Ok(()),
+                Ok((agent, _)) => return Ok(agent),
                 Err(AgentOperationError::Conflict) => continue,
                 Err(error) => return Err(error),
             }
@@ -262,16 +327,77 @@ impl AgentOperationService {
 }
 
 impl Agent {
+    pub fn managed_context_for_replay(&self) -> Option<&AgentOperationRecord> {
+        self.conversation.operation.as_ref().filter(|op| {
+            matches!(
+                retained_recovery(op.intent.kind(), op.state, ReplayEvidence::Pending),
+                RecoveryAction::ReplayContext
+            )
+        })
+    }
+
+    #[cfg(test)]
     pub fn pending_managed_context(&self) -> Option<(u64, layer3_adapter::ConversationInput)> {
-        let operation = self
-            .conversation
-            .operation
-            .as_ref()
-            .filter(|op| op.blocks_dispatch())?;
+        let operation = self.managed_context_for_replay()?;
         Some((
             operation.sequence,
             refresh_input(&operation.intent, operation.sequence)?,
         ))
+    }
+}
+
+#[cfg(test)]
+fn owns_context_replay_lease(current: &Agent, authority: &AgentWorkAuthority, at: &str) -> bool {
+    current.work.owns(&authority.holder, authority.fence)
+        && current
+            .work
+            .lease
+            .as_ref()
+            .is_some_and(|lease| lease.expires_at.as_str() > at)
+}
+
+fn context_replay_matches(current: &Agent, operation: &AgentOperationRecord) -> bool {
+    current.status == AgentStatus::Ready
+        && current.requested_stop_reason.is_none()
+        && current.work.is_settled()
+        && current.conversation.active_turn.is_none()
+        && current.managed_context_for_replay() == Some(operation)
+}
+
+struct ContextReplayGuard {
+    store: Arc<dyn super::AgentOperationStore>,
+    owner: Arc<Authority>,
+    target: AgentRuntimeTarget,
+    operation: AgentOperationRecord,
+}
+
+#[async_trait::async_trait]
+impl layer3_adapter::ConversationInputGuard for ContextReplayGuard {
+    async fn check(&self) -> layer3_adapter::Result<()> {
+        let refused = || AdapterError::Unavailable("retained context authority changed".into());
+        self.owner.check().await.map_err(|_| refused())?;
+        let agent = self
+            .store
+            .get_agent(&self.target.agent_id)
+            .await
+            .map_err(|_| refused())?
+            .ok_or_else(refused)?;
+        let parent = self
+            .store
+            .get_sandbox(&agent.sandbox_id)
+            .await
+            .map_err(|_| refused())?
+            .ok_or_else(refused)?;
+        if !self.owner.is_current()
+            || !context_replay_matches(&agent, &self.operation)
+            || runtime_target(&agent).ok().as_ref() != Some(&self.target)
+            || parent.owner != agent.owner
+            || parent.status != super::SandboxStatus::Active
+            || parent.lifecycle.checkpoint_capture.is_some()
+        {
+            return Err(refused());
+        }
+        Ok(())
     }
 }
 

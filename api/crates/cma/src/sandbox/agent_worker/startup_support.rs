@@ -1,57 +1,18 @@
 use layer2_core::agent_ownership::{Authority, OwnershipToken};
 use layer2_core::sandbox::store::{AgentStartupClaim, AgentStartupReady, SandboxStoreError};
-#[cfg(test)]
-use layer2_core::sandbox::Agent;
+use layer2_core::sandbox::AgentOperationError;
 use layer3_adapter::owner_protocol::TransportAuthority;
-#[cfg(test)]
-use layer3_adapter::AgentProcessAction;
 use layer3_adapter::{AdapterError, AgentOpenRequest};
 use tokio::sync::mpsc;
 
 use super::same_recovery_observation;
 use super::support::runtime_options;
-#[cfg(test)]
-use super::support::{AgentContext, WorkerFailure};
-#[cfg(test)]
-use crate::sandbox::live_agents::LiveAgentRegistryError;
 use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget, RetainedOutput};
 use crate::store::MongoSandboxStore;
 
 pub(super) const UPDATE_BUFFER: usize = 256;
 // Leave time in the 30s reconciliation deadline for admission and publication.
 const RETAINED_ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
-
-#[cfg(test)]
-pub(super) fn valid_conversation_id(id: Option<String>) -> Result<String, WorkerFailure> {
-    id.filter(|value| !value.trim().is_empty() && value.len() <= 512)
-        .ok_or_else(|| {
-            WorkerFailure::terminal(
-                "agent_conversation_not_ready",
-                "runtime did not return a ready conversation identity",
-            )
-        })
-}
-
-#[cfg(test)]
-pub(super) fn registry_failure(error: LiveAgentRegistryError) -> WorkerFailure {
-    match error {
-        LiveAgentRegistryError::StaleGeneration | LiveAgentRegistryError::NotAttached => {
-            WorkerFailure::retryable("agent_runtime_attachment_conflict", error.to_string())
-        }
-        LiveAgentRegistryError::ConversationMismatch => {
-            WorkerFailure::terminal("agent_conversation_identity_mismatch", error.to_string())
-        }
-    }
-}
-
-#[cfg(test)]
-pub(super) fn initial_open_request(agent: &Agent, context: &AgentContext) -> AgentOpenRequest {
-    AgentOpenRequest::new(
-        AgentProcessAction::Open.operation_id(agent.id.as_str(), 1),
-        runtime_options(agent, &context.sandbox, &context.worktree),
-        None,
-    )
-}
 
 fn records_attachment(
     registry: &LiveAgentRegistry,
@@ -163,7 +124,8 @@ impl super::AgentWorker {
             if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
                 return Err(SandboxStoreError::Conflict.into());
             }
-            let witness = if startup.is_some() {
+            let retained_context = observed.agent.managed_context_for_replay().cloned();
+            let mut witness = if startup.is_some() {
                 if !authority.is_current()
                     || registry
                         .published_attachment(target)
@@ -186,9 +148,43 @@ impl super::AgentWorker {
                 }
                 current
             };
-            // A replacement writer must settle the admitted absolute settings
+            // A replacement writer must settle the admitted absolute operation
             // before the new route is published to the command scheduler.
-            if witness.agent.settings_pending() {
+            if witness.agent.managed_context_for_replay() != retained_context.as_ref() {
+                return Err(SandboxStoreError::Conflict.into());
+            }
+            if retained_context.is_some() {
+                if startup.is_some() {
+                    return Err(SandboxStoreError::Conflict.into());
+                }
+                let settled = Box::pin(
+                    self.dependencies
+                        .operations
+                        .restore_pending_managed_context(&witness.agent, &channel.input),
+                )
+                .await
+                .map_err(|error| match error {
+                    AgentOperationError::StaleWorkAuthority | AgentOperationError::Conflict => {
+                        AttachmentFailure::Store(SandboxStoreError::Conflict)
+                    }
+                    _ => AttachmentFailure::RetryAttachment(SandboxStoreError::Unavailable(
+                        "Retained Agent context is not confirmed".into(),
+                    )),
+                })?;
+                let current = store
+                    .read_runtime_attachment(&authority.token, startup)
+                    .await?
+                    .ok_or(SandboxStoreError::Conflict)?;
+                if !authority.is_current()
+                    || current.attachment != witness.attachment
+                    || current.worktree != witness.worktree
+                    || !same_recovery_observation(&settled, &current.agent)
+                    || current.agent.conversation.operation != settled.conversation.operation
+                {
+                    return Err(SandboxStoreError::Conflict.into());
+                }
+                witness = current;
+            } else if witness.agent.settings_pending() {
                 Box::pin(
                     self.dependencies
                         .operations
@@ -287,17 +283,41 @@ impl super::AgentWorker {
         if !authority.is_current() {
             return Err(SandboxStoreError::Conflict.into());
         }
-        let attach = with_hosted_attachment_identity(
-            identity,
-            self.dependencies.adapter.reconnect_agent_with_prompt(
-                &runtime,
-                receipt.authority_fence,
-                &request,
-                &receipt.conversation_id,
-                prompt,
-                updates,
-            ),
-        );
+        let context = (!startup)
+            .then(|| observed.agent.managed_context_for_replay())
+            .flatten();
+        let attach = with_hosted_attachment_identity(identity, async {
+            if let Some(operation) = context {
+                if prompt.is_some() {
+                    return Err(AdapterError::Rejected(
+                        "Retained context recovery requires an idle Agent".into(),
+                    ));
+                }
+                self.dependencies
+                    .adapter
+                    .reconnect_agent_with_context(
+                        &runtime,
+                        receipt.authority_fence,
+                        &request,
+                        &receipt.conversation_id,
+                        operation.sequence,
+                        updates,
+                    )
+                    .await
+            } else {
+                self.dependencies
+                    .adapter
+                    .reconnect_agent_with_prompt(
+                        &runtime,
+                        receipt.authority_fence,
+                        &request,
+                        &receipt.conversation_id,
+                        prompt,
+                        updates,
+                    )
+                    .await
+            }
+        });
         let replay = replay.filter(|_| observed.agent.conversation.active_turn.is_none());
         let attach = async {
             match replay {
