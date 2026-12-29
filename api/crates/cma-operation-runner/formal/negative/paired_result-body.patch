@@ -1,11 +1,7 @@
 --- a/src/writer.rs
 +++ b/src/writer.rs
-@@ -421,5 +421,5 @@
-         numbered: lease,
+@@ -454,3 +454,3 @@
          binding: numbered_binding(work_fence, lease),
 -        ordinary_expiry: cap_expiry(requested, numbered_expiry),
--    }
--}
 +        ordinary_expiry: requested,
-+    }
-+}
+     }

@@ -1,17 +1,9 @@
 --- a/src/writer_spec.rs
 +++ b/src/writer_spec.rs
-@@ -211,3 +211,3 @@
+@@ -238,4 +238,5 @@
      let valid = !blank_holder && lexically_before(encode_utf8(now@), encode_utf8(until@));
 -    (result is InvalidLease <==> !valid)
-+    (blank_holder && result is Exhausted) || ((result is InvalidLease <==> !valid)
++    ((result is InvalidLease <==> !valid)
          && (result is Exhausted <==> valid && fence == u64::MAX)
-@@ -217,5 +217,5 @@
-             _ => true,
--        }
--}
--
--}
-+        })
-+}
-+
-+}
++        || (blank_holder && result is Exhausted))
+         && match result {
