@@ -90,6 +90,7 @@ items = [
     "checkpoint::input::owner_message_target",
     "checkpoint::input::owner_steering",
     "checkpoint::input::queued_owner_index",
+    "checkpoint::input::retain_queued_owner",
     "checkpoint::input::steering_successor",
     "checkpoint::input::take_queued_owner",
 ]

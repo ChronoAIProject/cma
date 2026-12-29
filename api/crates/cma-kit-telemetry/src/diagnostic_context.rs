@@ -4,8 +4,6 @@
 use std::{future::Future, sync::Arc};
 
 mod labels;
-#[cfg(not(verus_keep_ghost))]
-use labels::{default_labels, request_labels, scoped_context};
 
 tokio::task_local! { static CONTEXT: DiagnosticContext; }
 
@@ -20,7 +18,7 @@ pub struct DiagnosticContext {
 impl Default for DiagnosticContext {
     // formal: core — Build an unattributed context from the fixed default labels. | diagnostic_context::labels::default_labels
     fn default() -> Self {
-        let (route, request_hash, worker, phase) = default_labels();
+        let (route, request_hash, worker, phase) = labels::default_labels();
         Self {
             route: route.into(),
             request_hash: request_hash.into(),
@@ -33,12 +31,12 @@ impl Default for DiagnosticContext {
 impl DiagnosticContext {
     // formal: core — Read the task-local value or use the default outside a scope. | diagnostic_context::labels::scoped_context
     pub fn current() -> Self {
-        scoped_context(CONTEXT.try_with(Clone::clone)).unwrap_or_else(Self::default)
+        labels::scoped_context(CONTEXT.try_with(Clone::clone)).unwrap_or_else(Self::default)
     }
 
     // formal: core — Use the default labels and attach the caller's background worker. | diagnostic_context::labels::default_labels
     pub fn background(worker: &'static str) -> Self {
-        let (route, request_hash, _, phase) = default_labels();
+        let (route, request_hash, _, phase) = labels::default_labels();
         Self {
             route: route.into(),
             request_hash: request_hash.into(),
@@ -50,7 +48,7 @@ impl DiagnosticContext {
     /// Format the HTTP method and matched route template for request diagnostics.
     // formal: core — Bind the exact request labels and forward the opaque correlation text. | diagnostic_context::labels::request_labels
     pub fn request(method: &str, route: Option<&str>, request_hash: Arc<str>) -> Self {
-        let (method, route, worker, phase) = request_labels(method, route);
+        let (method, route, worker, phase) = labels::request_labels(method, route);
         Self {
             route: format!("{method} {route}").into(),
             request_hash,

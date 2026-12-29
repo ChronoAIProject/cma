@@ -67,62 +67,7 @@ pub open spec fn queued_owner_rule(
     }
 }
 
-pub open spec fn queue_stable_filter(queue: Seq<QueuedOwnerMessage>, sequence: u64) -> Seq<QueuedOwnerMessage> {
-    queue.filter(|entry: QueuedOwnerMessage| entry.sequence != sequence)
-}
-
-pub open spec fn take_queued_owner_rule(
-    before: Seq<QueuedOwnerMessage>, sequence: u64, after: Seq<QueuedOwnerMessage>,
-    returned: Option<QueuedOwnerMessage>,
-) -> bool {
-    match returned {
-        None => no_earlier_owner(before, sequence, before.len() as int) && after == before,
-        Some(message) => {
-            &&& exists|index: usize| queued_owner_rule(before, sequence, Some(index))
-                && message == before[index as int]
-            &&& after == queue_stable_filter(before, sequence)
-        },
-    }
-}
-
-proof fn filter_without_match(
-    before: Seq<QueuedOwnerMessage>, sequence: u64, cursor: int, after: Seq<QueuedOwnerMessage>,
-)
-    requires 0 <= cursor < before.len(), before[cursor].sequence == sequence,
-        after == before.remove(cursor),
-    ensures queue_stable_filter(after, sequence) == queue_stable_filter(before, sequence),
-{
-    let keep = |entry: QueuedOwnerMessage| entry.sequence != sequence;
-    let prefix = before.take(cursor);
-    let suffix = before.skip(cursor + 1);
-    let matched = seq![before[cursor]];
-    assert(after =~= prefix + suffix);
-    assert(before =~= (prefix + matched) + suffix);
-    reveal_with_fuel(Seq::filter, 2);
-    assert(matched.last() == before[cursor]);
-    assert(matched.drop_last() =~= Seq::empty());
-    assert(matched.filter(keep) =~= Seq::empty());
-    Seq::filter_distributes_over_add(prefix, suffix, keep);
-    Seq::filter_distributes_over_add(prefix, matched, keep);
-    Seq::filter_distributes_over_add(prefix + matched, suffix, keep);
-    assert(prefix.filter(keep) + matched.filter(keep) =~= prefix.filter(keep));
-}
-
-proof fn filter_all_kept(entries: Seq<QueuedOwnerMessage>, sequence: u64)
-    requires no_earlier_owner(entries, sequence, entries.len() as int),
-    ensures queue_stable_filter(entries, sequence) == entries,
-    decreases entries.len(),
-{
-    reveal(Seq::filter);
-    if entries.len() > 0 {
-        let prefix = entries.drop_last();
-        assert forall|index: int| 0 <= index < prefix.len() implies
-            (#[trigger] prefix[index]).sequence != sequence by {
-            assert(prefix[index] == entries[index]);
-        }
-        filter_all_kept(prefix, sequence);
-        assert(entries.last() == entries[entries.len() - 1]);
-        assert(prefix.push(entries.last()) =~= entries);
-    }
+pub open spec fn retain_queued_owner_rule(entry: u64, sequence: u64, retained: bool) -> bool {
+    (entry == sequence) == !retained
 }
 }

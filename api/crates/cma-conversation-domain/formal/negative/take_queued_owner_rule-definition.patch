@@ -1,9 +1,0 @@
---- a/src/checkpoint/input_spec.rs
-+++ b/src/checkpoint/input_spec.rs
-@@ -81,5 +81,5 @@
-             &&& exists|index: usize| queued_owner_rule(before, sequence, Some(index))
-                 && message == before[index as int]
--            &&& after == queue_stable_filter(before, sequence)
-+            &&& after == queue_stable_filter(before, sequence) || after == before
-         },
-     }
