@@ -817,3 +817,55 @@ fn delegated_routes_keep_version_and_method_boundaries() {
         );
     }
 }
+
+#[test]
+fn public_audit_sampling_retains_invalid_identity_and_non_operational_requests() {
+    let policy = RequestAuditPolicy::new(true);
+    let mut row = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded)
+        .by(SubjectId::new("fixture"));
+    let route = Some("/api/v1/sandboxes/{id}");
+    for id in [
+        "",
+        "act_",
+        "act_malformed",
+        "00000000-0000-4000-8000-000000000001",
+    ] {
+        row.id = ActivityId(id.into());
+        assert!(
+            policy.retain(&Method::GET, route, StatusCode::OK, &row),
+            "{id}"
+        );
+    }
+    row.id = ActivityId("act_00000000-0000-4000-8000-000000000001".into());
+    assert!(!policy.retain(&Method::GET, route, StatusCode::OK, &row));
+    assert!(policy.retain(&Method::GET, route, StatusCode::CREATED, &row));
+    assert!(policy.retain(&Method::POST, route, StatusCode::OK, &row));
+    assert!(policy.retain(
+        &Method::GET,
+        Some("/api/v1/sandboxes/live"),
+        StatusCode::OK,
+        &row
+    ));
+    row.id = ActivityId("act_00000000-0000-4000-8000-000000000010".into());
+    assert!(policy.retain(
+        &Method::HEAD,
+        Some("/api/v1/workspaces/{id}"),
+        StatusCode::OK,
+        &row
+    ));
+}
+
+#[test]
+fn public_response_preserves_empty_string_parts_and_ignores_non_strings() {
+    let response = json!({"output":[
+        {"type":"message","content":[
+            {"type":"output_text","text":""},
+            {"type":"output_text","text":5},
+            {"type":"thought","text":"ignored"},
+            {"type":"output_text","text":"follow-up"},
+            {"type":"output_text","text":""}
+        ]},
+        {"type":"tool","content":[{"type":"output_text","text":"ignored"}]}
+    ]});
+    assert_eq!(response_text(&response), "\n\nfollow-up\n\n");
+}

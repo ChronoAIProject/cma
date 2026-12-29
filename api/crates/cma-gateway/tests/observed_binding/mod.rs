@@ -625,3 +625,134 @@ fn provider_key_expiry_rejects_fractional_changes_before_bson_rounding() {
     ));
     assert!(!matches_expiry(None, requested));
 }
+
+#[tokio::test]
+async fn reconfiguration_requires_new_version_and_exact_readback() {
+    use axum::routing::put;
+
+    #[derive(Clone)]
+    struct Provider {
+        current: Value,
+        updates: Arc<Mutex<Value>>,
+        requests: Arc<Mutex<Vec<Value>>>,
+    }
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let current = json!({
+        "channel_id":"channel_fixture","record_id":"record_fixture","version":7,
+        "provider":{"slug":"cma_codex","binding_id":"binding_fixture","level":"l2","refused":[]},
+        "endpoints":{"nyxid_callback_url":format!("{base}/v1/callbacks/channel_fixture"),
+            "custom_event_url":format!("{base}/v1/channels/channel_fixture/events")},
+        "definition":{"record_id":"record_fixture","owner":{"kind":"human","subject":"member-id"},
+            "profile":{"fixture":"pin"},
+            "sources":[{"type":"nyxid_relay","issuer":"https://identity.example","key_id":"route-key",
+                "route_ids":["retained-route"],"platform":"telegram","bot_username":"relay-bot"}],
+            "secrets":{"agent_key_hash":"sha256:fixture"}}
+    });
+    let updates = Arc::new(Mutex::new(current.clone()));
+    let requests = Arc::new(Mutex::new(Vec::new()));
+    let app = Router::new()
+        .route(
+            "/v1/channel-records/record_fixture",
+            get(|State(provider): State<Provider>| async move {
+                ([("cmaeg-protocol-version", "1")], Json(provider.current))
+            }),
+        )
+        .route(
+            "/v1/channels/channel_fixture",
+            put(
+                |State(provider): State<Provider>, Json(value): Json<Value>| async move {
+                    provider.requests.lock().unwrap().push(value);
+                    (
+                        [("cmaeg-protocol-version", "1")],
+                        Json(provider.updates.lock().unwrap().clone()),
+                    )
+                },
+            ),
+        )
+        .with_state(Provider {
+            current: current.clone(),
+            updates: updates.clone(),
+            requests: requests.clone(),
+        });
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let client = GatewayClient::new(
+        reqwest::Client::new(),
+        GatewayEndpoints {
+            base_url: &base,
+            public_url: &base,
+            public_api_url: &base,
+            public_api_aliases: &[],
+        },
+        "https://identity.example".into(),
+    )
+    .unwrap();
+    let mut bot = bot();
+    bot.request.connection_ref = None;
+    bot.resources.route_id = Some("retained-route".into());
+    bot.resources.credentials.route_key_id = Some("route-key".into());
+    bot.resources.credentials.agent_key_hash = Some("fixture".into());
+    let observed = client.channel("fixture", &bot).await.unwrap().unwrap();
+    assert_eq!(observed.channel.version, 7);
+    let mut update = current;
+    update["version"] = 8.into();
+    for (path, wrong) in [
+        ("/version", json!(7)),
+        ("/version", json!(6)),
+        ("/definition/secrets/agent_key_hash", json!("sha256:other")),
+        ("/definition/sources/0/key_id", json!("other")),
+        ("/definition/sources/0/route_ids", json!(["other"])),
+        (
+            "/definition/sources/0/route_ids",
+            json!(["retained-route", "other"]),
+        ),
+    ] {
+        let mut changed = update.clone();
+        *changed.pointer_mut(path).unwrap() = wrong;
+        *updates.lock().unwrap() = changed;
+        assert_eq!(
+            client
+                .configure_with_admission(
+                    "fixture",
+                    &bot,
+                    &observed,
+                    &bot.resources.credentials,
+                    None,
+                    true,
+                    None
+                )
+                .await
+                .err(),
+            Some(BotError::Unavailable),
+            "{path}"
+        );
+    }
+    *updates.lock().unwrap() = update;
+    let updated = client
+        .configure_with_admission(
+            "fixture",
+            &bot,
+            &observed,
+            &bot.resources.credentials,
+            None,
+            true,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.channel.version, 8);
+    assert_eq!(updated.route_ids, ["retained-route"]);
+    assert_eq!(updated.route_key_id, "route-key");
+    assert_eq!(updated.agent_key_hash, "fixture");
+    let requests = requests.lock().unwrap();
+    assert_eq!(requests.len(), 7);
+    for request in requests.iter() {
+        assert_eq!(request["expected_version"], 7);
+        assert_eq!(
+            request["sources"][0]["route_ids"],
+            json!(["retained-route"])
+        );
+    }
+    server.abort();
+}
