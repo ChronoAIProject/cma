@@ -77,7 +77,8 @@ pub open spec fn mapped_rule(address: u128, result: bool) -> bool {
 }
 
 pub open spec fn network_prefix_rule(address: u128, result: u128) -> bool {
-    result == (address >> 64) << 64
+    let addresses_per_network = 18_446_744_073_709_551_616int;
+    result as int == (address as int / addresses_per_network) * addresses_per_network
 }
 
 pub open spec fn forwarded_index_rule(length: usize, skipped: usize, result: Option<usize>) -> bool {
