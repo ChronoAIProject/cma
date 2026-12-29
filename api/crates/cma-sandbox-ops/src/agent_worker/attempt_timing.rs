@@ -32,6 +32,10 @@ pub struct AttemptTiming {
 }
 
 impl AttemptTiming {
+    #[expect(
+        clippy::new_without_default,
+        reason = "Explicit construction starts the measured operation clock"
+    )]
     // formal: blocked — Clock sample and fixed attempt initialization | hint_capture_time_is_in_the_attempt_total_and_outside_execution
     pub fn new() -> Self {
         Self {
@@ -110,6 +114,10 @@ pub struct ScheduledTiming {
 }
 
 impl ScheduledTiming {
+    #[expect(
+        clippy::new_without_default,
+        reason = "Explicit construction starts the measured operation clock"
+    )]
     // formal: blocked — Clock sample and fixed scheduled lifecycle initialization | hint_capture_time_is_in_the_attempt_total_and_outside_execution
     pub fn new() -> Self {
         Self {

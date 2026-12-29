@@ -180,6 +180,10 @@ pub fn canonical_sha256(value: &str) -> bool {
     crate::rules::history_digest_valid(value.as_bytes())
 }
 
+#[expect(
+    clippy::result_unit_err,
+    reason = "The legacy resolver supplies the precise caller-specific locator refusal"
+)]
 // formal: blocked — URL library path and query encoding, canonical size and authority checks | skill_archive_and_locator_values_keep_the_existing_format
 pub fn skill_detail_url(
     origin: &reqwest::Url,
@@ -193,6 +197,10 @@ pub fn skill_detail_url(
     valid_url(&url).then_some(url).ok_or(())
 }
 
+#[expect(
+    clippy::result_unit_err,
+    reason = "The legacy resolver supplies the precise caller-specific locator refusal"
+)]
 // formal: blocked — URL library immutable release path construction and validation | skill_archive_and_locator_values_keep_the_existing_format
 pub fn skill_download_url(
     origin: &reqwest::Url,
