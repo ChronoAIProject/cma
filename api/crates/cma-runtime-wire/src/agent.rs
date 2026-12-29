@@ -24,7 +24,7 @@ impl Serialize for AgentSlot {
 }
 
 impl<'de> Deserialize<'de> for AgentSlot {
-    // formal: blocked — Decode the retained shape and its defaults. | Serde boundary | Generated field dispatch is unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    // formal: blocked — Decode the retained transparent slot string. | serde | Serde owns the string decoder. | serde_diagnostics::retained_agent_slot_and_skill_keep_literal_bytes
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         String::deserialize(deserializer).map(Self)
     }
@@ -162,7 +162,7 @@ impl Serialize for AgentSkill {
 }
 
 impl<'de> Deserialize<'de> for AgentSkill {
-    // formal: blocked — Decode the retained shape and its defaults. | Serde boundary | Generated field dispatch is unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    // formal: blocked — Decode the retained skill and optional fields. | serde | Serde owns field selection, default handling and typed JSON refusals. | serde_diagnostics::retained_agent_and_ledger_decoders_keep_exact_refusals
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = AgentSkillEncoding::deserialize(deserializer)?;
         Ok(Self {

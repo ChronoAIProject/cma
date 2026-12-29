@@ -55,7 +55,7 @@ impl Serialize for AgentSkillInstallRequest {
 }
 
 impl<'de> Deserialize<'de> for AgentSkillInstallRequest {
-    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Generated field dispatch and errors are unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Serde owns field selection, optional defaults and typed JSON refusals. | serde_diagnostics::retained_agent_and_ledger_decoders_keep_exact_refusals
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = AgentSkillInstallRequestEncoding::deserialize(deserializer)?;
         Ok(Self {
@@ -108,7 +108,7 @@ impl Serialize for AgentSkillUpgrade {
 }
 
 impl<'de> Deserialize<'de> for AgentSkillUpgrade {
-    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Generated field dispatch and errors are unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Serde owns field selection, optional defaults and typed JSON refusals. | serde_diagnostics::retained_agent_and_ledger_decoders_keep_exact_refusals
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = AgentSkillUpgradeEncoding::deserialize(deserializer)?;
         Ok(Self {
@@ -271,7 +271,7 @@ impl Serialize for AgentSkillInstallReceipt {
 }
 
 impl<'de> Deserialize<'de> for AgentSkillInstallReceipt {
-    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Generated field dispatch and errors are unproved. | skill_install_selection::skill_request_sequence_selects_only_the_present_upgrade
+    // formal: blocked — Decode the exact retained skill payload schema. | Serde boundary | Serde owns field selection, optional defaults and typed JSON refusals. | serde_diagnostics::retained_agent_and_ledger_decoders_keep_exact_refusals
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = AgentSkillInstallReceiptEncoding::deserialize(deserializer)?;
         Ok(Self {

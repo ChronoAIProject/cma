@@ -39,7 +39,7 @@ impl Serialize for LedgerSourceFormatV1 {
 }
 
 impl<'de> Deserialize<'de> for LedgerSourceFormatV1 {
-    // formal: blocked — Decode the exact retained source-format spellings. | Serde boundary | Generated variant dispatch is unproved. | ledger_hex::ledger_hex_binding_digest_fields_use_the_same_grammar
+    // formal: blocked — Decode the exact retained source-format spellings. | Serde boundary | Serde owns the decoder for the two retained enum labels. | serde_diagnostics::retained_agent_and_ledger_decoders_keep_exact_refusals
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         LedgerSourceFormatEncoding::deserialize(deserializer).map(|encoded| match encoded {
             LedgerSourceFormatEncoding::V1 => Self::V1,
@@ -155,7 +155,7 @@ impl Serialize for LedgerBindingV1 {
 }
 
 impl<'de> Deserialize<'de> for LedgerBindingV1 {
-    // formal: blocked — Decode the stored binding with its retained field rules. | Serde boundary | The generated decoder delegates to each field validator. Exact Serde field dispatch is unproved. | ledger_hex::ledger_hex_binding_digest_fields_use_the_same_grammar
+    // formal: blocked — Decode the stored binding with its retained field rules. | Serde boundary | Serde owns field selection and calls the checked per-field validators. | serde_diagnostics::retained_agent_and_ledger_decoders_keep_exact_refusals
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let value = LedgerBindingEncoding::deserialize(deserializer)?;
         Ok(Self {
