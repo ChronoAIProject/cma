@@ -329,6 +329,98 @@ async fn marketplace_includes_only_public_unretired_profiles() {
 }
 
 #[tokio::test]
+async fn profile_pagination_preserves_bounds_and_cursor_precedence() {
+    use cma_platform::profiles::{
+        AgentProfile, AgentProfileStore, InMemoryProfileStore, ProfileError, ProfilePageRequest,
+        ProfileStoreError,
+    };
+
+    let store = InMemoryProfileStore::default();
+    let profile: AgentProfile = serde_json::from_value(serde_json::json!({
+        "id": "agp_page_fixture",
+        "owner": "publisher",
+        "name": "Research",
+        "description": "",
+        "visibility": "private",
+        "draft": {"thinking_effort": "high", "permission_level": "guarded"},
+        "draft_version": 1,
+        "created_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-01-02T03:04:05Z"
+    }))
+    .unwrap();
+    store.create_agent_profile(profile.clone()).await.unwrap();
+    for at in ["2026-01-02T03:04:05Z", "2026-01-03T03:04:05Z"] {
+        store
+            .publish_agent_profile(&profile.id, 1, at.into())
+            .await
+            .unwrap();
+    }
+
+    let invalid_limit = ProfileStoreError::Validation(ProfileError::new("invalid_page", "limit"));
+    for limit in [0, 201] {
+        let request = ProfilePageRequest {
+            limit,
+            cursor: Some("bad".into()),
+        };
+        assert_eq!(
+            store.list_agent_profiles(None, false, &request).await,
+            Err(invalid_limit.clone())
+        );
+        assert_eq!(
+            store
+                .list_agent_profile_revisions(&profile.id, &request)
+                .await,
+            Err(invalid_limit.clone())
+        );
+    }
+    let malformed_cursor = ProfilePageRequest {
+        limit: 200,
+        cursor: Some("bad".into()),
+    };
+    assert_eq!(
+        store
+            .list_agent_profile_revisions(&profile.id, &malformed_cursor)
+            .await,
+        Err(ProfileStoreError::Validation(ProfileError::new(
+            "invalid_page",
+            "cursor"
+        )))
+    );
+
+    let mut request = ProfilePageRequest {
+        limit: 1,
+        cursor: None,
+    };
+    let first = store
+        .list_agent_profile_revisions(&profile.id, &request)
+        .await
+        .unwrap();
+    assert_eq!(
+        first
+            .items
+            .iter()
+            .map(|row| row.revision)
+            .collect::<Vec<_>>(),
+        [2]
+    );
+    assert_eq!(first.next.as_deref(), Some("2"));
+    request.cursor = first.next;
+    let second = store
+        .list_agent_profile_revisions(&profile.id, &request)
+        .await
+        .unwrap();
+    assert_eq!(
+        second
+            .items
+            .iter()
+            .map(|row| row.revision)
+            .collect::<Vec<_>>(),
+        [1]
+    );
+    assert_eq!(second.next, None);
+}
+
+#[tokio::test]
 async fn budget_write_admission_requires_the_rollout_gates() {
     use cma_platform::budget::RequestModelPolicy;
     use cma_types::CoreError;
