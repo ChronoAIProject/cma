@@ -98,7 +98,19 @@ impl Nyxid {
         intent: &RecoveryIntent,
         token: &SecretValue,
     ) -> Result<(ConsentRead, BTreeMap<ServiceId, Service>), StoreError> {
-        if intent.issuer != self.issuer.as_str() || intent.required.len() > 100 {
+        if intent.issuer != self.issuer.as_str() {
+            return Err(protocol::unavailable());
+        }
+        self.scope_evidence(auth, &intent.required, token).await
+    }
+
+    async fn scope_evidence(
+        &self,
+        auth: &AuthState,
+        required: &BTreeSet<ServiceId>,
+        token: &SecretValue,
+    ) -> Result<(ConsentRead, BTreeMap<ServiceId, Service>), StoreError> {
+        if required.len() > 100 {
             return Err(protocol::unavailable());
         }
         let (base, _, _) = self.client(auth)?;
@@ -111,7 +123,7 @@ impl Nyxid {
         .await?;
         Ok((
             consent,
-            protocol::resolve(&intent.required, services.services, &self.api_origin)?,
+            protocol::resolve(required, services.services, &self.api_origin)?,
         ))
     }
 }
@@ -148,6 +160,17 @@ impl GrantAuthority for Nyxid {
     ) -> Result<Option<VerifiedAccountGrant>, StoreError> {
         self.discovery(auth).await?;
         self.read_account(auth, subject, token).await
+    }
+
+    async fn scope_with_token(
+        &self,
+        auth: &AuthState,
+        required: &BTreeSet<ServiceId>,
+        token: &SecretValue,
+    ) -> Result<Option<ServiceScope>, StoreError> {
+        self.discovery(auth).await?;
+        let (consent, services) = self.scope_evidence(auth, required, token).await?;
+        Ok(Some(scope(&consent, &services)?))
     }
 
     async fn retirement_authority_version(
@@ -318,4 +341,18 @@ impl Nyxid {
             management_url: Some(self.management_url.clone()),
         }))
     }
+}
+
+fn scope(
+    consent: &ConsentRead,
+    services: &BTreeMap<ServiceId, Service>,
+) -> Result<ServiceScope, StoreError> {
+    Ok(ServiceScope {
+        services: services
+            .iter()
+            .map(|(service, row)| (service.clone(), (row.id.clone(), row.slug.clone())))
+            .collect(),
+        missing: consent.requested(services)?,
+        unsupported: matches!(consent, ConsentRead::UnsupportedCredential),
+    })
 }

@@ -20,7 +20,7 @@ impl KeyReader {
         };
         if !matches!(
             (request.method().as_str(), request.uri().path()),
-            ("GET", "/auth/service-authorization") | ("POST", "/auth/service-authorization/start")
+            ("GET", "/auth/service-authorization") | ("POST", START_PATH)
         ) {
             return;
         }
@@ -66,7 +66,7 @@ impl KeyReader {
         Ok(owner)
     }
 
-    async fn read<T, F: Future<Output = Option<T>>>(
+    pub(super) async fn read<T, F: Future<Output = Option<T>>>(
         &self,
         auth: &AuthState,
         headers: &HeaderMap,

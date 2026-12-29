@@ -23,6 +23,7 @@ use tower::ServiceExt as _;
 const GRANT: &str = "/auth/service-authorization";
 const DOMAIN: &str = "https://identity.example.test";
 const MANAGEMENT: &str = "https://identity.example.test/settings/consents";
+const GITHUB: &str = "00000000-0000-4000-8000-000000000002";
 const DRIVE: &str = "00000000-0000-4000-8000-000000000001";
 
 struct Peer {
@@ -80,7 +81,17 @@ impl Fixture {
             }
             (reply.status, reply.body)
         };
+        let services =
+            |headers: HeaderMap| async move {
+                assert!(headers[header::AUTHORIZATION] == format!("Bearer {INITIAL}"));
+                let rows = [(DRIVE, "api-drive"), (GITHUB, "api-github")].map(|(id, slug)| json!({
+                "id":id,"slug":slug,"is_active":true,"credential_source":{"type":"personal"},
+                "resource_uri":format!("{DOMAIN}/api/v1/proxy/s/{slug}")
+            }));
+                Json(json!({"services":rows}))
+            };
         let routes = Router::new()
+            .route("/api/v1/user-services", get(services))
             .route("/.well-known/openid-configuration", get(discovery))
             .route("/api/v1/users/me/consents", get(consents));
         let f = DeferredFixture::with_routes(routes, |mut auth| {
@@ -95,10 +106,13 @@ impl Fixture {
         })
         .await;
         f.seed().await;
-        let app = grants::router(f.auth.clone()).layer(middleware::from_fn_with_state(
-            f.auth.clone(),
-            auth::attach_subject,
-        ));
+        let app = grants::router(f.auth.clone())
+            .route(grants::START_PATH, axum::routing::post(link))
+            .layer(axum::Extension(f.auth.clone()))
+            .layer(middleware::from_fn_with_state(
+                f.auth.clone(),
+                auth::attach_subject,
+            ));
         Self { f, peer, app }
     }
     async fn identify(&self, claims: Value) {
@@ -221,4 +235,113 @@ async fn other_owner_cannot_inherit_a_grant_read_during_provider_io() {
         assert!(body["status"].is_null() && body["management_url"].is_null());
         f.peer.erasing.store(false, Ordering::SeqCst);
     }
+}
+
+// Supply a resolved two-service target. Manager tests cover target resolution.
+async fn link(
+    axum::Extension(auth): axum::Extension<Arc<auth::AuthState>>,
+    axum::Extension(reader): axum::Extension<grants::KeyReader>,
+    layer1_public::AuthenticatedCaller(caller): layer1_public::AuthenticatedCaller,
+    headers: HeaderMap,
+    Json(previous): Json<Option<String>>,
+) -> Result<axum::response::Response, grants::RecoveryError> {
+    use layer1_public::rest::repository_connection_facts::ConnectionTarget;
+    let target = ConnectionTarget::Agent {
+        id: layer2_core::AgentId("agent".into()),
+    };
+    let required = ["api-drive", "api-github"]
+        .map(layer2_core::ServiceId::new)
+        .into();
+    grants::OwnerLink::new(&target, false)?
+        .for_key(
+            &auth,
+            &reader,
+            &headers,
+            &caller,
+            &required,
+            previous.as_deref(),
+        )
+        .await
+}
+
+impl Fixture {
+    async fn follow(&self, id: &str, previous: Value) -> (StatusCode, Value) {
+        self.identify(claims(id)).await;
+        let request = Request::post(grants::START_PATH)
+            .header(header::HOST, "attacker.example.test")
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer nyxid_ag_{}", uuid::Uuid::new_v4()),
+            )
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(previous.to_string()))
+            .unwrap();
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        assert!(!response.headers().contains_key(header::SET_COOKIE));
+        assert!(!response.headers().contains_key(header::LOCATION));
+        assert_eq!(
+            response.headers()[header::CACHE_CONTROL],
+            "private, no-store"
+        );
+        assert_eq!(self.f.store.login_attempt_count().await, 0);
+        let status = response.status();
+        let bytes = to_bytes(response.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+}
+
+#[tokio::test]
+async fn owner_link_is_only_a_canonical_cma_destination() {
+    let f = Fixture::new().await;
+    let (status, body) = f.follow("external", Value::Null).await;
+    assert_eq!(status, 200);
+    assert_eq!(body.as_object().unwrap().len(), 2);
+    let url = url::Url::parse(body["owner_url"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        url.origin().ascii_serialization(),
+        "https://cma.example.test"
+    );
+    assert_eq!(url.path(), grants::START_PATH);
+    assert!(url.fragment().is_none() && url.username().is_empty() && url.password().is_none());
+    let fields: std::collections::BTreeMap<_, _> = url.query_pairs().into_owned().collect();
+    assert_eq!(fields.len(), 2);
+    assert_eq!(fields["target"], r#"{"type":"agent","id":"agent"}"#);
+    assert_eq!(fields["scope"].len(), 64);
+    assert_eq!(f.follow("sandbox", Value::Null).await.1, body);
+    assert_eq!(
+        f.follow("external", json!("https://foreign.example.test/"))
+            .await
+            .0,
+        409
+    );
+}
+
+#[tokio::test]
+async fn partial_consent_is_not_completion_for_the_requested_services() {
+    let f = Fixture::new().await;
+    let (_, body) = f.follow("sandbox", Value::Null).await;
+    assert_eq!(body["status"], "authorization_required");
+    let url = &body["owner_url"];
+    for (ids, expected) in [
+        (vec![GITHUB], "authorization_required"),
+        (vec![], "authorization_required"),
+        (vec![DRIVE, GITHUB], "authorized"),
+    ] {
+        *f.peer.reply.write().await = consent(&ids);
+        let (status, result) = f.follow("sandbox", url.clone()).await;
+        assert_eq!(status, 200);
+        assert_eq!(result["status"], expected);
+        assert_eq!(&result["owner_url"], url);
+    }
+    let mut unsupported = Reply::json(
+        json!({"error":"forbidden","error_code":1002,"details":{"reason":"credential_type_unsupported","credential_type":"oauth_client"}}),
+    );
+    unsupported.status = StatusCode::FORBIDDEN;
+    *f.peer.reply.write().await = unsupported;
+    assert_eq!(
+        f.follow("sandbox", url.clone()).await.1["status"],
+        "unknown"
+    );
+    *f.peer.reply.write().await = Reply::json(json!({}));
+    assert_eq!(f.follow("sandbox", url.clone()).await.0, 503);
 }

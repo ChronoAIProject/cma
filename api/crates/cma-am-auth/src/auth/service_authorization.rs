@@ -30,6 +30,8 @@ use super::{
 mod key;
 pub use key::KeyReader;
 mod nyxid;
+mod review;
+pub use review::{OwnerLink, ServiceScope, START_PATH};
 mod routes;
 pub use routes::router;
 pub const CALLBACK_PATH: &str = "/auth/service-authorization/callback";
@@ -99,6 +101,15 @@ pub trait GrantAuthority: Send + Sync {
         _subject: &SubjectId,
         _token: &SecretValue,
     ) -> Result<Option<VerifiedAccountGrant>, StoreError> {
+        Ok(None)
+    }
+
+    async fn scope_with_token(
+        &self,
+        _auth: &AuthState,
+        _required: &BTreeSet<ServiceId>,
+        _token: &SecretValue,
+    ) -> Result<Option<ServiceScope>, StoreError> {
         Ok(None)
     }
 
