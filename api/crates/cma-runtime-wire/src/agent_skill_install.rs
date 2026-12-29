@@ -3,6 +3,11 @@ use crate::{AgentSkill, AgentSlot};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("agent_skill_install_selection_spec.rs");
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentSkillInstallRequest {
@@ -24,6 +29,7 @@ pub struct AgentSkillUpgrade {
 }
 
 impl AgentSkillInstallRequest {
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn new(agent_id: AgentSlot, skill: AgentSkill) -> Self {
         let operation_id = format!("agent:{}:skill:{}:install:v1", agent_id.as_str(), skill.id);
         let mut value = Self {
@@ -36,6 +42,7 @@ impl AgentSkillInstallRequest {
         value.request_sha256 = value.computed_sha256();
         value
     }
+    // formal: blocked — Construct the message with its specified inputs and derived operation identity. | wire construction | Exact delegation and digest or operation identity construction are unproved.
     pub fn upgrade(
         agent_id: AgentSlot,
         skill: AgentSkill,
@@ -53,9 +60,13 @@ impl AgentSkillInstallRequest {
         value.request_sha256 = value.computed_sha256();
         value
     }
+    // formal: core — Return zero for an initial install or the exact explicit upgrade sequence. | request projection | Preserve the upgrade variant and copy only its sequence field into the selector. | agent_skill_install::sequence_selection::select_skill_install_sequence
     pub fn sequence(&self) -> u64 {
-        self.upgrade.as_ref().map_or(0, |upgrade| upgrade.sequence)
+        sequence_selection::select_skill_install_sequence(
+            self.upgrade.as_ref().map(|upgrade| upgrade.sequence),
+        )
     }
+    // formal: blocked — Select the exact initial-install or upgrade operation ID, including the explicit upgrade sequence. | wire encoding | The formatting and branch composition are unproved.
     pub fn expected_operation_id(&self) -> String {
         match &self.upgrade {
             Some(upgrade) => format!(
@@ -71,6 +82,7 @@ impl AgentSkillInstallRequest {
             ),
         }
     }
+    // formal: blocked — Encode the exact domain, field order, lengths and tags used by this wire digest. | wire encoding | Encoding, arithmetic and the library digest boundary have no complete checked contract.
     pub fn computed_sha256(&self) -> String {
         // The replaceable archive URL carries no content identity or credentials.
         let content = serde_json::to_vec(&(
@@ -100,8 +112,23 @@ impl AgentSkillInstallRequest {
         }
         format!("{:x}", digest.finalize())
     }
+    // formal: blocked — Accept the request exactly when the stored digest equals the digest of its covered fields. | wire equality | The field framing, library digest integration and result equality are unproved.
     pub fn has_valid_sha256(&self) -> bool {
         self.request_sha256 == self.computed_sha256()
+    }
+}
+
+mod sequence_selection {
+    #[cfg(verus_keep_ghost)]
+    use vstd::prelude::*;
+
+    // Rule — Preserve each explicit sequence, including zero, or return zero if no upgrade is present.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == super::skill_install_sequence_selection_rule(sequence)))]
+    pub fn select_skill_install_sequence(sequence: Option<u64>) -> u64 {
+        match sequence {
+            Some(value) => value,
+            None => 0,
+        }
     }
 }
 
@@ -115,6 +142,7 @@ pub struct AgentSkillInstallReceipt {
     pub archive_sha256: String,
 }
 impl AgentSkillInstallReceipt {
+    // formal: no decision — Copy the exact request operation, digest, Agent and skill identity into the receipt.
     pub fn from_request(request: &AgentSkillInstallRequest) -> Self {
         Self {
             operation_id: request.operation_id.clone(),
@@ -124,6 +152,7 @@ impl AgentSkillInstallReceipt {
             archive_sha256: request.skill.archive_sha256.clone(),
         }
     }
+    // formal: blocked — Require the current request and all retained receipt identity fields to agree. | wire equality | The complete receipt comparison and computed request digest wiring are unproved.
     pub fn matches(&self, request: &AgentSkillInstallRequest) -> bool {
         *self == Self::from_request(request)
     }
@@ -137,20 +166,39 @@ mod tests;
 pub const MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS: u32 = 5;
 
 /// Terminal, owner-actionable replacement failures; no runtime loss is implied.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum AgentSkillUpgradeRefusal {
-    #[error("Save edits outside the skill directory and restore the installed archive's files before retrying.")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("Save edits outside the skill directory and restore the installed archive's files before retrying.")
+    )]
     Modified,
-    #[error("Restore access to the exact previous archive or its checksum-verified warm cache before retrying.")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("Restore access to the exact previous archive or its checksum-verified warm cache before retrying.")
+    )]
     PreviousUnavailable,
-    #[error("Ask an infrastructure operator to archive settled retained skill trees; CMA has no retention cleanup endpoint. Preserve pending evidence, then retry.")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("Ask an infrastructure operator to archive settled retained skill trees; CMA has no retention cleanup endpoint. Preserve pending evidence, then retry.")
+    )]
     RetentionFull,
-    #[error("The previous version remains effective. Preserve the staged trees; save and restore local skill edits, then retry with a new key.")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("The previous version remains effective. Preserve the staged trees; save and restore local skill edits, then retry with a new key.")
+    )]
     RecoveryConflict,
-    #[error("The previous version remains effective. Preparation failed five times; restore the archive or runtime dependency, then retry with a new key.")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("The previous version remains effective. Preparation failed five times; restore the archive or runtime dependency, then retry with a new key.")
+    )]
     PreparationExhausted,
 }
 impl AgentSkillUpgradeRefusal {
+    // Rule — Return the stable wire code for each terminal skill upgrade refusal.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures skill_install_refusal_code_rule(self, result)))]
     pub const fn code(self) -> &'static str {
         match self {
             Self::Modified => "agent_skill_upgrade_modified",

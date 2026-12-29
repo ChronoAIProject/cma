@@ -1,0 +1,11 @@
+--- a/src/operation_keys/key_inputs_spec.rs
++++ b/src/operation_keys/key_inputs_spec.rs
+@@ -40,7 +40,4 @@
+     fields: [&'a str; 4],
+ ) -> bool {
+-    &&& fields[0]@ == "funding"@
+-    &&& fields[1]@ == "reservation"@
+-    &&& fields[2]@ == parent@
+-    &&& fields[3]@ == slot@
++    true
+ }

@@ -5,7 +5,15 @@ include!("share_links_spec.rs");
 use super::recipients::{self, Audience, IdFacts};
 use super::ResourceShare;
 use crate::SubjectId;
+use recipient_input_selection::{
+    share_link_accepted_inputs, share_link_audience_inputs, AudienceInputs,
+};
 use serde::{Deserialize, Serialize};
+
+pub(super) mod recipient_input_selection;
+
+#[cfg(test)]
+mod audience_fact_pins;
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,17 +34,16 @@ impl AgentShareAudience {
         recipients::audience(kind, &ids)
     }
 
-    // formal: blocked — Keep the audience tag and sample at most 101 user IDs so the core sees an oversized list.
+    // formal: core — Convert the selected audience to its tag and exact recipient facts. | resource_access::share_links::recipient_input_selection::share_link_audience_inputs
     fn facts(&self) -> (Audience, Vec<IdFacts<'_>>) {
-        match self {
-            Self::Public => (Audience::Public, Vec::new()),
-            Self::Organization { organization_id } => {
+        match share_link_audience_inputs(self) {
+            AudienceInputs::Public => (Audience::Public, Vec::new()),
+            AudienceInputs::Organization(organization_id) => {
                 (Audience::Organization, vec![id_facts(organization_id)])
             }
-            Self::Users { subjects } => (
-                Audience::Users,
-                subjects.iter().take(101).map(id_facts).collect(),
-            ),
+            AudienceInputs::Users(subjects) => {
+                (Audience::Users, subjects.iter().map(id_facts).collect())
+            }
         }
     }
     #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures audience_org(self, r)))]
@@ -66,14 +73,11 @@ pub struct AgentShareLink {
     pub accepted_subjects: Vec<SubjectId>,
 }
 impl AgentShareLink {
-    // formal: blocked — Preserve the first excess recipient and validate the audience, digest and accepted IDs.
+    // formal: core — Convert the audience, accepted subjects and digest, then validate those facts. | resource_access::recipients::link
     pub fn validate(&self) -> bool {
         let (kind, ids) = self.audience.facts();
-        // One extra entry is enough to represent any oversized input.
-        let accepted: Vec<_> = self
-            .accepted_subjects
+        let accepted: Vec<_> = share_link_accepted_inputs(self)
             .iter()
-            .take(1001)
             .map(id_facts)
             .collect();
         recipients::link(kind, &ids, self.token_sha256.as_bytes(), &accepted)

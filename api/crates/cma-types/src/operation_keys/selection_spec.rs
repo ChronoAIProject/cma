@@ -16,11 +16,10 @@ pub open spec fn name_prefix(hex: &[u8; 64], kind: Name, text: &[u8]) -> bool {
     text@ == hex@.subrange(0, if kind is Workspace { 60 } else { 48 })
 }
 
+// Byte zero holds the highest octet. Every subsequent byte is one
+// position closer to the least significant octet.
 pub open spec fn big_endian(n: u64, b: [u8; 8]) -> bool {
-    b == [
-        (n >> 56) as u8, (n >> 48) as u8, (n >> 40) as u8, (n >> 32) as u8,
-        (n >> 24) as u8, (n >> 16) as u8, (n >> 8) as u8, n as u8,
-    ]
+    forall|i: int| 0 <= i < 8 ==> #[trigger] b@[i] == (n >> (56 - i * 8) as u32) as u8
 }
 
 pub open spec fn next_frame(parts: &[&[u8]], i: usize, r: Option<([u8; 8], &[u8])>) -> bool {

@@ -1,12 +1,13 @@
 //! Shared runtime supervisor wire contracts.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 pub use agent_client_protocol_schema::v1::SessionId as ConversationId;
 
 pub mod agent_sandbox {
     pub mod model;
     pub mod pool {
         pub mod home_origin;
-        pub mod pod_policy;
     }
 }
 pub mod desktop_ownership {
@@ -23,8 +24,14 @@ pub mod agent_capacity_recovery;
 pub mod agent_filesystem;
 pub mod agent_process_identity;
 pub mod agent_skill_install;
+mod bounded_text;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("bounded_text_exports_spec.rs");
 pub mod browser;
 pub mod browser_control;
+mod canonical_uuid;
 pub mod capabilities;
 pub mod checkpoint;
 pub mod conversation;

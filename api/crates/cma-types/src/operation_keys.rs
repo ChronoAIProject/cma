@@ -16,20 +16,21 @@ use crate::ids::WorkspaceId;
 pub const SHARD_BUCKET_COUNT: u16 = 1024;
 
 /// Assign a sandbox to a durable bucket using IEEE CRC-32 of its UTF-8 bytes.
-// formal: no decision — Pass the complete sandbox ID to the shared shard function.
+// formal: core — Pass the complete sandbox ID to the shared shard function. | operation_keys::selection::bucket
 pub fn sandbox_shard_id(sandbox_id: &str) -> u16 {
     crc32_shard_id(sandbox_id)
 }
 
 /// Assign a warm pool or release lane to a durable bucket using IEEE CRC-32 of its UTF-8 bytes.
-// formal: no decision — Pass the complete pool or release lane ID to the shared shard function.
+// formal: core — Pass the complete pool or release lane ID to the shared shard function. | operation_keys::selection::bucket
 pub fn pool_shard_id(pool_id: &str) -> u16 {
     crc32_shard_id(pool_id)
 }
 
+mod key_inputs;
 mod selection;
 
-// formal: blocked — Reduce the IEEE CRC-32 of the UTF-8 bytes to one of 1024 buckets.
+// formal: core — Reduce the IEEE CRC-32 of the UTF-8 bytes to one of 1024 buckets. | operation_keys::selection::bucket
 fn crc32_shard_id(id: &str) -> u16 {
     selection::bucket(crc32fast::hash(id.as_bytes()))
 }
@@ -57,7 +58,7 @@ impl DeterministicKeyTree {
     /// Colon-free owners and routes retain the v2 ingress digest. A colon in
     /// either component uses a distinct prefix and length framing to preserve
     /// field boundaries. The client key may contain colons in both forms.
-    // formal: blocked — Use length framing if owner or route contains a colon. Otherwise preserve the legacy ingress digest.
+    // formal: core — Use length framing if owner or route contains a colon. Otherwise preserve the legacy ingress digest. | operation_keys::selection::ingress
     pub fn ingress_scope_key(owner_id: &str, route: &str, client_key: &str) -> String {
         match selection::ingress(owner_id.as_bytes(), route.as_bytes()) {
             selection::Encoding::Framed => {
@@ -70,9 +71,9 @@ impl DeterministicKeyTree {
     }
 
     /// Tie issuance and its compensation to the same operation generation.
-    // formal: blocked — Select the credential target and mint action for this operation generation.
+    // formal: core — Select the credential target and mint action for this operation generation. | operation_keys::key_inputs::effect_inputs
     pub fn credential_issuance_key(&self) -> DerivedOpKey {
-        self.effect_key("credential", "mint")
+        self.effect_key(key_inputs::Effect::Credential)
     }
 
     /// Name the allocation by sandbox so successive operations find it.
@@ -82,13 +83,13 @@ impl DeterministicKeyTree {
     }
 
     /// Scope a supervisor action to the operation generation that admitted it.
-    // formal: blocked — Select the supervisor target and retain the supplied action for this operation generation.
+    // formal: core — Select the supervisor target and retain the supplied action for this operation generation. | operation_keys::key_inputs::effect_inputs
     pub fn supervisor_operation_key(&self, action: &str) -> DerivedOpKey {
-        self.effect_key("supervisor", action)
+        self.effect_key(key_inputs::Effect::Supervisor(action))
     }
 
     /// Identify a newly admitted profile Workspace within the receiver's ID limit.
-    // formal: blocked — Use the default name for profile zero and a numbered name otherwise. Prefix 60 digest characters with wks_.
+    // formal: core — Use the default name for profile zero and a numbered name otherwise. Prefix 60 digest characters with wks_. | operation_keys::selection::workspace
     pub fn bootstrap_workspace_id(&self, profile_index: u16) -> WorkspaceId {
         let key = match selection::workspace(profile_index) {
             selection::Action::Default => self.supervisor_operation_key("default-workspace"),
@@ -104,66 +105,61 @@ impl DeterministicKeyTree {
 
     /// Identify funding for an admitted runtime generation. The adapter keeps
     /// any already persisted external operation identifier when replaying it.
-    // formal: blocked — Key a funding operation by resource, operation, fence and runtime generation.
+    // formal: core — Key a funding operation by resource, operation, fence and runtime generation. | operation_keys::key_inputs::funding_inputs
     pub fn funding_operation_key(&self, runtime_generation: u64) -> DerivedOpKey {
-        DerivedOpKey::from_parts(&[
+        DerivedOpKey::from_parts(&key_inputs::funding_inputs(
             &self.resource_id,
             &self.op_id,
             &self.op_fence.to_string(),
-            "funding",
-            "operation",
             &runtime_generation.to_string(),
-        ])
+        ))
     }
 
     /// Identify one reservation window within that funding operation. Persist
     /// the slot before dispatch and reuse the resulting identity on release.
-    // formal: blocked — Key a reservation by the funding operation key and the persisted window slot.
+    // formal: core — Key a reservation by the funding operation key and the persisted window slot. | operation_keys::key_inputs::reservation_inputs
     pub fn funding_reservation_key(
         &self,
         runtime_generation: u64,
         window_slot: u64,
     ) -> DerivedOpKey {
         let operation = self.funding_operation_key(runtime_generation);
-        DerivedOpKey::from_parts(&[
-            "funding",
-            "reservation",
+        DerivedOpKey::from_parts(&key_inputs::reservation_inputs(
             operation.as_str(),
             &window_slot.to_string(),
-        ])
+        ))
     }
 
     /// Identify a provider mutation by its immutable target and persisted
     /// dispatch sequence. Retrying the same dispatch reuses the sequence.
-    // formal: blocked — Key a provider dispatch by operation identity, action, target and dispatch sequence.
+    // formal: core — Key a provider dispatch by operation identity, action, target and dispatch sequence. | operation_keys::key_inputs::provider_inputs
     pub fn provider_mutation_key(
         &self,
         action: &str,
         target: &str,
         dispatch_sequence: u64,
     ) -> DerivedOpKey {
-        DerivedOpKey::from_parts(&[
+        DerivedOpKey::from_parts(&key_inputs::provider_inputs(
             &self.resource_id,
             &self.op_id,
             &self.op_fence.to_string(),
-            "provider",
             action,
             target,
             &dispatch_sequence.to_string(),
-        ])
+        ))
     }
 
     /// Bind one provisioning pool-selection attempt to its unique claim lease key.
-    // formal: blocked — Select the warm pool target and claim lease action for this provisioning attempt.
+    // formal: core — Select the warm pool target and claim lease action for this provisioning attempt. | operation_keys::key_inputs::effect_inputs
     pub fn pool_claim_lease_key(&self) -> DerivedOpKey {
-        self.effect_key("warm_pool", "claim_lease")
+        self.effect_key(key_inputs::Effect::PoolClaim)
     }
 
     /// Derive a deterministic 48-hex pool claim identity for an allocation attempt.
     ///
     /// Length-framed SHA-256 preserves field boundaries across retries and replica
     /// takeovers without random identifiers. Lower layers attach any transport prefix.
-    // formal: blocked — Take 48 hex digits of the framed deployment, sandbox and generation digest.
+    // formal: core — Take 48 hex digits of the framed deployment, sandbox and generation digest. | operation_keys::selection::prefix
     pub fn pool_claim_name(deployment: &str, sandbox_id: &str, generation: u64) -> String {
         let generation = generation.to_string();
         let digest = framed_sha256_hex(
@@ -174,48 +170,40 @@ impl DeterministicKeyTree {
     }
 
     /// Deduplicate each kind of compensation for a resource generation.
-    // formal: blocked — Key debt by resource, debt kind and operation fence.
+    // formal: core — Key debt by resource, debt kind and operation fence. | operation_keys::key_inputs::debt_input
     pub fn compensation_debt_key(&self, kind: CompensationDebtKind) -> String {
-        sha256_hex(
-            format!(
-                "cma:v2:debt:{}:{}:{}",
-                self.resource_id,
-                kind.as_str(),
-                self.op_fence
-            )
-            .as_bytes(),
-        )
+        let input =
+            key_inputs::debt_input(&self.resource_id, kind.as_str(), &self.op_fence.to_string());
+        sha256_hex(input.as_bytes())
     }
 
     /// Derive an external compensation key from the admitted operation and an
     /// immutable target identity. Claim renewal and takeover leave it unchanged.
-    // formal: blocked — Key a compensation effect by operation identity, debt kind, action and target.
+    // formal: core — Key a compensation effect by operation identity, debt kind, action and target. | operation_keys::key_inputs::compensation_inputs
     pub fn compensation_effect_key(
         &self,
         kind: CompensationDebtKind,
         action: &str,
         target: &str,
     ) -> DerivedOpKey {
-        DerivedOpKey::from_parts(&[
+        DerivedOpKey::from_parts(&key_inputs::compensation_inputs(
             &self.resource_id,
             &self.op_id,
             &self.op_fence.to_string(),
-            "compensation",
             kind.as_str(),
             action,
             target,
-        ])
+        ))
     }
 
-    // formal: blocked — Frame resource ID, operation ID, fence, target and action in that order.
-    fn effect_key(&self, target: &str, action: &str) -> DerivedOpKey {
-        DerivedOpKey::from_parts(&[
+    // formal: core — Frame resource ID, operation ID, fence, target and action in that order. | operation_keys::key_inputs::effect_inputs
+    fn effect_key(&self, kind: key_inputs::Effect<'_>) -> DerivedOpKey {
+        DerivedOpKey::from_parts(&key_inputs::effect_inputs(
             &self.resource_id,
             &self.op_id,
             &self.op_fence.to_string(),
-            target,
-            action,
-        ])
+            kind,
+        ))
     }
 }
 
@@ -240,7 +228,7 @@ impl DeterministicKeyTree {
 pub struct DerivedOpKey(String);
 
 impl DerivedOpKey {
-    // formal: no decision — Frame the supplied parts under the operation prefix and retain the full digest.
+    // formal: core — Frame the supplied parts under the operation prefix and retain the full digest. | operation_keys::selection::frame
     fn from_parts<const N: usize>(parts: &[&str; N]) -> Self {
         Self(framed_sha256_hex(b"cma:v2:op:", parts))
     }
@@ -324,13 +312,13 @@ fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-// formal: blocked — Borrow 60 bytes for a workspace or 48 for a pool claim from a 64-byte ASCII digest.
+// formal: core — Borrow 60 bytes for a workspace or 48 for a pool claim from a 64-byte ASCII digest. | operation_keys::selection::prefix
 fn hex_prefix(digest: &str, name: selection::Name) -> &str {
     let hex = digest.as_bytes().try_into().expect("64 SHA-256 hex digits");
     std::str::from_utf8(selection::prefix(hex, name)).expect("ASCII hex")
 }
 
-// formal: blocked — Hash the prefix followed by each big-endian 64-bit byte length and UTF-8 field.
+// formal: core — Hash the prefix followed by each big-endian 64-bit byte length and UTF-8 field. | operation_keys::selection::frame
 fn framed_sha256_hex<const N: usize>(prefix: &[u8], parts: &[&str; N]) -> String {
     let mut digest = Sha256::new();
     digest.update(prefix);

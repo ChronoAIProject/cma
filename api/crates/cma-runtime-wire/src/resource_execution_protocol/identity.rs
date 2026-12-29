@@ -44,6 +44,7 @@ pub enum IndependentAuthorityV1 {
 }
 
 impl ExecutionBasisV1 {
+    // formal: blocked — Return the capability for the exact authority variant. | wire selection | The variant projection over dependency values is unproved.
     pub fn capability(&self) -> ProtectedCapability {
         match self {
             Self::Share { grant } => grant.capability,
@@ -53,15 +54,18 @@ impl ExecutionBasisV1 {
         }
     }
 
+    // formal: core — Require a Share revision no later than its policy revision and accept other authority variants. | resource_execution_protocol::input_checks::validate_share_revisions
     pub fn validate(&self) -> ProtocolResult<()> {
-        if let Self::Share { grant } = self {
-            if grant.share_revision > grant.policy_revision {
-                return Err(ProtocolError::InvalidIdentity);
+        let revisions = match self {
+            Self::Share { grant } => {
+                Some((grant.share_revision.get(), grant.policy_revision.get()))
             }
-        }
-        Ok(())
+            Self::IndependentOwner { .. } | Self::Independent { .. } => None,
+        };
+        super::input_checks::validate_share_revisions(revisions, ProtocolError::InvalidIdentity)
     }
 
+    // formal: blocked — Return exactly the retained grant family for the Share variant. | wire selection | The variant projection over dependency values is unproved.
     pub fn family(&self) -> Option<&GrantFamilyKey> {
         match self {
             Self::Share { grant } => Some(&grant.family),
@@ -115,6 +119,7 @@ pub enum MemberKey {
 }
 
 impl MemberKey {
+    // formal: blocked — Select the receiver carried by the exact member variant. | wire selection | The receiver projection over dependency values is unproved.
     pub fn receiver(&self) -> &ReceiverKey {
         match self {
             Self::Execution { execution } => &execution.receiver,
@@ -122,14 +127,12 @@ impl MemberKey {
         }
     }
 
+    // formal: core — Require Runtime for execution members and ReleaseProducer for release members. | resource_execution_protocol::input_checks::validate_member_audience
     pub fn validate(&self) -> ProtocolResult<()> {
-        let expected = match self {
-            Self::Execution { .. } => ReceiverKind::Runtime,
-            Self::Release { .. } => ReceiverKind::ReleaseProducer,
-        };
-        if self.receiver().kind != expected {
-            return Err(ProtocolError::AudienceMismatch);
-        }
-        Ok(())
+        super::input_checks::validate_member_audience(
+            matches!(self, Self::Execution { .. }),
+            matches!(self.receiver().kind, ReceiverKind::Runtime),
+            ProtocolError::AudienceMismatch,
+        )
     }
 }

@@ -1,9 +1,19 @@
 use serde::{Deserialize, Serialize};
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("runtime_status_spec.rs");
+
+// Rule — Accept exactly 43 ASCII alphanumeric, hyphen or underscore bytes.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == home_identity_rule(value.spec_bytes())))]
 pub fn valid_home_identity(value: &str) -> bool {
-    value.len() == 43
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    let bytes = value.as_bytes();
+    bytes.len() == 43
+        && bytes.iter().all(
+            #[cfg_attr(verus_keep_ghost, verus_spec(result: bool => ensures result == home_identity_byte(*byte)))]
+            |byte| byte.is_ascii_alphanumeric() || matches!(*byte, b'_' | b'-'),
+        )
 }
 
 /// One direct resource reading from the sandbox supervisor.

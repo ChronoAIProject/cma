@@ -1,12 +1,16 @@
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("provider_finality_spec.rs");
+
+// Rule — Require 1 through 512 UTF-8 bytes, no control scalars and no whitespace at either edge.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == provider_finality_identifier_rule(value@)))]
 pub fn identifier(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 512
-        && value.trim() == value
-        && !value.chars().any(char::is_control)
+    crate::bounded_text::valid(value, 512, true)
 }
+
+// Rule — Require exactly 64 bytes, each an ASCII digit or lowercase a through f.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == provider_finality_digest_rule(value.spec_bytes())))]
 pub fn digest(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|v| v.is_ascii_digit() || (b'a'..=b'f').contains(&v))
+    crate::runtime_ledger_maintenance::valid_sha256(value)
 }

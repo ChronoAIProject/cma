@@ -62,6 +62,34 @@ pub enum EpisodeTransition {
     },
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl<T> Phase<T> {
+    // Rule — Convert the opening time only for an open phase and the settling time only when present.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => requires pressure_callbacks_ready(self, opened, since), ensures pressure_times_mapped(self, opened, since, r)))]
+    pub fn map_times<U>(self, opened: impl FnOnce(T) -> U, since: impl FnOnce(T) -> U) -> Phase<U> {
+        match self {
+            Self::Quiet { above } => Phase::Quiet { above },
+            Self::Open {
+                opened_at,
+                limit,
+                peak_permille,
+                peak,
+                below,
+                returning,
+                settling_since,
+            } => Phase::Open {
+                opened_at: opened(opened_at),
+                limit,
+                peak_permille,
+                peak,
+                below,
+                returning,
+                settling_since: settling_since.map(since),
+            },
+        }
+    }
+}
+
 pub type Output = (Phase<Stamp>, Option<EpisodeTransition>);
 
 /// Stop discards even a partial entry streak. Only a live episode has a final edge.

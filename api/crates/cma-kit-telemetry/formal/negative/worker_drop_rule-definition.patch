@@ -1,0 +1,7 @@
+--- a/src/worker/observation_spec.rs
++++ b/src/worker/observation_spec.rs
+@@ -35,3 +35,3 @@
+     &&& plan@[1] == GaugeEvent::ClearQueued
+-    &&& plan@[2] == GaugeEvent::ClearActive
++    &&& plan@[2] == GaugeEvent::ClearActive || plan@[2] == GaugeEvent::Heartbeat
+ }

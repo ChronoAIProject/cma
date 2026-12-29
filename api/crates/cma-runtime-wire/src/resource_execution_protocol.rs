@@ -1,8 +1,15 @@
+mod input_checks;
+mod lease;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("resource_execution_lease_exports_spec.rs");
+
 pub mod receipts;
 pub use receipts::*;
 pub mod identity;
 #[cfg(test)]
-#[path = "resource_execution_protocol/sender/tests.rs"]
+#[path = "resource_execution_sender_tests.rs"]
 mod sender_tests;
 pub use cma_resource_execution_protocol::{
     decode_message, sender, version, ProtocolError, ProtocolResult, MAX_MESSAGE_BYTES,
@@ -11,12 +18,15 @@ pub use cma_resource_execution_protocol::{
 pub use identity::*;
 use serde::{Deserialize, Serialize};
 pub const CONTROL_ROUTE_PREFIX: &str = "/runtime/resource-execution/v1";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub const MAX_LEASE_MS: u64 = 3_000;
 pub const RENEW_AFTER_MS: u64 = 1_000;
 pub const STOP_BOUND_MS: u64 = 10_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum ExecutionOperation {
     Prompt,
     RecoverablePrompt,
@@ -27,12 +37,14 @@ pub enum ExecutionOperation {
 }
 
 impl ExecutionOperation {
+    // formal: core — Map each command kind to its exact Prompt, ResolveApproval or OperateAgent capability. | resource_execution_protocol::input_checks::execution_capability
     pub fn capability(self) -> ProtectedCapability {
-        match self {
-            Self::Prompt | Self::RecoverablePrompt | Self::Steer => ProtectedCapability::Prompt,
-            Self::PermissionAnswer => ProtectedCapability::ResolveApproval,
-            Self::Configure | Self::ContextChange => ProtectedCapability::OperateAgent,
-        }
+        input_checks::execution_capability(
+            self,
+            ProtectedCapability::Prompt,
+            ProtectedCapability::ResolveApproval,
+            ProtectedCapability::OperateAgent,
+        )
     }
 }
 /// Both clock values belong to this receiver boot's suspend-aware clock.
@@ -48,27 +60,30 @@ pub struct ReceiverChallengeV1 {
 }
 
 impl ReceiverChallengeV1 {
+    // formal: core — Validate the version before the positive, at-most-3000ms lease span. | resource_execution_protocol::lease::lease_status
     pub fn validate(&self) -> ProtocolResult<()> {
-        version(self.protocol)?;
-        if !self
-            .deadline_tick_ms
-            .checked_sub(self.created_tick_ms)
-            .is_some_and(|duration| duration > 0 && duration <= MAX_LEASE_MS)
-        {
-            return Err(ProtocolError::InvalidIdentity);
-        }
-        Ok(())
+        self.lease_result(None)
     }
 
+    // formal: core — Refuse invalid lease evidence, then the wrong receiver, then ticks outside the half-open interval. | resource_execution_protocol::lease::lease_status
     pub fn check_at(&self, receiver: &ReceiverKey, tick_ms: u64) -> ProtocolResult<()> {
-        self.validate()?;
-        if &self.receiver != receiver {
-            return Err(ProtocolError::AudienceMismatch);
+        self.lease_result(Some((&self.receiver == receiver, tick_ms)))
+    }
+
+    // formal: core — Supply the version result and exact ticks, then map the outcome to its protocol result. | resource_execution_protocol::lease::lease_status
+    fn lease_result(&self, directed: Option<(bool, u64)>) -> ProtocolResult<()> {
+        match lease::lease_status(
+            version(self.protocol).is_ok(),
+            self.created_tick_ms,
+            self.deadline_tick_ms,
+            directed,
+        ) {
+            lease::LeaseStatus::Unsupported => Err(ProtocolError::Unsupported),
+            lease::LeaseStatus::InvalidIdentity => Err(ProtocolError::InvalidIdentity),
+            lease::LeaseStatus::AudienceMismatch => Err(ProtocolError::AudienceMismatch),
+            lease::LeaseStatus::Expired => Err(ProtocolError::Expired),
+            lease::LeaseStatus::Accepted => Ok(()),
         }
-        if tick_ms < self.created_tick_ms || tick_ms >= self.deadline_tick_ms {
-            return Err(ProtocolError::Expired);
-        }
-        Ok(())
     }
 }
 /// A capability is advertised by an implementation only after native start,

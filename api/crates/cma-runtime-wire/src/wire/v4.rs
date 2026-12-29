@@ -46,13 +46,20 @@ pub enum MutationRefusal {
 }
 
 /// Credential installation is part of the enclosing mutation's receipt.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct CredentialPlan {
     pub value: RuntimeCredential,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub custody_generation: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub github_route: Option<GithubCredentialRoute>,
 }
 
@@ -69,6 +76,7 @@ pub struct CommandPlan {
 }
 
 impl fmt::Debug for CommandPlan {
+    // formal: no decision — Render the documented diagnostic fields and redact the rest.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("CommandPlan")
@@ -102,8 +110,9 @@ pub struct PublishedWorkspace {
     pub source_commit: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct BootstrapRuntimePayload {
     pub rt_op_id: String,
     pub credential: CredentialPlan,
@@ -277,8 +286,9 @@ pub struct RetainedDirectoryTombstone {
     pub path: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RestoreAndReopenBatchPayload {
     pub rt_op_id: String,
     pub credential: CredentialPlan,
@@ -296,8 +306,9 @@ pub struct RestoreAndReopenBatchReceipt {
     pub agents: Vec<AgentReopenOutcome>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct PrepareAgentResourcesPayload {
     pub rt_op_id: String,
     pub credential: CredentialPlan,
@@ -360,8 +371,9 @@ pub struct InstallSkillReceipt {
     pub installed: AgentSkillInstallReceipt,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RotateCredentialPayload {
     pub rt_op_id: String,
     pub credential: CredentialPlan,

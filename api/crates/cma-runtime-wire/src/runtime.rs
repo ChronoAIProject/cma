@@ -29,45 +29,58 @@ pub struct CommandReceipt {
 pub struct RuntimeCredential(String);
 
 impl RuntimeCredential {
+    // formal: no decision — Wrap the supplied string as the corresponding opaque value.
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
     }
 
+    // formal: no decision — Borrow the stored string without changing it.
     pub fn expose(&self) -> &str {
         &self.0
     }
 }
 
 impl std::fmt::Debug for RuntimeCredential {
+    // formal: no decision — Render the fixed redacted diagnostic string.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str("RuntimeCredential(<redacted>)")
     }
 }
 
 impl From<String> for RuntimeCredential {
+    // formal: no decision — Forward the supplied string to the opaque credential constructor.
     fn from(value: String) -> Self {
         Self::new(value)
     }
 }
 
 impl From<&str> for RuntimeCredential {
+    // formal: no decision — Forward the supplied string to the opaque credential constructor.
     fn from(value: &str) -> Self {
         Self::new(value)
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct GithubCredentialRoute {
     pub service_id: String,
     pub catalog_id: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub other_services: Vec<PlatformServiceRoute>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub repository_scope: Option<GithubRepositoryScope>,
 }
 
 impl GithubCredentialRoute {
+    // formal: blocked — Require both primary selectors, the optional repository scope and at most 32 admissible service routes. | library conversion | The URL and per-service checks are unproved.
     pub fn is_valid(&self) -> bool {
         valid_proxy_selector(&self.service_id)
             && valid_proxy_selector(&self.catalog_id)
@@ -98,6 +111,7 @@ pub struct PlatformServiceRoute {
     pub catalog_id: Option<String>,
 }
 
+// formal: blocked — Accept one through 128 ASCII alphanumerics, hyphens or underscores. | byte grammar | The production selector contract is open.
 fn valid_proxy_selector(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 128

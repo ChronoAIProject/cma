@@ -21,6 +21,7 @@ mod checks {
     pub mod operations;
     pub mod pressure;
     pub mod records;
+    pub mod refusal_messages;
     pub mod transitions;
 }
 

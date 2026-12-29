@@ -1,0 +1,7 @@
+--- a/src/agent_skill_install_selection_spec.rs
++++ b/src/agent_skill_install_selection_spec.rs
+@@ -6,3 +6,3 @@
+     let expected = match refusal {
+-        AgentSkillUpgradeRefusal::Modified => "agent_skill_upgrade_modified",
++        AgentSkillUpgradeRefusal::Modified => "agent_skill_upgrade_previous_unavailable",
+         AgentSkillUpgradeRefusal::PreviousUnavailable => "agent_skill_upgrade_previous_unavailable",
