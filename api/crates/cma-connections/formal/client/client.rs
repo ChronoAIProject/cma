@@ -2,6 +2,51 @@ use cma_connections::*;
 use vstd::prelude::*;
 
 verus! {
+pub fn check_refresh_cache_rule() {
+    let actual = refresh_cache_update(&Err::<u64, u64>(7), false);
+    assert(actual is Keep); // checks refresh_cache_rule with check_refresh_cache_rule in connections::subscriptions::tests::refresh_cases::completion_cas_is_bounded_and_unknown_write_is_never_retried
+}
+
+pub fn check_refresh_publication_rule() {
+    let actual = refresh_publication(false, Ok::<u64, u64>(7));
+    assert(match actual { RefreshPublication::Retry(outcome) => outcome == Ok(7u64), _ => false }); // checks refresh_publication_rule with check_refresh_publication_rule in connections::subscriptions::tests::refresh_cases::completion_cas_is_bounded_and_unknown_write_is_never_retried
+}
+
+pub fn check_scope_agent_rule() {
+    let actual = scope_agent_matches("owner", "caller", true, false);
+    assert(!actual); // checks scope_agent_rule with check_scope_agent_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_scope_sandbox_rule() {
+    let actual = scope_sandbox_matches("owner", "owner", "sandbox", "other", false, true);
+    assert(!actual); // checks scope_sandbox_rule with check_scope_sandbox_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_service_membership_rule() {
+    let actual = contains_service("baseline", &["baseline"]);
+    assert(actual); // checks service_membership_rule with check_service_membership_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_baseline_rule() {
+    let actual = includes_baseline(&["baseline"], &[]);
+    assert(!actual); // checks baseline_rule with check_baseline_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_scoped_consent_rule() {
+    let actual = scoped_consent_includes("cma:codex-subscription", "cma:codex-subscription");
+    assert(!actual); // checks scoped_consent_rule with check_scoped_consent_rule in consent_checks_exact_owner_and_catalog_capability_before_target_reads
+}
+
+pub fn check_cache_file_rule() {
+    let actual = valid_cache_file(true, 131_073, 1, 0o600);
+    assert(!actual); // checks cache_file_rule with check_cache_file_rule in connections::native_codex::cache_tests::native_cache_reads_atomic_replacement_and_rejects_nonprivate_files
+}
+
+pub fn check_admitted_claim_rule() {
+    let actual = admitted_refresh_claim(true, false);
+    assert(!actual); // checks admitted_claim_rule with check_admitted_claim_rule in connections::subscriptions::refresh::records::tests::record_holder_and_replacement_cache_require_the_same_root_and_attachment
+}
+
 pub fn check_login_match_rule() {
     let actual = same_login("first", "second");
     assert(!actual); // checks login_match_rule with check_login_match_rule in subscription_status_and_cancel_keep_terminal_and_foreign_intents

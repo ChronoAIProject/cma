@@ -66,8 +66,10 @@ impl SubscriptionRecord {
         lease_lifetime: Duration,
         policy: &IngressOwnershipPolicy,
     ) -> Result<SharedOwned<Self>, AdmissionRefusal> {
-        require_owner(source, policy)?;
-        require_owner(holder, policy)?;
+        require_local(crate::rules::admitted_refresh_claim(
+            source.shares_custody_domain(policy),
+            holder.shares_custody_domain(policy),
+        ))?;
         RecordChange::Claim {
             holder,
             lease_lifetime,
@@ -82,10 +84,10 @@ impl SubscriptionRecord {
         cache: CacheUpdate<'_, SharedOwned<SecretValue>>,
         policy: &IngressOwnershipPolicy,
     ) -> Result<SharedOwned<Self>, AdmissionRefusal> {
-        require_owner(source, policy)?;
+        require_local(source.shares_custody_domain(policy))?;
         let cache = match cache {
             CacheUpdate::Replace(cache) => {
-                require_owner(cache, policy)?;
+                require_local(cache.shares_custody_domain(policy))?;
                 CacheUpdate::Replace(&**cache)
             }
             CacheUpdate::Clear => CacheUpdate::Clear,
@@ -106,11 +108,8 @@ impl RecordChange<'_> {
     }
 }
 
-fn require_owner<T>(
-    value: &SharedOwned<T>,
-    policy: &IngressOwnershipPolicy,
-) -> Result<(), AdmissionRefusal> {
-    if value.shares_custody_domain(policy) {
+fn require_local(local: bool) -> Result<(), AdmissionRefusal> {
+    if local {
         Ok(())
     } else {
         Err(AdmissionRefusal::InvalidPlan {

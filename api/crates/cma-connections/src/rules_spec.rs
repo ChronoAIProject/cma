@@ -183,4 +183,56 @@ pub open spec fn binding_progress_rule(
     }
 }
 
+pub open spec fn refresh_cache_rule<T, E>(
+    outcome: &Result<T, E>, sign_in_required: bool, result: CacheUpdate<'_, T>,
+) -> bool {
+    match result {
+        CacheUpdate::Replace(cache) => outcome is Ok && *cache == outcome->Ok_0,
+        CacheUpdate::Clear => outcome is Err && sign_in_required,
+        CacheUpdate::Keep => outcome is Err && !sign_in_required,
+    }
+}
+
+pub open spec fn refresh_publication_rule<T, E>(
+    written: bool, outcome: Result<T, E>, result: RefreshPublication<T, E>,
+) -> bool {
+    result == if written { RefreshPublication::Committed(outcome) }
+        else { RefreshPublication::Retry(outcome) }
+}
+
+pub open spec fn scope_agent_rule(owner: &str, caller: &str, live: bool, stopping: bool, result: bool) -> bool {
+    !result <==> (owner@ != caller@ || !live || stopping)
+}
+
+pub open spec fn scope_sandbox_rule(
+    owner: &str, caller: &str, sandbox: &str, agent_sandbox: &str,
+    retired: bool, managed: bool, result: bool,
+) -> bool {
+    !result <==> (owner@ != caller@ || sandbox@ != agent_sandbox@ || retired || !managed)
+}
+
+pub open spec fn service_selected(service: &str, selected: Seq<&str>) -> bool {
+    exists |i: int| 0 <= i < selected.len() && (#[trigger] selected[i])@ == service@
+}
+
+pub open spec fn service_membership_rule(service: &str, selected: Seq<&str>, result: bool) -> bool {
+    result <==> service_selected(service, selected)
+}
+
+pub open spec fn baseline_rule(baseline: Seq<&str>, selected: Seq<&str>, result: bool) -> bool {
+    result <==> (forall |i: int| 0 <= i < baseline.len() ==> service_selected(#[trigger] baseline[i], selected))
+}
+
+pub open spec fn scoped_consent_rule(service: &str, excluded: &str, result: bool) -> bool {
+    !result <==> service@ == excluded@
+}
+
+pub open spec fn cache_file_rule(regular: bool, length: u64, links: u64, mode: u32, result: bool) -> bool {
+    !result <==> (!regular || length > 131_072 || links != 1 || mode % 64 != 0)
+}
+
+pub open spec fn admitted_claim_rule(record_local: bool, holder_local: bool, result: bool) -> bool {
+    !result <==> (!record_local || !holder_local)
+}
+
 }

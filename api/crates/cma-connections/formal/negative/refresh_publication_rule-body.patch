@@ -1,0 +1,10 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -380,6 +380,6 @@
+     if written {
+         RefreshPublication::Committed(outcome)
+     } else {
+-        RefreshPublication::Retry(outcome)
++        RefreshPublication::Committed(outcome)
+     }
+ }

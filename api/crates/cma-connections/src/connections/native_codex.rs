@@ -278,8 +278,8 @@ impl NativeCodex {
 }
 
 async fn read_native_cache(path: &Path) -> Result<SecretValue, SubscriptionError> {
+    use crate::rules::NATIVE_CACHE_BYTES;
     use std::os::unix::fs::MetadataExt as _;
-    const MAX_BYTES: u64 = 128 * 1024;
 
     // A native atomic replacement must be read through the descriptor we check.
     let mut file = tokio::fs::OpenOptions::new()
@@ -292,16 +292,17 @@ async fn read_native_cache(path: &Path) -> Result<SecretValue, SubscriptionError
         .metadata()
         .await
         .map_err(|_| SubscriptionError::InvalidAccount)?;
-    if !metadata.is_file()
-        || metadata.len() > MAX_BYTES
-        || metadata.nlink() != 1
-        || metadata.mode() & 0o077 != 0
-    {
+    if !crate::rules::valid_cache_file(
+        metadata.is_file(),
+        metadata.len(),
+        metadata.nlink(),
+        metadata.mode(),
+    ) {
         return Err(SubscriptionError::InvalidAccount);
     }
     let mut text = Zeroizing::new(String::new());
     (&mut file)
-        .take(MAX_BYTES + 1)
+        .take(NATIVE_CACHE_BYTES + 1)
         .read_to_string(&mut text)
         .await
         .map_err(|_| SubscriptionError::Unavailable)?;

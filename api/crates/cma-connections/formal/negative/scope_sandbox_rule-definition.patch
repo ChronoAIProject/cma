@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -208,7 +208,7 @@
+     owner: &str, caller: &str, sandbox: &str, agent_sandbox: &str,
+     retired: bool, managed: bool, result: bool,
+ ) -> bool {
+-    !result <==> (owner@ != caller@ || sandbox@ != agent_sandbox@ || retired || !managed)
++    true
+ }
+
+ pub open spec fn service_selected(service: &str, selected: Seq<&str>) -> bool {

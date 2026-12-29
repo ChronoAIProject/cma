@@ -19,11 +19,8 @@ mod legacy;
 mod records;
 pub(super) struct Legacy<'a>(pub(super) &'a CodexSubscriptions);
 
-pub(in crate::connections) enum CacheUpdate<'a, T> {
-    Replace(&'a T),
-    Clear,
-    Keep,
-}
+pub(in crate::connections) use crate::rules::CacheUpdate;
+use crate::rules::{self, RefreshPublication};
 
 /// Implementations own allocation and I/O, while the engine retains the same
 /// account, lease, incarnation and retry decisions for every representation.
@@ -119,7 +116,7 @@ pub(super) async fn tokens_within<P: RefreshPort>(
         if !port.replace(&current, claimed.clone()).await? {
             continue;
         }
-        let refreshed = port.refresh(&current).await.and_then(|cache| {
+        let mut refreshed = port.refresh(&current).await.and_then(|cache| {
             let renewed = port.decode_cache(&cache)?;
             if !crate::rules::accept_renewed_cache(
                 &tokens.borrow().account_id,
@@ -144,17 +141,17 @@ pub(super) async fn tokens_within<P: RefreshPort>(
             ) {
                 return Err(SubscriptionError::Changed.into());
             }
-            let change = match &refreshed {
-                Ok(cache) => {
-                    port.decode_cache(cache)?;
-                    CacheUpdate::Replace(cache)
-                }
-                Err(error) if P::is_sign_in_required(error) => CacheUpdate::Clear,
-                Err(_) => CacheUpdate::Keep,
-            };
+            let change = rules::refresh_cache_update(
+                &refreshed,
+                refreshed.as_ref().err().is_some_and(P::is_sign_in_required),
+            );
+            if let CacheUpdate::Replace(cache) = &change {
+                port.decode_cache(cache)?;
+            }
             let next = port.finish(&latest, change)?;
-            if port.replace(&latest, next).await? {
-                return port.decode_cache(&refreshed?);
+            match rules::refresh_publication(port.replace(&latest, next).await?, refreshed) {
+                RefreshPublication::Committed(outcome) => return port.decode_cache(&outcome?),
+                RefreshPublication::Retry(outcome) => refreshed = outcome,
             }
         }
         return Err(SubscriptionError::Changed.into());

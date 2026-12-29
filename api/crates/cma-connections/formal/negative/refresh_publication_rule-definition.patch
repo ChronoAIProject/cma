@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -196,8 +196,7 @@
+ pub open spec fn refresh_publication_rule<T, E>(
+     written: bool, outcome: Result<T, E>, result: RefreshPublication<T, E>,
+ ) -> bool {
+-    result == if written { RefreshPublication::Committed(outcome) }
+-        else { RefreshPublication::Retry(outcome) }
++    true
+ }
+
+ pub open spec fn scope_agent_rule(owner: &str, caller: &str, live: bool, stopping: bool, result: bool) -> bool {

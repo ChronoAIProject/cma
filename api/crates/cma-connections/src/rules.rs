@@ -349,3 +349,118 @@ pub fn binding_progress(
         None => BindingProgress::Unknown,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CacheUpdate<'a, T> {
+    Replace(&'a T),
+    Clear,
+    Keep,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_cache_rule(outcome, sign_in_required, result)))]
+pub fn refresh_cache_update<T, E>(
+    outcome: &Result<T, E>,
+    sign_in_required: bool,
+) -> CacheUpdate<'_, T> {
+    match outcome {
+        Ok(cache) => CacheUpdate::Replace(cache),
+        Err(_) if sign_in_required => CacheUpdate::Clear,
+        Err(_) => CacheUpdate::Keep,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RefreshPublication<T, E> {
+    Committed(Result<T, E>),
+    Retry(Result<T, E>),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_publication_rule(written, outcome, result)))]
+pub fn refresh_publication<T, E>(written: bool, outcome: Result<T, E>) -> RefreshPublication<T, E> {
+    if written {
+        RefreshPublication::Committed(outcome)
+    } else {
+        RefreshPublication::Retry(outcome)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scope_agent_rule(owner, caller, live, stopping, result)))]
+pub fn scope_agent_matches(owner: &str, caller: &str, live: bool, stopping: bool) -> bool {
+    live && !stopping && owner == caller
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scope_sandbox_rule(owner, caller, sandbox, agent_sandbox, retired, managed, result)))]
+pub fn scope_sandbox_matches(
+    owner: &str,
+    caller: &str,
+    sandbox: &str,
+    agent_sandbox: &str,
+    retired: bool,
+    managed: bool,
+) -> bool {
+    owner == caller && sandbox == agent_sandbox && !retired && managed
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures service_membership_rule(service, services@, result)))]
+pub fn contains_service(service: &str, services: &[&str]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= services.len(),
+            forall |i: int| 0 <= i < index ==> (#[trigger] services@[i])@ != service@,
+        decreases services.len() - index,
+    ))]
+    while index < services.len() {
+        if services[index] == service {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(services@[index as int]@ == service@); }
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures baseline_rule(baseline@, selected@, result)))]
+pub fn includes_baseline(baseline: &[&str], selected: &[&str]) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= baseline.len(),
+            forall |i: int| 0 <= i < index ==> service_selected(#[trigger] baseline@[i], selected@),
+        decreases baseline.len() - index,
+    ))]
+    while index < baseline.len() {
+        if !contains_service(baseline[index], selected) {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(!service_selected(baseline@[index as int], selected@)); }
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures scoped_consent_rule(service, excluded, result)))]
+pub fn scoped_consent_includes(service: &str, excluded: &str) -> bool {
+    service != excluded
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const NATIVE_CACHE_BYTES: u64 = 128 * 1024;
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures cache_file_rule(regular, length, links, mode, result)))]
+pub fn valid_cache_file(regular: bool, length: u64, links: u64, mode: u32) -> bool {
+    let private = mode & 0o077 == 0;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(private == (mode % 64 == 0)) by (bit_vector)
+            requires private == (mode & 0o077 == 0);
+    }
+    regular && length <= NATIVE_CACHE_BYTES && links == 1 && private
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures admitted_claim_rule(record_local, holder_local, result)))]
+pub fn admitted_refresh_claim(record_local: bool, holder_local: bool) -> bool {
+    record_local && holder_local
+}

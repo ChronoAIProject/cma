@@ -58,7 +58,7 @@ where
         ConsentGrant::Only(service) => BTreeSet::from([ServiceId::new(service)]),
         ConsentGrant::ResolvedExcept(excluded) => services
             .into_iter()
-            .filter(|service| service.as_str() != excluded)
+            .filter(|service| crate::rules::scoped_consent_includes(service.as_str(), excluded))
             .collect(),
     };
     service_authorization::begin(
