@@ -9,23 +9,30 @@ use layer3_adapter::{
 };
 
 use super::runtime_mapping::sandbox_spec;
-use crate::rules::{fresh_open_ready, same_runtime_identity};
+use crate::rules::{
+    fresh_open_ready, hydration_authority, observed_generation, retained_binding_source,
+    retained_generation, retained_grant, same_runtime_identity, ObservedGeneration,
+    RetainedBindingSource,
+};
 
-// formal: blocked — Legacy binding credential authority and SandboxSpec reconstruction with BTreeSet; exact request reconstruction remains open | fresh_open_rule
+// formal: blocked — Legacy SandboxSpec and credential validation, BTreeSet reach reconstruction; exact retained source, positive generation and grant cutoff are proved | retained_binding_rule
 pub fn retained_runtime_request(
     sandbox: &Sandbox,
     binding: &layer2_core::sandbox::RuntimeBinding,
     deployment: &str,
 ) -> layer3_adapter::Result<RuntimeAdoptionRequest> {
-    let generation = binding
-        .provision_generation
-        .filter(|generation| *generation > 0)
+    let generation = retained_generation(binding.provision_generation)
         .ok_or_else(|| AdapterError::Rejected("retained runtime generation is absent".into()))?;
     let mut spec = sandbox_spec(sandbox, deployment)?;
     if spec.runtime_image.is_some() {
         spec.runtime_image = Some(binding.runtime_version.clone());
     }
-    if sandbox.lifecycle.suspended_runtime.as_deref() == Some(binding) {
+    let suspended = sandbox.lifecycle.suspended_runtime.as_deref() == Some(binding);
+    let source = retained_binding_source(
+        suspended,
+        !suspended && sandbox.runtime.as_ref() == Some(binding),
+    );
+    if source == RetainedBindingSource::Suspended {
         // Grants are append-only and reserve a credential generation above the
         // previous authority. While this binding is suspended, managed custody
         // stays unchanged: the expanded credential is published only after the
@@ -60,7 +67,9 @@ pub fn retained_runtime_request(
                         .credential
                         .service_grants
                         .iter()
-                        .filter(|grant| grant.credential_generation_floor < current.generation)
+                        .filter(|grant| {
+                            retained_grant(grant.credential_generation_floor, current.generation)
+                        })
                         .flat_map(|grant| &grant.services),
                 )
                 .map(ToString::to_string)
@@ -68,7 +77,7 @@ pub fn retained_runtime_request(
                 .into_iter()
                 .collect()
         };
-    } else if sandbox.runtime.as_ref() != Some(binding) {
+    } else if source == RetainedBindingSource::Refused {
         return Err(AdapterError::Rejected(
             "retained runtime binding is not current or suspended".into(),
         ));
@@ -169,7 +178,7 @@ pub async fn inspect_bound_runtime(
     .await
 }
 
-// formal: blocked — Async adapter observation and legacy binding/sandbox request construction; no absence inference inside attachment | runtime_identity_rule
+// formal: blocked — Async adapter observation, iterator lookup and legacy request reconstruction; generation refusal and exact bound runtime identity are proved | observed_generation_rule
 pub async fn inspect_bound_runtime_after(
     adapter: &dyn SandboxAdapter,
     sandbox: &Sandbox,
@@ -192,15 +201,19 @@ pub async fn inspect_bound_runtime_after(
                 .into_iter()
                 .find(|obs| obs.handle == handle)
                 .ok_or_else(runtime_absent)?;
-            if obs.sandbox_id != sandbox.id.as_str() || obs.generation == 0 {
-                let msg = if obs.sandbox_id != sandbox.id.as_str() {
-                    "bound runtime belongs to another sandbox"
-                } else {
-                    "bound runtime generation is invalid"
-                };
-                return Err(AdapterError::Rejected(msg.into()));
+            match observed_generation(sandbox.id.as_str(), &obs.sandbox_id, obs.generation) {
+                ObservedGeneration::ForeignSandbox => {
+                    return Err(AdapterError::Rejected(
+                        "bound runtime belongs to another sandbox".into(),
+                    ));
+                }
+                ObservedGeneration::InvalidGeneration => {
+                    return Err(AdapterError::Rejected(
+                        "bound runtime generation is invalid".into(),
+                    ));
+                }
+                ObservedGeneration::Exact(generation) => generation,
             }
-            obs.generation
         }
     };
     let request = RuntimeAdoptionRequest::new(
@@ -369,7 +382,7 @@ struct HydrationAuthority<'a> {
 
 #[async_trait::async_trait]
 impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
-    // formal: blocked — Async Sandbox store, retained binding and home equality; authority check remains open | fresh_open_rule
+    // formal: core — Async Sandbox store and legacy binding/home equality supply the complete fresh authority decision | rules::hydration_authority
     async fn revalidate(&self) -> layer3_adapter::Result<()> {
         let current = self
             .store
@@ -377,14 +390,16 @@ impl layer3_adapter::RetainedRuntimeAuthority for HydrationAuthority<'_> {
             .await
             .map_err(|_| AdapterError::Unavailable("Sandbox binding read unavailable".into()))?
             .ok_or_else(runtime_absent)?;
-        if current.status != SandboxStatus::Active
-            || current.status != self.expected.status
-            || current.owner != self.expected.owner
-            || current.runtime != self.expected.runtime
-            || current.lifecycle.home != self.expected.lifecycle.home
-            || current.lifecycle.runtime_generation_high_water
-                != self.expected.lifecycle.runtime_generation_high_water
-        {
+        if !hydration_authority(
+            current.status == SandboxStatus::Active,
+            self.expected.status == SandboxStatus::Active,
+            current.owner.as_str(),
+            self.expected.owner.as_str(),
+            current.runtime == self.expected.runtime,
+            current.lifecycle.home == self.expected.lifecycle.home,
+            current.lifecycle.runtime_generation_high_water,
+            self.expected.lifecycle.runtime_generation_high_water,
+        ) {
             return Err(AdapterError::Rejected(
                 "authorized Sandbox binding changed".into(),
             ));

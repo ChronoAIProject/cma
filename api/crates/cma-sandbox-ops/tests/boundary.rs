@@ -867,3 +867,136 @@ fn public_capability_mapping_uses_only_advertised_contract_abilities() {
         [RuntimeCapability::Conversation, RuntimeCapability::Usage]
     );
 }
+
+#[test]
+fn retained_generation_rule() {
+    let result = retained_generation(Some(0));
+    assert!(result.is_none());
+}
+
+#[test]
+fn retained_binding_rule() {
+    let result = retained_binding_source(true, true);
+    assert!(result == RetainedBindingSource::Suspended);
+}
+
+#[test]
+fn retained_grant_rule() {
+    let result = retained_grant(7, 7);
+    assert!(!result);
+}
+
+#[test]
+fn observed_generation_rule() {
+    let result = observed_generation("a", "b", 0);
+    assert!(result == ObservedGeneration::ForeignSandbox);
+}
+
+#[test]
+fn hydration_authority_rule() {
+    let result = hydration_authority(true, true, "o", "o", true, false, 7, 7);
+    assert!(!result);
+}
+
+#[test]
+fn recovery_read_rule() {
+    let result = recovery_read(None, false, 1);
+    assert!(result == RecoveryRead::EvidenceUnavailable);
+}
+
+#[test]
+fn history_identity_rule() {
+    let result = history_identities_match(&[("a", "c")], &[("a", "d")], 1);
+    assert!(!result);
+}
+
+#[test]
+fn retained_recovery_rejects_any_inexact_history() {
+    let expected = [("agent-a", "conversation-a"), ("agent-b", "conversation-b")];
+    assert!(history_identities_match(&expected, &expected, 2));
+    assert!(!history_identities_match(&expected, &expected, 3));
+    assert!(!history_identities_match(&expected, &expected[..1], 1));
+    assert!(!history_identities_match(
+        &expected,
+        &[("agent-a", "conversation-b"), ("agent-b", "conversation-a")],
+        2,
+    ));
+    assert!(!history_identities_match(
+        &expected,
+        &[("agent-a", "conversation-a"), ("agent-c", "conversation-b")],
+        2,
+    ));
+    assert!(history_identities_match(&[], &[], 0));
+}
+
+#[test]
+fn retained_binding_source_preserves_priority_and_generation() {
+    assert_eq!(
+        retained_binding_source(true, false),
+        RetainedBindingSource::Suspended
+    );
+    assert_eq!(
+        retained_binding_source(false, true),
+        RetainedBindingSource::Current
+    );
+    assert_eq!(
+        retained_binding_source(false, false),
+        RetainedBindingSource::Refused
+    );
+    assert_eq!(retained_generation(None), None);
+    assert_eq!(retained_generation(Some(1)), Some(1));
+    assert_eq!(retained_generation(Some(u64::MAX)), Some(u64::MAX));
+    assert!(retained_grant(6, 7));
+    assert!(!retained_grant(8, 7));
+    assert_eq!(
+        observed_generation("a", "a", 0),
+        ObservedGeneration::InvalidGeneration
+    );
+    assert_eq!(
+        observed_generation("a", "a", 1),
+        ObservedGeneration::Exact(1)
+    );
+    assert_eq!(
+        observed_generation("a", "b", 1),
+        ObservedGeneration::ForeignSandbox
+    );
+}
+
+#[test]
+fn recovery_reads_history_or_positive_suspension_proof_only() {
+    for running in [None, Some(false)] {
+        assert_eq!(
+            recovery_read(running, false, 0),
+            RecoveryRead::VerifySuspension
+        );
+        assert_eq!(
+            recovery_read(running, false, 1),
+            RecoveryRead::EvidenceUnavailable
+        );
+        assert_eq!(
+            recovery_read(running, true, 0),
+            RecoveryRead::EvidenceUnavailable
+        );
+    }
+    assert_eq!(recovery_read(Some(true), true, 1), RecoveryRead::History);
+    assert_eq!(recovery_read(Some(true), false, 0), RecoveryRead::History);
+}
+
+#[test]
+fn hydration_requires_every_authority_field() {
+    assert!(hydration_authority(true, true, "o", "o", true, true, 7, 7));
+    assert!(!hydration_authority(
+        false, true, "o", "o", true, true, 7, 7
+    ));
+    assert!(!hydration_authority(
+        true, false, "o", "o", true, true, 7, 7
+    ));
+    assert!(!hydration_authority(true, true, "x", "o", true, true, 7, 7));
+    assert!(!hydration_authority(
+        true, true, "o", "o", false, true, 7, 7
+    ));
+    assert!(!hydration_authority(
+        true, true, "o", "o", true, false, 7, 7
+    ));
+    assert!(!hydration_authority(true, true, "o", "o", true, true, 8, 7));
+}

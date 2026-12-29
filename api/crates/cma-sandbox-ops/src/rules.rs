@@ -845,3 +845,130 @@ pub fn suggestion_identity_valid(
 ) -> bool {
     model_nonblank && model_bytes <= 128 && bearer_nonblank
 }
+
+// Rule — Recover only a positive generation recorded on the retained binding.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_generation_rule(generation, result)))]
+pub fn retained_generation(generation: Option<u64>) -> Option<u64> {
+    match generation {
+        Some(generation) if generation > 0 => Some(generation),
+        _ => None,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RetainedBindingSource {
+    Suspended,
+    Current,
+    Refused,
+}
+
+// Rule — The exact suspended binding has precedence, otherwise only the current binding is authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_binding_rule(suspended, current, result)))]
+pub fn retained_binding_source(suspended: bool, current: bool) -> RetainedBindingSource {
+    if suspended {
+        RetainedBindingSource::Suspended
+    } else if current {
+        RetainedBindingSource::Current
+    } else {
+        RetainedBindingSource::Refused
+    }
+}
+
+// Rule — A retained grant belongs to the old suspended credential only if its generation floor strictly precedes the current credential generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_grant_rule(floor, generation, result)))]
+pub fn retained_grant(floor: u64, generation: u64) -> bool {
+    floor < generation
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObservedGeneration {
+    ForeignSandbox,
+    InvalidGeneration,
+    Exact(u64),
+}
+
+// Rule — An observed generation can supplement a legacy binding only for the exact Sandbox with a positive generation; foreign identity is refused first.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observed_generation_rule(sandbox, observed_sandbox, generation, result)))]
+pub fn observed_generation(
+    sandbox: &str,
+    observed_sandbox: &str,
+    generation: u64,
+) -> ObservedGeneration {
+    if sandbox != observed_sandbox {
+        ObservedGeneration::ForeignSandbox
+    } else if generation == 0 {
+        ObservedGeneration::InvalidGeneration
+    } else {
+        ObservedGeneration::Exact(generation)
+    }
+}
+
+// Rule — A fresh hydration authority requires both records to be Active and the exact owner, runtime binding, home and runtime generation high-water mark.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures hydration_authority_rule(active, expected_active, owner, expected_owner, binding_equal, home_equal, high_water, expected_high_water, result)))]
+#[allow(clippy::too_many_arguments)]
+pub fn hydration_authority(
+    active: bool,
+    expected_active: bool,
+    owner: &str,
+    expected_owner: &str,
+    binding_equal: bool,
+    home_equal: bool,
+    high_water: u64,
+    expected_high_water: u64,
+) -> bool {
+    active
+        && expected_active
+        && owner == expected_owner
+        && binding_equal
+        && home_equal
+        && high_water == expected_high_water
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecoveryRead {
+    History,
+    VerifySuspension,
+    EvidenceUnavailable,
+}
+
+// Rule — Only a positively running observation may read history. Other observations permit a suspension verification only for recovery without children; absence is never sufficient by itself.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_read_rule(running, reopening, children, result)))]
+pub fn recovery_read(running: Option<bool>, reopening: bool, children: usize) -> RecoveryRead {
+    if running == Some(true) {
+        RecoveryRead::History
+    } else if suspension_scope(reopening, children) {
+        RecoveryRead::VerifySuspension
+    } else {
+        RecoveryRead::EvidenceUnavailable
+    }
+}
+
+// Rule — The sorted identity sets must agree agent by agent and conversation by conversation, and every reported history row must have a distinct identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures history_identity_rule(expected, actual, reported_count, result)))]
+pub fn history_identities_match(
+    expected: &[(&str, &str)],
+    actual: &[(&str, &str)],
+    reported_count: usize,
+) -> bool {
+    if expected.len() != actual.len() || actual.len() != reported_count {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        0 <= index <= expected.len(),
+        expected.len() == actual.len(),
+        actual.len() == reported_count,
+        forall|j: int| 0 <= j < index ==> history_identity_equal(expected@[j], actual@[j]),
+        decreases expected.len() - index,
+    ))]
+    while index < expected.len() {
+        if expected[index].0 != actual[index].0 || expected[index].1 != actual[index].1 {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}

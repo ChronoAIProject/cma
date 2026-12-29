@@ -153,3 +153,47 @@ pub open spec fn model_endpoint_rule(scheme: &str, host: bool, username_empty: b
 }
 pub open spec fn suggestion_identity_rule(model_nonblank: bool, model_bytes: usize, bearer_nonblank: bool, r: bool) -> bool { r == (model_nonblank && model_bytes <= 128 && bearer_nonblank) }
 }
+
+verus! {
+pub open spec fn retained_generation_rule(generation: Option<u64>, result: Option<u64>) -> bool {
+    match result {
+        Some(known) => generation == Some(known) && known > 0,
+        None => generation.is_none() || generation == Some(0),
+    }
+}
+pub open spec fn retained_binding_rule(suspended: bool, current: bool, result: RetainedBindingSource) -> bool {
+    match result {
+        RetainedBindingSource::Suspended => suspended,
+        RetainedBindingSource::Current => !suspended && current,
+        RetainedBindingSource::Refused => !suspended && !current,
+    }
+}
+pub open spec fn retained_grant_rule(floor: u64, generation: u64, result: bool) -> bool {
+    result == (floor < generation)
+}
+pub open spec fn observed_generation_rule(sandbox: &str, observed_sandbox: &str, generation: u64, result: ObservedGeneration) -> bool {
+    let same_identity = sandbox@ == observed_sandbox@;
+    match result {
+        ObservedGeneration::ForeignSandbox => !same_identity,
+        ObservedGeneration::InvalidGeneration => same_identity && generation == 0,
+        ObservedGeneration::Exact(known) => same_identity && generation > 0 && known == generation,
+    }
+}
+pub open spec fn hydration_authority_rule(active: bool, expected_active: bool, owner: &str, expected_owner: &str, binding_equal: bool, home_equal: bool, high_water: u64, expected_high_water: u64, result: bool) -> bool {
+    result == (active && expected_active && owner@ == expected_owner@ && binding_equal && home_equal && high_water == expected_high_water)
+}
+pub open spec fn recovery_read_rule(running: Option<bool>, reopening: bool, children: usize, result: RecoveryRead) -> bool {
+    match result {
+        RecoveryRead::History => running == Some(true),
+        RecoveryRead::VerifySuspension => running != Some(true) && !reopening && children == 0,
+        RecoveryRead::EvidenceUnavailable => running != Some(true) && (reopening || children > 0),
+    }
+}
+pub open spec fn history_identity_equal(expected: (&str, &str), actual: (&str, &str)) -> bool {
+    expected.0@ == actual.0@ && expected.1@ == actual.1@
+}
+pub open spec fn history_identity_rule(expected: &[(&str, &str)], actual: &[(&str, &str)], reported_count: usize, result: bool) -> bool {
+    result == (expected@.len() == actual@.len() && reported_count == actual@.len()
+        && forall|j: int| 0 <= j < expected@.len() ==> history_identity_equal(#[trigger] expected@[j], actual@[j]))
+}
+}

@@ -261,4 +261,39 @@ pub fn check_suggestion_identity_rule() {
     let result = suggestion_identity_valid(true, 129, true);
     assert(!result); // checks suggestion_identity_rule with check_suggestion_identity_rule in suggestion_identity_rule
 }
+
+pub fn check_retained_generation_rule() {
+    let result = retained_generation(Some(0));
+    assert(result.is_none()); // checks retained_generation_rule with check_retained_generation_rule in retained_generation_rule
+}
+
+pub fn check_retained_binding_rule() {
+    let result = retained_binding_source(true, true);
+    assert(result == RetainedBindingSource::Suspended); // checks retained_binding_rule with check_retained_binding_rule in retained_binding_rule
+}
+
+pub fn check_retained_grant_rule() {
+    let result = retained_grant(7, 7);
+    assert(!result); // checks retained_grant_rule with check_retained_grant_rule in retained_grant_rule
+}
+
+pub fn check_observed_generation_rule() {
+    let result = observed_generation("a", "b", 0);
+    assert(result == ObservedGeneration::ForeignSandbox); // checks observed_generation_rule with check_observed_generation_rule in observed_generation_rule
+}
+
+pub fn check_hydration_authority_rule() {
+    let result = hydration_authority(true, true, "o", "o", true, false, 7, 7);
+    assert(!result); // checks hydration_authority_rule with check_hydration_authority_rule in hydration_authority_rule
+}
+
+pub fn check_recovery_read_rule() {
+    let result = recovery_read(None, false, 1);
+    assert(result == RecoveryRead::EvidenceUnavailable); // checks recovery_read_rule with check_recovery_read_rule in recovery_read_rule
+}
+
+pub fn check_history_identity_rule() {
+    let result = history_identities_match(&[("a", "c")], &[("a", "d")], 1);
+    assert(!result); // checks history_identity_rule with check_history_identity_rule in history_identity_rule
+}
 }

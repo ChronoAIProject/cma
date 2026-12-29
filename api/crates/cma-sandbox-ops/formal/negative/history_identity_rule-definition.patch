@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -194,6 +194,8 @@
+ }
+ pub open spec fn history_identity_rule(expected: &[(&str, &str)], actual: &[(&str, &str)], reported_count: usize, result: bool) -> bool {
++    (expected@.len() == 1 && actual@.len() == 1 && expected@[0].0@ == actual@[0].0@ && expected@[0].1@ != actual@[0].1@) || {
+     result == (expected@.len() == actual@.len() && reported_count == actual@.len()
+         && forall|j: int| 0 <= j < expected@.len() ==> history_identity_equal(#[trigger] expected@[j], actual@[j]))
+ }
+ }
++}

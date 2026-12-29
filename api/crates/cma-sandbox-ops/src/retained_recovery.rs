@@ -13,9 +13,9 @@ use layer3_adapter::{
 };
 
 use crate::rules::{
-    history_digest_valid, inspection_header, original_boot_present, recovery_process,
-    recovery_status_ready, retained_observation, suspension_scope, InspectionHeader,
-    RecoveryProcess, RetainedObservation,
+    history_digest_valid, history_identities_match, inspection_header, original_boot_present,
+    recovery_process, recovery_read, recovery_status_ready, retained_observation, suspension_scope,
+    InspectionHeader, RecoveryProcess, RecoveryRead, RetainedObservation,
 };
 
 pub struct RetainedRuntimeInspector {
@@ -32,7 +32,7 @@ impl RetainedRuntimeInspector {
         }
     }
 
-    // formal: blocked — Async provider and volume ports, legacy snapshot projection and history BTreeSet/digest library; exact suspension scope, process qualification and boot classification are proved; complete provider effect ordering remains open | retained_observation_rule
+    // formal: blocked — Async provider and volume ports, legacy snapshot projection, BTreeSet collection and digest library; suspension/read plan, process and history identity qualification and boot classification are proved; complete provider effect ordering remains open | history_identity_rule
     async fn inspect_source(
         &self,
         snapshot: &RetainedRecoverySnapshot,
@@ -80,22 +80,21 @@ impl RetainedRuntimeInspector {
         let running = before
             .as_ref()
             .map(|inspection| inspection.observation.lifecycle.is_running());
-        if retained_observation(running, false, reopening, snapshot.agents.len())
-            != RetainedObservation::Running
-        {
-            // A missing/running-state observation alone is not loss proof. Only
-            // the exact retained native graph in a verified suspended state
-            // proves process absence. With no process to read history, even a
-            // terminal child keeps this inspection-only branch closed.
-            if !suspension_scope(reopening, snapshot.agents.len()) {
-                return Err(D::EvidenceUnavailable);
+        // A missing/running-state observation alone is not loss proof. Only
+        // the exact retained native graph in a verified suspended state
+        // proves process absence. With no process to read history, even a
+        // terminal child keeps this inspection-only branch closed.
+        match recovery_read(running, reopening, snapshot.agents.len()) {
+            RecoveryRead::EvidenceUnavailable => return Err(D::EvidenceUnavailable),
+            RecoveryRead::VerifySuspension => {
+                self.adapter
+                    .verify_suspended_runtime(&request)
+                    .await
+                    .map_err(classify)?;
+                volumes.verify(&home).await.map_err(classify)?;
+                return Ok((D::ExactSuspendedRuntime, None));
             }
-            self.adapter
-                .verify_suspended_runtime(&request)
-                .await
-                .map_err(classify)?;
-            volumes.verify(&home).await.map_err(classify)?;
-            return Ok((D::ExactSuspendedRuntime, None));
+            RecoveryRead::History => {}
         }
         let before = before.ok_or(D::EvidenceUnavailable)?;
         let identity = RuntimeStatusRequest {
@@ -172,8 +171,15 @@ impl RetainedRuntimeInspector {
             .iter()
             .map(|c| (&c.agent_id, &c.conversation_id))
             .collect::<BTreeSet<_>>();
-        if actual != expected
-            || actual.len() != evidence.histories.len()
+        let expected = expected
+            .into_iter()
+            .map(|(agent, conversation)| (agent.as_str(), conversation.as_str()))
+            .collect::<Vec<_>>();
+        let actual = actual
+            .into_iter()
+            .map(|(agent, conversation)| (agent.as_str(), conversation.as_str()))
+            .collect::<Vec<_>>();
+        if !history_identities_match(&expected, &actual, evidence.histories.len())
             || evidence
                 .histories
                 .iter()

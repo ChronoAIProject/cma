@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -967,5 +967,5 @@
+     while index < expected.len() {
+         if expected[index].0 != actual[index].0 || expected[index].1 != actual[index].1 {
+-            return false;
++            return true;
+         }
+         index += 1;

@@ -1,0 +1,9 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -879,5 +879,5 @@
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_grant_rule(floor, generation, result)))]
+ pub fn retained_grant(floor: u64, generation: u64) -> bool {
+-    floor < generation
++    floor <= generation
+ }
+ 
