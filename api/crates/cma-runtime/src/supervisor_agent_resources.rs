@@ -143,7 +143,7 @@ impl Supervisor {
         operation: &str,
         request: AgentResourcePlan,
         defer_home_publish: bool,
-        early_launch: Option<&layer3_adapter::wire::v4::AgentProcessPlan>,
+        early_launch: Option<&cma_runtime_wire::wire::v4::AgentProcessPlan>,
     ) -> Fenced<PreparedSlot> {
         let MutationScope::AgentSlot { workspace, slot } = permit.scope() else {
             return Err(invalid_slot_record());
@@ -486,7 +486,7 @@ impl Supervisor {
 
 pub(super) fn slot_workspace<'a>(
     permit: &'a MutationPermit,
-    agent: &layer3_adapter::AgentSlot,
+    agent: &cma_runtime_wire::agent::AgentSlot,
 ) -> Result<&'a str> {
     match permit.scope() {
         MutationScope::AgentSlot { workspace, slot } if slot == agent.as_str() => Ok(workspace),
@@ -497,8 +497,8 @@ pub(super) fn slot_workspace<'a>(
 pub(super) fn slot_home_plan(
     operation: &str,
     request: AgentResourcePlan,
-) -> layer3_adapter::AgentHomePlan {
-    let mut plan = layer3_adapter::AgentHomePlan {
+) -> cma_runtime_wire::agent::AgentHomePlan {
+    let mut plan = cma_runtime_wire::agent::AgentHomePlan {
         operation_id: operation.to_owned(),
         request_sha256: String::new(),
         agent_id: request.agent_id,

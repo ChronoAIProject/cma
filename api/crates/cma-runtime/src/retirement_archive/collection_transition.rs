@@ -1,6 +1,6 @@
 //! Crash-resumable held completion. The pending archive blocks serving until
 //! source reconciliation and its immutable acknowledgement have both succeeded.
-use layer3_adapter::runtime_ledger_maintenance::LedgerBindingV1;
+use cma_runtime_wire::runtime_ledger_maintenance::LedgerBindingV1;
 use std::sync::{Arc, Mutex};
 
 use super::indexed_deactivation::{selection, Eligibility};

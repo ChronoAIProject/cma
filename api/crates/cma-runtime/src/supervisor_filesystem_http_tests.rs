@@ -1,7 +1,8 @@
 use crate::install::InstallIntent;
 use axum::{body::to_bytes, http::Request, Router};
 use base64::Engine as _;
-use layer3_adapter::{wire::v4::CredentialPlan, RuntimeCredential};
+use cma_runtime_wire::runtime::RuntimeCredential;
+use layer3_adapter::wire::v4::CredentialPlan;
 use serde_json::{json, Value};
 use std::{os::unix::fs::symlink, path::PathBuf};
 use tower::ServiceExt as _;
@@ -109,7 +110,7 @@ async fn browser_observation_discards_a_mediator_with_closed_transport() {
     process_config
         .process_env
         .insert("PATH".into(), fixture.0.to_string_lossy().into_owned());
-    let agent = layer3_adapter::AgentSlot("agent-exit".into());
+    let agent = cma_runtime_wire::agent::AgentSlot("agent-exit".into());
     let browser_dir = FilesystemFixture(crate::browser::directory(
         &process_config,
         &supervisor.boot_id,

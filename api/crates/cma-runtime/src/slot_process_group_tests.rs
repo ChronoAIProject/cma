@@ -1,8 +1,6 @@
-use std::collections::BTreeMap;
-
-use layer3_adapter::{AgentLaunch, AgentSlot};
-
 use super::*;
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
+use std::collections::BTreeMap;
 
 /// A slot whose program leaves a writer in its own or a detached session,
 /// started through the bridge and therefore under a slot custodian.

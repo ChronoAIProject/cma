@@ -3,7 +3,7 @@ use super::tests::{close, Fixture};
 use super::*;
 use crate::mutation_journal::{HistoricalAgentOpen, HistoricalAgentRemoval};
 use crate::mutation_journal::{Record, Status, Subject};
-use layer3_adapter::{AgentCloseRequest, AgentSlot};
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentSlot};
 
 async fn rows(ledger: &Ledger) -> Vec<(Vec<u8>, i64, i64)> {
     ledger

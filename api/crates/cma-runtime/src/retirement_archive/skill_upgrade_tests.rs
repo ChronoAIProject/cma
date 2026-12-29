@@ -1,5 +1,6 @@
 use super::*;
-use layer3_adapter::{AgentSkill, AgentSkillInstallReceipt, AgentSkillInstallRequest};
+use cma_runtime_wire::agent::AgentSkill;
+use cma_runtime_wire::agent_skill_install::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 
 #[tokio::test]
 async fn archive_preserves_upgrade_journal_and_authority_bytes_after_restart() {

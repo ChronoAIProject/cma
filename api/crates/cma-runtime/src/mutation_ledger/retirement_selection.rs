@@ -1,17 +1,14 @@
 //! Bounded, settled source selection from a verified retained archive.
-use std::collections::BTreeSet;
-
-use layer3_adapter::runtime_ledger_retirement::{
-    RuntimeLedgerRetirementSnapshot, MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES,
-};
-use sha2::Digest;
-
 use super::{
     invalid, validate, Auxiliary, Context, Operation, ResourceKey, Result, RuntimeConfig, Sha256,
     SourceRow,
 };
 use crate::mutation_authority::{Disposition, Record as Authority};
 use crate::retirement_archive::GroupProof;
+use cma_runtime_wire::runtime_ledger_retirement::MAX_LEDGER_RETIREMENT_SNAPSHOT_BYTES;
+use layer3_adapter::runtime_ledger_retirement::RuntimeLedgerRetirementSnapshot;
+use sha2::Digest;
+use std::collections::BTreeSet;
 
 pub(crate) const MAX_ROWS: usize = 16_384;
 pub(crate) const MAX_BYTES: usize = 32 * 1024 * 1024;

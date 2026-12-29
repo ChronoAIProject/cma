@@ -6,7 +6,8 @@ use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::any;
 use axum::Router;
-use layer3_adapter::{wire::v4::CredentialPlan, GithubCredentialRoute};
+use cma_runtime_wire::runtime::GithubCredentialRoute;
+use layer3_adapter::wire::v4::CredentialPlan;
 use tokio::sync::RwLock;
 
 use crate::config::{ProxyConfig, RuntimeConfig};
@@ -129,10 +130,10 @@ impl CredentialHolder {
         self.get().await.and_then(|value| value.generation)
     }
 
-    pub(crate) async fn current(&self) -> Option<layer3_adapter::RuntimeCredential> {
+    pub(crate) async fn current(&self) -> Option<cma_runtime_wire::runtime::RuntimeCredential> {
         self.get()
             .await
-            .map(|value| layer3_adapter::RuntimeCredential::new(value.value))
+            .map(|value| cma_runtime_wire::runtime::RuntimeCredential::new(value.value))
     }
 }
 

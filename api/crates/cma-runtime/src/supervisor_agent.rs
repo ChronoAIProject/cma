@@ -1,12 +1,10 @@
-use std::collections::BTreeMap;
-use std::path::Path;
-
-use layer3_adapter::{AgentLaunch, AgentSlot};
-
 use super::{AgentProcess, Supervisor, MAX_AGENT_SLOTS};
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_store::ProcessFilter;
 use crate::paths::{path_is_directory, safe_component};
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 #[path = "supervisor_agent_receipts.rs"]
 pub(super) mod receipts;

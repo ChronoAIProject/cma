@@ -283,7 +283,8 @@ fn invalid(message: &'static str) -> io::Error {
 }
 
 #[cfg(unix)]
-const BUILTIN_MACHINE_ID_SCRIPT: &[u8] = include_bytes!("../../layer4-runtime/image/initialize-machine-id.py");
+const BUILTIN_MACHINE_ID_SCRIPT: &[u8] =
+    include_bytes!("../../layer4-runtime/image/initialize-machine-id.py");
 #[cfg(unix)]
 const MACHINE_ID_STATE: &str = "/dev/shm/cma-machine-id";
 

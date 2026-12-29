@@ -1,15 +1,15 @@
 //! Offline archive export. No supervisor, Agent, credential or network service starts.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
-use layer3_adapter::{
-    AgentSlot, CheckpointReceipt, HomeSnapshotExportConversation, HomeSnapshotExportReceipt,
-    HomeSnapshotExportRequest, WriterState, MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
-};
-
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
+use cma_runtime_wire::agent::AgentSlot;
+use cma_runtime_wire::checkpoint::{CheckpointReceipt, WriterState};
+use cma_runtime_wire::home_snapshot_export::{
+    HomeSnapshotExportConversation, MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
+};
+use layer3_adapter::{HomeSnapshotExportReceipt, HomeSnapshotExportRequest};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 #[path = "snapshot_export_io.rs"]
 mod io;

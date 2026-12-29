@@ -2,7 +2,7 @@ use super::*;
 use crate::upstream::CredentialHolder;
 use crate::upstream_target::TargetBase;
 use axum::{extract::Request, http::Method, routing::any, Json, Router};
-use layer3_adapter::wire::v4::CredentialPlan;
+use cma_runtime_wire::wire::v4::CredentialPlan;
 use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tower::ServiceExt as _;

@@ -227,7 +227,7 @@ async fn selected_credential_can_only_be_installed_by_the_negotiated_receiver() 
             credential: CredentialPlan {
                 value: RuntimeCredential::new("synthetic-selected-credential"),
                 custody_generation: Some(1),
-                github_route: Some(layer3_adapter::GithubCredentialRoute {
+                github_route: Some(cma_runtime_wire::runtime::GithubCredentialRoute {
                     catalog_id: "github-catalog".into(),
                     service_id: "selected-connection".into(),
                     other_services: Vec::new(),

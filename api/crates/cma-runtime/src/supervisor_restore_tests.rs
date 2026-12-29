@@ -107,7 +107,7 @@ impl Drop for Fixture {
 
 pub(super) fn credential() -> CredentialPlan {
     CredentialPlan {
-        value: layer3_adapter::RuntimeCredential::new("fixture-only"),
+        value: cma_runtime_wire::runtime::RuntimeCredential::new("fixture-only"),
         custody_generation: Some(1),
         github_route: None,
     }
@@ -126,7 +126,7 @@ pub(super) fn bootstrap(operation: u64, commands: Vec<String>) -> BootstrapRunti
         default_workspace: WorkspacePlan {
             workspace_id: "workspace-original".into(),
             name: "project".into(),
-            source: layer3_adapter::WorkspaceSource::Init,
+            source: cma_runtime_wire::workspace::WorkspaceSource::Init,
             clone_depth: 1,
             repository_connection_id: None,
         },

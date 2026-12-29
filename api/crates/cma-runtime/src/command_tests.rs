@@ -4,7 +4,7 @@ use std::time::Duration;
 use sha2::{Digest as _, Sha256};
 
 use super::*;
-use layer3_adapter::wire::v4::CommandPlan;
+use cma_runtime_wire::wire::v4::CommandPlan;
 
 fn root(name: &str) -> std::path::PathBuf {
     let root = std::env::temp_dir().join(format!("cma-command-{}-{name}", std::process::id()));

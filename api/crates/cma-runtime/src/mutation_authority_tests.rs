@@ -1,9 +1,7 @@
+use super::*;
+use cma_runtime_wire::workspace::{WorktreeRef, WorktreeRequest};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-
-use layer3_adapter::{WorktreeRef, WorktreeRequest};
-
-use super::*;
 
 fn config(name: &str) -> RuntimeConfig {
     static NEXT: AtomicU64 = AtomicU64::new(1);

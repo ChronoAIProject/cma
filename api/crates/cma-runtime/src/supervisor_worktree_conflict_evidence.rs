@@ -5,8 +5,8 @@ use std::io::{Read as _, Write as _};
 use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::path::{Path, PathBuf};
 
-use layer3_adapter::wire::v4::WorktreeTarget;
-use layer3_adapter::AgentSlot;
+use cma_runtime_wire::agent::AgentSlot;
+use cma_runtime_wire::wire::v4::WorktreeTarget;
 use serde::{Deserialize, Serialize};
 
 use super::{interrupted_git_registration, registration_record};

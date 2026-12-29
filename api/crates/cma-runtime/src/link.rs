@@ -286,8 +286,11 @@ fn runtime_failure(error: RuntimeError) -> Response {
 }
 
 fn credential_identity(
-    credential: &layer3_adapter::wire::v4::CredentialPlan,
-) -> (Option<u64>, &Option<layer3_adapter::GithubCredentialRoute>) {
+    credential: &cma_runtime_wire::wire::v4::CredentialPlan,
+) -> (
+    Option<u64>,
+    &Option<cma_runtime_wire::runtime::GithubCredentialRoute>,
+) {
     (credential.custody_generation, &credential.github_route)
 }
 
@@ -297,7 +300,7 @@ fn respond<R: Serialize, T: Serialize>(
 ) -> Response {
     match result {
         Ok(Ok(receipt)) => Json(wrap(receipt)).into_response(),
-        Ok(Err(refusal @ layer3_adapter::wire::v4::MutationRefusal::StaleFence { .. })) => {
+        Ok(Err(refusal @ cma_runtime_wire::wire::v4::MutationRefusal::StaleFence { .. })) => {
             (StatusCode::CONFLICT, Json(refusal)).into_response()
         }
         Err(error) => runtime_failure(error),

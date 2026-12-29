@@ -1,23 +1,22 @@
+use super::{indexed_tests::fixture::retained_config, Phase, Supervisor, SupervisorBoundary};
+use crate::bridge::{Bridge, Outbound};
 use crate::install::InstallIntent;
-use std::convert::Infallible;
-use std::sync::Arc;
-use std::time::Duration;
-
 use axum::body::{to_bytes, Body, Bytes};
 use axum::http::{header, HeaderMap, Request};
 use axum::routing::post;
 use axum::Router;
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
+use cma_runtime_wire::runtime::RuntimeCredential;
 use layer3_adapter::wire::v4::{
     ControlRequest, ControlResponse, CredentialPlan, MutationProvenance, RotateCredentialPayload,
     RuntimeIdentity,
 };
 use layer3_adapter::wire::FencedRequest;
-use layer3_adapter::{AgentLaunch, AgentSlot, RuntimeCredential};
+use std::convert::Infallible;
+use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{mpsc, Mutex};
 use tower::ServiceExt as _;
-
-use super::{indexed_tests::fixture::retained_config, Phase, Supervisor, SupervisorBoundary};
-use crate::bridge::{Bridge, Outbound};
 
 struct FixtureRoot(std::path::PathBuf);
 

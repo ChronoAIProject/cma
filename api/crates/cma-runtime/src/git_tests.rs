@@ -181,7 +181,7 @@ async fn checkouts_still_have_a_finite_deadline_and_terminate_the_process() {
 
 #[tokio::test]
 async fn actual_worktree_checkout_can_finish_after_two_minutes() {
-    use layer3_adapter::{WorkspaceRequest, WorkspaceSource, WorktreeRequest};
+    use cma_runtime_wire::workspace::{WorkspaceRequest, WorkspaceSource, WorktreeRequest};
 
     let fixture = Fixture::new();
     crate::workspace_source::prepare(

@@ -1,12 +1,11 @@
-use std::sync::Arc;
-
-use axum::http::StatusCode;
-use layer3_adapter::wire::v4::*;
-use layer3_adapter::{AgentSlot, HomeFile, WorkspaceSource};
-
 use crate::supervisor::restore_tests::{
     bootstrap, credential, post, post_with_headers, receipt, Fixture,
 };
+use axum::http::StatusCode;
+use cma_runtime_wire::agent::{AgentSlot, HomeFile};
+use cma_runtime_wire::workspace::WorkspaceSource;
+use layer3_adapter::wire::v4::*;
+use std::sync::Arc;
 
 #[path = "supervisor_warmup_owner_tests.rs"]
 mod owner_tests;
@@ -181,15 +180,13 @@ done
 
 #[cfg(target_os = "linux")]
 mod batch {
-    use std::collections::BTreeMap;
-    use std::sync::Arc;
-
-    use layer3_adapter::runtime_bootstrap::validate_reopen_batch_receipt;
-    use layer3_adapter::wire::{v4::*, FencedRequest};
-    use layer3_adapter::AgentSlot;
-
     use crate::supervisor::restore_tests::{bootstrap, credential, receipt, Fixture};
     use crate::supervisor::{Supervisor, SupervisorBoundary};
+    use cma_runtime_wire::agent::AgentSlot;
+    use layer3_adapter::runtime_bootstrap::validate_reopen_batch_receipt;
+    use layer3_adapter::wire::{v4::*, FencedRequest};
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
 
     impl Fixture {
         async fn start_before_sweeper(&self) -> Arc<Supervisor> {
@@ -420,10 +417,9 @@ done
 
     #[tokio::test]
     async fn retained_directory_identity_survives_device_renumbering() {
-        use std::os::unix::fs::MetadataExt;
-
-        use layer3_adapter::ConversationId;
+        use cma_runtime_wire::ConversationId;
         use serde_json::json;
+        use std::os::unix::fs::MetadataExt;
         let mut fixture = Fixture::new();
         let original = fixture.start_before_sweeper().await;
         let install = fixture.request(&original, 1, bootstrap(11, vec![]));

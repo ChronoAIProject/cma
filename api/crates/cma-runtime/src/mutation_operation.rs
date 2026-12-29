@@ -13,7 +13,7 @@ pub(crate) enum Subject {
         name: String,
     },
     InstallAgentSkill {
-        request: layer3_adapter::AgentSkillInstallRequest,
+        request: cma_runtime_wire::agent_skill_install::AgentSkillInstallRequest,
     },
     CreateAgentHome {
         agent_id: String,
@@ -61,7 +61,9 @@ impl PartialEq for Operation {
 
 impl Operation {
     #[cfg(test)]
-    pub(crate) fn install_agent_skill(request: &layer3_adapter::AgentSkillInstallRequest) -> Self {
+    pub(crate) fn install_agent_skill(
+        request: &cma_runtime_wire::agent_skill_install::AgentSkillInstallRequest,
+    ) -> Self {
         let mut request = request.clone();
         // The supervisor routes archives through its local proxy. Persist only
         // the path so a control-plane origin change cannot break durable replay.
@@ -89,7 +91,7 @@ impl Operation {
     }
 
     #[cfg(test)]
-    pub(crate) fn add_worktree(request: &layer3_adapter::WorktreeRequest) -> Self {
+    pub(crate) fn add_worktree(request: &cma_runtime_wire::workspace::WorktreeRequest) -> Self {
         Self {
             operation_id: request.operation_id.clone(),
             request_sha256: request.request_sha256.clone(),
@@ -103,7 +105,7 @@ impl Operation {
     }
 
     #[cfg(test)]
-    pub(crate) fn remove_worktree(request: &layer3_adapter::WorktreeRef) -> Self {
+    pub(crate) fn remove_worktree(request: &cma_runtime_wire::workspace::WorktreeRef) -> Self {
         Self {
             operation_id: request.operation_id.clone(),
             request_sha256: request.request_sha256.clone(),
@@ -116,7 +118,7 @@ impl Operation {
     }
 
     #[cfg(test)]
-    pub(crate) fn create_agent_home(plan: &layer3_adapter::AgentHomePlan) -> Self {
+    pub(crate) fn create_agent_home(plan: &cma_runtime_wire::agent::AgentHomePlan) -> Self {
         Self {
             operation_id: plan.operation_id.clone(),
             request_sha256: plan.request_sha256.clone(),
@@ -128,7 +130,7 @@ impl Operation {
     }
 
     #[cfg(test)]
-    pub(crate) fn open_agent(launch: &layer3_adapter::AgentLaunch) -> Self {
+    pub(crate) fn open_agent(launch: &cma_runtime_wire::agent::AgentLaunch) -> Self {
         Self {
             operation_id: launch.operation_id.clone(),
             request_sha256: launch.request_sha256.clone(),
@@ -141,7 +143,7 @@ impl Operation {
         }
     }
 
-    pub(crate) fn close_agent(request: &layer3_adapter::AgentCloseRequest) -> Self {
+    pub(crate) fn close_agent(request: &cma_runtime_wire::agent::AgentCloseRequest) -> Self {
         Self {
             operation_id: request.operation_id.clone(),
             request_sha256: request.request_sha256.clone(),
@@ -152,7 +154,9 @@ impl Operation {
         }
     }
 
-    pub(crate) fn remove_agent_home(request: &layer3_adapter::AgentHomeRemoveRequest) -> Self {
+    pub(crate) fn remove_agent_home(
+        request: &cma_runtime_wire::agent::AgentHomeRemoveRequest,
+    ) -> Self {
         Self {
             operation_id: request.operation_id.clone(),
             request_sha256: request.request_sha256.clone(),

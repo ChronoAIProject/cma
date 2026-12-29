@@ -1,16 +1,16 @@
+use super::*;
+use crate::lanes;
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
+use cma_runtime_wire::runtime::RuntimeCredential;
+use futures_util::{SinkExt as _, StreamExt as _};
+use layer3_adapter::wire::v4::CredentialPlan;
+use layer3_adapter::wire::{RequestFrame, ResponseFrame, WireOperation};
 use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
-
-use futures_util::{SinkExt as _, StreamExt as _};
-use layer3_adapter::wire::{RequestFrame, ResponseFrame, WireOperation};
-use layer3_adapter::{wire::v4::CredentialPlan, AgentLaunch, AgentSlot, RuntimeCredential};
 use tokio_tungstenite::tungstenite::Message as ClientMessage;
-
-use super::*;
-use crate::lanes;
 
 #[path = "link_agent_resources_tests.rs"]
 mod agent_resources;

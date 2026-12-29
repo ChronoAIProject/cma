@@ -1,5 +1,5 @@
 use super::*;
-use layer3_adapter::wire::v4::WorktreeTarget;
+use cma_runtime_wire::wire::v4::WorktreeTarget;
 
 #[test]
 fn v4_workspace_inventory_refuses_omitted_and_foreign_slot_lineage() {
@@ -241,7 +241,7 @@ async fn restarted_setup_join_accepts_only_the_registered_desktop() {
         .join(&op)
         .join("checkout/project");
     fs::create_dir_all(&cwd).unwrap();
-    let plan = layer3_adapter::wire::v4::CommandPlan {
+    let plan = cma_runtime_wire::wire::v4::CommandPlan {
         commands: vec!["touch setup-ran".into()],
         timeout_seconds: 5,
         total_timeout_seconds: 5,

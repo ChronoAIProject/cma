@@ -1,8 +1,10 @@
 use super::*;
 use crate::mutation_journal::{HistoricalAgentHome, Subject};
 use crate::mutation_ledger::{Fenced, MutationPermit};
-use layer3_adapter::wire::v4::StopAgentPayload;
-use layer3_adapter::{AgentHomePlan, AgentSkill, AgentSkillInstallRequest, SkillArchive};
+use cma_runtime_wire::agent::{AgentHomePlan, AgentSkill};
+use cma_runtime_wire::agent_skill_install::AgentSkillInstallRequest;
+use cma_runtime_wire::wire::v4::StopAgentPayload;
+use layer3_adapter::SkillArchive;
 use sha2::{Digest, Sha256};
 use std::io::Write;
 

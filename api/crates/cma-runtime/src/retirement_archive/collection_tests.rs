@@ -4,8 +4,8 @@ use crate::mutation_ledger::{
     retirement_inventory::Context, retirement_inventory::SourceRow, Ledger,
 };
 use crate::retirement_archive::collection_transition::{complete_checked, CollectionBoundary};
-use layer3_adapter::runtime_ledger_collection::CollectionGroup;
-use layer3_adapter::runtime_ledger_maintenance::LedgerBindingV1;
+use cma_runtime_wire::runtime_ledger_collection::CollectionGroup;
+use cma_runtime_wire::runtime_ledger_maintenance::LedgerBindingV1;
 
 #[path = "collection_crash_tests.rs"]
 mod crash;

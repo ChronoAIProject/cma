@@ -1,6 +1,6 @@
 use super::*;
 use crate::mutation_journal::{Operation, Record};
-use layer3_adapter::WorktreeRequest;
+use cma_runtime_wire::workspace::WorktreeRequest;
 use sha2::{Digest, Sha256};
 use std::os::unix::fs::{symlink, MetadataExt};
 

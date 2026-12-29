@@ -1,6 +1,6 @@
 use super::*;
 use crate::mutation_ledger::tests::Fixture;
-use layer3_adapter::{AgentCloseRequest, AgentSlot};
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentSlot};
 
 fn close(index: usize) -> Operation {
     let agent = format!("inventory-{index:04}");

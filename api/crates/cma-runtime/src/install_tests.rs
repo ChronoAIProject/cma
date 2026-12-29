@@ -18,7 +18,7 @@ fn request(name: &str, command: &str) -> InstallIntent {
         CommandPlan {
             commands: vec![command.into()],
             timeout_seconds: 5,
-            total_timeout_seconds: layer3_adapter::DEFAULT_TOTAL_TIMEOUT_SECONDS,
+            total_timeout_seconds: cma_runtime_wire::runtime::DEFAULT_TOTAL_TIMEOUT_SECONDS,
             output_limit_bytes: 32 * 1024,
         },
     )

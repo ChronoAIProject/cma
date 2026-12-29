@@ -11,40 +11,42 @@ pub(super) fn validate_request_and_receipt(
     allow_local_git: bool,
 ) -> Result<()> {
     let valid = match record.kind.as_str() {
-        "prepare" => {
-            serde_json::from_value::<layer3_adapter::WorkspaceRequest>(record.request.clone())
-                .is_ok_and(|request| {
-                    valid_prepare_request(&request, record, allow_local_git)
-                        && receipt_is_absent_or(record, |value| {
-                            serde_json::from_value::<layer3_adapter::WorkspaceReceipt>(
-                                value.clone(),
-                            )
-                            .is_ok_and(|receipt| valid_workspace_receipt(&request, &receipt, home))
-                        })
+        "prepare" => serde_json::from_value::<cma_runtime_wire::workspace::WorkspaceRequest>(
+            record.request.clone(),
+        )
+        .is_ok_and(|request| {
+            valid_prepare_request(&request, record, allow_local_git)
+                && receipt_is_absent_or(record, |value| {
+                    serde_json::from_value::<cma_runtime_wire::workspace::WorkspaceReceipt>(
+                        value.clone(),
+                    )
+                    .is_ok_and(|receipt| valid_workspace_receipt(&request, &receipt, home))
                 })
-        }
-        "setup" => {
-            serde_json::from_value::<layer3_adapter::WorkspaceSetupRequest>(record.request.clone())
-                .is_ok_and(|request| {
-                    valid_setup_request(&request, record)
-                        && receipt_is_absent_or(record, |value| {
-                            serde_json::from_value::<layer3_adapter::SetupReceipt>(value.clone())
-                                .is_ok_and(|receipt| valid_setup_receipt(&request, &receipt))
-                        })
+        }),
+        "setup" => serde_json::from_value::<cma_runtime_wire::workspace::WorkspaceSetupRequest>(
+            record.request.clone(),
+        )
+        .is_ok_and(|request| {
+            valid_setup_request(&request, record)
+                && receipt_is_absent_or(record, |value| {
+                    serde_json::from_value::<cma_runtime_wire::workspace::SetupReceipt>(
+                        value.clone(),
+                    )
+                    .is_ok_and(|receipt| valid_setup_receipt(&request, &receipt))
                 })
-        }
-        "remove" => {
-            serde_json::from_value::<layer3_adapter::WorkspaceRemoveRequest>(record.request.clone())
-                .is_ok_and(|request| {
-                    valid_remove_request(&request, record)
-                        && receipt_is_absent_or(record, |value| {
-                            serde_json::from_value::<layer3_adapter::WorkspaceRemoveReceipt>(
-                                value.clone(),
-                            )
-                            .is_ok_and(|receipt| valid_remove_receipt(&request, &receipt))
-                        })
+        }),
+        "remove" => serde_json::from_value::<cma_runtime_wire::workspace::WorkspaceRemoveRequest>(
+            record.request.clone(),
+        )
+        .is_ok_and(|request| {
+            valid_remove_request(&request, record)
+                && receipt_is_absent_or(record, |value| {
+                    serde_json::from_value::<cma_runtime_wire::workspace::WorkspaceRemoveReceipt>(
+                        value.clone(),
+                    )
+                    .is_ok_and(|receipt| valid_remove_receipt(&request, &receipt))
                 })
-        }
+        }),
         _ => false,
     };
     valid
@@ -53,7 +55,7 @@ pub(super) fn validate_request_and_receipt(
 }
 
 fn valid_prepare_request(
-    request: &layer3_adapter::WorkspaceRequest,
+    request: &cma_runtime_wire::workspace::WorkspaceRequest,
     record: &Record,
     allow_local_git: bool,
 ) -> bool {
@@ -66,26 +68,30 @@ fn valid_prepare_request(
     ) && crate::paths::safe_component(&request.name, "workspace name").is_ok()
         && crate::workspace_source::validate_clone_depth(request.clone_depth).is_ok()
         && match &request.source {
-            layer3_adapter::WorkspaceSource::Clone { url, reference } => {
+            cma_runtime_wire::workspace::WorkspaceSource::Clone { url, reference } => {
                 crate::workspace_source::validate_clone_url(url, allow_local_git).is_ok()
                     && reference.as_deref().is_none_or(|reference| {
                         crate::paths::validate_selector(reference, "clone reference").is_ok()
                     })
             }
-            layer3_adapter::WorkspaceSource::RepositorySnapshot { url, reference } => {
+            cma_runtime_wire::workspace::WorkspaceSource::RepositorySnapshot { url, reference } => {
                 crate::workspace_source::validate_clone_url(url, false).is_ok()
                     && reference.as_deref().is_none_or(|reference| {
                         crate::paths::validate_selector(reference, "repository ref").is_ok()
                     })
             }
-            layer3_adapter::WorkspaceSource::PublicRepositorySnapshot { url, commit } => {
-                layer3_adapter::public_repository_archive_url(url, commit).is_some()
-            }
-            layer3_adapter::WorkspaceSource::Init => true,
+            cma_runtime_wire::workspace::WorkspaceSource::PublicRepositorySnapshot {
+                url,
+                commit,
+            } => cma_runtime_wire::workspace::public_repository_archive_url(url, commit).is_some(),
+            cma_runtime_wire::workspace::WorkspaceSource::Init => true,
         }
 }
 
-fn valid_setup_request(request: &layer3_adapter::WorkspaceSetupRequest, record: &Record) -> bool {
+fn valid_setup_request(
+    request: &cma_runtime_wire::workspace::WorkspaceSetupRequest,
+    record: &Record,
+) -> bool {
     request_identity_matches(
         request.workspace_id.as_str(),
         &request.operation_id,
@@ -102,7 +108,10 @@ fn valid_setup_request(request: &layer3_adapter::WorkspaceSetupRequest, record: 
         && crate::command::validate_commands(&request.commands).is_ok()
 }
 
-fn valid_remove_request(request: &layer3_adapter::WorkspaceRemoveRequest, record: &Record) -> bool {
+fn valid_remove_request(
+    request: &cma_runtime_wire::workspace::WorkspaceRemoveRequest,
+    record: &Record,
+) -> bool {
     request_identity_matches(
         request.workspace_id.as_str(),
         &request.operation_id,
@@ -133,8 +142,8 @@ fn receipt_is_absent_or(
 }
 
 fn valid_workspace_receipt(
-    request: &layer3_adapter::WorkspaceRequest,
-    receipt: &layer3_adapter::WorkspaceReceipt,
+    request: &cma_runtime_wire::workspace::WorkspaceRequest,
+    receipt: &cma_runtime_wire::workspace::WorkspaceReceipt,
     home: &Path,
 ) -> bool {
     receipt.operation_id == request.operation_id
@@ -144,19 +153,20 @@ fn valid_workspace_receipt(
         && Path::new(&receipt.path) == home.join(&request.name)
         && valid_commit(&receipt.resolved_commit)
         && match request.source {
-            layer3_adapter::WorkspaceSource::RepositorySnapshot { .. } => {
+            cma_runtime_wire::workspace::WorkspaceSource::RepositorySnapshot { .. } => {
                 receipt.source_commit.as_deref().is_some_and(valid_commit)
             }
-            layer3_adapter::WorkspaceSource::PublicRepositorySnapshot { ref commit, .. } => {
-                receipt.source_commit.as_ref() == Some(commit)
-            }
+            cma_runtime_wire::workspace::WorkspaceSource::PublicRepositorySnapshot {
+                ref commit,
+                ..
+            } => receipt.source_commit.as_ref() == Some(commit),
             _ => receipt.source_commit.is_none(),
         }
 }
 
 fn valid_setup_receipt(
-    request: &layer3_adapter::WorkspaceSetupRequest,
-    receipt: &layer3_adapter::SetupReceipt,
+    request: &cma_runtime_wire::workspace::WorkspaceSetupRequest,
+    receipt: &cma_runtime_wire::workspace::SetupReceipt,
 ) -> bool {
     receipt.operation_id == request.operation_id
         && receipt.request_sha256 == request.request_sha256
@@ -171,8 +181,8 @@ fn valid_setup_receipt(
 }
 
 fn valid_remove_receipt(
-    request: &layer3_adapter::WorkspaceRemoveRequest,
-    receipt: &layer3_adapter::WorkspaceRemoveReceipt,
+    request: &cma_runtime_wire::workspace::WorkspaceRemoveRequest,
+    receipt: &cma_runtime_wire::workspace::WorkspaceRemoveReceipt,
 ) -> bool {
     receipt.operation_id == request.operation_id
         && receipt.request_sha256 == request.request_sha256
@@ -261,8 +271,9 @@ fn historical_trash_source(
         return Ok(None);
     }
     super::validate_stored(&record, &config.home, config.allow_local_git)?;
-    let request: layer3_adapter::WorkspaceRemoveRequest = serde_json::from_value(record.request)
-        .map_err(|_| corrupt("historical removal request cannot be decoded"))?;
+    let request: cma_runtime_wire::workspace::WorkspaceRemoveRequest =
+        serde_json::from_value(record.request)
+            .map_err(|_| corrupt("historical removal request cannot be decoded"))?;
     Ok([
         Path::new(&request.name).to_owned(),
         Path::new(".cma/preparing").join(workspace),

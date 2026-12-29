@@ -1,14 +1,12 @@
-use layer3_adapter::agent_capacity_recovery::ConfirmedAgentState;
-use layer3_adapter::stale_turn::{
-    SealedOutput, StaleTurnHold, StaleTurnSeal, StaleTurnTarget, SEAL_VERSION,
-};
-use layer3_adapter::RuntimeOutputSource;
-use serde::Deserialize;
-
 use super::input::QueuedStop;
 use super::observation::NativeObservation;
 use super::{Bridge, BridgeInput, OutputRetention, OUTPUT_ACKNOWLEDGED};
 use crate::manager_ownership::OwnerSession;
+use cma_runtime_wire::agent_capacity_recovery::ConfirmedAgentState;
+use cma_runtime_wire::runtime_output::RuntimeOutputSource;
+use cma_runtime_wire::stale_turn::{SealedOutput, StaleTurnHold, SEAL_VERSION};
+use layer3_adapter::stale_turn::{StaleTurnSeal, StaleTurnTarget};
+use serde::Deserialize;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc,
@@ -145,7 +143,7 @@ impl Bridge {
             return Err(StaleTurnHold::Unconfirmed);
         }
         Ok(StaleTurnSeal {
-            version: layer3_adapter::stale_turn::UNWRITTEN_VERSION,
+            version: cma_runtime_wire::stale_turn::UNWRITTEN_VERSION,
             target: target.clone(),
             prompt_id: prompt.as_str().into(),
             stop_receipt_id: receipt.to_owned(),

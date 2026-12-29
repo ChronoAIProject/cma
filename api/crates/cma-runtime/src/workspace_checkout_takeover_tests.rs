@@ -81,7 +81,7 @@ async fn takeover_during_locked_git_checkout_retries_and_replays_once() {
     );
 
     let mut plan = stage_request();
-    plan.workspace.source = layer3_adapter::WorkspaceSource::Clone {
+    plan.workspace.source = cma_runtime_wire::workspace::WorkspaceSource::Clone {
         url: source.to_string_lossy().into_owned(),
         reference: Some("trunk".into()),
     };

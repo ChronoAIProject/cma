@@ -1,8 +1,9 @@
 use super::*;
 use crate::bridge::{publish, Pending};
 use crate::manager_ownership::ManagerOwnership;
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
 use layer3_adapter::owner_protocol::{OwnerConfirmation, TransportOwner, OWNER_PROTOCOL_VERSION};
-use layer3_adapter::{AgentLaunch, AgentSlot, RuntimeHandle};
+use layer3_adapter::RuntimeHandle;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::Arc;

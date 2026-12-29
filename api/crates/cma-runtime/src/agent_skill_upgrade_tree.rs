@@ -8,7 +8,8 @@ use crate::{
     agent_filesystem::io as fd, agent_skill_install::rename_new_at, config::RuntimeConfig,
     failure::Result,
 };
-use layer3_adapter::{AgentSkill, AgentSkillInstallReceipt};
+use cma_runtime_wire::agent::AgentSkill;
+use cma_runtime_wire::agent_skill_install::AgentSkillInstallReceipt;
 use sha2::{Digest as _, Sha256};
 use std::{
     collections::BTreeMap,

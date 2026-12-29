@@ -1,13 +1,3 @@
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Arc;
-
-use layer3_adapter::wire::v4::{
-    AgentProcessPlan, OpenAgentCompleteReceipt, PreparedAgentResources, RestartAgentPayload,
-    RestartAgentReceipt, StopAgentPayload, StopAgentReceipt,
-};
-use layer3_adapter::{AgentHomePlan, AgentLaunch, AgentSlot};
-
 use super::agent::receipts::{
     invalid_slot_record, slot_record_io, slot_registration, DirectoryIdentity, SlotBinding,
     SlotWriter,
@@ -16,13 +6,20 @@ use super::agent::slot_v4::SlotProcess;
 #[cfg(target_os = "linux")]
 use super::agent::slot_v4::{finality, SlotCustody};
 use super::agent_resources::slot_workspace;
+use super::{AgentProcess, Supervisor};
 use crate::bridge::Bridge;
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 #[cfg(target_os = "linux")]
 use crate::writer_process::slot_process_group::{SlotCgroup, SlotProcessGroup};
-
-use super::{AgentProcess, Supervisor};
+use cma_runtime_wire::agent::{AgentHomePlan, AgentLaunch, AgentSlot};
+use layer3_adapter::wire::v4::{
+    AgentProcessPlan, OpenAgentCompleteReceipt, PreparedAgentResources, RestartAgentPayload,
+    RestartAgentReceipt, StopAgentPayload, StopAgentReceipt,
+};
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::Arc;
 
 pub(crate) enum SlotSpawnMode {
     FreshHome(AgentHomePlan),

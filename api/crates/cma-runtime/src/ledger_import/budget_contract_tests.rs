@@ -3,8 +3,9 @@ use crate::mutation_journal::{Record, Status};
 use std::collections::BTreeMap;
 
 fn terminal_skill_history(config: &RuntimeConfig) -> Vec<(String, Vec<u8>)> {
-    use layer3_adapter::{
-        AgentSkill, AgentSkillInstallReceipt, AgentSkillInstallRequest, AgentSlot,
+    use cma_runtime_wire::agent::{AgentCloseRequest, AgentSkill, AgentSlot};
+    use cma_runtime_wire::agent_skill_install::{
+        AgentSkillInstallReceipt, AgentSkillInstallRequest,
     };
     use std::fs::{File, FileTimes};
     use std::time::{Duration, SystemTime};
@@ -53,7 +54,6 @@ fn terminal_skill_history(config: &RuntimeConfig) -> Vec<(String, Vec<u8>)> {
 #[tokio::test]
 async fn v4_import_keeps_pending_and_tombstones_when_trimming_terminals() {
     use crate::mutation_journal::Operation;
-    use layer3_adapter::{AgentCloseRequest, AgentSlot};
     use rusqlite::{Connection, OpenFlags};
     use sha2::{Digest, Sha256};
 

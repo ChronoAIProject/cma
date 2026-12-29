@@ -1,16 +1,14 @@
 //! A real custodian under a real bridge. Each test names the single change
 //! to the custodian that makes it fail.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
-use std::time::{Duration, Instant};
-
-use layer3_adapter::{AgentLaunch, AgentSlot};
-
 use super::{alive, ended, identity, kill_exact, observe, orphan, start_time};
 use crate::bridge::Bridge;
 use crate::slot_custodian::EXIT_CLOSED;
 use crate::writer_process::slot_process_group::close_slot;
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 /// One slot started through the bridge, so under its own custodian.
 struct Slot {

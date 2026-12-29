@@ -1,7 +1,7 @@
 //! Exercise the unmodified predecessor reader, not the new folding validator.
 use super::*;
 use crate::mutation_authority as current;
-use layer3_adapter::{WorktreeRef, WorktreeRequest};
+use cma_runtime_wire::workspace::{WorktreeRef, WorktreeRequest};
 
 #[test]
 fn predecessor_reader_accepts_folded_high_water_identities_and_tombstones() {

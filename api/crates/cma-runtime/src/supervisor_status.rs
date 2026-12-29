@@ -143,7 +143,7 @@ impl Supervisor {
         &self,
         status: &RuntimeStatus,
     ) -> Result<layer3_adapter::owner_protocol::SandboxOwnerWatermark> {
-        let receiver = layer3_adapter::wire::v4::RuntimeIdentity {
+        let receiver = cma_runtime_wire::wire::v4::RuntimeIdentity {
             sandbox_id: status.sandbox_id.clone(),
             generation: status.generation,
             home_identity: status.home_identity.clone(),

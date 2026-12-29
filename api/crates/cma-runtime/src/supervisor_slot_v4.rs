@@ -1,11 +1,3 @@
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
-
-use layer3_adapter::wire::v4::{AgentProcessPlan, PreparedAgentResources};
-use layer3_adapter::{AgentLaunch, AgentSlot, ConversationId};
-use tokio::time::Instant;
-
 use super::receipts::{invalid_slot_record, SlotBinding};
 use super::Supervisor;
 use crate::bridge::{Bridge, StartupConversation};
@@ -16,6 +8,13 @@ use crate::supervisor::{agent_process::SlotSpawnMode, agent_resources::slot_work
 use crate::writer_process::slot_process_group::{
     close_slot, SlotCgroup, SlotCloseError, SlotProcessGroup,
 };
+use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
+use cma_runtime_wire::ConversationId;
+use layer3_adapter::wire::v4::{AgentProcessPlan, PreparedAgentResources};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
+use tokio::time::Instant;
 
 #[path = "supervisor_slot_open_notice.rs"]
 mod open_notice;

@@ -9,7 +9,7 @@ use crate::{
     config::RuntimeConfig,
     failure::{Result, RuntimeError},
 };
-use layer3_adapter::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
+use cma_runtime_wire::agent_skill_install::{AgentSkillInstallReceipt, AgentSkillInstallRequest};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use std::{

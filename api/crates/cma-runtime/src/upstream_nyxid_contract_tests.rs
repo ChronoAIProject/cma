@@ -1,7 +1,7 @@
 //! Exercise the production proxy constructor and its complete request deadline.
 use super::*;
 use axum::body::{to_bytes, Bytes};
-use layer3_adapter::RuntimeCredential;
+use cma_runtime_wire::runtime::RuntimeCredential;
 use serde_json::json;
 use std::{
     sync::atomic::{AtomicUsize, Ordering},

@@ -1,14 +1,12 @@
+use crate::failure::{Result, RuntimeError};
+use crate::git::GitRunner;
+use crate::paths::{path_is_directory, safe_component, validate_selector};
+use cma_runtime_wire::workspace::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
 use std::ffi::OsString;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 #[cfg(test)]
 use std::path::PathBuf;
-
-use layer3_adapter::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
-
-use crate::failure::{Result, RuntimeError};
-use crate::git::GitRunner;
-use crate::paths::{path_is_directory, safe_component, validate_selector};
 
 #[path = "workspace_staging.rs"]
 pub(crate) mod staging;
@@ -17,7 +15,7 @@ pub(crate) mod trash;
 
 pub(crate) fn require_unpublished_workspace(
     config: &crate::config::RuntimeConfig,
-    request: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+    request: &cma_runtime_wire::wire::v4::InitializeWorkspacePayload,
 ) -> Result<()> {
     use crate::workspace_removal_paths::{inspect_live, Presence};
 
@@ -96,7 +94,7 @@ pub(crate) fn discard_unconfirmed(detail: impl Into<String>) -> RuntimeError {
 
 fn checked_staged_checkout(
     path: &Path,
-    plan: &layer3_adapter::wire::v4::WorkspacePlan,
+    plan: &cma_runtime_wire::wire::v4::WorkspacePlan,
     expected_source: &Option<String>,
 ) -> Result<std::fs::Metadata> {
     let metadata = checked_checkout(path, &plan.workspace_id)?;
@@ -121,7 +119,7 @@ pub(crate) fn validate_clone_depth(depth: u32) -> Result<()> {
 }
 
 pub(crate) fn validate_staging_request(
-    payload: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+    payload: &cma_runtime_wire::wire::v4::InitializeWorkspacePayload,
 ) -> Result<()> {
     let id = &payload.rt_op_id;
     if id.len() != 64
@@ -147,7 +145,7 @@ pub(crate) fn validate_staging_request(
 }
 
 pub(crate) fn staging_digest(
-    payload: &layer3_adapter::wire::v4::InitializeWorkspacePayload,
+    payload: &cma_runtime_wire::wire::v4::InitializeWorkspacePayload,
 ) -> Result<String> {
     use sha2::{Digest, Sha256};
 
@@ -289,7 +287,10 @@ pub(crate) async fn inspect_prepared(
     }))
 }
 
-pub(crate) fn remove(home: &Path, request: &layer3_adapter::WorkspaceRemoveRequest) -> Result<()> {
+pub(crate) fn remove(
+    home: &Path,
+    request: &cma_runtime_wire::workspace::WorkspaceRemoveRequest,
+) -> Result<()> {
     crate::workspace_removal_paths::isolate_historical_workspace(home, request)
 }
 

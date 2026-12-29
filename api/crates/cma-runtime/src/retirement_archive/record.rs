@@ -1,13 +1,12 @@
-use layer3_adapter::runtime_ledger_retirement::{
-    ledger_retired_agent_key, ledger_retired_worktree_key,
-};
-use sha2::{Digest, Sha256};
-
 use super::invalid;
 use crate::config::RuntimeConfig;
 use crate::failure::Result;
 use crate::mutation_authority::Record as Authority;
 use crate::mutation_journal::{Operation, Record as Journal, Subject};
+use cma_runtime_wire::runtime_ledger_retirement::{
+    ledger_retired_agent_key, ledger_retired_worktree_key,
+};
+use sha2::{Digest, Sha256};
 
 #[derive(Clone)]
 pub(crate) struct SourceRecord {

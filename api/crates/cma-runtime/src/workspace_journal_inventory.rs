@@ -1,16 +1,15 @@
 //! Validate offline journal entries and corroborate ownership of retired trash.
-use sha2::{Digest, Sha256};
-use std::fs;
-use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
-
 use crate::fs_durability;
 use crate::workspace_removal_intent::{read_cleanup, save_cleanup};
 use crate::workspace_removal_paths::{
     qualified_trash_operation, trash_identity_error as unsafe_path, trash_io_error as io_error,
     trash_root, validate_tree,
 };
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use super::validation::LegacyTrash;
 use super::{corrupt, io, validate_stored, Record, MAX_JOURNAL_BYTES};
@@ -427,7 +426,7 @@ mod tests {
     fn trash_recovers_settled_historical_workspace_sources() {
         use crate::workspace_journal::{begin, Begin, LegacyTrash};
         use crate::workspace_removal_paths::trash_destination;
-        use layer3_adapter::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
+        use cma_runtime_wire::workspace::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
 
         let fixture = crate::workspace_source::tests::RecoveryFixture::unstarted();
         let config = &fixture.config;

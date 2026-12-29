@@ -1,7 +1,7 @@
+use cma_runtime_wire::home_snapshot_export::HomeSnapshotConversationIdentity;
 use layer3_adapter::{
-    HomeSnapshotConversationIdentity, HomeSnapshotObservation, HomeSnapshotReceipt,
-    HomeSnapshotRequest, HomeVolumeAttachment, HomeVolumePolicy, HomeVolumeReceipt,
-    HomeVolumeRequest,
+    HomeSnapshotObservation, HomeSnapshotReceipt, HomeSnapshotRequest, HomeVolumeAttachment,
+    HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeRequest,
 };
 use sha2::{Digest, Sha256};
 

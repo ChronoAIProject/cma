@@ -105,7 +105,7 @@ impl RuntimeConfig {
         let home_identity = process_env.get("CHRONO_RUNTIME_HOME_IDENTITY").cloned();
         if home_identity
             .as_ref()
-            .is_some_and(|value| !layer3_adapter::valid_home_identity(value))
+            .is_some_and(|value| !cma_runtime_wire::runtime_status::valid_home_identity(value))
         {
             return Err("CHRONO_RUNTIME_HOME_IDENTITY must be a canonical home fingerprint".into());
         }

@@ -909,11 +909,15 @@ async fn preparation_attempts_survive_restart_and_exhaust_before_any_exchange() 
     else {
         panic!("new operation")
     };
-    for attempt in 1..=layer3_adapter::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS {
+    for attempt in
+        1..=cma_runtime_wire::agent_skill_install::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS
+    {
         let error = install(&config.clone(), &reqwest::Client::new(), &request)
             .await
             .unwrap_err();
-        if attempt < layer3_adapter::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS {
+        if attempt
+            < cma_runtime_wire::agent_skill_install::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS
+        {
             assert!(error.retryable);
         } else {
             assert_eq!(error.code, "agent_skill_upgrade_preparation_exhausted");
@@ -1025,7 +1029,8 @@ async fn legacy_proof_without_retention_policy_never_deletes_unclassified_old_co
 async fn missing_proof_after_publication_cannot_turn_the_spent_preparation_budget_into_failure() {
     let (config, request) = fixture(true).await;
     let evidence = proof_path(&config, &request).unwrap();
-    for _ in 1..layer3_adapter::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS {
+    for _ in 1..cma_runtime_wire::agent_skill_install::MAX_AGENT_SKILL_UPGRADE_PREPARATION_ATTEMPTS
+    {
         preparation::begin(&evidence, &request).unwrap();
     }
     FAULTS

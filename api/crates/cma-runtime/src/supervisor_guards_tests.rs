@@ -2,10 +2,10 @@ use super::*;
 use crate::mutation_ledger::{Descendants, MutationLifetime, MutationScope};
 use crate::supervisor::indexed_tests::fixture::retained_config;
 use crate::writer_fence::SupervisorBoundary;
+use cma_runtime_wire::wire::v4::MutationRefusal;
 use layer3_adapter::owner_protocol::{
     OwnerConfirmation, TransportOwner, OWNER_PROTOCOL_VERSION, RECEIVER_LEASE_MS,
 };
-use layer3_adapter::wire::v4::MutationRefusal;
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
     Arc,
@@ -228,7 +228,7 @@ async fn superseded_unconfirmed_slot_seals_and_kills_without_blocking_takeover_c
     use crate::bridge::Bridge;
     use crate::supervisor::agent::slot_v4::{SlotCustody, SlotProcess};
     use crate::writer_process::slot_process_group::SlotProcessGroup;
-    use layer3_adapter::{AgentLaunch, AgentSlot};
+    use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
     use std::collections::BTreeMap;
 
     let root = std::env::temp_dir()

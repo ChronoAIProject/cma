@@ -456,7 +456,7 @@ pub(super) async fn bootstrap(
     });
     let response = router
         .oneshot(
-            Request::post(layer3_adapter::wire::v4::BOOTSTRAP_RUNTIME_PATH)
+            Request::post(cma_runtime_wire::wire::v4::BOOTSTRAP_RUNTIME_PATH)
                 .header("content-type", "application/json")
                 .header("x-cma-runtime-token", token)
                 .body(Body::from(serde_json::to_vec(&request).unwrap()))

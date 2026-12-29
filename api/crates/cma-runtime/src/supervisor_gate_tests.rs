@@ -1,15 +1,13 @@
+use crate::mutation_ledger::{Descendants, Mutation, MutationLifetime, MutationScope};
+use crate::supervisor::indexed_tests::fixture::retained_config;
+use crate::supervisor::{MutationExecutor, Supervisor};
+use crate::writer_fence::SupervisorBoundary;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
     Arc, Mutex as StdMutex,
 };
 use std::time::Duration;
-
 use tokio::sync::{Barrier, Notify};
-
-use crate::mutation_ledger::{Descendants, Mutation, MutationLifetime, MutationScope};
-use crate::supervisor::indexed_tests::fixture::retained_config;
-use crate::supervisor::{MutationExecutor, Supervisor};
-use crate::writer_fence::SupervisorBoundary;
 
 fn slot_mutation(slot: &str, action: &'static str, op_char: char, fence: u64) -> Mutation {
     Mutation {
@@ -482,10 +480,11 @@ async fn stop_agent_action_waits_for_in_flight_distinct_slot_open() {
 #[tokio::test]
 async fn restart_prior_boot_absence_scan_waits_for_worktree_gate_holder() {
     use crate::supervisor::agent::receipts::{DirectoryIdentity, SlotBinding, SlotWriter};
+    use cma_runtime_wire::agent::AgentSlot;
+    use cma_runtime_wire::ConversationId;
     use layer3_adapter::wire::v4::{
         AgentProcessPlan, PreparedAgentResources, ReopenAgent, RestartAgentPayload, WorktreeTarget,
     };
-    use layer3_adapter::{AgentSlot, ConversationId};
     use std::collections::BTreeMap;
 
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
@@ -632,8 +631,8 @@ async fn concurrent_same_worktree_target_publish_leaves_no_loser_stage_or_regist
         slot_registration, worktree_stage, DirectoryIdentity, SlotBinding,
     };
     use crate::supervisor::agent_validation::inspect_staged_worktree;
+    use cma_runtime_wire::agent::AgentSlot;
     use layer3_adapter::wire::v4::{AgentResourcePlan, PreparedAgentResources, WorktreeTarget};
-    use layer3_adapter::AgentSlot;
 
     let root = std::env::temp_dir()
         .canonicalize()
@@ -931,7 +930,7 @@ async fn concurrent_same_worktree_target_publish_leaves_no_loser_stage_or_regist
 
 async fn stage_gate_test_binding(
     config: &crate::config::RuntimeConfig,
-    target: &layer3_adapter::wire::v4::WorktreeTarget,
+    target: &cma_runtime_wire::wire::v4::WorktreeTarget,
     slot_name: &str,
     op: &str,
 ) -> (
@@ -945,7 +944,7 @@ async fn stage_gate_test_binding(
 async fn stage_gate_test_binding_for_workspace(
     config: &crate::config::RuntimeConfig,
     workspace_id: &str,
-    target: &layer3_adapter::wire::v4::WorktreeTarget,
+    target: &cma_runtime_wire::wire::v4::WorktreeTarget,
     slot_name: &str,
     op: &str,
 ) -> (
@@ -957,8 +956,8 @@ async fn stage_gate_test_binding_for_workspace(
         slot_registration, worktree_stage, DirectoryIdentity, SlotBinding,
     };
     use crate::supervisor::agent_validation::inspect_staged_worktree;
-    use layer3_adapter::wire::v4::PreparedAgentResources;
-    use layer3_adapter::AgentSlot;
+    use cma_runtime_wire::agent::AgentSlot;
+    use cma_runtime_wire::wire::v4::PreparedAgentResources;
 
     let published = crate::worktree::expected_path(&config.home, &target.workspace, &target.name);
     let stage = worktree_stage(&config.home, op).unwrap();
@@ -1031,7 +1030,6 @@ fn gate_test_slot_branches(repo: &std::path::Path, target_name: &str) -> Vec<Str
 #[tokio::test]
 async fn conflict_cleanup_keeps_slot_record_until_branch_deletion_and_resumes_on_replay() {
     use crate::supervisor::agent::receipts::SlotBinding;
-    use layer3_adapter::wire::v4::WorktreeTarget;
 
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
         "cma-gate-conflict-branch-retry-{}",
@@ -1167,7 +1165,6 @@ async fn startup_recovery_resumes_conflict_cleanup_after_either_trash_move() {
     use crate::supervisor::agent::receipts::SlotBinding;
     use crate::supervisor::indexed_tests::fixture::restart_after_ledger_release;
     use crate::workspace_source::trash::{atomic_move_to_trash, OwnedPath};
-    use layer3_adapter::wire::v4::WorktreeTarget;
 
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!(
         "cma-gate-conflict-startup-recovery-{}",
@@ -1298,11 +1295,11 @@ async fn startup_recovery_defers_locked_conflict_branch_without_blocking_boot_or
         restart_after_ledger_release, test_credential,
     };
     use crate::supervisor::mutation_fingerprint;
+    use cma_runtime_wire::agent::AgentSlot;
     use layer3_adapter::wire::v4::{
         AgentProcessPlan, AgentResourcePlan, OpenAgentCompletePayload, WorktreeTarget,
     };
     use layer3_adapter::wire::{RequestFrame, ResponseFrame};
-    use layer3_adapter::AgentSlot;
     use std::collections::BTreeMap;
 
     let root = std::env::temp_dir().canonicalize().unwrap().join(format!(

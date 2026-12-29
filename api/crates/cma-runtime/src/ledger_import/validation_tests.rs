@@ -1,7 +1,8 @@
 use super::*;
 use crate::mutation_authority::Record as Authority;
 use crate::mutation_journal::{Operation, Record, Status};
-use layer3_adapter::{AgentCloseRequest, AgentSlot, WorktreeRef, WorktreeRequest};
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentSlot};
+use cma_runtime_wire::workspace::{WorktreeRef, WorktreeRequest};
 
 pub(super) fn fixture() -> Fixture {
     let mut fixture = Fixture::new();

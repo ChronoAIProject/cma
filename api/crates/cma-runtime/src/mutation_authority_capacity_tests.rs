@@ -1,5 +1,5 @@
 use super::*;
-use layer3_adapter::{WorktreeRef, WorktreeRequest};
+use cma_runtime_wire::workspace::{WorktreeRef, WorktreeRequest};
 
 fn config(name: &str) -> RuntimeConfig {
     let config = RuntimeConfig::for_test(std::env::temp_dir().join(format!(

@@ -4,7 +4,8 @@ use axum::body::Body;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::IntoResponse as _;
 use axum::routing::any;
-use layer3_adapter::{wire::v4::CredentialPlan, RuntimeCredential};
+use cma_runtime_wire::runtime::RuntimeCredential;
+use layer3_adapter::wire::v4::CredentialPlan;
 use tokio::sync::mpsc;
 
 use super::*;
@@ -233,11 +234,11 @@ async fn proxy_preserves_requests_rotates_custody_and_refuses_foreign_hosts() {
     let exact = CredentialPlan {
         value: "exact-route-fixture-key".into(),
         custody_generation: Some(3),
-        github_route: Some(layer3_adapter::GithubCredentialRoute {
+        github_route: Some(cma_runtime_wire::runtime::GithubCredentialRoute {
             service_id: "repository-connection".into(),
             catalog_id: "github-catalog".into(),
             repository_scope: None,
-            other_services: vec![layer3_adapter::PlatformServiceRoute {
+            other_services: vec![cma_runtime_wire::runtime::PlatformServiceRoute {
                 service_id: "skill-connection".into(),
                 slug: "ornn-api".into(),
                 catalog_id: None,

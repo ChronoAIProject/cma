@@ -3,7 +3,7 @@
 mod collection;
 mod collection_artifacts;
 pub(crate) mod collection_probe;
-pub(crate) use layer3_adapter::LedgerCollectionArtifactReferenceV1 as CollectionReference;
+pub(crate) use cma_runtime_wire::runtime_ledger_collection_artifact::LedgerCollectionArtifactReferenceV1 as CollectionReference;
 mod collection_completion;
 mod collection_receipt;
 mod collection_reference;
@@ -28,20 +28,18 @@ pub(crate) use probe::run as probe;
 
 pub(crate) use record::{group_key, SourceRecord};
 
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-
-use layer3_adapter::runtime_ledger_retirement::{
-    ledger_retired_agent_key, ledger_retired_worktree_key,
-};
-use rusqlite::{params, OptionalExtension};
-use sha2::{Digest, Sha256};
-
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::ledger_storage::Storage;
 use crate::mutation_journal::Operation;
 use crate::mutation_ledger::{Mutation, MutationScope};
+use cma_runtime_wire::runtime_ledger_retirement::{
+    ledger_retired_agent_key, ledger_retired_worktree_key,
+};
+use rusqlite::{params, OptionalExtension};
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub(crate) struct Archive {
     storage: Storage,

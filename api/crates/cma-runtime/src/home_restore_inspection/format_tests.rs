@@ -62,9 +62,9 @@ fn absent_binding_and_pending_install_are_findings_without_recovery() {
     let fixture = Fixture::new();
     fixture.install(true);
     let operation = crate::mutation_journal::Operation::remove_agent_home(
-        &layer3_adapter::AgentHomeRemoveRequest::new(
+        &cma_runtime_wire::agent::AgentHomeRemoveRequest::new(
             "agent:pending:home:remove:v1",
-            layer3_adapter::AgentSlot::new("pending"),
+            cma_runtime_wire::agent::AgentSlot::new("pending"),
         ),
     );
     let started = crate::mutation_journal::Record::started(&fixture.config, &operation).unwrap();
@@ -278,16 +278,17 @@ async fn real_unfinished_retirement_stays_unassessed_and_byte_identical() {
     )
     .await
     .unwrap();
-    let operation = Operation::remove_agent_home(&layer3_adapter::AgentHomeRemoveRequest::new(
-        "agent:retired:home:remove:v1",
-        layer3_adapter::AgentSlot::new("retired"),
-    ));
+    let operation =
+        Operation::remove_agent_home(&cma_runtime_wire::agent::AgentHomeRemoveRequest::new(
+            "agent:retired:home:remove:v1",
+            cma_runtime_wire::agent::AgentSlot::new("retired"),
+        ));
     let journal = Record::started(&fixture.config, &operation)
         .unwrap()
         .completed(&crate::mutation_journal::HistoricalAgentRemoval {
             operation_id: operation.operation_id.clone(),
             request_sha256: operation.request_sha256.clone(),
-            agent_id: layer3_adapter::AgentSlot::new("retired"),
+            agent_id: cma_runtime_wire::agent::AgentSlot::new("retired"),
         })
         .unwrap();
     let authority = crate::mutation_authority::Record::new(&fixture.config, 4, &operation);

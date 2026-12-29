@@ -1,10 +1,8 @@
-use std::collections::BTreeMap;
-
-use layer3_adapter::AgentProcessAction::{Close, Open};
-use layer3_adapter::{AgentCloseRequest, AgentSlot};
-
 use super::{Operation, Record, Status, Subject};
 use crate::failure::{Result, RuntimeError};
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentSlot};
+use cma_runtime_wire::agent_process_identity::AgentProcessAction::{Close, Open};
+use std::collections::BTreeMap;
 
 pub(super) fn validate_records(records: &[Record]) -> Result<()> {
     let numbered = records

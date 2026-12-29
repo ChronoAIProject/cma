@@ -34,7 +34,7 @@ async fn rejected_checkout_retains_git_and_allows_a_numbered_successor() {
     assert!(!fixture.config.agent_home(SLOT).exists());
     assert!(fixture.supervisor.bridge(SLOT).await.is_none());
 
-    use layer3_adapter::wire::v4::PURGE_AGENT_SLOT_PATH;
+    use cma_runtime_wire::wire::v4::PURGE_AGENT_SLOT_PATH;
     let path = PURGE_AGENT_SLOT_PATH.replace("{slot}", SLOT);
     let purge = fixture.request(
         2,

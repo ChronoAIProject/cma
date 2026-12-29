@@ -1,7 +1,7 @@
 use super::*;
 use crate::mutation_journal::HistoricalAgentRemoval;
 use crate::mutation_journal::{self as journal, Begin};
-use layer3_adapter::{AgentCloseRequest, AgentSlot};
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentSlot};
 use std::path::{Path, PathBuf};
 
 fn retained(home: PathBuf) -> RuntimeConfig {

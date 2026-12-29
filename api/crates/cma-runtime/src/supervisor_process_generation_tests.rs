@@ -82,7 +82,7 @@ async fn post_start_ledger_corruption_fences_v4_mutations() {
     let workspace = WorkspacePlan {
         workspace_id: "workspace-blocked".into(),
         name: "must-not-prepare".into(),
-        source: layer3_adapter::WorkspaceSource::Init,
+        source: cma_runtime_wire::workspace::WorkspaceSource::Init,
         clone_depth: 1,
         repository_connection_id: None,
     };
@@ -99,7 +99,7 @@ async fn post_start_ledger_corruption_fences_v4_mutations() {
         BootstrapRuntimePayload {
             rt_op_id: "a".repeat(64),
             credential: CredentialPlan {
-                value: layer3_adapter::RuntimeCredential::new("fixture"),
+                value: cma_runtime_wire::runtime::RuntimeCredential::new("fixture"),
                 custody_generation: Some(1),
                 github_route: None,
             },
@@ -364,8 +364,8 @@ async fn v4_slot_open_refuses_changed_pinned_git_registration_before_launch() {
 #[tokio::test]
 async fn v4_slot_rejects_noncanonical_nested_resources_and_preserves_live_writer() {
     use crate::supervisor::agent::receipts::SlotBinding;
+    use cma_runtime_wire::agent::AgentSlot;
     use layer3_adapter::wire::v4::{ControlRequest, StopAgentPayload, OPEN_AGENT_COMPLETE_PATH};
-    use layer3_adapter::AgentSlot;
 
     let fixture = Supervisor::slot_fixture().await;
     fixture.opened().await;
@@ -384,15 +384,15 @@ async fn v4_slot_rejects_noncanonical_nested_resources_and_preserves_live_writer
     let sibling = fixture.supervisor.bridge("agent-other").await.unwrap();
     let valid = binding.resources.clone().unwrap();
     for (index, changed) in [
-        layer3_adapter::wire::v4::PreparedAgentResources {
+        cma_runtime_wire::wire::v4::PreparedAgentResources {
             agent_id: AgentSlot::new("agent-other"),
             ..valid.clone()
         },
-        layer3_adapter::wire::v4::PreparedAgentResources {
+        cma_runtime_wire::wire::v4::PreparedAgentResources {
             home: valid.home.to_owned() + "-foreign",
             ..valid.clone()
         },
-        layer3_adapter::wire::v4::PreparedAgentResources {
+        cma_runtime_wire::wire::v4::PreparedAgentResources {
             worktree_path: valid.worktree_path.to_owned() + "-foreign",
             ..valid.clone()
         },

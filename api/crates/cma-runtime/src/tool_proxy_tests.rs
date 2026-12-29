@@ -1,5 +1,6 @@
 use axum::http::HeaderMap;
-use layer3_adapter::{wire::v4::CredentialPlan, RuntimeCredential};
+use cma_runtime_wire::runtime::RuntimeCredential;
+use layer3_adapter::wire::v4::CredentialPlan;
 use tokio::{sync::mpsc, task::JoinHandle};
 
 use super::*;

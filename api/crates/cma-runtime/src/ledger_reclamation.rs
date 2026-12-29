@@ -1,10 +1,10 @@
 //! Validated bounded collection evidence, not writer or maintenance authority.
 //! Original artifacts stay byte-exact; holding them here is not persistence.
-use layer3_adapter::runtime_ledger_collection::{
+use cma_runtime_wire::runtime_ledger_collection::{
     CollectionObservation, CollectionRequest, LedgerCandidatePageV1, LedgerGroupDecisionV1,
     MAX_COLLECTION_OBSERVATION_BYTES, MAX_COLLECTION_REQUEST_BYTES,
 };
-use layer3_adapter::runtime_ledger_maintenance::{LedgerBindingV1, LedgerSourceFormatV1};
+use cma_runtime_wire::runtime_ledger_maintenance::{LedgerBindingV1, LedgerSourceFormatV1};
 use sha2::{Digest, Sha256};
 
 use crate::config::RuntimeConfig;

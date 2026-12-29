@@ -1,15 +1,13 @@
+use crate::config::RuntimeConfig;
+use crate::failure::{Result, RuntimeError};
+use crate::{fs_durability, git::GitRunner, paths, workspace_source};
+use cma_runtime_wire::workspace::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
+use futures_util::StreamExt;
+use sha2::{Digest, Sha256};
 use std::io::{Cursor, Read};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::time::Duration;
-
-use futures_util::StreamExt;
-use layer3_adapter::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
-use sha2::{Digest, Sha256};
-
-use crate::config::RuntimeConfig;
-use crate::failure::{Result, RuntimeError};
-use crate::{fs_durability, git::GitRunner, paths, workspace_source};
 
 mod error_diagnostics;
 use error_diagnostics::{read_hint, ResponseHint};
@@ -139,7 +137,7 @@ async fn prepare_source(
                     "original source commit differs from the public snapshot",
                 ));
             }
-            let archive = layer3_adapter::public_repository_archive_url(url, commit)
+            let archive = cma_runtime_wire::workspace::public_repository_archive_url(url, commit)
                 .ok_or_else(|| invalid("invalid public repository snapshot"))?;
             let client = reqwest::Client::builder()
                 .no_proxy()

@@ -6,8 +6,10 @@ use axum::extract::{
 };
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use cma_runtime_wire::agent::AgentSlot;
+use cma_runtime_wire::ConversationId;
 use futures_util::{SinkExt as _, StreamExt as _};
-use layer3_adapter::{agent_capacity_recovery::RetainedOutputBoundary, AgentSlot, ConversationId};
+use layer3_adapter::agent_capacity_recovery::RetainedOutputBoundary;
 use serde::Serialize;
 use uuid::Uuid;
 

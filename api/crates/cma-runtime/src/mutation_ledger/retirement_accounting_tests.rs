@@ -1,7 +1,7 @@
 use super::tests::{finish, inventory};
 use super::*;
 use crate::mutation_ledger::{lifecycle_tests::lifecycle, tests::Fixture};
-use layer3_adapter::{AgentCloseRequest, AgentSlot};
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentSlot};
 
 async fn mutate(ledger: &Ledger, sql: String) {
     ledger

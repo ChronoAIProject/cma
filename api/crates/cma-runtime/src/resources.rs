@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::time::Instant;
 
-use layer3_adapter::ResourceReading;
+use cma_runtime_wire::runtime_status::ResourceReading;
 use serde::Serialize;
 
 pub(crate) struct Roots {

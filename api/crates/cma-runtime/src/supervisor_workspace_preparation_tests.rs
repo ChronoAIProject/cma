@@ -1,9 +1,8 @@
-use std::path::PathBuf;
-use std::time::Duration;
-
 use super::{status, Fixture, Supervisor, SupervisorBoundary};
 use crate::workspace_journal::{self, Begin};
-use layer3_adapter::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
+use cma_runtime_wire::workspace::{WorkspaceReceipt, WorkspaceRequest, WorkspaceSource};
+use std::path::PathBuf;
+use std::time::Duration;
 
 impl Supervisor {
     pub(crate) async fn restart_after_writer_release(
@@ -444,7 +443,7 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
     assert!(config.home.join("project").is_dir());
     let gate = super::super::workspace_effects::pause_at_stop(
         &config.home,
-        layer3_adapter::AgentSlot::new("owned-live"),
+        cma_runtime_wire::agent::AgentSlot::new("owned-live"),
     );
     let removal = post(
         REMOVE_WORKSPACE_PATH,

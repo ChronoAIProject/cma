@@ -1,7 +1,6 @@
-use layer3_adapter::{WorkspaceRequest, WorkspaceSource};
-use std::sync::atomic::{AtomicU64, Ordering};
-
 use super::*;
+use cma_runtime_wire::workspace::{WorkspaceRequest, WorkspaceSource};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 fn root() -> PathBuf {
     static NEXT: AtomicU64 = AtomicU64::new(0);

@@ -2,11 +2,13 @@
 use super::*;
 use crate::install::InstallIntent;
 use crate::mutation_journal::Operation;
-use layer3_adapter::wire::FencedRequest;
-use layer3_adapter::{
-    AgentCloseRequest, AgentSlot, HomeFile, RuntimeCredential, WorkspaceRequest, WorkspaceSource,
-    WorktreeRef, WorktreeRequest,
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentSlot, HomeFile};
+use cma_runtime_wire::runtime::RuntimeCredential;
+use cma_runtime_wire::workspace::{
+    WorkspaceRequest, WorkspaceSource, WorktreeRef, WorktreeRequest,
 };
+use layer3_adapter::wire::FencedRequest;
+
 #[path = "supervisor_indexed_fixture.rs"]
 pub(super) mod fixture;
 use crate::mutation_ledger::Ledger;
@@ -104,7 +106,7 @@ async fn indexed_stop_recovers_in_current_boot_and_refuses_stale_boot_replay() {
     let bridge = supervisor.bridge(SLOT).await.unwrap();
     assert!(!bridge.is_ended());
 
-    let request = layer3_adapter::wire::v4::StopAgentPayload {
+    let request = cma_runtime_wire::wire::v4::StopAgentPayload {
         rt_op_id: id(13),
         slot: AgentSlot::new(SLOT),
     };

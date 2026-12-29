@@ -1,11 +1,5 @@
 //! Create-only synthetic qualification of original-byte retention and cold
 //! completion. It supplies no real-home exclusion or activation authority.
-use std::path::Path;
-
-use layer3_adapter::runtime_ledger_collection::CollectionGroup;
-use layer3_adapter::{AgentHomeRemoveRequest, AgentSlot};
-use sha2::{Digest, Sha256};
-
 use super::{
     invalid, Archive, BoundedReceiptReference, GroupProof, PreparedBoundedReceipt, Version,
 };
@@ -14,6 +8,10 @@ use crate::mutation_ledger::{
     Descendants, Ledger, Mutation, MutationEntry, MutationLifetime, MutationOutcome, MutationScope,
 };
 use crate::{config::RuntimeConfig, failure::Result, ledger_reclamation::CollectionEvidence};
+use cma_runtime_wire::agent::{AgentHomeRemoveRequest, AgentSlot};
+use cma_runtime_wire::runtime_ledger_collection::CollectionGroup;
+use sha2::{Digest, Sha256};
+use std::path::Path;
 
 pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
     let id = uuid::Uuid::new_v4().to_string();
@@ -187,7 +185,7 @@ pub(super) async fn run(path: &Path, config: &RuntimeConfig) -> Result<()> {
 }
 
 async fn qualify_bounded(path: &Path, config: &RuntimeConfig) -> Result<()> {
-    use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
+    use cma_runtime_wire::wire::v4::PurgeAgentSlotReceipt;
 
     let archive_id = uuid::Uuid::new_v4().to_string();
     let source = Ledger::open(path.with_extension("source"), config.clone(), true, 16_384).await?;

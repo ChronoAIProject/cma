@@ -1,9 +1,10 @@
-use layer3_adapter::{
+use super::*;
+use cma_runtime_wire::agent::{
     AgentCloseRequest, AgentHomePlan, AgentHomeRemoveRequest, AgentLaunch, AgentSlot, HomeFile,
+};
+use cma_runtime_wire::workspace::{
     WorktreeReceipt, WorktreeRef, WorktreeRemoveReceipt, WorktreeRequest,
 };
-
-use super::*;
 
 #[path = "mutation_journal_durability_tests.rs"]
 pub(super) mod durability;

@@ -53,7 +53,7 @@ async fn github_writes_expose_the_upstream_decision_and_do_not_retry_a_lost_resp
         .install(&CredentialPlan {
             value: "github-write-fixture-key".into(),
             custody_generation: Some(1),
-            github_route: Some(layer3_adapter::GithubCredentialRoute {
+            github_route: Some(cma_runtime_wire::runtime::GithubCredentialRoute {
                 service_id: "repository-connection".into(),
                 catalog_id: "github-catalog".into(),
                 repository_scope: None,

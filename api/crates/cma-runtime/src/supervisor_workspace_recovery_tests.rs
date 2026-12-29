@@ -485,8 +485,11 @@ fn workspace_historical_removal_uses_the_inspected_location() {
         fs::create_dir_all(path.join(".git/info")).unwrap();
         fs::write(path.join(".git/info/cma-workspace-id"), "foreign").unwrap();
         fs::write(path.join("retained"), b"exact checkout").unwrap();
-        let request =
-            layer3_adapter::WorkspaceRemoveRequest::new("remove-operation", "original", "notes");
+        let request = cma_runtime_wire::workspace::WorkspaceRemoveRequest::new(
+            "remove-operation",
+            "original",
+            "notes",
+        );
         assert!(crate::workspace_source::remove(&home, &request).is_err());
         assert_eq!(fs::read(path.join("retained")).unwrap(), b"exact checkout");
         fs::write(path.join(".git/info/cma-workspace-id"), "original").unwrap();

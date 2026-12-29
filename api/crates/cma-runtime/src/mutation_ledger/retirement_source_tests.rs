@@ -270,7 +270,8 @@ async fn bounded_retirement_evidence_binds_archive_bytes_after_receipt_eviction(
     use crate::mutation_ledger::{
         ring_tests::mutation, MutationLifetime, MutationOutcome, MutationScope,
     };
-    use layer3_adapter::{wire::v4::PurgeAgentSlotReceipt, AgentSlot};
+    use cma_runtime_wire::agent::AgentSlot;
+    use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
 
     let fixture = Fixture::new();
     let ledger = fixture.open(true).await;

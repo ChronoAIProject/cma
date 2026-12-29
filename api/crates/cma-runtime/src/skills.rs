@@ -2,8 +2,8 @@ use std::io::Cursor;
 use std::net::IpAddr;
 use std::path::Path;
 
+use cma_runtime_wire::agent::AgentSkill;
 use futures_util::StreamExt as _;
-use layer3_adapter::AgentSkill;
 use sha2::{Digest, Sha256};
 
 use crate::command::hex;

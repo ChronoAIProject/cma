@@ -66,7 +66,7 @@ impl Host for LiveHost {
         // pinned supervisor binary path first so translated self-relays go
         // through full executable-map verification instead of matching the
         // translator path directly.
-        let default_program = Path::new(layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM);
+        let default_program = Path::new(cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM);
         let path = match std::fs::canonicalize(default_program) {
             Ok(path) => path,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -163,12 +163,12 @@ fn observe(
     let (native, translated_prefix, expected, interpreter) = if let Some(matched) = self_match {
         matched
     } else {
-        let python_native = layer3_adapter::runtime_control_relay::matches_command_line(&command);
+        let python_native = cma_runtime_wire::runtime_control_relay::matches_command_line(&command);
         let python_translated = translated_command(&command);
         if !python_native && python_translated.is_none() {
             return Ok(Observed::Writer);
         }
-        let expected = std::fs::canonicalize(layer3_adapter::runtime_control_relay::PROGRAM)
+        let expected = std::fs::canonicalize(cma_runtime_wire::runtime_control_relay::PROGRAM)
             .map_err(|error| format!("inspect pinned control relay interpreter: {error}"))?;
         let pinned = std::fs::metadata(&expected)
             .map_err(|error| format!("inspect pinned control relay interpreter: {error}"))?;
@@ -252,7 +252,7 @@ fn check_vanished<T>(
 fn translated_command(command: &[u8]) -> Option<&[u8]> {
     let end = command.iter().position(|byte| *byte == 0)?;
     let (translator, rest) = (&command[..end], &command[end + 1..]);
-    (!translator.is_empty() && layer3_adapter::runtime_control_relay::matches_command_line(rest))
+    (!translator.is_empty() && cma_runtime_wire::runtime_control_relay::matches_command_line(rest))
         .then_some(translator)
 }
 
@@ -264,7 +264,9 @@ fn matches_self_relay_command_line(bytes: &[u8], expected_exe: &[u8]) -> bool {
     let Some(argv0) = parts.next() else {
         return false;
     };
-    if argv0 != layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM.as_bytes() && argv0 != expected_exe {
+    if argv0 != cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM.as_bytes()
+        && argv0 != expected_exe
+    {
         return false;
     }
     if parts.next() != Some(b"--relay".as_slice()) {

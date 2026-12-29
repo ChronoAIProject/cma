@@ -5,11 +5,12 @@ use crate::{
     failure::{Result, RuntimeError},
 };
 use base64::Engine as _;
-use layer3_adapter::{
+use cma_runtime_wire::agent_filesystem::{
     AgentFileDeleteReceipt, AgentFileDeleteRequest, AgentFileEntry, AgentFileKind,
-    AgentFileListReceipt, AgentFileListRequest, AgentFileReadReceipt, AgentFileReadRequest,
-    AgentFileWriteReceipt, AgentFileWriteRequest, MAX_AGENT_FILE_BYTES, MAX_AGENT_FILE_ENTRIES,
+    AgentFileListReceipt, AgentFileListRequest, AgentFileReadRequest, AgentFileWriteReceipt,
+    MAX_AGENT_FILE_BYTES, MAX_AGENT_FILE_ENTRIES,
 };
+use layer3_adapter::{AgentFileReadReceipt, AgentFileWriteRequest};
 use sha2::{Digest as _, Sha256};
 use std::{
     fs::{File, OpenOptions},
@@ -400,7 +401,7 @@ pub(crate) fn check_scope(
         .into_iter()
         .chain(provider_paths.iter().map(String::as_str))
     {
-        if !layer3_adapter::valid_agent_file_path(protected)
+        if !cma_runtime_wire::agent_filesystem::valid_path(protected)
             || protected.is_empty()
             || path == protected
             || path.starts_with(&format!("{protected}/"))
@@ -464,7 +465,7 @@ fn root(config: &RuntimeConfig) -> Result<File> {
         .map_err(io_error)
 }
 fn identity(config: &RuntimeConfig, sandbox: &str, generation: u64, boot: &str) -> Result<()> {
-    if !layer3_adapter::valid_agent_filesystem_identity(sandbox, generation, boot)
+    if !cma_runtime_wire::agent_filesystem::valid_identity(sandbox, generation, boot)
         || config.sandbox_id != sandbox
         || config.generation != generation
     {

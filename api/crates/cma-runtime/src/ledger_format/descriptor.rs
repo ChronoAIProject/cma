@@ -39,7 +39,7 @@ impl FreshIntent {
                 if sealed.version != 1
                     || sealed.target.version != LIVE_VERSION
                     || sealed.target.predecessor.is_some()
-                    || !layer3_adapter::runtime_ledger_maintenance::valid_sha256(
+                    || !cma_runtime_wire::runtime_ledger_maintenance::valid_sha256(
                         &sealed.database_sha256,
                     )
                 {
@@ -109,7 +109,7 @@ impl ConversionIntent {
         Descriptor::decode(config, &intent.target.bytes()?)?;
         if intent.version != 1
             || intent.target.predecessor.is_none()
-            || !layer3_adapter::runtime_ledger_maintenance::valid_sha256(&intent.target_sha256)
+            || !cma_runtime_wire::runtime_ledger_maintenance::valid_sha256(&intent.target_sha256)
             || intent.bytes()? != bytes
         {
             return Err(hold_at("conversion.intent_version"));
@@ -173,7 +173,7 @@ impl Descriptor {
         if let Some(source) = &descriptor.predecessor {
             if descriptor.version != LIVE_VERSION
                 || !(descriptor.born..=config.generation).contains(&source.generation)
-                || !layer3_adapter::runtime_ledger_maintenance::valid_sha256(
+                || !cma_runtime_wire::runtime_ledger_maintenance::valid_sha256(
                     &source.database_sha256,
                 )
             {

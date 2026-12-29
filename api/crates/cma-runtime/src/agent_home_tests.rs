@@ -1,6 +1,5 @@
-use layer3_adapter::{AgentSlot, HomeFile, HomeSymlink};
-
 use super::*;
+use cma_runtime_wire::agent::{AgentSlot, HomeFile, HomeSymlink};
 
 pub(crate) async fn materialize(
     config: &RuntimeConfig,

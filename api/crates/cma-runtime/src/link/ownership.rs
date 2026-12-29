@@ -250,7 +250,7 @@ pub(super) enum MutationTarget {
     Sandbox,
     Credential,
     Workspace(String, String),
-    Slot(String, Option<layer3_adapter::wire::v4::WorktreeTarget>),
+    Slot(String, Option<cma_runtime_wire::wire::v4::WorktreeTarget>),
     Reopen(String, String),
 }
 
@@ -265,7 +265,7 @@ impl MutationTarget {
     pub(super) fn resolve(
         self,
         supervisor: &Supervisor,
-        provenance: &layer3_adapter::wire::v4::MutationProvenance,
+        provenance: &cma_runtime_wire::wire::v4::MutationProvenance,
     ) -> crate::failure::Result<ResolvedMutationTarget> {
         use crate::mutation_ledger::MutationScope;
 

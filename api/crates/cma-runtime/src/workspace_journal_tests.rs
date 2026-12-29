@@ -1,10 +1,9 @@
-use layer3_adapter::{
+use super::*;
+use crate::config::RuntimeConfig;
+use cma_runtime_wire::workspace::{
     WorkspaceReceipt, WorkspaceRemoveReceipt, WorkspaceRemoveRequest, WorkspaceRequest,
     WorkspaceSource,
 };
-
-use super::*;
-use crate::config::RuntimeConfig;
 
 fn config(name: &str) -> RuntimeConfig {
     let home = std::env::temp_dir().join(format!(

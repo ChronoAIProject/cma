@@ -1,6 +1,6 @@
 use super::*;
 use crate::mutation_journal::{Operation, Subject};
-use layer3_adapter::AgentSlot;
+use cma_runtime_wire::agent::AgentSlot;
 use std::path::PathBuf;
 
 static FAIL: std::sync::Mutex<std::collections::BTreeMap<PathBuf, String>> =

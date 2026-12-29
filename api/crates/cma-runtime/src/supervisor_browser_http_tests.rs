@@ -2,12 +2,12 @@ use super::*;
 use crate::supervisor::indexed_tests::fixture::{
     commands, fenced_v4, receipt, retained_config, submit, test_credential, workspace_plan,
 };
+use cma_runtime_wire::agent::AgentSlot;
 use layer3_adapter::wire::v4::{
     AgentProcessPlan, AgentResourcePlan, BootstrapRuntimePayload, BootstrapRuntimeResponse,
     OpenAgentCompletePayload, OpenAgentCompleteResponse, WorktreeTarget, BOOTSTRAP_RUNTIME_PATH,
     OPEN_AGENT_COMPLETE_PATH,
 };
-use layer3_adapter::AgentSlot;
 use std::{collections::BTreeMap, time::Duration};
 
 #[tokio::test]

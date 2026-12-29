@@ -168,7 +168,8 @@ pub(super) async fn adopt_with_sandbox_ownership(
     fresh.authority_fence = 50;
     fresh.provenance.as_mut().unwrap().originating_fence = 50;
     fresh.request.rt_op_id = format!("{:064x}", 106);
-    fresh.request.credential.value = layer3_adapter::RuntimeCredential::new("fixture-successor");
+    fresh.request.credential.value =
+        cma_runtime_wire::runtime::RuntimeCredential::new("fixture-successor");
     fresh.request.credential.custody_generation = Some(3);
     for request in [
         higher_fence,

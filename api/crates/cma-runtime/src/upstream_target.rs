@@ -53,7 +53,7 @@ impl TargetBase {
     pub(crate) fn join_github(
         &self,
         uri: &Uri,
-        route: &layer3_adapter::GithubCredentialRoute,
+        route: &cma_runtime_wire::runtime::GithubCredentialRoute,
     ) -> Result<url::Url> {
         let prefix = self
             .base_path
@@ -69,7 +69,7 @@ impl TargetBase {
     pub(crate) fn join_selected_platform(
         &self,
         uri: &Uri,
-        route: &layer3_adapter::GithubCredentialRoute,
+        route: &cma_runtime_wire::runtime::GithubCredentialRoute,
     ) -> Result<url::Url> {
         if unsafe_path(uri.path()) {
             return self.join(uri);

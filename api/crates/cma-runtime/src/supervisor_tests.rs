@@ -4,9 +4,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use layer3_adapter::{wire::v4::CredentialPlan, RuntimeCredential};
+use cma_runtime_wire::agent::HomeFile;
+use cma_runtime_wire::runtime::RuntimeCredential;
+use layer3_adapter::wire::v4::CredentialPlan;
 #[cfg(target_os = "linux")]
-use layer3_adapter::{wire::v4::*, HomeFile};
+use layer3_adapter::wire::v4::*;
 
 use super::*;
 
@@ -84,10 +86,10 @@ fn bounded_install(
 ) -> InstallIntent {
     InstallIntent::from_plan(
         operation,
-        layer3_adapter::wire::v4::CommandPlan {
+        cma_runtime_wire::wire::v4::CommandPlan {
             commands,
             timeout_seconds,
-            total_timeout_seconds: layer3_adapter::DEFAULT_TOTAL_TIMEOUT_SECONDS,
+            total_timeout_seconds: cma_runtime_wire::runtime::DEFAULT_TOTAL_TIMEOUT_SECONDS,
             output_limit_bytes,
         },
     )

@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use crate::mutation_ledger::{
     Descendants, Mutation, MutationEntry, MutationLifetime, MutationOutcome, MutationScope,
 };
-use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
+use cma_runtime_wire::wire::v4::PurgeAgentSlotReceipt;
 
 fn purge(slot: &str, fence: u64) -> Mutation {
     Mutation {

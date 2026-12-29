@@ -1,23 +1,21 @@
-use std::collections::BTreeMap;
-use std::path::Path;
-
-use layer3_adapter::agent_capacity_recovery::{
-    CapacityRecoveryError, CapacityRecoveryNativeProof, CapacityRecoveryRequest,
-};
-use layer3_adapter::wire::v4::{
-    PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt, ReopenAgent,
-};
-use layer3_adapter::{AgentHomePlan, AgentSlot};
-
-use crate::agent_home::StagedHome;
-
 use super::agent::receipts::{invalid_slot_record, DirectoryIdentity, HomeAdoption, SlotBinding};
 use super::agent::slot_v4::finality;
 use super::agent_resources::{slot_home_plan, slot_workspace};
 use super::Supervisor;
+use crate::agent_home::StagedHome;
 use crate::failure::{Result, RuntimeError};
 use crate::mutation_ledger::{Fenced, MutationPermit, MutationScope};
 use crate::workspace_removal_paths::{self, Presence};
+use cma_runtime_wire::agent::{AgentHomePlan, AgentSlot};
+use cma_runtime_wire::agent_capacity_recovery::CapacityRecoveryError;
+use layer3_adapter::agent_capacity_recovery::{
+    CapacityRecoveryNativeProof, CapacityRecoveryRequest,
+};
+use layer3_adapter::wire::v4::{
+    PrepareAgentResourcesPayload, PrepareAgentResourcesReceipt, ReopenAgent,
+};
+use std::collections::BTreeMap;
+use std::path::Path;
 
 impl Supervisor {
     /// Prove prior writer absence before any sibling launches. Return binding
@@ -407,7 +405,7 @@ pub(in crate::supervisor) fn matches_retained_plan(
 mod tests {
     use super::*;
     use crate::mutation_ledger::{Descendants, Mutation, MutationLifetime};
-    use layer3_adapter::wire::v4::AgentProcessPlan;
+    use cma_runtime_wire::wire::v4::AgentProcessPlan;
 
     #[tokio::test]
     async fn batch_writer_preflight_retries_and_isolates_a_malformed_slot_in_either_order() {

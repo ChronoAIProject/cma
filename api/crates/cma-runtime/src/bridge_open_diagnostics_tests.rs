@@ -214,7 +214,7 @@ async fn resolved_load_allows_an_isolated_new_rejection_without_stderr_attributi
 
 #[cfg(unix)]
 fn start_subprocess(script: &str, replies: &[&[u8]]) -> crate::bridge::Bridge {
-    use layer3_adapter::{AgentLaunch, AgentSlot};
+    use cma_runtime_wire::agent::{AgentLaunch, AgentSlot};
     use std::collections::BTreeMap;
 
     let mut args = vec!["-c".into(), script.into(), "fixture".into()];

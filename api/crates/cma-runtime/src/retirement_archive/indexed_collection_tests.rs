@@ -1,7 +1,7 @@
 use super::*;
 use crate::ledger_reclamation::CollectionEvidence;
-use layer3_adapter::runtime_ledger_collection::CollectionGroup;
-use layer3_adapter::runtime_ledger_maintenance::LedgerBindingV1;
+use cma_runtime_wire::runtime_ledger_collection::CollectionGroup;
+use cma_runtime_wire::runtime_ledger_maintenance::LedgerBindingV1;
 
 async fn prepared(
     fixture: &Fixture,

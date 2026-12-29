@@ -1,6 +1,7 @@
 use super::*;
 use crate::mutation_journal::{HistoricalAgentHome, HistoricalAgentOpen, HistoricalAgentRemoval};
-use layer3_adapter::{AgentCloseRequest, AgentHomeRemoveRequest, AgentSlot, WorktreeReceipt};
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentHomeRemoveRequest, AgentSlot};
+use cma_runtime_wire::workspace::WorktreeReceipt;
 
 fn lifecycle(config: &RuntimeConfig, index: usize) -> Vec<(Operation, serde_json::Value)> {
     let agent = format!("a-{index}");
@@ -144,9 +145,9 @@ fn many_completed_agent_lifecycles_stop_new_work_without_losing_history() {
 fn historical_skill_reserves_parent_home_cleanup_and_tombstone_dominates() {
     let config = config("skill-parent");
     fill(&config, 1021);
-    let request = layer3_adapter::AgentSkillInstallRequest::new(
+    let request = cma_runtime_wire::agent_skill_install::AgentSkillInstallRequest::new(
         AgentSlot::new("skilled"),
-        layer3_adapter::AgentSkill {
+        cma_runtime_wire::agent::AgentSkill {
             id: "research".into(),
             name: None,
             version: Some("1.0".into()),

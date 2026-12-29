@@ -128,7 +128,7 @@ async fn indexed_owner_stop_refuses_stale_authority_after_successor_restart() {
 
 #[tokio::test]
 async fn confirmed_initial_open_purge_checks_correlation_and_replays() {
-    use layer3_adapter::wire::v4::PurgeAgentSlotPayload;
+    use cma_runtime_wire::wire::v4::PurgeAgentSlotPayload;
 
     let fixture = RuntimeFixture::new();
     let (supervisor, base) = fixture.provision().await;

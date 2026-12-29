@@ -48,10 +48,11 @@ async fn startup_preserves_started_home_cleanup_and_superseded_create_for_import
             agent_id: "old-home".into(),
         },
     };
-    let remove = Operation::remove_agent_home(&layer3_adapter::AgentHomeRemoveRequest::new(
-        "agent:old-home:home:remove:v1",
-        layer3_adapter::AgentSlot::new("old-home"),
-    ));
+    let remove =
+        Operation::remove_agent_home(&cma_runtime_wire::agent::AgentHomeRemoveRequest::new(
+            "agent:old-home:home:remove:v1",
+            cma_runtime_wire::agent::AgentSlot::new("old-home"),
+        ));
     let create_path = write_record(&config, &record(&config, &create));
     let remove_path = write_record(&config, &record(&config, &remove));
     let create_bytes = std::fs::read(&create_path).unwrap();
@@ -184,9 +185,9 @@ fn recovery_keeps_retained_home_and_active_generation_scopes_separate() {
     std::fs::create_dir_all(&config.home).unwrap();
     crate::persistent_home::initialize(&config).unwrap();
     fill(&config, MAX_JOURNAL_ENTRIES - 2);
-    let close = Operation::close_agent(&layer3_adapter::AgentCloseRequest::new(
+    let close = Operation::close_agent(&cma_runtime_wire::agent::AgentCloseRequest::new(
         "agent:process:close:v1",
-        layer3_adapter::AgentSlot::new("process"),
+        cma_runtime_wire::agent::AgentSlot::new("process"),
     ));
     let path = write_record(&config, &record(&config, &close));
     seed_authority(&config, u64::MAX, &close);

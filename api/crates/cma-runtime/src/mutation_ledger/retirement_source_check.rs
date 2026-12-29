@@ -1,6 +1,6 @@
 //! Compare a bounded archived selection with the exact current source columns.
 //! These observations are not a complete-group proof or a mutation permit.
-use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
+use cma_runtime_wire::wire::v4::PurgeAgentSlotReceipt;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

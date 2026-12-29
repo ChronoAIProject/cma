@@ -8,7 +8,7 @@ mod indexed_tests;
 mod transfer_tests;
 use crate::mutation_authority::Record as Authority;
 use crate::mutation_journal::Record as Journal;
-use layer3_adapter::{AgentHomeRemoveRequest, AgentSlot};
+use cma_runtime_wire::agent::{AgentHomeRemoveRequest, AgentSlot};
 
 struct Fixture {
     root: PathBuf,
@@ -175,7 +175,7 @@ async fn changed_resource_or_operation_identity_cannot_bypass_retirement() {
         .prepare(proof, move |index| Ok(records[index as usize].clone()))
         .await
         .unwrap();
-    let same_group = Operation::create_agent_home(&layer3_adapter::AgentHomePlan {
+    let same_group = Operation::create_agent_home(&cma_runtime_wire::agent::AgentHomePlan {
         operation_id: "agent:retired:home:create:v1".into(),
         request_sha256: "a".repeat(64),
         agent_id: AgentSlot::new("retired"),

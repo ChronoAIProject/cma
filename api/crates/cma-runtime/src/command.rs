@@ -4,8 +4,8 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
+use cma_runtime_wire::runtime::CommandReceipt;
 use futures_util::FutureExt as _;
-use layer3_adapter::CommandReceipt;
 use sha2::{Digest, Sha256};
 #[cfg(unix)]
 use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};

@@ -3,7 +3,7 @@ use axum::{
     response::{IntoResponse as _, Response},
     Json,
 };
-use layer3_adapter::GithubCredentialRoute;
+use cma_runtime_wire::runtime::GithubCredentialRoute;
 use serde_json::json;
 use sha2::{Digest as _, Sha256};
 use std::sync::atomic::{AtomicU64, Ordering};

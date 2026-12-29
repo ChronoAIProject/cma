@@ -3,7 +3,7 @@ use super::*;
 use crate::ledger_storage::fault_vfs::{Event, Vfs};
 use crate::mutation_journal::HistoricalAgentRemoval;
 use crate::mutation_journal::Status;
-use layer3_adapter::AgentSlot;
+use cma_runtime_wire::agent::AgentSlot;
 
 async fn open(fixture: &Fixture, vfs: &Vfs, create: bool) -> Ledger {
     let storage = Storage::open_fault_vfs(fixture.database(), create, 32_768, vfs.name())

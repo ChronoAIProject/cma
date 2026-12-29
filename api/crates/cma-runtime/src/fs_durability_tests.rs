@@ -286,7 +286,7 @@ async fn v4_trash_sweeper_cannot_remove_immediate_namesake() {
 fn workspace_removal_reopens_predecessor_isolation_records() {
     use crate::workspace_removal_paths::trash_destination;
     use crate::workspace_source::trash::{remove_workspace, OwnedPath, SweepCursor};
-    use layer3_adapter::wire::v4::RemoveWorkspacePayload;
+    use cma_runtime_wire::wire::v4::RemoveWorkspacePayload;
     use std::fs;
 
     for (phase, isolated) in [

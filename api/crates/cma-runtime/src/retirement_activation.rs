@@ -5,7 +5,7 @@
 //! current binding, E0–E5 and real exclusion before constructing this value.
 //! Neither serde, a boolean, nor an arbitrary caller-owned lock can produce it.
 
-use layer3_adapter::runtime_ledger_maintenance::LedgerBindingV1;
+use cma_runtime_wire::runtime_ledger_maintenance::LedgerBindingV1;
 
 /// Owned, non-Clone and non-serializable authority. Admitted detached storage work
 /// must own this value (or its owning coordinator) until the work settles.

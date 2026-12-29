@@ -2,7 +2,7 @@ use super::semantic::{add, authority, fixture, journal, remove};
 use super::*;
 use crate::mutation_journal::{Record, Status, Subject};
 use crate::mutation_ledger::Ledger;
-use layer3_adapter::{AgentCloseRequest, AgentSlot};
+use cma_runtime_wire::agent::{AgentCloseRequest, AgentSlot};
 use rusqlite::{Connection, OpenFlags};
 
 fn plan(fixture: &Fixture) -> (PathBuf, String) {
@@ -22,7 +22,7 @@ fn database(output: &Path) -> Connection {
 async fn numbered_open_with_missing_or_moved_predecessor_keeps_import_held() {
     use crate::mutation_journal::Operation;
     use crate::mutation_journal::{HistoricalAgentOpen, HistoricalAgentRemoval};
-    use layer3_adapter::AgentProcessAction::{Close, Open};
+    use cma_runtime_wire::agent_process_identity::AgentProcessAction::{Close, Open};
 
     for previous_workspace in [None, Some("different-workspace")] {
         let fixture = fixture();
@@ -214,7 +214,7 @@ async fn sqlite_allocation_failure_keeps_the_import_unpublished() {
     // Fill enough real pages to hit the VFS limit independently of any former
     // byte reservations for pending outcomes.
     for index in 0..64 {
-        let request = layer3_adapter::WorktreeRequest::new(
+        let request = cma_runtime_wire::workspace::WorktreeRequest::new(
             format!("worktree:workspace:slot-{index}:add:v1"),
             "workspace",
             format!("slot-{index}"),

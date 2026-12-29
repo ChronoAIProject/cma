@@ -97,11 +97,11 @@ async fn workspace_removal_overrides_completed_initialize_replay() {
 #[cfg(target_os = "linux")]
 mod slots {
     use crate::supervisor::Supervisor;
+    use cma_runtime_wire::agent::AgentSlot;
     use layer3_adapter::wire::v4::{
         ControlRequest, ControlResponse, OpenAgentCompleteResponse, PurgeAgentSlotPayload,
         PurgeAgentSlotResponse, StopAgentPayload, OPEN_AGENT_COMPLETE_PATH, PURGE_AGENT_SLOT_PATH,
     };
-    use layer3_adapter::AgentSlot;
 
     const SLOT: &str = "agent-1";
 
@@ -316,7 +316,7 @@ mod slots {
                 resources: plan,
                 conversation_id: opened.conversation_id.clone(),
                 credential: CredentialPlan {
-                    value: layer3_adapter::RuntimeCredential::new("fixture"),
+                    value: cma_runtime_wire::runtime::RuntimeCredential::new("fixture"),
                     custody_generation: Some(1),
                     github_route: None,
                 },
@@ -358,8 +358,10 @@ mod slots {
     }
     #[tokio::test]
     async fn v4_slot_skill_install_requires_current_home_and_preserves_foreign_stage() {
+        use cma_runtime_wire::agent::AgentSkill;
+        use cma_runtime_wire::agent_skill_install::AgentSkillInstallRequest;
         use layer3_adapter::wire::{v4::InstallSkillPayload, FencedRequest};
-        use layer3_adapter::{AgentSkill, AgentSkillInstallRequest, SkillArchive};
+        use layer3_adapter::SkillArchive;
         use sha2::{Digest, Sha256};
         use std::io::Write as _;
 

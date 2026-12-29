@@ -2,7 +2,7 @@ use super::tests::{close, Fixture};
 use super::*;
 use crate::mutation_journal::{HistoricalAgentOpen, HistoricalAgentRemoval};
 use crate::mutation_journal::{Status, Subject};
-use layer3_adapter::AgentSlot;
+use cma_runtime_wire::agent::AgentSlot;
 
 pub(super) fn open(config: &RuntimeConfig) -> Operation {
     Operation {
@@ -164,7 +164,7 @@ async fn terminal_storage_failure_rolls_back_projection_and_outcome_together() {
         ledger.snapshot().await.unwrap().emergency_remaining_bytes,
         0
     );
-    let fresh = Operation::close_agent(&layer3_adapter::AgentCloseRequest::new(
+    let fresh = Operation::close_agent(&cma_runtime_wire::agent::AgentCloseRequest::new(
         "agent:new:close:v1",
         AgentSlot::new("new"),
     ));

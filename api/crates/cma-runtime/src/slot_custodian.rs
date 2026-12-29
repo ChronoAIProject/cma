@@ -66,7 +66,7 @@ pub(crate) fn command() -> io::Result<tokio::process::Command> {
 /// Rosetta, `/proc/self/exe` names the translator instead.
 #[cfg(not(test))]
 fn executable() -> io::Result<std::path::PathBuf> {
-    match std::fs::canonicalize(layer3_adapter::DEFAULT_SUPERVISOR_PROGRAM) {
+    match std::fs::canonicalize(cma_runtime_wire::runtime::DEFAULT_SUPERVISOR_PROGRAM) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => std::env::current_exe(),
         resolved => resolved,
     }

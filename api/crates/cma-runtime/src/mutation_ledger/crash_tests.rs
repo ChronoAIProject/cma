@@ -6,7 +6,7 @@ use super::tests::{close, Fixture};
 use super::*;
 use crate::mutation_journal::HistoricalAgentRemoval;
 use crate::mutation_journal::Status;
-use layer3_adapter::AgentSlot;
+use cma_runtime_wire::agent::AgentSlot;
 
 fn receipt() -> HistoricalAgentRemoval {
     HistoricalAgentRemoval {
@@ -230,7 +230,7 @@ async fn workspace_slot_absence_requires_the_latest_exact_purge_after_reopen() {
 
 async fn purge_child(ledger: &Ledger, slot: &str, fence: u64) {
     use crate::mutation_ledger::{ring_tests::mutation, MutationLifetime};
-    use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
+    use cma_runtime_wire::wire::v4::PurgeAgentSlotReceipt;
 
     let purge = Mutation {
         lifetime: MutationLifetime::Home,
@@ -245,7 +245,7 @@ async fn purge_child(ledger: &Ledger, slot: &str, fence: u64) {
     };
     let receipt = PurgeAgentSlotReceipt {
         rt_op_id: purge.rt_op_id.clone(),
-        slot: layer3_adapter::AgentSlot::new(slot),
+        slot: cma_runtime_wire::agent::AgentSlot::new(slot),
     };
     let permit = admit_started(ledger, fence, purge).await;
     complete_effect(ledger, &permit, serde_json::to_value(receipt).unwrap()).await;

@@ -1,14 +1,12 @@
+use crate::config::RuntimeConfig;
+use crate::failure::{Result, RuntimeError};
+use crate::paths::{lexical_target, safe_component, safe_relative};
+use cma_runtime_wire::agent::{AgentHomePlan, HomeFile, HomeSymlink};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
-
-use layer3_adapter::{AgentHomePlan, HomeFile, HomeSymlink};
-use sha2::{Digest, Sha256};
-
-use crate::config::RuntimeConfig;
-use crate::failure::{Result, RuntimeError};
-use crate::paths::{lexical_target, safe_component, safe_relative};
 
 const MAX_HOME_FILE_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HOME_BYTES: usize = 64 * 1024 * 1024;

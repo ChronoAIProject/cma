@@ -21,8 +21,8 @@ pub(crate) fn fixture() -> (RuntimeConfig, AgentSkillInstallRequest) {
     };
     crate::skills::cache_archive(&config, &archive).unwrap();
     let request = AgentSkillInstallRequest::new(
-        layer3_adapter::AgentSlot::new("agent-one"),
-        layer3_adapter::AgentSkill {
+        cma_runtime_wire::agent::AgentSlot::new("agent-one"),
+        cma_runtime_wire::agent::AgentSkill {
             id: "research".into(),
             name: Some("Research".into()),
             version: Some("1.0".into()),
@@ -44,7 +44,7 @@ pub(crate) fn cleanup(config: &RuntimeConfig) {
 
 pub(crate) async fn held_archive(
     config: &mut RuntimeConfig,
-    skill: &layer3_adapter::AgentSkill,
+    skill: &cma_runtime_wire::agent::AgentSkill,
 ) -> (
     std::sync::Arc<tokio::sync::Notify>,
     std::sync::Arc<tokio::sync::Notify>,
@@ -484,7 +484,7 @@ async fn live_skill_checksum_failure_leaves_other_files_untouched() {
 fn live_skill_authority_is_separate_per_skill_and_home_cleanup_dominates_replay() {
     use crate::mutation_journal::Operation;
     let (config, request) = fixture();
-    let home = Operation::create_agent_home(&layer3_adapter::AgentHomePlan {
+    let home = Operation::create_agent_home(&cma_runtime_wire::agent::AgentHomePlan {
         operation_id: "agent:agent-one:home:create:v1".into(),
         request_sha256: "a".repeat(64),
         agent_id: request.agent_id.clone(),
@@ -503,10 +503,11 @@ fn live_skill_authority_is_separate_per_skill_and_home_cleanup_dominates_replay(
     ));
     crate::mutation_authority::admit(&config, 3, &second).unwrap();
     crate::mutation_authority::admit(&config, 4, &first).unwrap();
-    let remove = Operation::remove_agent_home(&layer3_adapter::AgentHomeRemoveRequest::new(
-        "agent:agent-one:home:remove:v1",
-        request.agent_id.clone(),
-    ));
+    let remove =
+        Operation::remove_agent_home(&cma_runtime_wire::agent::AgentHomeRemoveRequest::new(
+            "agent:agent-one:home:remove:v1",
+            request.agent_id.clone(),
+        ));
     crate::mutation_authority::admit(&config, 5, &remove).unwrap();
     assert!(crate::mutation_authority::admit(&config, 6, &first).is_err());
     assert_eq!(

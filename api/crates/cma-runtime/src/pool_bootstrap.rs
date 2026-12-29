@@ -1,22 +1,20 @@
 //! Native pool Pods have no network listener or tenant identity until assigned.
 //! Kubernetes exec forwards the assignment through stdin to this local socket.
+use crate::{config::RuntimeConfig, control_auth::ControlAuth};
+use cma_runtime_wire::runtime_bootstrap::MAX_RUNTIME_BOOTSTRAP_BYTES;
+use layer3_adapter::runtime_bootstrap::{
+    RuntimeBootstrapReceipt, RuntimeBootstrapRequest, StagingStartupFailure,
+};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
-
-use layer3_adapter::runtime_bootstrap::{
-    RuntimeBootstrapReceipt, RuntimeBootstrapRequest, StagingStartupFailure,
-    MAX_RUNTIME_BOOTSTRAP_BYTES,
-};
-use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::{oneshot, Mutex};
 use tokio::task::{JoinHandle, JoinSet};
-
-use crate::{config::RuntimeConfig, control_auth::ControlAuth};
 
 #[path = "pool_bootstrap_socket.rs"]
 mod socket;
@@ -393,7 +391,7 @@ pub(crate) async fn apply_staging_startup_failure(
     fault: StagingStartupFailure,
     confirmed: oneshot::Receiver<()>,
 ) -> Result<(), String> {
-    use layer3_adapter::runtime_bootstrap::NATIVE_ASSIGNMENT_DEADLINE;
+    use cma_runtime_wire::runtime_bootstrap::NATIVE_ASSIGNMENT_DEADLINE;
     if fault.armed_at(std::time::SystemTime::now())
         && matches!(
             tokio::time::timeout(

@@ -1,14 +1,12 @@
-use std::ffi::OsString;
-use std::path::{Component, Path, PathBuf};
-
-use layer3_adapter::wire::v4::WorktreeTarget;
-#[cfg(test)]
-use layer3_adapter::{WorktreeReceipt, WorktreeRef, WorktreeRequest};
-
 use crate::failure::{Result, RuntimeError};
 use crate::git::GitRunner;
 use crate::paths::{path_is_directory, safe_component, validate_selector};
 use crate::workspace_source::resolve_commit;
+use cma_runtime_wire::wire::v4::WorktreeTarget;
+#[cfg(test)]
+use cma_runtime_wire::workspace::{WorktreeReceipt, WorktreeRef, WorktreeRequest};
+use std::ffi::OsString;
+use std::path::{Component, Path, PathBuf};
 
 #[cfg(test)]
 pub(crate) async fn add(

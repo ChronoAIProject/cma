@@ -1,8 +1,7 @@
+use super::io::{parent, rename_noreplace, stat};
 use super::{check_scope, identity, io_error, rejected, root};
 use crate::{config::RuntimeConfig, failure::Result};
-use layer3_adapter::{AgentFileRenameReceipt, AgentFileRenameRequest};
-
-use super::io::{parent, rename_noreplace, stat};
+use cma_runtime_wire::agent_filesystem::{AgentFileRenameReceipt, AgentFileRenameRequest};
 
 pub(crate) fn rename(
     config: &RuntimeConfig,

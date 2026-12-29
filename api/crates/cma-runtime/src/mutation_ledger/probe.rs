@@ -1,5 +1,5 @@
 use super::*;
-use layer3_adapter::wire::v4::MutationRefusal;
+use cma_runtime_wire::wire::v4::MutationRefusal;
 use std::path::Path;
 
 pub(crate) async fn run(directory: &Path) -> Result<()> {
@@ -147,7 +147,8 @@ fn operation_for_removal(scope: MutationScope) -> Mutation {
 }
 
 async fn verify_purge_evidence(ledger: &Ledger) -> Result<()> {
-    use layer3_adapter::{wire::v4::PurgeAgentSlotReceipt, AgentSlot};
+    use cma_runtime_wire::agent::AgentSlot;
+    use layer3_adapter::wire::v4::PurgeAgentSlotReceipt;
     use sha2::{Digest, Sha256};
 
     let request = make_operation(

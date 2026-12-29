@@ -188,7 +188,7 @@ pub(crate) fn validate_all(config: &RuntimeConfig) -> Result<()> {
 }
 
 pub(crate) fn active_agents(config: &RuntimeConfig) -> Result<Vec<ActiveAgent>> {
-    use layer3_adapter::AgentProcessAction::{Close, Open};
+    use cma_runtime_wire::agent_process_identity::AgentProcessAction::{Close, Open};
 
     let records = read_records(config, io::ReadMode::PublishedProcesses)?;
     let closed = records

@@ -1,8 +1,16 @@
+use crate::config::RuntimeConfig;
+use crate::supervisor::Supervisor;
+#[cfg(target_os = "linux")]
+use crate::workspace_journal::{self, Begin as WorkspaceBegin};
+use crate::writer_fence::SupervisorBoundary;
 use axum::{
     body::{to_bytes, Body, Bytes},
     http::{Request, StatusCode},
     Router,
 };
+#[cfg(target_os = "linux")]
+use cma_runtime_wire::agent::AgentSlot;
+use cma_runtime_wire::workspace::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
 use layer3_adapter::wire::v4::{
     BootstrapRuntimeResponse, InitializeWorkspaceResponse, PublishedWorkspace,
     RemoveWorkspaceResponse, BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH,
@@ -12,17 +20,9 @@ use layer3_adapter::wire::v4::{
 use layer3_adapter::wire::v4::{
     ControlResponse, OpenAgentCompleteResponse, OPEN_AGENT_COMPLETE_PATH,
 };
-#[cfg(target_os = "linux")]
-use layer3_adapter::{AgentSlot, WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
 use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc, time::Duration};
 use tower::ServiceExt as _;
-
-use crate::config::RuntimeConfig;
-use crate::supervisor::Supervisor;
-#[cfg(target_os = "linux")]
-use crate::workspace_journal::{self, Begin as WorkspaceBegin};
-use crate::writer_fence::SupervisorBoundary;
 
 #[cfg(target_os = "linux")]
 fn remove_journal(config: &RuntimeConfig) -> WorkspaceBegin<WorkspaceRemoveReceipt> {

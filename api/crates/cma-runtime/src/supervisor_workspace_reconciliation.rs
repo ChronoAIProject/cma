@@ -1,12 +1,10 @@
-use std::path::{Path, PathBuf};
-
-use layer3_adapter::AgentSlot;
-
 use super::agent::receipts::SlotBinding;
 use super::Supervisor;
 use crate::config::RuntimeConfig;
 use crate::failure::{Result, RuntimeError};
 use crate::paths::safe_component;
+use cma_runtime_wire::agent::AgentSlot;
+use std::path::{Path, PathBuf};
 
 impl Supervisor {
     pub(crate) fn removal_writer_guard(&self) -> Result<Option<std::fs::File>> {
@@ -122,8 +120,8 @@ mod tests {
     use crate::supervisor::indexed_tests::fixture::retained_config;
     use crate::workspace_journal::{self, Begin};
     use crate::writer_fence::SupervisorBoundary;
+    use cma_runtime_wire::workspace::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
     use layer3_adapter::wire::v4::{PreparedAgentResources, WorktreeTarget};
-    use layer3_adapter::{WorkspaceRemoveReceipt, WorkspaceRemoveRequest};
 
     #[tokio::test]
     async fn historical_removal_waits_for_unambiguous_writer_resources() {

@@ -1,8 +1,8 @@
 use super::*;
+use cma_runtime_wire::agent::AgentSlot;
 use layer3_adapter::wire::v4::{
     InstallSkillPayload, InstallSkillReceipt, PurgeAgentSlotPayload, PurgeAgentSlotReceipt,
 };
-use layer3_adapter::AgentSlot;
 
 impl Supervisor {
     pub(in crate::supervisor) fn pending_conflicting_worktree_bindings(

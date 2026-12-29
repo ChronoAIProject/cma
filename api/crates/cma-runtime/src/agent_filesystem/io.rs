@@ -1,7 +1,7 @@
 //! Descriptor-relative helpers. Every name stays beneath an owned directory FD.
 use super::{io_error, rejected};
 use crate::failure::{Result, RuntimeError};
-use layer3_adapter::MAX_AGENT_FILE_ENTRIES;
+use cma_runtime_wire::agent_filesystem::MAX_AGENT_FILE_ENTRIES;
 use std::{
     ffi::{CStr, CString},
     fs::File,
@@ -13,7 +13,7 @@ use std::{
 };
 
 pub(super) fn descend(root: &File, path: &str, create: bool) -> Result<File> {
-    if !layer3_adapter::valid_agent_file_path(path) {
+    if !cma_runtime_wire::agent_filesystem::valid_path(path) {
         return Err(rejected("filesystem path is invalid"));
     }
     let mut current = root.try_clone().map_err(io_error)?;
@@ -29,7 +29,7 @@ pub(super) fn descend(root: &File, path: &str, create: bool) -> Result<File> {
     Ok(current)
 }
 pub(super) fn parent(root: &File, path: &str, create: bool) -> Result<(File, String)> {
-    if path.is_empty() || !layer3_adapter::valid_agent_file_path(path) {
+    if path.is_empty() || !cma_runtime_wire::agent_filesystem::valid_path(path) {
         return Err(rejected("file path must remain below /home"));
     }
     let (directory, name) = path.rsplit_once('/').unwrap_or(("", path));

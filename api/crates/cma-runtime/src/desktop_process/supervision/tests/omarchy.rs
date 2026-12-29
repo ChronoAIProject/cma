@@ -44,5 +44,8 @@ async fn preserves_owner_entries_during_recovery() {
 
 #[tokio::test]
 async fn handles_theme_io_failures() {
-    run_checks(include_str!("../../../../../layer4-runtime/src/omarchy/theme_io_tests.py")).await;
+    run_checks(include_str!(
+        "../../../../../layer4-runtime/src/omarchy/theme_io_tests.py"
+    ))
+    .await;
 }
