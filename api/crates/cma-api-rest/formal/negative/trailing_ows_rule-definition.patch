@@ -1,6 +1,6 @@
 --- a/src/entity_tag_spec.rs
 +++ b/src/entity_tag_spec.rs
 @@ -62,3 +62,2 @@
-     &&& result =~= bytes.subrange(0, result.len() as int)
+     &&& result == bytes.subrange(0, result.len() as int)
 -    &&& (result.len() > 0 ==> !ows(result[result.len() as int - 1]))
  }

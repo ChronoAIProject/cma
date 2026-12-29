@@ -140,6 +140,10 @@ pub fn entity_tag_equal(a: &[u8], b: &[u8]) -> bool {
         }
         index += 1;
     }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        vstd::assert_seqs_equal!(a@ == b@);
+    }
     true
 }
 

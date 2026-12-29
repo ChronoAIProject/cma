@@ -28,8 +28,8 @@ pub open spec fn entity_tag_rule(input: Seq<u8>, result: Option<(&[u8], &[u8])>)
         Some((tag, rest)) => {
             let end = start + tag@.len() - 1;
             entity_tag_closes(input, start, end)
-                && tag@ =~= input.subrange(start, end + 1)
-                && rest@ =~= input.subrange(end + 1, input.len() as int)
+                && tag@ == input.subrange(start, end + 1)
+                && rest@ == input.subrange(end + 1, input.len() as int)
         },
         None => !(exists|end: int| #[trigger] input[end] == 34
             && entity_tag_closes(input, start, end)),
@@ -52,14 +52,14 @@ pub open spec fn leading_ows_rule(bytes: Seq<u8>, result: Seq<u8>) -> bool {
     let length = bytes.len() - result.len();
     &&& 0 <= length <= bytes.len()
     &&& all_ows(bytes.subrange(0, length))
-    &&& result =~= bytes.subrange(length, bytes.len() as int)
+    &&& result == bytes.subrange(length, bytes.len() as int)
     &&& (result.len() > 0 ==> !ows(result[0]))
 }
 
 pub open spec fn trailing_ows_rule(bytes: Seq<u8>, result: Seq<u8>) -> bool {
     &&& result.len() <= bytes.len()
     &&& all_ows(bytes.subrange(result.len() as int, bytes.len() as int))
-    &&& result =~= bytes.subrange(0, result.len() as int)
+    &&& result == bytes.subrange(0, result.len() as int)
     &&& (result.len() > 0 ==> !ows(result[result.len() as int - 1]))
 }
 

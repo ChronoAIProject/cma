@@ -29,7 +29,7 @@ pub open spec fn list_match(input: Seq<u8>, expected: Seq<u8>) -> Option<bool>
             let finish = choose|finish: int| #[trigger] input[finish] == 34 && entity_tag_closes(input, start, finish);
             let tail = input.subrange(finish + 1, input.len() as int);
             let cut = choose|cut: int| first_non_ows(tail, cut);
-            let matched = input.subrange(start, finish + 1) =~= expected;
+            let matched = input.subrange(start, finish + 1) == expected;
             if cut == tail.len() {
                 Some(matched)
             } else if 0 <= cut < tail.len() && tail[cut] == 44 {
@@ -48,7 +48,7 @@ pub open spec fn list_match_rule(input: Seq<u8>, expected: Seq<u8>, result: Opti
 }
 
 pub open spec fn tag_equality_rule(a: Seq<u8>, b: Seq<u8>, result: bool) -> bool {
-    (result <==> a =~= b)
+    (result <==> a == b)
 }
 
 proof fn unique_finish(bytes: Seq<u8>, start: int, left: int, right: int)
@@ -93,15 +93,15 @@ proof fn parsed_member(
     requires
         input.len() > 0 && !ows(input[0]) && input[0] != 44,
         entity_tag_closes(input, entity_tag_start(input), entity_tag_start(input) + tag.len() - 1),
-        tag =~= input.subrange(entity_tag_start(input), entity_tag_start(input) + tag.len()),
-        residual =~= input.subrange(entity_tag_start(input) + tag.len(), input.len() as int),
+        tag == input.subrange(entity_tag_start(input), entity_tag_start(input) + tag.len()),
+        residual == input.subrange(entity_tag_start(input) + tag.len(), input.len() as int),
         leading_ows_rule(residual, remainder),
     ensures
         remainder.len() < input.len(),
         list_match(input, expected) == if remainder.len() == 0 {
-            Some(tag =~= expected)
+            Some(tag == expected)
         } else if remainder[0] == 44 {
-            list_match_or(tag =~= expected,
+            list_match_or(tag == expected,
                 list_match(remainder.subrange(1, remainder.len() as int), expected))
         } else {
             None
@@ -120,7 +120,7 @@ proof fn parsed_member(
     reveal_with_fuel(list_match, 1);
     if remainder.len() > 0 && remainder[0] == 44 {
         assert(residual.subrange(cut + 1, residual.len() as int)
-            =~= remainder.subrange(1, remainder.len() as int));
+            == remainder.subrange(1, remainder.len() as int));
     }
 }
 
