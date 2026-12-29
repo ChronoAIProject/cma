@@ -23,6 +23,13 @@ def develop_base(env, event):
     return sha
 
 
+def fetch_base(root, base):
+    # A shallow PR checkout contains neither the protected base nor its
+    # predecessors. Fetch only commits, anchored at the event's base SHA.
+    subprocess.run(["git", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--filter=tree:0",
+                    "--depth=64", "origin", base], cwd=root, check=True, timeout=15)
+
+
 def download(root, destination, env):
     base = develop_base(env, json.loads(Path(env["GITHUB_EVENT_PATH"]).read_text()))
     key = identity(root, "am")
@@ -39,10 +46,7 @@ def download(root, destination, env):
             continue
         candidates.append((row, origin))
     artifacts.require(candidates, "no compatible AM artifact")
-    # A shallow PR checkout contains neither the protected base nor its
-    # predecessors. Fetch only commits, anchored at the event's base SHA.
-    subprocess.run(["git", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--filter=tree:0",
-                    "--depth=64", "origin", base], cwd=root, check=True, timeout=15)
+    fetch_base(root, base)
     candidates.sort(key=lambda pair: pair[0]["id"], reverse=True)
     for row, origin in candidates[:artifacts.CANDIDATES]:
         try:

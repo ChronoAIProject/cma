@@ -458,6 +458,49 @@ class CacheTests(CacheArchiveCases, unittest.TestCase):
             self.assertFalse(remote.paths)
         return transfer
 
+    def test_shallow_consumer_uses_protected_history_only_up_to_the_event_base(self):
+        # A merged side commit is reachable but was never a develop push head.
+        source = self.root / "producer"
+        checkout = self.root / "consumer"
+        source.mkdir()
+
+        def git(*args, root=source):
+            return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=test@example.org",
+                                            *args], cwd=root, text=True, timeout=10).strip()
+
+        git("init", "--quiet", "-b", "develop")
+        git("config", "uploadpack.allowFilter", "true")
+
+        def commit(name):
+            git("commit", "--quiet", "--allow-empty", "-m", name)
+            return git("rev-parse", "HEAD")
+
+        prior = commit("prior")
+        git("switch", "--quiet", "-c", "topic")
+        side = commit("topic")
+        git("switch", "--quiet", "develop")
+        git("merge", "--quiet", "--no-ff", "-m", "land", "topic")
+        base = git("rev-parse", "HEAD")
+        future = commit("later")
+        git("clone", "--quiet", "--depth=1", source.as_uri(), str(checkout))
+        self.assertFalse(reader.artifacts.on_develop(checkout, prior, base, 5))
+        reader.fetch_base(checkout, base)
+        self.assertTrue(reader.artifacts.on_develop(checkout, prior, base, 5))
+        self.assertTrue(reader.artifacts.on_develop(checkout, base, base, 5))
+        self.assertFalse(reader.artifacts.on_develop(checkout, side, base, 5))
+        self.assertFalse(reader.artifacts.on_develop(checkout, future, base, 5))
+        self.assertEqual(git("rev-parse", "HEAD", root=checkout), future)
+
+    def test_event_base_must_be_a_full_develop_commit(self):
+        for name, key, fields in (
+            ("pull_request", "pull_request", {"base": {"ref": "main", "sha": "d" * 40}}),
+            ("pull_request", "pull_request", {"base": {"ref": "develop", "sha": "HEAD"}}),
+            ("merge_group", "merge_group", {"base_ref": "refs/heads/main", "base_sha": "d" * 40}),
+            ("merge_group", "merge_group", {"base_ref": "refs/heads/develop", "base_sha": "d" * 39}),
+        ):
+            with self.subTest(name=name, fields=fields), self.assertRaises(ValueError):
+                reader.develop_base({"GITHUB_EVENT_NAME": name}, {key: fields})
+
     def test_only_verified_develop_mounts_reach_the_image(self):
         transfer = self.artifact_trial()
         self.assertEqual(transfer.call_args.args[0], "inject")
