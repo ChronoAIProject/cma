@@ -27,6 +27,27 @@ pub enum ClaimRefusal {
     Completed,
 }
 
+// Rule — Select the first catalog entry with the complete supplied migration identifier.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures migration_index_rule(ids@, supplied, result),
+))]
+pub fn migration_index(ids: &[&str], supplied: &str) -> Option<usize> {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= ids.len(),
+            forall |at: int| 0 <= at < index ==> (#[trigger] ids@[at])@ != supplied@,
+        decreases ids.len() - index,
+    ))]
+    while index < ids.len() {
+        if ids[index] == supplied {
+            return Some(index);
+        }
+        index += 1;
+    }
+    None
+}
+
 // Rule — A complete manifest needs its stored receipt before the application reports completion.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     ensures completion_confirmed_rule(manifest_complete, receipt_found, result),

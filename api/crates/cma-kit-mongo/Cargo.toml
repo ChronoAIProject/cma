@@ -109,7 +109,7 @@ items = [
     "migration_ledger", "migration_ledger::ReceiptField", "migration_ledger::ReceiptField::Missing",
     "migration_ledger::ReceiptField::Malformed", "migration_ledger::ReceiptField::Present",
     "migration_ledger::validate_manifest", "migration_ledger::exact_fence_successor", "migration_ledger::reconcile_commit",
-    "migration_ledger::completion_confirmed", "migration_ledger::claim_allowed",
+    "migration_ledger::completion_confirmed", "migration_ledger::claim_allowed", "migration_ledger::migration_index",
     "migration_ledger::ClaimObservation", "migration_ledger::ClaimObservation::AbortBarrier",
     "migration_ledger::ClaimObservation::AbortBarrier::unsettled", "migration_ledger::ClaimObservation::Manifest",
     "migration_ledger::ClaimObservation::Manifest::complete", "migration_ledger::ClaimRefusal",

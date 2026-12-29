@@ -1,7 +1,16 @@
 use cma_kit_mongo::migration_ledger::{
-    claim_allowed, completion_confirmed, exact_fence_successor, reconcile_commit,
+    claim_allowed, completion_confirmed, exact_fence_successor, migration_index, reconcile_commit,
     validate_manifest, ClaimObservation, ClaimRefusal, ReceiptField,
 };
+
+#[test]
+fn migration_selection_requires_the_exact_identifier() {
+    let names = ["first-v1", "shared-v2", "shared-v2"];
+    assert_eq!(migration_index(&names, "shared-v2"), Some(1));
+    assert_eq!(migration_index(&names, "shared"), None);
+    assert_eq!(migration_index(&names, "Shared-v2"), None);
+    assert_eq!(migration_index(&[], "first-v1"), None);
+}
 
 #[test]
 fn claim_rejects_unsettled_barriers_and_completed_manifests() {

@@ -1,6 +1,14 @@
-use cma_kit_mongo::migration_ledger::{claim_allowed, completion_confirmed, ClaimObservation, ClaimRefusal};
+use cma_kit_mongo::migration_ledger::{claim_allowed, completion_confirmed, migration_index, ClaimObservation, ClaimRefusal};
 
 verus! {
+
+pub fn check_migration_id_selection() {
+    let ids = ["first-v1", "shared-v2", "shared-v2"];
+    let matching = migration_index(&ids, "shared-v2");
+    let absent = migration_index(&ids, "shared");
+    assert(ids@ =~= seq!["first-v1", "shared-v2", "shared-v2"]);
+    assert(matching == Some(1) && absent.is_none()); // checks migration_index_rule with check_migration_id_selection in migration_ledger::migration_selection_requires_the_exact_identifier
+}
 
 pub fn check_claim_eligibility() {
     let unsettled = claim_allowed(ClaimObservation::AbortBarrier { unsettled: true });

@@ -1,4 +1,17 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
+
+pub open spec fn migration_index_rule(ids: Seq<&str>, supplied: &str, result: Option<usize>) -> bool {
+    match result {
+        Some(index) => {
+            &&& index < ids.len()
+            &&& ids[index as int]@ == supplied@
+            &&& forall |earlier: int| 0 <= earlier < index ==> (#[trigger] ids[earlier])@ != supplied@
+        },
+        None => forall |index: int| 0 <= index < ids.len() ==> (#[trigger] ids[index])@ != supplied@,
+    }
+}
 
 pub open spec fn completion_confirmed_rule(manifest_complete: bool, receipt_found: bool, result: Result<bool, &'static str>) -> bool {
     match result {
