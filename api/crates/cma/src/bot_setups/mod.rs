@@ -4,6 +4,7 @@ mod authorization;
 mod configuration;
 mod connections;
 mod continuation;
+mod response_text;
 mod delegation;
 mod events;
 mod origin;
