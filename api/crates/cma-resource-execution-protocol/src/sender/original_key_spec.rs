@@ -163,14 +163,11 @@ pub open spec fn key_frame_result(
     }
 }
 
-pub open spec fn key_segment_domain() -> Seq<u8> {
-    seq![
-        99u8, 109u8, 97u8, 101u8, 103u8, 46u8, 115u8, 101u8, 110u8, 100u8, 101u8, 114u8,
-        45u8, 115u8, 116u8, 111u8, 112u8, 46u8, 107u8, 101u8, 121u8, 0u8, 1u8,
-    ]
-}
-
-pub open spec fn key_segment_order(frame: &KeyFrame<'_>, segments: KeySegments<'_>) -> bool {
+pub open spec fn key_segment_order(
+    domain: Seq<u8>,
+    frame: &KeyFrame<'_>,
+    segments: KeySegments<'_>,
+) -> bool {
     match (frame.closing, segments) {
         (
             KeyClosingFrame::Channel {
@@ -178,7 +175,7 @@ pub open spec fn key_segment_order(frame: &KeyFrame<'_>, segments: KeySegments<'
             },
             KeySegments::Channel(chunks),
         ) => {
-            &&& chunks@[0]@ =~= key_segment_domain()
+            &&& chunks@[0]@ == domain
             &&& chunks@[1]@ == frame.channel_issuer@
             &&& chunks@[2]@ == frame.registration@
             &&& chunks@[3]@ =~= seq![1u8]
@@ -193,7 +190,7 @@ pub open spec fn key_segment_order(frame: &KeyFrame<'_>, segments: KeySegments<'
             KeyClosingFrame::Share { origin, length, id, generation },
             KeySegments::Share(chunks),
         ) => {
-            &&& chunks@[0]@ =~= key_segment_domain()
+            &&& chunks@[0]@ == domain
             &&& chunks@[1]@ == frame.channel_issuer@
             &&& chunks@[2]@ == frame.registration@
             &&& chunks@[3]@ =~= seq![2u8]

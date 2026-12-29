@@ -1,7 +1,7 @@
 --- a/src/sender/original_key.rs
 +++ b/src/sender/original_key.rs
-@@ -132,4 +132,4 @@
-             &KEY_DOMAIN,
+@@ -125,4 +125,4 @@
+             domain,
 +            &frame.registration,
              &frame.channel_issuer,
 -            &frame.registration,

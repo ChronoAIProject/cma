@@ -12,10 +12,18 @@ use cma_resource_execution_protocol::{
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::{json, Value};
 
+#[path = "../src/sender/original_key/legacy_sender_stop.rs"]
+mod legacy_sender_stop;
+#[path = "../src/sender/original_key/domain.rs"]
+mod original_key_domain;
 #[path = "boundary/original_key_parity.rs"]
 mod original_key_parity;
 #[path = "boundary/wire_serializer.rs"]
 mod wire_serializer;
+
+fn legacy_original_key(request: &SenderStopRequestV1) -> ProtocolResult<Digest> {
+    legacy_sender_stop::serialize(original_key_domain::ORIGINAL_KEY_V1_DOMAIN, request)
+}
 
 #[test]
 fn getters_preserve_exact_identity_text() {
@@ -1281,6 +1289,7 @@ fn original_key_contract() {
         let original = request(wire.clone());
         let original_key = original.original_key().unwrap();
         assert_eq!(original_key.as_str(), expected);
+        assert_eq!(legacy_original_key(&original), Ok(original_key.clone()));
         assert_eq!(
             original.validate_for(&original, &original.sender),
             Ok(generation(watermark))
@@ -1366,10 +1375,12 @@ fn share_key_frames_a_maximum_length_utf8_identifier() {
         decode_message::<SenderClosingV1>(&encoded),
         Ok(request.closing.clone())
     );
+    let key = request.original_key().unwrap();
     assert_eq!(
-        request.original_key().unwrap().as_str(),
+        key.as_str(),
         "e52043e9aeea2ae5bfed4b74dfb7eea841316a6c6c42849b027e54d8d708efe7"
     );
+    assert_eq!(legacy_original_key(&request), Ok(key));
 }
 
 fn assert_identity_diagnostic_writes() {

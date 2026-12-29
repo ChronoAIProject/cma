@@ -199,18 +199,14 @@ pub fn check_key_frame(
     assert(expected); // checks key_frame_result with check_key_frame in original_key_parity::production_serializer_pins_keys_and_refusal_order
 }
 
-pub fn check_key_segments(frame: &KeyFrame<'_>) {
-    let actual = key_segments(frame);
-    let ghost expected_domain = seq![
-        b'c', b'm', b'a', b'e', b'g', b'.', b's', b'e', b'n', b'd', b'e', b'r', b'-', b's', b't',
-        b'o', b'p', b'.', b'k', b'e', b'y', 0u8, 1u8,
-    ];
+pub fn check_key_segments(domain: &[u8], frame: &KeyFrame<'_>) {
+    let actual = key_segments(domain, frame);
     let ghost expected = match (&frame.closing, &actual) {
         (
             KeyClosingFrame::Channel { issuer, record_incarnation, owner_kind, owner_subject, generation },
             KeySegments::Channel(chunks),
         ) => {
-            &&& chunks@[0]@ =~= expected_domain
+            &&& chunks@[0]@ == domain@
             &&& chunks@[3]@ =~= seq![1u8]
             &&& (chunks@[1]@, chunks@[2]@, chunks@[4]@, chunks@[5]@,
                  chunks@[6]@, chunks@[7]@, chunks@[8]@, chunks@[9]@)
@@ -221,7 +217,7 @@ pub fn check_key_segments(frame: &KeyFrame<'_>) {
             KeyClosingFrame::Share { origin, length, id, generation },
             KeySegments::Share(chunks),
         ) => {
-            &&& chunks@[0]@ =~= expected_domain
+            &&& chunks@[0]@ == domain@
             &&& chunks@[3]@ =~= seq![2u8]
             &&& (chunks@[1]@, chunks@[2]@, chunks@[4]@, chunks@[5]@,
                  chunks@[6]@, chunks@[7]@, chunks@[8]@)
