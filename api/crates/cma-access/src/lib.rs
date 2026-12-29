@@ -14,7 +14,7 @@ pub mod requests;
 pub mod revocations;
 mod rules;
 #[cfg(verus_keep_ghost)]
-pub use rules::*;
+include!("lib_spec.rs");
 
 pub use authority::{OrganizationAuthority, OrganizationChoice};
 pub use context::{CallerContext, OrganizationMembership};

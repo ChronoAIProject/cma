@@ -1,6 +1,6 @@
 --- a/src/requests.rs
 +++ b/src/requests.rs
-@@ -29,7 +29,7 @@
+@@ -28,7 +28,7 @@
  impl AgentAccessPhase {
      #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures phase_terminal(self, out)))]
      pub fn terminal(self) -> bool {

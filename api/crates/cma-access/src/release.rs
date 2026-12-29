@@ -18,54 +18,6 @@ impl OwnedReleasePermit {
 }
 
 #[async_trait::async_trait]
-pub trait ResourceReleaseGate: Send + Sync {
-    // formal: blocked — An unsupported release gate refuses every operation. | disabled release | The async-trait expansion returning the fixed refusal is unproved. | release::release_preserves_refusal_order_and_returns_the_store_issued_permit
-    fn supported(&self) -> bool {
-        false
-    }
-    // formal: blocked — An unsupported release gate refuses every operation. | disabled release | The async-trait expansion returning the fixed refusal is unproved. | release::release_preserves_refusal_order_and_returns_the_store_issued_permit
-    async fn challenge(
-        &self,
-        _release: &wire::ReleaseKey,
-    ) -> ExecutionResult<wire::ReceiverChallengeV1> {
-        Err(ExecutionError::Disabled)
-    }
-    // formal: blocked — An unsupported release gate refuses every operation. | disabled release | The async-trait expansion returning the fixed refusal is unproved. | release::release_preserves_refusal_order_and_returns_the_store_issued_permit
-    async fn admit(&self, _permit: OwnedReleasePermit) -> ExecutionResult<()> {
-        Err(ExecutionError::Disabled)
-    }
-    // formal: blocked — An unsupported release gate refuses every operation. | disabled release | The async-trait expansion returning the fixed refusal is unproved. | release::release_preserves_refusal_order_and_returns_the_store_issued_permit
-    async fn continue_release(&self, _permit: OwnedReleasePermit) -> ExecutionResult<()> {
-        Err(ExecutionError::Disabled)
-    }
-    // formal: blocked — An unsupported release gate refuses every operation. | disabled release | The async-trait expansion returning the fixed refusal is unproved. | release::release_preserves_refusal_order_and_returns_the_store_issued_permit
-    async fn install_barrier(
-        &self,
-        _request: &wire::BarrierRequestV1,
-    ) -> ExecutionResult<wire::BarrierReceiptV1> {
-        Err(ExecutionError::Disabled)
-    }
-    // formal: blocked — An unsupported release gate refuses every operation. | disabled release | The async-trait expansion returning the fixed refusal is unproved. | release::release_preserves_refusal_order_and_returns_the_store_issued_permit
-    async fn close(
-        &self,
-        _request: &wire::BarrierRequestV1,
-    ) -> ExecutionResult<wire::ReleaseReceiptV1> {
-        Err(ExecutionError::Disabled)
-    }
-    // formal: blocked — An unsupported release gate refuses every operation. | disabled release | The async-trait expansion returning the fixed refusal is unproved. | release::release_preserves_refusal_order_and_returns_the_store_issued_permit
-    async fn receipt(
-        &self,
-        _request: &wire::BarrierRequestV1,
-    ) -> ExecutionResult<Option<wire::ReleaseReceiptV1>> {
-        Err(ExecutionError::Disabled)
-    }
-}
-
-#[derive(Default)]
-pub struct UnsupportedReleaseGate;
-impl ResourceReleaseGate for UnsupportedReleaseGate {}
-
-#[async_trait::async_trait]
 pub trait ReleaseIssuance: Send + Sync {
     type Authority: Sync;
 

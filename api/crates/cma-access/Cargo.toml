@@ -281,15 +281,6 @@ items = [
     "release::ReleaseIssuance::issue",
     "release::ReleaseIssuance::require_admitting",
     "release::ReleaseIssuance::validate_live",
-    "release::ResourceReleaseGate",
-    "release::ResourceReleaseGate::admit",
-    "release::ResourceReleaseGate::challenge",
-    "release::ResourceReleaseGate::close",
-    "release::ResourceReleaseGate::continue_release",
-    "release::ResourceReleaseGate::install_barrier",
-    "release::ResourceReleaseGate::receipt",
-    "release::ResourceReleaseGate::supported",
-    "release::UnsupportedReleaseGate",
     "release::issue_release",
 ]
 

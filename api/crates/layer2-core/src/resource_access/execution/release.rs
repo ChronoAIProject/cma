@@ -1,6 +1,47 @@
 use super::*;
+pub use cma_access::release::OwnedReleasePermit;
 use cma_access::release::{self, ReleaseIssuance};
-pub use cma_access::release::{OwnedReleasePermit, ResourceReleaseGate, UnsupportedReleaseGate};
+
+#[async_trait::async_trait]
+pub trait ResourceReleaseGate: Send + Sync {
+    fn supported(&self) -> bool {
+        false
+    }
+    async fn challenge(
+        &self,
+        _release: &wire::ReleaseKey,
+    ) -> ExecutionResult<wire::ReceiverChallengeV1> {
+        Err(ExecutionError::Disabled)
+    }
+    async fn admit(&self, _permit: OwnedReleasePermit) -> ExecutionResult<()> {
+        Err(ExecutionError::Disabled)
+    }
+    async fn continue_release(&self, _permit: OwnedReleasePermit) -> ExecutionResult<()> {
+        Err(ExecutionError::Disabled)
+    }
+    async fn install_barrier(
+        &self,
+        _request: &wire::BarrierRequestV1,
+    ) -> ExecutionResult<wire::BarrierReceiptV1> {
+        Err(ExecutionError::Disabled)
+    }
+    async fn close(
+        &self,
+        _request: &wire::BarrierRequestV1,
+    ) -> ExecutionResult<wire::ReleaseReceiptV1> {
+        Err(ExecutionError::Disabled)
+    }
+    async fn receipt(
+        &self,
+        _request: &wire::BarrierRequestV1,
+    ) -> ExecutionResult<Option<wire::ReleaseReceiptV1>> {
+        Err(ExecutionError::Disabled)
+    }
+}
+
+#[derive(Default)]
+pub struct UnsupportedReleaseGate;
+impl ResourceReleaseGate for UnsupportedReleaseGate {}
 
 impl ResourceExecutionCoordinator {
     pub async fn register_release(

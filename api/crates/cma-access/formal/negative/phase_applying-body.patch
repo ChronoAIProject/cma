@@ -1,6 +1,6 @@
 --- a/src/requests.rs
 +++ b/src/requests.rs
-@@ -35,8 +35,7 @@
+@@ -34,8 +34,7 @@
      pub fn applying(self) -> bool {
          matches!(
              self,
