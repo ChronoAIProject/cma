@@ -45,6 +45,28 @@ pub fn status_has_prefix(line: &[u8], prefix: &[u8]) -> bool {
     true
 }
 
+// Rule — Select the earliest matching status field at the start of a line.
+#[cfg_attr(verus_keep_ghost, verus_spec(start => ensures first_status_field_rule(status@, prefix@, start)))]
+pub fn first_status_field(status: &[u8], prefix: &[u8]) -> Option<usize> {
+    let mut start = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            start <= status.len(),
+            forall |previous: int| 0 <= previous < start ==>
+                !#[trigger] status_field_at(status@, prefix@, previous),
+        decreases status.len() - start
+    ))]
+    while start < status.len() {
+        if (start == 0 || status[start - 1] == b'\n')
+            && status_has_prefix(status.split_at(start).1, prefix)
+        {
+            return Some(start);
+        }
+        start += 1;
+    }
+    None
+}
+
 // Rule — Locate the start of the final exact kB suffix in a trimmed value.
 #[cfg_attr(verus_keep_ghost, verus_spec(end => ensures kib_suffix_rule(value@, end)))]
 pub fn kib_value_end(value: &[u8]) -> Option<usize> {

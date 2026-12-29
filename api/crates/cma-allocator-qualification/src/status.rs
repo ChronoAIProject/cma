@@ -2,9 +2,9 @@
 
 use std::io;
 
-use crate::rules::{kib_value_end, parse_decimal, status_has_prefix, AFFINITY_PREFIX, RSS_PREFIX};
+use crate::rules::{first_status_field, kib_value_end, parse_decimal, AFFINITY_PREFIX, RSS_PREFIX};
 
-// formal: core — Read procfs as UTF-8 and apply the RSS field rule after a successful read. | rules::status_has_prefix
+// formal: core — Read procfs as UTF-8 and apply the RSS field rule after a successful read. | rules::first_status_field
 pub fn rss_kib() -> io::Result<usize> {
     // Missing procfs or an unsupported platform is a failed qualification.
     let status = std::fs::read_to_string("/proc/self/status")?;
@@ -13,30 +13,23 @@ pub fn rss_kib() -> io::Result<usize> {
 
 // formal: core — Select the first exact RSS field and apply its unit and decimal rules. | rules::parse_decimal
 pub fn parse_rss_kib(status: &str) -> io::Result<usize> {
-    for line in status.lines() {
-        if status_has_prefix(line.as_bytes(), RSS_PREFIX) {
-            // The verified prefix and suffix are ASCII, so their lengths
-            // identify UTF-8 boundaries.
-            let value = line[RSS_PREFIX.len()..].trim();
-            let Some(end) = kib_value_end(value.as_bytes()) else {
-                break;
-            };
-            if let Some(rss) = parse_decimal(value[..end].trim().as_bytes()) {
-                return Ok(rss);
-            }
-            // A later duplicate cannot replace a malformed first RSS value.
-            break;
-        }
-    }
-    Err(io::Error::other("VmRSS in KiB is unavailable"))
+    let unavailable = || io::Error::other("VmRSS in KiB is unavailable");
+    let value = status_field(status, RSS_PREFIX).ok_or_else(unavailable)?;
+    let end = kib_value_end(value.as_bytes()).ok_or_else(unavailable)?;
+    // The exact ASCII suffix starts at a UTF-8 character boundary.
+    parse_decimal(value[..end].trim().as_bytes()).ok_or_else(unavailable)
 }
 
-// formal: core — Borrow the first exact CPU affinity field, keeping the original trimming semantics. | rules::status_has_prefix
+// formal: core — Borrow the first exact CPU affinity field, keeping the original trimming semantics. | rules::first_status_field
 pub fn parse_affinity(status: &str) -> io::Result<&str> {
-    for line in status.lines() {
-        if status_has_prefix(line.as_bytes(), AFFINITY_PREFIX) {
-            return Ok(line[AFFINITY_PREFIX.len()..].trim());
-        }
-    }
-    Err(io::Error::other("CPU affinity is unavailable"))
+    status_field(status, AFFINITY_PREFIX)
+        .ok_or_else(|| io::Error::other("CPU affinity is unavailable"))
+}
+
+// formal: core — Borrow the value on the first matching status line and trim it with Rust's whitespace rules. | rules::first_status_field
+fn status_field<'a>(status: &'a str, prefix: &[u8]) -> Option<&'a str> {
+    let start = first_status_field(status.as_bytes(), prefix)?;
+    // Both callers supply exact ASCII field names ending at character boundaries.
+    let value = &status[start + prefix.len()..];
+    Some(value.lines().next().unwrap_or_default().trim())
 }
