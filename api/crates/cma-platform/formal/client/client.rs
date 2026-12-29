@@ -319,6 +319,13 @@ pub fn check_budget_policy_values() {
     assert(!actual); // checks budget::policy_values_rule as policy_values with check_budget_policy_values in budget_policy_validates_policy_bounds_before_valuation
 }
 
+pub fn check_request_quote() {
+    let policy = example_policy();
+    let fingerprint = [b'A'; 64];
+    let actual = cma_platform::budget::quote_request(&policy, 7, true, 9, 3, &fingerprint);
+    assert(actual == Ok(41)); // checks budget::request_quote_rule as request_quote with check_request_quote in budget_quote_binds_model_fingerprint_and_token_units
+}
+
 pub fn check_cloud_policy() {
     let cloud = cma_platform::budget::CloudSpendPolicy { run_rate_units_per_day: 1, max_observation_age_seconds: 0 };
     let actual = cloud.validate();

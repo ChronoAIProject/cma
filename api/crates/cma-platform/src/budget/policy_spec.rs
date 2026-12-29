@@ -18,6 +18,27 @@ pub open spec fn valued_units(policy: &BudgetPolicy, input: u64, output: u64) ->
     input as int * policy.input_token_units + output as int * policy.output_token_units
 }
 
+pub open spec fn valid_fingerprint(byte: u8) -> bool {
+    48 <= byte <= 57 || 65 <= byte <= 70 || 97 <= byte <= 102
+}
+
+pub open spec fn request_quote_rule(
+    policy: &BudgetPolicy, overhead: u64, model_matches: bool, input_bytes: u64,
+    output_tokens: u64, fingerprint: Seq<u8>, result: Result<u64, BudgetError>,
+) -> bool {
+    let input_tokens = input_bytes as int + overhead;
+    let units = input_tokens * policy.input_token_units + output_tokens as int * policy.output_token_units;
+    let quoteable = model_matches
+        && 1 <= input_bytes <= 32768 && 1 <= output_tokens <= 4096
+        && fingerprint.len() == 64
+        && (forall|i: int| 0 <= i < fingerprint.len() ==> valid_fingerprint(#[trigger] fingerprint[i]))
+        && input_tokens <= u64::MAX && units <= i64::MAX;
+    match result {
+        Ok(value) => quoteable && value == units,
+        Err(error) => !quoteable && error == BudgetError::Unavailable,
+    }
+}
+
 pub open spec fn value_usage_rule(
     policy: &BudgetPolicy, input: u64, output: u64, result: Result<u64, BudgetError>,
 ) -> bool {

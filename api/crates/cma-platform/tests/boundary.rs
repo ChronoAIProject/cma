@@ -613,6 +613,52 @@ fn budget_policy_validates_policy_bounds_before_valuation() {
 }
 
 #[test]
+fn budget_quote_binds_model_fingerprint_and_token_units() {
+    use cma_platform::budget::{BudgetError, BudgetPolicy, ModelRequest, RequestModelPolicy};
+    let policy = BudgetPolicy {
+        owner_day_limit: 1_000,
+        turn_limit: 100,
+        max_calls_per_turn: 1,
+        day_timezone: "UTC".into(),
+        input_token_units: 2,
+        output_token_units: 3,
+        max_unobserved_units: 4,
+        usage_timeout_seconds: 10,
+    };
+    let model = RequestModelPolicy {
+        model: "example-model".into(),
+        input_overhead_tokens: 7,
+    };
+    let mut request = ModelRequest {
+        model: "example-model".into(),
+        input_bytes: 9,
+        max_output_tokens: 3,
+        fingerprint: "A".repeat(64),
+    };
+    assert_eq!(model.quote(&policy, &request), Ok(41));
+    request.input_bytes = 32_768;
+    request.max_output_tokens = 4096;
+    assert_eq!(model.quote(&policy, &request), Ok(77_838));
+    request.input_bytes = 32_769;
+    assert_eq!(
+        model.quote(&policy, &request),
+        Err(BudgetError::Unavailable)
+    );
+    request.input_bytes = 9;
+    request.fingerprint.replace_range(63.., "G");
+    assert_eq!(
+        model.quote(&policy, &request),
+        Err(BudgetError::Unavailable)
+    );
+    request.fingerprint.replace_range(63.., "F");
+    request.model = "different-model".into();
+    assert_eq!(
+        model.quote(&policy, &request),
+        Err(BudgetError::Unavailable)
+    );
+}
+
+#[test]
 fn profile_digest_preserves_canonical_content_and_serialization_errors() {
     use cma_platform::profiles::{content_digest, ProfileError};
     use serde::{ser::Error, Serialize, Serializer};

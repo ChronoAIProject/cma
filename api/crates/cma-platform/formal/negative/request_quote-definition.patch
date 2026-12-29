@@ -1,0 +1,7 @@
+--- a/src/budget/policy_spec.rs
++++ b/src/budget/policy_spec.rs
+@@ -36,3 +36,3 @@
+     match result {
+-        Ok(value) => quoteable && value == units,
++        Ok(value) => quoteable && value <= units,
+         Err(error) => !quoteable && error == BudgetError::Unavailable,

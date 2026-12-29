@@ -22,9 +22,9 @@ pub use request_model::{ModelRequest, RequestModelPolicy};
 #[cfg(not(verus_keep_ghost))]
 pub use timezone::owner_day_timezones;
 #[cfg(not(verus_keep_ghost))]
-use values::policy_values_valid;
+use values::{policy_values_valid, quote_request};
 #[cfg(verus_keep_ghost)]
-pub use values::policy_values_valid;
+pub use values::{policy_values_valid, quote_request};
 
 /// Exact accounting units. Their valuation is configured privately by an operator.
 /// There is deliberately no built-in price, allowance or currency conversion.
@@ -125,9 +125,9 @@ impl BudgetPolicy {
 }
 
 mod values {
-    use super::BudgetPolicy;
     #[cfg(verus_keep_ghost)]
-    use super::policy_values_rule;
+    use super::{policy_values_rule, request_quote_rule, valid_fingerprint};
+    use super::{BudgetError, BudgetPolicy};
     #[cfg(verus_keep_ghost)]
     use vstd::prelude::*;
 
@@ -149,6 +149,45 @@ mod values {
             && policy.usage_timeout_seconds <= 300
             && policy.max_calls_per_turn != 0
             && policy.max_calls_per_turn <= u64::from(u32::MAX)
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result =>
+        ensures request_quote_rule(policy, overhead, model_matches, input_bytes, output_tokens, fingerprint@, result),
+    ))]
+    pub fn quote_request(
+        policy: &BudgetPolicy,
+        overhead: u64,
+        model_matches: bool,
+        input_bytes: u64,
+        output_tokens: u64,
+        fingerprint: &[u8],
+    ) -> Result<u64, BudgetError> {
+        if !model_matches
+            || input_bytes == 0
+            || input_bytes > 32 * 1024
+            || output_tokens == 0
+            || output_tokens > 4096
+            || fingerprint.len() != 64
+        {
+            return Err(BudgetError::Unavailable);
+        }
+        let mut index = 0;
+        #[cfg_attr(verus_keep_ghost, verus_spec(
+            invariant index <= fingerprint.len() == 64,
+                model_matches, 1 <= input_bytes <= 32 * 1024, 1 <= output_tokens <= 4096,
+                forall|i: int| 0 <= i < index ==> valid_fingerprint(#[trigger] fingerprint@[i]),
+            decreases fingerprint.len() - index,
+        ))]
+        while index < fingerprint.len() {
+            if !fingerprint[index].is_ascii_hexdigit() {
+                return Err(BudgetError::Unavailable);
+            }
+            index += 1;
+        }
+        let input = input_bytes
+            .checked_add(overhead)
+            .ok_or(BudgetError::Unavailable)?;
+        policy.value_usage(input, output_tokens)
     }
 }
 

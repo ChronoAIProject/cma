@@ -26,24 +26,14 @@ impl RequestModelPolicy {
     pub fn quote(&self, policy: &BudgetPolicy, request: &ModelRequest) -> Result<u64, BudgetError> {
         self.validate()?;
         policy.validate()?;
-        if request.model != self.model
-            || request.input_bytes == 0
-            || request.input_bytes > 32 * 1024
-            || request.max_output_tokens == 0
-            || request.max_output_tokens > 4096
-            || request.fingerprint.len() != 64
-            || !request
-                .fingerprint
-                .bytes()
-                .all(|byte| byte.is_ascii_hexdigit())
-        {
-            return Err(BudgetError::Unavailable);
-        }
-        let input = request
-            .input_bytes
-            .checked_add(self.input_overhead_tokens)
-            .ok_or(BudgetError::Unavailable)?;
-        policy.value_usage(input, request.max_output_tokens)
+        super::quote_request(
+            policy,
+            self.input_overhead_tokens,
+            request.model == self.model,
+            request.input_bytes,
+            request.max_output_tokens,
+            request.fingerprint.as_bytes(),
+        )
     }
 }
 
