@@ -1,0 +1,7 @@
+--- a/src/retry.rs
++++ b/src/retry.rs
+@@ -76,3 +76,3 @@
+     let end = offset + expected.len();
+-    if end < path.len() && path[end] != b'/' {
++    if end < path.len() && path[end] == b'/' {
+         return false;
