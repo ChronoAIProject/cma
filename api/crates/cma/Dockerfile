@@ -136,8 +136,7 @@ RUN --mount=type=cache,id=cma-api-registry,target=/usr/local/cargo/registry,shar
     cargo build --release --locked --bin cma \
       --config "profile.release.package.cma.codegen-units=$AM_BUILD_UNITS" \
     && mkdir /out \
-    && cp /build/target/release/cma /out/cma \
-    && if [ "$AM_BUILD_TIMING" = 1 ]; then echo "AM bytes before strip=$(wc -c </out/cma)"; fi
+    && cp /build/target/release/cma /out/cma
 # Transfer incremental state only; dependency objects come from the chef layer.
 # After Cargo exits, retain the newest completed compiler session of every
 # crate. Rust may leave the preceding session alongside it, doubling archive
@@ -169,7 +168,8 @@ for crate in target/release/incremental/*; do
 done
 CACHE_TRIM
 # Strip only the shipped ELF, leaving Cargo cache artifacts intact.
-RUN --network=none strip --strip-all /out/cma \
+RUN --network=none if [ "$AM_BUILD_TIMING" = 1 ]; then echo "AM bytes before strip=$(wc -c </out/cma)"; fi \
+    && strip --strip-all /out/cma \
     && if [ "$AM_BUILD_TIMING" = 1 ]; then echo "AM bytes after strip=$(wc -c </out/cma)"; fi
 
 # Exercise the actual API's mimalloc before the runtime can copy its ELF.

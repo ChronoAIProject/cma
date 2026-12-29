@@ -10,7 +10,7 @@
     "cargo_root": "cma",
     "broad_copy": "cargo-production",
     "component": "api",
-    "dockerfile_sha256": "9a56ccf493924c64919a82aafcf8aa4c88790aeac900fa5249ceef93582c248b",
+    "dockerfile_sha256": "274dc6e09b8699253bec9754535da0e5ff9620f7ce70b36676a7e5b766c05adf",
     "broad_copy_exclusions": [
       "tests/**",
       "benches/**",
