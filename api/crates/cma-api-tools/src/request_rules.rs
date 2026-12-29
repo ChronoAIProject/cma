@@ -115,6 +115,17 @@ verus! {
         method@ == "tools/call"@
     }
 
+    pub open spec fn authenticated_rate_rule<T, E>(
+        authentication: Result<T, E>,
+        admitted: bool,
+    ) -> Result<T, AdmissionRefusal<E>> {
+        match (authentication, admitted) {
+            (Err(error), _) => Err(AdmissionRefusal::Authentication(error)),
+            (Ok(requester), true) => Ok(requester),
+            (Ok(_), false) => Err(AdmissionRefusal::RateLimit),
+        }
+    }
+
     pub open spec fn terminal_rule<E>(read: Result<(), E>) -> Result<TerminalUnsupported, E> {
         match read {
             Err(error) => Err(error),
@@ -362,6 +373,34 @@ pub fn valid_initialize_params(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == tool_authentication_rule(method)))]
 pub fn uses_tool_authentication(method: &str) -> bool {
     method == "tools/call"
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AdmissionRefusal<E> {
+    Authentication(E),
+    RateLimit,
+}
+
+// Rule — A refused credential does not charge the rate window. A charged request keeps the original requester or gets the rate refusal.
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires authentication.is_ok() ==> charge.requires(()),
+    ensures
+        authentication.is_ok() ==> charge.ensures((), result.is_ok()),
+        result == authenticated_rate_rule(authentication, result.is_ok())
+))]
+pub fn admit_authenticated<T, E>(
+    authentication: Result<T, E>,
+    charge: impl FnOnce() -> bool,
+) -> Result<T, AdmissionRefusal<E>> {
+    let requester = match authentication {
+        Ok(requester) => requester,
+        Err(error) => return Err(AdmissionRefusal::Authentication(error)),
+    };
+    if charge() {
+        Ok(requester)
+    } else {
+        Err(AdmissionRefusal::RateLimit)
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
