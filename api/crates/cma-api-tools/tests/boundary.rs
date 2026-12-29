@@ -1,0 +1,158 @@
+use std::sync::Arc;
+
+use axum::{
+    body::{to_bytes, Body},
+    http::{header, Request},
+    response::Response,
+    Router,
+};
+use cma_api_tools::{a2a, mcp};
+use layer2_core::sandbox::{
+    agent_access::{AgentAccessError, AgentAccessRequest},
+    agent_access_tool::{
+        AgentAccessProposal, AgentAccessRequester, AgentAccessToolAdmission,
+        AgentAccessToolAuthenticator,
+    },
+};
+use serde_json::{json, Value};
+use tower::ServiceExt;
+
+struct Setup;
+
+#[async_trait::async_trait]
+impl AgentAccessToolAuthenticator for Setup {
+    async fn authenticate_setup(&self, _: &str) -> Result<(), AgentAccessError> {
+        Ok(())
+    }
+
+    async fn authenticate(&self, _: &str) -> Result<AgentAccessRequester, AgentAccessError> {
+        Err(AgentAccessError::Forbidden)
+    }
+}
+
+#[async_trait::async_trait]
+impl AgentAccessToolAdmission for Setup {
+    async fn request(
+        &self,
+        _: AgentAccessRequester,
+        _: AgentAccessProposal,
+    ) -> Result<AgentAccessRequest, AgentAccessError> {
+        panic!("this fixture never admits tool calls")
+    }
+}
+
+async fn tool_request(router: &Router, mut body: Vec<u8>, bytes: usize) -> Response {
+    assert!(body.len() <= bytes);
+    body.resize(bytes, b' ');
+    let bearer = format!("Bearer cma_at_{}", "a".repeat(64));
+    router
+        .clone()
+        .oneshot(
+            Request::post("/api/v1/agent-tools")
+                .header(header::AUTHORIZATION, bearer)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+async fn json_body(response: Response) -> Value {
+    serde_json::from_slice(&to_bytes(response.into_body(), 64 * 1024).await.unwrap()).unwrap()
+}
+
+#[tokio::test]
+async fn document_request_limits_are_exact() {
+    let router = mcp::agent_access_router(Arc::new(Setup), Arc::new(Setup));
+    let command = || {
+        br#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"publish_document","arguments":{}}}"#.to_vec()
+    };
+    let limit = tool_request(&router, command(), 6_307_840).await;
+    assert_eq!(limit.status(), 401);
+    assert_eq!(limit.headers()["www-authenticate"], "Bearer");
+    assert_eq!(
+        json_body(limit).await,
+        json!({"error":"Agent access capability is not valid"})
+    );
+    let overflow = tool_request(&router, command(), 6_307_841).await;
+    assert_eq!(overflow.status(), 413);
+    assert_eq!(
+        json_body(overflow).await,
+        json!({"error":"MCP request body is too large"})
+    );
+}
+
+#[tokio::test]
+async fn envelope_size_precedes_frame_refusal() {
+    let router = mcp::agent_access_router(Arc::new(Setup), Arc::new(Setup));
+    let ping = br#"{"jsonrpc":"2.0","id":7,"method":"ping"}"#;
+    let accepted = tool_request(&router, ping.to_vec(), 16_384).await;
+    assert_eq!(accepted.status(), 200);
+    assert_eq!(accepted.headers()["mcp-protocol-version"], "2025-06-18");
+    assert_eq!(
+        json_body(accepted).await,
+        json!({"jsonrpc":"2.0","id":7,"result":{}})
+    );
+
+    let invalid = br#"{"jsonrpc":"1.0","id":7,"method":"ping"}"#;
+    let oversized = tool_request(&router, invalid.to_vec(), 16_385).await;
+    assert_eq!(oversized.status(), 413);
+    assert_eq!(
+        json_body(oversized).await,
+        json!({"error":"MCP request body is too large"})
+    );
+    let invalid = tool_request(&router, invalid.to_vec(), 16_384).await;
+    assert_eq!(invalid.status(), 200);
+    assert_eq!(
+        json_body(invalid).await,
+        json!({
+            "jsonrpc":"2.0","id":null,
+            "error":{"code":-32600,"message":"Invalid JSON-RPC request"}
+        })
+    );
+}
+
+#[tokio::test]
+async fn a2a_discovery_and_refusal_keep_their_public_format() {
+    let router = a2a::router("https://cma.example/");
+    let card = router
+        .clone()
+        .oneshot(
+            Request::get("/.well-known/agent-card.json")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(card.status(), 200);
+    assert_eq!(card.headers()["cache-control"], "no-store");
+    let card = json_body(card).await;
+    assert_eq!(card["url"], "https://cma.example");
+    assert_eq!(card["provider_contract"]["responses"], "/api/v2/responses");
+    assert_eq!(
+        card["authentication"]["schemes"],
+        json!(["bearer-agent-key"])
+    );
+
+    let refusal = router
+        .oneshot(Request::post("/api/v1/a2a").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(refusal.status(), 501);
+    assert_eq!(
+        refusal.headers()["content-type"],
+        "application/problem+json"
+    );
+    assert_eq!(
+        json_body(refusal).await,
+        json!({
+            "type":"https://spec.chrono-ai.fun/cma/1.0/problems/interface-not-available",
+            "title":"interface not available",
+            "status":501,
+            "detail":"The a2a interface is not yet available.",
+            "code":"interface_not_available",
+            "interface":"a2a"
+        })
+    );
+}

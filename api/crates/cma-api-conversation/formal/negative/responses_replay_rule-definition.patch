@@ -1,0 +1,11 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -105,7 +105,7 @@
+         header: ReplayHeader,
+     ) -> Result<Option<u64>, ReplayRefusal> {
+         match (query, header) {
+-            (Err(()), _) => Err(ReplayRefusal::Query),
++            (Err(()), _) => Err(ReplayRefusal::InvalidHeader),
+             (Ok(_), ReplayHeader::Multiple) => Err(ReplayRefusal::MultipleHeaders),
+             (Ok(_), ReplayHeader::Invalid) => Err(ReplayRefusal::InvalidHeader),
+             (Ok(Some(query_cursor)), ReplayHeader::Sequence(header_cursor)) =>

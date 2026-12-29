@@ -24,6 +24,7 @@ use layer2_core::{
 use serde::Deserialize;
 
 use crate::decimal_cursor::parse_decimal;
+use crate::replay_rules::launch_step;
 use crate::{
     rest::{is_embed_identifier, problem_document, problem_response, LaunchEventView},
     AuthenticatedCaller,
@@ -315,10 +316,10 @@ fn valid_page(events: &[LaunchEvent], id: &LaunchId, after: u64, limit: u16) -> 
     }
     let mut previous = after;
     for event in events {
-        if &event.launch_id != id || event.seq <= previous {
+        let Some(next) = launch_step(previous, &event.launch_id == id, event.seq) else {
             return false;
-        }
-        previous = event.seq;
+        };
+        previous = next;
     }
     true
 }

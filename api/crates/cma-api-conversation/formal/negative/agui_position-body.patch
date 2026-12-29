@@ -1,0 +1,11 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -139,7 +139,7 @@
+     let after = match (global, local) {
+         (Some(cursor), Some(offset)) if first.checked_add(offset) == Some(cursor) => cursor,
+         (Some(_), Some(_)) => return None,
+-        (Some(cursor), None) if cursor >= first => cursor,
++        (Some(cursor), None) if cursor > first => cursor,
+         (Some(_), None) => return None,
+         (None, offset) => first.checked_add(offset.unwrap_or(0))?,
+     };

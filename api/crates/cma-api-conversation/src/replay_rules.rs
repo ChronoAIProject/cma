@@ -92,6 +92,14 @@ verus! {
             ==> (48 <= #[trigger] bytes[i] <= 57 || 97 <= bytes[i] <= 102)
     }
 
+    pub open spec fn launch_step_rule(previous: u64, same_launch: bool, seq: u64) -> Option<u64> {
+        if same_launch && previous < seq {
+            Some(seq)
+        } else {
+            None
+        }
+    }
+
     pub open spec fn responses_replay_rule(
         query: Result<Option<u64>, ()>,
         header: ReplayHeader,
@@ -163,6 +171,15 @@ pub enum CursorRefusal {
     Malformed,
     WrongIncarnation,
     BeyondHead,
+}
+
+/// Release a stored Launch event only for this Launch and strictly after the previous event.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == launch_step_rule(previous, same_launch, seq)))]
+pub fn launch_step(previous: u64, same_launch: bool, seq: u64) -> Option<u64> {
+    if !same_launch || seq <= previous {
+        return None;
+    }
+    Some(seq)
 }
 
 /// A cursor's sequence must decode before testing its incarnation or stream head.

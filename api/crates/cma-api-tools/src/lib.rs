@@ -7,12 +7,12 @@ mod request_rules;
 #[cfg(verus_keep_ghost)]
 pub use request_rules::*;
 
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 use cma_api_rest::{conversation, rest, AuthenticatedCaller, InterfaceProfile, Operation};
 
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod a2a;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod mcp;
-#[cfg(not(verus_keep_ghost))]
+#[cfg(not(any(test, verus_keep_ghost)))]
 pub mod pty;

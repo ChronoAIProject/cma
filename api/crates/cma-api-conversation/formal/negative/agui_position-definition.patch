@@ -1,0 +1,11 @@
+--- a/src/replay_rules.rs
++++ b/src/replay_rules.rs
+@@ -16,7 +16,7 @@
+                 None
+             },
+             Some(turn_id) => {
+-                let first = turn_id as int - 1;
++                let first = turn_id as int - 2;
+                 match position {
+                     Some((after, resolved_turn)) =>
+                         resolved_turn == turn && first >= 0 && after >= first
