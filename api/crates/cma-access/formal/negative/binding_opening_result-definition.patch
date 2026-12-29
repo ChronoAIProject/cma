@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -115,8 +115,8 @@
+@@ -126,8 +126,8 @@
      out: Result<(A, B), BindingOpeningRefusal>,
  ) -> bool {
      let visible = custody && agent is Some;

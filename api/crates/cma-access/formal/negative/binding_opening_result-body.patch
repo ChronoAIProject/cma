@@ -1,6 +1,6 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -214,7 +214,7 @@
+@@ -232,7 +232,7 @@
      authority: Option<B>,
  ) -> Result<(A, B), BindingOpeningRefusal> {
      if !custody {

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -105,7 +105,7 @@
+@@ -116,7 +116,7 @@
  }
 
  pub open spec fn observation_order<T>(stored: Seq<T>, borrowed: Seq<T>) -> bool {
