@@ -3,10 +3,10 @@ use super::*;
 impl BotWorker {
     pub(super) async fn create(&self, bot: &mut Bot) -> Result<(), BotError> {
         self.step(bot, "verify_external_bot").await?;
-        self.external.verify(bot).await?;
+        self.provider.verify(bot).await?;
         let secrets = self.mint_pair(bot, false).await?;
         self.effect(bot, "create_channel").await?;
-        let current = self.external.create_channel(bot, &secrets).await?;
+        let current = self.provider.create_channel(bot, &secrets).await?;
         if !current.uses(&bot.resources.credentials) || current.channel.record_id != bot.record_id {
             return Err(BotError::Unavailable);
         }
@@ -19,20 +19,20 @@ impl BotWorker {
                 .await;
         }
         self.effect(bot, "set_callback").await?;
-        self.external
+        self.provider
             .set_callback(bot, &current.route_key_id, &current.channel.callback_url)
             .await?;
         self.settled(bot).await?;
         self.effect(bot, "create_route").await?;
         bot.resources.route_id = Some(
-            self.external
+            self.provider
                 .create_route(bot, &current.route_key_id)
                 .await?,
         );
         self.settled(bot).await?;
         self.effect(bot, "attach_route").await?;
         let current = self
-            .external
+            .provider
             .configure_channel(bot, &current, &bot.resources.credentials, None, true)
             .await?;
         if !current.uses(&bot.resources.credentials)
@@ -52,7 +52,7 @@ impl BotWorker {
         replacement: bool,
     ) -> Result<BotSecrets, BotError> {
         self.effect(bot, "mint_agent_key").await?;
-        let agent = self.external.mint(bot, BotKeyRole::Agent).await?;
+        let agent = self.provider.mint(bot, BotKeyRole::Agent).await?;
         let keys = keys_mut(bot, replacement)?;
         keys.agent_key_id = Some(agent.id);
         keys.agent_key_hash = Some(agent.value.sha256());
@@ -66,7 +66,7 @@ impl BotWorker {
             });
         }
         self.effect(bot, "mint_route_key").await?;
-        let route = self.external.mint(bot, BotKeyRole::Route).await?;
+        let route = self.provider.mint(bot, BotKeyRole::Route).await?;
         let keys = keys_mut(bot, replacement)?;
         keys.route_key_id = Some(route.id);
         keys.route_key_hash = Some(route.value.sha256());
@@ -86,16 +86,16 @@ impl BotWorker {
     }
     pub(super) async fn cleanup(&self, bot: &mut Bot) -> Result<(), BotError> {
         self.step(bot, "recover_channel_for_deletion").await?;
-        if let Some(channel) = self.external.channel(bot).await? {
+        if let Some(channel) = self.provider.channel(bot).await? {
             bot.resources.channel = Some(channel.channel.clone());
             self.effect(bot, "delete_channel").await?;
-            self.external.delete_channel(bot, &channel).await?;
+            self.provider.delete_channel(bot, &channel).await?;
             bot.resources.channel = None;
             self.settled(bot).await?;
         }
         bot.resources.channel = None;
         self.step(bot, "discover_owned_keys").await?;
-        let keys = self.external.keys(bot).await?;
+        let keys = self.provider.keys(bot).await?;
         let mut route_keys: Vec<_> = keys
             .iter()
             .filter(|key| key.role == BotKeyRole::Route)
@@ -112,18 +112,18 @@ impl BotWorker {
         }
         if bot.request.connection_ref.is_none() {
             self.effect(bot, "delete_routes").await?;
-            self.external.delete_routes(bot, &route_keys).await?;
+            self.provider.delete_routes(bot, &route_keys).await?;
             bot.resources.route_id = None;
             self.settled(bot).await?;
         }
         bot.resources.route_id = None;
         for key in keys {
             self.effect(bot, "revoke_owned_key").await?;
-            self.external.revoke(bot, &key.id).await?;
+            self.provider.revoke(bot, &key.id).await?;
             self.settled(bot).await?;
         }
         self.step(bot, "verify_cleanup").await?;
-        if self.external.channel(bot).await?.is_some() || !self.external.keys(bot).await?.is_empty()
+        if self.provider.channel(bot).await?.is_some() || !self.provider.keys(bot).await?.is_empty()
         {
             return Err(BotError::Unavailable);
         }

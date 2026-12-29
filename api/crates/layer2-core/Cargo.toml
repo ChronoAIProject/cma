@@ -10554,6 +10554,7 @@ items = [
     "bots::BotService::new",
     "bots::BotService::pending",
     "bots::BotService::record_test",
+    "bots::BotService::renew_for_worker",
     "bots::BotService::reserve_effect",
     "bots::BotService::retry",
     "bots::BotService::settle_effect",

@@ -69,6 +69,16 @@ pub fn caller(subject: &str) -> Caller {
         Authorization::new([Capability::ManageOwnBots]),
     )
 }
+
+pub async fn request_operation(
+    service: &BotService,
+    caller: &Caller,
+    id: &str,
+    operation: BotOperation,
+) -> Result<Bot, BotError> {
+    service.admit(caller, id, operation).await
+}
+
 pub fn input() -> CreateBot {
     CreateBot {
         event_worker_profile: None,

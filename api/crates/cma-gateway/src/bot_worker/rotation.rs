@@ -8,7 +8,7 @@ impl BotWorker {
             .is_some_and(|work| work.step == "admitted");
         self.step(bot, "read_rotation_channel").await?;
         let current = self
-            .external
+            .provider
             .channel(bot)
             .await?
             .ok_or(BotError::Unavailable)?;
@@ -28,7 +28,7 @@ impl BotWorker {
         if !fresh {
             self.effect(bot, "restore_retained_binding").await?;
             let restored = self
-                .external
+                .provider
                 .configure_channel(
                     bot,
                     &current,
@@ -44,7 +44,7 @@ impl BotWorker {
             self.settled(bot).await?;
             if bot.state != BotState::Disabled && bot.request.connection_ref.is_none() {
                 self.effect(bot, "restore_retained_route_key").await?;
-                self.external
+                self.provider
                     .set_route_key(
                         bot,
                         bot.resources
@@ -74,13 +74,13 @@ impl BotWorker {
             .clone()
             .ok_or(BotError::Conflict)?;
         let current = self
-            .external
+            .provider
             .channel(bot)
             .await?
             .ok_or(BotError::Unavailable)?;
         if bot.request.connection_ref.is_none() {
             self.effect(bot, "set_replacement_callback").await?;
-            self.external
+            self.provider
                 .set_callback(
                     bot,
                     replacement
@@ -94,7 +94,7 @@ impl BotWorker {
         }
         self.effect(bot, "replace_channel_keys").await?;
         let changed = self
-            .external
+            .provider
             .configure_channel(
                 bot,
                 &current,
@@ -120,7 +120,7 @@ impl BotWorker {
         // request may have reached the provider before failing its record write.
         self.effect(bot, "reconcile_replacement_binding").await?;
         let current = self
-            .external
+            .provider
             .configure_channel(
                 bot,
                 &current,
@@ -136,7 +136,7 @@ impl BotWorker {
         self.settled(bot).await?;
         if bot.state != BotState::Disabled && bot.request.connection_ref.is_none() {
             self.effect(bot, "replace_route_key").await?;
-            self.external
+            self.provider
                 .set_route_key(
                     bot,
                     bot.resources
@@ -166,19 +166,19 @@ impl BotWorker {
         let active_route_key =
             if bot.state == BotState::Disabled && bot.request.connection_ref.is_none() {
                 self.step(bot, "read_retained_route_key").await?;
-                self.external.active_route_key(bot).await?
+                self.provider.active_route_key(bot).await?
             } else {
                 None
             };
         self.step(bot, "discover_obsolete_keys").await?;
-        let keys = self.external.keys(bot).await?;
+        let keys = self.provider.keys(bot).await?;
         for key in keys {
             if Some(key.id.as_str()) != retained.agent_key_id.as_deref()
                 && Some(key.id.as_str()) != retained.route_key_id.as_deref()
                 && Some(key.id.as_str()) != active_route_key.as_deref()
             {
                 self.effect(bot, "revoke_obsolete_key").await?;
-                self.external.revoke(bot, &key.id).await?;
+                self.provider.revoke(bot, &key.id).await?;
                 self.settled(bot).await?;
             }
         }

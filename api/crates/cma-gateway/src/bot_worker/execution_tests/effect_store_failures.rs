@@ -72,7 +72,7 @@ async fn reservation_and_settlement_unknowns_never_start_compensating_effects() 
                 "registered".into(),
             )
             .with_effect_reservations(true);
-            let worker = BotWorker::new(service, f.external.clone(), "unknown-ack".into());
+            let worker = BotWorker::new(service, f.provider.clone(), "unknown-ack".into());
             assert_eq!(worker.run(&f.bot_id).await, Err(BotError::Unavailable));
             assert!(store.fired.load(Ordering::SeqCst));
             let bot = f.bot().await;
@@ -80,7 +80,7 @@ async fn reservation_and_settlement_unknowns_never_start_compensating_effects() 
             assert_eq!(work.operation, BotOperation::Create);
             assert_eq!(bot.state, BotState::Creating);
             assert_eq!(
-                f.external.0.lock().unwrap().keys.len(),
+                f.provider.0.lock().unwrap().keys.len(),
                 usize::from(settlement)
             );
             assert_eq!(work.effect.is_some(), settlement != commit);

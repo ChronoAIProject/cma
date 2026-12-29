@@ -4,7 +4,7 @@ use layer2_core::{
         Bot, BotChannelObservation, BotCredentialSet, BotError, BotExternal, BotKeyRole,
         BotOperation, BotResources, BotSecrets, BotService, BotState,
     },
-    seconds_from_rfc3339, Authorization, Caller, Capability,
+    seconds_from_rfc3339,
 };
 use std::{sync::Arc, time::SystemTime};
 
@@ -16,12 +16,12 @@ mod execution_tests;
 
 pub struct BotWorker {
     pub(super) service: Arc<BotService>,
-    pub(super) external: Arc<dyn BotExternal>,
+    pub(super) provider: Arc<dyn BotExternal>,
     pub(super) holder: String,
 }
 impl BotWorker {
     /// A previously admitted Bot renews its own expiring credentials. Adapters
-    /// still verify the owner's current authority before each external effect.
+    /// still verify the owner's current authority before each provider effect.
     pub async fn run_due(&self, id: &str) -> Result<(), BotError> {
         let bot = self
             .service
@@ -44,17 +44,14 @@ impl BotWorker {
             {
                 return Ok(());
             }
-            let caller = Caller::new(bot.owner, Authorization::new([Capability::ManageOwnBots]));
-            self.service
-                .admit(&caller, id, BotOperation::Rotate)
-                .await?;
+            self.service.renew_for_worker(id, bot.owner).await?;
         }
         self.run(id).await
     }
-    pub fn new(service: Arc<BotService>, external: Arc<dyn BotExternal>, holder: String) -> Self {
+    pub fn new(service: Arc<BotService>, provider: Arc<dyn BotExternal>, holder: String) -> Self {
         Self {
             service,
-            external,
+            provider,
             holder,
         }
     }
@@ -103,7 +100,7 @@ impl BotWorker {
     async fn policy(&self, bot: &mut Bot, operation: BotOperation) -> Result<(), BotError> {
         self.step(bot, "read_channel").await?;
         let current = self
-            .external
+            .provider
             .channel(bot)
             .await?
             .ok_or(BotError::Unavailable)?;
@@ -116,7 +113,7 @@ impl BotWorker {
             // route. Reconcile that route before admitting any new messages.
             // A removed or transferred route leaves this Bot disabled.
             self.effect(bot, "reconcile_route_before_enable").await?;
-            self.external
+            self.provider
                 .set_route_key(
                     bot,
                     bot.resources
@@ -136,7 +133,7 @@ impl BotWorker {
         }
         self.effect(bot, "configure_admission").await?;
         let channel = self
-            .external
+            .provider
             .configure_channel(bot, &current, &bot.resources.credentials, None, enabled)
             .await?;
         if !channel.uses(&bot.resources.credentials) {

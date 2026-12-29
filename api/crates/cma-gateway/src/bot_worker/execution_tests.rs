@@ -28,9 +28,9 @@ async fn scheduled_rotation_includes_the_three_day_boundary_and_requires_expiry(
         bot.revision += 1;
         bot.resources.credentials.expires_at = expiry;
         f.store.replace(revision, &bot).await.unwrap();
-        f.external.0.lock().unwrap().calls.clear();
+        f.provider.0.lock().unwrap().calls.clear();
         f.worker.run_due(&f.bot_id).await.unwrap();
-        assert!(f.external.0.lock().unwrap().calls.is_empty());
+        assert!(f.provider.0.lock().unwrap().calls.is_empty());
         assert_eq!(f.bot().await, bot);
     }
     let revision = bot.revision;
@@ -45,7 +45,7 @@ async fn scheduled_rotation_includes_the_three_day_boundary_and_requires_expiry(
     assert_eq!(renewed.state, BotState::Active);
     assert!(renewed.work.is_none());
     assert!(f
-        .external
+        .provider
         .0
         .lock()
         .unwrap()
@@ -74,7 +74,7 @@ async fn minted_credentials_retain_the_first_expiring_key() {
         ),
     ] {
         let f = Fixture::new().await;
-        f.external.0.lock().unwrap().key_expiries = Some((agent.into(), route.into()));
+        f.provider.0.lock().unwrap().key_expiries = Some((agent.into(), route.into()));
         f.worker.run(&f.bot_id).await.unwrap();
         let bot = f.bot().await;
         assert_eq!(bot.state, BotState::Active);
@@ -90,7 +90,7 @@ async fn creation_refuses_foreign_channel_and_unrequested_attached_routes() {
     for (record, route) in [(Some("other-record"), None), (None, Some("other-route"))] {
         let f = Fixture::new().await;
         {
-            let mut remote = f.external.0.lock().unwrap();
+            let mut remote = f.provider.0.lock().unwrap();
             remote.returned_record_id = record.map(str::to_owned);
             remote.extra_attached_route = route.map(str::to_owned);
         }
@@ -100,7 +100,7 @@ async fn creation_refuses_foreign_channel_and_unrequested_attached_routes() {
         let work = bot.work.unwrap();
         assert_eq!(work.operation, BotOperation::Cleanup);
         assert_eq!(work.step, "cleanup_pending");
-        let remote = f.external.0.lock().unwrap();
+        let remote = f.provider.0.lock().unwrap();
         assert_eq!(
             remote.calls.iter().any(|call| call == "set_callback"),
             record.is_none()
@@ -119,7 +119,7 @@ async fn scheduled_renewal_preserves_disabled_state_and_does_not_rotate_fresh_ke
     let initial = f.bot().await;
     f.worker.run_due(&f.bot_id).await.unwrap();
     assert_eq!(f.bot().await, initial);
-    f.admit(BotOperation::Disable).await;
+    f.request_operation(BotOperation::Disable).await;
     f.worker.run_due(&f.bot_id).await.unwrap();
     f.renewal_due().await;
     f.worker.run_due(&f.bot_id).await.unwrap();
@@ -130,7 +130,7 @@ async fn scheduled_renewal_preserves_disabled_state_and_does_not_rotate_fresh_ke
         renewed.resources.channel.as_ref().unwrap().channel_id,
         initial.resources.channel.as_ref().unwrap().channel_id
     );
-    assert_eq!(f.external.0.lock().unwrap().keys.len(), 3);
+    assert_eq!(f.provider.0.lock().unwrap().keys.len(), 3);
     f.worker.run_due(&f.bot_id).await.unwrap();
     assert_eq!(f.bot().await, renewed);
 }
@@ -143,7 +143,7 @@ async fn create_policy_rotation_and_delete_follow_external_resource_order() {
     assert_eq!(active.state, BotState::Active);
     assert!(active.work.is_none());
     assert_eq!(
-        f.external.0.lock().unwrap().calls,
+        f.provider.0.lock().unwrap().calls,
         [
             "verify",
             "mint_agent",
@@ -154,22 +154,22 @@ async fn create_policy_rotation_and_delete_follow_external_resource_order() {
             "configure_enabled"
         ]
     );
-    f.admit(BotOperation::Disable).await;
+    f.request_operation(BotOperation::Disable).await;
     f.worker.run(&f.bot_id).await.unwrap();
     assert_eq!(f.bot().await.state, BotState::Disabled);
-    f.admit(BotOperation::Rotate).await;
+    f.request_operation(BotOperation::Rotate).await;
     f.worker.run(&f.bot_id).await.unwrap();
     let rotated = f.bot().await;
     assert_eq!(rotated.state, BotState::Disabled);
     assert_ne!(rotated.resources.credentials, active.resources.credentials);
-    assert_eq!(f.external.0.lock().unwrap().keys.len(), 3);
-    f.admit(BotOperation::Enable).await;
+    assert_eq!(f.provider.0.lock().unwrap().keys.len(), 3);
+    f.request_operation(BotOperation::Enable).await;
     f.worker.run(&f.bot_id).await.unwrap();
-    assert_eq!(f.external.0.lock().unwrap().keys.len(), 2);
-    f.admit(BotOperation::Delete).await;
+    assert_eq!(f.provider.0.lock().unwrap().keys.len(), 2);
+    f.request_operation(BotOperation::Delete).await;
     f.worker.run(&f.bot_id).await.unwrap();
     assert_eq!(f.bot().await.state, BotState::Deleted);
-    let remote = f.external.0.lock().unwrap();
+    let remote = f.provider.0.lock().unwrap();
     assert!(remote.keys.is_empty() && remote.channel.is_none() && remote.route.is_none());
 }
 
@@ -203,7 +203,7 @@ async fn every_creation_boundary_recovers_unknown_effects_before_finishing_failu
             let failed = f.bot().await;
             assert!(failed.work.is_none());
             assert_eq!(failed.resources, BotResources::default());
-            let remote = f.external.0.lock().unwrap();
+            let remote = f.provider.0.lock().unwrap();
             assert!(
                 remote.keys.is_empty() && remote.channel.is_none() && remote.route.is_none(),
                 "{step} {after}"
@@ -223,7 +223,7 @@ async fn cleanup_failure_keeps_work_and_replays_without_minting() {
     ] {
         let f = Fixture::new().await;
         f.worker.run(&f.bot_id).await.unwrap();
-        f.admit(BotOperation::Delete).await;
+        f.request_operation(BotOperation::Delete).await;
         f.fail(step, false);
         assert!(f.worker.run(&f.bot_id).await.is_err());
         assert_eq!(f.bot().await.work.unwrap().operation, BotOperation::Delete);
@@ -231,7 +231,7 @@ async fn cleanup_failure_keeps_work_and_replays_without_minting() {
         f.worker.run(&f.bot_id).await.unwrap();
         assert_eq!(f.bot().await.state, BotState::Deleted);
         assert_eq!(
-            f.external
+            f.provider
                 .0
                 .lock()
                 .unwrap()
@@ -253,10 +253,10 @@ async fn interrupted_creator_uses_reserved_channel_identity_and_never_remints() 
         .await
         .unwrap()
         .unwrap();
-    let lost = BotWorker::new(f.service.clone(), f.external.clone(), "lost".into());
+    let lost = BotWorker::new(f.service.clone(), f.provider.clone(), "lost".into());
     let secrets = lost.mint_pair(&mut bot, false).await.unwrap();
     // The remote create commits; its local response/checkpoint is lost.
-    f.external.create_channel(&bot, &secrets).await.unwrap();
+    f.provider.create_channel(&bot, &secrets).await.unwrap();
     f.ready().await;
     f.worker.run(&f.bot_id).await.unwrap();
     let bot = f.bot().await;
@@ -267,7 +267,7 @@ async fn interrupted_creator_uses_reserved_channel_identity_and_never_remints() 
         }
     );
     assert!(bot.work.is_none());
-    assert!(f.external.0.lock().unwrap().keys.is_empty());
+    assert!(f.provider.0.lock().unwrap().keys.is_empty());
 }
 
 #[tokio::test]
@@ -282,7 +282,7 @@ async fn rotation_recovers_lost_replies_without_revoking_retained_keys() {
     ] {
         let f = Fixture::new().await;
         f.worker.run(&f.bot_id).await.unwrap();
-        f.admit(BotOperation::Rotate).await;
+        f.request_operation(BotOperation::Rotate).await;
         f.fail(step, after);
         assert_eq!(f.worker.run(&f.bot_id).await, Err(BotError::Unavailable));
         f.ready().await;
@@ -290,7 +290,7 @@ async fn rotation_recovers_lost_replies_without_revoking_retained_keys() {
         let bot = f.bot().await;
         assert_eq!(bot.state, BotState::Active);
         assert!(bot.work.is_none() && bot.resources.replacement.is_none());
-        let remote = f.external.0.lock().unwrap();
+        let remote = f.provider.0.lock().unwrap();
         assert_eq!(remote.keys.len(), 2);
         assert!(remote
             .channel
@@ -304,11 +304,11 @@ async fn rotation_recovers_lost_replies_without_revoking_retained_keys() {
 async fn rotation_reconciles_a_provider_change_that_preceded_a_failed_channel_write() {
     let f = Fixture::new().await;
     f.worker.run(&f.bot_id).await.unwrap();
-    f.admit(BotOperation::Rotate).await;
-    f.external.0.lock().unwrap().partial_binding = true;
+    f.request_operation(BotOperation::Rotate).await;
+    f.provider.0.lock().unwrap().partial_binding = true;
     assert_eq!(f.worker.run(&f.bot_id).await, Err(BotError::Unavailable));
     {
-        let remote = f.external.0.lock().unwrap();
+        let remote = f.provider.0.lock().unwrap();
         assert_ne!(
             remote.provider_hash.as_ref().unwrap(),
             &remote.channel.as_ref().unwrap().agent_key_hash
@@ -317,7 +317,7 @@ async fn rotation_reconciles_a_provider_change_that_preceded_a_failed_channel_wr
     f.ready().await;
     f.worker.run(&f.bot_id).await.unwrap();
     let bot = f.bot().await;
-    let remote = f.external.0.lock().unwrap();
+    let remote = f.provider.0.lock().unwrap();
     assert_eq!(remote.keys.len(), 2);
     assert_eq!(
         remote.provider_hash,

@@ -264,7 +264,7 @@ impl BotExternal for External {
 pub(super) struct Fixture {
     pub store: Arc<InMemoryBotStore>,
     pub service: Arc<BotService>,
-    pub external: Arc<External>,
+    pub provider: Arc<External>,
     pub worker: BotWorker,
     pub bot_id: String,
 }
@@ -286,8 +286,8 @@ impl Fixture {
             "registered".into(),
         )
         .with_effect_reservations(fenced);
-        let external = Arc::new(External::default());
-        let worker = BotWorker::new(service.clone(), external.clone(), "worker".into());
+        let provider = Arc::new(External::default());
+        let worker = BotWorker::new(service.clone(), provider.clone(), "worker".into());
         let bot = service
             .create(&tests::caller("owner"), "creation", request)
             .await
@@ -295,7 +295,7 @@ impl Fixture {
         Self {
             store,
             service,
-            external,
+            provider,
             worker,
             bot_id: bot.bot_id,
         }
@@ -318,13 +318,17 @@ impl Fixture {
             Some(rfc3339_at(SystemTime::now() + Duration::from_secs(86400)));
         self.store.replace(revision, &bot).await.unwrap();
     }
-    pub async fn admit(&self, operation: BotOperation) {
-        self.service
-            .admit(&tests::caller("owner"), &self.bot_id, operation)
-            .await
-            .unwrap();
+    pub async fn request_operation(&self, operation: BotOperation) {
+        tests::request_operation(
+            &self.service,
+            &tests::caller("owner"),
+            &self.bot_id,
+            operation,
+        )
+        .await
+        .unwrap();
     }
     pub fn fail(&self, step: &'static str, after: bool) {
-        self.external.0.lock().unwrap().failure = Some((step, after));
+        self.provider.0.lock().unwrap().failure = Some((step, after));
     }
 }
