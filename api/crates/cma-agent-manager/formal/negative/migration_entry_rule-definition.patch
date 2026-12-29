@@ -1,0 +1,5 @@
+--- a/src/migration_selection_spec.rs
++++ b/src/migration_selection_spec.rs
+@@ -12,1 +12,1 @@
+-        None => forall |j: int| 0 <= j < ids.len() ==> (#[trigger] ids[j])@ != requested@,
++        None => true,

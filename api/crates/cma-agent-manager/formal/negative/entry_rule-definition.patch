@@ -1,0 +1,5 @@
+--- a/src/feature_validation_spec.rs
++++ b/src/feature_validation_spec.rs
+@@ -22,1 +22,1 @@
+-        None => supported && valid_value && !repeated,
++        None => supported && valid_value,

@@ -489,7 +489,30 @@ dependencies = [
 name = "cma-agent-manager"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "axum",
+ "cma-auth",
+ "cma-kit-http",
+ "cma-kit-telemetry",
+ "futures-util",
  "http",
+ "ipnet",
+ "layer2-core",
+ "metrics",
+ "metrics-exporter-prometheus",
+ "mimalloc",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "uuid",
+ "zeroize",
 ]
 
 [[package]]

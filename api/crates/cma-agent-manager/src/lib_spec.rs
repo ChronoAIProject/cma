@@ -1,2 +1,2 @@
-pub use health::dependency_rule;
-pub use inventory::inventory_route_path;
+pub use feature_validation::{bundle_start, entry_refusal, BundleStart, EntryRefusal};
+pub use inventory_path::inventory_route_path;

@@ -2,12 +2,23 @@
 
 #![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
 
-mod health;
+pub mod background;
+pub mod config;
+mod feature_validation;
+pub mod health;
+mod health_decision;
 mod inventory;
+mod inventory_path;
+mod migration_selection;
+pub mod producer_token;
 mod restart;
+pub mod runtime_migration;
+pub mod telemetry;
+pub mod worker_supervision;
 
-pub use health::{dependency_failure, readiness_failure, MAX_CHECK_AGE_SECONDS};
+pub use health_decision::{dependency_failure, readiness_failure, MAX_CHECK_AGE_SECONDS};
 pub use inventory::inventory_route;
+pub use migration_selection::migration_entry_index;
 pub use restart::{next_backoff, restart_delay, RESTART_WINDOW_SECONDS};
 
 #[cfg(verus_keep_ghost)]

@@ -1277,11 +1277,11 @@ text = "Put protocol route selection and response projection at the public inter
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Direct callers are limited to the packages listed here."
-crates = ["cma", "cma-connections"]
+crates = ["cma", "cma-agent-manager", "cma-connections"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Compose Agent Manager authentication, credential dispatch, or caller evidence in cma."
+text = "Compose Agent Manager authentication, credential dispatch, or caller evidence in cma. The Agent Manager composition library uses shutdown coordination."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

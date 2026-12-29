@@ -64,9 +64,7 @@ name = "cma-agent-manager"
 manifest = "api/crates/cma-agent-manager/Cargo.toml"
 service = "agent-manager"
 layer = "helper"
-allow = []
-deny = ["mongodb", "reqwest", "tokio"]
-leaf = true
+allow = ["cma-auth", "cma-kit-http", "cma-kit-telemetry", "layer2-core"]
 
 [[packages]]
 id = "cma-allocator-qualification"
@@ -614,13 +612,13 @@ allow = ["cma-runtime-wire"]
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 78 },
+    { from = "cma", to = "cmaeg-core", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 80 },
 ]
 
 [[known]]
 rule = "service-isolation"
 path = [
-    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 79, requested = ["test-support"] },
+    { from = "cma", to = "cmaeg", kind = "dev", manifest = "api/crates/cma/Cargo.toml", line = 81, requested = ["test-support"] },
 ]
 
 [[known]]

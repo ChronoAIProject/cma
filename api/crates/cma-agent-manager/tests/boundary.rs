@@ -1,8 +1,28 @@
 use cma_agent_manager::{
-    dependency_failure, inventory_route, next_backoff, readiness_failure, restart_delay,
+    config::{
+        feature_switches::with_bundle,
+        features::FeatureFlags,
+        home_backup::HomeBackupConfig,
+        launch::{launch_allowance, LaunchAllowance},
+        usage_cursors,
+    },
+    dependency_failure, inventory_route, migration_entry_index, next_backoff, readiness_failure,
+    restart_delay,
+    runtime_migration::FileRuntimeMigrationAuthority,
     MAX_CHECK_AGE_SECONDS, RESTART_WINDOW_SECONDS,
 };
 use http::{Method, Request};
+use layer2_core::sandbox::{
+    store::{
+        runtime_migration_now_ms, RuntimeActivityObservation, RuntimeActivitySourceContext,
+        RuntimeMigrationClearance, SandboxRuntimeActivityObservationStore, SandboxStoreError,
+    },
+    RuntimeActivityVerifier, RuntimeMigrationAuthority, RuntimeMigrationBundle,
+    RuntimeMigrationPolicy, RuntimeMigrationTarget,
+};
+use layer2_core::trigger_domain::LaunchAdmissionPolicy;
+use layer2_core::SandboxId;
+use std::{path::PathBuf, sync::Arc};
 
 fn route(method: Method, uri: &str) -> Option<&'static str> {
     let request = Request::builder().method(method).uri(uri).body(()).unwrap();
@@ -86,4 +106,235 @@ fn restart_backoff_is_limited_at_the_fifth_failure() {
     assert_eq!(restart_delay(6, 16), ("restart_limited", 60));
     assert_eq!([1, 2, 4, 8, 16].map(next_backoff), [2, 4, 8, 16, 16]);
     assert_eq!(next_backoff(u64::MAX), 16);
+}
+
+#[test]
+fn startup_usage_cursor_requirements_report_the_first_refusal() {
+    assert_eq!(usage_cursors::validate(false, false, false), Ok(()));
+    assert_eq!(usage_cursors::validate(true, true, true), Ok(()));
+    assert_eq!(
+        usage_cursors::validate(false, true, true).unwrap_err(),
+        "CHRONO_USAGE_SNAPSHOT_CURSORS_ENABLED requires CHRONO_USAGE_SIGNED_CURSORS_ENABLED",
+    );
+    assert_eq!(
+        usage_cursors::validate(false, false, true).unwrap_err(),
+        "CHRONO_USAGE_STRICT_CURSORS_ENABLED requires CHRONO_USAGE_SIGNED_CURSORS_ENABLED",
+    );
+}
+
+#[test]
+fn startup_home_backup_preserves_defaults_and_refusal_order() {
+    let defaults = HomeBackupConfig::from_lookup(&mut |_| Ok(None), false).unwrap();
+    assert_eq!(defaults.snapshot_class, None);
+    assert_eq!(defaults.interval_seconds, 1800);
+    assert_eq!(defaults.max_in_flight, 2);
+    let mut invalid = |key: &str| {
+        Ok(match key {
+            "CHRONO_HOME_BACKUP_SNAPSHOT_CLASS" => Some("Not.a.dns.label".into()),
+            "CHRONO_HOME_BACKUP_INTERVAL_SECONDS" => Some("0".into()),
+            "CHRONO_HOME_BACKUP_MAX_IN_FLIGHT" => Some("0".into()),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        HomeBackupConfig::from_lookup(&mut invalid, true).unwrap_err(),
+        "CHRONO_HOME_BACKUP_SNAPSHOT_CLASS must be a DNS subdomain",
+    );
+    assert_eq!(
+        HomeBackupConfig::from_lookup(&mut |_| Ok(None), true).unwrap_err(),
+        "CHRONO_HOME_BACKUP_SNAPSHOT_CLASS is required when home backup is enabled",
+    );
+}
+
+#[test]
+fn feature_bundles_report_empty_unknown_invalid_and_duplicate_entries() {
+    const BUNDLE: &str = "CHRONO_FEATURE_SWITCHES";
+    const MODE: &str = "CHRONO_V2_UI_TRANSPORT_ENABLED";
+    let read = |raw: &str| {
+        let raw = raw.to_owned();
+        with_bundle(
+            move |key| Ok((key == BUNDLE).then(|| raw.clone())),
+            [BUNDLE.to_owned()],
+        )
+    };
+    assert_eq!(read(" \n\t").ok().unwrap()(MODE), Ok(None));
+    let accepted = "CHRONO_V2_UI_TRANSPORT_ENABLED=false";
+    assert_eq!(read(accepted).ok().unwrap()(MODE), Ok(Some("false".into())));
+    for (raw, error) in [
+        (
+            "CHRONO_FIXTURE_UNKNOWN=false",
+            "CHRONO_FEATURE_SWITCHES entry 1 has an unsupported switch",
+        ),
+        (
+            "CHRONO_V2_UI_TRANSPORT_ENABLED=",
+            "CHRONO_FEATURE_SWITCHES entry 1 must set CHRONO_V2_UI_TRANSPORT_ENABLED to true or false",
+        ),
+        (
+            "CHRONO_V2_UI_TRANSPORT_ENABLED=false,CHRONO_V2_UI_TRANSPORT_ENABLED=true",
+            "CHRONO_FEATURE_SWITCHES entry 2 repeats CHRONO_V2_UI_TRANSPORT_ENABLED",
+        ),
+    ] {
+        assert_eq!(read(raw).err().as_deref(), Some(error));
+    }
+    assert_eq!(
+        read(&" ".repeat(16_385)).err().as_deref(),
+        Some("CHRONO_FEATURE_SWITCHES exceeds 16384 bytes"),
+    );
+}
+
+#[test]
+fn migration_entry_selection_preserves_the_first_exact_match() {
+    assert_eq!(migration_entry_index(&[], "sbx_requested"), None);
+    let ids = ["sbx_other", "sbx_requested", "sbx_requested"];
+    assert_eq!(migration_entry_index(&ids, "sbx_requested"), Some(1));
+    assert_eq!(migration_entry_index(&ids, "sbx_other"), Some(0));
+    assert_eq!(migration_entry_index(&ids, "sbx_request"), None);
+}
+
+struct NeverObserve;
+
+#[async_trait::async_trait]
+impl SandboxRuntimeActivityObservationStore for NeverObserve {
+    async fn observe_runtime_activity(
+        &self,
+        _: &SandboxId,
+        _: &RuntimeActivitySourceContext,
+    ) -> Result<RuntimeActivityObservation, SandboxStoreError> {
+        panic!("an unavailable bundle cannot authorize an observation");
+    }
+}
+
+#[tokio::test]
+async fn migration_authority_retains_its_policy_on_bundle_refusal() {
+    let policy = RuntimeMigrationPolicy {
+        schema_version: 1,
+        policy_id: "retained-policy".into(),
+        deployment_id: "fixture-deployment".into(),
+        scoped_sandboxes: vec![],
+        targets: vec![],
+        qualified_sources: vec![],
+    };
+    let verifier = RuntimeActivityVerifier::new(Arc::new(NeverObserve), None, vec![]);
+    let authority =
+        FileRuntimeMigrationAuthority::new(policy.clone(), PathBuf::new(), Arc::new(verifier));
+    assert_eq!(authority.policy(), &policy);
+    assert!(matches!(
+        authority.resolve(&SandboxId::generate()).await,
+        Err(SandboxStoreError::Unavailable(message)) if message == "runtime migration bundle unavailable"
+    ));
+    assert_eq!(authority.policy(), &policy);
+}
+
+#[tokio::test]
+async fn migration_authority_reloads_the_bundle_and_validates_the_selected_entry() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let id = SandboxId::generate();
+    let absent = SandboxId::generate();
+    let repository = "registry.example/runtime";
+    let image = |character: &str| format!("{repository}@sha256:{}", character.repeat(64));
+    let policy = RuntimeMigrationPolicy {
+        schema_version: 1,
+        policy_id: "configured-policy".into(),
+        deployment_id: "fixture-deployment".into(),
+        scoped_sandboxes: vec![id.clone(), absent.clone()],
+        targets: vec![RuntimeMigrationTarget {
+            repository: repository.into(),
+            image: image("b"),
+        }],
+        qualified_sources: vec![],
+    };
+    let verifier = RuntimeActivityVerifier::new(Arc::new(NeverObserve), None, vec![]);
+    let authority =
+        FileRuntimeMigrationAuthority::new(policy, file.path().to_owned(), Arc::new(verifier));
+    let now = runtime_migration_now_ms().unwrap();
+    let mut bundle: RuntimeMigrationBundle = serde_json::from_value(serde_json::json!({
+        "schema_version": 1,
+        "policy_id": "configured-policy",
+        "entries": [{
+            "authority_id": "publication-1",
+            "request_key": "migration-1",
+            "identity": {
+                "sandbox_id": id,
+                "owner": "fixture-owner",
+                "revision": 3,
+                "profile_id": "fixture-profile",
+                "profile_revision": 1,
+                "profile_digest": "profile-digest",
+                "home": {
+                    "request": {
+                        "volume_id": "fixture-home",
+                        "sandbox_id": id,
+                        "policy": {
+                            "storage_class": "fixture-storage",
+                            "capacity_gib": 1
+                        }
+                    },
+                    "receipt": {
+                        "volume_id": "fixture-home",
+                        "request_sha256": "fixture-digest",
+                        "storage_reference": "fixture-reference",
+                        "storage_generation": "fixture-generation"
+                    }
+                },
+                "runtime": null,
+                "effective_image": image("a")
+            },
+            "target_image": image("b"),
+            "custom_migration": null,
+            "clearance": {"kind": "paused"},
+            "issued_at_ms": now,
+            "expires_at_ms": now + 30_000
+        }]
+    }))
+    .unwrap();
+    let publish = |bundle: &RuntimeMigrationBundle| {
+        std::fs::write(file.path(), serde_json::to_vec(bundle).unwrap()).unwrap();
+    };
+    publish(&bundle);
+    let selected = authority.resolve(&id).await.unwrap();
+    assert_eq!(selected.identity.sandbox_id, id);
+    assert_eq!(selected.authority_id, "publication-1");
+    assert_eq!(selected.request_key, "migration-1");
+    assert_eq!(selected.target_image, image("b"));
+    assert_eq!(selected.clearance, RuntimeMigrationClearance::Paused);
+    assert!(matches!(
+        authority.resolve(&absent).await,
+        Err(SandboxStoreError::Conflict)
+    ));
+
+    bundle.entries[0].observation_reference = Some("unpublished-proof".into());
+    publish(&bundle);
+    assert!(matches!(
+        authority.resolve(&id).await,
+        Err(SandboxStoreError::Conflict)
+    ));
+
+    bundle.entries[0].observation_reference = None;
+    bundle.entries[0].expires_at_ms = now - 1;
+    publish(&bundle);
+    assert!(matches!(
+        authority.resolve(&id).await,
+        Err(SandboxStoreError::InvalidTransaction(
+            "runtime migration authority is invalid"
+        ))
+    ));
+}
+
+#[test]
+fn launch_allowance_uses_the_operator_setting() {
+    assert_eq!(launch_allowance(false), LaunchAllowance::Baseline);
+    assert_eq!(launch_allowance(true), LaunchAllowance::Visitor);
+    for (value, expected) in [
+        (None, LaunchAdmissionPolicy::Baseline),
+        (Some("false"), LaunchAdmissionPolicy::Baseline),
+        (Some("true"), LaunchAdmissionPolicy::VisitorAllowance),
+    ] {
+        let flags = FeatureFlags::from_lookup(&mut |key| {
+            Ok(value
+                .filter(|_| key == "CHRONO_VISITOR_LAUNCH_ADMISSION_ENABLED")
+                .map(str::to_owned))
+        })
+        .unwrap();
+        assert_eq!(flags.launch_admission_policy(), expected);
+    }
 }

@@ -7,7 +7,7 @@ import unittest
 import effective_config_reads as gate
 
 SOURCE_ROOT = Path(__file__).resolve().parents[2]
-PROBE = "api/crates/cma/src/producer_token.rs"
+PROBE = "api/crates/cma-agent-manager/src/producer_token.rs"
 
 
 class GateTests(unittest.TestCase):

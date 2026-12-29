@@ -1,5 +1,12 @@
 use cma_agent_manager::{
+    bundle_start,
+    config::{
+        home_backup::backup_refusal,
+        launch::{launch_allowance, LaunchAllowance},
+        usage_cursors::cursor_refusal,
+    },
     dependency_failure, inventory_route_path, next_backoff, readiness_failure, restart_delay,
+    entry_refusal, migration_entry_index, BundleStart, EntryRefusal,
 };
 use vstd::prelude::*;
 
@@ -34,17 +41,19 @@ pub fn inventory_route_literals() {
     let sandbox = inventory_route_path("GET", "/api/v1/sandboxes");
     let trailing_slash = inventory_route_path("GET", "/api/v1/agents/");
     let post = inventory_route_path("POST", "/api/v1/agents");
-    reveal_strlit("GET");
-    reveal_strlit("HEAD");
-    reveal_strlit("POST");
-    reveal_strlit("/api/v1/agents");
-    reveal_strlit("/api/v1/agents/");
-    reveal_strlit("/api/v1/agents/provenance");
-    reveal_strlit("/api/v1/sandboxes");
+    proof {
+        reveal_strlit("GET");
+        reveal_strlit("HEAD");
+        reveal_strlit("POST");
+        reveal_strlit("/api/v1/agents");
+        reveal_strlit("/api/v1/agents/");
+        reveal_strlit("/api/v1/agents/provenance");
+        reveal_strlit("/api/v1/sandboxes");
+    }
 
-    assert(matches!(agents, Some(label) if label@ == "/api/v1/agents"@));
-    assert(matches!(provenance, Some(label) if label@ == "/api/v1/agents/provenance"@));
-    assert(matches!(sandbox, Some(label) if label@ == "/api/v1/sandboxes"@));
+    assert(match agents { Some(label) => label@ == "/api/v1/agents"@, None => false });
+    assert(match provenance { Some(label) => label@ == "/api/v1/agents/provenance"@, None => false });
+    assert(match sandbox { Some(label) => label@ == "/api/v1/sandboxes"@, None => false });
     assert(trailing_slash.is_none());
     assert(post.is_none());
 }
@@ -56,8 +65,8 @@ pub fn check_dependency(age_ns: Option<u128>, failure: Option<&'static str>) {
     let pending = dependency_failure(None, None);
     assert(age_ns.is_some() && age_ns.unwrap() < 5_000_000_000 ==> result == failure); // checks dependency_rule as dependency_failure with check_dependency in readiness_uses_the_current_dependency_verdict_ahead_of_worker_failure
     assert(last_fresh.is_none());
-    assert(matches!(first_stale, Some(reason) if reason@ == "stale"@));
-    assert(matches!(pending, Some(reason) if reason@ == "pending"@));
+    assert(match first_stale { Some(reason) => reason@ == "stale"@, None => false });
+    assert(match pending { Some(reason) => reason@ == "pending"@, None => false });
 }
 
 pub fn check_readiness(dependency_failed: bool, workers_available: bool) {
@@ -66,8 +75,8 @@ pub fn check_readiness(dependency_failed: bool, workers_available: bool) {
     let worker_failed = readiness_failure(false, false);
     let ready = readiness_failure(false, true);
     assert(result.is_none() == (!dependency_failed && workers_available)); // checks readiness_rule as readiness_failure with check_readiness in readiness_uses_the_current_dependency_verdict_ahead_of_worker_failure
-    assert(matches!(both_failed, Some(reason) if reason@ == "store"@));
-    assert(matches!(worker_failed, Some(reason) if reason@ == "workers"@));
+    assert(match both_failed { Some(reason) => reason@ == "store"@, None => false });
+    assert(match worker_failed { Some(reason) => reason@ == "workers"@, None => false });
     assert(ready.is_none());
 }
 
@@ -87,6 +96,79 @@ pub fn check_next_backoff(previous: u64) {
     assert(delay <= 16 && (previous <= 8 ==> delay as int == 2 * previous as int)); // checks next_backoff_rule as next_backoff with check_next_backoff in restart_backoff_is_limited_at_the_fifth_failure
     assert(doubled == 6);
     assert(capped == 16);
+}
+
+pub fn check_cursor_validation(signed: bool, snapshot: bool, strict: bool) {
+    let refusal = cursor_refusal(signed, snapshot, strict);
+    let both = cursor_refusal(false, true, true);
+    let signed_modes = cursor_refusal(true, true, true);
+    assert(refusal.is_some() == (!signed && (snapshot || strict))); // checks cursor_rule as cursor_rule with check_cursor_validation in startup_usage_cursor_requirements_report_the_first_refusal
+    assert(match both { Some(reason) => reason@ == "CHRONO_USAGE_SNAPSHOT_CURSORS_ENABLED requires CHRONO_USAGE_SIGNED_CURSORS_ENABLED"@, None => false });
+    assert(signed_modes.is_none());
+}
+
+pub fn check_backup_validation(class_valid: Option<bool>, enabled: bool, interval: u64, in_flight: u16) {
+    let verdict = backup_refusal(class_valid, enabled, interval, in_flight);
+    let accepted = backup_refusal(None, false, 1800, 2);
+    let bad_class = backup_refusal(Some(false), true, 0, 0);
+    let long_interval = backup_refusal(Some(true), false, 1801, 1);
+    assert(verdict.is_none() == (class_valid != Some(false) && !enabled && 1 <= interval <= 1800 && in_flight > 0)); // checks backup_rule as backup_rule with check_backup_validation in startup_home_backup_preserves_defaults_and_refusal_order
+    assert(accepted.is_none());
+    assert(match bad_class { Some(reason) => reason@ == "CHRONO_HOME_BACKUP_SNAPSHOT_CLASS must be a DNS subdomain"@, None => false });
+    assert(match long_interval { Some(reason) => reason@ == "CHRONO_HOME_BACKUP_INTERVAL_SECONDS must be in 1..=1800"@, None => false });
+}
+
+pub fn check_bundle_start(bytes: usize, bound: usize, empty: bool) {
+    let result = bundle_start(bytes, bound, empty);
+    let bounded_empty = bundle_start(16384, 16384, true);
+    let oversized = bundle_start(16385, 16384, true);
+    assert(matches!(result, BundleStart::Oversized) == (bytes > bound)); // checks bundle_start_rule as bundle_start_rule with check_bundle_start in feature_bundles_report_empty_unknown_invalid_and_duplicate_entries
+    assert(matches!(bounded_empty, BundleStart::Empty));
+    assert(matches!(oversized, BundleStart::Oversized));
+}
+
+pub fn check_entry_refusal(string: bool, boolean: bool, valid: bool, duplicate: bool) {
+    let result = entry_refusal(string, boolean, valid, duplicate);
+    let unknown = entry_refusal(false, false, false, true);
+    let repeated = entry_refusal(false, true, true, true);
+    let empty_value = entry_refusal(false, true, false, true);
+    assert(result.is_none() == ((string || boolean) && valid && !duplicate)); // checks entry_rule as entry_rule with check_entry_refusal in feature_bundles_report_empty_unknown_invalid_and_duplicate_entries
+    assert(matches!(unknown, Some(EntryRefusal::Unsupported)));
+    assert(matches!(repeated, Some(EntryRefusal::Duplicate)));
+    assert(matches!(empty_value, Some(EntryRefusal::Boolean)));
+}
+
+pub fn check_launch_allowance(allow: bool) {
+    let selected = launch_allowance(allow);
+    let off = launch_allowance(false);
+    let on = launch_allowance(true);
+    assert(matches!(selected, LaunchAllowance::Visitor) == allow); // checks launch_allowance_rule as launch_allowance_rule with check_launch_allowance in launch_allowance_uses_the_operator_setting
+    assert(matches!(off, LaunchAllowance::Baseline));
+    assert(matches!(on, LaunchAllowance::Visitor));
+}
+
+pub fn check_migration_match(ids: &[&str], requested: &str) {
+    let index = migration_entry_index(ids, requested);
+    let ghost exact_first_match = match index {
+        Some(found) => found < ids.len()
+            && ids@[found as int]@ == requested@
+            && (forall|earlier: int| 0 <= earlier < found ==> (#[trigger] ids@[earlier])@ != requested@),
+        None => forall|earlier: int| 0 <= earlier < ids.len() ==> (#[trigger] ids@[earlier])@ != requested@,
+    };
+    assert(exact_first_match); // checks migration_entry_rule as migration_entry_rule with check_migration_match in migration_entry_selection_preserves_the_first_exact_match
+}
+
+pub fn migration_match_literals() {
+    let fixture: &[&str] = &["sbx_other", "sbx_requested", "sbx_requested"];
+    let selected = migration_entry_index(fixture, "sbx_requested");
+    let absent = migration_entry_index(fixture, "sbx_absent");
+    proof {
+        reveal_strlit("sbx_other");
+        reveal_strlit("sbx_requested");
+        reveal_strlit("sbx_absent");
+    }
+    assert(selected == Some(1));
+    assert(absent.is_none());
 }
 
 }

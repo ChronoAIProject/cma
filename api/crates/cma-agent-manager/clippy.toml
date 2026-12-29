@@ -1,14 +1,5 @@
-disallowed-methods = [
-    "std::time::Instant::now",
-    "std::time::SystemTime::now",
-    "std::env::var",
-    "std::env::var_os",
-    "std::fs::read",
-    "std::fs::read_to_string",
-    "std::thread::spawn",
-]
+disallowed-methods = ["std::thread::spawn"]
 disallowed-types = [
-    "std::fs::File",
     "std::net::TcpStream",
     "std::net::UdpSocket",
     "std::process::Command",

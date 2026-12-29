@@ -66,7 +66,7 @@ text = "Keep durable accounting, service policies, resource identities and paylo
 [[package.metadata.cma.use_when]]
 check = "callers"
 text = "Only the listed crates may depend directly on this package."
-crates = ["cma", "layer2-core"]
+crates = ["cma", "cma-agent-manager", "layer2-core"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
