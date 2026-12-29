@@ -33,7 +33,30 @@ pub fn route_prompt_frame(
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures buffered_frame_rule(count as int, buffered as int, frame as int, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => requires buffered <= 1_048_576, ensures buffered_frame_rule(count as int, buffered as int, frame as int, result)))]
 pub fn buffered_frame_fits(count: usize, buffered: usize, frame: usize) -> bool {
     count < 128 && frame <= (1024_usize * 1024).saturating_sub(buffered)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub struct PromptBufferBytes(usize);
+
+impl PromptBufferBytes {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures empty_prompt_buffer_rule(&result)))]
+    #[cfg_attr(verus_keep_ghost, allow(unused, verus_impl_method_marker))]
+    pub fn empty() -> Self {
+        Self(0)
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures buffer_admission_rule(buffer_bytes(&self), count, frame, result)))]
+    pub fn admit_frame(self, count: usize, frame: usize) -> Option<Self> {
+        #[cfg(verus_keep_ghost)]
+        proof! { use_type_invariant(&self); }
+        if buffered_frame_fits(count, self.0, frame) {
+            Some(Self(self.0 + frame))
+        } else {
+            None
+        }
+    }
 }

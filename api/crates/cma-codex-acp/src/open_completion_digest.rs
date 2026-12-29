@@ -1,7 +1,9 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use cma_codex_acp::is_valid_open_completion_challenge as is_valid_challenge;
+use cma_codex_acp::{
+    is_valid_open_completion_challenge as is_valid_challenge, is_valid_server_name, OpenKind,
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -98,22 +100,7 @@ pub fn snapshot(params: &Value) -> Option<BindingSnapshot> {
     })
 }
 
-pub fn is_valid_server_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 64
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-}
-
-pub fn is_valid_digest(digest: &str) -> bool {
-    digest.strip_prefix("v1:").is_some_and(|hex| {
-        hex.len() == 64
-            && hex
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-    })
-}
+use cma_codex_acp::is_valid_digest;
 
 pub fn parse_read_params(params: &Value) -> Result<(&str, &str, &str), RpcError> {
     let session_id = params
@@ -169,13 +156,6 @@ pub const MAX_RECORDS: usize = 32;
 pub const MAX_QUEUED: usize = 32;
 pub const MAX_CLOSED_IDS: usize = 64;
 pub const EVIDENCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpenKind {
-    New,
-    Load,
-    Resume,
-}
 
 #[derive(Debug, Clone)]
 pub struct SessionProbe {

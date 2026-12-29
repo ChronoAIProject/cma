@@ -4,6 +4,8 @@ mod digest;
 use std::collections::HashSet;
 use std::sync::{Arc, Mutex as StdMutex, MutexGuard};
 
+pub use cma_codex_acp::OpenKind;
+use cma_codex_acp::{plan_native_open, NativeOpenPlan, PendingOpen};
 use serde_json::{json, Value};
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard};
 use uuid::Uuid;
@@ -17,7 +19,7 @@ use digest::{
     parse_challenge, parse_read_params, servers_match_config, ActiveOpen, OpenInner, OpenRecord,
     QueuedTarget, MAX_CLOSED_IDS, MAX_QUEUED, MAX_RECORDS,
 };
-pub use digest::{snapshot, BindingSnapshot, OpenKind, SessionProbe, EVIDENCE_TIMEOUT};
+pub use digest::{snapshot, BindingSnapshot, SessionProbe, EVIDENCE_TIMEOUT};
 
 pub struct OpenCompletion {
     process_nonce: String,
@@ -166,6 +168,7 @@ impl OpenCompletion {
         });
     }
 
+    // formal: blocked — Apply the native open plan under the mutex and remove records by thread ID. | native_open_completion_plan_preserves_the_bound_session
     pub fn prepare_native_open(
         &self,
         native_kind: OpenKind,
@@ -179,24 +182,24 @@ impl OpenCompletion {
         }
         let is_dead = inner.dead;
         let current = inner.opening.as_mut()?;
-        let kind_ok = match current.kind {
-            OpenKind::New => native_kind == OpenKind::New,
-            OpenKind::Load | OpenKind::Resume => native_kind == OpenKind::Resume,
+        let pending = PendingOpen {
+            kind: current.kind,
+            thread_id: current.session_id.as_deref(),
+            native_calls: current.native_calls,
+            invalid: current.invalid,
+            binding: current.binding.as_ref(),
+            carried: current.carried.as_ref(),
         };
-        let id_ok = current
-            .session_id
-            .as_deref()
-            .is_none_or(|e| Some(e) == thread_id);
-        if !kind_ok || !id_ok {
-            current.invalid = true;
-            return None;
+        match plan_native_open(pending, native_kind, thread_id, process_alive && !is_dead) {
+            NativeOpenPlan::Invalidate => {
+                current.invalid = true;
+                None
+            }
+            NativeOpenPlan::Count(evidence) => {
+                current.native_calls += 1;
+                evidence.map(|(kind, binding, carried)| (kind, binding.clone(), carried.cloned()))
+            }
         }
-        current.native_calls += 1;
-        if current.invalid || current.native_calls != 1 || is_dead || !process_alive {
-            return None;
-        }
-        let binding = current.binding.clone()?;
-        Some((current.kind, binding, current.carried.clone()))
     }
 
     pub fn apply_new_eligibility(
