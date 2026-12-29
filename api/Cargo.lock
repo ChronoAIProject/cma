@@ -866,6 +866,7 @@ dependencies = [
  "kube",
  "metrics",
  "metrics-exporter-prometheus",
+ "serde_json",
  "tokio",
  "tower",
 ]

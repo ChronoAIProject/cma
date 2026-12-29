@@ -263,4 +263,56 @@ pub fn check_retiring_deadline(deadline: i64, observed_at: i64, grace: Option<i6
     assert(advances == expected); // checks retiring_stop_advances_rule with check_retiring_deadline in retiring_stop_only_advances_a_longer_deadline
 }
 
+pub fn check_first_api_segment(segments: &[&str]) {
+    use cma_sandbox_adapter::first_api_segment;
+    let found = first_api_segment(segments);
+    let ghost expected = match found {
+        Some(index) => index < segments@.len()
+            && (segments@[index as int]@ == "api"@ || segments@[index as int]@ == "apis"@)
+            && forall |i: int| 0 <= i < index ==> (#[trigger] segments@[i]@ != "api"@ && segments@[i]@ != "apis"@),
+        None => forall |i: int| 0 <= i < segments@.len() ==> (#[trigger] segments@[i]@ != "api"@ && segments@[i]@ != "apis"@),
+    };
+    assert(expected); // checks first_api_segment_rule with check_first_api_segment in kube_census_keeps_raw_resource_and_verb_rules
+}
+
+pub fn check_kube_resource_fields() {
+    use cma_sandbox_adapter::{first_api_segment_rule, kube_resource_fields};
+    let segments = ["api", "v1", "namespaces", "fixture", "pods", "name", "log"];
+    let fields = kube_resource_fields(&segments);
+    proof {
+        reveal_strlit("api"); reveal_strlit("v1"); reveal_strlit("namespaces");
+        reveal_strlit("fixture"); reveal_strlit("pods"); reveal_strlit("name"); reveal_strlit("log");
+        assert(first_api_segment_rule(segments@, Some(0usize)));
+    }
+    assert(fields.is_some() && fields->Some_0.0@ == "namespace"@ && fields->Some_0.1@ == "pods"@ && fields->Some_0.2.is_some() && fields->Some_0.2->Some_0@ == "log"@ && fields->Some_0.3); // checks kube_resource_fields_rule with check_kube_resource_fields in kube_census_keeps_raw_resource_and_verb_rules
+}
+
+pub fn check_kube_label(bytes: &[u8]) {
+    use cma_sandbox_adapter::kube_resource_label_valid;
+    let accepted = kube_resource_label_valid(bytes);
+    let ghost invalid = exists |i: int| 0 <= i < bytes@.len() && !(97 <= #[trigger] bytes@[i] <= 122 || 48 <= bytes@[i] <= 57 || bytes@[i] == 45 || bytes@[i] == 46 || bytes@[i] == 47);
+    assert(accepted == !invalid); // checks kube_resource_label_valid_rule with check_kube_label in kube_census_keeps_raw_resource_and_verb_rules
+}
+
+pub fn check_kube_verb() {
+    use cma_sandbox_adapter::kube_request_verb;
+    let selected = kube_request_verb("DELETE", false, true);
+    proof {
+        reveal_strlit("DELETE"); reveal_strlit("GET"); reveal_strlit("HEAD");
+        reveal_strlit("POST"); reveal_strlit("PUT"); reveal_strlit("PATCH");
+    }
+    assert(selected@ == "deletecollection"@); // checks kube_request_verb_rule with check_kube_verb in kube_census_keeps_raw_resource_and_verb_rules
+}
+
+pub fn check_kube_watch_pair() {
+    use cma_sandbox_adapter::kube_watch_pair;
+    let long = kube_watch_pair("watch=true");
+    let short = kube_watch_pair("watch=1");
+    let excluded = kube_watch_pair("watch=False");
+    proof {
+        reveal_strlit("watch=true"); reveal_strlit("watch=1"); reveal_strlit("watch=False");
+    }
+    assert(long && short && !excluded); // checks kube_watch_pair_rule with check_kube_watch_pair in kube_census_keeps_raw_resource_and_verb_rules
+}
+
 }

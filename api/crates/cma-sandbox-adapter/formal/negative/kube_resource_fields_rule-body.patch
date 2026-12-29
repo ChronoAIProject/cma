@@ -1,0 +1,7 @@
+--- a/src/kube_request_fields.rs
++++ b/src/kube_request_fields.rs
+@@ -61,3 +61,3 @@
+     }
+-    result
++    None
+ }
