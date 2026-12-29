@@ -8,34 +8,70 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-pub use crate::rules::{RevocationStage, MAX_PAGE_MEMBERS};
+pub use crate::rules::{
+    revocation_effects_supported, revocation_members_supported, RevocationStage,
+    MAX_FAMILY_MEMBERS, MAX_MEMBER_EFFECTS, MAX_PAGE_MEMBERS,
+};
 use crate::{
     rules::{self, PageAction, RevocationRead},
     CallerContext,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum ExecutionError {
-    #[error("resource execution policy is disabled")]
+    #[cfg_attr(not(verus_keep_ghost), error("resource execution policy is disabled"))]
     Disabled,
-    #[error("resource execution authority is closing")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("resource execution authority is closing")
+    )]
     Closing { operation: wire::Digest },
-    #[error("resource execution authority is no longer current")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("resource execution authority is no longer current")
+    )]
     AuthorityChanged,
-    #[error("resource execution evidence does not match")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("resource execution evidence does not match")
+    )]
     EvidenceMismatch,
-    #[error("resource execution capacity reached")]
+    #[cfg_attr(not(verus_keep_ghost), error("resource execution capacity reached"))]
     Capacity,
-    #[error("resource execution data is inconsistent")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("resource execution data is inconsistent")
+    )]
     Corrupt,
-    #[error("resource execution idempotency key conflicts")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("resource execution idempotency key conflicts")
+    )]
     IdempotencyConflict,
-    #[error("resource execution transaction outcome is unknown")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("resource execution transaction outcome is unknown")
+    )]
     Unknown,
-    #[error("resource execution store is unavailable")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("resource execution store is unavailable")
+    )]
     Unavailable,
-    #[error(transparent)]
-    Protocol(#[from] wire::ProtocolError),
+    #[cfg_attr(not(verus_keep_ghost), error(transparent))]
+    Protocol(wire::ProtocolError),
+}
+
+impl From<wire::ProtocolError> for ExecutionError {
+    // formal: no decision — Wrap the unchanged wire protocol error.
+    fn from(error: wire::ProtocolError) -> Self {
+        Self::Protocol(error)
+    }
 }
 
 pub type ExecutionResult<T> = Result<T, ExecutionError>;
@@ -219,7 +255,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         })
     }
 
-    // formal: blocked — Count only effects for this member whose terminal observation is missing. | ordered revocation | RevocationLedger::effects_for, RevocationEffect::validate and wire MemberKey supply the effect facts. revocation_effect proves cursor progression and the bounded accumulated count. The ledger handoff and wire fact mapping are open. | revocations::status_counts_only_retained_effects_without_a_terminal_outcome
+    // formal: blocked — Count only effects for this member whose terminal observation is missing. | ordered revocation | RevocationLedger::effects_for, RevocationEffect::validate and wire MemberKey supply the effect facts. revocation_effect proves cursor progression and the bounded accumulated count. revocation_effect_terminal classifies the exact wire outcome. Async page reads and record validation supply the effect evidence. | revocations::status_counts_only_retained_effects_without_a_terminal_outcome
     async fn unresolved(&self, member: &L::Member) -> ExecutionResult<u32> {
         let mut after = 0;
         let mut unresolved = 0;
@@ -238,10 +274,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
                     && evidence.basis == member.basis()
                     && matches!(member.key(), wire::MemberKey::Execution { execution }
                         if execution == evidence.execution);
-                let terminal = matches!(
-                    evidence.outcome,
-                    Some(wire::EffectOutcome::CommitConfirmed | wire::EffectOutcome::Rejected),
-                );
+                let terminal = rules::revocation_effect_terminal(evidence.outcome);
                 // Both counters start at zero. Each retained effect preserves
                 // unresolved <= after, including across page boundaries.
                 let (next, pending) = rules::revocation_effect(
@@ -277,7 +310,7 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         .await
     }
 
-    // formal: blocked — Require current owner authority before and after evidence reads and retry only for monotone erasure. | ordered revocation | Tokio timeout and RevocationLedger::current supply polling and owner authority. revocation_refresh and revocation_read prove the disposition, authority refusal priority and exact value passed to reuse or retry. The operation identity projection and async loop remain open. | revocations::status_retries_only_monotone_erasure_of_the_same_operation
+    // formal: blocked — Require current owner authority before and after evidence reads and retry only for monotone erasure. | ordered revocation | Tokio timeout and RevocationLedger::current supply polling and owner authority. revocation_refresh and revocation_read prove the disposition, authority refusal priority and exact value passed to reuse or retry. decoded_revocation_id and require_revocation_id preserve the malformed and mismatched identity refusals before async polling. | revocations::status_retries_only_monotone_erasure_of_the_same_operation
     pub async fn status(
         &self,
         context: &CallerContext,
@@ -285,16 +318,17 @@ impl<L: RevocationLedger> ResourceRevocationService<L> {
         selector: &ResourceSelector,
         operation: &str,
     ) -> ExecutionResult<RevocationStatus<<L::Operation as RevocationRecord>::Receipt>> {
-        let id = wire::Digest::new(operation).map_err(|_| ExecutionError::AuthorityChanged)?;
+        let id = rules::decoded_revocation_id(wire::Digest::new(operation))?;
         tokio::time::timeout(STATUS_READ_BUDGET, async {
             let mut operation = self
                 .ledger
                 .current(context, credential, selector, &id)
                 .await?;
             loop {
-                if operation.frozen().key.operation_id != id {
-                    return Err(ExecutionError::EvidenceMismatch);
-                }
+                rules::require_revocation_id(
+                    id.as_str(),
+                    operation.frozen().key.operation_id.as_str(),
+                )?;
                 let projection = self.project(&operation).await;
                 // Erasure can commit between the evidence reads. Recheck authority
                 // and retry when the same operation gained erased ordinals.

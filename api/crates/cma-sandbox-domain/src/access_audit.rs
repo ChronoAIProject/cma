@@ -2,6 +2,8 @@
 //! membership, a resource decision, credential custody or an execution proof.
 
 use serde::{Deserialize, Serialize};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 use cma_types::{
     resource_access::{
@@ -17,8 +19,10 @@ mod checks;
 #[cfg(verus_keep_ghost)]
 include!("access_audit_spec.rs");
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct ResourceAuthorizationAudit {
     pub target: ResourceTarget,
     pub sandbox_id: SandboxId,

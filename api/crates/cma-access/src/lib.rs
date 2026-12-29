@@ -35,31 +35,21 @@ pub fn require_home_mutation(
     shares: &[cma_types::resource_access::ResourceShare],
     subject: &cma_types::SubjectId,
 ) -> Result<(), cma_types::resource_access::AccessError> {
-    use cma_types::resource_access::{AccessError, ResourceCapability, ShareMode};
-    let owner = decision.allows(ResourceCapability::ManageSharing);
+    let owner = decision.allows(rules::home_owner_capability());
     let linked_write = rules::has_share_evidence(shares.len(), |index| {
         let share = &shares[index];
-        let view_write = share.mode == ShareMode::ViewWrite;
-        let live = share.revoked_at.is_none();
-        let retained_revision = view_write
-            && live
-            && decision
-                .share_revisions
-                .contains(&(share.id.clone(), share.revision));
         rules::home_link(
-            view_write,
-            live,
-            retained_revision,
-            retained_revision
-                && share
-                    .link
-                    .as_ref()
-                    .is_some_and(|link| link.accepted_subjects.contains(subject)),
+            share.mode,
+            share.revoked_at.is_none(),
+            decision
+                .share_revisions
+                .iter()
+                .any(|(id, revision)| id == &share.id && *revision == share.revision),
+            share
+                .link
+                .as_ref()
+                .is_some_and(|link| link.accepted_subjects.contains(subject)),
         )
     });
-    if rules::home_edit(owner, linked_write) {
-        Ok(())
-    } else {
-        Err(AccessError::Forbidden)
-    }
+    rules::home_edit(owner, linked_write)
 }

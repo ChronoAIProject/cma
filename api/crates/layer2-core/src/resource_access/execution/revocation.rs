@@ -167,7 +167,7 @@ impl RevocationOperationV1 {
                 .intent
                 .mutation(self.intent.original_policy_revision)
                 .operation_id()
-            || self.frozen_members > MAX_FAMILY_MEMBERS
+            || !revocation_members_supported(self.frozen_members)
             || (!self.erased_ordinals.is_empty()
                 && matches!(self.phase, RevocationPhaseV1::Pending))
             || self

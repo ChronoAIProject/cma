@@ -99,12 +99,9 @@ impl InventoryMemberships {
         value.require(access)?;
         Ok(value)
     }
-    // formal: blocked — Return the retained organization identifiers in discovery order. | inventory projection | Vec iteration and SubjectId::clone carry the ordered lookup results into the requested identifiers. | membership_reads::inventory_exposes_only_the_intersection_of_fresh_authority
+    // formal: core — Preserve every original organization ID in its retained order. | rules::inventory_ids
     pub fn ids(&self) -> Vec<SubjectId> {
-        self.organizations
-            .iter()
-            .map(|(id, _)| id.clone())
-            .collect()
+        rules::inventory_ids(&self.organizations)
     }
     // formal: blocked — Require the same retained membership for each organization in order. | inventory port | InventoryMembershipSource::require_inventory_membership implements the clock and authority check. The first error short-circuits the ordered Vec iteration. | membership_reads::inventory_exposes_only_the_intersection_of_fresh_authority
     pub fn require<S: InventoryMembershipSource>(&self, access: &S) -> Result<(), S::Error> {

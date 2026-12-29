@@ -1,5 +1,19 @@
 //! Decisions over facts captured by the access services.
 
+use cma_runtime_wire::resource_execution_protocol::{
+    EffectOutcome, ExecutionBasisV1, IndependentAuthorityV1, ProtectedCapability,
+};
+use cma_sandbox_domain::access_audit::ResourceAuthorizationAudit;
+use cma_types::{
+    resource_access::{
+        AccessError, AccessPurpose, CredentialSource, ResourceActor, ResourceAuthorityObservation,
+        ResourceCapability, ResourceSelector, ResourceTarget, ShareMode,
+    },
+    AgentId, Capability, SubjectId,
+};
+
+use crate::{audit::AuditResource, revocations::ExecutionError};
+
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -102,31 +116,48 @@ pub fn providers_allow(count: usize, permits: impl Fn(usize) -> bool) -> bool {
     true
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CapabilityResult {
-    Granted,
-    Revalidate,
-    Hidden,
-    Forbidden,
+// Rule — Project the original validated organization IDs in request order.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_inventory_ids(organizations@, out@)))]
+pub fn inventory_ids<T>(organizations: &[(SubjectId, T)]) -> Vec<SubjectId> {
+    let mut ids = Vec::with_capacity(organizations.len());
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index == ids@.len() <= organizations@.len(),
+            forall |i: int| 0 <= i < index ==> #[trigger] ids@[i].0@ == organizations@[i].0.0@,
+        decreases organizations.len() - index
+    ))]
+    while index < organizations.len() {
+        ids.push(SubjectId(organizations[index].0.as_str().to_string()));
+        index += 1;
+    }
+    ids
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures required_capability(allowed, present, other, out)))]
-pub fn require_capability(allowed: bool, present: bool, other: bool) -> CapabilityResult {
+// Rule — An available grant wins. Expiration requires revalidation. Missing
+// authority is forbidden for visible resources and hidden otherwise.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures required_capability(allowed, present, granted_count, out)))]
+pub fn require_capability(
+    allowed: bool,
+    present: bool,
+    granted_count: usize,
+) -> Result<(), AccessError> {
     if allowed {
-        CapabilityResult::Granted
+        Ok(())
     } else if present {
-        CapabilityResult::Revalidate
-    } else if other {
-        CapabilityResult::Forbidden
+        Err(AccessError::RevalidationRequired)
+    } else if granted_count == 0 {
+        Err(AccessError::NotFound)
     } else {
-        CapabilityResult::Hidden
+        Err(AccessError::Forbidden)
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures live_capability(independent, present, before_deadline, out)))]
-pub fn allows_capability(independent: bool, present: bool, before_deadline: bool) -> bool {
-    independent || (present && before_deadline)
+// Rule — Independent authority stays live. A held grant expires only when
+// the recorded deadline has passed or been reached.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures live_capability(independent, present, deadline_live, out)))]
+pub fn allows_capability(independent: bool, present: bool, deadline_live: Option<bool>) -> bool {
+    independent || (present && !matches!(deadline_live, Some(false)))
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures owner_capability(same_subject, authorized, out)))]
@@ -211,6 +242,52 @@ pub fn revocation_member(expected: Option<u32>, observed: u32, epoch_matches: bo
     matches!(expected, Some(next) if next == observed) && epoch_matches
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_FAMILY_MEMBERS: u32 = 64;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub const MAX_MEMBER_EFFECTS: u32 = 128;
+
+// Rule — A frozen revocation may retain up to 64 members.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures revocation_member_bound(count, out)))]
+pub fn revocation_members_supported(count: u32) -> bool {
+    count <= MAX_FAMILY_MEMBERS
+}
+
+// Rule — One retained member may contribute up to 128 effects.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures revocation_effect_bound(count, out)))]
+pub fn revocation_effects_supported(count: u32) -> bool {
+    count <= MAX_MEMBER_EFFECTS
+}
+
+// Rule — Only a confirmed commit or recorded rejection is terminal.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures revocation_terminal_outcome(outcome, out)))]
+pub fn revocation_effect_terminal(outcome: Option<EffectOutcome>) -> bool {
+    matches!(
+        outcome,
+        Some(EffectOutcome::CommitConfirmed | EffectOutcome::Rejected)
+    )
+}
+
+// Rule — A malformed request identity has no current operation authority.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures revocation_decoded_id(decoded, out)))]
+pub fn decoded_revocation_id<T, E>(decoded: Result<T, E>) -> Result<T, ExecutionError> {
+    match decoded {
+        Ok(id) => Ok(id),
+        Err(_) => Err(ExecutionError::AuthorityChanged),
+    }
+}
+
+// Rule — A ledger operation for another identity cannot supply status.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures revocation_matching_id(requested, observed, out)))]
+pub fn require_revocation_id(requested: &str, observed: &str) -> Result<(), ExecutionError> {
+    if requested == observed {
+        Ok(())
+    } else {
+        Err(ExecutionError::EvidenceMismatch)
+    }
+}
+
 // Rule — Advance once for the next effect and retain exactly the count of
 // unresolved effects in the observed prefix.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => requires unresolved <= after, ensures retained_effect(member_matches, sequence, after, frozen_effects, terminal, unresolved, out)))]
@@ -286,15 +363,25 @@ pub fn persisted_unix_millis(millis: u128) -> Option<u64> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures eligible_home_edit(owner, current_link, out)))]
-pub fn home_edit(owner: bool, current_link: bool) -> bool {
-    owner || current_link
+pub fn home_edit(owner: bool, current_link: bool) -> Result<(), AccessError> {
+    if owner || current_link {
+        Ok(())
+    } else {
+        Err(AccessError::Forbidden)
+    }
+}
+
+// Rule — The owner's home mutation gate is the sharing management grant.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures home_owner_grant(out)))]
+pub fn home_owner_capability() -> ResourceCapability {
+    ResourceCapability::ManageSharing
 }
 
 // Rule — A current home-edit share must still be a live ViewWrite link at
 // the exact authorized revision and contain the explicit recipient.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures home_link_evidence(view_write, live, retained_revision, accepted, out)))]
-pub fn home_link(view_write: bool, live: bool, retained_revision: bool, accepted: bool) -> bool {
-    view_write && live && retained_revision && accepted
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures home_link_evidence(mode, live, retained_revision, accepted, out)))]
+pub fn home_link(mode: ShareMode, live: bool, retained_revision: bool, accepted: bool) -> bool {
+    matches!(mode, ShareMode::ViewWrite) && live && retained_revision && accepted
 }
 
 // Rule — A share-dependent action requires a witness anywhere in the
@@ -318,9 +405,51 @@ pub fn has_share_evidence(count: usize, accepts: impl Fn(usize) -> bool) -> bool
     false
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures accepted_binding_credential(source, issuer, capability, actor, out)))]
-pub fn binding_credential(source: bool, issuer: bool, capability: bool, actor: bool) -> bool {
-    source && issuer && capability && actor
+// Rule — A local binding credential grants only the binding permission and
+// must act as the exact caller with no delegation.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures accepted_binding_credential(source, issuer, first, second, actor, caller, out)))]
+pub fn binding_credential<T>(
+    source: &CredentialSource<T>,
+    issuer: &str,
+    first: Option<Capability>,
+    second: Option<Capability>,
+    actor: &ResourceActor,
+    caller: &str,
+) -> bool {
+    matches!(source, CredentialSource::Binding)
+        && issuer == "binding:local"
+        && matches!(first, Some(Capability::UseBindingConversations))
+        && second.is_none()
+        && match actor {
+            ResourceActor::Api {
+                subject,
+                delegation_id: None,
+            } => subject.as_str() == caller,
+            _ => false,
+        }
+}
+
+// Rule — An ordinary binding can resolve only an Agent. Its grant never
+// revives the parent Sandbox.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures ordinary_binding_target(target, out)))]
+pub fn binding_target(target: &ResourceTarget) -> Option<(&AgentId, bool)> {
+    match target {
+        ResourceTarget::Agent { agent_id } => Some((agent_id, false)),
+        _ => None,
+    }
+}
+
+// Rule — A capacity recovery preflight checks operation authority on the
+// requested Agent before reading its recovery metadata.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures capacity_preflight_target(agent_id, out)))]
+pub fn preflight_target<T>(
+    agent_id: AgentId,
+) -> (ResourceTarget, ResourceCapability, AccessPurpose<T>) {
+    (
+        ResourceTarget::Agent { agent_id },
+        ResourceCapability::OperateAgent,
+        AccessPurpose::Read,
+    )
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures exact_binding_lineage(owner, sandbox, workspace, worktree, agent, agent_owner, out)))]
@@ -379,7 +508,8 @@ pub fn require_claimed_standing<T, E>(
     }
 }
 
-// Rule — Only a successful non-erasing result permits an opening. A source refusal keeps its original error.
+// Rule — Only a successful non-erasing result permits an opening for the
+// supplied source and subject. A source refusal keeps its original error.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures opening_availability(erasing, custody, out)))]
 pub fn opening_available<T, E>(erasing: Result<bool, E>, custody: T) -> Result<Option<T>, E> {
     match erasing {
@@ -474,6 +604,32 @@ pub fn matching_binding_session<'a, T>(
     }
 }
 
+// Rule — Trigger principal validation uses its exact publisher subject.
+// Other attributions must establish a structurally valid ordinary subject.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures principal_actor_identity(actor, caller, out)))]
+pub fn principal_actor_matches(actor: &ResourceActor, caller: &SubjectId) -> bool {
+    let subject = match actor {
+        ResourceActor::Trigger { subject, .. } => Some(subject),
+        _ => actor.ordinary_subject(),
+    };
+    match subject {
+        Some(subject) => subject.as_str() == caller.as_str(),
+        None => false,
+    }
+}
+
+// Rule — Delegation custody can come only from the attributed API grant.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures actor_delegation_identity(actor, out)))]
+pub fn actor_delegation(actor: &ResourceActor) -> Option<&str> {
+    match actor {
+        ResourceActor::Api {
+            delegation_id: Some(grant),
+            ..
+        } => Some(grant.as_str()),
+        _ => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures retained_principal(unexpired, valid_custody, credential_subject, actor_subject, out)))]
 pub fn principal_identity(
     unexpired: bool,
@@ -502,6 +658,43 @@ pub struct DelegationCustody {
     pub actor_grant: bool,
     pub matching_custody: bool,
     pub delegated_custody: bool,
+}
+
+// Rule — A recorded API grant can corroborate only delegated custody with
+// the same admitted grant identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures actor_grant_custody(source, actor_grant, out)))]
+pub fn delegation_custody<T>(
+    source: &CredentialSource<T>,
+    actor_grant: Option<&CredentialSource<T>>,
+) -> DelegationCustody {
+    let matching_custody = match (source, actor_grant) {
+        (
+            CredentialSource::Delegated {
+                grant_digest: admitted,
+            },
+            Some(CredentialSource::Delegated {
+                grant_digest: attributed,
+            }),
+        ) => {
+            let mut index = 0;
+            #[cfg_attr(verus_keep_ghost, verus_spec(
+                invariant
+                    index <= 32,
+                    forall |i: int| 0 <= i < index ==> #[trigger] admitted@[i] == attributed@[i],
+                decreases 32 - index
+            ))]
+            while index < 32 && admitted[index] == attributed[index] {
+                index += 1;
+            }
+            index == 32
+        }
+        _ => false,
+    };
+    DelegationCustody {
+        actor_grant: actor_grant.is_some(),
+        matching_custody,
+        delegated_custody: matches!(source, CredentialSource::Delegated { .. }),
+    }
 }
 
 // Rule — Establish the principal before consulting delegation custody.
@@ -581,21 +774,21 @@ pub(crate) const NO_GRANT: CapabilityGrant = CapabilityGrant {
     manage_sharing: false,
 };
 
-// Rule — Select only keys granted by the corresponding capability field,
-// preserving the caller's declared key order.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures selected_grant_keys(grant, keys@, out@)))]
-pub fn grant_keys<T: Copy>(grant: CapabilityGrant, keys: [T; 10]) -> [Option<T>; 10] {
+// Rule — Select the actual public capability for each granted field in
+// declaration order.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures selected_grant_keys(grant, out@)))]
+pub fn grant_keys(grant: CapabilityGrant) -> [Option<ResourceCapability>; 10] {
     [
-        selected_key(grant.view_details, keys[0]),
-        selected_key(grant.view_history, keys[1]),
-        selected_key(grant.view_artifacts, keys[2]),
-        selected_key(grant.view_files, keys[3]),
-        selected_key(grant.interact, keys[4]),
-        selected_key(grant.resolve_approval, keys[5]),
-        selected_key(grant.operate_agent, keys[6]),
-        selected_key(grant.manage_sandbox, keys[7]),
-        selected_key(grant.manage_bridge, keys[8]),
-        selected_key(grant.manage_sharing, keys[9]),
+        selected_key(grant.view_details, ResourceCapability::ViewDetails),
+        selected_key(grant.view_history, ResourceCapability::ViewHistory),
+        selected_key(grant.view_artifacts, ResourceCapability::ViewArtifacts),
+        selected_key(grant.view_files, ResourceCapability::ViewFiles),
+        selected_key(grant.interact, ResourceCapability::Interact),
+        selected_key(grant.resolve_approval, ResourceCapability::ResolveApproval),
+        selected_key(grant.operate_agent, ResourceCapability::OperateAgent),
+        selected_key(grant.manage_sandbox, ResourceCapability::ManageSandbox),
+        selected_key(grant.manage_bridge, ResourceCapability::ManageBridge),
+        selected_key(grant.manage_sharing, ResourceCapability::ManageSharing),
     ]
 }
 
@@ -639,12 +832,21 @@ pub fn short_read_grant() -> CapabilityGrant {
 // Rule — A short read can retain live details and history only when the
 // underlying authority already has them.
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures short_read_projection(retained, out)))]
-pub fn retain_short_read(retained: CapabilityGrant) -> CapabilityGrant {
-    CapabilityGrant {
-        view_details: retained.view_details,
-        view_history: retained.view_history,
-        ..short_read_grant()
-    }
+pub fn retain_short_read(retained: CapabilityGrant) -> (CapabilityGrant, CapabilityGrant) {
+    (
+        CapabilityGrant {
+            view_details: retained.view_details,
+            view_history: retained.view_history,
+            ..short_read_grant()
+        },
+        NO_GRANT,
+    )
+}
+
+// Rule — Guild launch delegates exactly the supplied capability.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures guild_launch_authority(capability, out)))]
+pub fn guild_launch_grants(capability: ResourceCapability) -> [ResourceCapability; 1] {
+    [capability]
 }
 
 // Rule — Viewing gives detail, history and artifact reads and the authorized file access.
@@ -775,14 +977,30 @@ pub fn organization_owner_grant(admin: bool) -> CapabilityGrant {
 
 // Rule — An accepted Agent link covers its files, with interaction only when
 // the share is ViewWrite.
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures link_capabilities(view_write, out)))]
-pub fn link_grant(view_write: bool) -> CapabilityGrant {
-    let access = if view_write {
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures link_capabilities(mode, out)))]
+pub fn link_grant(mode: ShareMode) -> CapabilityGrant {
+    let access = if matches!(mode, ShareMode::ViewWrite) {
         OrganizationShareGrant::AgentInteraction
     } else {
         OrganizationShareGrant::ViewOnly
     };
     shared_grant(true, access)
+}
+
+// Rule — An accepted share link without organization evidence must revalidate
+// after thirty seconds.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures direct_link_lifetime(out)))]
+pub fn direct_link_seconds() -> u64 {
+    30
+}
+
+// Rule — File viewing belongs to the whole-Sandbox grant only.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures organization_share_profile(selector, access, out)))]
+pub fn organization_share_capabilities(
+    selector: &ResourceSelector,
+    access: OrganizationShareGrant,
+) -> CapabilityGrant {
+    shared_grant(matches!(selector, ResourceSelector::Sandbox { .. }), access)
 }
 
 // Rule — The share grants only its viewing and interaction profile. A narrow
@@ -837,6 +1055,16 @@ pub fn accumulate_membership<T, E>(
     match observed {
         Ok(evidence) => (evidence, stale),
         Err(_) => (None, true),
+    }
+}
+
+// Rule — Read evidence needs no operation window. Mutation evidence must
+// have been observed no earlier than a check that has already started.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures operation_membership_result(window, out)))]
+pub fn membership_in_operation(window: Option<(bool, bool)>) -> bool {
+    match window {
+        None => true,
+        Some((started, observed_since_start)) => started && observed_since_start,
     }
 }
 
@@ -902,6 +1130,17 @@ pub fn membership_match(count: usize, matches: impl Fn(usize) -> bool) -> Option
 
 // Rule — Preserve the projected deadline, using the observation instant if
 // the credential has expired or the monotonic clock cannot represent it.
+// Rule — Only independent credentials with an expiry and request-bound
+// credentials carry a deadline. Preserve the admitted time exactly.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures credential_expiry_fields(source, out)))]
+pub fn credential_expiration<T: Copy>(source: &CredentialSource<T>) -> Option<T> {
+    match source {
+        CredentialSource::Independent { expires_at } => *expires_at,
+        CredentialSource::RequestBoundRead { expires_at } => Some(*expires_at),
+        _ => None,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures credential_deadline_result(observed, projected, out)))]
 pub fn projected_credential_deadline<T>(observed: T, projected: Option<T>) -> T {
     projected.unwrap_or(observed)
@@ -959,18 +1198,129 @@ pub fn membership_expiry<T>(
     ))
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures release_basis_match(same_basis, out)))]
-pub fn matching_release_basis(same_basis: bool) -> Result<(), BasisMismatch> {
-    if same_basis {
-        Ok(())
-    } else {
-        Err(BasisMismatch)
+// Rule — Distinct protected capabilities cannot authorize one another.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures release_capability_match(requested, live, out)))]
+pub fn same_release_capability(requested: ProtectedCapability, live: ProtectedCapability) -> bool {
+    use ProtectedCapability::*;
+    matches!(
+        (requested, live),
+        (ReadDetails, ReadDetails)
+            | (ReadHistory, ReadHistory)
+            | (ReadArtifacts, ReadArtifacts)
+            | (ReadFiles, ReadFiles)
+            | (Prompt, Prompt)
+            | (ResolveApproval, ResolveApproval)
+            | (OperateAgent, OperateAgent)
+    )
+}
+
+// Rule — A derived independent authority must retain its origin, including
+// the exact organization role or binding generation where present.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures release_independent_match(requested, live, out)))]
+pub fn same_release_authority(
+    requested: &IndependentAuthorityV1,
+    live: &IndependentAuthorityV1,
+) -> bool {
+    use IndependentAuthorityV1::*;
+    match (requested, live) {
+        (GlobalOperator, GlobalOperator) => true,
+        (
+            OwningOrganization {
+                issuer,
+                organization,
+                role,
+            },
+            OwningOrganization {
+                issuer: live_issuer,
+                organization: live_organization,
+                role: live_role,
+            },
+        ) => {
+            issuer.as_str() == live_issuer.as_str()
+                && organization.as_str() == live_organization.as_str()
+                && role.as_str() == live_role.as_str()
+        }
+        (
+            ExternalBinding {
+                binding,
+                generation,
+            },
+            ExternalBinding {
+                binding: live_binding,
+                generation: live_generation,
+            },
+        ) => binding.as_str() == live_binding.as_str() && generation.get() == live_generation.get(),
+        _ => false,
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct BasisMismatch;
+// Rule — Only the exact live execution basis can issue a release.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures release_basis_match(requested, live, out)))]
+pub fn matching_release_basis(
+    requested: &ExecutionBasisV1,
+    live: &ExecutionBasisV1,
+) -> Result<(), ExecutionError> {
+    use ExecutionBasisV1::*;
+    let matches = match (requested, live) {
+        (Share { grant }, Share { grant: live_grant }) => {
+            grant.family.origin.as_str() == live_grant.family.origin.as_str()
+                && grant.family.share_id.as_str() == live_grant.family.share_id.as_str()
+                && grant.family.generation.get() == live_grant.family.generation.get()
+                && grant.share_revision.get() == live_grant.share_revision.get()
+                && grant.target_ancestry.as_str() == live_grant.target_ancestry.as_str()
+                && same_release_capability(grant.capability, live_grant.capability)
+                && grant.policy_revision.get() == live_grant.policy_revision.get()
+                && grant.actor.as_str() == live_grant.actor.as_str()
+        }
+        (
+            Independent {
+                authority,
+                owner,
+                actor,
+                target_ancestry,
+                capability,
+            },
+            Independent {
+                authority: live_authority,
+                owner: live_owner,
+                actor: live_actor,
+                target_ancestry: live_target,
+                capability: live_capability,
+            },
+        ) => {
+            same_release_authority(authority, live_authority)
+                && owner.as_str() == live_owner.as_str()
+                && actor.as_str() == live_actor.as_str()
+                && target_ancestry.as_str() == live_target.as_str()
+                && same_release_capability(*capability, *live_capability)
+        }
+        (
+            IndependentOwner {
+                owner,
+                actor,
+                target_ancestry,
+                capability,
+            },
+            IndependentOwner {
+                owner: live_owner,
+                actor: live_actor,
+                target_ancestry: live_target,
+                capability: live_capability,
+            },
+        ) => {
+            owner.as_str() == live_owner.as_str()
+                && actor.as_str() == live_actor.as_str()
+                && target_ancestry.as_str() == live_target.as_str()
+                && same_release_capability(*capability, *live_capability)
+        }
+        _ => false,
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(ExecutionError::AuthorityChanged)
+    }
+}
 
 // Rule — Preserve a first refusal before doing a final check, then return
 // the original successful value only if the final check succeeds.
@@ -987,6 +1337,30 @@ pub fn recheck_retained<T, E>(
 }
 
 // Rule — Make the supplied read available only after authorization succeeds.
+// Rule — An audit records the authorized target, attribution and every
+// supplied observation with the exact scope and capture time.
+#[cfg_attr(verus_keep_ghost, verus_spec(out => ensures authorization_audit_record(scope, target, actor, capability, captured_at, observations, out)))]
+pub fn build_audit(
+    scope: AuditResource<'_>,
+    target: ResourceTarget,
+    actor: ResourceActor,
+    capability: ResourceCapability,
+    captured_at: String,
+    observations: Vec<ResourceAuthorityObservation>,
+) -> ResourceAuthorizationAudit {
+    ResourceAuthorizationAudit {
+        target,
+        sandbox_id: scope.sandbox_id,
+        sandbox_created_at: scope.sandbox_created_at.to_string(),
+        owner: scope.owner,
+        actor,
+        policy_revision: scope.policy_revision,
+        capability,
+        captured_at,
+        observations,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out => ensures authorized_scope_result(authorization, read, out)))]
 pub fn authorized_scope<T, E>(authorization: Result<(), E>, read: T) -> Result<T, E> {
     authorization?;

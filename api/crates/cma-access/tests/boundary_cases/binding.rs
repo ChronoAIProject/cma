@@ -137,6 +137,7 @@ enum Refusal {
     Unavailable,
     Invalidated,
     LineageRead,
+    OwnerErasing,
 }
 
 impl From<AccessError> for Refusal {
@@ -149,6 +150,7 @@ struct Ports {
     calls: Arc<Mutex<Vec<&'static str>>>,
     foreign_caller: bool,
     stale: bool,
+    owner_erasing: bool,
     lineage: Result<bool, Refusal>,
 }
 
@@ -247,6 +249,9 @@ impl BindingResources for Ports {
         _: &ResourceTarget,
     ) -> Result<(), Self::Error> {
         self.calls.lock().unwrap().push("owner");
+        if self.owner_erasing {
+            return Err(Refusal::OwnerErasing);
+        }
         Ok(())
     }
 }
@@ -266,6 +271,7 @@ async fn binding_hides_invalid_custody_or_target_before_port_unavailability() {
         calls: Arc::default(),
         foreign_caller: false,
         stale: false,
+        owner_erasing: false,
         lineage: Ok(true),
     };
     for (context, target, expected) in [
@@ -293,11 +299,12 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
     let target = ResourceTarget::Agent {
         agent_id: AgentId("agt_example".into()),
     };
-    for (foreign_caller, lineage, stale, capability, expected, calls) in [
+    for (foreign_caller, lineage, stale, owner_erasing, capability, expected, calls) in [
         (
             true,
             Ok(false),
             true,
+            false,
             ResourceCapability::Interact,
             Some(Refusal::Access(AccessError::NotFound)),
             vec!["authenticate", "caller"],
@@ -306,6 +313,7 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
             false,
             Ok(false),
             true,
+            false,
             ResourceCapability::Interact,
             Some(Refusal::Access(AccessError::NotFound)),
             vec!["authenticate", "caller", "resolve", "snapshot"],
@@ -314,6 +322,7 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
             false,
             Err(Refusal::LineageRead),
             true,
+            false,
             ResourceCapability::Interact,
             Some(Refusal::LineageRead),
             vec!["authenticate", "caller", "resolve", "snapshot"],
@@ -322,6 +331,7 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
             false,
             Ok(true),
             true,
+            false,
             ResourceCapability::ManageSharing,
             Some(Refusal::Invalidated),
             vec!["authenticate", "caller", "resolve", "snapshot", "validate"],
@@ -330,6 +340,7 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
             false,
             Ok(true),
             false,
+            false,
             ResourceCapability::ManageSharing,
             Some(Refusal::Access(AccessError::Forbidden)),
             vec!["authenticate", "caller", "resolve", "snapshot", "validate"],
@@ -337,6 +348,23 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
         (
             false,
             Ok(true),
+            false,
+            true,
+            ResourceCapability::Interact,
+            Some(Refusal::OwnerErasing),
+            vec![
+                "authenticate",
+                "caller",
+                "resolve",
+                "snapshot",
+                "validate",
+                "owner",
+            ],
+        ),
+        (
+            false,
+            Ok(true),
+            false,
             false,
             ResourceCapability::Interact,
             None,
@@ -355,6 +383,7 @@ async fn binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_b
             foreign_caller,
             lineage,
             stale,
+            owner_erasing,
         };
         let result = authorize_binding(
             &ports,

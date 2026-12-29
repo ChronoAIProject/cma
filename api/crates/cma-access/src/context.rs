@@ -3,7 +3,7 @@ use std::time::SystemTime;
 use cma_types::{Caller, SubjectId};
 
 use super::ResourceActor;
-use crate::rules::{self, DelegationCustody, MembershipFreshness};
+use crate::rules::{self, MembershipFreshness};
 
 use cma_types::resource_access::{
     CredentialContext, CredentialSource, MembershipError, OrganizationRole, MAX_MEMBERSHIP_AGE,
@@ -102,15 +102,9 @@ pub struct CallerContext {
 
 impl CallerContext {
     /// The credential may expire before a resource/membership proof does.
-    // formal: blocked — Read the credential deadline without extending already expired authority. | credential window | SystemTime::duration_since and tokio::time::Instant::checked_add supply the clock values. projected_credential_deadline proves the expiration and overflow fallback. CredentialSource variant and clock projection remain open. | request_read::credential_deadline_retains_only_expiring_custody_and_falls_back_at_expiry
+    // formal: blocked — Read the credential deadline without extending already expired authority. | credential window | SystemTime::duration_since and tokio::time::Instant::checked_add supply the clock values. credential_expiration preserves the exact expiry of the permitted credential variants. projected_credential_deadline proves the expiration and overflow fallback. | request_read::credential_deadline_retains_only_expiring_custody_and_falls_back_at_expiry
     pub fn credential_deadline(&self) -> Option<tokio::time::Instant> {
-        let expires_at = match self.credential_source {
-            CredentialSource::Independent {
-                expires_at: Some(expiry),
-            }
-            | CredentialSource::RequestBoundRead { expires_at: expiry } => expiry,
-            _ => return None,
-        };
+        let expires_at = rules::credential_expiration(&self.credential_source)?;
         let now = tokio::time::Instant::now();
         let projected = expires_at
             .duration_since(SystemTime::now())
@@ -121,35 +115,21 @@ impl CallerContext {
 
     /// Attribution is supplied by trusted authentication, including explicitly
     /// verified retained actor grants. Channel metadata alone is not a principal.
-    // formal: blocked — Bind eligibility to credential, caller, actor and delegated custody exactly. | credential custody | SystemTime::now and cma-types CredentialSource::delegated supply live expiry and digest custody. principal_identity, delegation_allowed and authorize_principal prove the gates and their order. Exact field projection from the credential and actor is open. | authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
+    // formal: blocked — Bind eligibility to credential, caller, actor and delegated custody exactly. | credential custody | SystemTime::now supplies request expiry and CredentialSource::delegated derives the trusted grant identity through Sha256. principal_actor_matches, actor_delegation, principal_identity and authorize_principal check attribution, identity and delegation custody in order. | authorization::channel_and_delegation_attribution_cannot_become_an_ambient_owner
     pub fn validate_principal(&self) -> bool {
         let unexpired = !matches!(self.credential_source, CredentialSource::RequestBoundRead { expires_at }
             if expires_at <= SystemTime::now());
         let valid_custody = unexpired && self.credential.validate().is_ok();
-        let identity = crate::rules::principal_identity(
+        let actor = rules::principal_actor_matches(&self.actor, &self.caller.subject);
+        let identity = rules::principal_identity(
             unexpired,
             valid_custody,
             self.caller.subject == self.credential.subject,
-            match &self.actor {
-                ResourceActor::Trigger { subject, .. } => subject == &self.caller.subject,
-                actor => actor.ordinary_subject() == Some(&self.caller.subject),
-            },
+            actor,
         );
         rules::authorize_principal(identity, || {
-            let grant = match &self.actor {
-                ResourceActor::Api { delegation_id, .. } => delegation_id.as_deref(),
-                _ => None,
-            };
-            DelegationCustody {
-                actor_grant: grant.is_some(),
-                matching_custody: grant.is_some_and(|grant| {
-                    self.credential_source == CredentialSource::delegated(grant)
-                }),
-                delegated_custody: matches!(
-                    self.credential_source,
-                    CredentialSource::Delegated { .. }
-                ),
-            }
+            let grant = rules::actor_delegation(&self.actor).map(CredentialSource::delegated);
+            rules::delegation_custody(&self.credential_source, grant.as_ref())
         })
     }
 }

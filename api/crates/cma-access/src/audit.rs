@@ -12,6 +12,10 @@ use cma_types::{
 
 use crate::AccessDecision;
 
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct AuditResource<'a> {
     pub sandbox_id: SandboxId,
     pub sandbox_created_at: &'a str,
@@ -19,7 +23,7 @@ pub struct AuditResource<'a> {
     pub policy_revision: u64,
 }
 
-// formal: blocked — Require the live capability before reading scope and record the exact authority and resource fields. | audit projection | AccessDecision::require checks the capability and authorized_scope proves gating of the FnOnce resource read. SystemTime::now and the RFC 3339 formatter supply the timestamp. Field projection into the historical Serde record remains open. | audit::authorization_audit_fields_and_refusals
+// formal: blocked — Require the live capability before reading scope and record the exact authority and resource fields. | audit projection | AccessDecision::require checks the capability and authorized_scope proves gating of the FnOnce resource read. SystemTime::now and the RFC 3339 formatter supply the timestamp. build_audit proves the exact fields of the historical record. | audit::authorization_audit_fields_and_refusals
 pub fn authorization_audit<'a, E: From<AccessError>>(
     decision: &AccessDecision,
     actor: &ResourceActor,
@@ -30,15 +34,12 @@ pub fn authorization_audit<'a, E: From<AccessError>>(
     let read_scope =
         crate::rules::authorized_scope(decision.require(capability).map_err(E::from), scope)?;
     let scope = read_scope()?;
-    Ok(ResourceAuthorizationAudit {
-        target: target.clone(),
-        sandbox_id: scope.sandbox_id,
-        sandbox_created_at: scope.sandbox_created_at.to_owned(),
-        owner: scope.owner,
-        actor: actor.clone(),
-        policy_revision: scope.policy_revision,
+    Ok(crate::rules::build_audit(
+        scope,
+        target.clone(),
+        actor.clone(),
         capability,
-        captured_at: cma_types::rfc3339_at(SystemTime::now()),
-        observations: decision.audit_observations().to_vec(),
-    })
+        cma_types::rfc3339_at(SystemTime::now()),
+        decision.audit_observations().to_vec(),
+    ))
 }

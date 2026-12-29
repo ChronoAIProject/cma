@@ -71,57 +71,49 @@ impl<A: PreflightAccess> CapacityRecoveryPreflightService<A> {
     }
 
     /// Disabled or missing admission gates still permit an authorized dry-run.
-    // formal: blocked — Authorize personal Agent operation before reading recovery metadata. | ordered preflight | The PreflightAccess::authorize_personal async trait supplies authority for the Agent. Exact handoff of the Agent, capability and authority to the evidence read is open. | preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
+    // formal: blocked — Authorize personal Agent operation before reading recovery metadata. | ordered preflight | PreflightAccess::authorize_personal is an async trait call. An opening refusal stops the read. preflight_target selects the exact Agent and OperateAgent for both authorization and the evidence read. | preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
     pub async fn read(
         &self,
         caller: &Caller,
         id: &AgentId,
     ) -> Result<CapacityRecoveryPreflight, A::Error> {
-        let target = ResourceTarget::Agent {
-            agent_id: id.clone(),
-        };
+        let (target, capability, _) =
+            crate::rules::preflight_target::<std::time::SystemTime>(id.clone());
         let authorized = self
             .access
-            .authorize_personal(caller, &target, ResourceCapability::OperateAgent)
+            .authorize_personal(caller, &target, capability)
             .await?;
-        self.finish(authorized, target).await
+        self.finish(authorized, target, capability).await
     }
 
-    // formal: blocked — Authorize a read using the supplied existing request custody. | ordered preflight | The PreflightAccess::authorize async trait supplies authority for the current custody. Exact handoff of the caller, credential, Agent, capability and read purpose is open. | preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
+    // formal: blocked — Authorize a read using the supplied existing request custody. | ordered preflight | PreflightAccess::authorize is an async trait call. An opening refusal stops the read. preflight_target selects the exact Agent and OperateAgent for both authorization and the evidence read. | preflight::preflight_forwards_request_custody_and_refuses_before_reading_evidence
     pub async fn read_authorized(
         &self,
         context: &CallerContext,
         credential: Option<&str>,
         id: &AgentId,
     ) -> Result<CapacityRecoveryPreflight, A::Error> {
-        let target = ResourceTarget::Agent {
-            agent_id: id.clone(),
-        };
+        let (target, capability, purpose) = crate::rules::preflight_target(id.clone());
         let authorized = self
             .access
-            .authorize(
-                context,
-                credential,
-                &target,
-                ResourceCapability::OperateAgent,
-                AccessPurpose::Read,
-            )
+            .authorize(context, credential, &target, capability, purpose)
             .await?;
-        self.finish(authorized, target).await
+        self.finish(authorized, target, capability).await
     }
 
-    // formal: blocked — Obtain a current snapshot, classify it, then recheck the held authorization. | ordered preflight | The PreflightAccess async trait supplies current evidence. recheck_retained proves classification refusal before the final check and the exact classified result on success. The authority and evidence handoff across the port remains open. | preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
+    // formal: blocked — Obtain a current snapshot, classify it, then recheck the held authorization. | ordered preflight | PreflightAccess::current_evidence is an async trait call. The read and final check share the retained authority and capability. recheck_retained proves classification refusal before the final check and the exact classified result on success. | preflight::preflight_checks_opening_then_evidence_then_final_authority_and_keeps_wire_fields
     async fn finish(
         &self,
         authorized: A::Authorized,
         target: ResourceTarget,
+        capability: ResourceCapability,
     ) -> Result<CapacityRecoveryPreflight, A::Error> {
         let evidence = self
             .access
-            .current_evidence(&authorized, &target, ResourceCapability::OperateAgent)
+            .current_evidence(&authorized, &target, capability)
             .await?;
         crate::rules::recheck_retained(A::classify(evidence), || {
-            A::require(&authorized, ResourceCapability::OperateAgent)
+            A::require(&authorized, capability)
         })
     }
 }

@@ -2,7 +2,7 @@ use std::time::{Duration, SystemTime};
 
 use cma_access::{AccessDecision, CallerContext, OrganizationMembership};
 use cma_types::resource_access::*;
-use cma_types::{AgentId, Authorization, Caller, Capability, SandboxId, SubjectId};
+use cma_types::{AgentId, Authorization, Caller, Capability, LaunchId, SandboxId, SubjectId};
 use ResourceCapability::*;
 
 fn now() -> SystemTime {
@@ -164,6 +164,10 @@ fn membership_has_a_fixed_expiry_and_mutations_need_new_evidence() {
         check(later, AccessPurpose::Mutation { started_at: later }),
         Err(AccessError::RevalidationRequired)
     );
+    assert_eq!(
+        check(now(), AccessPurpose::Mutation { started_at: later }),
+        Err(AccessError::RevalidationRequired)
+    );
     assert!(check(now(), AccessPurpose::Mutation { started_at: now() })
         .unwrap()
         .allows(Interact));
@@ -321,6 +325,17 @@ fn channel_and_delegation_attribution_cannot_become_an_ambient_owner() {
             Err(AccessError::NotFound)
         );
     }
+    let mut trigger = context("owner");
+    trigger.actor = ResourceActor::Trigger {
+        subject: trigger.caller.subject.clone(),
+        launch_id: LaunchId("launch".into()),
+    };
+    assert!(trigger.validate_principal());
+    trigger.actor = ResourceActor::Trigger {
+        subject: SubjectId::new("other"),
+        launch_id: LaunchId("launch".into()),
+    };
+    assert!(!trigger.validate_principal());
     let mut delegated = context("owner");
     delegated.actor = ResourceActor::Api {
         subject: delegated.caller.subject.clone(),
@@ -778,8 +793,8 @@ fn organization_link_needs_explicit_consent_and_current_audience_membership() {
     );
 }
 
-#[test]
-fn home_mutation_requires_owner_or_current_accepted_view_write_link() {
+#[tokio::test(start_paused = true)]
+async fn home_mutation_requires_owner_or_current_accepted_view_write_link() {
     use cma_access::require_home_mutation;
     let owner = context("owner");
     let recipient = context("recipient");
@@ -792,7 +807,13 @@ fn home_mutation_requires_owner_or_current_accepted_view_write_link() {
         token_sha256: "a".repeat(64),
         accepted_subjects: vec![actor.clone()],
     });
+    let clock = tokio::time::Instant::now();
     let granted = decision(&recipient, &resource, std::slice::from_ref(&link));
+    assert_eq!(granted.revalidate_at, Some(now() + Duration::from_secs(30)));
+    assert_eq!(
+        granted.revalidation_deadline(ViewHistory),
+        Some(clock + Duration::from_secs(30))
+    );
     assert_eq!(
         require_home_mutation(&granted, std::slice::from_ref(&link), actor),
         Ok(())

@@ -1,3 +1,5 @@
+use cma_runtime_wire::resource_execution_protocol::{digest_text, number, opaque_id_text};
+
 verus! {
 
 pub open spec fn opening_task_selection<T>(pending: Option<T>, out: OpeningTask<T>) -> bool {
@@ -41,6 +43,13 @@ pub open spec fn providers_permit<F: Fn(usize) -> bool>(count: usize, permits: F
     forall |i: usize| i < count ==> !#[trigger] permits.ensures((i,), false)
 }
 
+pub open spec fn retained_inventory_ids<T>(
+    supplied: Seq<(SubjectId, T)>, out: Seq<SubjectId>,
+) -> bool {
+    &&& out.len() == supplied.len()
+    &&& forall |i: int| 0 <= i < supplied.len() ==> #[trigger] out[i].0@ == supplied[i].0.0@
+}
+
 #[verifier::prophetic]
 pub open spec fn standing_claim_result<F: FnOnce() -> bool>(same: bool, swap: F, out: bool) -> bool {
     &&& (!same ==> !out)
@@ -64,6 +73,28 @@ pub open spec fn revocation_totals_result(
     &&& (!completed ==> out.0 == stopped)
 }
 
+pub open spec fn revocation_member_bound(count: u32, out: bool) -> bool {
+    !out <==> count > 64
+}
+
+pub open spec fn revocation_effect_bound(count: u32, out: bool) -> bool {
+    !out <==> count > 128
+}
+
+pub open spec fn revocation_terminal_outcome(outcome: Option<EffectOutcome>, out: bool) -> bool {
+    out <==> outcome == Some(EffectOutcome::CommitConfirmed) || outcome == Some(EffectOutcome::Rejected)
+}
+
+pub open spec fn revocation_decoded_id<T, E>(decoded: Result<T, E>, out: Result<T, ExecutionError>) -> bool {
+    &&& (decoded is Ok ==> out == Ok(decoded->Ok_0))
+    &&& (decoded is Err ==> out == Err(ExecutionError::AuthorityChanged))
+}
+
+pub open spec fn revocation_matching_id(requested: &str, observed: &str, out: Result<(), ExecutionError>) -> bool {
+    &&& (out == Ok(()) <==> requested@ == observed@)
+    &&& (out == Err(ExecutionError::EvidenceMismatch) <==> requested@ != observed@)
+}
+
 pub open spec fn retained_effect(
     member_matches: bool,
     sequence: u64,
@@ -85,19 +116,18 @@ pub open spec fn retained_effect(
 }
 
 pub open spec fn required_capability(
-    allowed: bool, present: bool, other: bool, out: CapabilityResult,
+    allowed: bool, present: bool, granted_count: usize, out: Result<(), AccessError>,
 ) -> bool {
-    &&& (out == CapabilityResult::Granted <==> allowed)
-    &&& (out == CapabilityResult::Revalidate <==> !allowed && present)
-    &&& (out == CapabilityResult::Hidden <==> !allowed && !present && !other)
-    &&& (out == CapabilityResult::Forbidden <==> !allowed && !present && other)
+    &&& (out == Ok(()) <==> allowed)
+    &&& (out == Err(AccessError::RevalidationRequired) <==> !allowed && present)
+    &&& (out == Err(AccessError::NotFound) <==> !allowed && !present && granted_count == 0)
+    &&& (out == Err(AccessError::Forbidden) <==> !allowed && !present && granted_count > 0)
 }
 
 pub open spec fn live_capability(
-    independent: bool, present: bool, before_deadline: bool, out: bool,
+    independent: bool, present: bool, deadline_live: Option<bool>, out: bool,
 ) -> bool {
-    &&& (independent ==> out)
-    &&& (!independent ==> (out <==> present && before_deadline))
+    !out <==> !independent && (!present || deadline_live == Some(false))
 }
 
 pub open spec fn owner_capability(same_subject: bool, authorized: bool, out: bool) -> bool {
@@ -166,14 +196,21 @@ pub open spec fn binding_lineage_result<S, P, E, F: FnOnce() -> E>(
     &&& (evidence == Ok(false) ==> out is Err && hidden.ensures((), out->Err_0))
 }
 
-pub open spec fn eligible_home_edit(owner: bool, current_link: bool, out: bool) -> bool {
-    !out <==> !owner && !current_link
+pub open spec fn eligible_home_edit(
+    owner: bool, current_link: bool, out: Result<(), AccessError>,
+) -> bool {
+    &&& (out == Ok(()) <==> owner || current_link)
+    &&& (out == Err(AccessError::Forbidden) <==> !owner && !current_link)
+}
+
+pub open spec fn home_owner_grant(out: ResourceCapability) -> bool {
+    out == ResourceCapability::ManageSharing
 }
 
 pub open spec fn home_link_evidence(
-    view_write: bool, live: bool, retained_revision: bool, accepted: bool, out: bool,
+    mode: ShareMode, live: bool, retained_revision: bool, accepted: bool, out: bool,
 ) -> bool {
-    !out <==> !view_write || !live || !retained_revision || !accepted
+    out <==> mode == ShareMode::ViewWrite && live && retained_revision && accepted
 }
 
 #[verifier::prophetic]
@@ -188,10 +225,37 @@ pub open spec fn share_witness<F: Fn(usize) -> bool>(count: usize, accepts: F) -
     exists |i: usize| i < count && #[trigger] accepts.ensures((i,), true)
 }
 
-pub open spec fn accepted_binding_credential(
-    source: bool, issuer: bool, capability: bool, actor: bool, out: bool,
+pub open spec fn accepted_binding_credential<T>(
+    source: &CredentialSource<T>,
+    issuer: &str,
+    first: Option<Capability>,
+    second: Option<Capability>,
+    actor: &ResourceActor,
+    caller: &str,
+    out: bool,
 ) -> bool {
-    !out <==> !source || !issuer || !capability || !actor
+    let matches_caller = match actor {
+        ResourceActor::Api { subject, delegation_id: None } => subject.0@ == caller@,
+        _ => false,
+    };
+    out <==> source is Binding && issuer@ == "binding:local"@ && first == Some(Capability::UseBindingConversations)
+        && second is None && matches_caller
+}
+
+pub open spec fn ordinary_binding_target(target: &ResourceTarget, out: Option<(&AgentId, bool)>) -> bool {
+    match target {
+        ResourceTarget::Agent { agent_id } =>
+            out is Some && out->Some_0.0 == agent_id && !out->Some_0.1,
+        _ => out is None,
+    }
+}
+
+pub open spec fn capacity_preflight_target<T>(
+    requested: AgentId, out: (ResourceTarget, ResourceCapability, AccessPurpose<T>),
+) -> bool {
+    &&& out.0 == ResourceTarget::Agent { agent_id: requested }
+    &&& out.1 == ResourceCapability::OperateAgent
+    &&& out.2 is Read
 }
 
 pub open spec fn exact_binding_lineage(
@@ -271,6 +335,26 @@ pub open spec fn binding_session_result<'a, T, F: FnOnce(&'a T) -> bool>(
     &&& (candidate is Some ==> caller_matches.ensures((candidate->Some_0,), out is Some))
 }
 
+pub open spec fn principal_actor_identity(
+    actor: &ResourceActor, caller: &SubjectId, out: bool,
+) -> bool {
+    match actor {
+        ResourceActor::Trigger { subject, .. } => out <==> subject.0@ == caller.0@,
+        _ => {
+            let ordinary = cma_types::resource_access::ordinary_subject_spec(actor);
+            out <==> ordinary is Some && ordinary->Some_0.0@ == caller.0@
+        },
+    }
+}
+
+pub open spec fn actor_delegation_identity(actor: &ResourceActor, out: Option<&str>) -> bool {
+    match actor {
+        ResourceActor::Api { delegation_id: Some(grant), .. } =>
+            out is Some && out->Some_0@ == grant@,
+        _ => out is None,
+    }
+}
+
 pub open spec fn retained_principal(
     unexpired: bool, valid_custody: bool, credential_subject: bool, actor_subject: bool, out: bool,
 ) -> bool {
@@ -282,6 +366,21 @@ pub open spec fn delegated_principal(
 ) -> bool {
     &&& (actor_grant ==> (out <==> matching_custody))
     &&& (!actor_grant ==> (out <==> !delegated_custody))
+}
+
+pub open spec fn actor_grant_custody<T>(
+    source: &CredentialSource<T>, actor_grant: Option<&CredentialSource<T>>, out: DelegationCustody,
+) -> bool {
+    let exact = match (source, actor_grant) {
+        (
+            CredentialSource::Delegated { grant_digest: admitted },
+            Some(CredentialSource::Delegated { grant_digest: attributed }),
+        ) => admitted@ =~= attributed@,
+        _ => false,
+    };
+    &&& (out.actor_grant <==> actor_grant is Some)
+    &&& (out.delegated_custody <==> source is Delegated)
+    &&& (out.matching_custody <==> exact)
 }
 
 #[verifier::prophetic]
@@ -329,9 +428,10 @@ pub open spec fn short_read_retention(out: CapabilityGrant) -> bool {
     capability_groups(out, (true, true, false, false), (false, false, false), (false, false, false))
 }
 
-pub open spec fn short_read_projection(retained: CapabilityGrant, out: CapabilityGrant) -> bool {
-    capability_groups(
-        out,
+pub open spec fn short_read_projection(retained: CapabilityGrant, out: (CapabilityGrant, CapabilityGrant)) -> bool {
+    &&& capability_groups(out.1, (false, false, false, false), (false, false, false), (false, false, false))
+    &&& capability_groups(
+        out.0,
         (retained.view_details, retained.view_history, false, false),
         (false, false, false),
         (false, false, false),
@@ -343,21 +443,20 @@ pub open spec fn selected_key_rule<T>(granted: bool, key: T, selected: Option<T>
     &&& (granted ==> selected == Some(key))
 }
 
-pub open spec fn selected_grant_keys<T>(
-    grant: CapabilityGrant, keys: Seq<T>, selected: Seq<Option<T>>,
+pub open spec fn selected_grant_keys(
+    grant: CapabilityGrant, selected: Seq<Option<ResourceCapability>>,
 ) -> bool {
-    &&& keys.len() == 10
     &&& selected.len() == 10
-    &&& selected_key_rule(grant.view_details, keys[0], selected[0])
-    &&& selected_key_rule(grant.view_history, keys[1], selected[1])
-    &&& selected_key_rule(grant.view_artifacts, keys[2], selected[2])
-    &&& selected_key_rule(grant.view_files, keys[3], selected[3])
-    &&& selected_key_rule(grant.interact, keys[4], selected[4])
-    &&& selected_key_rule(grant.resolve_approval, keys[5], selected[5])
-    &&& selected_key_rule(grant.operate_agent, keys[6], selected[6])
-    &&& selected_key_rule(grant.manage_sandbox, keys[7], selected[7])
-    &&& selected_key_rule(grant.manage_bridge, keys[8], selected[8])
-    &&& selected_key_rule(grant.manage_sharing, keys[9], selected[9])
+    &&& selected_key_rule(grant.view_details, ResourceCapability::ViewDetails, selected[0])
+    &&& selected_key_rule(grant.view_history, ResourceCapability::ViewHistory, selected[1])
+    &&& selected_key_rule(grant.view_artifacts, ResourceCapability::ViewArtifacts, selected[2])
+    &&& selected_key_rule(grant.view_files, ResourceCapability::ViewFiles, selected[3])
+    &&& selected_key_rule(grant.interact, ResourceCapability::Interact, selected[4])
+    &&& selected_key_rule(grant.resolve_approval, ResourceCapability::ResolveApproval, selected[5])
+    &&& selected_key_rule(grant.operate_agent, ResourceCapability::OperateAgent, selected[6])
+    &&& selected_key_rule(grant.manage_sandbox, ResourceCapability::ManageSandbox, selected[7])
+    &&& selected_key_rule(grant.manage_bridge, ResourceCapability::ManageBridge, selected[8])
+    &&& selected_key_rule(grant.manage_sharing, ResourceCapability::ManageSharing, selected[9])
 }
 
 pub open spec fn grant_union(
@@ -419,12 +518,34 @@ pub open spec fn organization_owner_capabilities(admin: bool, out: CapabilityGra
     capability_groups(out, (true, true, true, true), (admin, admin, admin), (admin, admin, admin))
 }
 
-pub open spec fn link_capabilities(view_write: bool, out: CapabilityGrant) -> bool {
+pub open spec fn link_capabilities(mode: ShareMode, out: CapabilityGrant) -> bool {
+    let view_write = mode is ViewWrite;
     capability_groups(
         out,
         (true, true, true, true),
         (view_write, view_write, view_write),
         (false, false, false),
+    )
+}
+
+pub open spec fn guild_launch_authority(needed: ResourceCapability, out: [ResourceCapability; 1]) -> bool {
+    out@ =~= seq![needed]
+}
+
+pub open spec fn direct_link_lifetime(seconds: u64) -> bool {
+    seconds == 30
+}
+
+pub open spec fn organization_share_profile(
+    selector: &ResourceSelector, access: OrganizationShareGrant, out: CapabilityGrant,
+) -> bool {
+    let whole_sandbox = selector is Sandbox;
+    let interaction = access is AgentInteraction || access is SandboxManagement;
+    capability_groups(
+        out,
+        (true, true, true, whole_sandbox),
+        (interaction, interaction, interaction),
+        (access is SandboxManagement, false, false),
     )
 }
 
@@ -484,6 +605,10 @@ pub open spec fn accumulated_membership_result<T, E>(
     &&& (observed is Ok ==> out.0 == observed->Ok_0)
 }
 
+pub open spec fn operation_membership_result(window: Option<(bool, bool)>, out: bool) -> bool {
+    !out <==> window is Some && (!window->Some_0.0 || !window->Some_0.1)
+}
+
 pub open spec fn fresh_membership(single: bool, current: bool, observed_in_operation: bool, out: bool) -> bool {
     !out <==> !single || !current || !observed_in_operation
 }
@@ -539,6 +664,14 @@ pub open spec fn membership_match_result<F: Fn(usize) -> bool>(
     }
 }
 
+pub open spec fn credential_expiry_fields<T>(source: &CredentialSource<T>, out: Option<T>) -> bool {
+    match source {
+        CredentialSource::Independent { expires_at } => out == *expires_at,
+        CredentialSource::RequestBoundRead { expires_at } => out == Some(*expires_at),
+        _ => out is None,
+    }
+}
+
 pub open spec fn credential_deadline_result<T>(observed: T, projected: Option<T>, out: T) -> bool {
     &&& (projected is None ==> out == observed)
     &&& (projected is Some ==> out == projected->Some_0)
@@ -567,9 +700,60 @@ pub open spec fn membership_expiry_rule<T>(
     &&& (out is Some && !credential_earlier ==> out->Some_0 == observation_limit->Some_0)
 }
 
-pub open spec fn release_basis_match(same_basis: bool, out: Result<(), BasisMismatch>) -> bool {
-    &&& (out == Ok(()) <==> same_basis)
-    &&& (!same_basis ==> out == Err(BasisMismatch))
+pub open spec fn release_capability_match(
+    requested: ProtectedCapability, live: ProtectedCapability, out: bool,
+) -> bool {
+    out <==> requested == live
+}
+
+pub enum ReleaseAuthorityView {
+    Operator,
+    Organization(Seq<char>, Seq<char>, Seq<char>),
+    Binding(Seq<char>, u64),
+}
+
+pub open spec fn release_authority(authority: &IndependentAuthorityV1) -> ReleaseAuthorityView {
+    match authority {
+        IndependentAuthorityV1::GlobalOperator => ReleaseAuthorityView::Operator,
+        IndependentAuthorityV1::OwningOrganization { issuer, organization, role } =>
+            ReleaseAuthorityView::Organization(digest_text(issuer), digest_text(organization), digest_text(role)),
+        IndependentAuthorityV1::ExternalBinding { binding, generation } =>
+            ReleaseAuthorityView::Binding(digest_text(binding), number(*generation)),
+    }
+}
+
+pub open spec fn release_independent_match(
+    requested: &IndependentAuthorityV1, live: &IndependentAuthorityV1, out: bool,
+) -> bool {
+    out <==> release_authority(requested) == release_authority(live)
+}
+
+pub enum ReleaseBasisView {
+    Share((Seq<char>, Seq<char>, u64), u64, Seq<char>, ProtectedCapability, u64, Seq<char>),
+    Independent(ReleaseAuthorityView, Seq<char>, Seq<char>, Seq<char>, ProtectedCapability),
+    Owner(Seq<char>, Seq<char>, Seq<char>, ProtectedCapability),
+}
+
+pub open spec fn release_basis(basis: &ExecutionBasisV1) -> ReleaseBasisView {
+    match basis {
+        ExecutionBasisV1::Share { grant } => ReleaseBasisView::Share(
+            (digest_text(&grant.family.origin), opaque_id_text(&grant.family.share_id), number(grant.family.generation)),
+            number(grant.share_revision), digest_text(&grant.target_ancestry), grant.capability,
+            number(grant.policy_revision), digest_text(&grant.actor),
+        ),
+        ExecutionBasisV1::Independent { authority, owner, actor, target_ancestry, capability } =>
+            ReleaseBasisView::Independent(release_authority(authority), digest_text(owner),
+                digest_text(actor), digest_text(target_ancestry), *capability),
+        ExecutionBasisV1::IndependentOwner { owner, actor, target_ancestry, capability } =>
+            ReleaseBasisView::Owner(digest_text(owner), digest_text(actor), digest_text(target_ancestry), *capability),
+    }
+}
+
+pub open spec fn release_basis_match(
+    requested: &ExecutionBasisV1, live: &ExecutionBasisV1, out: Result<(), ExecutionError>,
+) -> bool {
+    &&& (out == Ok(()) <==> release_basis(requested) == release_basis(live))
+    &&& (out == Err(ExecutionError::AuthorityChanged) <==> release_basis(requested) != release_basis(live))
 }
 
 #[verifier::prophetic]
@@ -594,6 +778,26 @@ pub open spec fn ordered_opening_result<T, E>(
     &&& (deferred is Err ==> out == Err(deferred->Err_0))
     &&& (deferred is Ok && local is Err ==> out == Err(local->Err_0))
     &&& (deferred is Ok && local is Ok ==> out == snapshot)
+}
+
+pub open spec fn authorization_audit_record(
+    scope: AuditResource<'_>,
+    target: ResourceTarget,
+    actor: ResourceActor,
+    capability: ResourceCapability,
+    captured_at: String,
+    observations: Vec<ResourceAuthorityObservation>,
+    out: ResourceAuthorizationAudit,
+) -> bool {
+    &&& out.target == target
+    &&& out.sandbox_id == scope.sandbox_id
+    &&& out.sandbox_created_at@ == scope.sandbox_created_at@
+    &&& out.owner == scope.owner
+    &&& out.actor == actor
+    &&& out.policy_revision == scope.policy_revision
+    &&& out.capability == capability
+    &&& out.captured_at == captured_at
+    &&& out.observations@ == observations@
 }
 
 pub open spec fn authorized_scope_result<T, E>(

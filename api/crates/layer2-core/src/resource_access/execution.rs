@@ -22,9 +22,10 @@ use super::{
     ResourceAccessStoreError, ResourceActor, ResourceCapability, ResourceShare, ResourceTarget,
 };
 
-pub const MAX_FAMILY_MEMBERS: u32 = 64;
-pub const MAX_MEMBER_EFFECTS: u32 = 128;
-pub use cma_access::revocations::{ExecutionError, ExecutionResult, MAX_PAGE_MEMBERS};
+pub use cma_access::revocations::{
+    revocation_effects_supported, revocation_members_supported, ExecutionError, ExecutionResult,
+    MAX_FAMILY_MEMBERS, MAX_MEMBER_EFFECTS, MAX_PAGE_MEMBERS,
+};
 
 impl From<ResourceAccessError> for ExecutionError {
     fn from(error: ResourceAccessError) -> Self {

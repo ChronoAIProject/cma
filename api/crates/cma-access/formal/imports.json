@@ -10,6 +10,26 @@
       "library": "cma_sandbox_domain",
       "crate_types": ["lib"],
       "features": []
+    },
+    {
+      "caller": "cma_access",
+      "caller_kind": "lib",
+      "alias": "cma_types",
+      "package": "cma-types",
+      "version": "0.1.0",
+      "library": "cma_types",
+      "crate_types": ["lib"],
+      "features": []
+    },
+    {
+      "caller": "cma_access",
+      "caller_kind": "lib",
+      "alias": "cma_runtime_wire",
+      "package": "cma-runtime-wire",
+      "version": "0.1.0",
+      "library": "cma_runtime_wire",
+      "crate_types": ["lib"],
+      "features": []
     }
   ]
 }

@@ -6,9 +6,9 @@ use std::{
 
 use cma_access::{
     revocations::{
-        unix_millis, EffectEvidence, ExecutionError, ExecutionResult, FrozenRevocation,
-        ResourceRevocationService, RevocationEffect, RevocationLedger, RevocationMember,
-        RevocationRecord, RevocationStage,
+        revocation_effects_supported, revocation_members_supported, unix_millis, EffectEvidence,
+        ExecutionError, ExecutionResult, FrozenRevocation, ResourceRevocationService,
+        RevocationEffect, RevocationLedger, RevocationMember, RevocationRecord, RevocationStage,
     },
     CallerContext,
 };
@@ -20,6 +20,14 @@ use cma_types::{
 
 const OPERATION: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const ORIGIN: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+
+#[test]
+fn revocation_bounds_accept_the_last_member_and_effect_and_refuse_the_next() {
+    assert!(revocation_members_supported(64));
+    assert!(!revocation_members_supported(65));
+    assert!(revocation_effects_supported(128));
+    assert!(!revocation_effects_supported(129));
+}
 
 struct Operation {
     key: wire::RevocationKeyV1,
@@ -412,6 +420,34 @@ async fn status_rechecks_owner_even_when_the_evidence_page_is_invalid() {
             Some(ExecutionError::AuthorityChanged)
         );
     }
+}
+
+#[tokio::test]
+async fn status_refuses_malformed_and_mismatched_operation_ids() {
+    let selector = ResourceSelector::Sandbox {
+        sandbox_id: SandboxId("sandbox".into()),
+    };
+    let ledger = Script {
+        begin: Mutex::new(None),
+        reads: Mutex::new(VecDeque::new()),
+        pages: Mutex::new(VecDeque::new()),
+        effects: Mutex::new(VecDeque::new()),
+    };
+    let service = ResourceRevocationService::new(&ledger);
+    assert_eq!(
+        service
+            .status(&caller(), Some("credential"), &selector, "malformed")
+            .await
+            .err(),
+        Some(ExecutionError::AuthorityChanged),
+    );
+
+    let mut foreign = operation(1, &[], None);
+    foreign.key.operation_id = wire::Digest::new(ORIGIN).unwrap();
+    assert_eq!(
+        status(vec![Ok(foreign)], vec![]).await.err(),
+        Some(ExecutionError::EvidenceMismatch),
+    );
 }
 
 #[tokio::test]

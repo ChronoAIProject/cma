@@ -28,19 +28,19 @@ pub trait BindingAccessAuthority: Send + Sync {
     async fn validate(&self, proof: &Self::Proof) -> Result<(), Self::Error>;
 }
 
-use cma_types::{
-    resource_access::{CredentialSource, ResourceActor, ResourceOwner},
-    Authorization, Capability, SandboxId, SubjectId, WorkspaceId, WorktreeId,
-};
+use cma_types::{resource_access::ResourceOwner, SandboxId, SubjectId, WorkspaceId, WorktreeId};
 
 /// Check custody before the gateway port can perform any lookup.
 // formal: core — Use exact binding issuer, caller capability and ordinary API attribution. | rules::binding_credential
 pub fn valid_binding_context(context: &crate::CallerContext) -> bool {
+    let mut grants = context.caller.authorization.iter();
     crate::rules::binding_credential(
-        context.credential_source == CredentialSource::Binding,
-        context.credential.issuer == "binding:local",
-        context.caller.authorization == Authorization::new([Capability::UseBindingConversations]),
-        matches!(&context.actor, ResourceActor::Api { subject, delegation_id: None } if subject == &context.caller.subject),
+        &context.credential_source,
+        &context.credential.issuer,
+        grants.next(),
+        grants.next(),
+        &context.actor,
+        context.caller.subject.as_str(),
     )
 }
 
@@ -106,7 +106,7 @@ pub trait BindingResources: Sync {
     ) -> Result<(), Self::Error>;
 }
 
-// formal: blocked — Check custody, target, gateway identity, lineage, live authority, capability and owner standing in order. | ordered binding access | The BindingAccessAuthority and BindingResources async trait calls supply the session and live snapshot. binding_opening, matching_binding_session and confirm_binding_lineage prove the entry, session and lineage refusals and the exact snapshot and proof to advance. The subsequent async call plan remains open. | binding::binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation
+// formal: blocked — Check custody, target, gateway identity, lineage, live authority, capability and owner standing in order. | ordered binding access | The BindingAccessAuthority and BindingResources async trait calls supply the session and live snapshot. binding_opening, matching_binding_session and confirm_binding_lineage prove the entry, session and lineage refusals and the exact snapshot and proof to advance. binding_target selects the exact Agent and excludes parent revival. | binding::binding_refuses_a_foreign_caller_before_resolution_and_checks_lineage_before_validation
 pub async fn authorize_binding<R, E>(
     resources: &R,
     authority: Option<&dyn BindingAccessAuthority<Proof = R::Proof, Error = E>>,
@@ -120,15 +120,14 @@ where
     R::Error: From<E>,
     E: Send,
 {
-    let agent = match target {
-        ResourceTarget::Agent { agent_id } => Some(agent_id),
-        _ => None,
-    };
-    let (agent_id, authority) = binding_opening(valid_binding_context(context), agent, authority)
-        .map_err(|refusal| match refusal {
-        BindingOpeningRefusal::Hidden => AccessError::NotFound.into(),
-        BindingOpeningRefusal::Unavailable => unavailable,
-    })?;
+    let agent = crate::rules::binding_target(target);
+    let ((agent_id, revive_parent), authority) =
+        binding_opening(valid_binding_context(context), agent, authority).map_err(|refusal| {
+            match refusal {
+                BindingOpeningRefusal::Hidden => AccessError::NotFound.into(),
+                BindingOpeningRefusal::Unavailable => unavailable,
+            }
+        })?;
     let candidate = authority
         .authenticate(&context.credential.credential_id)
         .await?;
@@ -143,7 +142,7 @@ where
         confirm_binding_lineage(evidence, snapshot, proof, || AccessError::NotFound.into())?;
     authority.validate(&proof).await?;
     let (id, generation) = R::binding_identity(&proof);
-    let decision = AccessDecision::binding(id, generation, false);
+    let decision = AccessDecision::binding(id, generation, revive_parent);
     decision.require(capability)?;
     resources.require_binding_owner(&snapshot, target).await?;
     Ok(BindingGrant {

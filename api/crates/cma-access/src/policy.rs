@@ -8,7 +8,7 @@ use cma_types::resource_access::{
 use cma_types::{Caller, Capability, SubjectId};
 
 use crate::{
-    rules::{self, AuthorityOpening, CapabilityGrant, CapabilityResult, ShareRecipient},
+    rules::{self, AuthorityOpening, CapabilityGrant, ShareRecipient},
     CallerContext,
 };
 
@@ -51,26 +51,19 @@ impl AccessDecision {
     pub fn allows(&self, capability: ResourceCapability) -> bool {
         let independent = self.independent.contains(&capability);
         let present = self.capabilities.contains(&capability);
-        let before_deadline = independent
-            || !present
-            || self
-                .deadline
-                .is_none_or(|deadline| tokio::time::Instant::now() < deadline);
-        rules::allows_capability(independent, present, before_deadline)
+        let deadline_live = self
+            .deadline
+            .map(|deadline| tokio::time::Instant::now() < deadline);
+        rules::allows_capability(independent, present, deadline_live)
     }
 
-    // formal: core — Preserve expiration, hidden-resource and forbidden refusal priority. | rules::require_capability
+    // formal: core — Return the exact typed refusal using the BTreeSet grant count. | rules::require_capability
     pub fn require(&self, capability: ResourceCapability) -> Result<(), AccessError> {
-        match rules::require_capability(
+        rules::require_capability(
             self.allows(capability),
             self.capabilities.contains(&capability),
-            !self.capabilities.is_empty(),
-        ) {
-            CapabilityResult::Granted => Ok(()),
-            CapabilityResult::Revalidate => Err(AccessError::RevalidationRequired),
-            CapabilityResult::Hidden => Err(AccessError::NotFound),
-            CapabilityResult::Forbidden => Err(AccessError::Forbidden),
-        }
+            self.capabilities.len(),
+        )
     }
 
     // formal: blocked — Enumerate exactly the currently usable capabilities. | resource grants | BTreeSet::iter supplies the candidate capabilities. AccessDecision::allows uses the proved allows_capability rule for each candidate and reads tokio::time::Instant::now for expiring grants. | authorization::held_decisions_expire_without_removing_independent_operator_reads
@@ -83,7 +76,7 @@ impl AccessDecision {
 
     /// The caller must read current ownership, shares and isolation from the
     /// resource policy store for each decision. Historical audit is not a store.
-    // formal: blocked — Restrict a request-bound credential to live details and history grants. | resource grants | short_read_allowed checks eligibility, retain_short_read proves the exact grant intersection and earliest_deadline selects the clock bounds. The SystemTime and Tokio Instant projection and cma-types credential variant extraction remain open. | request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
+    // formal: blocked — Restrict a request-bound credential to live details and history grants. | resource grants | short_read_allowed checks eligibility, retain_short_read proves the exact grant intersection and earliest_deadline selects the clock bounds. SystemTime and Tokio Instant supply expiry. credential_expiration preserves the original source deadline. | request_read::short_read_authority_never_inherits_owner_write_capabilities_or_unbounded_lifetime
     pub fn evaluate(
         context: &CallerContext,
         scope: &ResourceScope,
@@ -100,8 +93,9 @@ impl AccessDecision {
             return Ok(Self::EMPTY);
         }
         let (mut result, granted) = Self::evaluate_authority(context, scope, shares, purpose, now)?;
-        result.capabilities = enabled(rules::retain_short_read(granted)).collect();
-        result.independent.clear();
+        let (granted, independent) = rules::retain_short_read(granted);
+        result.capabilities = enabled(granted).collect();
+        result.independent = enabled(independent).collect();
         if let Some(deadline) = context.credential_deadline() {
             result.deadline = Some(earliest_clock_deadline(result.deadline, deadline));
         }
@@ -191,7 +185,7 @@ impl AccessDecision {
                 ShareRecipient::Link { organization } => {
                     // Explicit Agent-link consent covers the shared home but never
                     // the parent Sandbox's lifecycle or the owner's credentials.
-                    let granted = rules::link_grant(share.mode == ShareMode::ViewWrite);
+                    let granted = rules::link_grant(share.mode);
                     if let Some(organization) = organization {
                         let evidence;
                         (evidence, needs_revalidation) = rules::accumulate_membership(
@@ -201,10 +195,8 @@ impl AccessDecision {
                         let Some(evidence) = evidence else { continue };
                         result.observe_membership(evidence, granted, Some(share));
                     } else {
-                        result.observe(
-                            now + std::time::Duration::from_secs(30),
-                            tokio::time::Instant::now() + std::time::Duration::from_secs(30),
-                        );
+                        let lifetime = std::time::Duration::from_secs(rules::direct_link_seconds());
+                        result.observe(now + lifetime, tokio::time::Instant::now() + lifetime);
                         result
                             .observations
                             .push(super::ResourceAuthorityObservation {
@@ -265,7 +257,7 @@ impl AccessDecision {
                 isolated,
                 compatible_sandbox,
             );
-            let granted = rules::shared_grant(whole_sandbox, access);
+            let granted = rules::organization_share_capabilities(&share.selector, access);
             grants = rules::extend_grant(grants, granted);
             result.observe_membership(evidence, granted, Some(share));
             result
@@ -314,10 +306,12 @@ impl AccessDecision {
     /// Sandbox for it, or interrupting the turn it began. It is the owner's
     /// authority, handed on for this alone; no approval, steering, view or
     /// other management comes with it.
-    // formal: blocked — Attach the requested already-authorized capability to an owner launch. | resource grants | BTreeSet::insert and BTreeSet::clone store the granted capability. Exact correspondence between that input and the launch observation is open. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
+    // formal: blocked — Attach the requested already-authorized capability to an owner launch. | resource grants | guild_launch_grants proves the exact single requested capability. BTreeSet retains it and observe_independent preserves the audit payload. | authorization::audit_org_owner_and_unsafe_narrow_share_never_invent_capabilities
     pub fn guild_launch(capability: ResourceCapability) -> Self {
         let mut result = Self::EMPTY;
-        result.capabilities.insert(capability);
+        result
+            .capabilities
+            .extend(rules::guild_launch_grants(capability));
         result.independent = result.capabilities.clone();
         result.observe_independent(super::ResourceAuthorizationBasis::PersonalOwner);
         result.guild_launch = true;
@@ -384,25 +378,9 @@ impl AccessDecision {
     }
 }
 
-// formal: blocked — Enumerate each selected capability in declaration order. | grant projection | grant_keys proves the exact correspondence from grant fields to indexed keys. std::iter::Flatten removes absent keys, and the cma-types ResourceCapability enum is outside this crate's Verus import. Literal public profiles pin its declaration-order mapping. | authorization::capability_profiles_preserve_exact_grant_sets
+// formal: core — Enumerate exactly the verified public capabilities in declaration order. std::iter::Flatten omits absent grants. | rules::grant_keys
 fn enabled(grant: CapabilityGrant) -> impl Iterator<Item = ResourceCapability> {
-    rules::grant_keys(
-        grant,
-        [
-            ResourceCapability::ViewDetails,
-            ResourceCapability::ViewHistory,
-            ResourceCapability::ViewArtifacts,
-            ResourceCapability::ViewFiles,
-            ResourceCapability::Interact,
-            ResourceCapability::ResolveApproval,
-            ResourceCapability::OperateAgent,
-            ResourceCapability::ManageSandbox,
-            ResourceCapability::ManageBridge,
-            ResourceCapability::ManageSharing,
-        ],
-    )
-    .into_iter()
-    .flatten()
+    rules::grant_keys(grant).into_iter().flatten()
 }
 
 // formal: core — Compare the supplied clock value with the retained bound and choose the exact earlier value. | rules::earliest_deadline
@@ -411,7 +389,7 @@ fn earliest_clock_deadline<T: Ord + Copy>(retained: Option<T>, supplied: T) -> T
     rules::earliest_deadline(retained, supplied, supplied_earlier)
 }
 
-// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | membership_match selects the first matching index and detects duplicates. resolve_membership proves the exact borrowed observation or refusal under the retained facts. SystemTime and Tokio Instant supply freshness. The cma-types credential equality and clock projection remain open. | authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
+// formal: blocked — Require unique current evidence for the organization, also checking mutation start time. | resource grants | membership_match selects the first matching index and detects duplicates. resolve_membership proves the exact borrowed observation or refusal under the retained facts. SystemTime and Tokio Instant supply the clocks. membership_in_operation proves both required mutation time comparisons before resolve_membership decides. | authorization::identity_issuer_credential_and_org_evidence_cannot_cross_boundaries
 fn membership<'a>(
     context: &'a CallerContext,
     organization: &SubjectId,
@@ -429,8 +407,12 @@ fn membership<'a>(
                 evidence,
                 single,
                 current: single && evidence.is_current(&context.credential, now),
-                observed_in_operation: !matches!(purpose, AccessPurpose::Mutation { started_at }
-                if started_at > now || evidence.observed_at < started_at),
+                observed_in_operation: rules::membership_in_operation(match purpose {
+                    AccessPurpose::Read => None,
+                    AccessPurpose::Mutation { started_at } => {
+                        Some((started_at <= now, evidence.observed_at >= started_at))
+                    }
+                }),
             }
         });
     rules::resolve_membership(candidate, AccessError::RevalidationRequired)

@@ -1,6 +1,6 @@
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
-    Arc, OnceLock,
+    Arc, Mutex, OnceLock,
 };
 
 use cma_access::{
@@ -223,6 +223,7 @@ enum OpeningError {
     Local,
     Snapshot,
     Binding,
+    Execution,
 }
 
 impl From<DeferredStandingRefusal> for OpeningError {
@@ -234,6 +235,8 @@ impl From<DeferredStandingRefusal> for OpeningError {
 struct Access {
     source: Arc<dyn AccountStanding>,
     refuse_local: bool,
+    refuse_execution: bool,
+    effects: Mutex<Vec<&'static str>>,
     local_checks: AtomicUsize,
     snapshots: AtomicUsize,
     bindings: AtomicUsize,
@@ -251,6 +254,7 @@ impl DeferredAuthorization for Access {
 
     async fn require_caller_standing(&self, _: &SubjectId) -> Result<(), OpeningError> {
         self.local_checks.fetch_add(1, Ordering::SeqCst);
+        self.effects.lock().unwrap().push("local");
         if self.refuse_local {
             return Err(OpeningError::Local);
         }
@@ -258,6 +262,10 @@ impl DeferredAuthorization for Access {
     }
 
     async fn require_execution_active(&self) -> Result<(), OpeningError> {
+        self.effects.lock().unwrap().push("execution");
+        if self.refuse_execution {
+            return Err(OpeningError::Execution);
+        }
         Ok(())
     }
 
@@ -268,11 +276,13 @@ impl DeferredAuthorization for Access {
         _: ResourceCapability,
     ) -> Result<(), OpeningError> {
         self.bindings.fetch_add(1, Ordering::SeqCst);
+        self.effects.lock().unwrap().push("binding");
         Err(OpeningError::Binding)
     }
 
     async fn opening_snapshot(&self, _: &ResourceTarget) -> Result<(), OpeningError> {
         self.snapshots.fetch_add(1, Ordering::SeqCst);
+        self.effects.lock().unwrap().push("snapshot");
         Err(OpeningError::Snapshot)
     }
 
@@ -324,6 +334,8 @@ async fn deferred_authorization_prefers_deferred_then_local_standing_before_snap
                 erasing: Ok(false),
             }),
             refuse_local,
+            refuse_execution: false,
+            effects: Mutex::default(),
             local_checks: AtomicUsize::new(0),
             snapshots: AtomicUsize::new(0),
             bindings: AtomicUsize::new(0),
@@ -349,6 +361,13 @@ async fn deferred_authorization_prefers_deferred_then_local_standing_before_snap
         assert_eq!(access.local_checks.load(Ordering::SeqCst), 1);
         assert_eq!(access.snapshots.load(Ordering::SeqCst), 1);
         assert_eq!(access.bindings.load(Ordering::SeqCst), 0);
+        let effects = access.effects.lock().unwrap();
+        let execution = effects
+            .iter()
+            .position(|&call| call == "execution")
+            .unwrap();
+        let snapshot = effects.iter().position(|&call| call == "snapshot").unwrap();
+        assert!(execution < snapshot);
     }
 }
 
@@ -373,9 +392,15 @@ async fn opening_uses_binding_without_snapshot_and_reuses_only_matching_standing
         calls: AtomicUsize::new(0),
         erasing: Ok(false),
     });
-    for (matching, expected, local, binding) in [
-        (true, OpeningError::Binding, 0, 1),
-        (false, OpeningError::Local, 1, 0),
+    for (matching, refuse_execution, expected, trace) in [
+        (
+            true,
+            false,
+            OpeningError::Binding,
+            &["execution", "binding"][..],
+        ),
+        (true, true, OpeningError::Execution, &["execution"][..]),
+        (false, true, OpeningError::Local, &["local"][..]),
     ] {
         let different: Arc<dyn AccountStanding> = Arc::new(Standing {
             calls: AtomicUsize::new(0),
@@ -384,6 +409,8 @@ async fn opening_uses_binding_without_snapshot_and_reuses_only_matching_standing
         let access = Access {
             source: if matching { source.clone() } else { different },
             refuse_local: true,
+            refuse_execution,
+            effects: Mutex::default(),
             local_checks: AtomicUsize::new(0),
             snapshots: AtomicUsize::new(0),
             bindings: AtomicUsize::new(0),
@@ -411,8 +438,6 @@ async fn opening_uses_binding_without_snapshot_and_reuses_only_matching_standing
         )
         .await;
         assert_eq!(result, Err(expected));
-        assert_eq!(access.local_checks.load(Ordering::SeqCst), local);
-        assert_eq!(access.snapshots.load(Ordering::SeqCst), 0);
-        assert_eq!(access.bindings.load(Ordering::SeqCst), binding);
+        assert_eq!(*access.effects.lock().unwrap(), trace);
     }
 }
