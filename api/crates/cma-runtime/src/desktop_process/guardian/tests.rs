@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 use crate::desktop_process::DesktopProcess;
+use crate::test_markers::{wait_for_marker, wait_for_pids};
 
 const MANAGED: &str = "desktop_process::guardian::tests::guardian_preserves_an_unrelated_agent";
 const CHILD: &str = "desktop_process::guardian::tests::desktop_guardian_fixture";
@@ -74,12 +75,7 @@ async fn guardian_preserves_an_unrelated_agent() {
             .env("CMA_GUARDIAN_FIXTURE_ROOT", &root)
             .stdin(Stdio::piped());
         let mut desktop = DesktopProcess::spawn_in_group(command, true).unwrap();
-        let disconnected_helper = wait_for(&root.join("escaped")).await;
-        let pid: i32 = std::str::from_utf8(&disconnected_helper)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
+        let [pid] = wait_for_pids(&root.join("escaped"), Duration::from_secs(6)).await;
         wait_for(&root.join("browser-closed")).await;
         assert!(!root.join("stopped").exists());
         assert_ne!(unsafe { libc::getsid(pid) }, unsafe {
@@ -107,20 +103,6 @@ async fn guardian_preserves_an_unrelated_agent() {
     agent.child.kill().await.unwrap();
 }
 
-async fn wait_for(path: &Path) -> Vec<u8> {
-    tokio::time::timeout(Duration::from_secs(6), async {
-        loop {
-            match std::fs::read(path) {
-                Ok(contents) if !contents.is_empty() || !path.ends_with("escaped") => {
-                    return contents
-                }
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-                Err(error) => panic!("read desktop fixture signal: {error}"),
-            }
-            tokio::time::sleep(POLL_INTERVAL).await;
-        }
-    })
-    .await
-    .unwrap()
+async fn wait_for(path: &Path) {
+    wait_for_marker(path, Duration::from_secs(6), |_| Some(())).await;
 }

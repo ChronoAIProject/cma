@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/receipts/evidence_spec.rs
++++ b/src/resource_execution_protocol/receipts/evidence_spec.rs
+@@ -64,3 +64,3 @@
+             same_family_rule(&l.family, &r.family)
+-                && number(l.share_revision) == number(r.share_revision)
++                && number(l.share_revision) != number(r.share_revision)
+                 && number(l.policy_revision) == number(r.policy_revision)

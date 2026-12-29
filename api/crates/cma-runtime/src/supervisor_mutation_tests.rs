@@ -97,11 +97,13 @@ async fn workspace_removal_overrides_completed_initialize_replay() {
 #[cfg(target_os = "linux")]
 mod slots {
     use crate::supervisor::Supervisor;
+    use crate::test_markers::wait_for_pids;
     use cma_runtime_wire::agent::AgentSlot;
     use layer3_adapter::wire::v4::{
         ControlRequest, ControlResponse, OpenAgentCompleteResponse, PurgeAgentSlotPayload,
         PurgeAgentSlotResponse, StopAgentPayload, OPEN_AGENT_COMPLETE_PATH, PURGE_AGENT_SLOT_PATH,
     };
+    use std::time::Duration;
 
     const SLOT: &str = "agent-1";
 
@@ -117,7 +119,8 @@ mod slots {
         let opened = fixture.opened().await;
         let bridge = fixture.supervisor.bridge(SLOT).await.unwrap();
         let home = fixture.supervisor.config.agent_home(SLOT);
-        let process = std::fs::read(home.join("process")).unwrap();
+        let process_file = home.join("process");
+        let process = wait_for_pids::<1>(&process_file, Duration::from_secs(5)).await;
 
         let mut request = original;
         request.authority_fence = 2;
@@ -146,7 +149,10 @@ mod slots {
             &fixture.supervisor.bridge(SLOT).await.unwrap(),
             &bridge
         ));
-        assert_eq!(std::fs::read(home.join("process")).unwrap(), process);
+        assert_eq!(
+            wait_for_pids(&process_file, Duration::from_secs(5)).await,
+            process
+        );
         assert_eq!(std::fs::read(home.join("profile")).unwrap(), b"retained");
         fixture.stop(3).await;
     }

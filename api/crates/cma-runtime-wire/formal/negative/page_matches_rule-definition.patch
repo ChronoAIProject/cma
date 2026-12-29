@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_collection_spec.rs
++++ b/src/runtime_ledger_collection_spec.rs
+@@ -84,3 +84,3 @@
+     &&& request.page_sha256@ == digest
+-    &&& request.active_revision == page.active_revision
++    &&& request.active_revision != page.active_revision
+     &&& forall |i: int| 0 <= i < request.groups@.len() ==> page_has_group(page.groups@, &(#[trigger] request.groups@[i]))

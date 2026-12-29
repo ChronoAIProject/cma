@@ -1,0 +1,7 @@
+--- a/src/github_repository_scope/validation.rs
++++ b/src/github_repository_scope/validation.rs
+@@ -58,3 +58,3 @@
+             }
+-            return valid;
++            return !valid;
+         }

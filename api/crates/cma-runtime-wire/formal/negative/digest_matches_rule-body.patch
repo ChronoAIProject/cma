@@ -1,0 +1,7 @@
+--- a/src/byte_sink.rs
++++ b/src/byte_sink.rs
+@@ -169,3 +169,3 @@
+ pub fn digest_matches(stored: &str, computed: &str) -> bool {
+-    stored == computed
++    stored != computed
+ }

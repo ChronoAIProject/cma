@@ -89,24 +89,11 @@ pub struct AgentFileRenameRequest {
 }
 
 impl AgentFileRenameRequest {
-    // formal: blocked — Require distinct raw sibling paths and a nonblank destination leaf of at most 255 UTF-8 bytes without control scalars. | filesystem projections | The last slash and leaf checks are proved. Feeding the exact Rust string slices and platform paths into the core remains open.
+    // formal: core — Require distinct raw sibling paths and a nonblank destination leaf of at most 255 UTF-8 bytes without control scalars. | platform path projection | Supply the unchanged paths to the checked lexical core and observe the two platform path checks. | agent_filesystem::file_values::rename_value
     pub fn valid_paths(&self) -> bool {
-        let source_parent = match file_values::last_file_slash(self.path.as_bytes()) {
-            Some(index) => &self.path[..index],
-            None => "",
-        };
-        let (destination_parent, name) =
-            match file_values::last_file_slash(self.new_path.as_bytes()) {
-                Some(index) => (&self.new_path[..index], &self.new_path[index + 1..]),
-                None => ("", self.new_path.as_str()),
-            };
-        file_values::rename_value(
-            &self.path,
-            &self.new_path,
-            (source_parent, destination_parent),
-            name,
-            || valid_path(&self.path) && valid_path(&self.new_path),
-        )
+        file_values::rename_value(&self.path, &self.new_path, || {
+            valid_path(&self.path) && valid_path(&self.new_path)
+        })
     }
 }
 

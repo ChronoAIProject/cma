@@ -31,6 +31,7 @@ use vstd::prelude::*;
 include!("bounded_text_exports_spec.rs");
 pub mod browser;
 pub mod browser_control;
+pub mod byte_sink;
 mod canonical_uuid;
 pub mod capabilities;
 pub mod checkpoint;

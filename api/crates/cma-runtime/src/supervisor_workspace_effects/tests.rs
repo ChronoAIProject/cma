@@ -270,6 +270,7 @@ async fn setup_beside_an_installation_daemon_initializes_and_replays() {
     use crate::supervisor::indexed_tests::fixture::{
         commands, fenced_v4, receipt, retained_config, submit, test_credential, workspace_plan,
     };
+    use crate::test_markers::wait_for_pids;
     use crate::writer_fence::SupervisorBoundary;
     use layer3_adapter::wire::v4::{
         BootstrapRuntimePayload, BootstrapRuntimeResponse, InitializeWorkspaceResponse,
@@ -286,8 +287,8 @@ async fn setup_beside_an_installation_daemon_initializes_and_replays() {
     let pid_file = root.join("daemon.pid");
     let mut install = commands();
     install.commands.push(format!(
-        r#"setsid /bin/sh -c 'printf %s "$$" > "{0}"; exec /bin/sleep 60' >/dev/null 2>&1 &
-while [ ! -s "{0}" ]; do /bin/sleep 0.01; done"#,
+        r#"setsid /bin/sh -c 'printf "%s\n" "$$" > "{0}"; exec /bin/sleep 60' >/dev/null 2>&1 &
+while ! IFS= read -r recorded 2>/dev/null < "{0}"; do /bin/sleep 0.01; done"#,
         pid_file.display()
     ));
     let bootstrap = fenced_v4(
@@ -304,7 +305,7 @@ while [ ! -s "{0}" ]; do /bin/sleep 0.01; done"#,
     );
     let _: BootstrapRuntimeResponse =
         receipt(submit(&supervisor, BOOTSTRAP_RUNTIME_PATH, &bootstrap).await);
-    let daemon: i32 = fs::read_to_string(&pid_file).unwrap().parse().unwrap();
+    let [daemon] = wait_for_pids(&pid_file, Duration::from_secs(5)).await;
 
     let mut setup = commands();
     setup.commands.push("touch setup-ran".into());

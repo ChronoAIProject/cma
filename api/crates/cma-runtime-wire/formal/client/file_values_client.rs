@@ -1,9 +1,10 @@
 use cma_runtime_wire::agent_filesystem::{
     file_identity_rule,
     file_value_proofs::{
-        control_free, file_control_free_rule, file_path_value_rule, file_rename_value_rule,
-        file_leaf_nonblank, file_slash_spelling_rule, last_file_slash, path_value, rename_value,
-        strict_slash_spelling, PlatformPath,
+        control_free, file_control_free_rule, file_leaf_content, file_leaf_length, file_parent_end,
+        file_path_value_rule, file_rename_value_rule, file_slash_spelling_rule, last_file_slash,
+        last_file_slash_rule, path_value, rename_value, same_parent, strict_slash_spelling,
+        PlatformPath,
     },
     valid_identity,
 };
@@ -155,39 +156,66 @@ proof fn file_slash_spelling_literal_edges() {
     assert(!file_slash_spelling_rule(seq![b'd', b'/', b'.', b'/', b'x']));
 }
 
-pub fn check_file_rename_value(
-    source: &str,
-    destination: &str,
-    parents: (&str, &str),
-    leaf: &str,
-    paths_accepted: bool,
-) {
-    let ghost unreachable_leaf = has_empty_or_dot_file_part(source.spec_bytes())
-        || has_empty_or_dot_file_part(destination.spec_bytes())
-        || parents.0@ != parents.1@ || source@ == destination@;
+spec fn expected_siblings(source: Seq<u8>, destination: Seq<u8>) -> bool {
+    exists |end: usize| #[trigger] file_parent_end(source, end)
+        && #[trigger] file_parent_end(destination, end)
+        && !(exists |index: int| 0 <= index < end && #[trigger] source[index] != destination[index])
+}
+
+spec fn expected_last_leaf(path: Seq<char>) -> bool {
+    let in_leaf = |position: int| 0 <= position < path.len()
+        && !(exists |i: int| position <= i < path.len() && #[trigger] path[i] == '/');
+    let contains_text = exists |position: int| in_leaf(position)
+        && !(#[trigger] path[position]).is_whitespace();
+    let has_control = exists |position: int| in_leaf(position) && {
+        let c = (#[trigger] path[position]) as u32;
+        c <= 31 || 126 < c < 160
+    };
+    contains_text && !has_control
+}
+
+spec fn expected_leaf_length(path: Seq<u8>) -> bool {
+    (last_file_slash_rule(path, None) && path.len() < 256)
+    || (exists |slash: usize| #[trigger] last_file_slash_rule(path, Some(slash))
+        && path.len() <= slash as int + 256)
+}
+
+pub fn check_file_rename_value(source: &str, destination: &str, paths_accepted: bool) {
     let paths = || -> (accepted: bool)
         requires source.spec_bytes().len() > 0
         ensures accepted == paths_accepted
     { paths_accepted };
-    let actual = rename_value(source, destination, parents, leaf, paths);
-    let ghost leaf_nonblank = !is_blank_leaf(leaf@);
-    let ghost refused = !paths_accepted || unreachable_leaf || !leaf_nonblank
-        || leaf.spec_bytes().len() >= 256 || has_file_control(leaf@);
-    assert(!actual == refused) by { // checks file_rename_value_rule with check_file_rename_value in file_values::file_rename_requires_distinct_siblings_and_valid_destination_leaf
-        if source.spec_bytes().len() > 0 {
+    let actual = rename_value(source, destination, paths);
+    let ghost source_bytes = source.spec_bytes();
+    let ghost destination_bytes = destination.spec_bytes();
+    let ghost allowed = paths_accepted
+        && !has_empty_or_dot_file_part(source_bytes)
+        && !has_empty_or_dot_file_part(destination_bytes)
+        && expected_siblings(source_bytes, destination_bytes)
+        && source@ != destination@
+        && expected_last_leaf(destination@)
+        && expected_leaf_length(destination_bytes);
+    assert(actual == allowed) by { // checks file_rename_value_rule with check_file_rename_value in file_values::file_rename_requires_distinct_siblings_and_valid_destination_leaf
+        if source_bytes.len() > 0 {
             assert forall |accepted: bool| #[trigger] paths.ensures((), accepted)
                 implies accepted == paths_accepted by {};
         }
     };
 }
 
-spec fn is_blank_leaf(leaf: Seq<char>) -> bool {
-    forall |index: int| 0 <= index < leaf.len() ==> (#[trigger] leaf[index]).is_whitespace()
+pub fn check_same_parent(source: &[u8], destination: &[u8]) {
+    let admitted = same_parent(source, destination);
+    assert(admitted == expected_siblings(source@, destination@)); // checks file_same_parent_rule with check_same_parent in file_values::file_rename_requires_distinct_siblings_and_valid_destination_leaf
 }
 
-pub fn check_file_leaf_nonblank(leaf: &str) {
-    let valid = file_leaf_nonblank(leaf);
-    assert(!valid == is_blank_leaf(leaf@)); // checks file_leaf_nonblank_rule with check_file_leaf_nonblank in file_values::file_rename_requires_distinct_siblings_and_valid_destination_leaf
+pub fn check_file_leaf_content(path: &str) {
+    let admitted = file_leaf_content(path);
+    assert(admitted == expected_last_leaf(path@)); // checks file_leaf_content_rule with check_file_leaf_content in file_values::file_rename_requires_distinct_siblings_and_valid_destination_leaf
+}
+
+pub fn check_file_leaf_length(path: &[u8]) {
+    let admitted = file_leaf_length(path);
+    assert(admitted == expected_leaf_length(path@)); // checks file_leaf_length_rule with check_file_leaf_length in file_values::file_rename_requires_distinct_siblings_and_valid_destination_leaf
 }
 
 pub fn check_last_file_slash(path: &[u8]) {

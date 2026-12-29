@@ -263,6 +263,7 @@ async fn missing_published_identity_does_not_gain_staging_recovery_authority() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn v4_workspace_supervisor_removal_joins_real_slots() {
+    use crate::test_markers::wait_for_pids;
     use layer3_adapter::wire::v4::*;
     use serde_json::json;
     use std::fs;
@@ -320,7 +321,7 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
     assert_eq!(initialized.receipt.workspace.workspace_id, "original");
     assert_eq!(initialized.authority_fence, 1);
     let program = r#"
-        printf '%s' "$$" > "$HOME/process"
+        printf '%s\n' "$$" > "$HOME/process"
         while IFS= read -r packet; do
             case "$packet" in
                 *'"method":"initialize"'*)
@@ -352,15 +353,16 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
     };
     assert_eq!(receipt.receipt.live_processes, 0);
     let bridge = supervisor.bridge("owned-live").await.unwrap();
-    let pid: i32 = fs::read_to_string(config.agent_home("owned-live").join("process"))
-        .unwrap()
-        .parse()
-        .unwrap();
+    let [pid] = wait_for_pids(
+        &config.agent_home("owned-live").join("process"),
+        Duration::from_secs(10),
+    )
+    .await;
     // Interrupt the setup driver after its script has produced a visible
     // effect. Retry through the real admitted route with the sibling alive.
     let interrupted: InitializeWorkspacePayload = serde_json::from_value(json!({
         "rt_op_id":"9".repeat(64), "workspace":{"workspace_id":"interrupted","name":"interrupted-project","source":{"type":"init"},"clone_depth":1},
-        "setup":{"commands":["printf 'once\\n' >> \"$HOME/setup-executions\"; printf '%s' \"$$\" > \"$HOME/setup-process\"; sleep 60 & child=$!; printf '%s' \"$child\" > \"$HOME/setup-child\"; wait \"$child\""],"timeout_s":120,"total_timeout_s":120,"output_limit":1024}
+        "setup":{"commands":["printf 'once\\n' >> \"$HOME/setup-executions\"; printf '%s\\n' \"$$\" > \"$HOME/setup-process\"; sleep 60 & child=$!; printf '%s\\n' \"$child\" > \"$HOME/setup-child\"; wait \"$child\""],"timeout_s":120,"total_timeout_s":120,"output_limit":1024}
     })).unwrap();
     let interrupted_config = config.clone();
     let interrupted_payload = interrupted.clone();
@@ -376,15 +378,11 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
     let executions = config.home.join("setup-executions");
     let setup_process = config.home.join("setup-process");
     let setup_child = config.home.join("setup-child");
-    tokio::time::timeout(Duration::from_secs(10), async {
-        while !executions.exists() || !setup_process.exists() || !setup_child.exists() {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .unwrap();
-    let setup_pid: i32 = fs::read_to_string(setup_process).unwrap().parse().unwrap();
-    let child_pid: i32 = fs::read_to_string(setup_child).unwrap().parse().unwrap();
+    let timeout = Duration::from_secs(10);
+    let ([setup_pid], [child_pid]) = tokio::join!(
+        wait_for_pids(&setup_process, timeout),
+        wait_for_pids(&setup_child, timeout),
+    );
     task.abort();
     assert!(task.await.err().is_some_and(|error| error.is_cancelled()));
     let retry = post(

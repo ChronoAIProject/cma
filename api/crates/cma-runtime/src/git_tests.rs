@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_markers::{parse_pids, wait_for_pids};
 use std::path::{Path, PathBuf};
 
 #[test]
@@ -19,17 +20,7 @@ impl Fixture {
     }
 
     async fn wait_started(&self) {
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while std::fs::read_to_string(self.0.join("started"))
-                .ok()
-                .and_then(|value| value.trim().parse::<i32>().ok())
-                .is_none()
-            {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .expect("real Git subprocess did not start");
+        wait_for_pids::<1>(&self.0.join("started"), Duration::from_secs(10)).await;
     }
 }
 
@@ -75,7 +66,8 @@ impl<T> Drop for RunningGit<T> {
             // shell alias. It runs in the GitRunner's separate process group.
             if let Some(group) = std::fs::read_to_string(&self.process_group_file)
                 .ok()
-                .and_then(|value| value.trim().parse::<i32>().ok())
+                .and_then(|value| parse_pids(&value))
+                .map(|[group]| group)
                 .filter(|group| *group > 1)
             {
                 #[cfg(unix)]

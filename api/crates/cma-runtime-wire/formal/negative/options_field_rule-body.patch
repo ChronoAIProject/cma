@@ -1,0 +1,7 @@
+--- a/src/agent.rs
++++ b/src/agent.rs
+@@ -624,3 +624,3 @@
+     field_u64(sink, options.slot.0.as_str());
+-    if options.isolated_agent {
++    if !options.isolated_agent {
+         field_u64(sink, "isolated-agent-v1");

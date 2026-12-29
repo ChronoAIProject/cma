@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_binding_spec.rs
++++ b/src/runtime_ledger_binding_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn artifact_digest_text(artifact: &LedgerBindingArtifactV1, result: &str) -> bool {
+-    result@ == artifact_facts(artifact).1
++    result@.len() == artifact_facts(artifact).1.len()
+ }

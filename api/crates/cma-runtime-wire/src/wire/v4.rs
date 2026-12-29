@@ -81,7 +81,7 @@ pub struct CommandPlan {
 }
 
 impl fmt::Debug for CommandPlan {
-    // formal: no decision — Render the documented diagnostic fields and redact the rest.
+    // formal: blocked — Render command count, deadlines and byte limit without command text. | formatting | std::fmt owns debug-struct formatting and writes. | v4::wire_diagnostics_preserve_retained_fields
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("CommandPlan")
