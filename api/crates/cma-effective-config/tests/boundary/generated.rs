@@ -9,7 +9,7 @@ use std::time::Duration;
 use time::OffsetDateTime;
 use uuid::Uuid;
 
-#[path = "serde_probe.rs"]
+#[path = "../../src/wire_variants/serde_probe.rs"]
 mod serde_probe;
 use serde_probe::UnitVariant;
 

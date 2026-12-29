@@ -142,10 +142,7 @@ async fn boot_snapshot_has_complete_coverage_and_redacts_credentials_with_trace_
             let get = readback_before(
                 readback_deadline,
                 "GET headers",
-                client
-                    .get(&endpoint)
-                    .bearer_auth("fixture-settings")
-                    .send(),
+                client.get(&endpoint).bearer_auth("fixture-settings").send(),
             )
             .await?;
             let (get_status, get_headers) = (get.status(), get.headers().clone());

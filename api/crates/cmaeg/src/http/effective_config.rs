@@ -81,10 +81,13 @@ mod tests {
     use tower::ServiceExt;
 
     async fn response_bytes(response: Response, limit: usize) -> Bytes {
-        tokio::time::timeout(Duration::from_secs(5), to_bytes(response.into_body(), limit))
-            .await
-            .expect("effective config response body did not complete")
-            .unwrap()
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            to_bytes(response.into_body(), limit),
+        )
+        .await
+        .expect("effective config response body did not complete")
+        .unwrap()
     }
 
     #[tokio::test]

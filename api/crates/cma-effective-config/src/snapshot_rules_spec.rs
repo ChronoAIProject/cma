@@ -1,0 +1,75 @@
+pub mod checked_snapshot {
+    pub use crate::snapshot_rules::{
+        add_registry_row, dependency_allowed, event_fits, framed_event_length,
+        map_published_snapshot, registry_names_distinct, row_value_bound, ValueSize,
+    };
+    use vstd::prelude::*;
+
+    verus! {
+
+    pub open spec fn dependency_rule(same_name: bool, registered: bool, allowed: bool) -> bool {
+        !allowed == (same_name || !registered)
+    }
+
+    pub open spec fn distinct_rule(unique: usize, descriptors: usize, allowed: bool) -> bool {
+        !allowed == (unique < descriptors || unique > descriptors)
+    }
+
+    pub open spec fn registry_size_rule(total: usize, row: usize, next: Option<usize>) -> bool {
+        let combined = total as int + row as int;
+        if combined <= usize::MAX {
+            next is Some && next->Some_0 as int == combined
+        } else {
+            next is None
+        }
+    }
+
+    pub open spec fn event_size_rule(payload: usize, framing: usize, allowed: bool) -> bool {
+        allowed == (payload as int + framing as int <= 196608)
+    }
+
+    pub open spec fn framed_length_rule(
+        payload: usize, framing: usize, length: Option<usize>,
+    ) -> bool {
+        let bytes = payload as int + framing as int;
+        if bytes <= 196608 {
+            length is Some && length->Some_0 as int == bytes
+        } else {
+            length is None
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn publication_projection_available<T, P, F: FnOnce(T) -> P>(
+        publication: Option<T>, project: F,
+    ) -> bool {
+        match publication {
+            Some(value) => project.requires((value,)),
+            None => true,
+        }
+    }
+
+    #[verifier::prophetic]
+    pub open spec fn publication_projection_rule<T, P, F: FnOnce(T) -> P>(
+        publication: Option<T>, project: F, result: Option<P>,
+    ) -> bool {
+        match publication {
+            Some(value) => result is Some && project.ensures((value,), result->Some_0),
+            None => result is None,
+        }
+    }
+
+    pub open spec fn value_size_rule(protected: bool, kind: ValueSize, bytes: usize) -> bool {
+        bytes == if protected {
+            10usize
+        } else {
+            match kind {
+                ValueSize::Origin => 255usize,
+                ValueSize::OriginList => 2066usize,
+                ValueSize::Other => 40usize,
+            }
+        }
+    }
+
+    }
+}
