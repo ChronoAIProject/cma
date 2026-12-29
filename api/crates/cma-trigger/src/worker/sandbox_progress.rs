@@ -1,4 +1,3 @@
-use crate::rules::should_discover_workspace as discover_workspace;
 use std::time::SystemTime;
 
 use layer2_core::rfc3339_at;
@@ -8,6 +7,11 @@ use layer2_core::sandbox::{
 use layer2_core::trigger_domain::{
     Launch, LaunchBlockedReason, LaunchRequirementRefresh, ResolvedResource,
     ServiceRequirementState, WorkspaceReusePolicy,
+};
+
+use crate::rules::{
+    frozen_resource_pin_matches, launch_resource_identity_matches,
+    should_discover_workspace as discover_workspace, LaunchProfilePin, LaunchResourceIdentity,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -235,15 +239,34 @@ fn valid_sandbox(
         (SandboxOrigin::Trigger { launch_id }, false) => launch_id == launch.id.as_str(),
         (SandboxOrigin::Manual | SandboxOrigin::Lifecycle { .. }, false) => false,
     };
-    launch.resolution.sandbox.id() == Some(&sandbox.id)
-        && sandbox.owner == launch.owner
-        && sandbox.profile.id == profile.profile_id
-        && sandbox.profile.revision == profile.revision
-        && sandbox.profile.digest == profile.digest
-        && sandbox.profile.content == profile.content
-        && (context.revision.publisher_deleted
-            || sandbox.trigger_machine_image().is_some()
-                == context.revision.content.target.machine_included())
+    launch_resource_identity_matches(
+        LaunchResourceIdentity {
+            owner: launch.owner.as_str(),
+            sandbox: launch.resolution.sandbox.id().map(|id| id.as_str()),
+            workspace: None,
+            agent: None,
+        },
+        LaunchResourceIdentity {
+            owner: sandbox.owner.as_str(),
+            sandbox: Some(sandbox.id.as_str()),
+            workspace: None,
+            agent: None,
+        },
+    ) && frozen_resource_pin_matches(
+        LaunchProfilePin {
+            id: profile.profile_id.as_str(),
+            revision: profile.revision,
+            digest: &profile.digest,
+        },
+        LaunchProfilePin {
+            id: sandbox.profile.id.as_str(),
+            revision: sandbox.profile.revision,
+            digest: &sandbox.profile.digest,
+        },
+        sandbox.profile.content == profile.content,
+    ) && (context.revision.publisher_deleted
+        || sandbox.trigger_machine_image().is_some()
+            == context.revision.content.target.machine_included())
         && origin_valid
 }
 

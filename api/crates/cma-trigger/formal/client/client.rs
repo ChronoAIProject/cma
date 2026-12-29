@@ -390,4 +390,26 @@ pub fn check_publisher_retired_refusal() {
     let retired = publisher_retired_refusal();
     assert(retired.code@ == "trigger_retired"@ && retired.safe_detail@ == "The Trigger publisher is unavailable; choose another Trigger to start a new Launch"@ && !retired.retryable); // checks publisher_retired_result with check_publisher_retired_refusal in publisher_recheck_preserves_evidence_and_refusals
 }
+
+pub fn check_launch_resource_identity() {
+    let expected = LaunchResourceIdentity { owner: "alice", sandbox: Some("sbx_x"), workspace: Some("wks_x"), agent: None };
+    let actual = LaunchResourceIdentity { owner: "alice", sandbox: Some("sbx_x"), workspace: Some("wks_x"), agent: Some("agt_x") };
+    let unexpected = launch_resource_identity_matches(expected, actual);
+    assert(!unexpected); // checks launch_resource_identity_result with check_launch_resource_identity in launch_hierarchy_is_exact
+    let expected = LaunchResourceIdentity { owner: "alice", sandbox: Some("sbx_x"), workspace: None, agent: None };
+    let actual = LaunchResourceIdentity { owner: "alice", sandbox: Some("sbx_x"), workspace: None, agent: None };
+    let matching = launch_resource_identity_matches(expected, actual);
+    assert(matching);
+}
+
+pub fn check_frozen_resource_pin() {
+    let expected = LaunchProfilePin { id: "agp_x", revision: 3, digest: "digest" };
+    let actual = LaunchProfilePin { id: "agp_x", revision: 4, digest: "digest" };
+    let different_revision = frozen_resource_pin_matches(expected, actual, true);
+    assert(!different_revision); // checks frozen_resource_pin_result with check_frozen_resource_pin in frozen_resource_pin_includes_content_and_revision
+    let expected = LaunchProfilePin { id: "agp_x", revision: 3, digest: "digest" };
+    let actual = LaunchProfilePin { id: "agp_x", revision: 3, digest: "digest" };
+    let matching = frozen_resource_pin_matches(expected, actual, true);
+    assert(matching);
+}
 }

@@ -316,4 +316,20 @@ pub open spec fn publisher_recheck_observation_result(original: Option<LaunchRes
     &&& erasure is Err && erasure->Err_0.retryable ==> result == Ok(erasure->Err_0)
     &&& erasure is Err && !erasure->Err_0.retryable ==> result is Err && result->Err_0@ == "publisher erasure evidence is not usable"@
 }
+
+pub open spec fn same_optional_resource(expected: Option<&str>, actual: Option<&str>) -> bool {
+    &&& (expected is Some) == (actual is Some)
+    &&& expected is Some ==> expected->0@ == actual->0@
+}
+
+pub open spec fn launch_resource_identity_result(expected: LaunchResourceIdentity, actual: LaunchResourceIdentity, result: bool) -> bool {
+    result == (expected.owner@ == actual.owner@
+        && same_optional_resource(expected.sandbox, actual.sandbox)
+        && same_optional_resource(expected.workspace, actual.workspace)
+        && same_optional_resource(expected.agent, actual.agent))
+}
+
+pub open spec fn frozen_resource_pin_result(expected: LaunchProfilePin, actual: LaunchProfilePin, content_matches: bool, result: bool) -> bool {
+    !result == (expected.id@ != actual.id@ || expected.revision != actual.revision || expected.digest@ != actual.digest@ || !content_matches)
+}
 }

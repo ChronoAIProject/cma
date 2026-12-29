@@ -879,3 +879,76 @@ fn publisher_recheck_preserves_evidence_and_refusals() {
         Err("publisher erasure evidence is not usable")
     );
 }
+
+#[test]
+fn launch_hierarchy_is_exact() {
+    let expected = || LaunchResourceIdentity {
+        owner: "alice",
+        sandbox: Some("sbx_x"),
+        workspace: Some("wks_x"),
+        agent: Some("agt_x"),
+    };
+    assert!(launch_resource_identity_matches(expected(), expected()));
+    for wrong in [
+        LaunchResourceIdentity {
+            owner: "bob",
+            ..expected()
+        },
+        LaunchResourceIdentity {
+            sandbox: Some("sbx_y"),
+            ..expected()
+        },
+        LaunchResourceIdentity {
+            workspace: None,
+            ..expected()
+        },
+        LaunchResourceIdentity {
+            agent: Some("agt_y"),
+            ..expected()
+        },
+    ] {
+        assert!(!launch_resource_identity_matches(expected(), wrong));
+    }
+    assert!(!launch_resource_identity_matches(
+        LaunchResourceIdentity {
+            agent: None,
+            ..expected()
+        },
+        expected()
+    ));
+}
+
+#[test]
+fn frozen_resource_pin_includes_content_and_revision() {
+    let expected = || LaunchProfilePin {
+        id: "agp_x",
+        revision: 3,
+        digest: "digest",
+    };
+    assert!(frozen_resource_pin_matches(expected(), expected(), true));
+    assert!(!frozen_resource_pin_matches(expected(), expected(), false));
+    assert!(!frozen_resource_pin_matches(
+        expected(),
+        LaunchProfilePin {
+            id: "agp_y",
+            ..expected()
+        },
+        true
+    ));
+    assert!(!frozen_resource_pin_matches(
+        expected(),
+        LaunchProfilePin {
+            revision: 4,
+            ..expected()
+        },
+        true
+    ));
+    assert!(!frozen_resource_pin_matches(
+        expected(),
+        LaunchProfilePin {
+            digest: "different",
+            ..expected()
+        },
+        true
+    ));
+}

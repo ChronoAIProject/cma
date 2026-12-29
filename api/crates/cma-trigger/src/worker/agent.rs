@@ -8,7 +8,9 @@ use layer2_core::sandbox::{
 use layer2_core::trigger_domain::{Launch, LaunchEffectKind, LaunchState, ResolvedResource};
 
 use crate::rules::{
-    resolve_agent_action, AgentResolution, RecordedAgentEffect, ResolveAgentAction,
+    frozen_resource_pin_matches, launch_resource_identity_matches, resolve_agent_action,
+    AgentResolution, LaunchProfilePin, LaunchResourceIdentity, RecordedAgentEffect,
+    ResolveAgentAction,
 };
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -415,14 +417,20 @@ fn valid_agent(
         | AgentOrigin::Lifecycle { .. }
         | AgentOrigin::WorkspaceProfile { .. } => reused,
     };
-    launch.resolution.agent.id() == Some(&agent.id)
-        && launch.resolution.workspace.id() == Some(&agent.workspace_id)
-        && launch.resolution.sandbox.id() == Some(&agent.sandbox_id)
-        && agent.owner == launch.owner
-        && agent.profile.id == profile.profile_id
-        && agent.profile.revision == profile.revision
-        && agent.profile.digest == profile.digest
-        && agent.profile.content == profile.content
+    agent_identity_matches(agent, launch)
+        && frozen_resource_pin_matches(
+            LaunchProfilePin {
+                id: profile.profile_id.as_str(),
+                revision: profile.revision,
+                digest: &profile.digest,
+            },
+            LaunchProfilePin {
+                id: agent.profile.id.as_str(),
+                revision: agent.profile.revision,
+                digest: &agent.profile.digest,
+            },
+            agent.profile.content == profile.content,
+        )
         && origin_valid
         && valid_creation_key(agent)
         && agent.validate_conversation().is_ok()
@@ -442,14 +450,29 @@ fn valid_ready_agent(agent: &Agent, launch: &Launch) -> bool {
             AgentOrigin::Trigger { trigger_id, launch_id }
                 if trigger_id == launch.trigger_id.as_str() && valid_origin_id(launch_id)
         );
-    launch.resolution.agent.id() == Some(&agent.id)
-        && launch.resolution.workspace.id() == Some(&agent.workspace_id)
-        && launch.resolution.sandbox.id() == Some(&agent.sandbox_id)
-        && agent.owner == launch.owner
+    agent_identity_matches(agent, launch)
         && origin_valid
         && valid_creation_key(agent)
         && agent.validate_conversation().is_ok()
         && agent.ready_at.is_some()
+}
+
+// formal: core — Project the Agent owner and complete resolved hierarchy into the exact identity decision. | rules::launch_resource_identity_matches
+fn agent_identity_matches(agent: &Agent, launch: &Launch) -> bool {
+    launch_resource_identity_matches(
+        LaunchResourceIdentity {
+            owner: launch.owner.as_str(),
+            sandbox: launch.resolution.sandbox.id().map(|id| id.as_str()),
+            workspace: launch.resolution.workspace.id().map(|id| id.as_str()),
+            agent: launch.resolution.agent.id().map(|id| id.as_str()),
+        },
+        LaunchResourceIdentity {
+            owner: agent.owner.as_str(),
+            sandbox: Some(agent.sandbox_id.as_str()),
+            workspace: Some(agent.workspace_id.as_str()),
+            agent: Some(agent.id.as_str()),
+        },
+    )
 }
 
 pub(super) fn valid_creation_key(agent: &Agent) -> bool {

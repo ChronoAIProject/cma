@@ -874,3 +874,43 @@ pub fn publisher_recheck_observation(
         Err(_) => Err("publisher erasure evidence is not usable"),
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LaunchResourceIdentity<'a> {
+    pub owner: &'a str,
+    pub sandbox: Option<&'a str>,
+    pub workspace: Option<&'a str>,
+    pub agent: Option<&'a str>,
+}
+
+// Rule — An observed hierarchy must preserve the owner and every applicable resource identity, including whether that identity is present.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures launch_resource_identity_result(expected, actual, result)))]
+pub fn launch_resource_identity_matches(
+    expected: LaunchResourceIdentity<'_>,
+    actual: LaunchResourceIdentity<'_>,
+) -> bool {
+    expected.owner == actual.owner
+        && expected.sandbox == actual.sandbox
+        && expected.workspace == actual.workspace
+        && expected.agent == actual.agent
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LaunchProfilePin<'a> {
+    pub id: &'a str,
+    pub revision: u32,
+    pub digest: &'a str,
+}
+
+// Rule — An observed resource must keep the exact frozen profile ID, revision, digest and content.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures frozen_resource_pin_result(expected, actual, content_matches, result)))]
+pub fn frozen_resource_pin_matches(
+    expected: LaunchProfilePin<'_>,
+    actual: LaunchProfilePin<'_>,
+    content_matches: bool,
+) -> bool {
+    expected.id == actual.id
+        && expected.revision == actual.revision
+        && expected.digest == actual.digest
+        && content_matches
+}

@@ -1,0 +1,10 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -332,4 +332,4 @@
+ pub open spec fn frozen_resource_pin_result(expected: LaunchProfilePin, actual: LaunchProfilePin, content_matches: bool, result: bool) -> bool {
+-    !result == (expected.id@ != actual.id@ || expected.revision != actual.revision || expected.digest@ != actual.digest@ || !content_matches)
+-}
+-}
++    expected.revision == actual.revision ==> (!result == (expected.id@ != actual.id@ || expected.digest@ != actual.digest@ || !content_matches))
++}
++}

@@ -4,6 +4,11 @@ use layer2_core::rfc3339_at;
 use layer2_core::sandbox::{CreateWorkspace, Workspace, WorkspaceOrigin, WorkspaceStatus};
 use layer2_core::trigger_domain::{Launch, LaunchEffectKind, ResolvedResource};
 
+use crate::rules::{
+    frozen_resource_pin_matches, launch_resource_identity_matches, LaunchProfilePin,
+    LaunchResourceIdentity,
+};
+
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
 use super::effects::EffectOutcome;
 use super::support::{domain_error, missing_resource, valid_origin_id, validate_workspace_id};
@@ -242,14 +247,32 @@ fn valid_workspace(
         (WorkspaceOrigin::Trigger { launch_id }, false) => launch_id == launch.id.as_str(),
         (WorkspaceOrigin::Manual | WorkspaceOrigin::SandboxProfile { .. }, false) => false,
     };
-    launch.resolution.workspace.id() == Some(&workspace.id)
-        && launch.resolution.sandbox.id() == Some(&workspace.sandbox_id)
-        && workspace.owner == launch.owner
-        && workspace.profile.id == profile.profile_id
-        && workspace.profile.revision == profile.revision
-        && workspace.profile.digest == profile.digest
-        && workspace.profile.content == profile.content
-        && origin_valid
+    launch_resource_identity_matches(
+        LaunchResourceIdentity {
+            owner: launch.owner.as_str(),
+            sandbox: launch.resolution.sandbox.id().map(|id| id.as_str()),
+            workspace: launch.resolution.workspace.id().map(|id| id.as_str()),
+            agent: None,
+        },
+        LaunchResourceIdentity {
+            owner: workspace.owner.as_str(),
+            sandbox: Some(workspace.sandbox_id.as_str()),
+            workspace: Some(workspace.id.as_str()),
+            agent: None,
+        },
+    ) && frozen_resource_pin_matches(
+        LaunchProfilePin {
+            id: profile.profile_id.as_str(),
+            revision: profile.revision,
+            digest: &profile.digest,
+        },
+        LaunchProfilePin {
+            id: workspace.profile.id.as_str(),
+            revision: workspace.profile.revision,
+            digest: &workspace.profile.digest,
+        },
+        workspace.profile.content == profile.content,
+    ) && origin_valid
 }
 
 // formal: no decision — Construct the fixed invalid-Workspace refusal.
