@@ -1,3 +1,4 @@
 function	kind	status	decision	reason	category	link
 error::SandboxModelError::invalid_value	no decision	no decision	Put the field name in the typed validation error unchanged.	Put the field name in the typed validation error unchanged.	no decision	validation_errors
 admission::AdmissionState::new	no decision	no decision	Carry the supplied Sandbox status and initialize the two absent facts.	Carry the supplied Sandbox status and initialize the two absent facts.	no decision	admission_cases::state_constructor_keeps_status_and_absent_defaults
+lease::ActiveOpLease::identity	no decision	no decision	Project the immutable fields of the retained lease.	Project the immutable fields of the retained lease.	no decision	lease_cases::renewal_equivalence_compares_every_field_except_a_longer_expiry
