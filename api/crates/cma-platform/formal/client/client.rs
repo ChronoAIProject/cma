@@ -475,6 +475,29 @@ pub fn check_budget_policy_values() {
     assert(!actual); // checks policy_values_rule as policy_values with check_budget_policy_values in budget_policy_validates_policy_bounds_before_valuation
 }
 
+pub fn check_owner_budget(
+    enabled: bool,
+    selected_policy: Option<&cma_platform::budget::BudgetPolicy>,
+    default_policy: Option<&cma_platform::budget::BudgetPolicy>,
+) {
+    use cma_platform::budget::values::select_owner_budget;
+
+    let owner = example_policy();
+    let mut default = example_policy();
+    default.turn_limit = 60;
+    let preferred = select_owner_budget(true, Some(&owner), Some(&default));
+    assert(preferred is Some && preferred->Some_0.turn_limit == 30); // checks owner_budget_rule with check_owner_budget in budget_owner_override_precedes_the_enabled_default
+    let fallback = select_owner_budget(true, None, Some(&default));
+    assert(fallback is Some && fallback->Some_0.turn_limit == 60);
+    let disabled = select_owner_budget(false, Some(&owner), Some(&default));
+    assert(disabled is None);
+
+    let selected = select_owner_budget(enabled, selected_policy, default_policy);
+    assert(!enabled ==> selected is None);
+    assert(enabled && selected_policy is Some ==> selected == selected_policy);
+    assert(enabled && selected_policy is None ==> selected == default_policy);
+}
+
 pub fn check_request_quote() {
     let policy = example_policy();
     let fingerprint = [b'A'; 64];

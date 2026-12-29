@@ -979,6 +979,7 @@ items = [
     "budget::values",
     "budget::values::policy_values_valid",
     "budget::values::quote_request",
+    "budget::values::select_owner_budget",
     "rules",
     "rules::AgentContentRefusal",
     "rules::AgentContentRefusal::Model",

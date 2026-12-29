@@ -1,0 +1,9 @@
+--- a/src/budget/values_spec.rs
++++ b/src/budget/values_spec.rs
+@@ -20,5 +20,5 @@
+ ) -> bool {
+     &&& !enabled ==> result is None
+-    &&& enabled && selected is Some ==> result == selected
++    &&& enabled && selected is Some ==> result == selected || result == default
+     &&& enabled && selected is None ==> result == default
+ }

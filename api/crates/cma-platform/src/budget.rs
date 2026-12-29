@@ -138,6 +138,19 @@ pub mod values {
             && policy.max_calls_per_turn <= u64::from(u32::MAX)
     }
 
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owner_budget_rule(enabled, selected, default, result)))]
+    pub fn select_owner_budget<'a>(
+        enabled: bool,
+        selected: Option<&'a BudgetPolicy>,
+        default: Option<&'a BudgetPolicy>,
+    ) -> Option<&'a BudgetPolicy> {
+        match (enabled, selected) {
+            (false, _) => None,
+            (true, Some(policy)) => Some(policy),
+            (true, None) => default,
+        }
+    }
+
     #[cfg_attr(verus_keep_ghost, verus_spec(result =>
         ensures request_quote_rule(policy, overhead, model_matches, input_bytes, output_tokens, fingerprint@, result),
     ))]
@@ -248,15 +261,17 @@ impl BudgetSettings {
         Ok(())
     }
 
+    // Open proof — Bind the SubjectId lookup to the first matching owner policy.
     pub fn for_owner(&self, owner: &SubjectId) -> Option<&BudgetPolicy> {
-        if !self.enabled {
-            return None;
-        }
-        self.owners
-            .iter()
-            .find(|entry| &entry.owner == owner)
-            .map(|entry| &entry.policy)
-            .or(self.default_policy.as_ref())
+        let selected = if self.enabled {
+            self.owners
+                .iter()
+                .find(|entry| &entry.owner == owner)
+                .map(|entry| &entry.policy)
+        } else {
+            None
+        };
+        values::select_owner_budget(self.enabled, selected, self.default_policy.as_ref())
     }
 }
 

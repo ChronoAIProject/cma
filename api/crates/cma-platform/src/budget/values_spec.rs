@@ -14,6 +14,15 @@ pub open spec fn policy_values_rule(policy: &BudgetPolicy, accepted: bool) -> bo
         && 1 <= policy.max_calls_per_turn <= 4_294_967_295
 }
 
+pub open spec fn owner_budget_rule(
+    enabled: bool, selected: Option<&BudgetPolicy>, default: Option<&BudgetPolicy>,
+    result: Option<&BudgetPolicy>,
+) -> bool {
+    &&& !enabled ==> result is None
+    &&& enabled && selected is Some ==> result == selected
+    &&& enabled && selected is None ==> result == default
+}
+
 pub open spec fn valid_fingerprint(byte: u8) -> bool {
     48 <= byte <= 57 || 65 <= byte <= 70 || 97 <= byte <= 102
 }
