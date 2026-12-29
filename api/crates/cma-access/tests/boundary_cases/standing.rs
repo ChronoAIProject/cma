@@ -236,6 +236,7 @@ struct Access {
     source: Arc<dyn AccountStanding>,
     refuse_local: bool,
     refuse_execution: bool,
+    refuse_snapshot: bool,
     effects: Mutex<Vec<&'static str>>,
     local_checks: AtomicUsize,
     snapshots: AtomicUsize,
@@ -244,15 +245,16 @@ struct Access {
 
 #[async_trait::async_trait]
 impl DeferredAuthorization for Access {
-    type Snapshot = ();
-    type Authorized = ();
+    type Snapshot = u32;
+    type Authorized = u32;
     type Error = OpeningError;
 
     fn standing_source(&self) -> &Arc<dyn AccountStanding> {
         &self.source
     }
 
-    async fn require_caller_standing(&self, _: &SubjectId) -> Result<(), OpeningError> {
+    async fn require_caller_standing(&self, subject: &SubjectId) -> Result<(), OpeningError> {
+        assert_eq!(subject.as_str(), "owner");
         self.local_checks.fetch_add(1, Ordering::SeqCst);
         self.effects.lock().unwrap().push("local");
         if self.refuse_local {
@@ -274,28 +276,49 @@ impl DeferredAuthorization for Access {
         _: &CallerContext,
         _: &ResourceTarget,
         _: ResourceCapability,
-    ) -> Result<(), OpeningError> {
+    ) -> Result<u32, OpeningError> {
         self.bindings.fetch_add(1, Ordering::SeqCst);
         self.effects.lock().unwrap().push("binding");
         Err(OpeningError::Binding)
     }
 
-    async fn opening_snapshot(&self, _: &ResourceTarget) -> Result<(), OpeningError> {
+    async fn opening_snapshot(&self, target: &ResourceTarget) -> Result<u32, OpeningError> {
         self.snapshots.fetch_add(1, Ordering::SeqCst);
         self.effects.lock().unwrap().push("snapshot");
-        Err(OpeningError::Snapshot)
+        assert_eq!(
+            *target,
+            ResourceTarget::Agent {
+                agent_id: AgentId("agent".into())
+            }
+        );
+        if self.refuse_snapshot {
+            return Err(OpeningError::Snapshot);
+        }
+        Ok(41)
     }
 
     async fn authorize_current_snapshot(
         &self,
-        _: &CallerContext,
-        _: Option<&str>,
-        _: &ResourceTarget,
-        _: ResourceCapability,
-        _: AccessPurpose,
-        _: (),
-    ) -> Result<(), OpeningError> {
-        panic!("an unavailable snapshot cannot authorize the read")
+        context: &CallerContext,
+        credential: Option<&str>,
+        target: &ResourceTarget,
+        capability: ResourceCapability,
+        purpose: AccessPurpose,
+        snapshot: u32,
+    ) -> Result<u32, OpeningError> {
+        self.effects.lock().unwrap().push("authorize");
+        assert_eq!(context.caller.subject.as_str(), "owner");
+        assert_eq!(credential, Some("custody"));
+        assert_eq!(
+            *target,
+            ResourceTarget::Agent {
+                agent_id: AgentId("agent".into())
+            }
+        );
+        assert_eq!(capability, ResourceCapability::ViewDetails);
+        assert!(matches!(purpose, AccessPurpose::Read));
+        assert_eq!(snapshot, 41);
+        Ok(42)
     }
 }
 
@@ -315,14 +338,25 @@ async fn deferred_authorization_prefers_deferred_then_local_standing_before_snap
         },
         memberships: vec![],
     };
-    for (denied, refuse_local, expected) in [
+    for (denied, refuse_local, refuse_execution, refuse_snapshot, expected) in [
         (
             true,
             true,
-            OpeningError::Deferred(DeferredStandingRefusal::Erasing),
+            true,
+            false,
+            Err(OpeningError::Deferred(DeferredStandingRefusal::Erasing)),
         ),
-        (false, true, OpeningError::Local),
-        (false, false, OpeningError::Snapshot),
+        (
+            true,
+            false,
+            false,
+            false,
+            Err(OpeningError::Deferred(DeferredStandingRefusal::Erasing)),
+        ),
+        (false, true, false, false, Err(OpeningError::Local)),
+        (false, false, true, false, Err(OpeningError::Execution)),
+        (false, false, false, true, Err(OpeningError::Snapshot)),
+        (false, false, false, false, Ok(42)),
     ] {
         let source: Arc<dyn AccountStanding> = Arc::new(Standing {
             calls: AtomicUsize::new(0),
@@ -334,7 +368,8 @@ async fn deferred_authorization_prefers_deferred_then_local_standing_before_snap
                 erasing: Ok(false),
             }),
             refuse_local,
-            refuse_execution: false,
+            refuse_execution,
+            refuse_snapshot,
             effects: Mutex::default(),
             local_checks: AtomicUsize::new(0),
             snapshots: AtomicUsize::new(0),
@@ -346,7 +381,7 @@ async fn deferred_authorization_prefers_deferred_then_local_standing_before_snap
                 authorize_after_deferred_standing(
                     &access,
                     &context,
-                    None,
+                    Some("custody"),
                     &ResourceTarget::Agent {
                         agent_id: AgentId("agent".into()),
                     },
@@ -357,17 +392,29 @@ async fn deferred_authorization_prefers_deferred_then_local_standing_before_snap
                 .await
             })
             .await;
-        assert_eq!(result, Err(expected));
+        assert_eq!(result, expected);
         assert_eq!(access.local_checks.load(Ordering::SeqCst), 1);
-        assert_eq!(access.snapshots.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            access.snapshots.load(Ordering::SeqCst),
+            usize::from(!refuse_execution)
+        );
         assert_eq!(access.bindings.load(Ordering::SeqCst), 0);
         let effects = access.effects.lock().unwrap();
+        let local = effects.iter().position(|&call| call == "local").unwrap();
         let execution = effects
             .iter()
             .position(|&call| call == "execution")
             .unwrap();
-        let snapshot = effects.iter().position(|&call| call == "snapshot").unwrap();
-        assert!(execution < snapshot);
+        let snapshot = effects.iter().position(|&call| call == "snapshot");
+        if let Some(snapshot) = snapshot {
+            assert!(execution < snapshot);
+        }
+        let authorized = effects.iter().position(|&call| call == "authorize");
+        assert_eq!(authorized.is_some(), expected.is_ok());
+        if let Some(authorized) = authorized {
+            assert!(local < authorized);
+            assert!(snapshot.unwrap() < authorized);
+        }
     }
 }
 
@@ -410,6 +457,7 @@ async fn opening_uses_binding_without_snapshot_and_reuses_only_matching_standing
             source: if matching { source.clone() } else { different },
             refuse_local: true,
             refuse_execution,
+            refuse_snapshot: true,
             effects: Mutex::default(),
             local_checks: AtomicUsize::new(0),
             snapshots: AtomicUsize::new(0),

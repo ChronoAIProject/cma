@@ -182,7 +182,7 @@ pub trait DeferredAuthorization: Sync {
     ) -> Result<Self::Authorized, Self::Error>;
 }
 
-// formal: blocked — Bind opening standing to the current service, preserve standing-first refusal, and overlap only independent reads. | deferred authorization | tokio::join and the DeferredAuthorization async trait schedule the ports. opening_authorization proves the custody path and local standing requirement. opening_result proves refusal selection. Execution of the async calls remains open. | standing::deferred_authorization_prefers_deferred_then_local_standing_before_snapshot
+// formal: blocked — Bind opening standing to the current service, preserve standing-first refusal, and overlap only independent reads. | deferred authorization | tokio::join and the DeferredAuthorization async trait schedule the ports. opening_authorization proves the custody path and local standing requirement. opening_result proves refusal selection. The recording ports pin execution before the reads and propagate standing and execution refusals before authorization. | standing::deferred_authorization_prefers_deferred_then_local_standing_before_snapshot
 pub async fn authorize_after_deferred_standing<A: DeferredAuthorization>(
     access: &A,
     context: &CallerContext,
