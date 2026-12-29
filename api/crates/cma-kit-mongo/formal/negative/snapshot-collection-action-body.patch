@@ -1,5 +1,5 @@
---- a/src/snapshot_collection.rs
-+++ b/src/snapshot_collection.rs
+--- a/src/snapshot_collection/rules.rs
++++ b/src/snapshot_collection/rules.rs
 @@ -24,3 +24,3 @@
      if snapshot {
 -        SnapshotCollectionAction::UseSnapshotReadConcern

@@ -10,6 +10,7 @@ bson = { version = "3.1", features = ["serde"] }
 mongodb.workspace = true
 serde.workspace = true
 tokio.workspace = true
+uuid.workspace = true
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }
@@ -66,12 +67,21 @@ items = [
     "transactions::is_duplicate_key",
     "transactions::is_transient",
     "transactions::driver_code",
+    "transactions::acknowledged_abort_reply",
+    "transactions::is_confirmed_abort_error",
+    "transactions::is_transaction_write_conflict",
+    "transactions::server_selection_failed",
 ]
 
 [[package.metadata.cma.does]]
 check = "exports"
-text = "Decode complete index inventory batches and require exact reviewed index key order and options."
-items = ["index_inventory", "index_inventory::entries", "index_inventory::strict_missing"]
+text = "Read bounded index inventories, decode complete batches, and require exact reviewed index key order and options."
+items = [
+    "index_inventory",
+    "index_inventory::entries",
+    "index_inventory::read_if_present",
+    "index_inventory::strict_missing",
+]
 
 [[package.metadata.cma.does]]
 check = "exports"
@@ -94,6 +104,16 @@ items = [
     "topology::require_transaction_topology_with_standalone_message",
     "topology::validate_transaction_server",
 ]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Schedule bounded jittered delays for callers retrying MongoDB operations."
+items = ["retry", "retry::contention_backoff", "retry::contention_delay", "retry::transient_retry_delay"]
+
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Bind a database and open consistent snapshots without a collection lock."
+items = ["session", "session::bind", "session::open", "session::start_snapshot_transaction"]
 
 [[package.metadata.cma.does_not]]
 check = "person"

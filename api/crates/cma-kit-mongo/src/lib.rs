@@ -6,6 +6,8 @@ mod bson_values;
 mod durability;
 pub mod index_inventory;
 pub mod integer;
+pub mod retry;
+pub mod session;
 mod snapshot_collection;
 pub mod topology;
 pub mod transactions;

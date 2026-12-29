@@ -621,6 +621,7 @@ dependencies = [
  "mongodb",
  "serde",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

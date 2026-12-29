@@ -5,6 +5,8 @@ use cma_kit_mongo::index_inventory::{
     unique_candidate, IndexProbe,
 };
 
+use cma_kit_mongo::index_inventory::{inventory_reply, inventory_reply_rule};
+
 verus! {
 
 pub fn check_cursor_id_order(id: Option<Option<i64>>) {
@@ -189,4 +191,12 @@ pub fn check_strict_index_options() {
     assert(!index_options_rule(expected@, observed@, equal, listed, true));
 }
 
+
+    pub fn check_inventory_reply() {
+        let absent = inventory_reply::<u32>(Err(Some(26)));
+        let refused = inventory_reply::<u32>(Err(Some(27)));
+        let preserved = inventory_reply(Ok(73u32));
+        assert(absent == Ok(None) && refused == Err("Query index inventory unavailable") && preserved == Ok(Some(73u32))); // checks inventory_reply_rule as index-inventory-reply with check_inventory_reply in topology_query::index_inventory_preserves_command_and_missing_namespace
+        assert(!inventory_reply_rule::<u32>(Err(None), Ok(None)));
+    }
 }

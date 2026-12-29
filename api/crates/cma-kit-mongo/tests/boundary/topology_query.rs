@@ -1,5 +1,11 @@
 use std::{
-    collections::VecDeque, future::Future, io, net::Ipv4Addr, pin::Pin, sync::Arc, time::Duration,
+    collections::VecDeque,
+    future::Future,
+    io,
+    net::{Ipv4Addr, SocketAddr},
+    pin::Pin,
+    sync::Arc,
+    time::Duration,
 };
 
 use cma_kit_mongo::topology::{require_transaction_topology, TopologyError};
@@ -19,15 +25,12 @@ use tokio::{
 
 #[tokio::test]
 async fn topology_query_preserves_command_and_result() {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-    let address = listener.local_addr().unwrap();
-    let (observed, mut commands) = mpsc::unbounded_channel();
     let command_failure = doc! {
         "ok": 0, "code": 8241_i32, "codeName": "SyntheticCommandFailure",
         "errmsg": " Synthetic query refusal β ", "errorLabels": ["SyntheticReplyLabel"],
         "setName": "fixture", "maxWireVersion": 13_i32,
     };
-    let replies = Arc::new(Mutex::new(VecDeque::from([
+    let (address, mut commands, peer) = start_peer([
         doc! { "ok": 1, "setName": "fixture", "maxWireVersion": 13_i32 },
         doc! { "ok": 1, "msg": "isdbgrid", "maxWireVersion": 13_i64 },
         doc! { "ok": 1, "setName": "fixture", "maxWireVersion": i64::MAX },
@@ -38,19 +41,8 @@ async fn topology_query_preserves_command_and_result() {
         doc! { "ok": 1, "msg": "isdbgrid", "maxWireVersion": i64::MIN },
         command_failure.clone(),
         command_failure,
-    ])));
-    let peer = tokio::spawn(async move {
-        let mut connections = JoinSet::new();
-        loop {
-            tokio::select! {
-                accepted = listener.accept() => {
-                    let (socket, _) = accepted.unwrap();
-                    connections.spawn(serve(socket, observed.clone(), replies.clone()));
-                }
-                Some(result) = connections.join_next() => result.unwrap().unwrap(),
-            }
-        }
-    });
+    ])
+    .await;
 
     let mut options = ClientOptions::parse(format!("mongodb://{address}/?directConnection=true"))
         .await
@@ -120,6 +112,80 @@ async fn topology_query_preserves_command_and_result() {
     assert_hello(commands.try_recv().expect("expected an explicit hello"));
     assert!(commands.try_recv().is_err());
 
+    peer.abort();
+    assert!(peer.await.unwrap_err().is_cancelled());
+}
+
+async fn start_peer(
+    replies: impl IntoIterator<Item = Document>,
+) -> (
+    SocketAddr,
+    mpsc::UnboundedReceiver<Document>,
+    tokio::task::JoinHandle<()>,
+) {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (observed, commands) = mpsc::unbounded_channel();
+    let replies = Arc::new(Mutex::new(replies.into_iter().collect()));
+    let peer = tokio::spawn(async move {
+        let mut connections = JoinSet::new();
+        loop {
+            tokio::select! {
+                accepted = listener.accept() => {
+                    let (socket, _) = accepted.unwrap();
+                    connections.spawn(serve(socket, observed.clone(), replies.clone()));
+                }
+                Some(result) = connections.join_next() => result.unwrap().unwrap(),
+            }
+        }
+    });
+    (address, commands, peer)
+}
+
+#[tokio::test]
+async fn index_inventory_preserves_command_and_missing_namespace() {
+    use cma_kit_mongo::index_inventory::read_if_present;
+
+    let known = doc! {
+        "ok": 1,
+        "cursor": {"id": 0_i64, "firstBatch": [{"name": "fixture_index", "key": {"at": -1_i32}}]},
+    };
+    let (address, mut commands, peer) = start_peer([
+        known.clone(),
+        doc! {"ok": 0, "code": 26_i32, "codeName": "NamespaceNotFound", "errmsg": "missing"},
+        doc! {"ok": 0, "code": 27_i32, "codeName": "IndexNotFound", "errmsg": "other refusal"},
+    ])
+    .await;
+    let mut options = ClientOptions::parse(format!("mongodb://{address}/?directConnection=true"))
+        .await
+        .unwrap();
+    options.server_selection_timeout = Some(Duration::from_secs(3));
+    let database = Client::with_options(options)
+        .unwrap()
+        .database("catalog_fixture");
+    for expected in [
+        Ok(Some(known)),
+        Ok(None),
+        Err("Query index inventory unavailable"),
+    ] {
+        assert_eq!(read_if_present(&database, "example").await, expected);
+        let mut command = commands
+            .try_recv()
+            .expect("expected an index inventory query");
+        for field in ["$readPreference", "lsid"] {
+            command.remove(field);
+        }
+        assert_eq!(
+            command,
+            doc! {
+                "listIndexes": "example",
+                "cursor": {"batchSize": 64_i32},
+                "maxTimeMS": 5000_i32,
+                "$db": "catalog_fixture",
+            }
+        );
+    }
+    assert!(commands.try_recv().is_err());
     peer.abort();
     assert!(peer.await.unwrap_err().is_cancelled());
 }

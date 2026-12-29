@@ -1,3 +1,4 @@
+use super::rules::{COMMIT_ATTEMPTS, DUPLICATE_KEY};
 use super::*;
 use std::collections::VecDeque;
 

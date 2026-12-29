@@ -1057,3 +1057,101 @@ fn topology_rules_and_errors_preserve_precedence() {
         assert_future(require_transaction_topology(database));
     };
 }
+
+#[test]
+fn retry_delays_preserve_bounds() {
+    use cma_kit_mongo::retry::{contention_delay, transient_retry_delay};
+    use std::time::Duration;
+
+    for (attempt, base) in [(1, 10), (2, 20), (3, 40), (4, 80), (usize::MAX, 80)] {
+        assert_eq!(contention_delay(attempt, 0), Duration::from_millis(base));
+        assert_eq!(
+            contention_delay(attempt, u64::MAX),
+            Duration::from_millis(base + 15)
+        );
+        let expected: Vec<_> = (base..=base + 7).map(Duration::from_millis).collect();
+        let mut observed: Vec<_> = (0..8).map(|_| transient_retry_delay(attempt)).collect();
+        observed.sort_unstable();
+        assert_eq!(observed, expected);
+    }
+    assert_eq!(contention_delay(0, u64::MAX), Duration::ZERO);
+
+    let before = transient_retry_delay(1).as_millis();
+    assert_eq!(transient_retry_delay(0), Duration::ZERO);
+    assert_eq!(transient_retry_delay(1).as_millis(), 10 + (before - 9) % 8);
+
+    assert_eq!(contention_delay(1, 1 << 63), Duration::from_millis(11));
+    assert_eq!(contention_delay(64, 1), Duration::from_millis(81));
+}
+
+#[test]
+fn abort_and_conflict_classification() {
+    use cma_kit_mongo::transactions::{
+        acknowledged_abort_reply, is_confirmed_abort_error, is_transaction_write_conflict,
+    };
+    use mongodb::bson::doc;
+
+    for ok in [Bson::Int32(1), Bson::Int64(1), Bson::Double(1.0)] {
+        assert!(acknowledged_abort_reply(&doc! {"ok": ok.clone()}));
+        assert!(!acknowledged_abort_reply(
+            &doc! {"ok": ok.clone(), "errorLabels": []}
+        ));
+        assert!(!acknowledged_abort_reply(
+            &doc! {"ok": ok, "writeConcernError": null}
+        ));
+    }
+    assert!(!acknowledged_abort_reply(&doc! {"ok": "1"}));
+
+    for (code, labels, expected_conflict, expected_abort) in [
+        (112, &[][..], false, false),
+        (112, &["TransientTransactionError"][..], true, false),
+        (
+            112,
+            &[
+                "TransientTransactionError",
+                "UnknownTransactionCommitResult",
+            ][..],
+            false,
+            false,
+        ),
+        (113, &["TransientTransactionError"][..], false, false),
+        (251, &[][..], false, true),
+        (251, &["UnknownTransactionCommitResult"][..], false, false),
+    ] {
+        let mut command = concern_error(code, labels);
+        *command.kind = *command_error(code).kind;
+        let mut write = command.clone();
+        *write.kind = *write_error(code).kind;
+        assert_eq!(is_transaction_write_conflict(&command), expected_conflict);
+        assert_eq!(is_transaction_write_conflict(&write), expected_conflict);
+        assert!(!is_transaction_write_conflict(&concern_error(code, labels)));
+        assert_eq!(is_confirmed_abort_error(&command), expected_abort);
+        assert!(!is_confirmed_abort_error(&write));
+    }
+}
+
+#[tokio::test]
+async fn snapshot_session_binds_one_application_database() {
+    use cma_kit_mongo::session::{bind, open};
+    use mongodb::options::ClientOptions;
+
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .unwrap();
+    let address = listener.local_addr().unwrap();
+
+    for name in ["admin", "local", "config"] {
+        let uri = format!("mongodb://{address}/{name}?serverSelectionTimeoutMS=100");
+        let mut options = ClientOptions::parse(&uri).await.unwrap();
+        let client = mongodb::Client::with_options(options.clone()).unwrap();
+        let mut session = client.start_session().await.unwrap();
+        assert!(open(&mut session).await.is_ok());
+
+        bind(&mut options, "fixture");
+        assert_eq!(options.default_database.as_deref(), Some("fixture"));
+        let client = mongodb::Client::with_options(options).unwrap();
+        let mut session = client.start_session().await.unwrap();
+        let error = open(&mut session).await.unwrap_err();
+        assert!(cma_kit_mongo::transactions::server_selection_failed(&error));
+    }
+}

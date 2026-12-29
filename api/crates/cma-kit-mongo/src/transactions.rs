@@ -1,14 +1,12 @@
 //! MongoDB transaction labels and bounded resolution of uncertain commits.
 use std::future::Future;
 
+use mongodb::bson::{Bson, Document};
 use mongodb::error::{
     Error, ErrorKind, WriteFailure, TRANSIENT_TRANSACTION_ERROR, UNKNOWN_TRANSACTION_COMMIT_RESULT,
 };
 
-#[cfg(verus_keep_ghost)]
-use vstd::prelude::*;
-
-mod rules;
+pub(crate) mod rules;
 
 #[cfg(verus_keep_ghost)]
 include!("transactions_spec.rs");
@@ -16,23 +14,56 @@ include!("transactions_spec.rs");
 /// Extract the code from a command, write, or write concern error.
 // formal: core — Return the code from command, write, and write concern errors and none for every other driver error. | driver boundary | MongoDB supplies the outer error kind and its code. | transactions::rules::reported_driver_code
 pub fn driver_code(error: &Error) -> Option<i32> {
+    rules::reported_driver_code(driver_code_source(error))
+}
+
+// formal: no decision — Read the outer error variant and its original code.
+fn driver_code_source(error: &Error) -> rules::DriverCodeSource {
     use rules::DriverCodeSource;
 
-    let source = match error.kind.as_ref() {
+    match error.kind.as_ref() {
         ErrorKind::Command(error) => DriverCodeSource::Command(error.code),
         ErrorKind::Write(WriteFailure::WriteError(error)) => DriverCodeSource::Write(error.code),
         ErrorKind::Write(WriteFailure::WriteConcernError(error)) => {
             DriverCodeSource::WriteConcern(error.code)
         }
         _ => DriverCodeSource::Other,
-    };
-    rules::reported_driver_code(source)
+    }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-const COMMIT_ATTEMPTS: usize = 5;
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-const DUPLICATE_KEY: i32 = 11_000;
+/// Only a confirmed-aborted command or write conflict permits this retry.
+// formal: core — Require command or write code 112 and a confirmed retry label. | transactions::rules::confirmed_write_conflict
+pub fn is_transaction_write_conflict(error: &Error) -> bool {
+    let source = driver_code_source(error);
+    rules::confirmed_write_conflict(source, is_confirmed_body_retry(error))
+}
+
+/// An abort is acknowledged only with an unqualified success reply.
+// formal: core — Refuse even empty error metadata and require a numeric BSON one. | transactions::rules::abort_acknowledged
+pub fn acknowledged_abort_reply(reply: &Document) -> bool {
+    let numeric_success = matches!(reply.get("ok"), Some(Bson::Int32(1) | Bson::Int64(1)))
+        || matches!(reply.get("ok"), Some(Bson::Double(value)) if *value == 1.0);
+    rules::abort_acknowledged(
+        reply.contains_key("writeConcernError"),
+        reply.contains_key("errorLabels"),
+        numeric_success,
+    )
+}
+
+/// MongoDB may already have discarded the exact precommit transaction.
+// formal: core — Accept command code 251 only when the commit result is not unknown. | transactions::rules::transaction_already_aborted
+pub fn is_confirmed_abort_error(error: &Error) -> bool {
+    rules::transaction_already_aborted(
+        driver_code_source(error),
+        error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT),
+    )
+}
+
+/// Whether server selection ended before a command could reach a server.
+// formal: no decision — Read the driver error's server selection tag.
+pub fn server_selection_failed(error: &Error) -> bool {
+    matches!(error.kind.as_ref(), ErrorKind::ServerSelection { .. })
+}
 
 // formal: core — Accept duplicate key code 11000 from command and write errors only. | driver boundary | MongoDB supplies the error kind and code. | transactions::rules::duplicate_key
 pub fn is_duplicate_key(error: &Error) -> bool {
@@ -68,20 +99,7 @@ pub fn is_confirmed_body_retry(error: &Error) -> bool {
     rules::body_retry(unknown, transient, duplicate)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum CommitResolution<E> {
-    Committed,
-    Retry(E),
-    Unknown(E),
-    Failed(E),
-}
-
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum CommitFailure<E> {
-    Unknown(E),
-    Transient(E),
-    Failed(E),
-}
+pub use rules::{CommitFailure, CommitResolution};
 
 pub trait CommitOperation: Send {
     type Error: Send;

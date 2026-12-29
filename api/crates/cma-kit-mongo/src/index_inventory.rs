@@ -1,12 +1,36 @@
 //! Parse and compare complete MongoDB index inventories.
 
-use mongodb::bson::Document;
+use mongodb::{
+    bson::{doc, Document},
+    error::ErrorKind,
+    Database,
+};
 
 mod rules;
 use rules::IndexProbe as Probe;
 
 #[cfg(verus_keep_ghost)]
 include!("index_inventory_spec.rs");
+
+/// Read the first bounded index-inventory reply, treating a missing collection
+/// as absent. The caller can account for the original reply before decoding it.
+// formal: core — Return the original reply, recognize a missing collection, and refuse all other driver errors. | index_inventory::rules::inventory_reply
+pub async fn read_if_present(
+    database: &Database,
+    collection: &str,
+) -> Result<Option<Document>, &'static str> {
+    let response = database
+        .run_command(doc! {
+            "listIndexes": collection,
+            "cursor": {"batchSize": 64},
+            "maxTimeMS": 5000_i32,
+        })
+        .await;
+    rules::inventory_reply(response.map_err(|error| match error.kind.as_ref() {
+        ErrorKind::Command(command) => Some(command.code),
+        _ => None,
+    }))
+}
 
 // formal: core — Decode the cursor id before accepting one complete document batch. | BSON boundary | The driver supplies cursor and batch shapes, signed integer extraction and the original documents. Clone the returned documents in order. | index_inventory::rules::read_entries
 pub fn entries(response: &Document) -> Result<Vec<Document>, &'static str> {

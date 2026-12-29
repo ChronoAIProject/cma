@@ -1,0 +1,9 @@
+--- a/src/retry/rules_spec.rs
++++ b/src/retry/rules_spec.rs
+@@ -5,5 +5,5 @@
+         &&& (result == Some(20u64) <==> attempt == 2)
+         &&& (result == Some(40u64) <==> attempt == 3)
+-        &&& (result == Some(80u64) <==> attempt >= 4)
++        &&& (result == Some(81u64) <==> attempt >= 4)
+         &&& match result {
+             None => true,

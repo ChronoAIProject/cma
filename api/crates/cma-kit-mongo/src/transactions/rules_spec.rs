@@ -75,4 +75,24 @@ verus! {
             DriverCodeSource::Other => result == None,
         }
     }
+
+    pub open spec fn confirmed_write_conflict_rule(
+        source: DriverCodeSource, confirmed_retry: bool, result: bool,
+    ) -> bool {
+        result <==> (confirmed_retry && (source == DriverCodeSource::Command(112)
+            || source == DriverCodeSource::Write(112)))
+    }
+
+    pub open spec fn abort_acknowledged_rule(
+        concern: bool, labels: bool, numeric_success: bool, result: bool,
+    ) -> bool {
+        let refusal = concern || labels || !numeric_success;
+        result != refusal
+    }
+
+    pub open spec fn transaction_already_aborted_rule(
+        source: DriverCodeSource, unknown: bool, result: bool,
+    ) -> bool {
+        result <==> source == DriverCodeSource::Command(251) && !unknown
+    }
 }

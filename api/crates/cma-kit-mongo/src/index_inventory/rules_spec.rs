@@ -201,4 +201,16 @@ pub open spec fn index_options_rule<'a, T, E: Fn((&'a str, T)) -> bool, L: Fn(&'
         && observed_options_known(observed, observed.len() as int, listed))
 }
 
+
+    pub open spec fn inventory_reply_rule<T>(
+        reply: Result<T, Option<i32>>, result: Result<Option<T>, &'static str>,
+    ) -> bool {
+        &&& (result == Ok(None) <==> reply == Err(Some(26i32)))
+        &&& (result == Err("Query index inventory unavailable")
+            <==> matches!(reply, Err(code) if code != Some(26i32)))
+        &&& match reply {
+            Ok(value) => result == Ok(Some(value)),
+            Err(_) => true,
+        }
+    }
 }

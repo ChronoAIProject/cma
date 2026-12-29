@@ -195,3 +195,12 @@ pub fn index_options<'a, T: Copy>(
     }
     true
 }
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures inventory_reply_rule(reply, result)))]
+pub fn inventory_reply<T>(reply: Result<T, Option<i32>>) -> Result<Option<T>, &'static str> {
+    match reply {
+        Ok(document) => Ok(Some(document)),
+        Err(Some(26)) => Ok(None),
+        Err(_) => Err("Query index inventory unavailable"),
+    }
+}

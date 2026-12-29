@@ -1,5 +1,5 @@
---- a/src/durability_spec.rs
-+++ b/src/durability_spec.rs
+--- a/src/durability/rules_spec.rs
++++ b/src/durability/rules_spec.rs
 @@ -5,3 +5,3 @@
      ) -> bool {
 -        options.name@ == name@ && options.majority_read && options.majority_write

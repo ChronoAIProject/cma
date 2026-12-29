@@ -3,8 +3,6 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-use super::{CommitFailure, CommitResolution, COMMIT_ATTEMPTS, DUPLICATE_KEY};
-
 #[cfg(verus_keep_ghost)]
 include!("rules_spec.rs");
 
@@ -134,4 +132,42 @@ pub fn commit_step<E>(event: CommitEvent<E>) -> CommitStep<E> {
     } else {
         CommitResolution::Failed(error)
     })
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures confirmed_write_conflict_rule(source, confirmed_retry, result)))]
+pub(crate) fn confirmed_write_conflict(source: DriverCodeSource, confirmed_retry: bool) -> bool {
+    matches!(
+        source,
+        DriverCodeSource::Command(112) | DriverCodeSource::Write(112)
+    ) && confirmed_retry
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures abort_acknowledged_rule(concern, labels, numeric_success, result)))]
+pub(crate) fn abort_acknowledged(concern: bool, labels: bool, numeric_success: bool) -> bool {
+    !concern && !labels && numeric_success
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures transaction_already_aborted_rule(source, unknown, result)))]
+pub(crate) fn transaction_already_aborted(source: DriverCodeSource, unknown: bool) -> bool {
+    !unknown && matches!(source, DriverCodeSource::Command(251))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) const COMMIT_ATTEMPTS: usize = 5;
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) const DUPLICATE_KEY: i32 = 11_000;
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CommitResolution<E> {
+    Committed,
+    Retry(E),
+    Unknown(E),
+    Failed(E),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum CommitFailure<E> {
+    Unknown(E),
+    Transient(E),
+    Failed(E),
 }
