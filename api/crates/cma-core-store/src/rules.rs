@@ -50,12 +50,12 @@ pub fn page_addition(
     Ok(total)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures valid == (after as int == before as int + 1)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures consecutive_rule(before, after, valid)))]
 pub fn consecutive(before: i64, after: i64) -> bool {
     before.checked_add(1) == Some(after)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures valid == (total as int == previous as int + added as int)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures exact_total_rule(previous, added, total, valid)))]
 pub fn exact_total(previous: i64, added: i64, total: i64) -> bool {
     previous.checked_add(added) == Some(total)
 }
@@ -174,7 +174,7 @@ pub fn title_attempts(raw: i64, max: u32) -> Option<u32> {
     Some(raw as u32)
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result as int == if attempt < u32::MAX { attempt as int + 1 } else { u32::MAX as int }))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures increment_attempt_rule(attempt, result)))]
 pub fn increment_attempt(attempt: u32) -> u32 {
     attempt.saturating_add(1)
 }
@@ -257,7 +257,7 @@ pub fn commit_plan<T>(observation: CommitObservation<T>) -> CommitPlan<T> {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures valid == (rows == distinct && distinct == expected && all_expected)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(valid => ensures complete_census_rule(rows, distinct, expected, all_expected, valid)))]
 pub fn complete_census(rows: usize, distinct: usize, expected: usize, all_expected: bool) -> bool {
     rows == distinct && distinct == expected && all_expected
 }
@@ -286,9 +286,7 @@ pub fn confirms_archive_commit(
         && expected.verification == observed.verification
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(accepted =>
-    ensures accepted == (qualified <= now && now < expires && expires as int - qualified as int <= 86_400)
-))]
+#[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures exclusion_window_rule(qualified, expires, now, accepted)))]
 pub fn exclusion_window(qualified: u64, expires: u64, now: u64) -> bool {
     qualified <= now && now < expires && expires - qualified <= 86_400
 }
@@ -393,7 +391,7 @@ pub(crate) fn matches_exclusion_receipt<E>(
         && lower_hex_64(evidence.physical_fence))
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(current => ensures current == (active == Some(failed))))]
+#[cfg_attr(verus_keep_ghost, verus_spec(current => ensures failed_epoch_rule(active, failed, current)))]
 pub fn failed_epoch_is_current(active: Option<u64>, failed: u64) -> bool {
     match active {
         Some(active) => active == failed,
@@ -598,7 +596,7 @@ pub fn retains_channel_storage(markers: &[bool]) -> bool {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(found =>
-    ensures found == census_has_namespace(previous@, name)
+    ensures census_membership_rule(previous@, name, found)
 ))]
 pub fn namespace_in_census(previous: &[&str], name: &str) -> bool {
     let mut index = 0;
