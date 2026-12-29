@@ -10,6 +10,13 @@ pub open spec fn skill_install_refusal_code_rule(refusal: AgentSkillUpgradeRefus
     ||| refusal is PreparationExhausted && code@ == "agent_skill_upgrade_preparation_exhausted"@
 }
 
+pub open spec fn skill_request_sequence_rule(request: &AgentSkillInstallRequest) -> u64 {
+    match request.upgrade {
+        Some(upgrade) => upgrade.sequence,
+        None => 0,
+    }
+}
+
 pub open spec fn skill_install_sequence_selection_rule(sequence: Option<u64>, result: u64) -> bool {
     (sequence.is_none() && result == 0) || sequence == Some(result)
 }

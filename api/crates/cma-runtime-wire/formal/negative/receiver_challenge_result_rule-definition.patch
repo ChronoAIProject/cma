@@ -1,0 +1,5 @@
+--- a/src/resource_execution_lease_exports_spec.rs
++++ b/src/resource_execution_lease_exports_spec.rs
+@@ -40 +40 @@
+-        Err(ProtocolError::Expired)
++        Ok(())
