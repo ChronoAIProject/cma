@@ -8,7 +8,7 @@ fn compact(source: &str) -> String {
 #[test]
 fn explicit_audit_sites_preserve_awaits_and_existing_failure_policies() {
     for (name, source, expected) in [
-        ("runtime update", include_str!("../../../layer1-public/src/rest/admin/runtime_update.rs"),
+        ("runtime update", include_str!("../../../cma-api-rest/src/rest/admin/runtime_update.rs"),
          "state.activity.record(&record).await.map_err(|_|HierarchyProblem::Unavailable)?"),
         ("platform reads and unchanged triggers", include_str!("../../../layer2-core/src/platform_service.rs"),
          "self.activity.record(audit).await.map_err(|error|CoreError::RuntimeUnavailable(error.to_string()))"),

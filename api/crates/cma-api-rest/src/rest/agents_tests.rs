@@ -58,9 +58,9 @@ use crate::AuthenticatedSubject;
 
 #[path = "../../tests/support/agent_records.rs"]
 mod records;
-use records::{agent_capabilities, agent_profile_content, NOW, OWNER};
+use records::{agent_profile_content, NOW, OWNER};
 pub(crate) use records::{insert_agent, seeded_agent, seeded_worktree};
-pub(super) use records::{sandbox, workspace};
+pub(super) use records::{agent_capabilities, sandbox, workspace};
 
 const OTHER: &str = "owner-b";
 
