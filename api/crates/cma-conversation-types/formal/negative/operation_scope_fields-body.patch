@@ -1,0 +1,9 @@
+--- a/src/sandbox/agent_io/admission.rs
++++ b/src/sandbox/agent_io/admission.rs
+@@ -141,5 +141,5 @@
+     (
+         (authority, agent, kind),
+-        ("replay-principal-v1", principal, agent, kind),
++        ("replay-principal-v2", principal, agent, kind),
+     )
+ }
