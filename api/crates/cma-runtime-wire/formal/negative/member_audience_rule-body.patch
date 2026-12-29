@@ -1,0 +1,7 @@
+--- a/src/resource_execution_protocol/input_checks.rs
++++ b/src/resource_execution_protocol/input_checks.rs
+@@ -92,3 +92,3 @@
+ ) -> Result<(), E> {
+-    if execution != runtime {
++    if execution && !runtime {
+         return Err(audience_mismatch);

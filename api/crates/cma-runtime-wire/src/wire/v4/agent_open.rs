@@ -18,6 +18,7 @@ pub struct AgentResourcePlan {
 }
 
 impl fmt::Debug for AgentResourcePlan {
+    // formal: no decision — Render the documented diagnostic fields and redact the rest.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AgentResourcePlan")
@@ -48,6 +49,7 @@ pub struct AgentProcessPlan {
 }
 
 impl fmt::Debug for AgentProcessPlan {
+    // formal: no decision — Render the documented diagnostic fields and redact the rest.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("AgentProcessPlan")
@@ -95,6 +97,7 @@ pub struct OpenAgentSignInNotice {
 }
 
 impl fmt::Debug for OpenAgentSignInNotice {
+    // formal: no decision — Render the documented diagnostic fields and redact the rest.
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("OpenAgentSignInNotice")

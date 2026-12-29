@@ -1,0 +1,7 @@
+--- a/src/github_repository_scope.rs
++++ b/src/github_repository_scope.rs
+@@ -34,3 +34,3 @@
+     pub fn is_satisfied_by(self, scopes: &[&str]) -> bool {
+-        let public = matches!(self, Self::PublicRepo);
++        let public = matches!(self, Self::Repo);
+         scopes.iter().any(

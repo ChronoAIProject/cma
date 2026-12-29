@@ -1,0 +1,7 @@
+--- a/src/prompt_identity.rs
++++ b/src/prompt_identity.rs
+@@ -76,3 +76,3 @@
+                 || (b'a'..=b'f').contains(&byte)
+-                || (b'A'..=b'F').contains(&byte))
++                || (b'A'..=b'E').contains(&byte))
+             {
