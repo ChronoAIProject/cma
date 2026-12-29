@@ -3,9 +3,7 @@ use layer2_core::profiles::{
     SandboxProfileContent, SandboxProfileSnapshot, ThinkingEffort, WorkspaceLocation,
     WorkspaceProfileContent, WorkspaceProfileSnapshot,
 };
-use layer2_core::sandbox::store::{
-    AgentLogStore, AgentStore, InMemorySandboxStore, WorktreeStore,
-};
+use layer2_core::sandbox::store::{AgentLogStore, AgentStore, InMemorySandboxStore, WorktreeStore};
 use layer2_core::sandbox::{
     Agent, AgentLogKind, AgentOrigin, AgentStatus, AgentStopReason, AgentWorkState,
     ConversationState, RuntimeBinding, Sandbox, SandboxCredentialState, SandboxLimits,
