@@ -40,15 +40,18 @@ impl<'a> FundingRuntime<'a> {
         self.generation
     }
 
-    // formal: blocked — Legacy receipt and runtime identity projection includes the exact receipt generation and cutoff | funding_state_and_deadline_stay_with_exact_runtime_incarnation
+    // formal: core — Legacy receipt and runtime identity projection feed the proved subject and generation qualification | funding_rules::receipt_runtime
     pub fn confirmed(self, receipt: &FundingWindow) -> Result<FundedRuntime<'a>, FundingError> {
-        if !funding_rules::funding_subject(
-            &receipt.owner_id,
-            &receipt.sandbox_id,
-            self.sandbox.owner.as_str(),
-            self.sandbox.id.as_str(),
-        ) || receipt.runtime_generation != self.generation
-        {
+        if !funding_rules::receipt_runtime(
+            funding_rules::funding_subject(
+                &receipt.owner_id,
+                &receipt.sandbox_id,
+                self.sandbox.owner.as_str(),
+                self.sandbox.id.as_str(),
+            ),
+            receipt.runtime_generation,
+            self.generation,
+        ) {
             return Err(FundingError::Invalid(
                 "funding receipt targets another runtime".into(),
             ));

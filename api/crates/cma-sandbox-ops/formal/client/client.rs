@@ -474,6 +474,59 @@ pub fn check_missing_retry_rule() {
     assert(result == i64::MAX as u64);
 }
 
+pub fn check_pending_authority_rule() {
+    proof { reveal_strlit("op"); reveal_strlit("r"); reveal_strlit("q"); reveal_strlit("previous"); }
+    let result = pending_authority(
+        PendingIdentity { owner: "o", sandbox: "s", generation: 2, operation: "op", request: "r", quote: "q", previous: Some("w") },
+        PendingAuthority { owner: "o", sandbox: "s", generation: 2, operation: "op",
+            predecessor: Some(PredecessorIdentity { owner: "o", sandbox: "s", generation: 1, request: "r", window: "w" }),
+            quote: Some(QuoteIdentity { owner: "o", sandbox: "s", quote: "q" }) },
+    );
+    assert(!result); // checks pending_authority_rule with check_pending_authority_rule in pending_authority_rule
+    let result = pending_authority(
+        PendingIdentity { owner: "o", sandbox: "s", generation: 2, operation: "op", request: "r", quote: "q", previous: Some("w") },
+        PendingAuthority { owner: "o", sandbox: "s", generation: 2, operation: "op",
+            predecessor: Some(PredecessorIdentity { owner: "o", sandbox: "s", generation: 1, request: "previous", window: "w" }),
+            quote: Some(QuoteIdentity { owner: "o", sandbox: "s", quote: "q" }) },
+    );
+    assert(result);
+}
+
+pub fn check_new_receipt_rule() {
+    let result = new_receipt(true, false, true);
+    assert(!result); // checks new_receipt_rule with check_new_receipt_rule in new_receipt_rule
+    let result = new_receipt(true, false, false);
+    assert(result);
+}
+
+pub fn check_coverage_start_rule() {
+    let result = coverage_start(Some(2), 2, 100, 400);
+    assert(result == 100); // checks coverage_start_rule with check_coverage_start_rule in coverage_start_rule
+    let result = coverage_start(Some(1), 2, 100, 400);
+    assert(result == 400);
+}
+
+pub fn check_receipt_runtime_rule() {
+    let result = receipt_runtime(true, 2, 1);
+    assert(!result); // checks receipt_runtime_rule with check_receipt_runtime_rule in receipt_runtime_rule
+    let result = receipt_runtime(true, 2, 2);
+    assert(result);
+}
+
+pub fn check_reservation_slot_rule() {
+    let result = reservation_slot(u64::MAX);
+    assert(result.is_none()); // checks reservation_slot_rule with check_reservation_slot_rule in reservation_slot_rule
+    let result = reservation_slot(0);
+    assert(result == Some(1));
+}
+
+pub fn check_reservation_authority_rule() {
+    let result = reservation_authority("source", None, "persisted-operation");
+    assert(result.0@ == "persisted-operation"@ && result.1 == 1); // checks reservation_authority_rule with check_reservation_authority_rule in reservation_authority_rule
+    let result = reservation_authority("source", Some(12), "persisted-operation");
+    assert(result.0@ == "source"@ && result.1 == 12);
+}
+
 }
 
 use cma_sandbox_ops::operation_rules::*;
@@ -581,5 +634,54 @@ pub fn check_retire_binding_hold_rule() {
     assert(!result); // checks retire_binding_hold_rule with check_retire_binding_hold_rule in retire_binding_hold_rule
     let result = retire_binding_hold(11, 10, true, true, true, true, true);
     assert(!result);
+}
+}
+
+verus! {
+pub fn check_turn_custody_rule() {
+    let result = turn_custody(
+        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 900 }),
+        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 899 }),
+        true,
+    );
+    assert(!result); // checks turn_custody_rule with check_turn_custody_rule in turn_custody_rule
+    let result = turn_custody(
+        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 900 }),
+        Some(Custody { operation: "op", fence: 7, originating_fence: 4, owner_member: "member", deadline_ms: 1000, lease_until_ms: 950 }),
+        true,
+    );
+    assert(result);
+    let result = turn_custody(None, None, false);
+    assert(result);
+}
+
+pub fn check_first_dispatch_rule() {
+    let result = first_dispatch(FirstDispatch::New {
+        ready: true, no_active_turns: true, queued: true, validated: true,
+        identity: DispatchIdentity { origin: "o", text: "prompt", digest: "digest", attempt: 0, recovery_generation: 0, dispatch_generation: 1, fence_sequence: 0, turn_sequence: None },
+    });
+    assert(!result); // checks first_dispatch_rule with check_first_dispatch_rule in first_dispatch_rule
+    let result = first_dispatch(FirstDispatch::New {
+        ready: true, no_active_turns: true, queued: true, validated: true,
+        identity: DispatchIdentity { origin: "o", text: "prompt", digest: "digest", attempt: 0, recovery_generation: 0, dispatch_generation: 0, fence_sequence: 0, turn_sequence: None },
+    });
+    assert(result);
+    let result = first_dispatch(FirstDispatch::Removed);
+    assert(!result);
+}
+
+pub fn check_recovery_identity_rule() {
+    let result = recovery_identity(
+        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 7, last_seq: 8, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4 },
+        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 8, last_seq: 9, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 5 },
+        true,
+    );
+    assert(!result); // checks recovery_identity_rule with check_recovery_identity_rule in recovery_identity_rule
+    let result = recovery_identity(
+        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 7, last_seq: 8, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4 },
+        RecoveryIdentity { agent: "a", owner: "o", created_at: "t", revision: 8, last_seq: 9, conversation: Some("c"), runtime_generation: Some(1), active_turn: Some(2), operation_fence: 4 },
+        true,
+    );
+    assert(result);
 }
 }

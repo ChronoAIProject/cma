@@ -169,15 +169,13 @@ impl SandboxBillingState {
 
     // formal: blocked — Checked durable slot increment followed by deterministic operation-key and UUID library conversion | reservation_slot_is_stable_after_reload_and_preserves_legacy_operation
     pub(super) fn reserve_window_id(&mut self) -> Result<String, FundingError> {
-        self.window_slot = self
-            .window_slot
-            .checked_add(1)
+        self.window_slot = funding_rules::reservation_slot(self.window_slot)
             .ok_or_else(|| FundingError::Invalid("reservation slot overflow".into()))?;
-        let (source_operation, source_fence) = self
-            .source_fence
-            .map_or((self.operation_id.as_str(), 1), |fence| {
-                (self.source_operation.as_str(), fence)
-            });
+        let (source_operation, source_fence) = funding_rules::reservation_authority(
+            &self.source_operation,
+            self.source_fence,
+            &self.operation_id,
+        );
         let keys = DeterministicKeyTree::new(&self.sandbox_id, source_operation, source_fence);
         Ok(provider_uuid(keys.funding_reservation_key(
             self.runtime_generation,

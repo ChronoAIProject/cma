@@ -113,3 +113,41 @@ pub open spec fn missing_retry_rule(now: u64, delay: u64, result: u64) -> bool {
     result as int == if requested > i64::MAX as int { i64::MAX as int } else { requested }
 }
 }
+
+verus! {
+pub open spec fn pending_authority_rule(request: PendingIdentity, authority: PendingAuthority, result: bool) -> bool {
+    let own_request = request.owner@ == authority.owner@ && request.sandbox@ == authority.sandbox@
+        && request.generation == authority.generation && request.operation@ == authority.operation@
+        && request.request@.len() > 0 && request.operation@.len() > 0 && request.quote@.len() > 0;
+    let predecessor = (request.previous.is_none() && authority.predecessor.is_none())
+        || (request.previous.is_some() && authority.predecessor.is_some() && {
+            let previous = authority.predecessor.unwrap();
+            request.previous.unwrap()@ == previous.window@ && previous.owner@ == authority.owner@
+                && previous.sandbox@ == authority.sandbox@ && previous.generation <= authority.generation
+                && previous.request@ != request.request@
+        });
+    let quote = authority.quote.is_some() && {
+        let quote = authority.quote.unwrap();
+        quote.quote@ == request.quote@ && quote.owner@ == authority.owner@ && quote.sandbox@ == authority.sandbox@
+    };
+    result == (own_request && predecessor && quote)
+}
+pub open spec fn new_receipt_rule(pending_matches: bool, current_duplicate: bool, retained_duplicate: bool, result: bool) -> bool {
+    result == (pending_matches && !current_duplicate && !retained_duplicate)
+}
+pub open spec fn coverage_start_rule(previous_generation: Option<u64>, generation: u64, existing_start: u64, receipt_start: u64, result: u64) -> bool {
+    (previous_generation == Some(generation) && result == existing_start)
+        || (previous_generation != Some(generation) && result == receipt_start)
+}
+pub open spec fn receipt_runtime_rule(subject_matches: bool, receipt_generation: u64, runtime_generation: u64, result: bool) -> bool {
+    result == (subject_matches && receipt_generation == runtime_generation)
+}
+pub open spec fn reservation_slot_rule(current: u64, result: Option<u64>) -> bool {
+    (current == u64::MAX && result.is_none())
+        || (current < u64::MAX && result.is_some() && result.unwrap() as int == current as int + 1)
+}
+pub open spec fn reservation_authority_rule(source: &str, fence: Option<u64>, legacy_operation: &str, result: (&str,u64)) -> bool {
+    (fence.is_some() && result.0@ == source@ && result.1 == fence.unwrap())
+        || (fence.is_none() && result.0@ == legacy_operation@ && result.1 == 1)
+}
+}

@@ -62,3 +62,41 @@ pub open spec fn retire_binding_hold_rule(held_revision: u64, current_revision: 
     result == (held_revision <= current_revision && exact_owner && handles && volumes && storage && claims)
 }
 }
+
+verus! {
+pub open spec fn turn_custody_rule(observed: Option<Custody>, current: Option<Custody>, same_kind_phase: bool, result: bool) -> bool {
+    result == ((observed.is_none() && current.is_none()) || (
+        observed.is_some() && current.is_some() && same_kind_phase && {
+            let before = observed.unwrap();
+            let after = current.unwrap();
+            after.operation@ == before.operation@ && after.fence == before.fence
+                && after.originating_fence == before.originating_fence && after.owner_member@ == before.owner_member@
+                && after.deadline_ms == before.deadline_ms && after.lease_until_ms >= before.lease_until_ms
+        }))
+}
+
+pub open spec fn first_dispatch_rule(change: FirstDispatch, result: bool) -> bool {
+    result == match change {
+        FirstDispatch::Absent => true,
+        FirstDispatch::Removed => false,
+        FirstDispatch::New { ready, no_active_turns, queued, validated, identity } =>
+            ready && no_active_turns && queued && validated && identity.attempt == 0
+                && identity.recovery_generation == 0 && identity.dispatch_generation == 0
+                && identity.fence_sequence == 0 && identity.turn_sequence.is_none(),
+        FirstDispatch::Existing { observed, current } =>
+            current.origin@ == observed.origin@ && current.text@ == observed.text@ && current.digest@ == observed.digest@
+                && current.attempt == observed.attempt && current.recovery_generation == observed.recovery_generation
+                && current.dispatch_generation == observed.dispatch_generation && current.fence_sequence == observed.fence_sequence
+                && current.turn_sequence == observed.turn_sequence,
+    }
+}
+
+pub open spec fn recovery_identity_rule(observed: RecoveryIdentity, current: RecoveryIdentity, same_settings: bool, result: bool) -> bool {
+    let conversation_matches = (observed.conversation.is_none() && current.conversation.is_none())
+        || (observed.conversation.is_some() && current.conversation.is_some() && observed.conversation.unwrap()@ == current.conversation.unwrap()@);
+    result == (same_settings && current.agent@ == observed.agent@ && current.owner@ == observed.owner@
+        && current.created_at@ == observed.created_at@ && current.revision >= observed.revision
+        && current.last_seq >= observed.last_seq && conversation_matches && current.runtime_generation == observed.runtime_generation
+        && current.active_turn == observed.active_turn && current.operation_fence == observed.operation_fence)
+}
+}

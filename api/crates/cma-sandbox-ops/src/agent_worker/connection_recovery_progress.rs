@@ -1,79 +1,96 @@
 //! Revalidate the retained prompt before publishing a reconnected receiver.
 use layer2_core::sandbox::{
     lifecycle::ActiveOpLease, store::AgentConnectionRecoveryCandidate, Agent, AgentStatus,
-    FirstMessageDelivery,
+    FirstMessageDelivery, FirstMessageRecord,
 };
 
 // formal: blocked — Exact legacy Agent, conversation, custody and first-dispatch equality with proved nonregressing revisions | worker_and_reconciliation_rules_preserve_refusal_precedence
 pub fn same_recovery_observation(observed: &Agent, current: &Agent) -> bool {
     let original = &observed.conversation;
     let latest = &current.conversation;
-    current.id == observed.id
-        && current.owner == observed.owner
-        && current.created_at == observed.created_at
-        && crate::operation_rules::observation_progress(
-            (observed.revision, original.last_seq),
-            (current.revision, latest.last_seq),
-        )
-        && latest.conversation_id == original.conversation_id
-        && latest.runtime_generation == original.runtime_generation
-        && latest.active_turn == original.active_turn
-        && latest.settings == original.settings
-        && current.operation_fence() == observed.operation_fence()
-        && same_turn_custody(observed.operation_lease(), current.operation_lease())
+    crate::operation_rules::recovery_identity(
+        recovery_identity(observed),
+        recovery_identity(current),
+        latest.settings == original.settings,
+    ) && same_turn_custody(observed.operation_lease(), current.operation_lease())
         && same_first_dispatch(observed, current)
         && AgentConnectionRecoveryCandidate::from_agent(current)
             .is_some_and(|candidate| candidate.recovery_eligible)
 }
 
-// formal: blocked — Legacy ActiveOpLease original fence, identity and renewal monotonicity | worker_and_reconciliation_rules_preserve_refusal_precedence
-fn same_turn_custody(observed: Option<&ActiveOpLease>, current: Option<&ActiveOpLease>) -> bool {
-    match (observed, current) {
-        (None, None) => true,
-        (Some(observed), Some(current)) => {
-            current.op_id == observed.op_id
-                && current.op_kind == observed.op_kind
-                && current.op_fence == observed.op_fence
-                && current.originating_fence() == observed.originating_fence()
-                && current.owner_member == observed.owner_member
-                && current.deadline_at_ms == observed.deadline_at_ms
-                && current.phase == observed.phase
-                && current.lease_until_ms >= observed.lease_until_ms
-        }
-        _ => false,
+// formal: blocked — Project the precise legacy Agent birth, owner, revision and conversation fields | worker_and_reconciliation_rules_preserve_refusal_precedence
+fn recovery_identity(agent: &Agent) -> crate::operation_rules::RecoveryIdentity<'_> {
+    crate::operation_rules::RecoveryIdentity {
+        agent: agent.id.as_str(),
+        owner: agent.owner.as_str(),
+        created_at: &agent.created_at,
+        revision: agent.revision,
+        last_seq: agent.conversation.last_seq,
+        conversation: agent.conversation.conversation_id.as_deref(),
+        runtime_generation: agent.conversation.runtime_generation,
+        active_turn: agent.conversation.active_turn,
+        operation_fence: agent.operation_fence(),
     }
 }
 
-// formal: blocked — Exact legacy prompt record and queued first-dispatch eligibility | worker_and_reconciliation_rules_preserve_refusal_precedence
+// formal: blocked — Project exact persisted operation authority from the legacy lease | worker_and_reconciliation_rules_preserve_refusal_precedence
+fn custody(lease: &ActiveOpLease) -> crate::operation_rules::Custody<'_> {
+    crate::operation_rules::Custody {
+        operation: &lease.op_id,
+        fence: lease.op_fence,
+        originating_fence: lease.originating_fence(),
+        owner_member: &lease.owner_member,
+        deadline_ms: lease.deadline_at_ms,
+        lease_until_ms: lease.lease_until_ms,
+    }
+}
+
+// formal: core — Project legacy lease identity and exact kind/phase comparison into the proved renewal qualification | operation_rules::turn_custody
+fn same_turn_custody(observed: Option<&ActiveOpLease>, current: Option<&ActiveOpLease>) -> bool {
+    crate::operation_rules::turn_custody(
+        observed.map(custody),
+        current.map(custody),
+        observed.zip(current).is_some_and(|(observed, current)| {
+            observed.op_kind == current.op_kind && observed.phase == current.phase
+        }),
+    )
+}
+
+// formal: blocked — Project the legacy prompt's immutable fields and attempt counters | worker_and_reconciliation_rules_preserve_refusal_precedence
+fn dispatch_identity(record: &FirstMessageRecord) -> crate::operation_rules::DispatchIdentity<'_> {
+    crate::operation_rules::DispatchIdentity {
+        origin: &record.origin_key,
+        text: &record.text,
+        digest: &record.payload_sha256,
+        attempt: record.attempt,
+        recovery_generation: record.recovery_generation,
+        dispatch_generation: record.dispatch_generation,
+        fence_sequence: record.fence_sequence,
+        turn_sequence: record.turn_sequence,
+    }
+}
+
+// formal: core — Project both legacy prompt observations and initial queued validation into the proved first dispatch qualification | operation_rules::first_dispatch
 fn same_first_dispatch(observed: &Agent, current: &Agent) -> bool {
-    match (
+    use crate::operation_rules::{first_dispatch, FirstDispatch};
+    let change = match (
         observed.conversation.first_message.as_ref(),
         current.conversation.first_message.as_ref(),
     ) {
-        (None, None) => true,
-        (None, Some(queued)) => {
-            observed.status == AgentStatus::Ready
-                && current.status == AgentStatus::Ready
-                && observed.conversation.active_turn.is_none()
-                && current.conversation.active_turn.is_none()
-                && queued.state == FirstMessageDelivery::Queued
-                && queued.attempt == 0
-                && queued.recovery_generation == 0
-                && queued.dispatch_generation == 0
-                && queued.fence_sequence == 0
-                && queued.turn_sequence.is_none()
-                && queued.validate().is_ok()
-        }
-        (Some(observed), Some(current)) => {
-            current.origin_key == observed.origin_key
-                && current.text == observed.text
-                && current.payload_sha256 == observed.payload_sha256
-                && current.attempt == observed.attempt
-                && current.recovery_generation == observed.recovery_generation
-                && current.dispatch_generation == observed.dispatch_generation
-                && current.fence_sequence == observed.fence_sequence
-                && current.turn_sequence == observed.turn_sequence
-        }
-        _ => false,
-    }
+        (None, None) => FirstDispatch::Absent,
+        (Some(_), None) => FirstDispatch::Removed,
+        (None, Some(queued)) => FirstDispatch::New {
+            ready: observed.status == AgentStatus::Ready && current.status == AgentStatus::Ready,
+            no_active_turns: observed.conversation.active_turn.is_none()
+                && current.conversation.active_turn.is_none(),
+            queued: queued.state == FirstMessageDelivery::Queued,
+            validated: queued.validate().is_ok(),
+            identity: dispatch_identity(queued),
+        },
+        (Some(observed), Some(current)) => FirstDispatch::Existing {
+            observed: dispatch_identity(observed),
+            current: dispatch_identity(current),
+        },
+    };
+    first_dispatch(change)
 }

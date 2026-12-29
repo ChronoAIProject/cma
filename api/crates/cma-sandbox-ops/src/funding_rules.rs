@@ -297,3 +297,127 @@ pub fn evidence_step(facts: EvidenceFacts) -> EvidenceStep {
 pub fn missing_retry(now: u64, delay: u64) -> u64 {
     now.saturating_add(delay.max(60)).min(i64::MAX as u64)
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PendingIdentity<'a> {
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub operation: &'a str,
+    pub request: &'a str,
+    pub quote: &'a str,
+    pub previous: Option<&'a str>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PredecessorIdentity<'a> {
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub request: &'a str,
+    pub window: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct QuoteIdentity<'a> {
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub quote: &'a str,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct PendingAuthority<'a> {
+    pub owner: &'a str,
+    pub sandbox: &'a str,
+    pub generation: u64,
+    pub operation: &'a str,
+    pub predecessor: Option<PredecessorIdentity<'a>>,
+    pub quote: Option<QuoteIdentity<'a>>,
+}
+
+// Rule — Missing-Sandbox recovery may look up only the exact durable request, with the same subject, generation, operation, retained predecessor and quote, and distinct nonempty request identity.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pending_authority_rule(request, authority, result)))]
+pub fn pending_authority(request: PendingIdentity<'_>, authority: PendingAuthority<'_>) -> bool {
+    if request.owner != authority.owner
+        || request.sandbox != authority.sandbox
+        || request.generation != authority.generation
+        || request.operation != authority.operation
+        || request.request.is_empty()
+        || request.operation.is_empty()
+        || request.quote.is_empty()
+    {
+        return false;
+    }
+    match (request.previous, authority.predecessor) {
+        (None, None) => {}
+        (Some(expected), Some(previous))
+            if expected == previous.window
+                && previous.owner == authority.owner
+                && previous.sandbox == authority.sandbox
+                && previous.generation <= authority.generation
+                && previous.request != request.request => {}
+        _ => return false,
+    }
+    match authority.quote {
+        Some(quote) => {
+            quote.quote == request.quote
+                && quote.owner == authority.owner
+                && quote.sandbox == authority.sandbox
+        }
+        None => false,
+    }
+}
+
+// Rule — A newly confirmed receipt must correspond to the pending request and cannot repeat either the current window or any retained request/window.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures new_receipt_rule(pending_matches, current_duplicate, retained_duplicate, result)))]
+pub fn new_receipt(
+    pending_matches: bool,
+    current_duplicate: bool,
+    retained_duplicate: bool,
+) -> bool {
+    pending_matches && !current_duplicate && !retained_duplicate
+}
+
+// Rule — The first confirmed window in a generation records its actual start; a renewal within the same generation preserves the existing coverage start.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures coverage_start_rule(previous_generation, generation, existing_start, receipt_start, result)))]
+pub fn coverage_start(
+    previous_generation: Option<u64>,
+    generation: u64,
+    existing_start: u64,
+    receipt_start: u64,
+) -> u64 {
+    if previous_generation == Some(generation) {
+        existing_start
+    } else {
+        receipt_start
+    }
+}
+
+// Rule — A receipt authorizes only its exact subject and runtime generation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures receipt_runtime_rule(subject_matches, receipt_generation, runtime_generation, result)))]
+pub fn receipt_runtime(
+    subject_matches: bool,
+    receipt_generation: u64,
+    runtime_generation: u64,
+) -> bool {
+    subject_matches && receipt_generation == runtime_generation
+}
+
+// Rule — The next distinct reservation slot is exactly one above its persisted predecessor, with overflow refused.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reservation_slot_rule(current, result)))]
+pub fn reservation_slot(current: u64) -> Option<u64> {
+    current.checked_add(1)
+}
+
+// Rule — Existing records without an original fence derive reservation keys from the already-persisted operation identity at fence one. A recorded fence selects the original admission source.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reservation_authority_rule(source, fence, legacy_operation, result)))]
+pub fn reservation_authority<'a>(
+    source: &'a str,
+    fence: Option<u64>,
+    legacy_operation: &'a str,
+) -> (&'a str, u64) {
+    match fence {
+        Some(fence) => (source, fence),
+        None => (legacy_operation, 1),
+    }
+}

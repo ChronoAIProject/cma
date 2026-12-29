@@ -8,29 +8,31 @@ impl ProviderFundingAdapter {
         request: &ReserveRequest,
         receipt: FundingWindow,
     ) -> Result<(), FundingError> {
-        if state.pending.as_ref() != Some(request)
-            || state
+        if !funding_rules::new_receipt(
+            state.pending.as_ref() == Some(request),
+            state
                 .current
                 .as_ref()
-                .is_some_and(|current| current.window_id == receipt.window_id)
-            || state.windows.iter().any(|retained| {
+                .is_some_and(|current| current.window_id == receipt.window_id),
+            state.windows.iter().any(|retained| {
                 retained.window.request_id == receipt.request_id
                     || retained.window.window_id == receipt.window_id
-            })
-        {
+            }),
+        ) {
             return Err(FundingError::Invalid(
                 "pending receipt is not a new retained window".into(),
             ));
         }
         validate_receipt(request, &receipt, state.current.as_ref())?;
         let mut next = state.clone();
-        if next
-            .current
-            .as_ref()
-            .is_none_or(|previous| previous.runtime_generation != receipt.runtime_generation)
-        {
-            next.coverage_start = receipt.covered_from;
-        }
+        next.coverage_start = funding_rules::coverage_start(
+            next.current
+                .as_ref()
+                .map(|previous| previous.runtime_generation),
+            receipt.runtime_generation,
+            next.coverage_start,
+            receipt.covered_from,
+        );
         next.current = Some(receipt.clone());
         next.windows.push(RetainedWindow {
             window: receipt,
@@ -112,33 +114,46 @@ fn unresolved(state: &SandboxBillingState) -> Option<String> {
         .then(|| "purged Sandbox has unresolved funding or retained evidence".into())
 }
 
-// formal: blocked — Legacy persisted state, quote and predecessor identities and String/Option projections must match before replay | missing_recovery_rejects_local_identity_and_predecessor_conflicts_before_lookup
+// formal: core — Project the exact durable pending request, quote and predecessor identity into the proved missing-recovery qualification | funding_rules::pending_authority
 fn checked_pending(state: &SandboxBillingState) -> Result<Option<&ReserveRequest>, FundingError> {
     let Some(request) = &state.pending else {
         return Ok(None);
     };
-    let predecessor = state.current.as_ref();
-    if request.owner_id != state.owner_id
-        || request.sandbox_id != state.sandbox_id
-        || request.runtime_generation != state.runtime_generation
-        || request.operation_id != state.operation_id
-        || request.request_id.is_empty()
-        || request.operation_id.is_empty()
-        || request.quote_id.is_empty()
-        || request.previous_window_id.as_deref()
-            != predecessor.map(|window| window.window_id.as_str())
-        || predecessor.is_some_and(|window| {
-            window.owner_id != state.owner_id
-                || window.sandbox_id != state.sandbox_id
-                || window.runtime_generation > state.runtime_generation
-                || window.request_id == request.request_id
-        })
-        || state.quote.as_ref().is_none_or(|quote| {
-            quote.quote_id != request.quote_id
-                || quote.owner_id != state.owner_id
-                || quote.sandbox_id != state.sandbox_id
-        })
-    {
+    if !funding_rules::pending_authority(
+        funding_rules::PendingIdentity {
+            owner: &request.owner_id,
+            sandbox: &request.sandbox_id,
+            generation: request.runtime_generation,
+            operation: &request.operation_id,
+            request: &request.request_id,
+            quote: &request.quote_id,
+            previous: request.previous_window_id.as_deref(),
+        },
+        funding_rules::PendingAuthority {
+            owner: &state.owner_id,
+            sandbox: &state.sandbox_id,
+            generation: state.runtime_generation,
+            operation: &state.operation_id,
+            predecessor: state
+                .current
+                .as_ref()
+                .map(|window| funding_rules::PredecessorIdentity {
+                    owner: &window.owner_id,
+                    sandbox: &window.sandbox_id,
+                    generation: window.runtime_generation,
+                    request: &window.request_id,
+                    window: &window.window_id,
+                }),
+            quote: state
+                .quote
+                .as_ref()
+                .map(|quote| funding_rules::QuoteIdentity {
+                    owner: &quote.owner_id,
+                    sandbox: &quote.sandbox_id,
+                    quote: &quote.quote_id,
+                }),
+        },
+    ) {
         return Err(FundingError::Invalid(
             "pending funding identity differs from retained state".into(),
         ));

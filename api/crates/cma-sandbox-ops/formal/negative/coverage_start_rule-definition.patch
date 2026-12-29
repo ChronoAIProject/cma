@@ -1,0 +1,7 @@
+--- a/src/funding_rules_spec.rs
++++ b/src/funding_rules_spec.rs
+@@ -138,3 +138,3 @@
+ pub open spec fn coverage_start_rule(previous_generation: Option<u64>, generation: u64, existing_start: u64, receipt_start: u64, result: u64) -> bool {
+-    (previous_generation == Some(generation) && result == existing_start)
++    (previous_generation == Some(generation) && (result == existing_start || result == receipt_start))
+         || (previous_generation != Some(generation) && result == receipt_start)

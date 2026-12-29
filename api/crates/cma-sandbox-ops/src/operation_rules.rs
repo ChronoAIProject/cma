@@ -180,3 +180,137 @@ pub fn retire_binding_hold(
 ) -> bool {
     held_revision <= current_revision && exact_owner && handles && volumes && storage && claims
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct Custody<'a> {
+    pub operation: &'a str,
+    pub fence: u64,
+    pub originating_fence: u64,
+    pub owner_member: &'a str,
+    pub deadline_ms: i64,
+    pub lease_until_ms: i64,
+}
+
+// Rule — Retained turn custody is unchanged only for the same operation, kind, phase, fences, holder and deadline, allowing lease renewal in the forward direction only.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures turn_custody_rule(observed, current, same_kind_phase, result)))]
+pub fn turn_custody(
+    observed: Option<Custody<'_>>,
+    current: Option<Custody<'_>>,
+    same_kind_phase: bool,
+) -> bool {
+    match (observed, current) {
+        (None, None) => true,
+        (Some(observed), Some(current)) => {
+            same_kind_phase
+                && current.operation == observed.operation
+                && current.fence == observed.fence
+                && current.originating_fence == observed.originating_fence
+                && current.owner_member == observed.owner_member
+                && current.deadline_ms == observed.deadline_ms
+                && current.lease_until_ms >= observed.lease_until_ms
+        }
+        _ => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct DispatchIdentity<'a> {
+    pub origin: &'a str,
+    pub text: &'a str,
+    pub digest: &'a str,
+    pub attempt: u32,
+    pub recovery_generation: u32,
+    pub dispatch_generation: u64,
+    pub fence_sequence: u64,
+    pub turn_sequence: Option<u64>,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum FirstDispatch<'a> {
+    Absent,
+    Removed,
+    New {
+        ready: bool,
+        no_active_turns: bool,
+        queued: bool,
+        validated: bool,
+        identity: DispatchIdentity<'a>,
+    },
+    Existing {
+        observed: DispatchIdentity<'a>,
+        current: DispatchIdentity<'a>,
+    },
+}
+
+// Rule — An existing first dispatch retains the exact immutable prompt and attempt identity. A newly queued first prompt is allowed only on two Ready, idle observations, with every dispatch fence and generation still unissued.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures first_dispatch_rule(change, result)))]
+pub fn first_dispatch(change: FirstDispatch<'_>) -> bool {
+    match change {
+        FirstDispatch::Absent => true,
+        FirstDispatch::Removed => false,
+        FirstDispatch::New {
+            ready,
+            no_active_turns,
+            queued,
+            validated,
+            identity,
+        } => {
+            ready
+                && no_active_turns
+                && queued
+                && identity.attempt == 0
+                && identity.recovery_generation == 0
+                && identity.dispatch_generation == 0
+                && identity.fence_sequence == 0
+                && identity.turn_sequence.is_none()
+                && validated
+        }
+        FirstDispatch::Existing { observed, current } => {
+            current.origin == observed.origin
+                && current.text == observed.text
+                && current.digest == observed.digest
+                && current.attempt == observed.attempt
+                && current.recovery_generation == observed.recovery_generation
+                && current.dispatch_generation == observed.dispatch_generation
+                && current.fence_sequence == observed.fence_sequence
+                && current.turn_sequence == observed.turn_sequence
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct RecoveryIdentity<'a> {
+    pub agent: &'a str,
+    pub owner: &'a str,
+    pub created_at: &'a str,
+    pub revision: u64,
+    pub last_seq: u64,
+    pub conversation: Option<&'a str>,
+    pub runtime_generation: Option<u64>,
+    pub active_turn: Option<u64>,
+    pub operation_fence: u64,
+}
+
+// Rule — A recovery publication requires the same Agent, owner, birth identity, prompt/receiver generation, active turn and work fence, with no regression of durable revisions or sequence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures recovery_identity_rule(observed, current, same_settings, result)))]
+pub fn recovery_identity(
+    observed: RecoveryIdentity<'_>,
+    current: RecoveryIdentity<'_>,
+    same_settings: bool,
+) -> bool {
+    let conversation_matches = match (observed.conversation, current.conversation) {
+        (None, None) => true,
+        (Some(observed), Some(current)) => observed == current,
+        _ => false,
+    };
+    current.agent == observed.agent
+        && current.owner == observed.owner
+        && current.created_at == observed.created_at
+        && current.revision >= observed.revision
+        && current.last_seq >= observed.last_seq
+        && conversation_matches
+        && current.runtime_generation == observed.runtime_generation
+        && current.active_turn == observed.active_turn
+        && current.operation_fence == observed.operation_fence
+        && same_settings
+}
