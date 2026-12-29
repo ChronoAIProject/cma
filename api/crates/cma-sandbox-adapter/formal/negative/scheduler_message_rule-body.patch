@@ -1,7 +1,10 @@
 --- a/src/scheduling.rs
 +++ b/src/scheduling.rs
-@@ -13,3 +13,3 @@
+@@ -13,2 +13,7 @@
  pub fn classes(message: &str) -> Vec<&'static str> {
--    let chars = read_chars(message);
-+    let chars = read_chars("");
-     let summary = summary_spans(&chars);
++    if message.is_empty() {
++        let mut labels = Vec::new();
++        labels.push("cpu");
++        return labels;
++    }
+     let chars = read_chars(message);

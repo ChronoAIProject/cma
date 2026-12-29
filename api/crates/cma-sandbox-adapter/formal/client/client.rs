@@ -214,8 +214,11 @@ pub fn check_scheduler_trim_left(chars: &[char]) {
 pub fn check_scheduler_trim_right(chars: &[char]) {
     use cma_sandbox_adapter::{check_trim_right, trim_right_rule};
     let index = check_trim_right(chars, 0, chars.len());
-    assert(index <= chars.len()); // checks trim_right_rule with check_scheduler_trim_right in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
+    assert(index <= chars.len());
     assert(trim_right_rule(chars@, 0, chars.len() as int, index as int));
+    let trailing = ['x', ' '];
+    let end = check_trim_right(&trailing, 0, trailing.len());
+    assert(end == 1); // checks trim_right_rule with check_scheduler_trim_right in scheduler_summary_keeps_first_seen_classes_and_ignores_preemption
 }
 
 pub fn check_scheduler_digit_end(chars: &[char]) {
