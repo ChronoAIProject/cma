@@ -124,7 +124,7 @@ pub fn network_prefix(address: u128) -> u128 {
     let network = address & 0xffffffffffffffff0000000000000000u128;
     #[cfg(verus_keep_ghost)]
     proof! {
-        assert(network == (address >> 64) << 64) by (bit_vector)
+        assert(network == (address / 0x10000000000000000u128) * 0x10000000000000000u128) by (bit_vector)
             requires network == address & 0xffffffffffffffff0000000000000000u128;
     }
     network
