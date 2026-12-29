@@ -384,16 +384,13 @@ async fn phase_b_at_the_wall_deadline_keeps_custody_loss_ahead_of_rollback() {
     ] {
         let lost = matches!(error, Some(PhaseBError::CustodyLost));
         let wall_clock = AtomicI64::new(99);
+        let clock = || wall_clock.fetch_add(1, Ordering::Relaxed);
         let execution = Execution {
             error,
             expected_rollback_cause: (!lost).then_some(RollbackCause::Deadline),
             ..Execution::default()
         };
-        let dispatcher = SandboxOperationDispatcher::new(
-            &execution,
-            &|| wall_clock.fetch_add(1, Ordering::Relaxed),
-            &execution,
-        );
+        let dispatcher = SandboxOperationDispatcher::new(&execution, &clock, &execution);
         let (expected, steps): (_, &[_]) = if lost {
             (Outcome::Superseded, &["revive"])
         } else {
