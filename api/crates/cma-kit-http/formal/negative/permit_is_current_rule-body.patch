@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -393,7 +393,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permit_is_current_rule(sampled, current, result)))]
+ pub fn permit_is_current(sampled: u32, current: u32) -> bool {
+-    sampled == current
++    sampled >= current
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

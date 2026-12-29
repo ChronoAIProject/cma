@@ -98,12 +98,16 @@ fn jittered(age: Duration, accepted: u64) -> Duration {
 
 // formal: blocked — Identify the three connection errors which bypass accept backoff. The io::ErrorKind mapping is open. | serving::tests::http1_keep_alive_connections_close_after_their_age_and_new_ones_are_admitted
 fn connection_error(error: &std::io::Error) -> bool {
-    matches!(
-        error.kind(),
-        std::io::ErrorKind::ConnectionRefused
-            | std::io::ErrorKind::ConnectionAborted
-            | std::io::ErrorKind::ConnectionReset
-    )
+    use crate::rules::AcceptFailure;
+    use std::io::ErrorKind;
+
+    let failure = match error.kind() {
+        ErrorKind::ConnectionRefused => AcceptFailure::Refused,
+        ErrorKind::ConnectionAborted => AcceptFailure::Aborted,
+        ErrorKind::ConnectionReset => AcceptFailure::Reset,
+        _ => AcceptFailure::Other,
+    };
+    crate::rules::retry_accept_now(failure)
 }
 
 #[cfg(test)]

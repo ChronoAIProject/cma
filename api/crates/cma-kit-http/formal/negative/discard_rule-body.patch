@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -298,7 +298,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures discard_rule(old_balance, result)))]
+ pub fn discard_plan(old_balance: u32) -> (u64, u32) {
+-    (u64::from(old_balance), 0)
++    (0, old_balance)
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_verify)]

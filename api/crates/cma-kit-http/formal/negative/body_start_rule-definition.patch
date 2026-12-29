@@ -1,0 +1,18 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -260,11 +260,7 @@
+ }
+
+ pub open spec fn body_start_rule(length: Option<u64>, max: usize, reserve: bool, result: Option<usize>) -> bool {
+-    match result {
+-        None => length is Some && length->Some_0 as int > max as int,
+-        Some(bytes) => declared_length_rule(length, max as u64, true)
+-            && bytes as int == if reserve && length is Some { length->Some_0 as int } else { 0 },
+-    }
+-}
+-
+-}
++    true
++}
++
++}

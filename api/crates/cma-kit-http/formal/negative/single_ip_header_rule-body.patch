@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -343,7 +343,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures single_ip_header_rule(single, length, trimmed, result)))]
+ pub fn single_ip_header(single: bool, length: usize, trimmed: usize) -> bool {
+-    single && length > 0 && length == trimmed
++    length > 0 && length == trimmed
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures proxy_selection_rule(upstream, adjacent, reported, result)))]

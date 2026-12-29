@@ -1,0 +1,16 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -205,12 +205,5 @@
+     history: u32,
+     result: LeaseObservation,
+ ) -> bool {
+-    let first = 90 * 1_000_000_000int;
+-    let second = 2 * first;
+-    let incremented = if arrivals == u32::MAX { arrivals } else { (arrivals + 1) as u32 };
+-    &&& result.rotate == (age_nanos as int >= first)
+-    &&& result.discard == (expires is Some)
+-    &&& ((age_nanos as int) < first ==> result.history == history && result.arrivals == incremented)
+-    &&& (first <= (age_nanos as int) < second ==> result.history == arrivals && result.arrivals == 1)
+-    &&& (second <= age_nanos as int ==> result.history == 0 && result.arrivals == 1)
++    true
+ }

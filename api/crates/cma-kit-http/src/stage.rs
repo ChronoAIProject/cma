@@ -131,8 +131,9 @@ impl<const CLASSES: usize> Drop for Registration<CLASSES> {
             .callers
             .get_mut(&self.caller)
             .expect("stage owns its caller entry");
+        let keep_caller = crate::rules::keep_caller(classes, self.class);
         classes[self.class] = false;
-        if classes.iter().all(|value| !value) {
+        if !keep_caller {
             held.callers.remove(&self.caller);
         }
         held.targets.remove(&(self.target, self.class));

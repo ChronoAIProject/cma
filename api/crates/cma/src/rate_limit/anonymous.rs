@@ -17,7 +17,7 @@ impl AnonymousPublicBudget {
 
     pub(super) async fn admit(&self) -> Result<SemaphorePermit<'_>, Refusal> {
         self.0
-            .admit(async {
+            .acquire(async {
                 let Some(mut drain) = layer1_public::request_custody::drain() else {
                     return std::future::pending().await;
                 };

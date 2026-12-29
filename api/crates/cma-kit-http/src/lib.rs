@@ -1,5 +1,7 @@
 //! HTTP transport, address checks and request budgets.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 pub mod address;
 pub mod anonymous;
 pub mod client_network;

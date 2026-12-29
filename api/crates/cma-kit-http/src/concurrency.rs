@@ -30,7 +30,7 @@ pub async fn acquire<T>(
             Ok(_) = settings.wait_for(|(_, current)| effective(current) != limit) => continue,
             permit = semaphore.clone().acquire_many_owned(required) => permit.ok()?,
         };
-        if effective(&settings.borrow().1) == limit {
+        if crate::rules::permit_is_current(limit, effective(&settings.borrow().1)) {
             return permit.split(1);
         }
     }

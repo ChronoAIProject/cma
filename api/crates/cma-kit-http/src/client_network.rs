@@ -1,6 +1,7 @@
 //! Derive the network budget key from the peer and trusted forwarding headers.
 
 use crate::address::ipv4_mapped as canonical_ip;
+use crate::rules;
 use axum::{
     extract::{ConnectInfo, Request},
     http::HeaderMap,
@@ -11,13 +12,13 @@ use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 // formal: blocked — Forwarded headers are authoritative only through a trusted peer. The CIDR and header decisions are open. | forwarded_peer_precedence_and_network_prefix
 pub fn resolve_client(
     request: &Request,
-    trusted: &[IpNet],
+    trusted_peers: &[IpNet],
     forwarded_hops: usize,
     cloudflare: &[IpNet],
 ) -> Option<IpAddr> {
     let peer = request.extensions().get::<ConnectInfo<SocketAddr>>()?;
     let peer_ip = canonical_ip(peer.0.ip());
-    let forwarded = trusted
+    let forwarded = trusted_peers
         .iter()
         .any(|network| network.contains(&peer_ip))
         .then(|| forwarded_client(request.headers(), forwarded_hops, cloudflare))
@@ -50,15 +51,12 @@ fn forwarded_client(
     let index = crate::rules::forwarded_index(tokens.len(), forwarded_hops)?;
     let upstream = tokens[index].parse::<IpAddr>().ok().map(canonical_ip)?;
 
-    if !cloudflare.iter().any(|network| network.contains(&upstream)) {
-        return Some(upstream);
-    }
-
-    // Cloudflare Workers can alter the connecting-client value, while Pseudo
-    // IPv4 overwrite mode carries the real address in CF-Connecting-IPv6. Keep
-    // the authenticated edge as the key in either case instead of treating the
-    // rewritten value as visitor authority.
-    if headers.contains_key("cf-worker") || headers.contains_key("cf-connecting-ipv6") {
+    // A rewritten address is not authority for the visitor budget.
+    if !rules::check_adjacent_visitor(
+        cloudflare.iter().any(|network| network.contains(&upstream)),
+        headers.contains_key("cf-worker"),
+        headers.contains_key("cf-connecting-ipv6"),
+    ) {
         return Some(upstream);
     }
 
@@ -67,29 +65,21 @@ fn forwarded_client(
         .and_then(|index| tokens[index].parse::<IpAddr>().ok())
         .map(canonical_ip);
     let connecting = single_ip_header(headers, "cf-connecting-ip");
-    Some(match (visitor, connecting) {
-        (Some(visitor), Some(connecting))
-            if visitor == connecting && !is_cloudflare_pseudo_ipv4(visitor) =>
-        {
-            visitor
-        }
-        _ => upstream,
-    })
-}
-
-// formal: core — Test the first octet after mapped address conversion. | rules::pseudo_v4
-fn is_cloudflare_pseudo_ipv4(ip: IpAddr) -> bool {
-    matches!(canonical_ip(ip), IpAddr::V4(ip) if crate::rules::pseudo_v4(ip.octets()[0]))
+    Some(
+        rules::cloudflare_client(
+            upstream.into(),
+            visitor.map(Into::into),
+            connecting.map(Into::into),
+        )
+        .into(),
+    )
 }
 
 // formal: blocked — Require a single unpadded parseable IP header. Header and parser contracts remain open. | forwarded_peer_precedence_and_network_prefix
 fn single_ip_header(headers: &HeaderMap, name: &'static str) -> Option<IpAddr> {
     let mut values = headers.get_all(name).iter();
     let value = values.next()?.to_str().ok()?;
-    if values.next().is_some() {
-        return None;
-    }
-    if value.is_empty() || value != value.trim() {
+    if !rules::single_ip_header(values.next().is_none(), value.len(), value.trim().len()) {
         return None;
     }
     value.parse::<IpAddr>().ok().map(canonical_ip)

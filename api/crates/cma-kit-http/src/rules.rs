@@ -177,3 +177,280 @@ pub fn earlier_request_timeout(request: Option<u128>, caller: Option<u128>) -> b
         _ => false,
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub enum Address {
+    V4(u32),
+    V6(u128),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures mapped_address_rule(address, result)))]
+pub fn mapped_address(address: u128) -> Option<u32> {
+    if !is_mapped(address) {
+        return None;
+    }
+    let low = address as u32;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(low as u128 == address % 0x100000000u128) by (bit_vector)
+            requires low == address as u32;
+    }
+    Some(low)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_v4_address_rule(address, result)))]
+pub fn public_v4_address(address: u32) -> bool {
+    let a = (address >> 24) as u8;
+    let b = (address >> 16) as u8;
+    let c = (address >> 8) as u8;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(a as u32 == address / 0x1000000u32) by (bit_vector)
+            requires a == (address >> 24) as u8;
+        assert(b as u32 == (address / 0x10000u32) % 256u32) by (bit_vector)
+            requires b == (address >> 16) as u8;
+        assert(c as u32 == (address / 0x100u32) % 256u32) by (bit_vector)
+            requires c == (address >> 8) as u8;
+    }
+    public_v4(a, b, c)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures public_address_rule(address, result)))]
+pub fn public_address(address: Address) -> bool {
+    match address {
+        Address::V4(address) => public_v4_address(address),
+        Address::V6(address) => match mapped_address(address) {
+            Some(address) => public_v4_address(address),
+            None => {
+                let first = (address >> 112) as u16;
+                let second = (address >> 96) as u16;
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(first as u128 == address / 0x10000000000000000000000000000u128) by (bit_vector)
+                        requires first == (address >> 112) as u16;
+                    assert(second as u128 == (address / 0x1000000000000000000000000u128) % 65536u128) by (bit_vector)
+                        requires second == (address >> 96) as u16;
+                }
+                public_native_v6(first, second)
+            }
+        },
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TargetHost {
+    Domain,
+    Literal(Address),
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures keep_target_rule(https, host, user, password, fragment, result)))]
+pub fn keep_target(
+    https: bool,
+    host: Option<TargetHost>,
+    user: bool,
+    password: bool,
+    fragment: bool,
+) -> bool {
+    if !https_target(https, host.is_some(), user, password, fragment) {
+        return false;
+    }
+    match host {
+        Some(TargetHost::Domain) => true,
+        Some(TargetHost::Literal(address)) => public_address(address),
+        None => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum LeaseRefusal {
+    Limited(u64),
+    Unavailable,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures charge_rule(response, result)))]
+pub fn charge_outcome(response: Option<Option<u64>>) -> Result<(), LeaseRefusal> {
+    match response {
+        Some(None) => Ok(()),
+        Some(Some(wait)) => Err(LeaseRefusal::Limited(wait)),
+        None => Err(LeaseRefusal::Unavailable),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures fallback_rule(tokens, outcome, result)))]
+pub fn retry_limited_batch(tokens: u32, outcome: &Result<(), LeaseRefusal>) -> bool {
+    tokens > 1 && matches!(outcome, Err(LeaseRefusal::Limited(_)))
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures spend_rule(remaining, result)))]
+pub fn spend_credit(remaining: u32) -> Option<u32> {
+    remaining.checked_sub(1)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    requires positive_charge(tokens),
+    ensures refill_rule(tokens, result)
+))]
+pub fn confirmed_balance(tokens: u32) -> u32 {
+    tokens - 1
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures discard_rule(old_balance, result)))]
+pub fn discard_plan(old_balance: u32) -> (u64, u32) {
+    (u64::from(old_balance), 0)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct LeaseObservation {
+    pub rotate: bool,
+    pub history: u32,
+    pub arrivals: u32,
+    pub discard: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures lease_observation_rule(age_nanos, expires, arrivals, history, result)))]
+pub fn lease_observation(
+    age_nanos: u128,
+    expires: Option<u128>,
+    arrivals: u32,
+    history: u32,
+) -> LeaseObservation {
+    let rotate = age_nanos >= 90_000_000_000;
+    let history = if !rotate {
+        history
+    } else if age_nanos < 180_000_000_000 {
+        arrivals
+    } else {
+        0
+    };
+    LeaseObservation {
+        rotate,
+        history,
+        arrivals: if rotate {
+            1
+        } else {
+            arrivals.saturating_add(1)
+        },
+        discard: expires.is_some(),
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures corroboration_rule(edge, worker, ipv6_override, result)))]
+pub fn check_adjacent_visitor(edge: bool, worker: bool, ipv6_override: bool) -> bool {
+    edge && !worker && !ipv6_override
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures single_ip_header_rule(single, length, trimmed, result)))]
+pub fn single_ip_header(single: bool, length: usize, trimmed: usize) -> bool {
+    single && length > 0 && length == trimmed
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures proxy_selection_rule(upstream, adjacent, reported, result)))]
+pub fn cloudflare_client(
+    upstream: Address,
+    adjacent: Option<Address>,
+    reported: Option<Address>,
+) -> Address {
+    match (adjacent, reported) {
+        (Some(Address::V4(visitor)), Some(Address::V4(header))) => {
+            let first = (visitor >> 24) as u8;
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(first as u32 == visitor / 0x1000000u32) by (bit_vector)
+                    requires first == (visitor >> 24) as u8;
+            }
+            if visitor == header && !pseudo_v4(first) {
+                Address::V4(visitor)
+            } else {
+                upstream
+            }
+        }
+        (Some(Address::V6(visitor)), Some(Address::V6(header))) if visitor == header => {
+            Address::V6(visitor)
+        }
+        _ => upstream,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures keep_caller_rule(classes@, released, result)))]
+pub fn keep_caller(classes: &[bool], released: usize) -> bool {
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= classes.len(),
+            forall |prior: int| 0 <= prior < index ==> prior == released || !#[trigger] classes@[prior],
+        decreases classes.len() - index,
+    ))]
+    while index < classes.len() {
+        if index != released && classes[index] {
+            return true;
+        }
+        index += 1;
+    }
+    false
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures permit_is_current_rule(sampled, current, result)))]
+pub fn permit_is_current(sampled: u32, current: u32) -> bool {
+    sampled == current
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum RetentionMode {
+    Stream,
+    Release,
+    LastByteOwner,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retention_rule(enabled, empty, result)))]
+pub fn retention_mode(enabled: bool, empty: bool) -> RetentionMode {
+    if !enabled {
+        RetentionMode::Stream
+    } else if empty {
+        RetentionMode::Release
+    } else {
+        RetentionMode::LastByteOwner
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum AcceptFailure {
+    Refused,
+    Aborted,
+    Reset,
+    Other,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures accept_retry_rule(error, result)))]
+pub fn retry_accept_now(error: AcceptFailure) -> bool {
+    match error {
+        AcceptFailure::Refused | AcceptFailure::Aborted | AcceptFailure::Reset => true,
+        AcceptFailure::Other => false,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures body_append_rule(old(body)@, chunk@, max, final(body)@, result)))]
+pub fn append_chunk(body: &mut Vec<u8>, chunk: &[u8], max: usize) -> bool {
+    if !chunk_fits(body.len(), chunk.len(), max) {
+        return false;
+    }
+    body.extend_from_slice(chunk);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(body@.len() == old(body)@.len() + chunk@.len());
+        assert(body@ =~= old(body)@ + chunk@);
+    }
+    true
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures body_start_rule(length, max, reserve, result)))]
+pub fn body_start(length: Option<u64>, max: usize, reserve: bool) -> Option<usize> {
+    if !declared_length_fits(length, max as u64) {
+        return None;
+    }
+    match length {
+        Some(length) if reserve => Some(length as usize),
+        _ => Some(0),
+    }
+}
