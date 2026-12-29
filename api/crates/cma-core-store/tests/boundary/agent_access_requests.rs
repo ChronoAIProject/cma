@@ -446,7 +446,7 @@ fn notification_payload_retains_its_message_key_and_dispatch() {
     );
     assert_eq!(
         record.notification_command().unwrap(),
-        AgentCommand::message(text.into()),
+        AgentCommand::message(text),
     );
 
     record.progress.notification_intent = Some(AgentAccessNotificationIntent {
@@ -462,7 +462,7 @@ fn notification_payload_retains_its_message_key_and_dispatch() {
     assert_eq!(
         record.notification_command().unwrap(),
         AgentCommand::Steer {
-            input: AgentInput::text(text.into())
+            input: AgentInput::text(text)
         },
     );
     record
