@@ -18,67 +18,11 @@ mod agent_startup_access_tool;
 pub use agent_startup_access_tool::AgentStartupAccessTool;
 
 /// A runtime mutation paired with the caller's monotonic lifecycle authority.
-///
-/// The fence is transport authority, not part of the immutable request digest.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FencedRequest<T> {
-    pub authority_fence: u64,
-    pub request: T,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provenance: Option<v4::MutationProvenance>,
-    /// Transport-only consent tool material for numbered Agent Open and Restart.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub startup_access_tool: Option<AgentStartupAccessTool>,
-}
+pub type FencedRequest<T> =
+    cma_runtime_wire::fenced::FencedRequest<T, v4::MutationProvenance, AgentStartupAccessTool>;
 
-impl<T> FencedRequest<T> {
-    pub fn new(authority_fence: u64, request: T) -> Self {
-        Self {
-            authority_fence,
-            request,
-            provenance: None,
-            startup_access_tool: None,
-        }
-    }
-
-    pub fn new_v4(authority_fence: u64, request: T, provenance: v4::MutationProvenance) -> Self {
-        Self {
-            authority_fence,
-            request,
-            provenance: Some(provenance),
-            startup_access_tool: None,
-        }
-    }
-}
-
-/// A mutation receipt acknowledging the exact authority fence that executed it.
-///
-/// Layer 4 stores only the inner receipt, allowing an exact replay at a newer
-/// fence to acknowledge that newer authority without changing operation identity.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FencedReceipt<T> {
-    pub authority_fence: u64,
-    pub receipt: T,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub runtime_status: Option<crate::RuntimeStatus>,
-}
-
-impl<T> FencedReceipt<T> {
-    pub fn new(authority_fence: u64, receipt: T) -> Self {
-        Self {
-            authority_fence,
-            receipt,
-            runtime_status: None,
-        }
-    }
-
-    pub fn with_runtime_status(mut self, status: crate::RuntimeStatus) -> Self {
-        self.runtime_status = Some(status);
-        self
-    }
-}
+/// A receipt acknowledging the authority that executed the mutation.
+pub type FencedReceipt<T> = cma_runtime_wire::fenced::FencedReceipt<T, crate::RuntimeStatus>;
 
 /// Resource observations and control commands accepted by the runtime.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
+
 use sha2::{Digest, Sha256};
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 
 use crate::CommandReceipt;
 use crate::{
@@ -8,12 +11,20 @@ use crate::{
 };
 
 /// How a workspace root is created.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(
+    not(verus_keep_ghost),
+    serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)
+)]
 pub enum WorkspaceSource {
     RepositorySnapshot {
         url: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            not(verus_keep_ghost),
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
         reference: Option<String>,
     },
     PublicRepositorySnapshot {
@@ -22,7 +33,10 @@ pub enum WorkspaceSource {
     },
     Clone {
         url: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(
+            not(verus_keep_ghost),
+            serde(default, skip_serializing_if = "Option::is_none")
+        )]
         reference: Option<String>,
     },
     Init,
@@ -58,8 +72,9 @@ pub fn public_repository_archive_url(repository: &str, commit: &str) -> Option<u
 }
 
 /// Prepare one named directory directly below the sandbox home.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct WorkspaceRequest {
     pub operation_id: String,
     pub request_sha256: String,
@@ -67,7 +82,10 @@ pub struct WorkspaceRequest {
     pub name: String,
     pub source: WorkspaceSource,
     pub clone_depth: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub repository_connection_id: Option<String>,
 }
 
@@ -258,13 +276,14 @@ impl WorkspaceSetupRequest {
 }
 
 /// Proof that every setup command completed.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct SetupReceipt {
     pub operation_id: String,
     pub request_sha256: String,
     pub workspace_id: String,
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub commands: Vec<CommandReceipt>,
 }
 

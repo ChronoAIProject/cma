@@ -1,4 +1,7 @@
 use cma_operation_runner::workspace::*;
+use cma_operation_runner::workspace::runtime::{classify_runtime_initialization, RuntimeReply};
+use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
+use cma_runtime_wire::wire::v4::{InitializeWorkspacePayload, InitializeWorkspaceReceipt};
 
 verus! {
 
@@ -12,6 +15,22 @@ pub fn check_initialization_outcome(expected: Initialization<'_>) {
     assert(discard is Discarded);
     let stale = classify_initialization(expected, Reply::Stale);
     assert(stale is Stale);
+}
+
+pub fn check_runtime_evidence_fence(
+    request: InitializeWorkspacePayload, receipt: InitializeWorkspaceReceipt,
+) {
+    let request = FencedRequest::<_, (), ()> {
+        authority_fence: 9, request, provenance: None, startup_access_tool: None,
+    };
+    let stale = FencedReceipt::<_, ()> {
+        authority_fence: 8, receipt, runtime_status: None,
+    };
+    let result = classify_runtime_initialization(
+        request.request_identity(), "workspace-2", "checkout", "/home/cma/checkout",
+        RuntimeReply::Receipt(stale.reply_evidence()),
+    );
+    assert(result is InvalidReceipt); // checks runtime_initialization_result with check_runtime_evidence_fence in outcome_cases::initialization_runtime_evidence_uses_the_received_envelope
 }
 
 pub fn check_initialization_publication() {

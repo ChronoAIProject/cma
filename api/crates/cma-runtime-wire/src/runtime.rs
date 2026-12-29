@@ -1,6 +1,9 @@
 use crate::GithubRepositoryScope;
 use serde::{Deserialize, Serialize};
+
 use std::collections::BTreeMap;
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
 pub const DEFAULT_HOME_DIRECTORY: &str = "/home/cma";
 pub const DEFAULT_SUPERVISOR_PROGRAM: &str = "/usr/local/bin/layer4-runtime";
 pub const DEFAULT_COMMAND_TIMEOUT_SECONDS: u64 = 600;
@@ -15,8 +18,10 @@ pub struct RuntimeImage {
     pub labels: BTreeMap<String, String>,
 }
 /// Non-secret proof that one command completed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct CommandReceipt {
     pub index: u32,
     pub exit_code: i32,

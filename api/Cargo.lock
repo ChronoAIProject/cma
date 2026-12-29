@@ -629,6 +629,7 @@ name = "cma-operation-runner"
 version = "0.1.0"
 dependencies = [
  "cma-operation",
+ "cma-runtime-wire",
 ]
 
 [[package]]

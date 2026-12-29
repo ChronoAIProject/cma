@@ -1,5 +1,7 @@
 //! Shared runtime supervisor wire contracts.
 
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
 pub use agent_client_protocol_schema::v1::SessionId as ConversationId;
 
 pub mod agent_sandbox {
@@ -28,6 +30,7 @@ pub mod browser_control;
 pub mod capabilities;
 pub mod checkpoint;
 pub mod conversation;
+pub mod fenced;
 pub mod github_repository_scope;
 pub mod home_snapshot_export;
 pub mod home_volume;

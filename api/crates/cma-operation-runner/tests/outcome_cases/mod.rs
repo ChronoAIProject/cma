@@ -1,6 +1,13 @@
+use cma_operation_runner::workspace::runtime::{classify_runtime_initialization, RuntimeReply};
 use cma_operation_runner::workspace::{
     self, Attempt, Command, Initialization, Outcome, Publication, Receipt, Reply, Source,
 };
+use cma_runtime_wire::fenced::{FencedReceipt, FencedRequest};
+use cma_runtime_wire::wire::v4::{
+    CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceReceipt, PublishedWorkspace,
+    WorkspacePlan,
+};
+use cma_runtime_wire::{CommandReceipt, WorkspaceSource};
 
 const ATTEMPT: Attempt<'static> = Attempt {
     operation_id: "operation-9",
@@ -31,6 +38,70 @@ const RECEIPT: Receipt<'static> = Receipt {
     source_commit: None,
     commands: &[],
 };
+
+#[test]
+fn initialization_runtime_evidence_uses_the_received_envelope() {
+    let request = FencedRequest::<_, (), ()>::new(
+        9,
+        InitializeWorkspacePayload {
+            rt_op_id: "operation-9".into(),
+            workspace: WorkspacePlan {
+                workspace_id: "workspace-2".into(),
+                name: "checkout".into(),
+                source: WorkspaceSource::PublicRepositorySnapshot {
+                    url: "https://github.com/example/repository".into(),
+                    commit: COMMIT_40.into(),
+                },
+                clone_depth: 1,
+                repository_connection_id: None,
+            },
+            setup: CommandPlan {
+                commands: vec!["echo first".into(), "echo second".into()],
+                timeout_seconds: 10,
+                total_timeout_seconds: 20,
+                output_limit_bytes: 1024,
+            },
+        },
+    );
+    let mut reply = FencedReceipt::<_, ()>::new(
+        8,
+        InitializeWorkspaceReceipt {
+            rt_op_id: "operation-9".into(),
+            workspace: PublishedWorkspace {
+                workspace_id: "workspace-2".into(),
+                name: "checkout".into(),
+                path: "/home/cma/checkout".into(),
+                resolved_commit: COMMIT_40.into(),
+                source_commit: Some(COMMIT_40.into()),
+            },
+            setup_commands: (0..2)
+                .map(|index| CommandReceipt {
+                    index,
+                    exit_code: 0,
+                    stdout_sha256: COMMIT_64.into(),
+                    stderr_sha256: UPPER_64.into(),
+                })
+                .collect(),
+        },
+    );
+    let classify = |reply: &FencedReceipt<InitializeWorkspaceReceipt, ()>| {
+        classify_runtime_initialization(
+            request.request_identity(),
+            "workspace-2",
+            "checkout",
+            "/home/cma/checkout",
+            RuntimeReply::Receipt(reply.reply_evidence()),
+        )
+    };
+    assert_eq!(classify(&reply), Outcome::InvalidReceipt);
+    reply.authority_fence = 9;
+    assert_eq!(classify(&reply), Outcome::Complete);
+    reply.receipt.setup_commands.swap(0, 1);
+    assert_eq!(classify(&reply), Outcome::InvalidReceipt);
+    reply.receipt.setup_commands.swap(0, 1);
+    reply.receipt.workspace.source_commit = Some(UPPER_40.into());
+    assert_eq!(classify(&reply), Outcome::InvalidReceipt);
+}
 
 #[test]
 fn initialization_construction_input_preserves_the_accepted_response() {

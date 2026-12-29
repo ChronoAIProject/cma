@@ -1,0 +1,8 @@
+--- a/src/workspace/runtime_spec.rs
++++ b/src/workspace/runtime_spec.rs
+@@ -84,3 +84,4 @@
+ ) -> bool {
+-    exists|expected: Initialization<'_>, observed: Reply<'_>|
++    ||| (reply is Receipt && result is Complete)
++    ||| exists|expected: Initialization<'_>, observed: Reply<'_>|
+         runtime_request(identity, workspace_id, name, path, expected)
