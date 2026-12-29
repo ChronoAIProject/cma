@@ -13,7 +13,9 @@ use layer2_core::agent_ownership::{
 };
 use layer2_core::ids::AgentCommandId;
 use layer2_core::sandbox::agent_io::{AgentCommandStore, AgentResponseStatus};
-use layer2_core::sandbox::store::{AgentStartupReady, SandboxStoreError};
+use layer2_core::sandbox::store::{
+    AgentLogPublicationIdentity, AgentLogStore, AgentStartupReady, SandboxStoreError,
+};
 use layer2_core::sandbox::{AgentOperationDelivery, AgentOperationIntent, AgentOperationKind};
 use layer3_adapter::{AgentOpenRequest, ConversationSettingsSupport};
 use mongodb::Client;
@@ -192,7 +194,23 @@ impl ScopedAgentConnections for RefreshBeforeStartupAttachment {
             Err(SandboxStoreError::Conflict)
         ));
         assert_eq!(self.native.effects.load(Ordering::SeqCst), 0);
-        connections.attach_ready(claim, receipt).await
+        let startup = claim.startup.as_deref().expect("numbered startup claim");
+        assert!(self
+            .store
+            .read_runtime_attachment(&authority.token, Some((startup, receipt)))
+            .await
+            .expect("read exact startup attachment after admitting the refresh")
+            .is_some());
+        connections
+            .attach_ready(claim, receipt)
+            .await
+            .unwrap_or_else(|error| {
+                panic!(
+                    "verified startup attachment failed after {} native context effects: {error:?}",
+                    self.native.effects.load(Ordering::SeqCst)
+                )
+            });
+        Ok(())
     }
 }
 
@@ -200,13 +218,30 @@ async fn context_takeover(boundary: Boundary) {
     let client = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();
-    let mut fixture = Fixture::new(client.clone()).await;
+    let mut fixture = Fixture::with_segment_adoption(client.clone(), true).await;
     super::super::settings_replay_tests::install_mongo_worker(&mut fixture);
     let admitted = fixture.admit("retained-context-agent", None).await;
     fixture.run_startup(&admitted.id).await;
     let ready = fixture.stored(&admitted.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);
     let original = fixture.authority(&ready).await;
+    crate::store::skill_result_test_support::enable_segments(&fixture.harness.store, &ready).await;
+    original
+        .run(fixture.harness.store.append_agent_log_keyed(
+            &ready.id,
+            &AgentLogPublicationIdentity {
+                key: "retained-context-log-adoption".into(),
+                fingerprint: [7; 32],
+                appended_at: layer2_core::now_rfc3339(),
+            },
+            AgentLogKind::AvailableCommandsSet { commands: vec![] },
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    crate::store::skill_result_test_support::assert_format(&fixture.harness.store, &ready.id, true)
+        .await;
+    let ready = fixture.stored(&ready.id).await;
     let target = Harness::target(&ready);
     let native = Arc::new(NativeContext::default());
     let old_registry = fixture.harness.registry.clone();
@@ -245,6 +280,7 @@ async fn context_takeover(boundary: Boundary) {
         MongoSandboxStore::open(&client, fixture.database.name())
             .await
             .unwrap()
+            .with_segment_adoption_enabled(true)
             .enable_agent_ownership(WRITER.into())
             .await
             .unwrap()
