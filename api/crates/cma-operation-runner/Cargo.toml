@@ -57,18 +57,63 @@ items = [
     "claim::workspace_probe",
 ]
 
+[[package.metadata.cma.does]]
+check = "exports"
+text = "Classify Workspace initialization responses using the request, current Workspace, and decoded evidence."
+items = [
+    "workspace",
+    "workspace::Attempt",
+    "workspace::Attempt::authority_fence",
+    "workspace::Attempt::name",
+    "workspace::Attempt::operation_id",
+    "workspace::Attempt::workspace_id",
+    "workspace::Command",
+    "workspace::Command::exit_code",
+    "workspace::Command::index",
+    "workspace::Command::stderr_sha256",
+    "workspace::Command::stdout_sha256",
+    "workspace::Initialization",
+    "workspace::Initialization::command_count",
+    "workspace::Initialization::name",
+    "workspace::Initialization::path",
+    "workspace::Initialization::request",
+    "workspace::Initialization::source",
+    "workspace::Initialization::workspace_id",
+    "workspace::Outcome",
+    "workspace::Receipt",
+    "workspace::Receipt::attempt",
+    "workspace::Receipt::commands",
+    "workspace::Receipt::path",
+    "workspace::Receipt::resolved_commit",
+    "workspace::Receipt::source_commit",
+    "workspace::Reply",
+    "workspace::Reply::Discard",
+    "workspace::Reply::Discard::0",
+    "workspace::Reply::Receipt",
+    "workspace::Reply::Receipt::0",
+    "workspace::Reply::Stale",
+    "workspace::Reply::Unavailable",
+    "workspace::Source",
+    "workspace::Source::Other",
+    "workspace::Source::PublicSnapshot",
+    "workspace::Source::PublicSnapshot::commit",
+    "workspace::Source::Snapshot",
+    "workspace::Source::Snapshot::reference",
+    "workspace::classify_initialization",
+]
+
 [[package.metadata.cma.does_not]]
 check = "person"
 text = "The caller owns decoding, clocks, lease constructors, runtime effects, and transactional writes."
 
 [[package.metadata.cma.use_when]]
 check = "callers"
-text = "The in-memory and Mongo Workspace writers supply the custody facts."
+text = "The Workspace writers supply custody facts and the Workspace worker supplies reply evidence."
 crates = ["layer2-core", "cma"]
 
 [[package.metadata.cma.use_when]]
 check = "person"
-text = "Use the pre-decode result to gate inspection and the action to choose the custody constructor."
+text = "Use the probe to gate inspection, the action to choose the custody constructor, and the outcome to settle initialization."
 
 [[package.metadata.cma.do_not_use_when]]
 check = "other_callers"

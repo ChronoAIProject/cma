@@ -1,3 +1,4 @@
 function	file	decision	status	reason	predicate	client	control	category	crates	boundary	kind
 claim::probe	claim.rs	Start requires missing custody and binding on a first claim; decode requires present custody and no mismatched binding.	proved	Contract: probe_result	probe_result	check_probe	probe_result	proof	cma-operation	probe_partitions_presence	deciding
 claim::select	claim.rs	Select exactly one action: expected kind, live policy, expiry and holder determine the result.	proved	Contract: select_result	select_result	check_select	select_result	proof	cma-operation	select_partitions_incumbent_custody	deciding
+outcome::classify	outcome.rs	Only confirmed discard and valid receipt evidence settle the attempt. Preserve stale authority and invalid receipt as distinct results.	proved	Contract: outcome_result	outcome_result	check_effect_outcomes	outcome_result	proof	cma-operation	outcome_cases::partitions_effect_outcomes	deciding

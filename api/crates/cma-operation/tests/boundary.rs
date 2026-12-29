@@ -82,3 +82,5 @@ fn select_compares_the_entire_signed_clock_range() {
         Action::Transfer
     );
 }
+
+mod outcome_cases;

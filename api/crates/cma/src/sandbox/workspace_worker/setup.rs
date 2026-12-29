@@ -1,10 +1,14 @@
 use super::*;
+use cma_operation_runner::workspace::{
+    classify_initialization, Attempt, Command, Initialization, Outcome, Receipt, Reply, Source,
+};
 use layer2_core::profiles::WorkspaceLocation;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer3_adapter::wire::v4::{
     CommandPlan, InitializeWorkspacePayload, InitializeWorkspaceRequest,
     InitializeWorkspaceResponse, WorkspacePlan,
 };
+use layer3_adapter::AdapterError;
 
 impl WorkspaceWorker {
     /// Build the same immutable initialize body after an acknowledgment is lost.
@@ -90,20 +94,11 @@ impl WorkspaceWorker {
         ))
     }
 
+    // formal: blocked — Apply receipt fields through the legacy Workspace setter after classification.
     fn initialized_workspace(
         mut workspace: Workspace,
-        request: &InitializeWorkspaceRequest,
         reply: InitializeWorkspaceResponse,
     ) -> Result<Workspace, SandboxStoreError> {
-        if !validates_initialization(
-            workspace.id.as_str(),
-            &workspace.name,
-            &workspace.path,
-            request,
-            &reply,
-        ) {
-            return Err(SandboxStoreError::Conflict);
-        }
         let prepared = reply.receipt.workspace;
         if let WorkspaceSource::RepositorySnapshot { source_commit, .. }
         | WorkspaceSource::PublicRepositorySnapshot { source_commit, .. } = &mut workspace.source
@@ -116,6 +111,7 @@ impl WorkspaceWorker {
         Ok(workspace)
     }
 
+    // formal: blocked — Dispatch and settlement depend on runtime I/O and store authority.
     pub(super) async fn initialize(
         &self,
         workspace: Workspace,
@@ -198,17 +194,16 @@ impl WorkspaceWorker {
                 .fence_initialization_rollback(workspace, &lease, now)
                 .await;
         };
-        let reply = match reply {
-            Ok(reply) => reply,
-            Err(layer3_adapter::AdapterError::StaleFence { .. }) => {
-                return Err(SandboxStoreError::Conflict)
-            }
-            Err(layer3_adapter::AdapterError::InitializeWorkspaceDiscarded(proof))
-                if proof.rt_op_id == request.request.rt_op_id
-                    && proof.workspace_id == request.request.workspace.workspace_id
-                    && proof.name == request.request.workspace.name
-                    && proof.authority_fence == request.authority_fence =>
-            {
+        let outcome = initialization_outcome(
+            workspace.id.as_str(),
+            &workspace.name,
+            &workspace.path,
+            &request,
+            reply.as_ref(),
+        );
+        let initialized = match (outcome, reply) {
+            (Outcome::Stale, _) => return Err(SandboxStoreError::Conflict),
+            (Outcome::Discarded, Err(AdapterError::InitializeWorkspaceDiscarded(proof))) => {
                 tracing::warn!(
                     workspace_id = %workspace.id,
                     sandbox_id = %parent.id,
@@ -226,7 +221,7 @@ impl WorkspaceWorker {
                     .await?;
                 return Ok(());
             }
-            Err(error) => {
+            (_, Err(error)) => {
                 // Keep the name reserved until the runtime confirms staging finality.
                 tracing::warn!(workspace_id = %workspace.id, error = %error, "Workspace initialization reply was unavailable");
                 return self
@@ -239,8 +234,10 @@ impl WorkspaceWorker {
                     )
                     .await;
             }
+            (Outcome::Complete, Ok(reply)) => Self::initialized_workspace(workspace.clone(), reply),
+            (_, Ok(_)) => Err(SandboxStoreError::Conflict),
         };
-        let initialized = match Self::initialized_workspace(workspace.clone(), &request, reply) {
+        let initialized = match initialized {
             Ok(initialized) => initialized,
             Err(_) => {
                 let mut failure = WorkerFailure::invalid_prepare_receipt();
@@ -282,52 +279,74 @@ impl WorkspaceWorker {
     }
 }
 
-fn validates_initialization(
+// formal: blocked — Project the adapter's wire values and error variants into the proved runner. The existing receipt fixtures exercise the projection.
+fn initialization_outcome(
     workspace_id: &str,
     name: &str,
     path: &str,
     request: &InitializeWorkspaceRequest,
-    reply: &InitializeWorkspaceResponse,
-) -> bool {
-    let prepared = &reply.receipt.workspace;
+    reply: Result<&InitializeWorkspaceResponse, &AdapterError>,
+) -> Outcome {
     let plan = &request.request.workspace;
-    use super::support::{valid_commit, valid_sha256};
-    let source_matches = match &plan.source {
-        RuntimeWorkspaceSource::RepositorySnapshot { reference, .. } => {
-            prepared.source_commit.as_deref().is_some_and(|commit| {
-                valid_commit(commit)
-                    && reference
-                        .as_deref()
-                        .filter(|reference| valid_commit(reference))
-                        .is_none_or(|pinned| commit.eq_ignore_ascii_case(pinned))
+    let expected = Initialization {
+        request: Attempt {
+            operation_id: &request.request.rt_op_id,
+            workspace_id: &plan.workspace_id,
+            name: &plan.name,
+            authority_fence: request.authority_fence,
+        },
+        workspace_id,
+        name,
+        path,
+        source: match &plan.source {
+            RuntimeWorkspaceSource::RepositorySnapshot { reference, .. } => Source::Snapshot {
+                reference: reference.as_deref(),
+            },
+            RuntimeWorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
+                Source::PublicSnapshot { commit }
+            }
+            RuntimeWorkspaceSource::Clone { .. } | RuntimeWorkspaceSource::Init => Source::Other,
+        },
+        command_count: request.request.setup.commands.len(),
+    };
+    let commands;
+    let reply = match reply {
+        Ok(reply) => {
+            let prepared = &reply.receipt.workspace;
+            commands = reply
+                .receipt
+                .setup_commands
+                .iter()
+                .map(|command| Command {
+                    index: command.index,
+                    exit_code: command.exit_code,
+                    stdout_sha256: &command.stdout_sha256,
+                    stderr_sha256: &command.stderr_sha256,
+                })
+                .collect::<Vec<_>>();
+            Reply::Receipt(Receipt {
+                attempt: Attempt {
+                    operation_id: &reply.receipt.rt_op_id,
+                    workspace_id: &prepared.workspace_id,
+                    name: &prepared.name,
+                    authority_fence: reply.authority_fence,
+                },
+                path: &prepared.path,
+                resolved_commit: &prepared.resolved_commit,
+                source_commit: prepared.source_commit.as_deref(),
+                commands: &commands,
             })
         }
-        RuntimeWorkspaceSource::PublicRepositorySnapshot { commit, .. } => {
-            prepared.source_commit.as_ref() == Some(commit)
-        }
-        _ => prepared.source_commit.is_none(),
+        Err(AdapterError::StaleFence { .. }) => Reply::Stale,
+        Err(AdapterError::InitializeWorkspaceDiscarded(proof)) => Reply::Discard(Attempt {
+            operation_id: &proof.rt_op_id,
+            workspace_id: &proof.workspace_id,
+            name: &proof.name,
+            authority_fence: proof.authority_fence,
+        }),
+        Err(_) => Reply::Unavailable,
     };
-    !(reply.authority_fence != request.authority_fence
-        || reply.receipt.rt_op_id != request.request.rt_op_id
-        || prepared.workspace_id != plan.workspace_id
-        || prepared.workspace_id != workspace_id
-        || prepared.name != plan.name
-        || prepared.name != name
-        || prepared.path != path
-        || !valid_commit(&prepared.resolved_commit)
-        || !source_matches
-        || reply.receipt.setup_commands.len() != request.request.setup.commands.len()
-        || !reply
-            .receipt
-            .setup_commands
-            .iter()
-            .enumerate()
-            .all(|(index, command)| {
-                command.index as usize == index
-                    && command.exit_code == 0
-                    && valid_sha256(&command.stdout_sha256)
-                    && valid_sha256(&command.stderr_sha256)
-            }))
+    classify_initialization(expected, reply)
 }
 
 #[cfg(test)]
@@ -335,6 +354,16 @@ mod tests {
     use super::*;
     use layer3_adapter::wire::v4::{InitializeWorkspaceReceipt, PublishedWorkspace};
     use layer3_adapter::wire::FencedReceipt;
+
+    fn validates_initialization(
+        workspace_id: &str,
+        name: &str,
+        path: &str,
+        request: &InitializeWorkspaceRequest,
+        reply: &InitializeWorkspaceResponse,
+    ) -> bool {
+        initialization_outcome(workspace_id, name, path, request, Ok(reply)) == Outcome::Complete
+    }
 
     fn receipt_fixture(
         source: RuntimeWorkspaceSource,
@@ -399,6 +428,118 @@ mod tests {
             mutate(&mut changed);
             assert!(!accepts(&changed));
         }
+    }
+
+    #[test]
+    fn initialize_outcome_projects_stale_and_discard_evidence() {
+        use layer3_adapter::wire::v4::InitializeWorkspaceFailureEvidence;
+
+        let (request, mut receipt) = receipt_fixture(RuntimeWorkspaceSource::Init);
+        let classify = |reply: Result<&InitializeWorkspaceResponse, &AdapterError>| {
+            initialization_outcome("wks_test", "project", "/home/cma/project", &request, reply)
+        };
+        let stale = AdapterError::StaleFence { current_fence: 10 };
+        assert_eq!(classify(Err(&stale)), Outcome::Stale);
+        receipt.authority_fence = 8;
+        assert_eq!(classify(Ok(&receipt)), Outcome::InvalidReceipt);
+        let discarded = InitializeWorkspaceFailureEvidence {
+            rt_op_id: "workspace-op".into(),
+            workspace_id: "wks_test".into(),
+            name: "project".into(),
+            authority_fence: 9,
+            reason: "test discard".into(),
+        };
+        let exact = AdapterError::InitializeWorkspaceDiscarded(discarded.clone());
+        assert_eq!(classify(Err(&exact)), Outcome::Discarded);
+
+        let wrong = [
+            InitializeWorkspaceFailureEvidence {
+                rt_op_id: "wrong-op".into(),
+                ..discarded.clone()
+            },
+            InitializeWorkspaceFailureEvidence {
+                workspace_id: "wrong-id".into(),
+                ..discarded.clone()
+            },
+            InitializeWorkspaceFailureEvidence {
+                name: "wrong-name".into(),
+                ..discarded.clone()
+            },
+            InitializeWorkspaceFailureEvidence {
+                authority_fence: 8,
+                ..discarded
+            },
+        ];
+        for proof in &wrong {
+            let error = AdapterError::InitializeWorkspaceDiscarded(proof.clone());
+            assert_eq!(classify(Err(&error)), Outcome::Unavailable);
+        }
+        let unavailable = AdapterError::Unavailable("test reply loss".into());
+        assert_eq!(classify(Err(&unavailable)), Outcome::Unavailable);
+    }
+
+    #[test]
+    fn initialize_receipt_checks_the_request_identity_and_each_command() {
+        let (mut request, mut receipt) = receipt_fixture(RuntimeWorkspaceSource::Init);
+        request.request.setup.commands = vec!["echo one".into(), "echo two".into()];
+        let digest = "aB".repeat(32);
+        receipt.receipt.setup_commands = (0..2)
+            .map(|index| layer3_adapter::CommandReceipt {
+                index,
+                exit_code: 0,
+                stdout_sha256: digest.clone(),
+                stderr_sha256: digest.clone(),
+            })
+            .collect();
+        let accepts = |request: &InitializeWorkspaceRequest,
+                       receipt: &InitializeWorkspaceResponse| {
+            validates_initialization("wks_test", "project", "/home/cma/project", request, receipt)
+        };
+        assert!(accepts(&request, &receipt));
+        let mut wrong_plan = request.clone();
+        wrong_plan.request.workspace.workspace_id = "wrong-id".into();
+        assert!(!accepts(&wrong_plan, &receipt));
+        wrong_plan = request.clone();
+        wrong_plan.request.workspace.name = "wrong-name".into();
+        assert!(!accepts(&wrong_plan, &receipt));
+
+        let mutations: [fn(&mut InitializeWorkspaceResponse); 5] = [
+            |r| {
+                r.receipt.setup_commands.pop();
+            },
+            |r| r.receipt.setup_commands.swap(0, 1),
+            |r| r.receipt.setup_commands[1].exit_code = -1,
+            |r| r.receipt.setup_commands[1].stdout_sha256 = "a".repeat(63),
+            |r| r.receipt.setup_commands[1].stderr_sha256 = "g".repeat(64),
+        ];
+        for mutate in mutations {
+            let mut changed = receipt.clone();
+            mutate(&mut changed);
+            assert!(!accepts(&request, &changed));
+        }
+    }
+
+    #[test]
+    fn initialize_public_snapshot_requires_exact_source_commit_text() {
+        let (request, mut receipt) =
+            receipt_fixture(RuntimeWorkspaceSource::PublicRepositorySnapshot {
+                url: "https://github.com/example/project".into(),
+                commit: "b".repeat(40),
+            });
+        let accepts = |receipt: &InitializeWorkspaceResponse| {
+            validates_initialization(
+                "wks_test",
+                "project",
+                "/home/cma/project",
+                &request,
+                receipt,
+            )
+        };
+        assert!(!accepts(&receipt));
+        receipt.receipt.workspace.source_commit = Some("B".repeat(40));
+        assert!(!accepts(&receipt));
+        receipt.receipt.workspace.source_commit = Some("b".repeat(40));
+        assert!(accepts(&receipt));
     }
 
     #[test]

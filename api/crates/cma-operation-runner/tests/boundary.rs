@@ -273,3 +273,5 @@ fn claim_refuses_unrepresentable_unbound_budget_differences() {
         Action::Decline
     );
 }
+
+mod outcome_cases;
