@@ -23,9 +23,16 @@ pub struct BarrierRequestV1 {
 }
 
 impl BarrierRequestV1 {
+    // formal: core — Refuse an unsupported protocol before checking the member audience. | resource_execution_protocol::input_checks::validate_barrier_request
     pub fn validate(&self) -> ProtocolResult<()> {
-        version(self.protocol)?;
-        self.member.validate()
+        input_checks::validate_barrier_request(
+            self.protocol,
+            PROTOCOL_VERSION,
+            matches!(self.member, MemberKey::Execution { .. }),
+            matches!(self.member.receiver().kind, ReceiverKind::Runtime),
+            ProtocolError::Unsupported,
+            ProtocolError::AudienceMismatch,
+        )
     }
 }
 
@@ -39,6 +46,7 @@ pub struct BarrierReceiptV1 {
 }
 
 impl BarrierReceiptV1 {
+    // formal: blocked — Refuse the version, then validate the request, then require exact request and watermark equality. | ordered validation | Full request equality and upstream refusals are unproved.
     pub fn validate_for(&self, request: &BarrierRequestV1) -> ProtocolResult<()> {
         version(self.protocol)?;
         request.validate()?;
@@ -68,6 +76,7 @@ pub struct QuiescenceV1 {
 }
 
 impl QuiescenceV1 {
+    // formal: blocked — Validate the effect journal first, then require all five finality observations. | ordered validation | Cross-crate journal validation and Boolean composition are unproved.
     pub fn validate(&self) -> ProtocolResult<()> {
         self.effects.validate()?;
         if !self.queues_purged
@@ -102,6 +111,7 @@ pub struct StopReceiptV1 {
 }
 
 impl StopReceiptV1 {
+    // formal: blocked — Check version and barrier before execution membership and later stop sequence, then require valid quiescence. | ordered validation | Full barrier equality, sequence and effect-finality composition are unproved.
     pub fn validate_for(&self, request: &BarrierRequestV1) -> ProtocolResult<()> {
         version(self.protocol)?;
         self.barrier.validate_for(request)?;
@@ -127,6 +137,7 @@ pub struct ReleaseReceiptV1 {
 }
 
 impl ReleaseReceiptV1 {
+    // formal: blocked — Check version and barrier before release membership, later close sequence and all drain evidence. | ordered validation | Barrier and drain-finality composition are unproved.
     pub fn validate_for(&self, request: &BarrierRequestV1) -> ProtocolResult<()> {
         version(self.protocol)?;
         self.barrier.validate_for(request)?;
@@ -171,6 +182,7 @@ pub struct ReleasePermitV1 {
 }
 
 impl ReleasePermitV1 {
+    // formal: blocked — Check version, authority basis, challenge and member before matching audience and permitted read capability. | ordered validation | Cross-crate validation and refusal priority are unproved.
     pub fn validate(&self) -> ProtocolResult<()> {
         version(self.protocol)?;
         self.basis.validate()?;
@@ -193,6 +205,7 @@ impl ReleasePermitV1 {
         Ok(())
     }
 
+    // formal: blocked — Validate both permits before exact identity, immediate successor and later window checks. | ordered validation | Dependency calls and exact error priority, including successor overflow, are unproved.
     pub fn validate_after(&self, previous: &Self) -> ProtocolResult<()> {
         self.validate()?;
         previous.validate()?;

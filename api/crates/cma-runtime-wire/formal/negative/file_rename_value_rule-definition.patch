@@ -1,0 +1,7 @@
+--- a/src/agent_filesystem/file_values_spec.rs
++++ b/src/agent_filesystem/file_values_spec.rs
+@@ -118,3 +118,3 @@
+                         || nonblank_destination.ensures((), true) && accepted == (
+-                            name.spec_bytes().len() <= 255 && file_control_free_rule(name@)
++                            name.spec_bytes().len() <= 254 && file_control_free_rule(name@)
+                         )

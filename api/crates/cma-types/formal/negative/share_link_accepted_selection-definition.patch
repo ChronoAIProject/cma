@@ -1,0 +1,8 @@
+--- a/src/resource_access/share_links/recipient_input_selection_spec.rs
++++ b/src/resource_access/share_links/recipient_input_selection_spec.rs
+@@ -24,5 +24,4 @@
+     let subjects = link.accepted_subjects@;
+     let end = if subjects.len() <= 1000 { subjects.len() as int } else { 1001 };
+     &&& ids@.len() == end
+-    &&& ids@ == subjects.subrange(0, end)
+ }

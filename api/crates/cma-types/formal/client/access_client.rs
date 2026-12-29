@@ -1,5 +1,5 @@
-use cma_types::Capability::*;
 use cma_types::paging::{DirectoryError, PageError};
+use cma_types::Capability::*;
 
 verus! {
 pub fn check_empty_grants(q: Capability) {
@@ -55,7 +55,9 @@ pub fn check_grants(mask: u32, item: Capability, q: Capability) {
     assert(before == ((mask & authz::bit_for(q)) != 0));
     assert(after == (item == q || before));
     assert(mask < 131072 ==> next < 131072);
-    assert(next == (mask | authz::bit_for(item))); // checks added with check_grants in checks::basics::capabilities_are_ordered_and_independent
+    let ghost bit = authz::bit_for(item);
+    assert((((mask | bit) ^ mask) == (bit & !mask))) by(bit_vector);
+    assert((next ^ mask) == (bit & !mask)); // checks added with check_grants in checks::basics::capabilities_are_ordered_and_independent
 }
 
 // A trace records the accumulator before the first item and after each

@@ -183,9 +183,8 @@ impl Default for ActivityQuery {
 }
 
 impl ActivityQuery {
-    // formal: blocked — Refuse an inexact request actor before a bad limit, cursor or recorded interval.
+    // formal: core — Refuse an inexact request actor before a bad limit, cursor or recorded interval. | activity::filters::query
     pub fn validate(&self) -> Result<(), crate::CoreError> {
-        use filters::QueryError;
         let actor = self.actor.as_ref().map(|id| {
             let text = id.as_str();
             filters::Text {
@@ -201,27 +200,18 @@ impl ActivityQuery {
             self.cursor.as_deref().map(str::as_bytes),
             self.time_bounds().map(|_| ()),
         )
-        .map_err(|error| match error {
-            QueryError::Actor => {
-                crate::CoreError::InvalidRequest("request history requires one exact actor".into())
-            }
-            QueryError::Limit => crate::CoreError::InvalidRequest(format!(
-                "activity limit must be between 1 and {MAX_ACTIVITY_LIMIT}"
-            )),
-            QueryError::Cursor => {
-                crate::CoreError::InvalidRequest("activity cursor is invalid".into())
-            }
-            QueryError::Time(error) => time_error(error),
+        .map_err(|error| {
+            crate::CoreError::InvalidRequest(time_refusal::query_refusal_text(error).into())
         })
     }
 
     /// The inclusive lower and exclusive upper bounds on millisecond timestamps.
-    // formal: blocked — Return the inclusive start and exclusive end in ceiling milliseconds, translating the time refusal.
+    // formal: core — Return the inclusive start and exclusive end in ceiling milliseconds, translating the time refusal. | activity::filters::bounds
     pub fn recorded_bounds_ms(&self) -> Result<(Option<i64>, Option<i64>), crate::CoreError> {
         self.time_bounds().map_err(time_error)
     }
 
-    // formal: blocked — Parse each present bound and keep missing bounds distinct from invalid timestamps.
+    // formal: core — Parse each present bound and keep missing bounds distinct from invalid timestamps. | activity::filters::bounds
     pub(crate) fn time_bounds(&self) -> filters::Bounds {
         filters::bounds(
             self.recorded_from
@@ -234,7 +224,7 @@ impl ActivityQuery {
     }
 }
 
-// formal: blocked — Parse RFC 3339 to epoch nanoseconds and retain significant digits after nanosecond precision.
+// formal: core — Parse RFC 3339 to epoch nanoseconds and retain significant digits after nanosecond precision. | activity::filters::bound
 fn parse_recorded_bound(value: &str) -> filters::Bound<'_> {
     let nanos = OffsetDateTime::parse(value, &Rfc3339)
         .ok()
@@ -242,13 +232,37 @@ fn parse_recorded_bound(value: &str) -> filters::Bound<'_> {
     filters::bound(nanos, value.as_bytes())
 }
 
-// formal: blocked — Map format and ordering refusals to their distinct public messages.
+// formal: core — Map format and ordering refusals to their distinct public messages. | activity::time_refusal::activity_time_refusal_text
 fn time_error(error: filters::TimeError) -> crate::CoreError {
-    let message = match error {
-        filters::TimeError::Format => "activity time must be RFC 3339",
-        filters::TimeError::Order => "activity start must precede its end",
-    };
-    crate::CoreError::InvalidRequest(message.into())
+    crate::CoreError::InvalidRequest(time_refusal::activity_time_refusal_text(error).into())
+}
+
+mod time_refusal {
+    #[cfg(verus_keep_ghost)]
+    use vstd::prelude::*;
+
+    use super::filters::{QueryError, TimeError};
+
+    const _: () = assert!(super::MAX_ACTIVITY_LIMIT == 200);
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures super::activity_query_refusal_message(error, r)))]
+    pub fn query_refusal_text(error: QueryError) -> &'static str {
+        match error {
+            QueryError::Actor => "request history requires one exact actor",
+            QueryError::Limit => "activity limit must be between 1 and 200",
+            QueryError::Cursor => "activity cursor is invalid",
+            QueryError::Time(error) => activity_time_refusal_text(error),
+        }
+    }
+
+    // Rule — Select the exact public text for each activity time refusal.
+    #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures super::activity_time_refusal_message(error, r)))]
+    pub fn activity_time_refusal_text(error: TimeError) -> &'static str {
+        match error {
+            TimeError::Format => "activity time must be RFC 3339",
+            TimeError::Order => "activity start must precede its end",
+        }
+    }
 }
 
 #[cfg(test)]

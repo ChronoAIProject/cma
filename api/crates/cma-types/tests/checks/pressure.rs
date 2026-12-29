@@ -209,6 +209,130 @@ fn secs(t: u64) -> Duration {
 }
 
 #[test]
+fn timestamp_selection_and_return() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let p = policy();
+    let mut monitor = PressureMonitor::default();
+    let mut read = |cpu_ms, memory_ms, level| {
+        monitor.evaluate(
+            &cpu(at(cpu_ms), level),
+            &sample(at(memory_ms), level),
+            &p,
+            &p,
+        )
+    };
+    let silent = PressureEdges::default();
+    assert_eq!(read(100, 500, 800), silent);
+    assert_eq!(
+        read(1_999, 3_125, 800),
+        PressureEdges {
+            cpu: Some(CpuPressureTransition::Opened {
+                used_millis: 800,
+                limit_millis: 250,
+                occupancy_permille: 800,
+            }),
+            memory: Some(opened()),
+        }
+    );
+    // The second low reading starts each floor. A backwards reading keeps it.
+    assert_eq!(read(2_250, 4_000, 699), silent);
+    assert_eq!(read(4_250, 6_875, 699), silent);
+    assert_eq!(read(3_000, 5_125, 700), silent);
+    assert_eq!(read(64_249, 66_874, 800), silent);
+    // The second high reading cancels both timers exactly at their deadlines.
+    assert_eq!(read(64_250, 66_875, 800), silent);
+    assert_eq!(read(68_000, 69_000, 699), silent);
+    assert_eq!(read(70_125, 72_125, 699), silent);
+    assert_eq!(read(130_124, 132_124, 700), silent);
+    assert_eq!(
+        read(130_125, 132_125, 700),
+        PressureEdges {
+            cpu: Some(CpuPressureTransition::Closed {
+                peak_millis: 800,
+                limit_millis: 250,
+                peak_permille: 800,
+                duration_seconds: 128,
+            }),
+            memory: Some(closed(129)),
+        }
+    );
+    assert_eq!(monitor.abandon(at(140_000)), silent);
+}
+
+#[test]
+fn timestamp_abandon_and_reopen() {
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let p = policy();
+    let mut memory = MemoryPressure::default();
+    let mut processor = CpuPressure::default();
+    assert_eq!(memory.evaluate(&sample(at(100), 800), &p), None);
+    assert_eq!(processor.evaluate(&cpu(at(125), 800), &p), None);
+    assert_eq!(memory.evaluate(&sample(at(1_900), 800), &p), Some(opened()));
+    assert_eq!(
+        processor.evaluate(&cpu(at(2_875), 800), &p),
+        Some(CpuPressureTransition::Opened {
+            used_millis: 800,
+            limit_millis: 250,
+            occupancy_permille: 800,
+        })
+    );
+    assert_eq!(memory.evaluate(&sample(at(3_100), 699), &p), None);
+    assert_eq!(memory.evaluate(&sample(at(4_875), 699), &p), None);
+    let gap = PressureSample {
+        limit_bytes: None,
+        ..sample(at(5_001), 900)
+    };
+    assert_eq!(memory.evaluate(&gap, &p), None);
+    assert_eq!(
+        format!("{memory:?}"),
+        format!(
+            "MemoryPressure {{ phase: Open {{ opened_at: {:?}, limit: 100, peak_permille: 800, \
+             peak: 800, below: 2, returning: 0, settling_since: Some({:?}) }} }}",
+            at(1_900),
+            at(4_875)
+        )
+    );
+    assert_eq!(memory.abandon(at(1_899)), Some(closed(0)));
+    assert_eq!(memory.abandon(at(6_000)), None);
+    assert_eq!(memory.evaluate(&sample(at(6_125), 800), &p), None);
+    assert_eq!(memory.evaluate(&sample(at(7_875), 800), &p), Some(opened()));
+    assert_eq!(
+        format!("{memory:?}"),
+        format!(
+            "MemoryPressure {{ phase: Open {{ opened_at: {:?}, limit: 100, peak_permille: 800, \
+             peak: 800, below: 0, returning: 0, settling_since: None }} }}",
+            at(7_875)
+        )
+    );
+    // Subtract first. The two readings straddle a whole second by only 250 ms.
+    assert_eq!(memory.abandon(at(8_125)), Some(closed(0)));
+    assert_eq!(processor.evaluate(&cpu(at(4_125), 699), &p), None);
+    assert_eq!(processor.evaluate(&cpu(at(5_500), 699), &p), None);
+    assert_eq!(processor.evaluate(&cpu(at(1_999), 700), &p), None);
+    assert_eq!(
+        format!("{processor:?}"),
+        format!(
+            "CpuPressure {{ phase: Open {{ opened_at: {:?}, limit: 250, peak_permille: 800, \
+             peak: 800, below: 0, returning: 0, settling_since: Some({:?}) }} }}",
+            at(2_875),
+            at(5_500)
+        )
+    );
+    assert_eq!(
+        processor.abandon(at(6_874)),
+        Some(CpuPressureTransition::Closed {
+            peak_millis: 800,
+            limit_millis: 250,
+            peak_permille: 800,
+            duration_seconds: 3,
+        })
+    );
+    assert_eq!(processor.abandon(at(7_000)), None);
+}
+
+#[test]
 fn thresholds_gaps_peaks_and_settle() {
     let t = Instant::now();
     let mut fold = MemoryPressure::default();

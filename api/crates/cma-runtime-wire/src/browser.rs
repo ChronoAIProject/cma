@@ -47,6 +47,7 @@ pub struct BrowserFrame {
 }
 
 impl std::fmt::Debug for BrowserFrame {
+    // formal: no decision — Render the documented diagnostic fields and redact the rest.
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("BrowserFrame")
@@ -75,6 +76,7 @@ pub struct BrowserObservation {
 }
 
 impl BrowserObservation {
+    // formal: no decision — Construct an idle observation with the supplied state and fixed defaults.
     pub fn idle(state: BrowserState) -> Self {
         Self {
             state,
@@ -92,6 +94,7 @@ impl BrowserObservation {
         }
     }
 
+    // formal: blocked — Require the address, display limits, state and optional frame to agree. | library conversion | URL, UUID and Base64 library outcomes and the full acceptance condition are unproved.
     pub fn valid(&self) -> bool {
         use base64::Engine as _;
         self.address.as_ref().is_none_or(|value| {

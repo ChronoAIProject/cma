@@ -1,3 +1,4 @@
+use super::scheduling::{matches_edge, Edge};
 use http::Request;
 
 #[cfg(verus_keep_ghost)]
@@ -10,18 +11,9 @@ include!("retry_spec.rs");
 pub const NATIVE_POOL_API_VERSION: &str = "extensions.agents.x-k8s.io/v1beta1";
 
 /// Identify native pool mutations that must be sent once.
-// formal: core — Classify a request from its method and unmodified namespaced API version and resource path segments. | retry::native_pool_write_parts
+// formal: core — Classify a request from its method and unmodified URI path. | retry::native_pool_write_uri
 pub fn native_pool_write<B>(request: &Request<B>) -> bool {
-    let method = request.method().as_str();
-    let route = request
-        .uri()
-        .path()
-        .strip_prefix("/apis/")
-        .and_then(|path| path.split_once("/namespaces/"));
-    let (api_version, resource) = route.map_or((None, None), |(version, namespaced)| {
-        (Some(version), namespaced.split('/').nth(1))
-    });
-    native_pool_write_parts(method, api_version, resource)
+    native_pool_write_uri(request.method().as_str(), request.uri().path())
 }
 
 // Rule — Only POST, PUT, PATCH or DELETE on a native claim, warm pool or template in the exact API version qualifies.
@@ -39,6 +31,68 @@ pub fn native_pool_write_parts(
         && (resource == "sandboxclaims"
             || resource == "sandboxwarmpools"
             || resource == "sandboxtemplates")
+}
+
+// Rule — Recognize a native pool write by the exact unmodified namespaced API path and resource segment.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == native_pool_write_uri_rule(method, path)))]
+pub fn native_pool_write_uri(method: &str, path: &str) -> bool {
+    let prefix: &[u8] = b"/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/";
+    let bytes = path.as_bytes();
+    if !native_pool_write_parts(method, Some(NATIVE_POOL_API_VERSION), Some("sandboxclaims"))
+        || !matches_edge(bytes, prefix, Edge::Start)
+    {
+        return false;
+    }
+
+    let mut separator = prefix.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            bytes@ == path.spec_bytes(),
+            prefix.len() <= separator <= bytes.len(),
+            prefix@ =~= b"/apis/extensions.agents.x-k8s.io/v1beta1/namespaces/"@,
+            scheduler_edge_rule(bytes@, prefix@, Edge::Start),
+            native_pool_write_rule(method, Some(NATIVE_POOL_API_VERSION), Some("sandboxclaims")),
+            no_namespace_separator(bytes@, prefix.len() as int, separator as int),
+        decreases bytes.len() - separator
+    ))]
+    while separator < bytes.len() && bytes[separator] != b'/' {
+        separator += 1;
+    }
+    if separator == bytes.len() {
+        return false;
+    }
+    let resource = separator + 1;
+    matches_resource(bytes, resource, b"sandboxclaims")
+        || matches_resource(bytes, resource, b"sandboxwarmpools")
+        || matches_resource(bytes, resource, b"sandboxtemplates")
+}
+
+// Rule — Match the complete raw resource segment at the given offset.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == resource_segment_rule(path@, offset as int, expected@)))]
+pub fn matches_resource(path: &[u8], offset: usize, expected: &[u8]) -> bool {
+    if offset > path.len() || expected.len() > path.len() - offset {
+        return false;
+    }
+    let end = offset + expected.len();
+    if end < path.len() && path[end] != b'/' {
+        return false;
+    }
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            offset <= path.len(),
+            expected.len() <= path.len() - offset,
+            end == offset + expected.len(),
+            end == path.len() || path@[end as int] == b'/',
+            index <= expected.len(),
+            resource_segment_prefix(path@, offset as int, expected@, index as int),
+        decreases expected.len() - index
+    ))]
+    for index in 0..expected.len() {
+        if path[offset + index] != expected[index] {
+            return false;
+        }
+    }
+    true
 }
 
 // Rule — A marked Create or a native pool mutation must be dispatched only once.

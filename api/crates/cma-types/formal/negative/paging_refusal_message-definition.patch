@@ -1,0 +1,7 @@
+--- a/src/paging_spec.rs
++++ b/src/paging_spec.rs
+@@ -13,3 +13,3 @@
+     MAX_PAGE_SIZE == 200 && match error {
+-        validation::PageError::Limit => message@ == "page limit must be between 1 and 200"@,
++        validation::PageError::Limit => message@ == "page limit must be between 1 and 200"@ || message@ == "page limit must be between 1 and 201"@,
+         validation::PageError::Cursor => message@ == "page cursor must not be empty"@,

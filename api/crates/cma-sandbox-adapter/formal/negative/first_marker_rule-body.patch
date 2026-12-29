@@ -1,0 +1,7 @@
+--- a/src/scheduling/parse.rs
++++ b/src/scheduling/parse.rs
+@@ -124,3 +124,3 @@
+         if matches_chars(text, index, marker) {
+-            return Some(index);
++            return None;
+         }
