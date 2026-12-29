@@ -297,6 +297,14 @@ pub fn check_actor_grant(authority: &ActorAuthority) {
     assert(grant is Some && authority.activation is BrowserConsent ==> grant->Some_0.scope is OrdinaryCma);
 }
 
+pub fn check_owned_actor_grant(fields: &GrantFields) {
+    let grant = fields.to_owned_grant();
+    assert(grant.credential_incarnation@ =~= fields.incarnation@); // checks owned_actor_grant_rule with check_owned_actor_grant in active_actor_grants_preserve_identity_and_scope
+    assert(grant.grant_id@ =~= fields.link_id@);
+    assert(grant.subject.0@ =~= fields.subject.0@);
+    assert(grant.scope == fields.scope);
+}
+
 pub fn check_same_actor_authority(left: &ActorAuthority, right: &ActorAuthority, event: bool) {
     let same = left.same_active(right, event);
     assert(same ==> event); // checks same_actor_authority_rule with check_same_actor_authority in active_actor_grants_preserve_identity_and_scope

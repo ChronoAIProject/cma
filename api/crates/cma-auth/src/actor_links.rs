@@ -6,7 +6,7 @@ use super::{profile::Profile, SecretDigest};
 use crate::actor_rules::{
     self, ActorAuthority, ActorLinkFacts, ActorOriginFacts, BrowserConsentFacts,
 };
-pub use crate::actor_rules::{ActorActivation, ActorGrantScope};
+pub use crate::actor_rules::{ActorActivation, ActorGrant, ActorGrantScope};
 
 /// Supplied only after authenticating and normalizing the ingress event.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,14 +54,6 @@ pub struct ActorLinkStatus {
     pub candidate: Option<ActorCandidate>,
     pub grant_id: Option<String>,
 }
-#[derive(Debug, Clone)]
-pub struct ActorGrant {
-    pub grant_id: String,
-    pub subject: SubjectId,
-    pub credential_incarnation: String,
-    pub scope: ActorGrantScope,
-}
-
 /// Retained only from a verified event and CMA's resolved provider conversation.
 /// Never deserialize this structure from a model's claimed routing identifiers.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,16 +234,11 @@ impl ActorLinkRecord {
         Ok(())
     }
 
-    // formal: core — Materialize the proved grant using an owned copy of its three identity fields. | actor_rules::ActorAuthority::grant
+    // formal: open — Project the stored record into grant authority and translate absence into BotError. | actor_record_grant_projection
     pub fn grant(&self) -> Result<ActorGrant, BotError> {
         let authority = self.authority();
         let grant = authority.grant().ok_or(BotError::Forbidden)?;
-        Ok(ActorGrant {
-            grant_id: grant.link_id.to_owned(),
-            subject: grant.subject.clone(),
-            credential_incarnation: grant.incarnation.to_owned(),
-            scope: grant.scope,
-        })
+        Ok(grant.to_owned_grant())
     }
 }
 

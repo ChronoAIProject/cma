@@ -25,6 +25,15 @@ pub enum ActorGrantScope {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone)]
+pub struct ActorGrant {
+    pub grant_id: String,
+    pub subject: SubjectId,
+    pub credential_incarnation: String,
+    pub scope: ActorGrantScope,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
 pub struct ActorAuthority<'a> {
     pub active: bool,
     pub revoked: bool,
@@ -40,6 +49,19 @@ pub struct GrantFields<'a> {
     pub subject: &'a SubjectId,
     pub incarnation: &'a str,
     pub scope: ActorGrantScope,
+}
+
+impl GrantFields<'_> {
+    // Rule — Copy the selected grant into its owned representation field by field.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures owned_actor_grant_rule(self, &result)))]
+    pub fn to_owned_grant(&self) -> ActorGrant {
+        ActorGrant {
+            grant_id: self.link_id.to_string(),
+            subject: SubjectId(self.subject.as_str().to_string()),
+            credential_incarnation: self.incarnation.to_string(),
+            scope: self.scope,
+        }
+    }
 }
 
 impl<'a> ActorAuthority<'a> {

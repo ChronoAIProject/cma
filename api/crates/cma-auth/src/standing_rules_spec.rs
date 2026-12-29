@@ -26,28 +26,28 @@ pub open spec fn deletion_entitlement_rule(
     result == (enabled && authority is Some && authority->Some_0.0@ =~= caller.0@)
 }
 
-pub open spec fn entitlement_name(capability: Capability) -> &'static str {
-    match capability {
-        Capability::CreateSandbox => "create_sandbox",
-        Capability::UseOwnSandboxes => "use_own_sandboxes",
-        Capability::DeleteOwnSandbox => "delete_own_sandbox",
-        Capability::ManageOwnBots => "manage_own_bots",
-        Capability::ManageOwnProfiles => "manage_own_profiles",
-        Capability::PublishTriggers => "publish_triggers",
-        Capability::LaunchTriggers => "launch_triggers",
-        Capability::ReadAllSandboxes => "read_all_sandboxes",
-        Capability::ControlAnySandbox => "control_any_sandbox",
-        Capability::ReadRuntimeInventory => "read_runtime_inventory",
-        Capability::ReadEventLog => "read_event_log",
-        Capability::ReadActivityLog => "read_activity_log",
-        Capability::ReadUserDirectory => "read_user_directory",
-        Capability::ConfigurePlatform => "configure_platform",
-        Capability::UseBindingConversations => "use_binding_conversations",
-        Capability::ManageProviderBindings => "manage_provider_bindings",
-        Capability::ManageGatewayRecords => "manage_gateway_records",
-    }
+/// The published capability tags, expressed as pairs in the session wire contract.
+pub open spec fn entitlement_name(capability: Capability, name: &str) -> bool {
+    set![
+        ("configure_platform"@, Capability::ConfigurePlatform),
+        ("control_any_sandbox"@, Capability::ControlAnySandbox),
+        ("create_sandbox"@, Capability::CreateSandbox),
+        ("delete_own_sandbox"@, Capability::DeleteOwnSandbox),
+        ("launch_triggers"@, Capability::LaunchTriggers),
+        ("manage_gateway_records"@, Capability::ManageGatewayRecords),
+        ("manage_own_bots"@, Capability::ManageOwnBots),
+        ("manage_own_profiles"@, Capability::ManageOwnProfiles),
+        ("manage_provider_bindings"@, Capability::ManageProviderBindings),
+        ("publish_triggers"@, Capability::PublishTriggers),
+        ("read_activity_log"@, Capability::ReadActivityLog),
+        ("read_all_sandboxes"@, Capability::ReadAllSandboxes),
+        ("read_event_log"@, Capability::ReadEventLog),
+        ("read_runtime_inventory"@, Capability::ReadRuntimeInventory),
+        ("read_user_directory"@, Capability::ReadUserDirectory),
+        ("use_binding_conversations"@, Capability::UseBindingConversations),
+        ("use_own_sandboxes"@, Capability::UseOwnSandboxes),
+    ].contains((name@, capability))
 }
-
 
 pub open spec fn response_command_route(method: &str, matched: Option<&str>) -> bool {
     let routes = seq![
