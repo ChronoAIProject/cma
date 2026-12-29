@@ -889,3 +889,186 @@ async fn schema_scope_and_deterministic_helpers_boundaries() {
     assert_eq!(missing_rows.to_string(), expected_rows);
     assert!(missing_rows.to_string().contains("sbx-1"));
 }
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
+async fn migration_followup_requires_a_completion_receipt() {
+    use cma_service_migrations::Runner;
+    use mongodb::Client;
+    use serde_json::json;
+
+    let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
+    let client = Client::with_uri_str(&uri).await.unwrap();
+    let database = client.database(&format!(
+        "migration_boundary_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let password = uuid::Uuid::new_v4().to_string();
+    database
+        .run_command(
+            doc! {"createUser":"fixture_worker","pwd":&password,"roles":["readWrite","dbAdmin"]},
+        )
+        .await
+        .unwrap();
+    let mut options = mongodb::options::ClientOptions::parse(&uri).await.unwrap();
+    options.credential = Some(
+        mongodb::options::Credential::builder()
+            .username("fixture_worker".to_owned())
+            .password(password)
+            .source(database.name().to_owned())
+            .build(),
+    );
+    let db = Client::with_options(options)
+        .unwrap()
+        .database(database.name());
+    let runner = Runner::new(&db, "fixture_ledger", SERVICE, &[MANIFEST]);
+    let release = || {
+        Release {
+        source: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        image: "example.invalid/fixture-service@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    }
+    };
+    assert_eq!(
+        runner
+            .prepare_after_completion(
+                MANIFEST,
+                CHECKSUM,
+                release(),
+                || async { Ok(true) },
+                || async { panic!("premature follow-up dispatched") }
+            )
+            .await,
+        Err("migration completion is required before follow-up preparation")
+    );
+    runner
+        .activate("fixture startup writers drained")
+        .await
+        .unwrap();
+    assert_eq!(
+        runner
+            .apply(
+                MANIFEST,
+                CHECKSUM,
+                release(),
+                || async { Ok(true) },
+                || async { panic!("ready migration dispatched") }
+            )
+            .await,
+        Ok(json!({"migration": "fixture-v1", "outcome": "completed"}))
+    );
+    let receipt = db
+        .collection::<Document>("fixture_ledger")
+        .find_one(doc! {"_id":"completed:fixture-v1"})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.get_str("migration").unwrap(), "fixture-v1");
+    assert_eq!(receipt.get_i32("schema").unwrap(), 1);
+    assert_eq!(receipt.get_i64("fence").unwrap(), 2);
+    assert_eq!(
+        runner
+            .apply(
+                MANIFEST,
+                CHECKSUM,
+                release(),
+                || async { Ok(true) },
+                || async { panic!("completed migration dispatched") }
+            )
+            .await,
+        Ok(json!({"migration": "fixture-v1", "outcome": "already_completed"}))
+    );
+    let ready = std::sync::atomic::AtomicBool::new(false);
+    assert_eq!(
+        runner
+            .prepare_after_completion(
+                MANIFEST,
+                CHECKSUM,
+                release(),
+                || async { Ok(ready.load(std::sync::atomic::Ordering::Relaxed)) },
+                || async {
+                    ready.store(true, std::sync::atomic::Ordering::Relaxed);
+                    Ok(())
+                }
+            )
+            .await,
+        Ok(json!({"migration": "fixture-v1", "outcome": "prepared"}))
+    );
+    assert_eq!(
+        db.collection::<Document>("fixture_ledger")
+            .find_one(doc! {"_id":"completed:fixture-v1"})
+            .await
+            .unwrap(),
+        Some(receipt)
+    );
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable replica-set MongoDB fixture"]
+async fn migration_marker_checks_typed_versions() {
+    use cma_service_migrations::{marker, marker_int32, marker_with_fields};
+    use mongodb::Client;
+
+    let uri = std::env::var("CMA_AUTHENTICATED_TEST_MONGODB_URI").unwrap();
+    let client = Client::with_uri_str(&uri).await.unwrap();
+    let db = client.database(&format!(
+        "migration_boundary_{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    let rows = db.collection::<Document>("markers");
+    assert!(!marker(&db, "markers", "version", "value", &[1, 2], 2)
+        .await
+        .unwrap());
+    rows.insert_one(doc! {"_id":"version","value":1_i64})
+        .await
+        .unwrap();
+    assert!(!marker(&db, "markers", "version", "value", &[1, 2], 2)
+        .await
+        .unwrap());
+    let strict = marker_int32(&db, "markers", "version", "value", &[1, 2], 2)
+        .await
+        .unwrap_err();
+    assert!(
+        strict.to_string().contains("migration marker malformed"),
+        "{strict}"
+    );
+    for (value, message) in [
+        (
+            Bson::Int64(i64::from(i32::MAX) + 1),
+            "migration marker malformed",
+        ),
+        (Bson::Int32(3), "unsupported prior schema version"),
+    ] {
+        rows.update_one(doc! {"_id":"version"}, doc! {"$set":{"value":value}})
+            .await
+            .unwrap();
+        let error = marker(&db, "markers", "version", "value", &[1, 2], 2)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(message), "{error}");
+    }
+    let error = marker_with_fields(
+        &db,
+        "markers",
+        "version",
+        "value",
+        &[1, 2],
+        2,
+        doc! {"expected":true},
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("migration marker fields malformed"),
+        "{error}"
+    );
+    rows.update_one(doc! {"_id":"version"}, doc! {"$set":{"value":2_i32}})
+        .await
+        .unwrap();
+    assert!(marker_int32(&db, "markers", "version", "value", &[1, 2], 2)
+        .await
+        .unwrap());
+    db.drop().await.unwrap();
+}

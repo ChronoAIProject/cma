@@ -14,16 +14,19 @@ pub enum SharedSchemaPolicy {
 /// it. It confers no data, write or configuration authority, so only the exact
 /// form is accepted: a grant of only `resource` and `actions`, a
 /// `{cluster: true}` resource and exactly one action, `getParameter`.
+// formal: core — Decode the grant document and delegate the read-only cluster getParameter rule. | authority_rules::accepts_readonly_get_parameter_privilege
 pub fn is_readonly_get_parameter_privilege(grant: &Document) -> bool {
     let (Ok(resource), Ok(actions)) = (grant.get_document("resource"), grant.get_array("actions"))
     else {
         return false;
     };
-    grant.len() == 2
-        && resource.len() == 1
-        && matches!(resource.get("cluster"), Some(Bson::Boolean(true)))
-        && actions.len() == 1
-        && actions[0].as_str() == Some("getParameter")
+    crate::authority_rules::accepts_readonly_get_parameter_privilege(
+        grant.len(),
+        resource.len(),
+        matches!(resource.get("cluster"), Some(Bson::Boolean(true))),
+        actions.len(),
+        actions.first().and_then(Bson::as_str) == Some("getParameter"),
+    )
 }
 
 /// Verify required operations against actual effective grants. A shared account
