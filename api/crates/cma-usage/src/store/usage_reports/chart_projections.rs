@@ -24,7 +24,7 @@ impl ProjectionBatch {
         }
     }
 
-    // formal: blocked — Encode the projection identity and debit the exact BSON size. | projection_budget::bson_projection_budget_counts_encoded_bytes_and_refuses_without_mutation
+    // formal: open — Prove the identity field selection, contributor prefix and update order around BSON encoding. | projection_budget::bson_projection_budget_counts_encoded_bytes_and_refuses_without_mutation
     pub fn push(&mut self, mut document: Document) -> Result<()> {
         let kind = document.get_str("kind").map_err(unavailable)?;
         let prefix = if kind == "contributor" { "z" } else { "p" };
@@ -51,7 +51,7 @@ impl ProjectionBatch {
         self.remaining_bytes
     }
 
-    // formal: blocked — Sum encoded sizes and append all rows only if they fit. | projection_budget::bson_projection_append_is_atomic_at_the_byte_limit
+    // formal: open — Prove the encoded-size sum and exact append frame around the BSON rows. | projection_budget::bson_projection_append_is_atomic_at_the_byte_limit
     pub fn append(&mut self, other: Self) -> Result<()> {
         let used = other
             .documents
