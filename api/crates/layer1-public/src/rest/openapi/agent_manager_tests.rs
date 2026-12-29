@@ -69,14 +69,14 @@ fn focused_contract_preserves_existing_operations_and_identities() {
     let full = full();
     let focused = document();
     let paths = focused["paths"].as_object().unwrap();
-    let expected_paths: BTreeSet<_> = OPERATIONS.iter().map(|(path, _)| *path).collect();
+    let expected_paths: BTreeSet<_> = operations().map(|(path, _)| *path).collect();
     assert_eq!(
         paths.keys().map(String::as_str).collect::<BTreeSet<_>>(),
         expected_paths
     );
 
     let mut ids = BTreeSet::new();
-    for (path, methods) in OPERATIONS {
+    for (path, methods) in operations() {
         let item = paths[*path].as_object().unwrap();
         let actual_methods: BTreeSet<_> = METHODS
             .iter()

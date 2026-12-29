@@ -1,17 +1,7 @@
-//! Selection of composed operations for the focused Agent Manager contract.
+//! Resource operations published by the focused Agent Manager document.
 
-use serde_json::Value;
-
-#[cfg(test)]
-use {
-    cma_api_rest::rest::openapi::{dependencies, prune_components, HTTP_METHODS as METHODS},
-    serde_json::json,
-    std::collections::BTreeSet,
-};
-
-/// Exact method selection prevents unrelated operations sharing a path from
-/// leaking into this contract. The full compatibility document is unchanged.
-const OPERATIONS: &[(&str, &[&str])] = &[
+/// Methods to retain for each resource path.
+pub const AGENT_MANAGER_RESOURCE_OPERATIONS: &[(&str, &[&str])] = &[
     ("/api/v1/usage/metrics/reports", &["post"]),
     ("/api/v1/usage/metrics/reports/{report}", &["get"]),
     ("/api/v1/usage/metrics/reports/{report}/sandboxes", &["get"]),
@@ -137,48 +127,4 @@ const OPERATIONS: &[(&str, &[&str])] = &[
     ("/api/v1/sandboxes/{id}/events", &["get"]),
     ("/api/v1/sandboxes/{id}/workspaces", &["get"]),
     ("/api/v1/workspaces/{id}", &["get"]),
-    ("/api/v2", &["get"]),
-    ("/api/v2/agents/{agent_id}/responses", &["post"]),
-    ("/api/v2/responses/{response_id}", &["get"]),
-    ("/api/v2/responses/{response_id}/cancel", &["post"]),
-    ("/api/v2/responses/{response_id}/events", &["get"]),
-    ("/api/v2/conversations/{conversation_id}", &["get"]),
-    ("/api/v2/conversations/{conversation_id}/items", &["get"]),
-    ("/api/v2/agents/{agent_id}/events/head", &["get"]),
-    ("/api/v2/agents/{agent_id}/events/snapshot", &["get"]),
-    ("/api/v2/agents/{agent_id}/events", &["get"]),
-    (
-        "/api/v2/agents/{agent_id}/responses/{response_id}/controls",
-        &["get", "post"],
-    ),
-    (crate::responses::v2::CONTROL_RECEIPT_PATH, &["post"]),
-    (
-        "/api/v2/agents/{agent_id}/responses/{response_id}/interrupt",
-        &["post"],
-    ),
-    ("/api/v2/agents/{agent_id}/queued-inputs", &["get"]),
-    ("/api/v2/agents/{agent_id}/command-reviews", &["get"]),
-    (
-        "/api/v2/agents/{agent_id}/responses/{response_id}/queued-input",
-        &["post"],
-    ),
-    (
-        "/api/v2/agents/{agent_id}/responses/{response_id}/send-now",
-        &["post"],
-    ),
-    (
-        "/api/v2/agents/{agent_id}/responses/{response_id}/queued-cancellation",
-        &["get", "post"],
-    ),
-    ("/api/v2/commands/{command_id}", &["get"]),
 ];
-
-/// Serve the focused view of the same resource and protocol schemas.
-pub fn document() -> Value {
-    let full = serde_json::to_value(super::document()).expect("public OpenAPI serializes");
-    cma_api_rest::rest::openapi::project_agent_manager(full, OPERATIONS)
-}
-
-#[cfg(test)]
-#[path = "agent_manager_tests.rs"]
-mod tests;
