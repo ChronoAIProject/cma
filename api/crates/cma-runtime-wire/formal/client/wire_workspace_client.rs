@@ -242,6 +242,16 @@ pub fn check_artifact_size() {
     let first=maintenance::artifact_proofs::check_artifact_size(8193);
     assert(last.is_ok() && first == Err(maintenance::LedgerBindingRefusal::Oversized)); // checks artifact_size_refusal_rule with check_artifact_size in wire_workspace::binding_decoder_and_refusal_precedence_are_stable
 }
+pub fn check_artifact_original_bytes(artifact: &maintenance::LedgerBindingArtifactV1) {
+    let bytes = artifact.original_bytes();
+    assert(bytes@ =~= maintenance::artifact_facts(artifact).0); // checks artifact_original_bytes with check_artifact_original_bytes in wire_workspace::binding_decoder_and_refusal_precedence_are_stable
+}
+
+pub fn check_artifact_digest_text(artifact: &maintenance::LedgerBindingArtifactV1) {
+    let digest = artifact.bytes_sha256();
+    assert(digest@ =~= maintenance::artifact_facts(artifact).1); // checks artifact_digest_text with check_artifact_digest_text in wire_workspace::binding_decoder_and_refusal_precedence_are_stable
+}
+
 pub fn check_artifact_copy(bytes: Vec<u8>, binding: maintenance::LedgerBindingV1, digest: String)
     requires maintenance::ledger_binding_rule(&binding).is_ok(),
 {

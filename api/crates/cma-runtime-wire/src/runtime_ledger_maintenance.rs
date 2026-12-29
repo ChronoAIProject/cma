@@ -306,14 +306,16 @@ impl LedgerBindingArtifactV1 {
         ))
     }
 
-    // formal: no decision — Borrow the exact retained artifact field.
+    // Rule — Borrow the complete retained artifact bytes.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_original_bytes(self, result)))]
     pub fn original_bytes(&self) -> &[u8] {
-        &self.bytes
+        self.bytes.as_slice()
     }
 
-    // formal: no decision — Borrow the exact retained artifact field.
+    // Rule — Borrow the complete retained artifact byte digest text.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures artifact_digest_text(self, result)))]
     pub fn bytes_sha256(&self) -> &str {
-        &self.bytes_sha256
+        self.bytes_sha256.as_str()
     }
 
     // formal: no decision — Borrow the exact retained artifact field.

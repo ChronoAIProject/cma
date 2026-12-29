@@ -17,9 +17,9 @@ include!("agent_spec.rs");
 pub struct AgentSlot(pub String);
 
 impl Serialize for AgentSlot {
-    // formal: no decision — Pass the data through the generated serializer.
+    // formal: core — Serialize the complete transparent slot text. | serde | The core proves the text and Serde supplies its encoding. | agent::AgentSlot::as_str
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
+        serializer.serialize_str(self.as_str())
     }
 }
 
@@ -31,14 +31,15 @@ impl<'de> Deserialize<'de> for AgentSlot {
 }
 
 impl AgentSlot {
-    // formal: no decision — Wrap the supplied string as the corresponding opaque value.
+    // formal: blocked — Store the complete supplied slot string. | conversion | The generic Into implementation supplies the string. | serde_diagnostics::retained_agent_slot_and_skill_keep_literal_bytes
     pub fn new(value: impl Into<String>) -> Self {
         Self(value.into())
     }
 
-    // formal: no decision — Borrow the stored string without changing it.
+    // Rule — Borrow the complete slot text without changing its spelling.
+    #[cfg_attr(verus_keep_ghost, verus_spec(text => ensures agent_slot_text(self, text)))]
     pub fn as_str(&self) -> &str {
-        &self.0
+        self.0.as_str()
     }
 }
 
@@ -148,7 +149,7 @@ struct AgentSkillEncodingRef<'a> {
 }
 
 impl Serialize for AgentSkill {
-    // formal: no decision — Pass the data through the generated serializer.
+    // formal: blocked — Emit the retained skill fields in wire order. | serde | The generated serializer owns the field names and omits absent optional fields. | serde_diagnostics::retained_agent_slot_and_skill_keep_literal_bytes
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         AgentSkillEncodingRef {
             id: &self.id,

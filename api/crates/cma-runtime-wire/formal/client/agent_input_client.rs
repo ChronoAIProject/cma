@@ -6,6 +6,11 @@ use cma_runtime_wire::agent::{
 
 verus! {
 
+pub fn check_agent_slot_text(slot: &AgentSlot) {
+    let text = slot.as_str();
+    assert(text@ =~= slot.0@); // checks agent_slot_text with check_agent_slot_text in serde_diagnostics::retained_agent_slot_and_skill_keep_literal_bytes
+}
+
 spec fn has_domain(before: Seq<u8>, after: Seq<u8>, domain: &str) -> bool {
     after.take(before.len() as int + domain.spec_bytes().len()) =~= before + domain.spec_bytes()
 }

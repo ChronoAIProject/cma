@@ -4,6 +4,10 @@ use vstd::utf8::encode_utf8;
 
 verus! {
 
+pub open spec fn agent_slot_text(slot: &AgentSlot, text: &str) -> bool {
+    text@ == slot.0@
+}
+
 pub open spec fn reasoning_label(value: ReasoningEffort) -> Seq<u8> {
     match value {
         ReasoningEffort::Minimal => "minimal".spec_bytes(),

@@ -144,6 +144,8 @@ fn retained_agent_slot_and_skill_keep_literal_bytes() {
     let slot: AgentSlot = serde_json::from_str(r#""worker-a""#).unwrap();
     assert_eq!(slot.as_str(), "worker-a");
     assert_eq!(serde_json::to_string(&slot).unwrap(), r#""worker-a""#);
+    assert_eq!(AgentSlot::new(" slot-é ").as_str(), " slot-é ");
+    assert_eq!(AgentSlot::new(String::new()).as_str(), "");
 
     for literal in [
         r#"{"id":"review","archive_sha256":"ab","source_url":"https://fixture.example/archive"}"#,

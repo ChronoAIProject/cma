@@ -69,7 +69,7 @@ pub struct LedgerCandidatePageV1 {
 }
 
 impl LedgerCandidatePageV1 {
-    // formal: core — Reject over-limit lengths before serde_json::from_slice; retain only a validated decoded record. | runtime_ledger_collection::decisions::retain_if
+    // formal: core — Bound the original JSON bytes and retain the decoded page only after its validation and the accepted binding agree. | runtime_ledger_collection::decisions::accept_page
     pub fn decode_for(bytes: &[u8], accepted: &LedgerBindingV1) -> Option<Self> {
         if !candidate_wire_size(bytes.len()) {
             return None;

@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance.rs
++++ b/src/runtime_ledger_maintenance.rs
+@@ -311,3 +311,3 @@
+     pub fn original_bytes(&self) -> &[u8] {
+-        self.bytes.as_slice()
++        &[]
+     }

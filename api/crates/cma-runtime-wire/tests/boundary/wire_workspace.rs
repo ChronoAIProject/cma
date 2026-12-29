@@ -251,12 +251,12 @@ fn binding_decoder_and_refusal_precedence_are_stable() {
         r#"LedgerBindingV1 { binding_sha256: "85ce9c95f971e3c9c84a4a926ac2f64b7e84704172e77f12998891d6c5dd2e4d" }"#
     );
     assert_eq!(
+        artifact.bytes_sha256(),
+        "6845cd231a972014ec4a374948957c7eae4c880129f063a4e6b954159c21a5b5"
+    );
+    assert_eq!(
         format!("{artifact:?}"),
-        format!(
-            "LedgerBindingArtifactV1 {{ bytes: {}, bytes_sha256: {:?} }}",
-            original.len(),
-            artifact.bytes_sha256()
-        )
+        r#"LedgerBindingArtifactV1 { bytes: 735, bytes_sha256: "6845cd231a972014ec4a374948957c7eae4c880129f063a4e6b954159c21a5b5" }"#
     );
     assert_eq!(
         serde_json::to_string(&LedgerSourceFormatV1::V1).unwrap(),

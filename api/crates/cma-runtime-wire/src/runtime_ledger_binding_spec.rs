@@ -55,6 +55,12 @@ pub open spec fn ledger_binding_comparison_rule(
 pub closed spec fn artifact_facts(artifact: &LedgerBindingArtifactV1) -> (Seq<u8>, Seq<char>, LedgerBindingV1) {
     (artifact.bytes@, artifact.bytes_sha256@, artifact.binding)
 }
+pub open spec fn artifact_digest_text(artifact: &LedgerBindingArtifactV1, result: &str) -> bool {
+    result@ == artifact_facts(artifact).1
+}
+pub open spec fn artifact_original_bytes(artifact: &LedgerBindingArtifactV1, result: &[u8]) -> bool {
+    result@ == artifact_facts(artifact).0
+}
 pub open spec fn artifact_accepted_rule(parsed: Result<LedgerBindingArtifactV1, LedgerBindingRefusal>, accepted: &LedgerBindingV1, result: Result<LedgerBindingArtifactV1, LedgerBindingRefusal>) -> bool {
     result == match parsed {
         Err(error) => Err(error),
