@@ -1,0 +1,7 @@
+--- a/src/warm_pool/lease/custody_spec.rs
++++ b/src/warm_pool/lease/custody_spec.rs
+@@ -28,3 +28,3 @@
+     if delta < i64::MIN as int { result == i64::MIN }
+-    else if delta > i64::MAX as int { result == i64::MAX }
++    else if delta > i64::MAX as int { result == i64::MAX || result == i64::MIN }
+     else { result as int == delta }
