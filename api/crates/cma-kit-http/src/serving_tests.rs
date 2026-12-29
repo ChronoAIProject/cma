@@ -190,11 +190,17 @@ async fn shutdown_stops_admission_and_waits_for_responses_in_progress() {
 #[test]
 fn retirement_jitter_stays_within_ten_percent() {
     let age = Duration::from_secs(300);
-    let ages: Vec<_> = (0..22).map(|accepted| jittered(age, accepted)).collect();
+    let ages: Vec<_> = (0..22)
+        .map(|accepted| jittered(age, crate::rules::accept_ordinal(accepted).1))
+        .collect();
     assert!(ages
         .iter()
         .all(|value| *value >= age && *value <= age.mul_f64(1.1)));
     assert!(ages.iter().any(|value| *value > age));
+    assert_eq!(ages[0], Duration::from_secs(303));
+    assert_eq!(ages[9], Duration::from_secs(330));
+    assert_eq!(ages[10], age);
+    assert_eq!(crate::rules::accept_ordinal(u64::MAX), (0, 0));
 }
 
 #[test]

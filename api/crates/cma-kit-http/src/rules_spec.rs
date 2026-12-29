@@ -126,6 +126,11 @@ pub open spec fn jitter_rule(sequence: u64, result: u64) -> bool {
     result < 11 && (sequence as int - result as int) % 11 == 0
 }
 
+pub open spec fn accept_ordinal_rule(previous: u64, result: (u64, u64)) -> bool {
+    let next = (previous as int + 1) % 18_446_744_073_709_551_616int;
+    result.0 as int == next && result.1 as int == next % 11
+}
+
 pub open spec fn https_target_rule(https: bool, host: bool, user: bool, password: bool, fragment: bool, result: bool) -> bool {
     !result <==> (!https || !host || user || password || fragment)
 }

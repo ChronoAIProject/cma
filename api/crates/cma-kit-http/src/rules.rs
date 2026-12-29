@@ -188,6 +188,12 @@ pub fn jitter_percent(sequence: u64) -> u64 {
     sequence % 11
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures accept_ordinal_rule(previous, result)))]
+pub fn accept_ordinal(previous: u64) -> (u64, u64) {
+    let ordinal = previous.wrapping_add(1);
+    (ordinal, jitter_percent(ordinal))
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures https_target_rule(https, host, user, password, fragment, result)))]
 pub fn https_target(https: bool, host: bool, user: bool, password: bool, fragment: bool) -> bool {
     https && host && !user && !password && !fragment
