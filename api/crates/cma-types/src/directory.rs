@@ -47,7 +47,7 @@ impl DirectoryQuery {
                 .map(|text| (text.len(), text.trim().len())),
         )
         .map_err(|error| match error {
-            DirectoryError::Page(error) => crate::paging::page_error(error),
+            DirectoryError::Page(error) => crate::paging::page_refusal::page_error(error),
             DirectoryError::Text => CoreError::InvalidRequest(
                 "directory text must contain between 1 and 128 bytes".into(),
             ),

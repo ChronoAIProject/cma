@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance/conditions_spec.rs
++++ b/src/runtime_ledger_maintenance/conditions_spec.rs
+@@ -55,3 +55,3 @@
+         BindingTextField::Home => home_identity_rule(value.spec_bytes()),
+-        BindingTextField::Boot => lower_hex_rule(value.spec_bytes(), 32),
++        BindingTextField::Boot => lower_hex_rule(value.spec_bytes(), 31),
+         BindingTextField::Digest => lower_hex_rule(value.spec_bytes(), 64),

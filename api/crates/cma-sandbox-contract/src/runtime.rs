@@ -2,21 +2,26 @@ use serde::{Deserialize, Serialize};
 
 mod state;
 #[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
 include!("runtime_spec.rs");
 
 /// Provider lifecycle state observed without assuming a closed provider enum.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RuntimeLifecycle {
     pub state: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(not(verus_keep_ghost), serde(default, skip_serializing_if = "Option::is_none"))]
     pub reason: Option<String>,
 }
 
 impl RuntimeLifecycle {
-    // formal: core — Recognize only running with ASCII case folding. | runtime::state::is_running
+    // Rule — Recognize the exact running lifecycle state with ASCII case folding, independent of its diagnostic reason.
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures runtime_lifecycle_running_rule(self, result)))]
     pub fn is_running(&self) -> bool {
-        state::is_running(self.state.as_bytes())
+        state::is_running(self.state.as_str().as_bytes())
     }
 }
 
@@ -60,8 +65,9 @@ pub struct RuntimeTransitionPermit<Handle> {
 }
 
 /// Complete non-secret identity observed for one provider runtime.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct RuntimeObservation<Handle> {
     pub sandbox_id: String,
     pub generation: u64,

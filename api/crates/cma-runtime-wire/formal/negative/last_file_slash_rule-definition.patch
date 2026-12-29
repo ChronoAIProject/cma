@@ -1,0 +1,4 @@
+--- a/src/agent_filesystem/file_values_spec.rs
++++ b/src/agent_filesystem/file_values_spec.rs
+@@ -80 +79,0 @@
+-            &&& forall |later: int| index < later < bytes.len() ==> #[trigger] bytes[later] != b'/'

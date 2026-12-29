@@ -1,6 +1,7 @@
 use cma_conversation_types::sandbox::agent_io::checked::{
     replay_principal_allowed, replay_principal_text,
 };
+use cma_conversation_types::sandbox::agent_io::AgentAuthorizationRevision;
 
 verus! {
 
@@ -43,6 +44,20 @@ proof fn replay_principal_byte_edges(text: &str)
 {
     assert(text.spec_bytes().len() == 256 ==> replay_principal_text(Some(text), true));
     assert(text.spec_bytes().len() == 257 ==> replay_principal_text(Some(text), false));
+}
+
+pub fn check_replay_revision_result() {
+    let absent = AgentAuthorizationRevision {
+        authority_id: String::new(), policy_revision: 0, grant_revision: None,
+        replay_principal: None,
+    };
+    let empty = AgentAuthorizationRevision {
+        authority_id: String::new(), policy_revision: 0, grant_revision: None,
+        replay_principal: Some(String::new()),
+    };
+    let accepted_absent = absent.valid_replay_principal();
+    let accepted_empty = empty.valid_replay_principal();
+    assert(accepted_absent && !accepted_empty); // checks replay_revision_result with check_replay_revision_result in boundary::scopes::principal_accepts_absence_and_one_to_256_clean_utf8_bytes
 }
 
 }

@@ -60,7 +60,7 @@ impl AgentSkillInstallRequest {
         value.request_sha256 = value.computed_sha256();
         value
     }
-    // formal: core — Return zero for an initial install or the exact explicit upgrade sequence. | request projection | Preserve the upgrade variant and copy only its sequence field into the selector. | agent_skill_install::sequence_selection::select_skill_install_sequence
+    // formal: blocked — Return zero for an initial installation and the recorded sequence for each upgrade. | public projection | The exact Option and Box projection is outside the checked scalar selection.
     pub fn sequence(&self) -> u64 {
         sequence_selection::select_skill_install_sequence(
             self.upgrade.as_ref().map(|upgrade| upgrade.sequence),
@@ -123,7 +123,7 @@ mod sequence_selection {
     use vstd::prelude::*;
 
     // Rule — Preserve each explicit sequence, including zero, or return zero if no upgrade is present.
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == super::skill_install_sequence_selection_rule(sequence)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures super::skill_install_sequence_selection_rule(sequence, result)))]
     pub fn select_skill_install_sequence(sequence: Option<u64>) -> u64 {
         match sequence {
             Some(value) => value,

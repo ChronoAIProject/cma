@@ -61,13 +61,13 @@ pub fn check_skill_install_sequence_selection(sequence: Option<u64>) {
 }
 
 proof fn skill_install_sequence_selection_literals() {
-    assert(skill_install_sequence_selection_rule(None) == 0);
-    assert(skill_install_sequence_selection_rule(Some(0)) == 0);
-    assert(skill_install_sequence_selection_rule(Some(1)) == 1);
-    assert(skill_install_sequence_selection_rule(Some(7)) == 7);
-    assert(skill_install_sequence_selection_rule(Some(37)) == 37);
-    assert(skill_install_sequence_selection_rule(Some(18_446_744_073_709_551_614u64)) == 18_446_744_073_709_551_614u64);
-    assert(skill_install_sequence_selection_rule(Some(18_446_744_073_709_551_615u64)) == 18_446_744_073_709_551_615u64);
+    assert(skill_install_sequence_selection_rule(None, 0));
+    assert(skill_install_sequence_selection_rule(Some(0), 0));
+    assert(skill_install_sequence_selection_rule(Some(1), 1));
+    assert(skill_install_sequence_selection_rule(Some(7), 7));
+    assert(skill_install_sequence_selection_rule(Some(37), 37));
+    assert(skill_install_sequence_selection_rule(Some(18_446_744_073_709_551_614u64), 18_446_744_073_709_551_614u64));
+    assert(skill_install_sequence_selection_rule(Some(18_446_744_073_709_551_615u64), 18_446_744_073_709_551_615u64));
 }
 
 }

@@ -4,9 +4,12 @@ use serde::{Deserialize, Serialize};
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("browser_input_spec.rs");
+mod command_fields;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum BrowserControlCommand {
     Status,
     Acquire,
@@ -120,18 +123,10 @@ impl std::fmt::Debug for BrowserControlRequest {
 }
 
 impl BrowserControlRequest {
-    // formal: blocked — Enforce actor, client and UUID syntax and the exact required fields for each command. | library conversion | The UUID projections and command admission matrix are unproved.
+    // formal: blocked — Enforce actor, client and UUID syntax and the exact required fields for each command. | library conversion | The UUID projection and composition with the checked command matrix are unproved.
     pub fn valid(&self) -> bool {
-        let identifier = |value: &str| {
-            !value.is_empty()
-                && value.len() <= 128
-                && value
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        };
-        identifier(&self.actor)
-            && identifier(&self.client_id)
-            && self.client_id.len() <= 64
+        command_fields::valid_identifier(&self.actor, 128)
+            && command_fields::valid_identifier(&self.client_id, 64)
             && self
                 .context_id
                 .as_ref()
@@ -144,22 +139,15 @@ impl BrowserControlRequest {
                 .lease_token
                 .as_ref()
                 .is_none_or(|value| uuid::Uuid::parse_str(value).is_ok())
-            && if self.command == BrowserControlCommand::Status {
-                self.input.is_none()
-                    && self.lease_token.is_none()
-                    && self.expected_revision.is_none()
-            } else {
-                self.context_id.is_some()
-                    && self.operation_id.is_some()
-                    && self.expected_revision.is_some()
-                    && (self.command == BrowserControlCommand::Acquire
-                        || self.lease_token.is_some())
-                    && if self.command == BrowserControlCommand::Input {
-                        self.input.as_ref().is_some_and(BrowserInput::valid)
-                    } else {
-                        self.input.is_none()
-                    }
-            }
+            && command_fields::allowed(
+                self.command,
+                self.context_id.is_some(),
+                self.operation_id.is_some(),
+                self.expected_revision.is_some(),
+                self.lease_token.is_some(),
+                self.input.is_some(),
+            )
+            && self.input.as_ref().is_none_or(BrowserInput::valid)
     }
 }
 

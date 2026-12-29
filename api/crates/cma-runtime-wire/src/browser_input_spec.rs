@@ -44,3 +44,7 @@ pub open spec fn browser_input_valid_rule(input: &BrowserInput) -> bool {
 }
 
 }
+
+verus! {
+pub use command_fields::{allowed as command_fields_allowed, valid_identifier as browser_control_identifier};
+}

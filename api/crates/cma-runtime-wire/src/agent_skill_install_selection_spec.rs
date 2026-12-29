@@ -3,21 +3,15 @@ pub use self::sequence_selection::select_skill_install_sequence;
 verus! {
 
 pub open spec fn skill_install_refusal_code_rule(refusal: AgentSkillUpgradeRefusal, code: &str) -> bool {
-    let expected = match refusal {
-        AgentSkillUpgradeRefusal::Modified => "agent_skill_upgrade_modified",
-        AgentSkillUpgradeRefusal::PreviousUnavailable => "agent_skill_upgrade_previous_unavailable",
-        AgentSkillUpgradeRefusal::RetentionFull => "agent_skill_upgrade_retention_full",
-        AgentSkillUpgradeRefusal::RecoveryConflict => "agent_skill_upgrade_recovery_conflict",
-        AgentSkillUpgradeRefusal::PreparationExhausted => "agent_skill_upgrade_preparation_exhausted",
-    };
-    code@ == expected@
+    ||| refusal is Modified && code@ == "agent_skill_upgrade_modified"@
+    ||| refusal is PreviousUnavailable && code@ == "agent_skill_upgrade_previous_unavailable"@
+    ||| refusal is RetentionFull && code@ == "agent_skill_upgrade_retention_full"@
+    ||| refusal is RecoveryConflict && code@ == "agent_skill_upgrade_recovery_conflict"@
+    ||| refusal is PreparationExhausted && code@ == "agent_skill_upgrade_preparation_exhausted"@
 }
 
-pub open spec fn skill_install_sequence_selection_rule(sequence: Option<u64>) -> u64 {
-    match sequence {
-        Some(value) => value,
-        None => 0,
-    }
+pub open spec fn skill_install_sequence_selection_rule(sequence: Option<u64>, result: u64) -> bool {
+    (sequence.is_none() && result == 0) || sequence == Some(result)
 }
 
 }

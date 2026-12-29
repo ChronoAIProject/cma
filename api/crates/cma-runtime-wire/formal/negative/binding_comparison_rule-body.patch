@@ -1,0 +1,7 @@
+--- a/src/runtime_ledger_maintenance/conditions.rs
++++ b/src/runtime_ledger_maintenance/conditions.rs
+@@ -62,3 +62,3 @@
+     validate_binding(accepted)?;
+-    if same_value() {
++    if !same_value() {
+         Ok(())

@@ -89,13 +89,50 @@ pub fn strict_slash_spelling(bytes: &[u8]) -> bool {
     bytes[len - 1] != b'/'
 }
 
+// Rule — Return the index of the last slash, or no index when the path has no slash.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures last_file_slash_rule(bytes@, result)))]
+pub fn last_file_slash(bytes: &[u8]) -> Option<usize> {
+    let mut end = bytes.len();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            end <= bytes@.len(),
+            forall |index: int| end <= index < bytes@.len() ==> #[trigger] bytes@[index] != b'/',
+        decreases end
+    ))]
+    while end > 0 {
+        end -= 1;
+        if bytes[end] == b'/' {
+            return Some(end);
+        }
+    }
+    None
+}
+
+// Rule — A nonblank leaf has at least one non-whitespace Unicode scalar.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == file_leaf_nonblank_rule(name@)))]
+pub fn file_leaf_nonblank(name: &str) -> bool {
+    let mut scalars = name.chars();
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant file_leaf_blank_prefix(name@, vstd::std_specs::iter::IteratorSpec::remaining(&scalars)),
+        decreases vstd::std_specs::iter::IteratorSpec::remaining(&scalars).len()
+    ))]
+    loop {
+        let Some(scalar) = scalars.next() else {
+            return false;
+        };
+        if !scalar.is_whitespace() {
+            return true;
+        }
+    }
+}
+
 // Rule — Require a nonempty source, admitted paths and slash spelling, equal parents, distinct paths, and a nonblank destination leaf of at most 255 bytes without control scalars.
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
     requires file_rename_probes_ready(
-        source, destination, parents, admissible_paths, nonblank_destination,
+        source, admissible_paths,
     ),
     ensures file_rename_value_rule(
-        source, destination, parents, name, admissible_paths, nonblank_destination, result,
+        source, destination, parents, name, admissible_paths, result,
     ),
 ))]
 pub fn rename_value(
@@ -104,7 +141,6 @@ pub fn rename_value(
     parents: (&str, &str),
     name: &str,
     admissible_paths: impl FnOnce() -> bool,
-    nonblank_destination: impl FnOnce() -> bool,
 ) -> bool {
     let source_bytes = source.as_bytes();
     !source_bytes.is_empty()
@@ -113,7 +149,7 @@ pub fn rename_value(
         && strict_slash_spelling(destination.as_bytes())
         && parents.0 == parents.1
         && source != destination
-        && nonblank_destination()
+        && file_leaf_nonblank(name)
         && {
             let name_bytes = name.as_bytes();
             name_bytes.len() <= 255 && control_free(name)

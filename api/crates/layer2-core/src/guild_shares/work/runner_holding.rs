@@ -92,6 +92,18 @@ impl GuildRunner {
         hold: &GuildRunHold,
         outcome: &GuildLaunchOutcome,
     ) -> Result<Next, GuildShareError> {
+        if run
+            .question
+            .as_ref()
+            .is_some_and(|q| run.now >= q.renew_until)
+        {
+            // A request to wait must never let a stuck Agent keep the
+            // ticket indefinitely. Stop ahead of the last confirmed lease.
+            if run.now >= last_moment(run) {
+                self.unreachable(run, hold, outcome).await?;
+            }
+            return Ok(Next::Rest(PAUSE));
+        }
         if outcome.held_up && outcome.stop.is_none() {
             let admitted = crate::seconds_from_rfc3339(&outcome.record.admitted_at);
             if admitted.is_some_and(|at| run.now >= at + HELD_UP_SECONDS) {

@@ -23,7 +23,7 @@ pub struct BarrierRequestV1 {
 }
 
 impl BarrierRequestV1 {
-    // formal: core — Refuse an unsupported protocol before checking the member audience. | resource_execution_protocol::input_checks::validate_barrier_request
+    // formal: blocked — Refuse an unsupported protocol before checking member audience. | public projection | The public projection of the receiver and its member variant is unproved.
     pub fn validate(&self) -> ProtocolResult<()> {
         input_checks::validate_barrier_request(
             self.protocol,

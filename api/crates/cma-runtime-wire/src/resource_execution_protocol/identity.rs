@@ -54,7 +54,7 @@ impl ExecutionBasisV1 {
         }
     }
 
-    // formal: core — Require a Share revision no later than its policy revision and accept other authority variants. | resource_execution_protocol::input_checks::validate_share_revisions
+    // formal: blocked — Require the Share revision no later than policy revision and accept other authority variants. | public projection | The Share variant and revision field selection over the dependency type are unproved.
     pub fn validate(&self) -> ProtocolResult<()> {
         let revisions = match self {
             Self::Share { grant } => {
@@ -127,7 +127,7 @@ impl MemberKey {
         }
     }
 
-    // formal: core — Require Runtime for execution members and ReleaseProducer for release members. | resource_execution_protocol::input_checks::validate_member_audience
+    // formal: blocked — Require Runtime for execution members and ReleaseProducer for release members. | public projection | The exact member projection and receiver kind selection are unproved.
     pub fn validate(&self) -> ProtocolResult<()> {
         super::input_checks::validate_member_audience(
             matches!(self, Self::Execution { .. }),

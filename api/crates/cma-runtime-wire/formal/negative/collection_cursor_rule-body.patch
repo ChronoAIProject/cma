@@ -1,0 +1,5 @@
+--- a/src/runtime_ledger_collection/collection_fields.rs
++++ b/src/runtime_ledger_collection/collection_fields.rs
+@@ -23 +23 @@
+-        Some(cursor) => crate::bounded_text::valid(cursor.as_str(), 4096, false),
++        Some(cursor) => crate::bounded_text::valid(cursor.as_str(), 4095, false),

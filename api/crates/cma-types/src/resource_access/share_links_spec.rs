@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 // An organization label belongs only to an organization audience.
 pub open spec fn audience_org(a: &AgentShareAudience, answer: Option<&SubjectId>) -> bool {
@@ -39,5 +41,9 @@ pub open spec fn incoming_recipient(share: &ResourceShare, who: &SubjectId, orgs
             _ => true,
         },
     }
+}
+
+pub open spec fn digest_text_valid(digest: &str, accepted: bool) -> bool {
+    accepted == super::recipients::digest_rule(digest.spec_bytes())
 }
 }

@@ -35,6 +35,30 @@ pub struct GuildLaunchOutcome {
 }
 
 impl GuildLaunchService {
+    /// A question uses the grant that paid for this turn. It costs no
+    /// additional start, even when the turn used the last one.
+    pub(crate) async fn question_granted(
+        &self,
+        record: &GuildLaunchUse,
+        workspace: &str,
+    ) -> Result<bool, crate::guild_shares::GuildShareError> {
+        let Some(id) = &record.grant_id else {
+            return Ok(false);
+        };
+        let Some(grant) = self.grants.get(id).await? else {
+            return Ok(false);
+        };
+        let Some(current) = self.shares.resolve(&record.share_id).await? else {
+            return Ok(false);
+        };
+        Ok(self.policy.enabled
+            && !current.handover_pending
+            && grant.agent_id == record.agent_id
+            && grant.owner == record.owner
+            && grant.guild_workspace_id == workspace
+            && grant.covers_question_at(&current.share, &self.grants.now().await?))
+    }
+
     /// The answer `use_key` has, brought up to date with its command, with
     /// what it takes to tell how the work came out. `None` when the key
     /// has no answer.
