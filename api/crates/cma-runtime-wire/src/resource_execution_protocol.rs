@@ -2,7 +2,7 @@ pub mod receipts;
 pub use receipts::*;
 pub mod identity;
 #[cfg(test)]
-#[path = "resource_execution_protocol/sender/tests.rs"]
+#[path = "resource_execution_protocol_sender_tests.rs"]
 mod sender_tests;
 pub use cma_resource_execution_protocol::{
     decode_message, sender, version, ProtocolError, ProtocolResult, MAX_MESSAGE_BYTES,
