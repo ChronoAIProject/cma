@@ -1,0 +1,9 @@
+--- a/src/sandbox/agent_io/external_event_spec.rs
++++ b/src/sandbox/agent_io/external_event_spec.rs
+@@ -11,5 +11,5 @@
+     inputs: (&str, &str, &str),
+ ) -> bool {
+-    &&& inputs.0@ == authority@
++    &&& (inputs.0@ == authority@ || inputs.0@ == conversation@)
+     &&& inputs.1@ == conversation@
+     &&& inputs.2@ == event@

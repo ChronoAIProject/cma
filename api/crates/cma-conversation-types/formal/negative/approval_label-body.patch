@@ -1,0 +1,9 @@
+--- a/src/sandbox/agent_operation.rs
++++ b/src/sandbox/agent_operation.rs
+@@ -23,5 +23,5 @@
+             Self::Allow => "allow",
+             Self::Deny => "deny",
+-            Self::Abort => "abort",
++            Self::Abort => "deny",
+         }
+     }
