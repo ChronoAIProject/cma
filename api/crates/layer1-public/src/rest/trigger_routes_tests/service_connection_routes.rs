@@ -42,9 +42,22 @@ async fn connection_handoff_creation_replays_and_polling_persists_terminal_state
         id: id.map(String::from),
         sha256: Some("a".repeat(64)),
     };
+    let router = app.router.clone().layer(axum::middleware::map_response(
+        |response: axum::response::Response| async move {
+            use super::super::SubscriptionDecision;
+            assert_eq!(
+                matches!(
+                    response.extensions().get::<SubscriptionDecision>(),
+                    Some(SubscriptionDecision::Launch)
+                ),
+                response.status() == StatusCode::CREATED
+            );
+            response
+        },
+    ));
     let submit = || {
         raw_response(
-            &app.router,
+            &router,
             request(
                 Method::POST,
                 "/api/v1/service-connections",

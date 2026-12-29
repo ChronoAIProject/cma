@@ -65,3 +65,17 @@ fn bound_launch_documents_required_condition_and_terminal_proof() {
             .is_some());
     }
 }
+
+#[test]
+fn subscription_handoff_documents_caller_guidance() {
+    let document = serde_json::to_value(document()).unwrap();
+    let route = operation(&document, "post", "/api/v1/service-connections");
+    let detail = route["responses"]["403"]["description"].as_str().unwrap();
+    for word in [
+        "subscription_sign_in_requires_external_caller",
+        "browser",
+        "outside",
+    ] {
+        assert!(detail.contains(word));
+    }
+}

@@ -112,10 +112,24 @@ async fn subscription_sign_in_caller_table() {
         let (service, broker, store, _) = fixture();
         let intent = uuid::Uuid::new_v4().to_string();
         store.0.lock().unwrap().pending.as_mut().unwrap().intent = intent.clone();
-        let app = router(Arc::new(service), auth.clone()).layer(middleware::from_fn_with_state(
-            auth.clone(),
-            crate::auth::attach_subject,
-        ));
+        let actions = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let captured = actions.clone();
+        let app = router(Arc::new(service), auth.clone())
+            .layer(middleware::map_response(
+                move |response: axum::response::Response| {
+                    let captured = captured.clone();
+                    async move {
+                        if let Some(action) = response.extensions().get::<SubscriptionDecision>() {
+                            captured.lock().unwrap().push(*action);
+                        }
+                        response
+                    }
+                },
+            ))
+            .layer(middleware::from_fn_with_state(
+                auth.clone(),
+                crate::auth::attach_subject,
+            ));
         let target = json!({"type":"agent","id":"unrelated"});
         let active = json!({"service_id":CODEX_SUBSCRIPTION_CONNECTION,"intent_id":intent});
         let start =
@@ -168,6 +182,16 @@ async fn subscription_sign_in_caller_table() {
             } else {
                 assert!(result.get("user_code").is_none() && result.get("hosted_url").is_none());
             }
+        }
+        use SubscriptionDecision::{Cancel, Reconnect, Start};
+        let actions = actions.lock().unwrap();
+        if expected == 200 {
+            assert!(matches!(
+                actions.as_slice(),
+                [Start, Start, Reconnect, Cancel]
+            ));
+        } else {
+            assert!(actions.is_empty());
         }
         assert_eq!(
             broker.starts.load(Ordering::SeqCst),

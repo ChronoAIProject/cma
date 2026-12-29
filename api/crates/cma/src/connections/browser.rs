@@ -14,7 +14,10 @@ use axum::{
     routing::post,
     Extension, Json, Router,
 };
-use layer1_public::{rest::SubscriptionSignIn, AuthenticatedCaller};
+use layer1_public::{
+    rest::{SubscriptionDecision, SubscriptionSignIn},
+    AuthenticatedCaller,
+};
 use layer2_core::{
     sandbox::SandboxPolicySource,
     trigger_domain::{
@@ -418,7 +421,17 @@ async fn start(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Json(request): Json<StartRequest>,
 ) -> Result<Response, ConnectionError> {
-    Ok(no_store(state.start(&caller, request).await?))
+    let force = request.force;
+    let started = state.start(&caller, request).await?;
+    let mut response = no_store(&started);
+    if started.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION {
+        response.extensions_mut().insert(if force {
+            SubscriptionDecision::Reconnect
+        } else {
+            SubscriptionDecision::Start
+        });
+    }
+    Ok(response)
 }
 
 async fn cancel(
@@ -431,6 +444,7 @@ async fn cancel(
     if !services.contains(&active.service_id) {
         return Err(ConnectionError::Invalid);
     }
+    let mut response = no_store(serde_json::json!({"cancelled":true}));
     if active.service_id.as_str() == CODEX_SUBSCRIPTION_CONNECTION {
         if !state
             .sign_in
@@ -444,8 +458,11 @@ async fn cancel(
             .cancel(&caller.subject, &active.intent_id)
             .await
             .map_err(|_| ConnectionError::Changed)?;
+        response
+            .extensions_mut()
+            .insert(SubscriptionDecision::Cancel);
     }
-    Ok(no_store(serde_json::json!({"cancelled":true})))
+    Ok(response)
 }
 
 fn no_store(body: impl Serialize) -> Response {

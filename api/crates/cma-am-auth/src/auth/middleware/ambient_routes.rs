@@ -126,3 +126,30 @@ fn proxy_approval_target_is_only_the_approval_post() {
     assert!(target("PUT", "/api/v1/agents/agent/service-access").is_none());
     assert!(target("PUT", path).is_none());
 }
+
+/// Attribute a successful subscription command while its verified caller is in scope.
+pub(super) async fn audit_subscription(
+    signed: bool,
+    run: impl std::future::Future<Output = axum::response::Response>,
+) -> axum::response::Response {
+    use layer1_public::rest::SubscriptionDecision;
+    use layer2_core::sandbox::agent_io::ApprovalOrigin;
+    let mut response = run.await;
+    if !response.status().is_success() {
+        return response;
+    }
+    let Some(action) = response.extensions_mut().remove::<SubscriptionDecision>() else {
+        return response;
+    };
+    let (approver, key_id_sha256) = match ApprovalOrigin::current() {
+        Some(ApprovalOrigin::Person) if signed => ("signed_person", None),
+        Some(ApprovalOrigin::Person) => ("owner", None),
+        Some(ApprovalOrigin::AgentKey { id: Some(id), .. }) => {
+            ("agent_key", Some(super::super::identity::key_digest(&id)))
+        }
+        _ => return response,
+    };
+    tracing::info!(parent: None, event = "subscription_sign_in_decision", ?action,
+        approver, key_id_sha256, "Subscription request accepted");
+    response
+}

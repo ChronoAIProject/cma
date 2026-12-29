@@ -27,6 +27,15 @@ pub trait SubscriptionKeyStore: Send + Sync {
         -> bool;
 }
 
+/// Response-local attribution for authentication middleware. Never serialized.
+#[derive(Clone, Copy, Debug)]
+pub enum SubscriptionDecision {
+    Start,
+    Reconnect,
+    Cancel,
+    Launch,
+}
+
 #[derive(Clone)]
 pub struct SubscriptionSignIn {
     service: &'static str,
@@ -40,22 +49,16 @@ impl SubscriptionSignIn {
 
     pub async fn permits(&self, owner: &layer2_core::SubjectId, service: &str) -> bool {
         use layer2_core::sandbox::agent_io::ApprovalOrigin;
-        use sha2::{Digest, Sha256};
         if service != self.service {
             return true;
         }
         match ApprovalOrigin::current() {
-            Some(ApprovalOrigin::Person) => {
-                tracing::info!(actor = "person", "Authorize subscription sign-in request");
-                true
-            }
+            Some(ApprovalOrigin::Person) => true,
             Some(ApprovalOrigin::AgentKey {
                 id: Some(id),
                 sha256: Some(hash),
             }) if !id.is_empty() && !hash.is_empty() => {
-                let allowed = self.keys.outside_sandboxes(owner, &id, &hash).await;
-                tracing::info!(actor = "agent_key", key_id_sha256 = %format_args!("{:x}", Sha256::digest(id.as_bytes())), allowed, "Check subscription sign-in caller");
-                allowed
+                self.keys.outside_sandboxes(owner, &id, &hash).await
             }
             _ => false,
         }
@@ -83,18 +86,29 @@ pub(super) fn routes() -> Router<TriggerRoutesState> {
         .route("/api/v1/service-connections/{handoff_id}", get(read))
 }
 
-#[utoipa::path(post, path = "/api/v1/service-connections", tag = "service connections", params(("Idempotency-Key" = String, Header)), request_body = CreateServiceConnectionRequest, responses((status = 201, body = CreatedServiceConnectionView), (status = 404, body = crate::rest::ProblemDocument), (status = 409, body = crate::rest::ProblemDocument)))]
+#[utoipa::path(
+    post, path = "/api/v1/service-connections", tag = "service connections",
+    params(("Idempotency-Key" = String, Header)), request_body = CreateServiceConnectionRequest,
+    responses(
+        (status = 201, body = CreatedServiceConnectionView),
+        (status = 403, description = "subscription_sign_in_requires_external_caller. Use the owner's browser or a personal agent key outside all of the owner's Sandboxes.", body = crate::rest::ProblemDocument),
+        (status = 404, body = crate::rest::ProblemDocument),
+        (status = 409, body = crate::rest::ProblemDocument)
+    )
+)]
 pub(super) async fn create(
     State(state): State<TriggerRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     key: IdempotencyKey,
     body: Result<RequestBody<CreateServiceConnectionRequest>, BodyProblem>,
 ) -> Response {
+    let mut subscription = false;
     if let Ok(body) = &body {
         if let Some(request) = body.value() {
             if let Err(problem) = require_owned_launch(&state, &caller, &request.launch_id).await {
                 return problem.for_connection_launch_preflight().into_response();
             }
+            subscription = request.service_id == state.sign_in.service;
             // Check the caller before operation reservation and replay.
             if !state
                 .sign_in
@@ -107,7 +121,7 @@ pub(super) async fn create(
     }
     let command_state = state.clone();
     let command_caller = caller.clone();
-    execute_command(
+    let mut response = execute_command(
         &state,
         &caller,
         key,
@@ -125,7 +139,13 @@ pub(super) async fn create(
                 .into_response())
         },
     )
-    .await
+    .await;
+    if subscription && response.status().is_success() {
+        response
+            .extensions_mut()
+            .insert(SubscriptionDecision::Launch);
+    }
+    response
 }
 
 #[utoipa::path(get, path = "/api/v1/service-connections/{handoff_id}", tag = "service connections", params(("handoff_id" = String, Path)), responses((status = 200, body = ServiceConnectionStatusView), (status = 404, body = crate::rest::ProblemDocument)))]

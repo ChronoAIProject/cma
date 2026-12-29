@@ -22,7 +22,7 @@ mod create_refusal;
 mod failure_diagnostics;
 mod post_auth;
 
-use ambient_routes::{bypasses_ambient_auth, is_personal_inventory};
+use ambient_routes::{audit_subscription, bypasses_ambient_auth, is_personal_inventory};
 
 pub async fn attach_subject(
     state: State<Arc<AuthState>>,
@@ -346,7 +346,7 @@ async fn attach_subject_inner(
                 "Runtime settings require an operator acting on their own behalf.",
             );
         }
-        origin = Some(resolved.approval_origin);
+        origin = Some((resolved.approval_origin, resolved.asserted_person));
         if let Some(value) = resolved.delegated_credential {
             request
                 .extensions_mut()
@@ -370,7 +370,7 @@ async fn attach_subject_inner(
     let run =
         super::identity_lifetime::run_with_request_evidence(request_evidence, next.run(request));
     let response = match origin {
-        Some(origin) => origin.scope(run).await,
+        Some((origin, signed)) => origin.scope(audit_subscription(signed, run)).await,
         None => run.await,
     };
     if let Some(proof) = browser_proof {
