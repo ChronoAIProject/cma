@@ -5,10 +5,7 @@
 //! `rt_op_id`. An old fence is an HTTP 409 even for a recorded operation.
 
 #[cfg(test)]
-use crate::{
-    wire::{FencedReceipt, FencedRequest},
-    AgentSlot,
-};
+use crate::{wire::FencedRequest, AgentSlot};
 pub use cma_runtime_wire::wire::v4::{
     AgentFault, AgentReopenOutcome, BootstrapPreparedRuntimePayload,
     BootstrapPreparedRuntimeReceipt, BootstrapPreparedRuntimeRequest, BootstrapRuntimePayload,
