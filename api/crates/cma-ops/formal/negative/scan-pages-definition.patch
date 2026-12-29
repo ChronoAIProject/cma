@@ -3,9 +3,9 @@
 @@ -1,7 +1,7 @@
  verus! {
 
- pub(crate) open spec fn scan_page_rule(pages: usize, allowed: bool) -> bool {
+ pub open spec fn scan_page_rule(pages: usize, allowed: bool) -> bool {
 -    allowed == (pages < 4096)
 +    !allowed || pages < 4096
  }
 
- pub(crate) open spec fn page_size_rule(entries: usize, allowed: bool) -> bool {
+ pub open spec fn page_size_rule(entries: usize, allowed: bool) -> bool {

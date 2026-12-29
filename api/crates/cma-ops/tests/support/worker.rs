@@ -91,6 +91,10 @@ impl HomeBackupDeletionStore for Fixture {
             return Ok(None);
         }
         let mut value = self.backup.lock().unwrap();
+        if self.outcome == "missing_lease" {
+            value.state = HomeBackupState::Expiring;
+            return Ok(Some(value.clone()));
+        }
         let until = if self.outcome == "short_lease" {
             cma_types::rfc3339_at(std::time::SystemTime::now() + Duration::from_secs(24))
         } else {

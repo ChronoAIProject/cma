@@ -4,6 +4,8 @@
 
 pub mod catalog_export_authority;
 mod decisions;
+#[cfg(verus_keep_ghost)]
+include!("decisions_exports_spec.rs");
 pub mod ledger_indexes;
 use cma_sandbox_domain::home_backup::{
     HomeBackup, HomeBackupDeletionObservation, HomeBackupDeletionStore, HomeBackupError,
@@ -23,6 +25,7 @@ const LEASE_SECONDS: u64 = 60;
 const STEP_SECONDS: u64 = 20;
 const STORE_SECONDS: u64 = 5;
 
+// formal: no decision — Format the supplied deployment and incarnation as the lease holder.
 fn expiry_holder(deployment: &str, incarnation: Uuid) -> String {
     format!("{deployment}:{incarnation}")
 }
@@ -65,7 +68,7 @@ impl ExpiryWorker {
         )
     }
 
-    // formal: open — Map the registration decision to the exact refusal or construct the worker from the supplied ports. | decisions::worker_registration
+    // formal: core — Project the worker ports and identity into the registration rule and construct the worker on success. | decisions::worker_registration
     pub fn for_registered_worker(
         enabled: bool,
         store: Arc<dyn HomeBackupDeletionStore>,
@@ -99,12 +102,10 @@ impl ExpiryWorker {
         }))
     }
 
-    // formal: open — Decide whether inventory is enabled. Applying the result crosses the async inventory and catalog ports. | orphans::OrphanScanner::reconcile_page
+    // formal: blocked — Lock and call only the scanner selected by the scan rule across the async inventory and catalog ports. | expiry_boundary::expiry_worker_checks_authority_before_each_effect
     pub async fn reconcile_orphan_page(&self) -> Result<(), HomeBackupError> {
-        if !self.enabled {
-            return Ok(());
-        }
-        let Some(scanner) = &self.orphans else {
+        let Some(scanner) = decisions::orphan_scan_source(self.enabled, self.orphans.as_ref())
+        else {
             return Ok(());
         };
         scanner
@@ -115,12 +116,13 @@ impl ExpiryWorker {
         Ok(())
     }
 
+    // formal: blocked — Read the wall clock and run a single reconciliation through the store and provider ports. | expiry_boundary::lost_delete_response_replays_after_the_lease_and_saves_independent_absence
     pub async fn reconcile_one(&self) -> Result<bool, HomeBackupError> {
         self.reconcile_one_with_clock(&std::time::SystemTime::now)
             .await
     }
 
-    // formal: open — Preserve claim, effect, independent observation and save order across fallible ports. | decisions::lease_covers_effect
+    // formal: blocked — Preserve claim, effect, independent observation and save order across fallible async ports. | expiry_boundary::expiry_worker_checks_authority_before_each_effect
     async fn reconcile_one_with_clock(
         &self,
         clock: &(dyn Fn() -> std::time::SystemTime + Sync),
@@ -168,9 +170,7 @@ impl ExpiryWorker {
         .await
         .map_err(|_| HomeBackupError::Unavailable)??;
         // An accepted delete request or a named-object 404 is not copy absence.
-        if !observed.absent {
-            return Err(HomeBackupError::Unavailable);
-        }
+        decisions::require_backup_absence(observed.absent, HomeBackupError::Unavailable)?;
         let at = clock();
         Self::remaining(&claimed, Duration::from_secs(STORE_SECONDS), at)?;
         let now = cma_types::rfc3339_at(at);
@@ -183,6 +183,7 @@ impl ExpiryWorker {
         Ok(true)
     }
 
+    // formal: core — Read the claimed lease and check its remaining budget, refusing absent authority. | decisions::lease_covers_effect
     fn remaining(
         claimed: &HomeBackup,
         budget: Duration,

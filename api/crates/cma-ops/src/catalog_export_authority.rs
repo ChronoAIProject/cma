@@ -5,18 +5,26 @@ use mongodb::{
     Database,
 };
 
-// formal: open — Project the exact caller collection scope into the MongoDB role document. | role
+use crate::decisions::{catalog_action_allowed, catalog_grant_actions};
+
+// formal: core — Project the database and ordered collection scope into BSON grants. | decisions::catalog_grant_actions
 pub fn role(database: &str, collections: &[&str]) -> Document {
+    let collection = catalog_grant_actions(true);
+    let database_metadata = catalog_grant_actions(false);
+    let collection_actions: Vec<_> = std::iter::once(collection.first)
+        .chain(collection.second)
+        .collect();
+    let database_actions: Vec<_> = std::iter::once(database_metadata.first)
+        .chain(database_metadata.second)
+        .collect();
     let mut grants: Vec<_> = collections.iter().map(|name| {
-        doc! {"resource": {"db": database, "collection": *name}, "actions": ["find", "listIndexes"]}
+        doc! {"resource": {"db": database, "collection": *name}, "actions": collection_actions.clone()}
     }).collect();
-    grants.push(
-        doc! {"resource": {"db": database, "collection": ""}, "actions": ["listCollections"]},
-    );
+    grants.push(doc! {"resource": {"db": database, "collection": ""}, "actions": database_actions});
     doc! {"createRole": "cma_home_backup_catalog_reader", "privileges": grants, "roles": []}
 }
 
-// formal: open — Reject each extra grant using BSON and the shared MongoDB authority checker. | validate
+// formal: core — Check the shared MongoDB authority and decode BSON grants before applying the exact action rule. | decisions::catalog_action_allowed
 pub fn validate(
     status: &Document,
     database: &str,
@@ -40,11 +48,7 @@ pub fn validate(
         let collection = resource.get_str("collection").map_err(|_| DENIED)?;
         for action in grant.get_array("actions").map_err(|_| DENIED)? {
             let action = action.as_str().ok_or(DENIED)?;
-            if !(if collection.is_empty() {
-                action == "listCollections"
-            } else {
-                collections.contains(&collection) && ["find", "listIndexes"].contains(&action)
-            }) {
+            if !catalog_action_allowed(collections, collection, action) {
                 return Err(DENIED);
             }
         }
@@ -52,6 +56,7 @@ pub fn validate(
     Ok(())
 }
 
+// formal: blocked — Read effective privileges through the MongoDB driver before validating the export scope. | catalog_boundary::catalog_export_accepts_only_its_read_grants
 pub async fn verify(database: &Database, collections: &[&str]) -> Result<(), &'static str> {
     let status = database
         .run_command(doc! {"connectionStatus": 1, "showPrivileges": true})

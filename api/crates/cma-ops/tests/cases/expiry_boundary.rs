@@ -6,7 +6,7 @@ use cma_sandbox_domain::home_backup::{
 };
 use uuid::Uuid;
 
-#[path = "support/worker.rs"]
+#[path = "../support/worker.rs"]
 mod cluster;
 use cluster::Fixture;
 
@@ -73,6 +73,67 @@ async fn registration_requires_the_provider_before_the_worker_identity() {
     .unwrap();
     assert_eq!(disabled.reconcile_one().await, Ok(false));
     assert!(cluster.calls.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn expiry_worker_checks_authority_before_each_effect() {
+    for (enabled, outcome, result, calls) in [
+        (false, "incomplete_page", Ok(false), &["resume"][..]),
+        (
+            true,
+            "missing_lease",
+            Err(HomeBackupError::Conflict),
+            &["claim"][..],
+        ),
+        (
+            true,
+            "short_lease",
+            Err(HomeBackupError::Conflict),
+            &["claim"][..],
+        ),
+        (
+            true,
+            "delete_error",
+            Err(HomeBackupError::Unavailable),
+            &["claim", "delete"][..],
+        ),
+        (
+            true,
+            "present",
+            Err(HomeBackupError::Unavailable),
+            &["claim", "delete", "observe"][..],
+        ),
+    ] {
+        let cluster = Fixture::new(outcome);
+        let worker = ExpiryWorker::for_registered_worker(
+            enabled,
+            cluster.clone(),
+            Some(cluster.clone()),
+            Some(OrphanSources {
+                inventory: cluster.clone(),
+                catalog: cluster.clone(),
+            }),
+            "expiry-test",
+            Uuid::from_u128(1),
+        )
+        .unwrap();
+        if !enabled {
+            assert_eq!(worker.reconcile_orphan_page().await, Ok(()));
+        }
+        assert_eq!(worker.reconcile_one().await, result, "{outcome}");
+        assert_eq!(*cluster.calls.lock().unwrap(), calls, "{outcome}");
+        assert!(
+            cluster.backup.lock().unwrap().erasure.is_none(),
+            "{outcome}"
+        );
+        if outcome == "present" {
+            let backup = cluster.backup.lock().unwrap();
+            assert_eq!(
+                backup.lease.as_ref().unwrap().holder,
+                "expiry-test:00000000-0000-0000-0000-000000000001"
+            );
+        }
+    }
 }
 
 #[tokio::test]

@@ -2,7 +2,7 @@
 +++ b/src/decisions.rs
 @@ -60,4 +60,4 @@
  #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures token_length_rule(bytes, allowed)))]
- pub(crate) fn token_length_allowed(bytes: usize) -> bool {
+ pub fn token_length_allowed(bytes: usize) -> bool {
 -    bytes != 0 && bytes <= MAX_TOKEN_BYTES
 +    bytes <= MAX_TOKEN_BYTES
  }

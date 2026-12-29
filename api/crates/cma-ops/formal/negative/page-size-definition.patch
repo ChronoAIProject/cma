@@ -3,9 +3,9 @@
 @@ -5,7 +5,7 @@
  }
 
- pub(crate) open spec fn page_size_rule(entries: usize, allowed: bool) -> bool {
+ pub open spec fn page_size_rule(entries: usize, allowed: bool) -> bool {
 -    allowed == (entries <= 20)
 +    !allowed || entries <= 20
  }
 
- pub(crate) open spec fn token_rule(bytes: usize, has_control: bool, replayed: bool, allowed: bool) -> bool {
+ pub open spec fn token_rule(bytes: usize, has_control: bool, replayed: bool, allowed: bool) -> bool {

@@ -30,4 +30,23 @@ fn index_requires_one_ordered_full_match_and_a_bounded_name() {
         let index = doc! {"key": keys.clone(), "name": bad_name};
         assert_eq!(complete_name(&[index], &keys), Err(AuthorityUnavailable));
     }
+
+    let complete = doc! {"key": keys.clone(), "name": "complete", "background": true};
+    assert_eq!(
+        complete_name(std::slice::from_ref(&complete), &keys),
+        Ok("complete".into())
+    );
+    for forbidden in [
+        doc! {"partialFilterExpression": {"state": "ready"}},
+        doc! {"hidden": true},
+        doc! {"sparse": null},
+        doc! {"unique": "true"},
+    ] {
+        let mut ineligible = complete.clone();
+        ineligible.extend(forbidden);
+        assert_eq!(
+            complete_name(&[ineligible], &keys),
+            Err(AuthorityUnavailable)
+        );
+    }
 }

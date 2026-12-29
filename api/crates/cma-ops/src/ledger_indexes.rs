@@ -4,37 +4,61 @@ use mongodb::{
     Database,
 };
 
-use crate::decisions::{index_batch_allowed, index_name_allowed};
+use crate::decisions::{
+    closed_index_cursor, complete_index_options, index_batch_allowed, index_field_allowed,
+    index_name_allowed,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct AuthorityUnavailable;
 
 type Result<T> = std::result::Result<T, AuthorityUnavailable>;
 
-// formal: open — Require a complete bounded MongoDB index inventory and release a refused cursor. | read
+// formal: blocked — Release a live MongoDB cursor through the driver before refusing the inventory. | mongo_boundary::index_read_kills_open_cursor_before_refusing_inventory
 pub async fn read(database: &Database, collection: &str) -> Result<Vec<Document>> {
     let response = database
         .run_command(doc! {"listIndexes":collection,"cursor":{"batchSize":64},"maxTimeMS":2000})
         .await
         .map_err(|_| AuthorityUnavailable)?;
+    match decode_index_response(&response) {
+        Ok(batch) => Ok(batch),
+        Err(IndexResponseError::OpenCursor(id)) => {
+            // Release a server cursor without consuming an unbounded inventory.
+            let _ = database
+                .run_command(doc! {"killCursors":collection,"cursors":[id],"maxTimeMS":2000})
+                .await;
+            Err(AuthorityUnavailable)
+        }
+        Err(IndexResponseError::Incomplete) => Err(AuthorityUnavailable),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum IndexResponseError {
+    OpenCursor(i64),
+    Incomplete,
+}
+
+// formal: core — Decode MongoDB cursor fields and refuse a live cursor before reading its first batch. | decisions::closed_index_cursor
+fn decode_index_response(
+    response: &Document,
+) -> std::result::Result<Vec<Document>, IndexResponseError> {
     let cursor = response
         .get_document("cursor")
-        .map_err(|_| AuthorityUnavailable)?;
-    let id = cursor.get_i64("id").map_err(|_| AuthorityUnavailable)?;
-    if id != 0 {
-        // Do not leave a server cursor behind or fetch an unbounded inventory.
-        let _ = database
-            .run_command(doc! {"killCursors":collection,"cursors":[id],"maxTimeMS":2000})
-            .await;
-        return Err(AuthorityUnavailable);
+        .map_err(|_| IndexResponseError::Incomplete)?;
+    let id = cursor
+        .get_i64("id")
+        .map_err(|_| IndexResponseError::Incomplete)?;
+    if !closed_index_cursor(id) {
+        return Err(IndexResponseError::OpenCursor(id));
     }
     let batch = cursor
         .get_array("firstBatch")
-        .map_err(|_| AuthorityUnavailable)?;
-    decode_batch(batch)
+        .map_err(|_| IndexResponseError::Incomplete)?;
+    decode_batch(batch).map_err(|_| IndexResponseError::Incomplete)
 }
 
-// formal: open — Project every BSON index document from a nonempty bounded batch. | decisions::index_batch_allowed
+// formal: core — Project every BSON index document from a nonempty bounded batch. | decisions::index_batch_allowed
 fn decode_batch(batch: &[Bson]) -> Result<Vec<Document>> {
     if !index_batch_allowed(batch.len()) {
         return Err(AuthorityUnavailable);
@@ -45,7 +69,7 @@ fn decode_batch(batch: &[Bson]) -> Result<Vec<Document>> {
         .collect()
 }
 
-// formal: open — Select a unique eligible BSON index by ordered keys and allowed options. | complete_name
+// formal: core — Match ordered BSON keys and require exactly one complete index with a bounded name. | decisions::complete_index_options
 pub fn complete_name(inventory: &[Document], keys: &Document) -> Result<String> {
     let mut matching = inventory.iter().filter(|index| {
         index
@@ -53,25 +77,13 @@ pub fn complete_name(inventory: &[Document], keys: &Document) -> Result<String> 
             .is_ok_and(|key| key.iter().eq(keys.iter()))
     });
     let index = matching.next().ok_or(AuthorityUnavailable)?;
-    if matching.next().is_some()
-        || ["sparse", "hidden"]
-            .iter()
-            .any(|field| !matches!(index.get(*field), None | Some(Bson::Boolean(false))))
-        || !matches!(index.get("unique"), None | Some(Bson::Boolean(_)))
-        || index.keys().any(|field| {
-            ![
-                "v",
-                "ns",
-                "name",
-                "key",
-                "unique",
-                "sparse",
-                "hidden",
-                "background",
-            ]
-            .contains(&field.as_str())
-        })
-    {
+    if !complete_index_options(
+        matching.next().is_some(),
+        boolean_option(index, "sparse"),
+        boolean_option(index, "hidden"),
+        matches!(index.get("unique"), None | Some(Bson::Boolean(_))),
+        index.keys().any(|field| !index_field_allowed(field)),
+    ) {
         return Err(AuthorityUnavailable);
     }
     let name = index.get_str("name").map_err(|_| AuthorityUnavailable)?;
@@ -79,6 +91,15 @@ pub fn complete_name(inventory: &[Document], keys: &Document) -> Result<String> 
         return Err(AuthorityUnavailable);
     }
     Ok(name.to_owned())
+}
+
+// formal: blocked — Read the BSON option as a Boolean, defaulting absence to false and rejecting other BSON types. | index_boundary::index_requires_one_ordered_full_match_and_a_bounded_name
+fn boolean_option(index: &Document, field: &str) -> Option<bool> {
+    match index.get(field) {
+        None => Some(false),
+        Some(Bson::Boolean(value)) => Some(*value),
+        Some(_) => None,
+    }
 }
 
 #[cfg(test)]
@@ -91,6 +112,18 @@ mod tests {
 
     #[test]
     fn ledger_indexes_require_a_complete_batch() {
+        assert_eq!(
+            decode_index_response(&doc! {"cursor": {"id": 0_i64, "firstBatch": [full()]}}),
+            Ok(vec![full()])
+        );
+        assert_eq!(
+            decode_index_response(&doc! {"cursor": {"id": -1_i64}}),
+            Err(IndexResponseError::OpenCursor(-1))
+        );
+        assert_eq!(
+            decode_index_response(&doc! {"cursor": {"id": 0_i64}}),
+            Err(IndexResponseError::Incomplete)
+        );
         let entry = Bson::Document(full());
         assert_eq!(decode_batch(&vec![entry.clone(); 64]), Ok(vec![full(); 64]));
         assert_eq!(

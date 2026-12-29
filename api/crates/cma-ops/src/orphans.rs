@@ -7,7 +7,8 @@ use cma_sandbox_domain::home_backup::{HomeBackupError, HomeBackupOrphanObservati
 pub(super) use crate::decisions::MAX_SCAN_PAGES;
 pub(super) use crate::decisions::PAGE_SIZE;
 use crate::decisions::{
-    continuation_allowed, page_size_allowed, scan_can_continue, token_length_allowed,
+    continuation_allowed, orphan_identity_is_new, page_size_allowed, restart_inventory,
+    scan_can_continue, token_length_allowed, InventoryErrorKind,
 };
 
 #[derive(Clone)]
@@ -59,6 +60,7 @@ pub struct OrphanScanner {
 }
 
 impl OrphanScanner {
+    // formal: no decision — Start with the supplied ports and empty scan state.
     pub fn new(sources: OrphanSources) -> Self {
         Self {
             sources,
@@ -72,7 +74,7 @@ impl OrphanScanner {
     /// One page per worker tick, at most twenty admissions. Checkpoint only
     /// after the full page succeeds; partial page admission is replayed safely.
     /// No stored scan cursor or new persistence shape is introduced.
-    // formal: open — Admit only validated pages and retain the cursor across uncertain catalog writes. | validate_page
+    // formal: blocked — Admit only validated pages and retain the cursor across uncertain async catalog writes. | orphan_page_checks_precede_every_catalog_write
     pub async fn reconcile_page(&mut self, now: &str) -> Result<usize, HomeBackupError> {
         if !scan_can_continue(self.pages) {
             self.reset();
@@ -87,13 +89,19 @@ impl OrphanScanner {
         .await
         .map_err(|_| HomeBackupError::Unavailable)?;
         let page = match page {
-            Err(error @ (HomeBackupError::Conflict | HomeBackupError::Invalid(_))) => {
-                // An expired or invalid listing cannot safely resume using its
-                // token. Restart next tick, retaining all durable admissions.
-                self.reset();
+            Ok(page) => page,
+            Err(error) => {
+                let kind = match &error {
+                    HomeBackupError::Conflict => InventoryErrorKind::Conflict,
+                    HomeBackupError::Invalid(_) => InventoryErrorKind::Invalid,
+                    _ => InventoryErrorKind::Other,
+                };
+                // Restart an expired or invalid listing, retaining durable admissions.
+                if restart_inventory(kind) {
+                    self.reset();
+                }
                 return Err(error);
             }
-            result => result?,
         };
         let identities = match self.validate_page(&page, now) {
             Ok(identities) => identities,
@@ -122,7 +130,7 @@ impl OrphanScanner {
         Ok(count)
     }
 
-    // formal: open — Reject an invalid member or duplicated identity before the first admission. The set projections and first refusal remain open. | decisions::page_size_allowed
+    // formal: core — Check the page and its token, validate observations and compare the two identity sets before admission. | decisions::orphan_identity_is_new
     fn validate_page(
         &self,
         page: &OrphanPage,
@@ -149,17 +157,20 @@ impl OrphanScanner {
         let mut identities = BTreeSet::new();
         for entry in &page.entries {
             entry.validate(now)?;
-            if self.identities.contains(&entry.backup_id)
-                || !identities.insert(entry.backup_id.clone())
-            {
+            if !orphan_identity_is_new(
+                self.identities.contains(&entry.backup_id),
+                identities.contains(&entry.backup_id),
+            ) {
                 return Err(HomeBackupError::Invalid(
                     "orphan inventory repeats a backup identity",
                 ));
             }
+            identities.insert(entry.backup_id.clone());
         }
         Ok(identities)
     }
 
+    // formal: no decision — Clear the in-memory cursor, tokens, identities and page count.
     fn reset(&mut self) {
         self.cursor = None;
         self.tokens.clear();
