@@ -15,6 +15,7 @@ const LEASE: RemovalLease<'static> = RemovalLease {
 fn removal_identity_is_exact_and_canonical() {
     for (operation_id, expected) in [
         ("workspace:wks:example:remove:12", true),
+        ("workspace:wks:example:remove:9", true),
         ("workspace:wks:example:remove:13", false),
         ("workspace:wks:example:remove:0", false),
         ("workspace:wks:example:remove:012", false),

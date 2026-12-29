@@ -19,4 +19,27 @@ pub fn check_removal_restart_deadline(input: RemovalLease<'_>)
     assert(on_time);
 }
 
+pub fn check_removal_prefix() {
+    let input: &[u8] = b"ab";
+    assert(!removal_prefix_result(input@, b"a"@, Some(input))); // checks removal_prefix_result with check_removal_prefix in removal_identity::removal_identity_is_exact_and_canonical
+}
+
+pub fn check_removal_number(tail: &[u8], revision: u64, origin: u64)
+    requires !has_prefix(tail@, b":remove:"@), !has_prefix(tail@, b":remove-after:"@),
+{
+    assert(!removal_number_result(tail@, revision, origin, true)); // checks removal_number_result with check_removal_number in removal_identity::removal_identity_is_exact_and_canonical
+}
+
+pub fn check_canonical_removal_number(bytes: &[u8], wrong: u64)
+    requires bytes@.len() == 1, decimal_value(bytes@, 1) != wrong as int,
+{
+    assert(!canonical_removal_number_result(bytes@, Some(wrong))); // checks canonical_removal_number_result with check_canonical_removal_number in removal_identity::removal_identity_is_exact_and_canonical
+}
+
+pub fn check_removal_overflow(bytes: &[u8])
+    requires !canonical_removal_number_bytes(bytes@),
+{
+    assert(!removal_overflow_result(bytes@, Some(0))); // checks removal_overflow_result with check_removal_overflow in removal_identity::removal_identity_is_exact_and_canonical
+}
+
 }

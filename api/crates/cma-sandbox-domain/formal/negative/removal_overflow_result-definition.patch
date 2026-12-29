@@ -1,0 +1,7 @@
+--- a/src/removal_spec.rs
++++ b/src/removal_spec.rs
+@@ -36,3 +36,3 @@
+ pub open spec fn removal_overflow_result(bytes: Seq<u8>, result: Option<u64>) -> bool {
+-    result is None && !canonical_removal_number_bytes(bytes)
++    (result is None || result == Some(0)) && !canonical_removal_number_bytes(bytes)
+ }

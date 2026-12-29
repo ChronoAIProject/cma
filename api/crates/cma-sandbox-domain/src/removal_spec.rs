@@ -33,6 +33,10 @@ pub open spec fn canonical_removal_number_result(bytes: Seq<u8>, result: Option<
     &&& (result matches Some(number) ==> number as int == decimal_value(bytes, bytes.len() as int))
 }
 
+pub open spec fn removal_overflow_result(bytes: Seq<u8>, result: Option<u64>) -> bool {
+    result is None && !canonical_removal_number_bytes(bytes)
+}
+
 pub open spec fn prefix_matched(bytes: Seq<u8>, prefix: Seq<u8>, end: int) -> bool {
     forall|i: int| 0 <= i < end ==> #[trigger] bytes[i] == prefix[i]
 }

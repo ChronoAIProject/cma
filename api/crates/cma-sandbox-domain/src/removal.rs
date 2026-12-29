@@ -107,7 +107,7 @@ pub fn removal_restart_due(lease: RemovalLease<'_>, deadline_at_ms: i64, now_ms:
 }
 
 // Rule — An overflowing decimal prefix makes its complete canonical number unrepresentable.
-#[cfg_attr(verus_keep_ghost, verus_spec(result => requires index < bytes.len(), value as int == decimal_value(bytes@, (index as int) + 1), value > (u64::MAX as u128), ensures canonical_removal_number_result(bytes@, result)))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => requires index < bytes.len(), value as int == decimal_value(bytes@, (index as int) + 1), value > (u64::MAX as u128), ensures removal_overflow_result(bytes@, result)))]
 fn removal_number_overflow(bytes: &[u8], index: usize, value: u128) -> Option<u64> {
     let _ = (bytes, index, value);
     None
