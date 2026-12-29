@@ -47,7 +47,7 @@ fn grant_projection_borrows_fields_even_when_invalid() {
         revision: 1,
     };
 
-    let projected = share.grant();
+    let projected = grant(&share);
     assert!(!projected.valid);
     assert_eq!(projected.owner, Some(" \t"));
     assert_eq!(projected.sandbox, Some(""));

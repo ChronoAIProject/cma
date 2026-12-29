@@ -29,7 +29,11 @@ pub fn accepts_candidate(
     current, revision, shard, canonical, buckets@, result,
 )))]
 pub fn accepts_observed(
-    current: u64, revision: u64, shard: u16, canonical: u16, buckets: &[u16],
+    current: u64,
+    revision: u64,
+    shard: u16,
+    canonical: u16,
+    buckets: &[u16],
 ) -> bool {
     accepts_candidate(
         current,
