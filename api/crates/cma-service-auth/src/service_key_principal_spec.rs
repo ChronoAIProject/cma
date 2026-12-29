@@ -1,5 +1,5 @@
 use crate::bounded_text::bounded_text_eligible;
-use crate::evidence::{key_identity_matches, KeyEvidence};
+use crate::evidence::key_identity_matches;
 use crate::permissions::permission_requirement;
 use vstd::string::StringSliceAdditionalSpecFns;
 verus! {
@@ -36,18 +36,6 @@ pub open spec fn service_key_token_classification(token: &str, result: bool) -> 
     prefix::service_key_prefix(token.spec_bytes(), result)
 }
 
-pub open spec fn service_key_carries(
-    service: Service,
-    principal: &ServiceKeyPrincipal,
-    evidence: KeyEvidence<'_>,
-) -> bool {
-    &&& service_key_subject(principal) == evidence.0@
-    &&& service_key_id(principal) == evidence.1@
-    &&& service_key_times(principal) == (evidence.2, evidence.3)
-    &&& service_key_grants(principal) == evidence.4
-    &&& service is EventGateway && service_key_admin(principal) == "cma-eg:admin"@
-}
-
 pub open spec fn service_key_principal_rule(
     issuer: &str,
     audience: &str,
@@ -64,16 +52,18 @@ pub open spec fn service_key_principal_rule(
             && now < claims.expires_at->Some_0->Some_0));
     let authenticated = claims.active == Some(true) && key_identity_matches(&claims.identity, issuer, audience)
         && subject_ok && id_ok && time_ok;
+    let expiry = if claims.expires_at.is_some() { claims.expires_at->Some_0 } else { None };
     match result {
         Err(AuthError::Unauthenticated) => claims.active.is_some() && !authenticated,
         Err(AuthError::Unavailable) => claims.active.is_none() || (authenticated && permissions.is_none()),
-        Ok(principal) => authenticated && permissions.is_some() && service_key_carries(service, &principal, (
-            claims.subject->Some_0,
-            claims.key_id->Some_0,
-            claims.issued_at->Some_0,
-            if claims.expires_at.is_some() { claims.expires_at->Some_0 } else { None },
-            permissions->Some_0,
-        )),
+        Ok(principal) => {
+            &&& authenticated
+            &&& permissions == Some(service_key_grants(&principal))
+            &&& service_key_subject(&principal) == claims.subject->Some_0@
+            &&& service_key_id(&principal) == claims.key_id->Some_0@
+            &&& service_key_times(&principal) == (claims.issued_at->Some_0, expiry)
+            &&& service is EventGateway && service_key_admin(&principal) == "cma-eg:admin"@
+        },
         _ => false,
     }
 }

@@ -60,18 +60,24 @@ pub fn validate_key_claims(
     now: u64,
     permissions: Option<Vec<String>>,
 ) -> Result<ServiceKeyPrincipal, AuthError> {
-    let checked = KeyClaims {
-        subject: match claims.subject {
-            Some(subject) if bounded_text(subject, 512) => Some(subject),
-            _ => None,
-        },
-        key_id: match claims.key_id {
-            Some(key_id) if bounded_text(key_id, 512) => Some(key_id),
-            _ => None,
-        },
-        ..claims
+    let subject = match claims.subject {
+        Some(subject) if bounded_text(subject, 512) => Some(subject),
+        _ => None,
     };
-    match check_key_evidence(checked, issuer, audience, now, permissions) {
+    let key_id = match claims.key_id {
+        Some(key_id) if bounded_text(key_id, 512) => Some(key_id),
+        _ => None,
+    };
+    let checked = KeyClaims {
+        active: claims.active,
+        identity: claims.identity,
+        subject,
+        key_id,
+        issued_at: claims.issued_at,
+        expires_at: claims.expires_at,
+    };
+    let evidence = check_key_evidence(checked, issuer, audience, now, permissions);
+    match evidence {
         Err(refusal) => Err(auth_refusal(refusal)),
         Ok((subject, key_id, issued_at, expires_at, permissions)) => Ok(ServiceKeyPrincipal {
             subject: subject.to_owned(),
@@ -173,9 +179,9 @@ impl ServiceKeyAuth {
                     })
                     .collect()
             });
-        validate_key_claims(
-            &self.identity.issuer,
-            &self.service_id,
+        crate::service_key::validate_key_claims(
+            self.identity.issuer.as_str(),
+            self.service_id.as_str(),
             self.identity.service,
             claims,
             now,
