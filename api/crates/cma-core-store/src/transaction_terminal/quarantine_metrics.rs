@@ -8,22 +8,40 @@ use mongodb::ClientSession;
 pub struct QuarantineMetrics {
     pub active_retained_sessions: AtomicUsize,
     pub active_cleanup_tasks: AtomicUsize,
-    #[cfg(any(test, feature = "test-support"))]
-    pub peak_retained_sessions: AtomicUsize,
-    #[cfg(any(test, feature = "test-support"))]
-    pub peak_cleanup_tasks: AtomicUsize,
+    peaks: Option<Peaks>,
+}
+
+#[derive(Default)]
+struct Peaks {
+    retained_sessions: AtomicUsize,
+    cleanup_tasks: AtomicUsize,
 }
 
 impl QuarantineMetrics {
-    fn record_add(
-        active: &AtomicUsize,
-        #[cfg(any(test, feature = "test-support"))] peak: &AtomicUsize,
-    ) {
+    pub fn tracking_peaks() -> Self {
+        Self {
+            peaks: Some(Peaks::default()),
+            ..Self::default()
+        }
+    }
+
+    pub fn peak_retained_sessions(&self) -> Option<usize> {
+        self.peaks
+            .as_ref()
+            .map(|peaks| peaks.retained_sessions.load(Ordering::SeqCst))
+    }
+
+    pub fn peak_cleanup_tasks(&self) -> Option<usize> {
+        self.peaks
+            .as_ref()
+            .map(|peaks| peaks.cleanup_tasks.load(Ordering::SeqCst))
+    }
+
+    fn record_add(active: &AtomicUsize, peak: Option<&AtomicUsize>) {
         let current = active.fetch_add(1, Ordering::SeqCst) + 1;
-        #[cfg(any(test, feature = "test-support"))]
-        peak.fetch_max(current, Ordering::SeqCst);
-        #[cfg(not(any(test, feature = "test-support")))]
-        let _ = current;
+        if let Some(peak) = peak {
+            peak.fetch_max(current, Ordering::SeqCst);
+        }
     }
 }
 
@@ -36,8 +54,7 @@ impl RetainedSession {
     pub fn new(session: ClientSession, metrics: Arc<QuarantineMetrics>) -> Self {
         QuarantineMetrics::record_add(
             &metrics.active_retained_sessions,
-            #[cfg(any(test, feature = "test-support"))]
-            &metrics.peak_retained_sessions,
+            metrics.peaks.as_ref().map(|peaks| &peaks.retained_sessions),
         );
         Self {
             session: Some(session),
@@ -65,8 +82,7 @@ impl CleanupTaskGuard {
     pub fn new(metrics: Arc<QuarantineMetrics>) -> Self {
         QuarantineMetrics::record_add(
             &metrics.active_cleanup_tasks,
-            #[cfg(any(test, feature = "test-support"))]
-            &metrics.peak_cleanup_tasks,
+            metrics.peaks.as_ref().map(|peaks| &peaks.cleanup_tasks),
         );
         Self(metrics)
     }

@@ -161,7 +161,8 @@ pub struct Manifest {
     pub exclusion: ObjectReceipt,
     pub custody: CustodyPolicy,
     pub schema_sha256: String,
-    pub external: Vec<ExternalRecord>,
+    #[serde(rename = "external")]
+    pub external_objects: Vec<ExternalRecord>,
     pub files: Vec<FileRecord>,
     pub database: Vec<DatabaseRecord>,
 }

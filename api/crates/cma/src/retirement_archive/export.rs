@@ -35,7 +35,7 @@ pub(super) async fn verify_current(
     let current = Manifest {
         schema_sha256: schema_sha256(),
         database,
-        external,
+        external_objects: external,
         ..historical.clone()
     };
     if custody.policy().await? != historical.custody
@@ -156,7 +156,7 @@ pub(crate) async fn build(
         exclusion: custody.retain(&request.operation_id, exclusion).await?,
         custody: policy.clone(),
         schema_sha256: schema_sha256(),
-        external,
+        external_objects: external,
         files,
         database,
     };

@@ -1,14 +1,20 @@
 use cma_core_store::{
     admission_retry::AdmissionRetries,
     agent_log_segments::{self, read_format},
-    retirement_archive::{compatible_historical_record, evidence::pending, DatabaseRecord},
+    retirement_archive::{
+        compatible_historical_record, evidence::pending, DatabaseRecord, Manifest,
+    },
     rules::{admission_delay, commit_plan, CommitObservation, CommitPlan},
     title_retry, transaction_page,
+    transaction_terminal::quarantine_metrics::{CleanupTaskGuard, QuarantineMetrics},
 };
 use futures_util::stream;
 use layer3_adapter::permanent_custody::{digest, ObjectReceipt};
 use mongodb::bson::{doc, spec::BinarySubtype, Binary, DateTime, Document};
-use std::time::Duration;
+use std::{
+    sync::{atomic::Ordering, Arc},
+    time::Duration,
+};
 
 #[test]
 fn title_metadata_and_segment_discriminators_preserve_bson_types() {
@@ -202,6 +208,42 @@ fn historical_inventory_requires_empty_rows_for_later_collections() {
     assert!(!compatible_historical_record(&previous, &wrong));
     wrong.collection = "agent_log".into();
     assert!(compatible_historical_record(&previous, &wrong));
+}
+
+#[test]
+fn archive_manifest_preserves_wire_field_names_and_order() {
+    let fixture = concat!(
+        r#"{"format":1,"operation_id":"operation-1","request_sha256":"request","original_request":{"#,
+        r#""key":"request","generation":"1","sha256":"request","bytes":1},"original_source":{"#,
+        r#""key":"source","generation":"1","sha256":"source","bytes":2},"exclusion":{"#,
+        r#""key":"exclusion","generation":"1","sha256":"exclusion","bytes":3},"custody":{"#,
+        r#""format":1,"bucket":"fixture","metageneration":"1","permanent_hold":true,"#,
+        r#""private_uniform_access":true,"independent_read_only":true},"schema_sha256":"schema","#,
+        r#""external":[],"files":[],"database":[]}"#,
+    );
+    let manifest: Manifest = serde_json::from_str(fixture).unwrap();
+    assert!(manifest.external_objects.is_empty());
+    assert_eq!(serde_json::to_string(&manifest).unwrap(), fixture);
+}
+
+#[test]
+fn quarantine_peaks_track_guard_lifetimes_only_when_enabled() {
+    let ordinary = Arc::new(QuarantineMetrics::default());
+    let guard = CleanupTaskGuard::new(Arc::clone(&ordinary));
+    assert_eq!(ordinary.active_cleanup_tasks.load(Ordering::SeqCst), 1);
+    assert_eq!(ordinary.peak_cleanup_tasks(), None);
+    drop(guard);
+    assert_eq!(ordinary.active_cleanup_tasks.load(Ordering::SeqCst), 0);
+
+    let tracked = Arc::new(QuarantineMetrics::tracking_peaks());
+    let first = CleanupTaskGuard::new(Arc::clone(&tracked));
+    {
+        let _second = CleanupTaskGuard::new(Arc::clone(&tracked));
+        assert_eq!(tracked.active_cleanup_tasks.load(Ordering::SeqCst), 2);
+    }
+    drop(first);
+    assert_eq!(tracked.active_cleanup_tasks.load(Ordering::SeqCst), 0);
+    assert_eq!(tracked.peak_cleanup_tasks(), Some(2));
 }
 
 #[test]

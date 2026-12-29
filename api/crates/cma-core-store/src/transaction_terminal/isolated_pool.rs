@@ -8,7 +8,7 @@
 //! session pool regardless of topology session timeout or drop-time aborts.
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use mongodb::options::ClientOptions;
@@ -41,10 +41,9 @@ struct ReaperState {
 }
 
 #[derive(Default)]
-pub struct RetiredClientReaper {
+struct RetiredClientReaper {
     state: Mutex<ReaperState>,
-    #[cfg(any(test, feature = "test-support"))]
-    retired_clients: AtomicUsize,
+    retired_clients: OnceLock<AtomicUsize>,
 }
 
 impl RetiredClientReaper {
@@ -60,8 +59,9 @@ impl RetiredClientReaper {
                 None
             };
             state.queue.push_back(retired);
-            #[cfg(any(test, feature = "test-support"))]
-            self.retired_clients.fetch_add(1, Ordering::SeqCst);
+            if let Some(count) = self.retired_clients.get() {
+                count.fetch_add(1, Ordering::SeqCst);
+            }
             let spawn = !state.worker_running;
             if spawn {
                 state.worker_running = true;
@@ -112,11 +112,6 @@ impl RetiredClientReaper {
                 drop(sessions);
             }
         });
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn retired_clients(&self) -> usize {
-        self.retired_clients.load(Ordering::SeqCst)
     }
 }
 
@@ -342,12 +337,10 @@ impl IsolatedClientPool {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub fn uses_isolated_clients(&self) -> bool {
         matches!(self.source, ClientSource::Isolated(_))
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub fn current_epoch(&self) -> Option<u64> {
         self.state
             .lock()
@@ -361,8 +354,16 @@ impl IsolatedClientPool {
         self.rotations.load(Ordering::SeqCst)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn retired_clients(&self) -> usize {
-        self.reaper.retired_clients()
+    pub fn track_retired_clients(&self) {
+        self.reaper
+            .retired_clients
+            .get_or_init(AtomicUsize::default);
+    }
+
+    pub fn retired_clients(&self) -> Option<usize> {
+        self.reaper
+            .retired_clients
+            .get()
+            .map(|count| count.load(Ordering::SeqCst))
     }
 }
