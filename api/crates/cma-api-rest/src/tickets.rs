@@ -129,6 +129,7 @@ impl AttachmentTickets {
         })
     }
 
+    // formal: blocked — Take the stored ticket once, read the clock and convert the checked ticket to a Caller. | attachment_ticket_is_consumed_on_resource_refusal
     pub async fn redeem(
         &self,
         value: &str,
@@ -137,7 +138,11 @@ impl AttachmentTickets {
         let Some(ticket) = self.store.take(&identify(value)).await? else {
             return Ok(None);
         };
-        if ticket.expires_at <= SystemTime::now() || ticket.resource != resource {
+        if !crate::ticket_redeemable(
+            ticket.expires_at > SystemTime::now(),
+            &ticket.resource,
+            resource,
+        ) {
             return Ok(None);
         }
         Ok(Some(RedeemedTicket {

@@ -1,12 +1,13 @@
 //! Charge upload buffers against the original two full transfers per route.
+use crate::transfer_charge::{transfer_units, ROUTE_UNITS};
 use std::time::Duration;
 use tokio::sync::{Semaphore, SemaphorePermit};
 
 // One common scale for two full bodies, 100 small uploads or 16 file operations.
 // Round every known length up so their sum never exceeds the two-body budget.
-const UNITS: usize = 400;
+const UNITS: usize = ROUTE_UNITS;
+#[cfg(test)]
 const FULL: usize = UNITS / 2;
-const MIN_UPLOAD: usize = UNITS / 100;
 const OPERATION: usize = UNITS / 16;
 
 pub(super) struct TransferBudget {
@@ -29,9 +30,7 @@ impl TransferBudget {
         size: Option<usize>,
         max: usize,
     ) -> Option<SemaphorePermit<'_>> {
-        let size = size.unwrap_or(max).min(max);
-        let units = (size as u64 * FULL as u64).div_ceil(max as u64) as usize;
-        self.reserve(units.max(MIN_UPLOAD) as u32).await
+        self.reserve(transfer_units(size, max)).await
     }
 
     pub(super) async fn operation(&self) -> Option<SemaphorePermit<'_>> {

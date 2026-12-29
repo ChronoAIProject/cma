@@ -140,48 +140,55 @@ impl From<layer2_core::ActivitySummary> for ActivityView {
 }
 
 impl ActivityView {
+    // formal: core — Convert Activity fields and apply the proved request projection. | activity_request::request_activity_plan
     fn restrict_to_request(&mut self, actor: Option<&SubjectId>) -> Result<(), CollectionProblem> {
-        if self.actor.is_none() || self.actor.as_deref() != actor.map(SubjectId::as_str) {
+        use crate::{request_activity_plan, OutcomeCodeEdit, RequestActivity, RequestActivityPlan};
+
+        let code = match &mut self.outcome {
+            layer2_core::ActivityOutcome::Succeeded => None,
+            layer2_core::ActivityOutcome::Failed(code)
+            | layer2_core::ActivityOutcome::Refused(code) => Some(code),
+        };
+        let plan = request_activity_plan(RequestActivity {
+            actor: self.actor.as_deref(),
+            expected_actor: actor.map(SubjectId::as_str),
+            method: self.request.method.as_deref(),
+            route: self.request.route.as_deref().map(str::as_bytes),
+            channel: self.request.channel.as_deref(),
+            status: self.request.http_status,
+            outcome_code: code.as_deref().map(String::as_str),
+            unconfirmed_code: layer2_core::ACTIVITY_OUTCOME_UNCONFIRMED,
+        });
+        if plan == RequestActivityPlan::RefuseActor {
             return Err(CollectionProblem::Unavailable);
         }
         self.context = None;
         self.request.request_id = None;
         self.request.actor_scope = None;
         self.request.credential_kind = None;
-        if !matches!(
-            self.request.method.as_deref(),
-            Some("GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE")
-        ) {
+        let RequestActivityPlan::ScrubAndPublish {
+            keep_route,
+            keep_channel,
+            status,
+            outcome,
+        } = plan
+        else {
             return Err(CollectionProblem::Unavailable);
-        }
-        if !self.request.route.as_deref().is_some_and(|route| {
-            route.starts_with('/')
-                && route
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"/{}*-._".contains(&byte))
-        }) {
+        };
+        if !keep_route {
             self.request.route = Some("unknown".into());
         }
-        self.request.channel = self.request.channel.take().filter(|channel| {
-            matches!(
-                channel.as_str(),
-                "web" | "api" | "cli" | "sdk" | "service" | "unknown"
-            )
-        });
-        self.request.http_status = self
-            .request
-            .http_status
-            .filter(|code| (100..=599).contains(code));
-        match &mut self.outcome {
-            layer2_core::ActivityOutcome::Succeeded => {}
-            layer2_core::ActivityOutcome::Failed(code)
-            | layer2_core::ActivityOutcome::Refused(code) => {
-                if code != layer2_core::ACTIVITY_OUTCOME_UNCONFIRMED {
-                    *code = self.request.http_status.map_or_else(
-                        || layer2_core::ACTIVITY_OUTCOME_UNCONFIRMED.to_owned(),
-                        |status| status.to_string(),
-                    );
+        if !keep_channel {
+            self.request.channel = None;
+        }
+        self.request.http_status = status;
+        if let Some(code) = code {
+            match outcome {
+                OutcomeCodeEdit::Keep => {}
+                OutcomeCodeEdit::Unconfirmed => {
+                    *code = layer2_core::ACTIVITY_OUTCOME_UNCONFIRMED.to_owned();
                 }
+                OutcomeCodeEdit::Status(status) => *code = status.to_string(),
             }
         }
         Ok(())

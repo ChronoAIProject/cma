@@ -1,3 +1,4 @@
+use cma_api_rest::{request_activity_plan, ticket_redeemable, OutcomeCodeEdit, RequestActivity, RequestActivityPlan};
 use cma_api_rest::{
     entity_tag_closes, entity_tag_equal, entity_tag_wildcard, idempotency_header, key_allowed, operator_key_valid, page_limit,
     parse_entity_tag, parse_entity_tag_list, require_idempotency_key, revalidate, trim_ows_end, trim_ows_start, HttpProblem, IdempotencyProblem,
@@ -293,6 +294,180 @@ pub fn check_embed_identifier(bytes: &[u8]) {
             b'0' <= byte <= b'9' || b'A' <= byte <= b'Z' || b'a' <= byte <= b'z' || byte == b'_' || byte == b'-'
         };
     assert(actual == expected); // checks embed_identifier_rule with check_embed_identifier in rest_text_and_body_rules_preserve_parser_limits
+}
+
+
+pub fn check_activity_actor(actual: &str, expected: &str)
+    requires actual@ != expected@
+{
+    let decision = request_activity_plan(RequestActivity {
+        actor: Some(actual),
+        expected_actor: Some(expected),
+        method: None,
+        route: None,
+        channel: None,
+        status: None,
+        outcome_code: None,
+        unconfirmed_code: "outcome_unconfirmed",
+    });
+    assert(decision is RefuseActor); // checks request_activity_rule with check_activity_actor in activity_request_plan_preserves_refusal_order_and_public_fields
+}
+
+pub fn check_activity_projection(route: &[u8], code: &str)
+    requires code@ != "outcome_unconfirmed"@
+{
+    let decision = request_activity_plan(RequestActivity {
+        actor: Some("owner"),
+        expected_actor: Some("owner"),
+        method: Some("POST"),
+        route: Some(route),
+        channel: Some("service"),
+        status: Some(599),
+        outcome_code: Some(code),
+        unconfirmed_code: "outcome_unconfirmed",
+    });
+    assert(decision is ScrubAndPublish);
+    let RequestActivityPlan::ScrubAndPublish { keep_route, keep_channel, status, outcome } = decision else {
+        return;
+    };
+    assert(keep_channel && status == Some(599) && outcome == OutcomeCodeEdit::Status(599));
+    assert(keep_route == (route.len() > 0 && route@[0] == b'/'
+        && forall|i: int| 0 <= i < route.len() ==> {
+            let byte = #[trigger] route@[i];
+            b'A' <= byte <= b'Z' || b'a' <= byte <= b'z' || b'0' <= byte <= b'9'
+                || byte == b'{' || byte == b'}' || byte == b'*' || byte == b'.'
+                || byte == b'-' || byte == b'_' || byte == b'/'
+        })); // checks route_template_rule with check_activity_projection in activity_request_plan_preserves_refusal_order_and_public_fields
+}
+
+pub fn check_ticket_resource(expires_after_now: bool, stored: &str, requested: &str) {
+    let allowed = ticket_redeemable(expires_after_now, stored, requested);
+    assert(allowed == (expires_after_now && stored@ == requested@)); // checks ticket_resource_rule with check_ticket_resource in attachment_ticket_is_consumed_on_resource_refusal
+}
+
+
+pub fn check_upload_charge() {
+    use cma_api_rest::transfer_charge::transfer_units;
+    let unknown = transfer_units(None, 1_000);
+    let floor = transfer_units(Some(20), 1_000);
+    let above_floor = transfer_units(Some(21), 1_000);
+    let partial = transfer_units(Some(501), 1_000);
+    let clamped = transfer_units(Some(1_001), 1_000);
+    assert(unknown == 200 && floor == 4 && above_floor == 5 && partial == 101 && clamped == 200); // checks transfer_units_rule with check_upload_charge in upload_charge_keeps_the_floor_exact_rounding_and_full_body_bound
+}
+
+
+pub fn check_entry_intent() {
+    let accepted = cma_api_rest::issue_entry_intent(true, false);
+    let review = cma_api_rest::issue_entry_intent(true, true);
+    assert(accepted && !review); // checks entry_intent_rule with check_entry_intent in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+}
+
+pub fn check_entry_age() {
+    let edge = cma_api_rest::entry_intent_fresh(1000, 400);
+    let old = cma_api_rest::entry_intent_fresh(1000, 399);
+    let future = cma_api_rest::entry_intent_fresh(1000, 1001);
+    assert(edge && !old && !future); // checks entry_age_rule with check_entry_age in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+}
+
+pub fn check_entry_cookie() {
+    let secure = cma_api_rest::entry_cookie_attributes(true, true);
+    let expire = cma_api_rest::entry_cookie_attributes(true, false);
+    let insecure = cma_api_rest::entry_cookie_attributes(false, true);
+    assert(secure == ("__Host-", "; Secure", 600u64)
+        && expire == ("__Host-", "; Secure", 0u64)
+        && insecure == ("", "", 600u64)); // checks entry_cookie_rule with check_entry_cookie in trigger_entry_intent_retains_consent_time_and_cookie_attributes
+}
+
+pub fn check_transcript_continuation() {
+    use cma_api_rest::transcript_continuation;
+    let first = transcript_continuation("a", None, (None, None, None), Some(20));
+    let resume = transcript_continuation("a", Some("a"), (Some(1), Some(0), Some(5)), Some(20));
+    let missing = transcript_continuation("a", Some("a"), (Some(1), Some(0), Some(5)), None);
+    assert(first && resume && !missing); // checks transcript_continuation_rule with check_transcript_continuation in request_custody_keeps_refusal_precedence_and_store_results
+}
+
+pub fn check_worker_lookup() {
+    use cma_api_rest::worker_lookup_answer;
+    let known = worker_lookup_answer::<(), ()>(Ok(Ok(true)));
+    let unknown = worker_lookup_answer::<(), ()>(Ok(Ok(false)));
+    let failed = worker_lookup_answer::<(), ()>(Ok(Err(())));
+    let expired = worker_lookup_answer::<(), ()>(Err(()));
+    assert(known == Some(true) && unknown == Some(false) && failed.is_none() && expired.is_none()); // checks worker_lookup_rule with check_worker_lookup in request_custody_keeps_refusal_precedence_and_store_results
+}
+
+pub fn check_launch_subject(subject: &str, authenticated: &str)
+    requires subject@.len() > 0, subject@ != authenticated@,
+{
+    let valid = cma_api_rest::verify_launch_subject(subject, subject, true);
+    let mismatch = cma_api_rest::verify_launch_subject(subject, authenticated, true);
+    let invalid = cma_api_rest::verify_launch_subject(subject, authenticated, false);
+    assert(valid is Ok
+        && mismatch == Err(cma_api_rest::ExpectedSubjectError::Mismatch)
+        && invalid == Err(cma_api_rest::ExpectedSubjectError::Invalid)); // checks launch_subject_rule with check_launch_subject in request_custody_keeps_refusal_precedence_and_store_results
+}
+
+pub fn check_creation_binding() {
+    let valid = cma_api_rest::creation_binding_valid(true, "same", "same");
+    let alternate = cma_api_rest::creation_binding_valid(false, "same", "same");
+    assert(valid && !alternate); // checks creation_binding_rule with check_creation_binding in request_custody_keeps_refusal_precedence_and_store_results
+}
+
+
+pub fn check_creation_day(day: &[u8]) {
+    use cma_api_rest::creation_key::{decimal_day_value, parse_creation_day};
+    let parsed = parse_creation_day(day);
+    if let Some(number) = parsed {
+        assert(number as int == decimal_day_value(day@)); // checks canonical_day_rule with check_creation_day in covered_creation_keys_require_exact_parts_and_canonical_days
+    }
+}
+
+pub fn check_creation_key(key: &[u8]) {
+    use cma_api_rest::creation_key::parse_creation_key;
+    let fields = parse_creation_key(key);
+    if let Some(fields) = fields {
+        assert(fields.epoch@ == key@.subrange(5, 37)
+            && fields.binding@ == key@.subrange(key.len() as int - 64, key.len() as int)); // checks creation_key_rule with check_creation_key in covered_creation_keys_require_exact_parts_and_canonical_days
+    }
+}
+
+pub fn check_creation_lookup(mut facts: cma_api_rest::creation_key::LookupFacts) {
+    use cma_api_rest::creation_key::{lookup_operation, IdentityError};
+    facts.version = 0;
+    let invalid = lookup_operation(facts, 1u8, 2u8);
+    assert(invalid == Err(IdentityError::Invalid)); // checks lookup_operation_rule with check_creation_lookup in creation_lookup_refuses_invalid_shape_before_wrong_deployment
+}
+
+
+pub fn check_request_id(bytes: &[u8]) {
+    let valid = cma_api_rest::canonical_request_id(bytes);
+    assert(valid == (bytes.len() == 36 && forall|i: int| 0 <= i < 36 ==> {
+        let byte = #[trigger] bytes@[i];
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            byte == b'-'
+        } else {
+            b'0' <= byte <= b'9' || b'a' <= byte <= b'f'
+        }
+    })); // checks canonical_request_id_rule with check_request_id in canonical_request_id_preserves_exact_uuid_spelling
+}
+
+pub fn check_model_lineage(
+    before: cma_api_rest::model_lineage::ModelLineage,
+    after: cma_api_rest::model_lineage::ModelLineage,
+)
+    requires before.owner@ != after.owner@,
+{
+    let result = cma_api_rest::model_lineage::same_model_lineage(before, after, true);
+    assert(!result); // checks model_lineage_rule with check_model_lineage in model_lineage_rejects_changed_owner_and_credentials
+}
+
+
+pub fn check_worker_input(digest: &[u8]) {
+    use cma_api_rest::{worker_digest_request, WorkerRequestError};
+    let absent_authority = worker_digest_request(false, Some(digest));
+    let invalid = worker_digest_request(true, None);
+    assert(absent_authority == Err(WorkerRequestError::AuthenticationRequired)
+        && invalid == Err(WorkerRequestError::InvalidDigest)); // checks worker_input_rule with check_worker_input in request_custody_keeps_refusal_precedence_and_store_results
 }
 
 }

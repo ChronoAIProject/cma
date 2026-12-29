@@ -56,12 +56,15 @@ impl VerifiedSubject {
             .decode(encoded)
             .map_err(|_| SubjectConditionError::Invalid)?;
         let subject = std::str::from_utf8(&bytes).map_err(|_| SubjectConditionError::Invalid)?;
-        if subject.is_empty() || URL_SAFE_NO_PAD.encode(&bytes) != encoded {
-            return Err(SubjectConditionError::Invalid);
-        }
-        if subject != caller.subject.as_str() {
-            return Err(SubjectConditionError::Mismatch);
-        }
+        crate::verify_launch_subject(
+            subject,
+            caller.subject.as_str(),
+            URL_SAFE_NO_PAD.encode(&bytes) == encoded,
+        )
+        .map_err(|error| match error {
+            crate::ExpectedSubjectError::Invalid => SubjectConditionError::Invalid,
+            crate::ExpectedSubjectError::Mismatch => SubjectConditionError::Mismatch,
+        })?;
         let proof = format!("v1.{}", URL_SAFE_NO_PAD.encode(caller.subject.as_str()));
         Ok(Self(
             HeaderValue::from_str(&proof).map_err(|_| SubjectConditionError::Invalid)?,
