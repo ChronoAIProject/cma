@@ -38,6 +38,74 @@ fn fenced_delete_preserves_exact_preconditions_and_refusal_order() {
 }
 
 #[test]
+fn retiring_pod_requires_the_exact_recorded_member() {
+    use cma_sandbox_adapter::{retiring_pod_matches, RetiringPodOwner};
+
+    let owner = || RetiringPodOwner {
+        controller: Some(true),
+        api_version: "agents.x-k8s.io/v1beta1",
+        kind: "Sandbox",
+        name: "member",
+        uid: "member-uid",
+    };
+    let matches = |namespace, pod_name, reference| {
+        retiring_pod_matches(
+            namespace,
+            pod_name,
+            reference,
+            "test",
+            "member",
+            "member-uid",
+        )
+    };
+    assert!(matches(Some("test"), "member", Some(owner())));
+    assert!(!matches(None, "member", Some(owner())));
+    assert!(!matches(Some("foreign"), "member", Some(owner())));
+    assert!(!matches(Some("test"), "foreign", Some(owner())));
+    assert!(!matches(Some("test"), "member", None));
+    for wrong in [
+        RetiringPodOwner {
+            controller: None,
+            ..owner()
+        },
+        RetiringPodOwner {
+            controller: Some(false),
+            ..owner()
+        },
+        RetiringPodOwner {
+            api_version: "agents.x-k8s.io/v1beta2",
+            ..owner()
+        },
+        RetiringPodOwner {
+            kind: "Pod",
+            ..owner()
+        },
+        RetiringPodOwner {
+            name: "foreign",
+            ..owner()
+        },
+        RetiringPodOwner {
+            uid: "previous-member-uid",
+            ..owner()
+        },
+    ] {
+        assert!(!matches(Some("test"), "member", Some(wrong)));
+    }
+}
+
+#[test]
+fn retiring_stop_only_advances_a_longer_deadline() {
+    use cma_sandbox_adapter::retiring_stop_advances;
+
+    assert!(retiring_stop_advances(116, 100, Some(16)));
+    assert!(!retiring_stop_advances(115, 100, Some(16)));
+    assert!(!retiring_stop_advances(116, 100, Some(15)));
+    assert!(!retiring_stop_advances(116, 100, None));
+    assert!(!retiring_stop_advances(99, 100, Some(90)));
+    assert!(retiring_stop_advances(i64::MAX, i64::MIN, Some(31)));
+}
+
+#[test]
 fn names_every_recognized_scheduler_reason() {
     for (message, expected) in [
         ("Insufficient cpu", "cpu"),

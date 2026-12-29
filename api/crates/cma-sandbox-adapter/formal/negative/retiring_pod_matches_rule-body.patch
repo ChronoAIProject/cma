@@ -1,0 +1,6 @@
+--- a/src/retiring_pod.rs
++++ b/src/retiring_pod.rs
+@@ -42,3 +42,2 @@
+         && owner.name == member_name
+-        && owner.uid == member_uid
+ }

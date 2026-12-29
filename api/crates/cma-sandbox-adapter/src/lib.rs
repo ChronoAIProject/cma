@@ -5,11 +5,15 @@
 mod fenced_delete;
 pub mod kube_requests;
 mod native_retry;
+mod retiring_pod;
 mod retry;
 mod scheduling;
 
 pub use fenced_delete::{fenced_delete_params, DeleteFenceRefusal};
 pub use native_retry::{native_retry_layer, NativeRetry, SingleCreateDispatch};
+pub use retiring_pod::{
+    retiring_pod_matches, retiring_stop_advances, RetiringPodOwner, RETIRING_POD_GRACE_SECONDS,
+};
 pub use retry::{native_pool_write, NATIVE_POOL_API_VERSION};
 pub use scheduling::classes as scheduling_classes;
 

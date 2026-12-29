@@ -1,4 +1,5 @@
 pub use fenced_delete::{delete_fence, delete_fence_rule};
+pub use retiring_pod::{retiring_pod_matches_rule, retiring_stop_advances_rule};
 pub use retry::{
     matches_resource, native_pool_write_parts, native_pool_write_rule, native_pool_write_uri,
     native_pool_write_uri_rule, resource_segment_rule, single_dispatch_required, single_dispatch_rule,
