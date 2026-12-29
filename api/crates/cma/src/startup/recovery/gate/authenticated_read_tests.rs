@@ -5,7 +5,7 @@ use axum::{
     middleware::from_fn_with_state,
     routing::{get, post},
 };
-use cma_am_auth::{auth, dependency_test_support::Peer};
+use cma_auth::{auth, dependency_test_support::Peer};
 use layer1_public::AuthenticatedSubject;
 use layer2_core::{ActivityService, DetailKey, SubjectId};
 use serde_json::json;
@@ -117,7 +117,7 @@ impl ProtectedRequest {
     }
 }
 
-async fn introspect(issuer: &mut Peer) -> cma_am_auth::dependency_test_support::Exchange {
+async fn introspect(issuer: &mut Peer) -> cma_auth::dependency_test_support::Exchange {
     let exchange = issuer.next().await;
     assert_eq!(exchange.method, Method::POST);
     assert_eq!(exchange.uri.path(), "/introspect");

@@ -1,5 +1,5 @@
 use axum::{routing::get, Json, Router};
-use cma_am_auth::auth::keys::{KeyIssuer, KeyIssuerError};
+use cma_auth::auth::keys::{KeyIssuer, KeyIssuerError};
 use layer2_core::{ServiceId, SubjectId};
 use serde_json::json;
 

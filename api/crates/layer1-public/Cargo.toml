@@ -1485,5 +1485,5 @@ instead = ["layer2-core", "cma"]
 
 [[package.metadata.cma.do_not_use_when]]
 check = "person"
-text = "Implement authentication and credential resolution in cma-am-auth and provider behavior in layer3-adapter."
-instead = ["cma-am-auth", "layer3-adapter"]
+text = "Implement authentication and credential resolution in cma-auth and provider behavior in layer3-adapter."
+instead = ["cma-auth", "layer3-adapter"]

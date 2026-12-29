@@ -145,7 +145,7 @@ async fn manager(
 ) -> Listener {
     use crate::auth::{self, ProviderMetadata};
     let (app, refresh) = Refresh::compose(db, policy.clone(), true).await.unwrap();
-    let auth = cma_am_auth::auth::test_support::contract_auth(&identity.origin)
+    let auth = cma_auth::auth::test_support::contract_auth(&identity.origin)
         .with_runtime_switch_reader(SubjectId::new(SUBJECT), AUDIENCE.into())
         .with_runtime_policy(policy);
     let base = &identity.origin;

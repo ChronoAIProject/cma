@@ -163,7 +163,7 @@ impl Fixture {
         .with_browser_origins(&["https://app.example".parse().unwrap()])
         .with_service_authorization(
             true,
-            Some(&cma_am_auth::service_config::ServiceAuthorizationConfig {
+            Some(&cma_auth::service_config::ServiceAuthorizationConfig {
                 issuer: Url::parse(issuer).unwrap(),
                 api_origin: Url::parse(api_origin).unwrap(),
             }),

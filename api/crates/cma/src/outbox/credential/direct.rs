@@ -10,7 +10,7 @@ use crate::{
         AttemptError, CredentialTarget, LateMintWatchTarget, SealedCredentialAuthority,
     },
 };
-use cma_am_auth::auth::keys::{
+use cma_auth::auth::keys::{
     valid_provider_key_id, KeyIssuerError, OwnedKey, ProviderKeyListingError,
 };
 use layer2_core::SubjectId;

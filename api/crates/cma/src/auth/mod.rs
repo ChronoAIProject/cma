@@ -1,6 +1,6 @@
 //! Agent Manager composition and application authentication contracts.
 
-pub(crate) use cma_am_auth::auth::*;
+pub(crate) use cma_auth::auth::*;
 
 #[cfg(test)]
 pub(crate) mod desktop_test_support;
@@ -10,7 +10,7 @@ pub(crate) mod account_standing;
 
 #[cfg(test)]
 pub(crate) mod registration {
-    pub(crate) use cma_am_auth::auth::registration::*;
+    pub(crate) use cma_auth::auth::registration::*;
     mod mongo_tests;
 }
 
@@ -18,7 +18,7 @@ pub(crate) mod registration {
 mod desktop {
     use super::{AuthMode, AuthState, RequestAuth, AUTH_COOKIE};
     use axum::http::HeaderMap;
-    use cma_am_auth::auth::test_support::capture_desktop as capture;
+    use cma_auth::auth::test_support::capture_desktop as capture;
     use layer2_core::{
         resource_access::CredentialSource,
         sandbox::{DesktopAuthorization, DesktopError},
@@ -31,7 +31,7 @@ mod desktop {
 #[cfg(test)]
 mod agent_keys {
     use super::{AuthMode, AuthState, ProviderMetadata};
-    use cma_am_auth::auth::test_support::is_agent_key;
+    use cma_auth::auth::test_support::is_agent_key;
     use std::time::{Duration, SystemTime};
     mod tests;
 }
@@ -52,8 +52,8 @@ mod resource_request {
         middleware::Next,
         Json,
     };
-    use cma_am_auth::auth::test_support::request_descriptor;
-    pub(super) use cma_am_auth::auth::test_support::RESOURCE_REQUEST_HEADER as HEADER;
+    use cma_auth::auth::test_support::request_descriptor;
+    pub(super) use cma_auth::auth::test_support::RESOURCE_REQUEST_HEADER as HEADER;
     use layer2_core::{
         resource_access::{CallerContext, CredentialContext, CredentialSource, ResourceActor},
         Caller,
@@ -64,7 +64,7 @@ mod resource_request {
 
 #[cfg(test)]
 pub(crate) mod service_authorization {
-    pub(crate) use cma_am_auth::auth::service_authorization::*;
+    pub(crate) use cma_auth::auth::service_authorization::*;
 
     use super::{
         persistence::{SecretDigest, SecretValue},
@@ -75,7 +75,7 @@ pub(crate) mod service_authorization {
         http::{header, StatusCode},
         response::Response,
     };
-    use cma_am_auth::auth::test_support::authorization_code_challenge as code_challenge;
+    use cma_auth::auth::test_support::authorization_code_challenge as code_challenge;
     use layer2_core::{resource_access::CredentialSource, ServiceId, StoreError, SubjectId};
     use std::{
         collections::{BTreeMap, BTreeSet},
@@ -99,7 +99,7 @@ mod worker_credentials {
         http::{header, StatusCode},
         response::Response,
     };
-    use cma_am_auth::auth::test_support::matches_worker_credentials_path as matches_path;
+    use cma_auth::auth::test_support::matches_worker_credentials_path as matches_path;
     use layer1_public::rest::worker_credentials::WORKER_CLASSIFIER_PATH;
     use layer2_core::SubjectId;
     use serde_json::Value;
@@ -108,7 +108,7 @@ mod worker_credentials {
 
 #[cfg(all(test, unix))]
 pub(crate) mod keys {
-    pub(crate) use cma_am_auth::auth::keys::*;
+    pub(crate) use cma_auth::auth::keys::*;
 
     use super::persistence::SecretValue;
     use layer2_core::ServiceId;

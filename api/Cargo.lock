@@ -426,9 +426,9 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "cma-allocator-qualification",
- "cma-am-auth",
  "cma-am-mongo-primitives",
  "cma-am-reporting",
+ "cma-auth",
  "cma-effective-config",
  "cma-kit-telemetry",
  "cma-qualification",
@@ -484,7 +484,34 @@ name = "cma-allocator-qualification"
 version = "0.1.0"
 
 [[package]]
-name = "cma-am-auth"
+name = "cma-am-mongo-primitives"
+version = "0.1.0"
+dependencies = [
+ "bson",
+ "mongodb",
+ "serde",
+ "tokio",
+]
+
+[[package]]
+name = "cma-am-reporting"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "flate2",
+ "futures-util",
+ "layer2-core",
+ "mongodb",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "cma-auth"
 version = "0.1.0"
 dependencies = [
  "async-trait",
@@ -514,33 +541,6 @@ dependencies = [
  "url",
  "uuid",
  "zeroize",
-]
-
-[[package]]
-name = "cma-am-mongo-primitives"
-version = "0.1.0"
-dependencies = [
- "bson",
- "mongodb",
- "serde",
- "tokio",
-]
-
-[[package]]
-name = "cma-am-reporting"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "flate2",
- "futures-util",
- "layer2-core",
- "mongodb",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tracing",
- "uuid",
 ]
 
 [[package]]

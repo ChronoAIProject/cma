@@ -22,7 +22,7 @@ use crate::auth::{
     profile::Profile, test_resources as resource_fixture,
     verification_error::ProviderVerificationError, AuthMode,
 };
-use cma_am_auth::auth::test_support::{
+use cma_auth::auth::test_support::{
     identity, request_for_browser_cookie, request_for_cookie, request_with_timeout,
     verify_with_timeout, VerificationKey, MAX_VERIFICATION_FLIGHTS, PROVIDER_VERIFICATION_TIMEOUT,
 };
