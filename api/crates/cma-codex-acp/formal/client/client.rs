@@ -122,13 +122,13 @@ proof fn open_completion_challenge_examples() {
 verus! {
 
 pub fn check_frame_kind() {
-    let request = classify_message(Some(RpcId::Int(-7)), Some("initialize"));
-    assert(request == MessageKind::Request(RpcId::Int(-7), "initialize"));
+    let request = classify_message(Some(RpcId::Int(-7i64)), Some("initialize"));
+    assert(request == MessageKind::Request(RpcId::Int(-7i64), "initialize"));
     let notification = classify_message(None, Some(""));
-    let response = classify_message(Some(RpcId::Int(11)), None);
+    let response = classify_message(Some(RpcId::Int(11i64)), None);
     let incomplete = classify_message(None, None);
     assert(notification == MessageKind::Notification("")); // checks message_kind_rule as message-kind with check_frame_kind in decoded_frame_kind_preserves_the_id_and_method
-    assert(response == MessageKind::Response(RpcId::Int(11)));
+    assert(response == MessageKind::Response(RpcId::Int(11i64)));
     assert(incomplete == MessageKind::MissingIdAndMethod);
 }
 
