@@ -56,6 +56,28 @@ proof fn conflict_examples() {
     assert(observation::conflict_rule(true, false, false));
 }
 
+pub fn check_observation_update() {
+    use observation::ObservationUpdate;
+    let refused = observation::plan_observation_update(false, true, 19u8);
+    let replaced = observation::plan_observation_update(true, true, 23u8);
+    let same = observation::plan_observation_update(false, false, 29u8);
+    let ghost exact = refused == ObservationUpdate::Report(Code::ConflictingObservation)
+        && replaced == ObservationUpdate::Store { pending: false, observation: 23u8 }
+        && same == ObservationUpdate::Store { pending: false, observation: 29u8 };
+    assert(exact); // checks observation_update_rule as observation_update with check_observation_update in observation::repeated_claims_need_a_fresh_read_to_replace_value_or_origin
+}
+
+pub fn check_published_value() {
+    use observation::PublishedValue;
+    let protected = observation::publish_value(true, true, Some(37u8));
+    let missing = observation::publish_value::<u8>(false, true, None);
+    let absent = observation::publish_value::<u8>(false, false, None);
+    let public = observation::publish_value(false, true, Some(41u8));
+    let ghost exact = protected is Redacted && missing is Redacted && absent is Null
+        && public == PublishedValue::Original(41u8);
+    assert(exact); // checks published_value_rule as published_value with check_published_value in observation::projection_refusals_distinguish_missing_value_and_protected_input
+}
+
 pub fn check_projection(protected: bool, produced_value: bool) {
     let report = observation::missing_public_projection(protected, produced_value);
     assert((protected || produced_value) == !report); // checks projection_rule as observation_projection with check_projection in observation::projection_refusals_distinguish_missing_value_and_protected_input
@@ -205,6 +227,30 @@ verus! {
 pub fn check_protection(explicit: bool, file: bool, sensitive: bool) {
     let result = observation::protect_descriptor(explicit, file, sensitive);
     assert(result == (explicit || file || sensitive)); // checks protection_rule as observation_protection with check_protection in observation::descriptor_protection_keeps_the_original_name_rules
+}
+
+proof fn passwd_is_sensitive(name: Seq<u8>)
+    requires name =~= seq![112u8, 97, 115, 115, 119, 100],
+    ensures observation::folded_contains_rule(name, observation::sensitive_words()[5], true),
+{
+    assert(observation::sensitive_words()[5] =~= name);
+    assert forall |index: int| 0 <= index < name.len() implies
+        observation::fold_ascii(#[trigger] name[index]) == name[index] by {
+        assert(index == 0 || index == 1 || index == 2 || index == 3 || index == 4 || index == 5);
+    }
+    assert(observation::match_at(name, name, 0));
+}
+
+pub fn check_passwd_is_protected() {
+    let name: &[u8] = &[b'p', b'a', b's', b's', b'w', b'd'];
+    let protected = observation::descriptor_protected(observation::Kind::Integer, name);
+    proof { passwd_is_sensitive(name@); }
+    assert(protected);
+}
+
+pub fn check_descriptor_protection() {
+    let protected = observation::descriptor_protected(observation::Kind::Protected, &[]);
+    assert(protected); // checks descriptor_protection_rule as descriptor_protection with check_descriptor_protection in observation::descriptor_protection_keeps_the_original_name_rules
 }
 
 proof fn protection_examples() {

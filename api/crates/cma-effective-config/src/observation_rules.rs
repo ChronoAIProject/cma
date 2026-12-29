@@ -1,5 +1,6 @@
 //! Startup observation decisions over the evidence supplied by the recorder.
 
+use crate::descriptor::Kind;
 use crate::observation::Code;
 use crate::{BundleId, Mode, Origin, Reason, Scope, State};
 
@@ -32,6 +33,29 @@ pub fn entry_refusal(owned: bool, valid: bool) -> Option<Code> {
 #[cfg_attr(verus_keep_ghost, verus_spec(reject => ensures crate::checked_observation::conflict_rule(pending, differs, reject)))]
 pub fn reject_conflict(pending: bool, differs: bool) -> bool {
     !pending && differs
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum ObservationUpdate<T> {
+    Report(Code),
+    Store { pending: bool, observation: T },
+}
+
+// Rule — Report a conflicting claim or store the original observation and clear its pending read.
+#[cfg_attr(verus_keep_ghost, verus_spec(update => ensures crate::checked_observation::observation_update_rule(pending, differs, observation, update)))]
+pub fn plan_observation_update<T>(
+    pending: bool,
+    differs: bool,
+    observation: T,
+) -> ObservationUpdate<T> {
+    if reject_conflict(pending, differs) {
+        ObservationUpdate::Report(Code::ConflictingObservation)
+    } else {
+        ObservationUpdate::Store {
+            pending: false,
+            observation,
+        }
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(report => ensures crate::checked_observation::projection_rule(protected, produced_value, report)))]
@@ -86,6 +110,25 @@ pub fn row_redacted(protected: bool, effective: bool, has_value: bool) -> bool {
     protected || (effective && !has_value)
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum PublishedValue<T> {
+    Redacted,
+    Null,
+    Original(T),
+}
+
+// Rule — Omit protected or unresolved effective values and otherwise retain the original public value.
+#[cfg_attr(verus_keep_ghost, verus_spec(output => ensures crate::checked_observation::published_value_rule(protected, effective, value, output)))]
+pub fn publish_value<T>(protected: bool, effective: bool, value: Option<T>) -> PublishedValue<T> {
+    if row_redacted(protected, effective, value.is_some()) {
+        return PublishedValue::Redacted;
+    }
+    match value {
+        Some(value) => PublishedValue::Original(value),
+        None => PublishedValue::Null,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(include => ensures crate::checked_observation::effective_rule(effective, redacted, container, include)))]
 pub fn in_effective_hash(effective: bool, redacted: bool, container: bool) -> bool {
     effective && !redacted && !container
@@ -115,7 +158,40 @@ pub fn protect_descriptor(explicit: bool, file_suffix: bool, sensitive_name: boo
     explicit || file_suffix || sensitive_name
 }
 
-/// Call the projector only for a public descriptor, preserving its exact result.
+// Rule — Protect explicit secret kinds, the file suffix and each sensitive name spelling.
+#[cfg_attr(verus_keep_ghost, verus_spec(protected => ensures crate::checked_observation::descriptor_protection_rule(kind, name@, protected)))]
+pub fn descriptor_protected(kind: Kind, name: &[u8]) -> bool {
+    let sensitive: [&[u8]; 9] = [
+        b"secret",
+        b"token",
+        b"key",
+        b"credential",
+        b"password",
+        &[112, 97, 115, 115, 119, 100], // passwd
+        b"authorization",
+        b"private",
+        b"certificate",
+    ];
+    let explicit = matches!(kind, Kind::Protected);
+    let file = folded_suffix(name, b"_file");
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= sensitive.len(),
+            sensitive@.map(|_i: int, word: &[u8]| word@) =~= crate::checked_observation::sensitive_words(),
+            forall |i: int| 0 <= i < index ==>
+                crate::checked_observation::folded_contains_rule(name@, (#[trigger] sensitive@[i])@, false),
+        decreases sensitive.len() - index
+    ))]
+    while index < sensitive.len() {
+        if folded_contains(name, sensitive[index]) {
+            return protect_descriptor(explicit, file, true);
+        }
+        index += 1;
+    }
+    protect_descriptor(explicit, file, false)
+}
+
 // Rule — Match a lowercase pattern at the given byte offset, folding ASCII capitals in the name.
 #[cfg_attr(verus_keep_ghost, verus_spec(matched => ensures crate::checked_observation::folded_match_rule(name@, pattern@, start, matched)))]
 pub fn folded_match_at(name: &[u8], pattern: &[u8], start: usize) -> bool {
@@ -181,6 +257,7 @@ pub fn folded_contains(name: &[u8], pattern: &[u8]) -> bool {
     }
 }
 
+/// Call the projector only for a public descriptor, preserving its exact result.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => requires crate::checked_observation::projection_available(protected, projector), ensures crate::checked_observation::projection_result(protected, projector, result)))]
 pub fn project_if_public<T, F: FnOnce() -> Option<T>>(protected: bool, projector: F) -> Option<T> {
     if protected {

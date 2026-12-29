@@ -1,25 +1,12 @@
 use crate::{
     descriptor_validity::valid_descriptor,
-    observation_rules::{folded_contains, folded_suffix, protect_descriptor, scope_applies},
+    observation_rules::{descriptor_protected, scope_applies},
 };
 use serde::Serialize;
 use std::marker::PhantomData;
 use std::time::Duration;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
-
-const FILE_SUFFIX: &[u8] = b"_file";
-const SENSITIVE: &[&[u8]] = &[
-    b"secret",
-    b"token",
-    b"key",
-    b"credential",
-    b"password",
-    b"passwd",
-    b"authorization",
-    b"private",
-    b"certificate",
-];
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Eq, PartialEq)]
@@ -118,14 +105,9 @@ impl Descriptor {
         self.name
     }
 
-    // formal: core — Protect explicit secret kinds, ASCII-insensitive file suffixes and names containing a sensitive word. | observation_rules::protect_descriptor
+    // formal: core — Apply the exact name and kind protection rule to the original descriptor. | observation_rules::descriptor_protected
     pub(crate) fn protected(&self) -> bool {
-        let name = self.name.as_bytes();
-        protect_descriptor(
-            self.kind == Kind::Protected,
-            folded_suffix(name, FILE_SUFFIX),
-            SENSITIVE.iter().any(|part| folded_contains(name, part)),
-        )
+        descriptor_protected(self.kind, self.name.as_bytes())
     }
 
     // formal: core — Check the spelling of descriptor names, dependencies and labels and require a reason exactly for the deferred phase. | descriptor_validity::valid_descriptor

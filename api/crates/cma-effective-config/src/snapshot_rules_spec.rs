@@ -1,4 +1,5 @@
 pub mod checked_snapshot {
+    pub use crate::snapshot::frame_startup_event;
     pub use crate::snapshot_rules::{
         add_registry_row, dependency_allowed, event_fits, frame_event, framed_event_length,
         map_published_snapshot, registry_names_distinct, row_value_bound, ValueSize,
@@ -41,6 +42,17 @@ pub mod checked_snapshot {
 
     pub open spec fn framing_rule(prefix: Seq<u8>, payload: Seq<u8>, suffix: Seq<u8>, frame: Seq<u8>) -> bool {
         frame =~= prefix + payload + suffix
+    }
+
+    pub open spec fn startup_event_rule(payload: Seq<u8>, event: Option<Vec<u8>>) -> bool {
+        let prefix = br#"{"event":"effective_config","level":"INFO","target":"cma_effective_config","payload":"#@;
+        let suffix = b"}\n"@;
+        let line = prefix + payload + suffix;
+        if line.len() <= 196608 {
+            event is Some && event->Some_0@ =~= line
+        } else {
+            event is None
+        }
     }
 
     #[verifier::prophetic]

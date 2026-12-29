@@ -127,4 +127,16 @@ pub fn check_frame_event() {
     assert(frame@ =~= seq![123u8, 55, 49, 125, 10]); // checks framing_rule as snapshot_framing with check_frame_event in observation::empty_registry_publishes_literal_canonical_digests_and_payload
 }
 
+pub fn check_startup_event() {
+    let payload: &[u8] = b"null";
+    let event = snapshot::frame_startup_event(payload);
+    let ghost expected = br#"{"event":"effective_config","level":"INFO","target":"cma_effective_config","payload":"#@
+        + payload@ + b"}\n"@;
+    let ghost exact = match &event {
+        Some(bytes) => bytes@ =~= expected,
+        None => false,
+    };
+    assert(exact); // checks startup_event_rule as startup_event with check_startup_event in observation::empty_registry_publishes_literal_canonical_digests_and_payload
+}
+
 }

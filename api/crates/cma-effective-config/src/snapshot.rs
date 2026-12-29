@@ -15,9 +15,11 @@ use uuid::Uuid;
 use vstd::prelude::*;
 
 pub use crate::snapshot_rules::MAX_SNAPSHOT_BYTES;
-const EVENT_PREFIX: &[u8] =
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const EVENT_PREFIX: &[u8; 85] =
     br#"{"event":"effective_config","level":"INFO","target":"cma_effective_config","payload":"#;
-const EVENT_SUFFIX: &[u8] = b"}\n";
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+const EVENT_SUFFIX: &[u8; 2] = b"}\n";
 const EVENT_FRAMING_BYTES: usize = EVENT_PREFIX.len() + EVENT_SUFFIX.len();
 
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
@@ -164,12 +166,19 @@ impl SanitizedSnapshot {
         self.hash_complete
     }
 
-    // formal: core — Pass the encoded payload and fixed event framing to the byte assembly rule. | snapshot_rules::frame_event
+    // formal: core — Frame the exact stored payload with the prescribed startup event bytes. | snapshot::frame_startup_event
     pub fn event_line(&self) -> Vec<u8> {
-        let length = snapshot_rules::framed_event_length(self.bytes.len(), EVENT_FRAMING_BYTES)
-            .expect("sanitized snapshot fits the event budget");
-        snapshot_rules::frame_event(EVENT_PREFIX, &self.bytes, EVENT_SUFFIX, length)
+        frame_startup_event(&self.bytes).expect("sanitized snapshot fits the event budget")
     }
+}
+
+// Rule — Frame the unchanged payload as the startup event, including its final newline.
+#[cfg_attr(verus_keep_ghost, verus_spec(event => ensures crate::checked_snapshot::startup_event_rule(payload@, event)))]
+pub fn frame_startup_event(payload: &[u8]) -> Option<Vec<u8>> {
+    let prefix: &[u8] = EVENT_PREFIX;
+    let suffix: &[u8] = EVENT_SUFFIX;
+    let length = snapshot_rules::framed_event_length(payload.len(), prefix.len() + suffix.len())?;
+    Some(snapshot_rules::frame_event(prefix, payload, suffix, length))
 }
 
 pub trait SnapshotReader: Send + Sync {

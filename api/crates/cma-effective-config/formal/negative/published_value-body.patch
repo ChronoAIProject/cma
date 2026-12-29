@@ -1,0 +1,7 @@
+--- a/src/observation_rules.rs
++++ b/src/observation_rules.rs
+@@ -125,3 +125,3 @@
+     match value {
+-        Some(value) => PublishedValue::Original(value),
++        Some(_) => PublishedValue::Null,
+         None => PublishedValue::Null,
