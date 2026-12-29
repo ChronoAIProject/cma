@@ -1,7 +1,7 @@
 --- a/src/workspace/encoding.rs
 +++ b/src/workspace/encoding.rs
-@@ -84,3 +84,3 @@
-     while index < commands.len() {
--        field_u32(sink, commands[index].as_str());
-+        field_u32(sink, "");
+@@ -85,3 +85,4 @@
+         field_u32(sink, commands[index].as_str());
          index += 1;
+     }
++    field_u32(sink, "");
