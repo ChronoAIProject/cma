@@ -29,6 +29,7 @@ mod owner_tests;
 
 fn reader(base: &str, store: Arc<MemoryAuthStore>) -> Arc<AuthState> {
     AuthState::with_store(
+        crate::auth::http_projection::PROJECTION,
         AuthMode::Provider {
             base_url: base.into(),
             client_id: "receiver".into(),
