@@ -31,11 +31,15 @@ pub fn continuation_allowed(bytes: usize, has_control: bool, replayed: bool) -> 
     token_length_allowed(bytes) && !has_control && !replayed
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures effect_budget_rule(remaining_ns, budget_ns, allowed)))]
-pub fn lease_covers_effect(remaining_ns: Option<u128>, budget_ns: u128) -> bool {
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures effect_budget_rule(remaining_ns, budget_ns, refusal, result)))]
+pub fn require_lease_budget<E>(
+    remaining_ns: Option<u128>,
+    budget_ns: u128,
+    refusal: E,
+) -> Result<(), E> {
     match remaining_ns {
-        Some(remaining) => remaining > budget_ns,
-        None => false,
+        Some(remaining) if remaining > budget_ns => Ok(()),
+        _ => Err(refusal),
     }
 }
 

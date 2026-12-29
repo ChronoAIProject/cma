@@ -15,8 +15,14 @@ pub open spec fn token_rule(bytes: usize, has_control: bool, replayed: bool, all
     allowed == (1 <= bytes <= 4096 && !has_control && !replayed)
 }
 
-pub open spec fn effect_budget_rule(remaining: Option<u128>, budget: u128, allowed: bool) -> bool {
-    allowed == (exists |span: u128| remaining == Some(span) && budget < span)
+pub open spec fn effect_budget_rule<E>(
+    remaining: Option<u128>, budget: u128, refusal: E, result: Result<(), E>,
+) -> bool {
+    if exists |span: u128| remaining == Some(span) && budget < span {
+        result == Ok(())
+    } else {
+        result == Err(refusal)
+    }
 }
 
 pub open spec fn expiry_command_rule<Provider>(

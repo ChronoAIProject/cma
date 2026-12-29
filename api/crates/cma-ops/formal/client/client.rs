@@ -33,15 +33,15 @@ pub fn check_continuation(bytes: usize, control: bool, replayed: bool) {
 }
 
 pub fn check_effect_budget(remaining: Option<u128>, budget: u128) {
-    let allowed = lease_covers_effect(remaining, budget);
-    assert(allowed ==> remaining is Some);
+    let result = require_lease_budget(remaining, budget, 7u64);
+    assert(result is Ok ==> remaining is Some);
     if let Some(available) = remaining {
-        assert(allowed ==> available > budget);
+        assert(result is Ok ==> available > budget);
     }
-    let exact = lease_covers_effect(Some(25_000_000_000), 25_000_000_000);
-    let plus_one = lease_covers_effect(Some(25_000_000_001), 25_000_000_000);
-    let expired = lease_covers_effect(None, 25_000_000_000);
-    assert(!exact && plus_one && !expired); // checks effect_budget_rule as effect-budget with check_effect_budget in expiry_boundary::expiry_worker_checks_authority_before_each_effect
+    let exact = require_lease_budget(Some(25_000_000_000), 25_000_000_000, 7u64);
+    let plus_one = require_lease_budget(Some(25_000_000_001), 25_000_000_000, 8u64);
+    let expired = require_lease_budget(None, 25_000_000_000, 9u64);
+    assert(exact == Err(7u64) && plus_one == Ok(()) && expired == Err(9u64)); // checks effect_budget_rule as effect-budget with check_effect_budget in expiry_boundary::expiry_worker_checks_authority_before_each_effect
 }
 
 pub fn check_expiry_command(enabled: bool, provider: Option<u64>) {

@@ -136,7 +136,7 @@ impl ExpiryWorker {
         let at = clock();
         let now = cma_types::rfc3339_at(at);
         let until = cma_types::rfc3339_at(at + Duration::from_secs(LEASE_SECONDS));
-        Self::remaining_until(&until, Duration::from_secs(STORE_SECONDS), clock())?;
+        Self::remaining_until(Some(&until), Duration::from_secs(STORE_SECONDS), clock())?;
         let claimed = tokio::time::timeout(Duration::from_secs(STORE_SECONDS), async {
             if admit_new {
                 self.store.claim_expiry(&now, &self.holder, &until).await
@@ -178,7 +178,7 @@ impl ExpiryWorker {
         Ok(true)
     }
 
-    // formal: core — Read the claimed lease and check its remaining budget, refusing absent authority. | decisions::lease_covers_effect
+    // formal: core — Read the claimed lease and check its remaining budget, refusing absent authority. | decisions::require_lease_budget
     fn remaining(
         claimed: &HomeBackup,
         budget: Duration,
@@ -187,24 +187,21 @@ impl ExpiryWorker {
         let expires = claimed
             .lease
             .as_ref()
-            .map(|lease| lease.expires_at.as_str())
-            .ok_or(HomeBackupError::Conflict)?;
+            .map(|lease| lease.expires_at.as_str());
         Self::remaining_until(expires, budget, now)
     }
 
-    // formal: core — Parse the canonical lease timestamp and compare remaining nanoseconds with the call budget. | decisions::lease_covers_effect
+    // formal: core — Parse the canonical lease timestamp and compare remaining nanoseconds with the call budget. | decisions::require_lease_budget
     fn remaining_until(
-        expires: &str,
+        expires: Option<&str>,
         budget: Duration,
         now: std::time::SystemTime,
     ) -> Result<(), HomeBackupError> {
-        let expires = cma_types::seconds_from_rfc3339(expires)
+        let remaining = expires
+            .and_then(cma_types::seconds_from_rfc3339)
             .and_then(|seconds| std::time::UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
-            .ok_or(HomeBackupError::Conflict)?;
-        let remaining = expires.duration_since(now).ok().map(|span| span.as_nanos());
-        if !decisions::lease_covers_effect(remaining, budget.as_nanos()) {
-            return Err(HomeBackupError::Conflict);
-        }
-        Ok(())
+            .and_then(|expires| expires.duration_since(now).ok())
+            .map(|span| span.as_nanos());
+        decisions::require_lease_budget(remaining, budget.as_nanos(), HomeBackupError::Conflict)
     }
 }

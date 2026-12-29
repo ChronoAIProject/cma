@@ -1,11 +1,9 @@
 --- a/src/decisions.rs
 +++ b/src/decisions.rs
-@@ -30,7 +30,7 @@
- #[cfg_attr(verus_keep_ghost, verus_spec(allowed => ensures effect_budget_rule(remaining_ns, budget_ns, allowed)))]
- pub fn lease_covers_effect(remaining_ns: Option<u128>, budget_ns: u128) -> bool {
+@@ -39,5 +39,5 @@
+ ) -> Result<(), E> {
      match remaining_ns {
--        Some(remaining) => remaining > budget_ns,
-+        Some(remaining) => remaining >= budget_ns,
-         None => false,
+-        Some(remaining) if remaining > budget_ns => Ok(()),
++        Some(remaining) if remaining >= budget_ns => Ok(()),
+         _ => Err(refusal),
      }
- }

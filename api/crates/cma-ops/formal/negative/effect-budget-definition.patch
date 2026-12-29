@@ -1,7 +1,9 @@
 --- a/src/decisions_spec.rs
 +++ b/src/decisions_spec.rs
-@@ -15,3 +15,3 @@
- pub open spec fn effect_budget_rule(remaining: Option<u128>, budget: u128, allowed: bool) -> bool {
--    allowed == (exists |span: u128| remaining == Some(span) && budget < span)
-+    allowed ==> (exists |span: u128| remaining == Some(span) && budget < span)
+@@ -22,5 +22,5 @@
+         result == Ok(())
+     } else {
+-        result == Err(refusal)
++        result is Err
+     }
  }
