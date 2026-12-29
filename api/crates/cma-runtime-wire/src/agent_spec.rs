@@ -14,6 +14,10 @@ pub open spec fn reasoning_label(value: ReasoningEffort) -> Seq<u8> {
     }
 }
 
+pub open spec fn reasoning_label_rule(effort: ReasoningEffort, result: &str) -> bool {
+    result.spec_bytes() == reasoning_label(effort)
+}
+
 pub open spec fn string_bytes(value: &String) -> Seq<u8> {
     encode_utf8(value@)
 }

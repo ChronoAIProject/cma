@@ -59,7 +59,7 @@ pub enum ReasoningEffort {
 
 impl ReasoningEffort {
     // Rule — Emit the stable text used by this reasoning effort in request identities.
-    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result.spec_bytes() == reasoning_label(self)))]
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures reasoning_label_rule(self, result)))]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Minimal => "minimal",

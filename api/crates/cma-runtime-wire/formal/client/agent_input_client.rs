@@ -83,7 +83,7 @@ pub fn check_agent_skills(sink: &mut impl ByteSink) {
 pub fn check_reasoning_label() {
     let high = ReasoningEffort::XHigh.as_str();
     let typical = ReasoningEffort::Medium.as_str();
-    assert(high.spec_bytes() == "xhigh".spec_bytes() && typical.spec_bytes() == "medium".spec_bytes()); // checks reasoning_label with check_reasoning_label in agent_input::agent_request_digests_keep_literal_streams
+    assert(high.spec_bytes() == "xhigh".spec_bytes() && typical.spec_bytes() == "medium".spec_bytes()); // checks reasoning_label_rule with check_reasoning_label in agent_input::agent_request_digests_keep_literal_streams
 }
 
 pub fn check_launch_prefix(sink: &mut impl ByteSink, launch: &AgentLaunch) {
