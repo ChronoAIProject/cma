@@ -20,7 +20,8 @@ use tower::Layer as _;
 
 /// Accept until `shutdown` resolves, then retire every connection gracefully
 /// and return once all of them have finished, like `axum::serve`.
-pub(crate) async fn serve(
+// formal: open — Retire connections gracefully on expiry or shutdown. The asynchronous listener and connection state are open.
+pub async fn serve(
     listener: TcpListener,
     app: Router,
     max_age: Duration,
@@ -90,10 +91,12 @@ pub(crate) async fn serve(
 
 /// Spread retirements over up to ten percent so connections accepted together
 /// do not all reconnect in the same instant.
+// formal: core — Convert the checked percentage to a duration and add it to the configured age. | rules::jitter_percent
 fn jittered(age: Duration, accepted: u64) -> Duration {
-    age + age.mul_f64((accepted % 11) as f64 / 100.0)
+    age + age.mul_f64(crate::rules::jitter_percent(accepted) as f64 / 100.0)
 }
 
+// formal: open — Identify the three connection errors which bypass accept backoff. The io::ErrorKind mapping is open.
 fn connection_error(error: &std::io::Error) -> bool {
     matches!(
         error.kind(),
@@ -104,5 +107,5 @@ fn connection_error(error: &std::io::Error) -> bool {
 }
 
 #[cfg(test)]
-#[path = "http_serving_tests.rs"]
+#[path = "serving_tests.rs"]
 mod tests;

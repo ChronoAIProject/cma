@@ -61,10 +61,9 @@ impl GatewayBots {
         nyxid_url: &str,
         deployment: &str,
     ) -> Result<Arc<Self>, String> {
-        let http = reqwest::Client::builder()
+        let http = cma_kit_http::outgoing::no_redirect_client()
             .timeout(Duration::from_secs(10))
             .connect_timeout(Duration::from_secs(3))
-            .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
             .user_agent("cma-bots/1")
             .build()

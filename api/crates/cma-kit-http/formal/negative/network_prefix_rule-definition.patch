@@ -1,0 +1,12 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -77,7 +77,7 @@
+ }
+ 
+ pub open spec fn network_prefix_rule(address: u128, result: u128) -> bool {
+-    result == (address >> 64) << 64
++    true
+ }
+ 
+ pub open spec fn forwarded_index_rule(length: usize, skipped: usize, result: Option<usize>) -> bool {

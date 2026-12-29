@@ -183,7 +183,7 @@ impl RateLimiters {
             recovery: RateLimiter::keyed(control),
             response_input_tier_enabled: false,
             control_tier_enabled: false,
-            default_leases: lease::LeaseTable::default(),
+            default_leases: lease::LeaseTable::with_observer(lease::observe),
             anonymous_public: None,
             visitor_launches: VisitorLaunchQuota::default(),
             trusted_proxies,
@@ -380,11 +380,7 @@ fn limited_response(
     response
 }
 
-fn retry_after_seconds(wait: std::time::Duration) -> u64 {
-    wait.as_secs()
-        .saturating_add(u64::from(wait.subsec_nanos() != 0))
-        .max(1)
-}
+use cma_kit_http::outgoing::retry_after_seconds;
 
 #[cfg(test)]
 #[path = "rate_limit/logout_tests.rs"]

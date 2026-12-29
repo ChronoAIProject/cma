@@ -1,0 +1,12 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -127,7 +127,7 @@
+         assert(network == (address >> 64) << 64) by (bit_vector)
+             requires network == address & 0xffffffffffffffff0000000000000000u128;
+     }
+-    network
++    address
+ }
+ 
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures forwarded_index_rule(length, skipped, result)))]

@@ -173,9 +173,8 @@ pub(crate) struct RuntimeRegistry {
 
 impl RuntimeRegistry {
     pub(crate) fn new(token: Option<String>) -> Result<Self, PointerUnavailable> {
-        let http = reqwest::Client::builder()
+        let http = cma_kit_http::outgoing::no_redirect_client()
             .https_only(true)
-            .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(8))
             .build()
             .map_err(|_| PointerUnavailable)?;

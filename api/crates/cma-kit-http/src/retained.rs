@@ -5,7 +5,8 @@ use axum::body::{Body, Bytes};
 use futures_util::stream;
 use tokio::sync::OwnedSemaphorePermit;
 
-pub(super) fn body(bytes: Bytes, permit: OwnedSemaphorePermit, enabled: bool) -> Body {
+// formal: open — Hold the permit for the selected body or final byte owner. The transport retention contract is open.
+pub fn body(bytes: Bytes, permit: OwnedSemaphorePermit, enabled: bool) -> Body {
     if !enabled {
         return Body::from_stream(stream::unfold(
             (Some(bytes), permit),
@@ -32,6 +33,7 @@ struct RetainedResponse {
 }
 
 impl AsRef<[u8]> for RetainedResponse {
+    // formal: no decision — Borrow the retained bytes as a slice.
     fn as_ref(&self) -> &[u8] {
         &self.bytes
     }

@@ -1,0 +1,19 @@
+diff --git a/src/rules_spec.rs b/src/rules_spec.rs
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -55,14 +55,7 @@
+ }
+ 
+ pub open spec fn v4_rule(a: u8, b: u8, c: u8, result: bool) -> bool {
+-    let private = a == 10 || (a == 172 && 16 <= b <= 31) || (a == 192 && b == 168);
+-    let local = a == 127 || (a == 169 && b == 254);
+-    let assigned_for_other_uses =
+-        a == 0 || a >= 224 || (a == 100 && 64 <= b <= 127) || (a == 192 && b == 0)
+-        || (a == 198 && 18 <= b <= 19)
+-        || (a == 198 && b == 51 && c == 100)
+-        || (a == 203 && b == 0 && c == 113);
+-    result == !(private || local || assigned_for_other_uses)
++    true
+ }
+ 
+ pub open spec fn native_v6_rule(first: u16, second: u16, result: bool) -> bool {

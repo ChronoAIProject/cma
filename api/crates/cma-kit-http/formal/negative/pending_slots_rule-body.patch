@@ -1,0 +1,12 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -39,7 +39,7 @@
+ 
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pending_slots_rule(rate, concurrency, limit, result)))]
+ pub fn pending_slots(rate: u32, concurrency: u32, limit: u32) -> u32 {
+-    rate.min(limit).saturating_sub(concurrency)
++    rate.min(limit)
+ }
+ 
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures stage_rule(class, classes, demand, result)))]

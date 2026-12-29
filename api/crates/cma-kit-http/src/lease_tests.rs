@@ -7,7 +7,7 @@ use std::{
 #[derive(Default)]
 struct Store {
     calls: Mutex<Vec<u32>>,
-    outcomes: Mutex<VecDeque<Result<Option<u64>, StoreError>>>,
+    outcomes: Mutex<VecDeque<Result<Option<u64>, ()>>>,
     unavailable: AtomicBool,
     active: AtomicUsize,
     max_active: AtomicUsize,
@@ -15,14 +15,15 @@ struct Store {
 
 #[async_trait::async_trait]
 impl Charge for Store {
-    async fn charge(&self, _: &str, _: u32, tokens: u32) -> Result<Option<u64>, StoreError> {
+    type Error = ();
+    async fn charge(&self, _: &str, _: u32, tokens: u32) -> Result<Option<u64>, ()> {
         self.calls.lock().unwrap().push(tokens);
         let active = self.active.fetch_add(1, Ordering::SeqCst) + 1;
         self.max_active.fetch_max(active, Ordering::SeqCst);
         tokio::task::yield_now().await;
         self.active.fetch_sub(1, Ordering::SeqCst);
         if self.unavailable.load(Ordering::SeqCst) {
-            return Err(StoreError::Unavailable("fixture offline".into()));
+            return Err(());
         }
         self.outcomes
             .lock()
@@ -112,7 +113,7 @@ async fn sparse_callers_cache_minimum_high_limit_credits_while_low_limits_stay_e
 
 #[tokio::test(start_paused = true)]
 async fn full_table_uses_exact_charges_and_reclaims_only_idle_expired_entries() {
-    let table = LeaseTable::new(1);
+    let table = LeaseTable::new(1, |_| {});
     let store = Store::default();
     table.check(&store, "retained", 600).await.unwrap();
     let held = table.entry("retained").unwrap();
@@ -215,7 +216,8 @@ async fn cancelling_an_inflight_charge_does_not_create_local_credit() {
     struct Pending(tokio::sync::Notify);
     #[async_trait::async_trait]
     impl Charge for Pending {
-        async fn charge(&self, _: &str, _: u32, _: u32) -> Result<Option<u64>, StoreError> {
+        type Error = ();
+        async fn charge(&self, _: &str, _: u32, _: u32) -> Result<Option<u64>, ()> {
             self.0.notify_one();
             std::future::pending().await
         }

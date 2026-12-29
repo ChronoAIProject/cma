@@ -15,6 +15,7 @@ members = [
     "crates/cma-runtime-policy",
     "crates/cma-runtime-wire",
     "crates/cma-kit-telemetry",
+    "crates/cma-kit-http",
     "crates/cma-sandbox-adapter",
     "crates/cma-sandbox-contract",
     "crates/cma-am-mongo-primitives",

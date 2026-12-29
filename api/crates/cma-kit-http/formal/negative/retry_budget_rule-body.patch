@@ -1,0 +1,12 @@
+diff --git a/src/rules.rs b/src/rules.rs
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -34,7 +34,7 @@
+ 
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retry_budget_rule(attempt, attempts, delay, floor, remaining, result)))]
+ pub fn retry_fits(attempt: u8, attempts: u8, delay: u128, floor: u128, remaining: u128) -> bool {
+-    attempt < attempts && floor < remaining && delay < remaining - floor
++    attempt < attempts && floor < remaining && delay <= remaining - floor
+ }
+ 
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures pending_slots_rule(rate, concurrency, limit, result)))]
