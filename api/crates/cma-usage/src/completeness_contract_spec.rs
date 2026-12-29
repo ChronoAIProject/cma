@@ -565,3 +565,6 @@ pub open spec fn decoded_rule(s: &Statement, canonical: bool, result: &Result<St
 }
 
 }
+
+#[path = "completeness_review_client.rs"]
+mod completeness_review_client;
