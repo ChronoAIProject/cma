@@ -353,7 +353,7 @@ pub fn failed_epoch_is_current(active: Option<u64>, failed: u64) -> bool {
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == if has_markers { None } else { Some(false) }))]
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures archive_without_gate_rule(has_markers, result)))]
 pub fn archive_without_gate(has_markers: bool) -> Option<bool> {
     if has_markers {
         None

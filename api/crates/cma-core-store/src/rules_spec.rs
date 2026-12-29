@@ -162,6 +162,11 @@ verus! {
         &&& expected.custody@ == observed.custody@
     }
 
+    pub open spec fn archive_without_gate_rule(has_markers: bool, pending: Option<bool>) -> bool {
+        &&& pending.is_none() == has_markers
+        &&& pending != Some(true)
+    }
+
     #[verifier::prophetic]
     pub open spec fn archive_receipt_rule<F: FnOnce() -> bool>(
         expected: ReceiptFields<'_>, observed: ReceiptFields<'_>, read: F, accepted: bool,

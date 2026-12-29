@@ -175,6 +175,8 @@ verus! {
         assert(!changed);
         let identical = confirms_archive_commit(Some(expected), Some(expected));
         assert(identical);
+        let not_required = confirms_archive_commit(None, None);
+        assert(not_required);
     }
 
     pub fn terminal_epoch_and_release_window_boundaries() {
@@ -190,6 +192,8 @@ verus! {
     pub fn no_unconfirmed_archive_release() {
         let no_authority = archive_without_gate(true);
         assert(no_authority == None);
+        let unmarked = archive_without_gate(false);
+        assert(unmarked == Some(false));
         let observed_19 = complete_census(3, 2, 2, true);
         assert(!observed_19);
         let observed_20 = complete_census(2, 2, 2, false);
@@ -210,6 +214,20 @@ verus! {
             ensures matches,
         { true });
         assert(!accepted);
+        let verified = archive_receipt_matches(
+            ReceiptFields { manifest: "manifest-a", custody: "custody-a" },
+            ReceiptFields { manifest: "manifest-a", custody: "custody-a" },
+            || -> (matches: bool)
+            ensures matches,
+        { true });
+        assert(verified);
+        let unverified = archive_receipt_matches(
+            ReceiptFields { manifest: "manifest-a", custody: "custody-a" },
+            ReceiptFields { manifest: "manifest-a", custody: "custody-a" },
+            || -> (matches: bool)
+            ensures !matches,
+        { false });
+        assert(!unverified);
     }
 
     pub fn historical_census_omits_only_canonical_empty_rows() {
