@@ -76,6 +76,15 @@ pub open spec fn retention_limit_rule(retained: usize, accepted: bool) -> bool {
     accepted == (retained <= 24576)
 }
 
+pub open spec fn retention_refusal_rule(baseline: usize, rss: usize, refusal: Option<usize>) -> bool {
+    let difference = rss as int - baseline as int;
+    if difference > 24576 {
+        refusal is Some && refusal->Some_0 as int == difference
+    } else {
+        refusal is None
+    }
+}
+
 pub open spec fn block_dimensions_rule(
     round: usize,
     worker: usize,

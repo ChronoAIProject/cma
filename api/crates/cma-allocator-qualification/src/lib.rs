@@ -23,8 +23,8 @@ use std::{
 
 use rules::{
     allocation_step, before_deadline, block_dimensions, checkpoint, complete_workers, grown_size,
-    no_live_blocks, peak_retention, retained_growth, within_retention_limit, AllocationStep,
-    Checkpoint, CompletionError, BLOCKS, RETAINED_LIMIT_KIB, ROUNDS, WARMUP, WORKERS,
+    no_live_blocks, peak_retention, retained_growth, retention_refusal, AllocationStep, Checkpoint,
+    CompletionError, BLOCKS, RETAINED_LIMIT_KIB, ROUNDS, WARMUP, WORKERS,
 };
 use status::{parse_affinity, rss_kib};
 
@@ -109,10 +109,9 @@ fn check_deadline(elapsed: Duration) -> io::Result<()> {
     Ok(())
 }
 
-// formal: core — Report the measured growth and the exact cap on a retention refusal. | rules::within_retention_limit
+// formal: core — Report the measured growth and the exact cap on a retention refusal. | rules::retention_refusal
 fn check_retention(baseline: usize, rss: usize) -> io::Result<()> {
-    let retained = retained_growth(baseline, rss);
-    if !within_retention_limit(retained) {
+    if let Some(retained) = retention_refusal(baseline, rss) {
         return Err(io::Error::other(format!(
             "freed allocations retained {retained} KiB above warm baseline; limit {RETAINED_LIMIT_KIB} KiB"
         )));

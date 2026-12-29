@@ -142,6 +142,17 @@ pub fn within_retention_limit(retained: usize) -> bool {
     retained <= RETAINED_LIMIT_KIB
 }
 
+// Rule — Report the exact retention reading only when growth is over the cap.
+#[cfg_attr(verus_keep_ghost, verus_spec(refusal => ensures retention_refusal_rule(baseline, rss, refusal)))]
+pub fn retention_refusal(baseline: usize, rss: usize) -> Option<usize> {
+    let growth = retained_growth(baseline, rss);
+    if within_retention_limit(growth) {
+        None
+    } else {
+        Some(growth)
+    }
+}
+
 // Rule — The bounded workload cycles through the eleven sizes and chooses alignment and growth by item index.
 #[cfg_attr(verus_keep_ghost, verus_spec(
     dimensions =>

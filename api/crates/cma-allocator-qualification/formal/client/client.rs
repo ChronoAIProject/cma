@@ -158,6 +158,14 @@ proof fn pin_retention_limit() {
     assert(!retention_limit_rule(24577, true));
 }
 
+pub fn check_retention_refusal() {
+    let baseline = 4096;
+    let falling = retention_refusal(baseline, 0);
+    let allowed = retention_refusal(baseline, 28672);
+    let refused = retention_refusal(baseline, 28673);
+    assert(falling is None && allowed is None && refused == Some(24577)); // checks retention_refusal_rule as retention-refusal with check_retention_refusal in public_run_checks_foreign_frees_and_propagates_failures
+}
+
 pub fn check_block_dimensions() {
     let first = block_dimensions(0, 0, 0);
     let first_worker_offset = block_dimensions(0, 1, 0);
