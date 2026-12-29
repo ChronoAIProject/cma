@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -191,13 +191,7 @@
+@@ -387,13 +387,7 @@
  pub open spec fn binding_progress_rule(
      scope_matches: bool, selected_id: &str, confirmed: Option<u64>, revision: u64, scheduled: bool, result: BindingProgress<'_>,
  ) -> bool {
@@ -14,4 +14,4 @@
 +    true
  }
 
- pub open spec fn refresh_cache_rule<T, E>(
+ pub open spec fn binding_runtime_rule(

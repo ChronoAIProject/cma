@@ -396,6 +396,12 @@ pub open spec fn binding_progress_rule(
     }
 }
 
+pub open spec fn binding_runtime_rule(
+    provisioned: Option<u64>, agent: Option<u64>, scope: Option<bool>, result: bool,
+) -> bool {
+    result <==> (agent is Some && provisioned == Some(agent->Some_0) && scope != Some(false))
+}
+
 pub open spec fn refresh_cache_rule<T, E>(
     outcome: &Result<T, E>, sign_in_required: bool, result: CacheUpdate<'_, T>,
 ) -> bool {
@@ -407,11 +413,12 @@ pub open spec fn refresh_cache_rule<T, E>(
 }
 
 pub open spec fn refresh_publication_rule<T, E>(
-    written: bool, outcome: Result<T, E>, result: RefreshPublication<T, E>,
+    written: Result<bool, E>, outcome: Result<T, E>, result: Result<RefreshPublication<T, E>, E>,
 ) -> bool {
-    &&& (result is Committed) <==> written
-    &&& match result {
-        RefreshPublication::Committed(carried) | RefreshPublication::Retry(carried) => carried == outcome,
+    match result {
+        Ok(RefreshPublication::Committed(carried)) => written == Ok(true) && carried == outcome,
+        Ok(RefreshPublication::Retry(carried)) => written == Ok(false) && carried == outcome,
+        Err(error) => written == Err(error),
     }
 }
 
@@ -602,6 +609,70 @@ pub open spec fn login_start_cas_rule<E>(
     &&& (result is Err) <==> (written is Err)
     &&& (result is Err) ==> result->Err_0 == written->Err_0
     &&& (result is Ok && result->Ok_0 is StartWorker) <==> (written is Ok && written->Ok_0)
+}
+
+#[verifier::prophetic]
+pub open spec fn refresh_candidate_available<'a, C, L, D, MakeLease: FnOnce(&'a str, D) -> L, CopyCache: FnOnce(&'a C) -> C>(
+    change: RecordChange<'a, C, D>, new_lease: MakeLease, copy: CopyCache,
+) -> bool {
+    match change {
+        RecordChange::Claim { holder, lease_lifetime } => new_lease.requires((holder, lease_lifetime)),
+        RecordChange::Finish(update) => cache_copy_available(update, copy),
+    }
+}
+
+#[verifier::prophetic]
+pub open spec fn refresh_record_fields_rule<'a, C, L, D, MakeLease: FnOnce(&'a str, D) -> L, CopyCache: FnOnce(&'a C) -> C>(
+    before: Option<C>, change: RecordChange<'a, C, D>, new_lease: MakeLease, copy: CopyCache,
+    cache: Option<C>, lease: Option<L>,
+) -> bool {
+    match change {
+        RecordChange::Claim { holder, lease_lifetime } =>
+            cache == before && lease is Some && new_lease.ensures((holder, lease_lifetime), lease->Some_0),
+        RecordChange::Finish(update) =>
+            lease is None && applied_cache_rule(before, update, copy, cache),
+    }
+}
+
+pub open spec fn target_capability_rule(
+    required: TargetCapability, create: bool, use_own: bool, launch: bool, result: Result<(), ConnectionError>,
+) -> bool {
+    &&& (result is Ok) <==> (
+        (create && !(required is UseOwnSandboxes))
+        || (use_own && !(required is CreateSandbox))
+        || (launch && required is AnyConnection)
+    )
+    &&& (result is Err) ==> result->Err_0 == ConnectionError::Forbidden
+}
+
+pub open spec fn visible_target_rule(
+    owner: &str, caller: &str, active: bool, public: bool, result: bool,
+) -> bool {
+    result <==> (active && !(!public && owner@ != caller@))
+}
+
+pub open spec fn unmanaged_prerequisite_rule(valid: bool, present: bool, result: bool) -> bool {
+    !result <==> (!valid || !present)
+}
+
+pub open spec fn missing_prerequisite_rule<T>(service: T, missing: bool, result: Option<T>) -> bool {
+    &&& (result is Some) <==> missing
+    &&& (result is Some) ==> result->Some_0 == service
+}
+
+pub open spec fn native_frame_chunk_limit(available: Seq<u8>, remaining: usize) -> int {
+    if available.len() <= remaining { available.len() as int } else { remaining as int }
+}
+
+pub open spec fn native_frame_chunk_rule(
+    available: Seq<u8>, remaining: usize, result: (usize, bool),
+) -> bool {
+    let (consumed, newline) = result;
+    let limit = native_frame_chunk_limit(available, remaining);
+    &&& consumed as int <= limit
+    &&& newline ==> (consumed > 0 && available[consumed as int - 1] == 10u8)
+    &&& !newline ==> consumed as int == limit
+    &&& forall |i: int| 0 <= i < consumed as int - (if newline { 1int } else { 0int }) ==> available[i] != 10u8
 }
 
 }

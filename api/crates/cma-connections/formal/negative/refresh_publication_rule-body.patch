@@ -1,10 +1,11 @@
 --- a/src/rules.rs
 +++ b/src/rules.rs
-@@ -425,6 +425,6 @@
-     if written {
-         RefreshPublication::Committed(outcome)
-     } else {
--        RefreshPublication::Retry(outcome)
-+        RefreshPublication::Committed(outcome)
+@@ -822,7 +822,7 @@
+ ) -> Result<RefreshPublication<T, E>, E> {
+     match written {
+         Ok(true) => Ok(RefreshPublication::Committed(outcome)),
+-        Ok(false) => Ok(RefreshPublication::Retry(outcome)),
++        Ok(false) => Ok(RefreshPublication::Committed(outcome)),
+         Err(error) => Err(error),
      }
  }

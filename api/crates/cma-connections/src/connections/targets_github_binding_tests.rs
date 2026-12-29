@@ -32,10 +32,12 @@ fn binding_requires_delivery_for_the_current_scope_generation() {
         revoke_debt: Vec::new(),
         sign_in: SandboxSignInState::NotRequired,
     };
-    assert!(matches!(
-        project_binding(&credential, true, false).state,
-        GitHubBindingState::Unselected
-    ));
+    let unselected = project_binding(&credential, true, false);
+    assert!(matches!(unselected.state, GitHubBindingState::Unselected));
+    assert_eq!(
+        serde_json::to_value(unselected).unwrap(),
+        serde_json::json!({"state": "unselected"})
+    );
     credential.service_scope = Some(SandboxServiceScopeRevision {
         revision: 1,
         services,
@@ -63,6 +65,14 @@ fn binding_requires_delivery_for_the_current_scope_generation() {
         Some("exact-choice")
     );
     assert!(applying.applied_connection_id.is_none());
+    assert_eq!(
+        serde_json::to_value(applying).unwrap(),
+        serde_json::json!({
+            "state": "applying",
+            "pending_connection_id": "exact-choice",
+            "scope_revision": 1,
+        })
+    );
 
     credential.key_generation = 4;
     credential.pending = Some(SandboxCredentialAuthority {
@@ -83,11 +93,22 @@ fn binding_requires_delivery_for_the_current_scope_generation() {
     assert_eq!(applied.credential_generation, Some(4));
     assert_eq!(applied.scope_revision, Some(1));
     assert!(applied.pending_connection_id.is_none());
+    assert_eq!(
+        serde_json::to_value(applied).unwrap(),
+        serde_json::json!({
+            "state": "applied",
+            "applied_connection_id": "exact-choice",
+            "scope_revision": 1,
+            "credential_generation": 4,
+        })
+    );
 
-    assert!(matches!(
-        project_binding(&credential, false, false).state,
-        GitHubBindingState::Unknown
-    ));
+    let unknown = project_binding(&credential, false, false);
+    assert!(matches!(unknown.state, GitHubBindingState::Unknown));
+    assert_eq!(
+        serde_json::to_value(unknown).unwrap(),
+        serde_json::json!({"state": "unknown"})
+    );
     credential.key_generation = 5;
     assert!(matches!(
         project_binding(&credential, true, false).state,

@@ -671,6 +671,30 @@ pub fn valid_native_frame(size: u64, limit: u64, tail: Option<u8>) -> bool {
     size > 0 && size <= limit && tail == Some(b'\n')
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures native_frame_chunk_rule(available@, remaining, result)))]
+pub fn native_frame_chunk(available: &[u8], remaining: usize) -> (usize, bool) {
+    let limit = if available.len() < remaining {
+        available.len()
+    } else {
+        remaining
+    };
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            index <= limit,
+            limit as int == native_frame_chunk_limit(available@, remaining),
+            forall |i: int| 0 <= i < index ==> available@[i] != 10u8,
+        decreases limit - index,
+    ))]
+    while index < limit {
+        if available[index] == b'\n' {
+            return (index + 1, true);
+        }
+        index += 1;
+    }
+    (limit, false)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures creation_owner_rule(person, requester, result)))]
 pub fn creation_owner_matches(person: Option<&str>, requester: &str) -> bool {
     match person {
@@ -751,6 +775,15 @@ pub fn binding_progress(
     }
 }
 
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_runtime_rule(provisioned, agent, scope, result)))]
+pub fn binding_runtime_matches(
+    provisioned: Option<u64>,
+    agent: Option<u64>,
+    scope: Option<bool>,
+) -> bool {
+    provisioned.is_some() && provisioned == agent && scope != Some(false)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub enum CacheUpdate<'a, T> {
     Replace(&'a T),
@@ -783,11 +816,14 @@ pub enum RefreshPublication<T, E> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures refresh_publication_rule(written, outcome, result)))]
-pub fn refresh_publication<T, E>(written: bool, outcome: Result<T, E>) -> RefreshPublication<T, E> {
-    if written {
-        RefreshPublication::Committed(outcome)
-    } else {
-        RefreshPublication::Retry(outcome)
+pub fn refresh_publication<T, E>(
+    written: Result<bool, E>,
+    outcome: Result<T, E>,
+) -> Result<RefreshPublication<T, E>, E> {
+    match written {
+        Ok(true) => Ok(RefreshPublication::Committed(outcome)),
+        Ok(false) => Ok(RefreshPublication::Retry(outcome)),
+        Err(error) => Err(error),
     }
 }
 
@@ -806,6 +842,51 @@ pub fn scope_sandbox_matches(
     managed: bool,
 ) -> bool {
     owner == caller && sandbox == agent_sandbox && !retired && managed
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum TargetCapability {
+    CreateSandbox,
+    UseOwnSandboxes,
+    AnyConnection,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures target_capability_rule(required, create, use_own, launch, result)))]
+pub fn target_capability(
+    required: TargetCapability,
+    create: bool,
+    use_own: bool,
+    launch: bool,
+) -> Result<(), ConnectionError> {
+    let allowed = match required {
+        TargetCapability::CreateSandbox => create,
+        TargetCapability::UseOwnSandboxes => use_own,
+        TargetCapability::AnyConnection => create || use_own || launch,
+    };
+    if allowed {
+        Ok(())
+    } else {
+        Err(ConnectionError::Forbidden)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures visible_target_rule(owner, caller, active, public, result)))]
+pub fn visible_target(owner: &str, caller: &str, active: bool, public: bool) -> bool {
+    active && (owner == caller || public)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unmanaged_prerequisite_rule(valid, present, result)))]
+pub fn unmanaged_prerequisite(valid: bool, present: bool) -> bool {
+    valid && present
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures missing_prerequisite_rule(service, missing, result)))]
+pub fn missing_prerequisite<T>(service: T, missing: bool) -> Option<T> {
+    if missing {
+        Some(service)
+    } else {
+        None
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures service_membership_rule(service, services@, result)))]
@@ -1009,6 +1090,37 @@ pub fn apply_refresh_cache<'a, T, F: FnOnce(&'a T) -> T>(
         CacheUpdate::Replace(cache) => Some(copy(cache)),
         CacheUpdate::Clear => None,
         CacheUpdate::Keep => before,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(
+    requires refresh_candidate_available(change, new_lease, copy),
+    ensures refresh_record_fields_rule(
+        *old(cache), change, new_lease, copy, *final(cache), *final(lease)
+    ),
+))]
+pub fn apply_refresh_record_fields<'a, C, L, D, MakeLease, CopyCache>(
+    cache: &mut Option<C>,
+    lease: &mut Option<L>,
+    change: RecordChange<'a, C, D>,
+    new_lease: MakeLease,
+    copy: CopyCache,
+) where
+    MakeLease: FnOnce(&'a str, D) -> L,
+    CopyCache: FnOnce(&'a C) -> C,
+{
+    match change {
+        RecordChange::Claim {
+            holder,
+            lease_lifetime,
+        } => {
+            *lease = Some(new_lease(holder, lease_lifetime));
+        }
+        RecordChange::Finish(update) => {
+            *lease = None;
+            let before = cache.take();
+            *cache = apply_refresh_cache(before, update, copy);
+        }
     }
 }
 

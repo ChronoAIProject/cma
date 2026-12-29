@@ -3,15 +3,18 @@ use layer2_core::sandbox::{Agent, Sandbox, SandboxCredentialState, SandboxStatus
 
 use crate::github::GITHUB_SERVICE;
 
+// formal: open — The runtime generation and scope rule is checked. layer2_core Sandbox validation and credential reach methods supply eligibility and rotation facts for the report. | binding_requires_delivery_for_the_current_scope_generation
 pub(super) fn binding(agent: &Agent, sandbox: &Sandbox) -> GitHubBindingFacts {
     let credential = &sandbox.credential;
     let runtime_matches = sandbox.runtime.as_ref().is_some_and(|runtime| {
-        runtime.provision_generation.is_some()
-            && agent.conversation.runtime_generation == runtime.provision_generation
-            && credential
+        crate::rules::binding_runtime_matches(
+            runtime.provision_generation,
+            agent.conversation.runtime_generation,
+            credential
                 .service_scope
                 .as_ref()
-                .is_none_or(|scope| scope.runtime == *runtime)
+                .map(|scope| scope.runtime == *runtime),
+        )
     });
     if !runtime_matches || sandbox.in_flight_operation().is_some() || sandbox.validate().is_err() {
         return GitHubBindingFacts::default();

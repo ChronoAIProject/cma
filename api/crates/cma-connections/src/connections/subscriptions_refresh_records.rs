@@ -10,25 +10,20 @@ use crate::connections::subscription_store::{next_revision, RefreshLease};
 pub(super) type RecordChange<'a> = crate::rules::RecordChange<'a, SecretValue, Duration>;
 
 impl RecordChange<'_> {
+    // formal: blocked — Clone copies the typed record, and SystemTime addition builds the lease deadline. The checked field update receives only the cache and lease slots. | claim_preserves_authority_cache_and_login_and_starts_the_requested_lease
     pub(super) fn build(self, source: &SubscriptionRecord) -> SubscriptionRecord {
         let mut next = source.clone();
         next.revision = next_revision(next.revision);
-        match self {
-            Self::Claim {
-                holder,
-                lease_lifetime,
-            } => {
-                next.refresh_lease = Some(RefreshLease {
-                    holder: holder.to_owned(),
-                    expires_at: SystemTime::now() + lease_lifetime,
-                });
-            }
-            Self::Finish(cache) => {
-                next.refresh_lease = None;
-                next.cache =
-                    crate::rules::apply_refresh_cache(next.cache, cache, SecretValue::clone);
-            }
-        }
+        crate::rules::apply_refresh_record_fields(
+            &mut next.cache,
+            &mut next.refresh_lease,
+            self,
+            |holder, lease_lifetime| RefreshLease {
+                holder: holder.to_owned(),
+                expires_at: SystemTime::now() + lease_lifetime,
+            },
+            SecretValue::clone,
+        );
         next
     }
 

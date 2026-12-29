@@ -7,10 +7,7 @@
 -    &&& (result is Err) <==> (written is Err)
 -    &&& (result is Err) ==> result->Err_0 == written->Err_0
 -    &&& (result is Ok && result->Ok_0 is StartWorker) <==> (written is Ok && written->Ok_0)
--}
--
--}
 +    true
-+}
-+
-+}
+ }
+
+ #[verifier::prophetic]

@@ -1,6 +1,6 @@
 --- a/src/rules_spec.rs
 +++ b/src/rules_spec.rs
-@@ -173,7 +173,7 @@
+@@ -369,7 +369,7 @@
  }
 
  pub open spec fn native_frame_rule(size: u64, limit: u64, tail: Option<u8>, result: bool) -> bool {

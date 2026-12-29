@@ -8,6 +8,43 @@ fn measure_refresh_payload(cache: &usize) -> (size: usize)
     *cache
 }
 
+pub fn check_binding_runtime_rule() {
+    let actual = binding_runtime_matches(Some(5), Some(5), Some(false));
+    assert(!actual); // checks binding_runtime_rule with check_binding_runtime_rule in connections::targets::scope::github_binding::tests::binding_requires_delivery_for_the_current_scope_generation
+}
+
+pub fn check_native_frame_chunk_rule() {
+    let actual = native_frame_chunk(&[120u8, 10u8, 121u8, 10u8], 4);
+    assert(actual == (2, true)); // checks native_frame_chunk_rule with check_native_frame_chunk_rule in connections::native_codex::ingress_protocol::tests::newline_stops_before_the_next_buffered_frame
+}
+
+pub fn check_missing_prerequisite_rule() {
+    let actual = missing_prerequisite(11u64, false);
+    assert(actual is None); // checks missing_prerequisite_rule with check_missing_prerequisite_rule in prerequisite_reports_only_missing_services_in_provider_order
+}
+
+pub fn check_unmanaged_prerequisite_rule() {
+    let actual = unmanaged_prerequisite(true, false);
+    assert(!actual); // checks unmanaged_prerequisite_rule with check_unmanaged_prerequisite_rule in sandbox::agent_worker_tests::sdk_conformance_tests::task_home_tests::repository_connection_tests
+}
+
+pub fn check_target_capability_rule() {
+    let actual = target_capability(TargetCapability::UseOwnSandboxes, true, false, true);
+    assert(actual == Err(ConnectionError::Forbidden)); // checks target_capability_rule with check_target_capability_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_visible_target_rule() {
+    let actual = visible_target("other", "caller", true, false);
+    assert(!actual); // checks visible_target_rule with check_visible_target_rule in connections::targets_scope_tests::mongo_scope_preflight_is_owner_bound_requires_baseline_and_never_grants
+}
+
+pub fn check_refresh_record_fields_rule() {
+    let mut cache = Some(7u64);
+    let mut lease = Some(9u64);
+    apply_refresh_record_fields(&mut cache, &mut lease, RecordChange::Finish(CacheUpdate::Keep), |_: &str, lifetime: u64| lifetime, |value: &u64| *value);
+    assert(cache == Some(7u64) && lease.is_none()); // checks refresh_record_fields_rule with check_refresh_record_fields_rule in connections::subscriptions::refresh::records::tests::completion_keeps_clears_or_replaces_cache_without_changing_other_authority
+}
+
 pub fn check_login_replay_rule() {
     let actual = login_replay(Some(("other", &7u64)), "requested");
     assert(actual.is_none()); // checks login_replay_rule with check_login_replay_rule in connections::subscriptions::tests::concurrent_login_replays_the_committed_device_without_starting_its_own_worker
@@ -244,8 +281,10 @@ pub fn check_refresh_cache_rule() {
 }
 
 pub fn check_refresh_publication_rule() {
-    let actual = refresh_publication(false, Ok::<u64, u64>(7));
-    assert(match actual { RefreshPublication::Retry(outcome) => outcome == Ok(7u64), _ => false }); // checks refresh_publication_rule with check_refresh_publication_rule in connections::subscriptions::tests::refresh_cases::completion_cas_is_bounded_and_unknown_write_is_never_retried
+    let actual = refresh_publication(Ok(false), Ok::<u64, u64>(7));
+    let unknown = refresh_publication(Err(9u64), Ok::<u64, u64>(7));
+    assert(unknown is Err && unknown->Err_0 == 9u64);
+    assert(match actual { Ok(RefreshPublication::Retry(outcome)) => outcome == Ok(7u64), _ => false }); // checks refresh_publication_rule with check_refresh_publication_rule in connections::subscriptions::tests::refresh_cases::completion_cas_is_bounded_and_unknown_write_is_never_retried
 }
 
 pub fn check_scope_agent_rule() {

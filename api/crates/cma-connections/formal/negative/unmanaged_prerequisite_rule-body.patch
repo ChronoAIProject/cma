@@ -1,0 +1,11 @@
+--- a/src/rules.rs
++++ b/src/rules.rs
+@@ -841,7 +841,7 @@
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures unmanaged_prerequisite_rule(valid, present, result)))]
+ pub fn unmanaged_prerequisite(valid: bool, present: bool) -> bool {
+-    valid && present
++    valid
+ }
+
+ #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures missing_prerequisite_rule(service, missing, result)))]

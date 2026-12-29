@@ -79,6 +79,7 @@ impl NativeFrameRead {
 
     /// Consume through the first newline, leaving later buffered frames intact.
     /// JSON parsing and its independently admitted Value storage happen later.
+    // formal: blocked — Tokio AsyncBufRead supplies and consumes each chunk. String::from_utf8 and ReservationBundle::initialize validate and retain the frame before the stream is restored. The exact consumed prefix and frame bounds are checked. | newline_stops_before_the_next_buffered_frame
     pub(super) async fn read<R: AsyncBufRead + Unpin + Send + 'static>(
         mut self,
         stream: &mut NativeFrameStream<R>,
@@ -95,23 +96,22 @@ impl NativeFrameRead {
                     return Err(NativeFrameError::Unavailable);
                 }
             };
-            let limit = available.len().min(READ_BYTES - used);
-            if limit == 0 {
+            let (count, complete) = crate::rules::native_frame_chunk(available, READ_BYTES - used);
+            if count == 0 {
                 break;
             }
-            let newline = available[..limit].iter().position(|byte| *byte == b'\n');
-            let count = newline.map_or(limit, |index| index + 1);
             self.bytes[used..used + count].copy_from_slice(&available[..count]);
             // Set before consumption so cancellation/unwind cannot erase the
             // fact that a prefix may be gone. Only a complete owned frame clears it.
             stream.usable = false;
             stream.reader.consume(count);
             used += count;
-            if newline.is_some() {
+            if complete {
                 break;
             }
         }
-        if used == 0 || used > MAX_FRAME_BYTES || self.bytes[used - 1] != b'\n' {
+        let tail = used.checked_sub(1).map(|index| self.bytes[index]);
+        if !crate::rules::valid_native_frame(used as u64, MAX_FRAME_BYTES as u64, tail) {
             stream.usable = false;
             return Err(NativeFrameError::Unavailable);
         }

@@ -45,7 +45,10 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
         sandbox: &layer2_core::sandbox::Sandbox,
     ) -> Result<(), SandboxCredentialPrerequisiteError> {
         if !sandbox.credential.source.is_managed() {
-            return if sandbox.credential.validate() && sandbox.credential.current.is_some() {
+            return if crate::rules::unmanaged_prerequisite(
+                sandbox.credential.validate(),
+                sandbox.credential.current.is_some(),
+            ) {
                 Ok(())
             } else {
                 Err(SandboxCredentialPrerequisiteError::SetupRequired)
@@ -148,8 +151,10 @@ impl SandboxCredentialPrerequisite for ConnectionPrerequisite {
         }
         let missing = requirements
             .into_iter()
-            .filter(|requirement| requirement.needs_connection())
-            .map(|requirement| requirement.service)
+            .filter_map(|requirement| {
+                let missing = requirement.needs_connection();
+                crate::rules::missing_prerequisite(requirement.service, missing)
+            })
             .collect::<Vec<_>>();
         if missing.is_empty() {
             Ok(())

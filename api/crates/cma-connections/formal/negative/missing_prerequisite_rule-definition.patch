@@ -1,0 +1,12 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -656,8 +656,7 @@
+ }
+
+ pub open spec fn missing_prerequisite_rule<T>(service: T, missing: bool, result: Option<T>) -> bool {
+-    &&& (result is Some) <==> missing
+-    &&& (result is Some) ==> result->Some_0 == service
++    true
+ }
+
+ pub open spec fn native_frame_chunk_limit(available: Seq<u8>, remaining: usize) -> int {

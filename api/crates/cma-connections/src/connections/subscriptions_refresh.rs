@@ -155,7 +155,7 @@ pub(super) async fn tokens_within<P: RefreshPort>(
                 port.decode_cache(cache)?;
             }
             let next = port.finish(&latest, change)?;
-            match rules::refresh_publication(port.replace(&latest, next).await?, refreshed) {
+            match rules::refresh_publication(port.replace(&latest, next).await, refreshed)? {
                 RefreshPublication::Committed(outcome) => return port.decode_cache(&outcome?),
                 RefreshPublication::Retry(outcome) => refreshed = outcome,
             }

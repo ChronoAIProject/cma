@@ -12,9 +12,7 @@ pub async fn resolve(
     id: &AgentId,
     services: &[String],
 ) -> Result<RepositoryTarget, ConnectionError> {
-    if !caller.authorization.allows(Capability::UseOwnSandboxes) {
-        return Err(ConnectionError::Forbidden);
-    }
+    require_capability(caller, TargetCapability::UseOwnSandboxes)?;
     layer2_core::sandbox::agent_access::validate_access_services(services)
         .map_err(|_| ConnectionError::Changed)?;
     let mut selected = services

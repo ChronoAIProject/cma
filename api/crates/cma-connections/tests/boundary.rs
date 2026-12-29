@@ -18,8 +18,8 @@ use cma_connections::{
     subscription_store::{
         DeviceLogin, PendingLogin, RefreshLease, SubscriptionRecord, SubscriptionStore,
     },
-    BrowserConnections, CodexSubscriptions, ConnectionError, ConnectionTarget, ConnectionTargets,
-    ConsentCaller, SubscriptionError, SubscriptionTokens,
+    BrowserConnections, CodexSubscriptions, ConnectionError, ConnectionPrerequisite,
+    ConnectionTarget, ConnectionTargets, ConsentCaller, SubscriptionError, SubscriptionTokens,
 };
 use layer2_core::{
     resource_access::CredentialSource,
@@ -109,6 +109,7 @@ struct Broker {
     creates: AtomicUsize,
     descriptions: AtomicUsize,
     hosted_url: &'static str,
+    requirements_override: Option<Vec<ServiceRequirement>>,
 }
 
 #[async_trait::async_trait]
@@ -118,6 +119,9 @@ impl ServiceConnectionBroker for Broker {
         _: &SubjectId,
         services: &[ServiceId],
     ) -> Result<Vec<ServiceRequirement>, ServiceConnectionError> {
+        if let Some(requirements) = &self.requirements_override {
+            return Ok(requirements.clone());
+        }
         Ok(services
             .iter()
             .map(|service| ServiceRequirement {
@@ -168,6 +172,54 @@ impl ServiceConnectionBroker for Broker {
     }
 }
 
+#[tokio::test]
+async fn prerequisite_reports_only_missing_services_in_provider_order() {
+    use layer2_core::sandbox::{
+        FixedSandboxCredentialPrerequisite, SandboxCredentialPrerequisite,
+        SandboxCredentialPrerequisiteError, SandboxPolicy,
+    };
+
+    let owner = SubjectId::new("owner");
+    let expected = ["api-first", "api-ready", "api-second"].map(ServiceId::new);
+    let row = |service, state| ServiceRequirement {
+        service: ServiceId::new(service),
+        state,
+    };
+    let first = row("api-second", ServiceRequirementState::Inactive);
+    let ready = row("api-ready", ServiceRequirementState::Satisfied);
+    let last = row("api-first", ServiceRequirementState::Missing);
+    let policy = Arc::new(SandboxPolicy::default());
+    let identity = Arc::new(FixedSandboxCredentialPrerequisite::Ready);
+    let prerequisite = |requirements| {
+        ConnectionPrerequisite::new(
+            identity.clone(),
+            Arc::new(Broker {
+                creates: AtomicUsize::new(0),
+                descriptions: AtomicUsize::new(0),
+                hosted_url: "https://login.example.test/connect",
+                requirements_override: Some(requirements),
+            }),
+            policy.clone(),
+        )
+    };
+    assert_eq!(
+        prerequisite(vec![first.clone(), ready.clone(), last])
+            .check_services(&owner, &expected)
+            .await,
+        Err(SandboxCredentialPrerequisiteError::ConnectionsRequired {
+            services: vec![ServiceId::new("api-second"), ServiceId::new("api-first")],
+        })
+    );
+    assert_eq!(
+        prerequisite(vec![first.clone(), ready, first])
+            .check_services(&owner, &expected)
+            .await,
+        Err(SandboxCredentialPrerequisiteError::Unavailable(
+            "required connections could not be verified".into(),
+        ))
+    );
+}
+
 #[derive(Clone)]
 struct FixtureCaller(ConsentCaller);
 
@@ -207,6 +259,7 @@ fn fixture(
         creates: 0.into(),
         descriptions: 0.into(),
         hosted_url,
+        requirements_override: None,
     });
     let browser = BrowserConnections::new(
         targets.clone(),

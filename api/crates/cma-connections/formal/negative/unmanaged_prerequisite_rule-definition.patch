@@ -1,0 +1,11 @@
+--- a/src/rules_spec.rs
++++ b/src/rules_spec.rs
+@@ -645,7 +645,7 @@
+ }
+
+ pub open spec fn unmanaged_prerequisite_rule(valid: bool, present: bool, result: bool) -> bool {
+-    !result <==> (!valid || !present)
++    true
+ }
+
+ pub open spec fn missing_prerequisite_rule<T>(service: T, missing: bool, result: Option<T>) -> bool {
