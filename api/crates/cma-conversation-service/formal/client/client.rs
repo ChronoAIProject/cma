@@ -1,9 +1,9 @@
 use cma_conversation_service::retry_after_invalidation;
 use vstd::prelude::*;
 
-include!("command_entry.rs");
-include!("media_source_policy.rs");
-include!("upload_intent.rs");
+include!("command_entry_client.rs");
+include!("media_source_policy_client.rs");
+include!("upload_intent_client.rs");
 
 verus! {
 
