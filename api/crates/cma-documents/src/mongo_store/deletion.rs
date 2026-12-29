@@ -2,13 +2,14 @@
 use super::hooks::commit_state;
 use super::{mongo::MongoDocumentStore, quota};
 use crate::document_artifacts::{digest, DocumentError, DocumentTombstone, StoredDocument};
-use crate::rules::{commit_action, CommitAction, UncertainCommit};
 use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
 use mongodb::{
     bson::{doc, Document, Timestamp},
     options::ReadConcern,
     ClientSession,
 };
+
+use crate::rules::{commit_action, CommitAction, UncertainCommit};
 
 const TOMBSTONE_VERSION: i64 = 2;
 

@@ -10,7 +10,6 @@ use crate::document_artifacts::{
     digest, DocumentError, DocumentSourceFence, DocumentSourceReservation, DocumentSourceWrite,
     StoredDocument,
 };
-use crate::rules::{commit_action, CommitAction, UncertainCommit};
 use cma_am_mongo_primitives::transactions::{is_confirmed_body_retry, is_duplicate_key};
 use mongodb::{
     bson::{doc, DateTime, Document, Timestamp},
@@ -18,6 +17,8 @@ use mongodb::{
     options::ReadConcern,
     ClientSession, Collection,
 };
+
+use crate::rules::{commit_action, CommitAction, UncertainCommit};
 
 const ATTEMPTS: usize = 5;
 

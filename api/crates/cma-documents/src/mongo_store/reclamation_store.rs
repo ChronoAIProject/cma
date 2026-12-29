@@ -10,7 +10,6 @@ use super::{
 };
 use crate::document_artifacts::{DocumentError, DocumentSourceReservation};
 use crate::document_storage::maintenance::ConfirmedDeletion;
-use crate::rules::{commit_action, CommitAction, UncertainCommit};
 use cma_am_mongo_primitives::transactions::is_confirmed_body_retry;
 use futures_util::TryStreamExt;
 use mongodb::{
@@ -18,6 +17,8 @@ use mongodb::{
     ClientSession, Collection, IndexModel,
 };
 use std::collections::BTreeMap;
+
+use crate::rules::{commit_action, CommitAction, UncertainCommit};
 
 mod activation;
 #[path = "reclamation_discovery.rs"]
