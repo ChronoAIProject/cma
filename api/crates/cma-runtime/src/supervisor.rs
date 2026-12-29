@@ -322,21 +322,39 @@ impl Supervisor {
         operation: &str,
         credential: &cma_runtime_wire::wire::v4::CredentialPlan,
     ) -> Result<()> {
-        use cma_runtime::decisions::{credential_action, credential_request, CredentialAction};
+        use cma_runtime::decisions::{credential_plan, credential_request, CredentialStep};
 
         let route_requested = credential.github_route.is_some();
         let route_available = route_requested && self.supports_exact_github_credential_route();
         credential_request(operation.len(), route_requested, route_available)
             .map_err(credential_refusal)?;
         let phase = *self.phase.read().await;
-        match credential_action(phase).map_err(credential_refusal)? {
-            CredentialAction::Activate => {
-                let proxies = PreparedProxies::bind(&self.config).await?;
-                self.credential.install(credential).await?;
-                proxies.start(self.credential.clone());
-                *self.phase.write().await = Phase::Credentialed;
+        let mut proxies = None;
+        for step in credential_plan(phase)
+            .map_err(credential_refusal)?
+            .into_iter()
+            .flatten()
+        {
+            match step {
+                CredentialStep::BindProxies => {
+                    proxies = Some(PreparedProxies::bind(&self.config).await?);
+                }
+                CredentialStep::Deliver => self.credential.install(credential).await?,
+                CredentialStep::StartProxies => {
+                    proxies
+                        .take()
+                        .ok_or_else(|| {
+                            RuntimeError::unavailable(
+                                "credential_activation_invalid",
+                                "credential activation requires bound proxies",
+                            )
+                        })?
+                        .start(self.credential.clone());
+                }
+                CredentialStep::MarkCredentialed => {
+                    *self.phase.write().await = Phase::Credentialed;
+                }
             }
-            CredentialAction::Replace => self.credential.install(credential).await?,
         }
         Ok(())
     }

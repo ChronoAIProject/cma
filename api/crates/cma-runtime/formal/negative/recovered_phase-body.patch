@@ -1,6 +1,6 @@
 --- a/src/decisions.rs
 +++ b/src/decisions.rs
-@@ -298,5 +298,5 @@
+@@ -306,5 +306,5 @@
          (false, _) => Some(Phase::Provisioned),
          (true, true) => Some(Phase::Installed),
 -        (true, false) => None,

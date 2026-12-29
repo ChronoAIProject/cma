@@ -110,11 +110,18 @@ verus! {
     }
 
     pub open spec fn credential_phase(
-        phase: Phase, result: Result<CredentialAction, CredentialRefusal>,
+        phase: Phase, result: Result<[Option<CredentialStep>; 4], CredentialRefusal>,
     ) -> bool {
-        &&& (result == Err(CredentialRefusal::InstallationPending) <==> phase == Phase::Provisioned)
-        &&& (result == Ok(CredentialAction::Activate) <==> phase == Phase::Installed)
-        &&& (result == Ok(CredentialAction::Replace) <==> phase == Phase::Credentialed)
+        match result {
+            Err(code) => phase == Phase::Provisioned && code == CredentialRefusal::InstallationPending,
+            Ok(steps) =>
+                (phase == Phase::Installed && steps@ == seq![
+                    Some(CredentialStep::BindProxies),
+                    Some(CredentialStep::Deliver),
+                    Some(CredentialStep::StartProxies),
+                    Some(CredentialStep::MarkCredentialed),
+                ]) || (phase == Phase::Credentialed && steps@ == seq![Some(CredentialStep::Deliver), None, None, None]),
+        }
     }
 
     pub open spec fn recovered_phase(has_result: bool, ready: bool, result: Option<Phase>) -> bool {

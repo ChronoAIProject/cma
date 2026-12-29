@@ -80,12 +80,12 @@ verus! {
     }
 
     pub fn check_credential_phase() {
-        let result = credential_action(Phase::Provisioned);
-        assert(result == Err(CredentialRefusal::InstallationPending)); // checks credential_phase with check_credential_phase in credential_phase_contract
-        let first = credential_action(Phase::Installed);
-        assert(first == Ok(CredentialAction::Activate));
-        let later = credential_action(Phase::Credentialed);
-        assert(later == Ok(CredentialAction::Replace));
+        let first = credential_plan(Phase::Installed);
+        assert(match first { Ok(steps) => steps@[0] == Some(CredentialStep::BindProxies) && steps@[1] == Some(CredentialStep::Deliver) && steps@[2] == Some(CredentialStep::StartProxies) && steps@[3] == Some(CredentialStep::MarkCredentialed), _ => false }); // checks credential_phase with check_credential_phase in credential_phase_contract
+        let pending = credential_plan(Phase::Provisioned);
+        assert(pending == Err(CredentialRefusal::InstallationPending));
+        let later = credential_plan(Phase::Credentialed);
+        assert(match later { Ok(steps) => steps@ == seq![Some(CredentialStep::Deliver), None, None, None], _ => false });
     }
 
     pub fn check_supersession() {

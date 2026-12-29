@@ -1,7 +1,7 @@
 use cma_runtime::decisions::{
-    admit_owner, begin_ledger_entry, credential_action, credential_request, restart_delay,
+    admit_owner, begin_ledger_entry, credential_plan, credential_request, restart_delay,
     restart_failure_expired, restart_healthy, revoke_owner, safe_component, stale_fence,
-    CredentialAction, CredentialRefusal, LedgerBegin, Phase, RetryDelay, Revocation,
+    CredentialRefusal, CredentialStep, LedgerBegin, Phase, RetryDelay, Revocation,
 };
 
 #[test]
@@ -112,16 +112,21 @@ fn credential_request_contract() {
 #[test]
 fn credential_phase_contract() {
     assert_eq!(
-        credential_action(Phase::Provisioned),
+        credential_plan(Phase::Provisioned),
         Err(CredentialRefusal::InstallationPending)
     );
     assert_eq!(
-        credential_action(Phase::Installed),
-        Ok(CredentialAction::Activate)
+        credential_plan(Phase::Installed),
+        Ok([
+            Some(CredentialStep::BindProxies),
+            Some(CredentialStep::Deliver),
+            Some(CredentialStep::StartProxies),
+            Some(CredentialStep::MarkCredentialed),
+        ])
     );
     assert_eq!(
-        credential_action(Phase::Credentialed),
-        Ok(CredentialAction::Replace)
+        credential_plan(Phase::Credentialed),
+        Ok([Some(CredentialStep::Deliver), None, None, None])
     );
 }
 

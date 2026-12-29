@@ -248,9 +248,11 @@ pub enum Phase {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CredentialAction {
-    Activate,
-    Replace,
+pub enum CredentialStep {
+    BindProxies,
+    Deliver,
+    StartProxies,
+    MarkCredentialed,
 }
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -278,14 +280,20 @@ pub fn credential_request(
     Ok(())
 }
 
-/// First delivery activates the proxies after installation. Rotation reuses them.
-// Rule — Refuse credential delivery until installation, activate on first delivery and replace on rotation.
+/// First delivery binds the proxies privately, delivers the credential, then
+/// starts the proxies and publishes readiness. Rotation only delivers.
+// Rule — Choose the exact credential effect sequence for each installation phase.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures credential_phase(phase, result)))]
-pub fn credential_action(phase: Phase) -> Result<CredentialAction, CredentialRefusal> {
+pub fn credential_plan(phase: Phase) -> Result<[Option<CredentialStep>; 4], CredentialRefusal> {
     match phase {
         Phase::Provisioned => Err(CredentialRefusal::InstallationPending),
-        Phase::Installed => Ok(CredentialAction::Activate),
-        Phase::Credentialed => Ok(CredentialAction::Replace),
+        Phase::Installed => Ok([
+            Some(CredentialStep::BindProxies),
+            Some(CredentialStep::Deliver),
+            Some(CredentialStep::StartProxies),
+            Some(CredentialStep::MarkCredentialed),
+        ]),
+        Phase::Credentialed => Ok([Some(CredentialStep::Deliver), None, None, None]),
     }
 }
 

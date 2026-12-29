@@ -1,6 +1,6 @@
 --- a/src/decisions.rs
 +++ b/src/decisions.rs
-@@ -308,5 +308,5 @@
+@@ -316,5 +316,5 @@
      match (durable, current) {
          (Phase::Installed, Phase::Provisioned) => Some(Phase::Installed),
 -        (Phase::Installed, Phase::Installed | Phase::Credentialed)

@@ -1,6 +1,6 @@
 --- a/src/decisions_spec.rs
 +++ b/src/decisions_spec.rs
-@@ -120,5 +120,5 @@
+@@ -127,5 +127,5 @@
      pub open spec fn recovered_phase(has_result: bool, ready: bool, result: Option<Phase>) -> bool {
          &&& (result == Some(Phase::Provisioned) <==> !has_result)
 -        &&& (result == Some(Phase::Installed) <==> has_result && ready)
