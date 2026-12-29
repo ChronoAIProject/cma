@@ -167,3 +167,35 @@ pub fn preparation_route(
         PreparationRoute::AuthorizeRevival
     }
 }
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettlementReadback {
+    Corrupt,
+    Terminal,
+    ReconcileBound,
+    SettleUnbound,
+}
+
+// Rule — Settle only an exact retained receipt; a durable binding permits reconciliation alone.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures settlement_readback_rule(&expected, &current, same_receipt, terminal, bound, result)))]
+pub fn settlement_readback(
+    expected: ReadbackIdentity<'_>,
+    current: ReadbackIdentity<'_>,
+    same_receipt: bool,
+    terminal: bool,
+    bound: bool,
+) -> SettlementReadback {
+    if !same_receipt
+        || current.key != expected.key
+        || !equal_target_turn(current.target_turn, expected.target_turn)
+    {
+        SettlementReadback::Corrupt
+    } else if terminal {
+        SettlementReadback::Terminal
+    } else if bound {
+        SettlementReadback::ReconcileBound
+    } else {
+        SettlementReadback::SettleUnbound
+    }
+}

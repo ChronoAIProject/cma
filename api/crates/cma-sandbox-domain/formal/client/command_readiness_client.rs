@@ -47,4 +47,19 @@ pub fn channel_refusal_precedes_startup_and_first_message() {
     assert(result is RefuseChannel); // checks preparation_route_rule with channel_refusal_precedes_startup_and_first_message in command_readiness_cases::preparation_selects_the_exact_route
 }
 
+pub fn uncertain_reply_preserves_bound_command(
+    expected: ReadbackIdentity,
+    current: ReadbackIdentity,
+    same_receipt: bool,
+    terminal: bool,
+    bound: bool,
+) {
+    let selected = settlement_readback(expected, current, same_receipt, terminal, bound);
+    let replay = ReadbackIdentity { key: "retained", target_turn: Some(4) };
+    let different = ReadbackIdentity { key: "retained", target_turn: Some(5) };
+    let committed = settlement_readback(replay, replay, true, false, true);
+    let wrong_target = settlement_readback(replay, different, true, true, true);
+    assert((selected is SettleUnbound ==> !bound && !terminal && same_receipt) && committed is ReconcileBound && wrong_target is Corrupt); // checks settlement_readback_rule with uncertain_reply_preserves_bound_command in command_readiness_cases::settlement_reconciles_an_exact_bound_receipt
+}
+
 } // verus!

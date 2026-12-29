@@ -76,4 +76,20 @@ pub open spec fn preparation_route_rule(
     &&& (result is AuthorizeRevival) == (eligible && !startup)
 }
 
+pub open spec fn settlement_readback_rule(
+    expected: &ReadbackIdentity,
+    current: &ReadbackIdentity,
+    same_receipt: bool,
+    terminal: bool,
+    bound: bool,
+    result: SettlementReadback,
+) -> bool {
+    let identity_matches = same_receipt
+        && (current.key@, current.target_turn) == (expected.key@, expected.target_turn);
+    &&& (result is Corrupt) == !identity_matches
+    &&& (result is Terminal) == (identity_matches && terminal)
+    &&& result is ReconcileBound ==> bound
+    &&& result is SettleUnbound ==> !bound
+}
+
 } // verus!

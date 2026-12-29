@@ -164,3 +164,47 @@ fn preparation_selects_the_exact_route() {
         PreparationRoute::AuthorizeRevival
     );
 }
+
+#[test]
+fn settlement_reconciles_an_exact_bound_receipt() {
+    use cma_sandbox_domain::readiness::{
+        settlement_readback, ReadbackIdentity, SettlementReadback,
+    };
+
+    let expected = ReadbackIdentity {
+        key: "retained",
+        target_turn: Some(4),
+    };
+    let other_key = ReadbackIdentity {
+        key: "other",
+        ..expected
+    };
+    let other_turn = ReadbackIdentity {
+        target_turn: Some(5),
+        ..expected
+    };
+    assert_eq!(
+        settlement_readback(expected, expected, true, false, true),
+        SettlementReadback::ReconcileBound
+    );
+    assert_eq!(
+        settlement_readback(expected, expected, true, true, true),
+        SettlementReadback::Terminal
+    );
+    assert_eq!(
+        settlement_readback(expected, expected, true, false, false),
+        SettlementReadback::SettleUnbound
+    );
+    assert_eq!(
+        settlement_readback(expected, expected, false, true, true),
+        SettlementReadback::Corrupt
+    );
+    assert_eq!(
+        settlement_readback(expected, other_key, true, false, true),
+        SettlementReadback::Corrupt
+    );
+    assert_eq!(
+        settlement_readback(expected, other_turn, true, false, true),
+        SettlementReadback::Corrupt
+    );
+}
