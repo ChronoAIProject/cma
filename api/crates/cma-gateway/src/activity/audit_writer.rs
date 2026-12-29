@@ -1,10 +1,10 @@
 //! Service-only Event Gateway audit writes into the retained Activity store.
 use crate::rules::{
     audit::{
-        bind_action, field_matches, identity_scope_allowed, replay_disposition,
-        replay_fields_match, BindAction, ReplayDisposition,
+        bind_action, field_matches, identity_scope_allowed, replay_fields_match,
+        replay_status_code, BindAction,
     },
-    audit_route_allowed, audit_status_allowed,
+    audit_status_allowed, safe_route,
 };
 use axum::http::{Method, StatusCode};
 use cma_service_auth::request_audit::{Client, Credential, Event, Identity, Scope};
@@ -200,21 +200,13 @@ impl ActivityAuditWriter {
     }
 }
 
-// formal: core — Map the verified exact and conflicting replay decisions to HTTP 204 and 409. | rules::audit::replay_disposition
+// formal: core — Convert the proved numeric HTTP status to the HTTP library type. | rules::audit::replay_status_code
 fn disposition(exact: bool) -> StatusCode {
-    match replay_disposition(exact) {
-        ReplayDisposition::Exact => StatusCode::NO_CONTENT,
-        ReplayDisposition::Conflicting => StatusCode::CONFLICT,
-    }
+    StatusCode::from_u16(replay_status_code(exact)).expect("verified replay status")
 }
 
 fn pending_outcome() -> ActivityOutcome {
     ActivityOutcome::Failed(ACTIVITY_OUTCOME_UNCONFIRMED.into())
-}
-
-// formal: core — Observe the named placeholder and pass the entire route by bytes. | rules::audit_route_allowed
-fn safe_route(route: &str) -> bool {
-    audit_route_allowed(route == "unknown", route.as_bytes())
 }
 
 // Proof open — Prove credential and scope authority and the exact output tags, with a projection for Rust Unicode trimming and control-character checks.

@@ -1,3 +1,5 @@
+use vstd::string::StringSliceAdditionalSpecFns;
+
 verus! {
 
 pub open spec fn reservation_fits(current: usize, amount: usize, limit: usize, result: Option<usize>) -> bool {
@@ -54,6 +56,10 @@ pub open spec fn legacy_cleanup_compatible(operation: Option<NewOperation>, acti
 
 pub open spec fn binding_level_rule(bytes: Seq<u8>, result: bool) -> bool {
     result == (bytes.len() == 2 && bytes[0] == b'l' && 49 <= bytes[1] <= 53)
+}
+
+pub open spec fn binding_level_text_rule(value: &str, result: bool) -> bool {
+    binding_level_rule(value.spec_bytes(), result)
 }
 
 pub open spec fn target_id_rule(length: usize, maximum: usize, unpadded: bool, dot_segment: bool, has_control: bool, result: bool) -> bool {
@@ -144,6 +150,10 @@ pub open spec fn audit_status_rule(status: u16, result: bool) -> bool {
 pub open spec fn audit_route_byte(byte: u8) -> bool {
     canonical_segment_byte(byte) || byte == b'/' || byte == b'{' || byte == b'}'
         || byte == b'*' || byte == b'.'
+}
+
+pub open spec fn safe_audit_route_rule(route: &str, result: bool) -> bool {
+    audit_route_rule(route@ == "unknown"@, route.spec_bytes(), result)
 }
 
 pub open spec fn audit_route_rule(unknown: bool, bytes: Seq<u8>, result: bool) -> bool {

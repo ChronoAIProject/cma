@@ -1,0 +1,7 @@
+--- a/src/rules/target_text.rs
++++ b/src/rules/target_text.rs
+@@ -24,3 +24,3 @@
+         Some(first) => {
+-            !first.is_whitespace() && !chars.next_back().unwrap_or(first).is_whitespace()
++            !chars.next_back().unwrap_or(first).is_whitespace()
+         }

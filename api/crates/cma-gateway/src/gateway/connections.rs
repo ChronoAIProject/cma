@@ -1,6 +1,6 @@
 //! Generic gateway-owned connection creation. Platform credentials never enter CMA.
 use crate::rules::{
-    target_id,
+    target_text::connection_reference,
     transport::{connection_response, ConnectionResponse},
 };
 use layer2_core::{bots::BotError, resource_access::ResourceOwner};
@@ -318,19 +318,9 @@ impl ChannelConnections {
     }
 }
 
-// formal: core — Classify the supplied connection reference and preserve its wire error. | rules::target_id
+// formal: core — Supply the fixed BotError constructor to the verified reference result. | rules::target_text::connection_reference
 pub fn reference(value: &str) -> Result<(), BotError> {
-    if !target_id(
-        value.len(),
-        4096,
-        true,
-        matches!(value, "." | ".."),
-        value.chars().any(char::is_control),
-    ) {
-        Err(BotError::Unavailable)
-    } else {
-        Ok(())
-    }
+    connection_reference(value, BotError::Unavailable)
 }
 
 #[cfg(test)]

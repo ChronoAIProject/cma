@@ -1,5 +1,6 @@
 use cma_gateway::*;
 use vstd::prelude::*;
+use vstd::string::StringSliceAdditionalSpecFns;
 
 #[path = "response_cases.rs"]
 mod response;
@@ -71,6 +72,48 @@ pub fn check_legacy_cleanup(
         Some(op) => ordinary && !op.sends_message && (!owner || active == Some(op.turn_sequence)),
     };
     assert(actual == expected); // checks legacy_cleanup_compatible with check_legacy_cleanup in cleanup::cleanup_allows_owner_log_only_for_new_control_on_original_active_turn
+}
+
+pub fn check_binding_level_text(value: &str) {
+    let result = level(value);
+    let ghost bytes = value.spec_bytes();
+    assert(result == (bytes.len() == 2 && bytes[0] == b'l' && b'1' <= bytes[1] <= b'5')); // checks binding_level_text_rule with check_binding_level_text in observed_binding::channel_observation_requires_exact_binding_owner_record_version_and_level
+}
+
+pub fn check_control_scalar(value: &str) {
+    let observed = target_text::contains_control(value);
+    let ghost clean = forall |i: int| 0 <= i < value@.len() ==> {
+        let scalar = (#[trigger] value@[i]) as u32;
+        scalar >= 32 && (scalar < 127 || scalar >= 160)
+    };
+    assert(observed == !clean); // checks control_text_rule with check_control_scalar in public_gateway_identifiers_keep_distinct_wire_rules
+}
+
+pub fn check_edge_space(value: &str) {
+    let observed = target_text::has_no_edge_space(value);
+    let ghost padded = value@.len() > 0 && (value@[0].is_whitespace() || value@.last().is_whitespace());
+    assert(observed == !padded); // checks unpadded_text_rule with check_edge_space in public_gateway_identifiers_keep_distinct_wire_rules
+}
+
+pub fn check_exact_target_id(value: &str, limit: usize) {
+    let observed = target_text::valid_id(value, limit);
+    let ghost clean = forall |i: int| 0 <= i < value@.len() ==> {
+        let scalar = (#[trigger] value@[i]) as u32;
+        scalar >= 32 && (scalar < 127 || scalar >= 160)
+    };
+    let ghost padded = value@.len() > 0 && (value@[0].is_whitespace() || value@.last().is_whitespace());
+    let ghost allowed = clean && !padded && value@ != "."@ && value@ != ".."@ && 1 <= value.spec_bytes().len() <= limit;
+    assert(observed == allowed); // checks exact_target_id_rule with check_exact_target_id in public_gateway_identifiers_keep_distinct_wire_rules
+}
+
+pub fn check_connection_reference(value: &str) {
+    let observed = target_text::connection_reference(value, 503u16);
+    let ghost clean = forall |i: int| 0 <= i < value@.len() ==> {
+        let scalar = (#[trigger] value@[i]) as u32;
+        scalar >= 32 && (scalar < 127 || scalar >= 160)
+    };
+    let ghost allowed = clean && value@ != "."@ && value@ != ".."@ && 1 <= value.spec_bytes().len() <= 4096;
+    assert((allowed && observed is Ok) || (!allowed && observed == Err(503u16))); // checks connection_reference_rule with check_connection_reference in public_gateway_identifiers_keep_distinct_wire_rules
 }
 
 pub fn check_level(level: &[u8]) {
@@ -211,8 +254,8 @@ pub fn check_audit_replay() {
 }
 
 pub fn check_replay_disposition(exact: bool) {
-    let outcome = cma_gateway::audit::replay_disposition(exact);
-    assert((outcome is Conflicting) == !exact); // checks replay_disposition_rule with check_replay_disposition in audit_writer_requires_exact_writer_and_safe_route
+    let outcome = cma_gateway::audit::replay_status_code(exact);
+    assert(outcome == if exact { 204u16 } else { 409u16 }); // checks replay_disposition_rule with check_replay_disposition in audit_writer_requires_exact_writer_and_safe_route
 }
 
 pub fn check_audit_scope(org: bool, owner: Option<bool>, web: bool, session: bool) {
@@ -229,6 +272,14 @@ pub fn check_bind_action(actor: Option<&str>, pending: bool) {
         None => (action is Identify) == pending && (action is Conflict) == !pending,
     };
     assert(agrees); // checks audit_bind_action with check_bind_action in audit_writer_requires_exact_writer_and_safe_route
+}
+
+pub fn check_safe_audit_route(route: &str) {
+    let actual = safe_route(route);
+    let ghost bytes = route.spec_bytes();
+    let ghost permitted = route@ == "unknown"@ || 1 <= bytes.len() <= 256 && bytes[0] == b'/'
+        && forall |i: int| 0 <= i < bytes.len() ==> audit_route_byte(bytes[i]);
+    assert(actual == permitted); // checks safe_audit_route_rule with check_safe_audit_route in audit_writer_requires_exact_writer_and_safe_route
 }
 
 pub fn check_audit_route(unknown: bool, route: &[u8]) {

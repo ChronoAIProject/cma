@@ -3,19 +3,13 @@ use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
 include!("audit_spec.rs");
 
-#[cfg_attr(verus_keep_ghost, verus_verify)]
-pub enum ReplayDisposition {
-    Exact,
-    Conflicting,
-}
-
-// Rule — Only an exact audit replay may receive the success response.
+// Rule — Exact audit replay returns HTTP 204 and conflicting replay returns HTTP 409.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures replay_disposition_rule(exact, result)))]
-pub fn replay_disposition(exact: bool) -> ReplayDisposition {
+pub fn replay_status_code(exact: bool) -> u16 {
     if exact {
-        ReplayDisposition::Exact
+        204
     } else {
-        ReplayDisposition::Conflicting
+        409
     }
 }
 

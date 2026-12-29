@@ -1,5 +1,5 @@
 use super::{profile, wire::*, EffectAdmission};
-use crate::rules::{binding_level, channel_binding_matches, ChannelIdentity};
+use crate::rules::{channel_binding_matches, level, ChannelIdentity};
 use cma_auth::provider::provider_http::read_json;
 use layer2_core::{bots::*, resource_access::ResourceOwner};
 use reqwest::{Client, Method, Response, Url};
@@ -400,10 +400,6 @@ fn route_key<'a>(bot: &Bot, keys: &'a BotCredentialSet) -> Result<&'a str, BotEr
     } else {
         keys.route_key_id.as_deref().ok_or(BotError::Unavailable)
     }
-}
-// formal: core — Read the wire level as bytes. | rules::binding_level
-fn level(value: &str) -> bool {
-    binding_level(value.as_bytes())
 }
 // Proof open — Prove the exact encoded v1 segments and dot-segment refusal around reqwest URL construction.
 fn endpoint(

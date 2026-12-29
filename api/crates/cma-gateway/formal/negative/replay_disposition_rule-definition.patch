@@ -1,7 +1,7 @@
 --- a/src/rules/audit_spec.rs
 +++ b/src/rules/audit_spec.rs
 @@ -3,3 +3,3 @@
- pub open spec fn replay_disposition_rule(exact: bool, result: ReplayDisposition) -> bool {
--    (result is Exact) == exact
-+    (result is Exact) ==> exact
+ pub open spec fn replay_disposition_rule(exact: bool, result: u16) -> bool {
+-    (exact ==> result == 204) && (!exact ==> result == 409)
++    exact ==> result == 204
  }

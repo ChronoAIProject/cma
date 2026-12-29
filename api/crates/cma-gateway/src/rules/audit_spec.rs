@@ -1,7 +1,7 @@
 verus! {
 
-pub open spec fn replay_disposition_rule(exact: bool, result: ReplayDisposition) -> bool {
-    (result is Exact) == exact
+pub open spec fn replay_disposition_rule(exact: bool, result: u16) -> bool {
+    (exact ==> result == 204) && (!exact ==> result == 409)
 }
 
 pub open spec fn audit_identity_scope(

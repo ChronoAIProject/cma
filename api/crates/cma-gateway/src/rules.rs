@@ -2,6 +2,7 @@ pub mod audit;
 pub mod binding_index;
 pub mod delegated_routes;
 pub mod provider_observation;
+pub mod target_text;
 pub mod transport;
 
 #[cfg(verus_keep_ghost)]
@@ -149,6 +150,12 @@ pub fn cleanup_allows_legacy(
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_level_rule(bytes@, result)))]
 pub fn binding_level(bytes: &[u8]) -> bool {
     bytes.len() == 2 && bytes[0] == b'l' && (b'1'..=b'5').contains(&bytes[1])
+}
+
+// Rule — Recognize the exact binding level supplied in the channel response.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures binding_level_text_rule(value, result)))]
+pub fn level(value: &str) -> bool {
+    binding_level(value.as_bytes())
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures target_id_rule(length, maximum, unpadded, dot_segment, has_control, result)))]
@@ -354,6 +361,12 @@ pub fn canonical_route_segment(bytes: &[u8]) -> bool {
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_status_rule(status, result)))]
 pub fn audit_status_allowed(status: u16) -> bool {
     status == 101 || (200..=599).contains(&status)
+}
+
+// Rule — The exact unknown placeholder is the only route that may omit the leading slash.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures safe_audit_route_rule(route, result)))]
+pub fn safe_route(route: &str) -> bool {
+    audit_route_allowed(route == "unknown", route.as_bytes())
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_route_rule(unknown, bytes@, result)))]

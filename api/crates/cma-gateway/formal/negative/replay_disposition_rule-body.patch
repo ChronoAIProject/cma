@@ -1,7 +1,7 @@
 --- a/src/rules/audit.rs
 +++ b/src/rules/audit.rs
-@@ -17,3 +17,3 @@
+@@ -11,3 +11,3 @@
      } else {
--        ReplayDisposition::Conflicting
-+        ReplayDisposition::Exact
+-        409
++        204
      }
