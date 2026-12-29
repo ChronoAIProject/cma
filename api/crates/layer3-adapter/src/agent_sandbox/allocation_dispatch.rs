@@ -1,4 +1,5 @@
 //! Send a numbered Create POST at most once and recover its original UID.
+pub(super) use cma_sandbox_adapter::SingleCreateDispatch;
 use kube::{
     api::{DynamicObject, PostParams},
     Api, ResourceExt,
@@ -45,10 +46,6 @@ pub(super) fn request_digest(desired: &DynamicObject) -> Result<String> {
     }
     crate::provider_request_digest(&(desired.annotations(), specification))
 }
-
-/// The configured Kubernetes clients must never transparently resend this request.
-#[derive(Clone)]
-pub(super) struct SingleCreateDispatch;
 
 /// Build the request before consuming a durable send right.
 pub(crate) fn single_create_request<K>(api: &Api<K>, desired: &K) -> Result<http::Request<Vec<u8>>>

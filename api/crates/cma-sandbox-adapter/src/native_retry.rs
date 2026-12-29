@@ -1,4 +1,4 @@
-use cma_sandbox_adapter::native_pool_write;
+use crate::native_pool_write;
 #[cfg(test)]
 use http::Method;
 use http::{Request, Response};
@@ -8,14 +8,17 @@ use tower::{
     BoxError,
 };
 
-use super::super::allocation_dispatch::SingleCreateDispatch;
 #[cfg(test)]
-use super::super::pool::API_VERSION;
+use crate::NATIVE_POOL_API_VERSION as API_VERSION;
+
+/// A Create whose caller reconciles the response to the original dispatch.
+#[derive(Clone)]
+pub struct SingleCreateDispatch;
 
 #[derive(Clone)]
-pub(super) struct NativeRetry(RetryPolicy);
+pub struct NativeRetry(RetryPolicy);
 
-pub(super) fn layer() -> RetryLayer<NativeRetry> {
+pub fn native_retry_layer() -> RetryLayer<NativeRetry> {
     RetryLayer::new(NativeRetry(RetryPolicy::server_retry()))
 }
 
