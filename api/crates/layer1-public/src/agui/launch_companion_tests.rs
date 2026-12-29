@@ -418,6 +418,40 @@ async fn cursor_beyond_end_reports_the_current_head() {
 }
 
 #[tokio::test]
+async fn launch_replay_distinguishes_max_decimal_from_overflow_for_query_and_header() {
+    for (decimal, code, expected_head) in [
+        ("18446744073709551615", "cursor_beyond_end", Some(2)),
+        ("18446744073709551616", "invalid_launch_event_query", None),
+        ("00", "invalid_launch_event_query", None),
+    ] {
+        for in_header in [false, true] {
+            let store = TestLaunchStore::new([LaunchEventKind::Created, LaunchEventKind::Completed]);
+            let path = if in_header {
+                "/api/v1/agui/launches/lch_one/events?starting_after=0&follow=false".into()
+            } else {
+                format!("/api/v1/agui/launches/lch_one/events?starting_after={decimal}&follow=false")
+            };
+            let mut request = request(&path, OWNER);
+            if in_header {
+                request
+                    .headers_mut()
+                    .insert("last-event-id", HeaderValue::from_static(decimal));
+            }
+            let response = response(&store, request).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+            let body = to_bytes(response.into_body(), 4096).await.unwrap();
+            let problem: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(problem["code"], code, "{decimal}, header={in_header}");
+            match expected_head {
+                Some(head) => assert_eq!(problem["head"], head),
+                None => assert!(problem.get("head").is_none()),
+            }
+            assert_eq!(store.reads(), (1, vec![]));
+        }
+    }
+}
+
+#[tokio::test]
 async fn follow_false_reads_one_bounded_page_and_closes() {
     let store = TestLaunchStore::new([
         LaunchEventKind::Created,

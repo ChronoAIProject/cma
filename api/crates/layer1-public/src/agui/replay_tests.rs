@@ -312,3 +312,28 @@ fn agui_replay_honors_last_event_id_header_precedence_and_canonical_decimal() {
     before_turn.insert("last-event-id", "10".parse().unwrap());
     assert!(base().resolve_with_headers(&before_turn).is_none());
 }
+
+#[test]
+fn agui_reconnect_keeps_zero_and_max_decimal_but_refuses_overflow() {
+    for (header, expected) in [
+        ("0", Some((0, None))),
+        ("18446744073709551615", Some((u64::MAX, None))),
+        ("18446744073709551616", None),
+        ("00", None),
+    ] {
+        let query = ReplayQuery {
+            thread_id: "agt_cursor".into(),
+            starting_after: Some(12),
+            turn_id: None,
+            last_seq_no: None,
+            follow: Some(false),
+        };
+        let mut headers = HeaderMap::new();
+        headers.insert("last-event-id", header.parse().unwrap());
+        assert_eq!(
+            query.resolve_with_headers(&headers).map(|(_, position)| position),
+            expected,
+            "{header}"
+        );
+    }
+}
