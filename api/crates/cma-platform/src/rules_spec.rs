@@ -244,6 +244,10 @@ pub open spec fn agent_model_rule(id: &str, result: bool) -> bool {
             && forall|i: int| 5 <= i < bytes.len() ==> workspace_name_byte(#[trigger] bytes[i]))
 }
 
+pub open spec fn profile_page_limit_rule(limit: u16, accepted: bool) -> bool {
+    accepted <==> 1 <= limit <= 200
+}
+
 pub open spec fn marketplace_visibility_rule(public: bool, retired: bool, visible: bool) -> bool {
     visible <==> public && !retired
 }

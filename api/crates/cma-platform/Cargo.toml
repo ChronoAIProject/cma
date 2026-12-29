@@ -1083,6 +1083,7 @@ items = [
     "rules::marketplace_visible",
     "rules::model_connection",
     "rules::period",
+    "rules::profile_page_limit_allowed",
     "rules::profile_reference_readable",
     "rules::release_component",
     "rules::release_key",

@@ -249,6 +249,17 @@ pub fn check_catalogue_size() {
     assert(!first);
 }
 
+pub fn check_profile_page_limit() {
+    let first_refused = profile_page_limit_allowed(201);
+    assert(!first_refused); // checks profile_page_limit_rule with check_profile_page_limit in operator::profile_pagination_preserves_bounds_and_cursor_precedence
+    let upper = profile_page_limit_allowed(200);
+    assert(upper);
+    let lower = profile_page_limit_allowed(1);
+    assert(lower);
+    let zero = profile_page_limit_allowed(0);
+    assert(!zero);
+}
+
 pub fn check_agent_model(bad: &str, model: &str, invalid: &str)
     requires
         bad.spec_bytes() =~= seq![b'g', b'p', b't', b'-', b'8', b'/'],

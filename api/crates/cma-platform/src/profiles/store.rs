@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use crate::ids::{AgentProfileId, SandboxProfileId, SubjectId, WorkspaceProfileId};
+use crate::rules::profile_page_limit_allowed;
 
 use super::{
     AgentProfile, AgentProfileRevision, MarketplaceLocator, ProfileCapacityBounds, ProfileError,
@@ -325,7 +326,7 @@ fn profile_page<T: Clone>(
     mut values: Vec<(String, T)>,
     request: &ProfilePageRequest,
 ) -> Result<ProfilePage<T>, ProfileStoreError> {
-    if request.limit == 0 || request.limit > 200 {
+    if !profile_page_limit_allowed(request.limit) {
         return Err(ProfileError::new("invalid_page", "limit").into());
     }
     values.sort_by(|left, right| left.0.cmp(&right.0));
@@ -347,7 +348,7 @@ fn revision_page<T: Clone>(
     mut values: Vec<(u32, T)>,
     request: &ProfilePageRequest,
 ) -> Result<ProfilePage<T>, ProfileStoreError> {
-    if request.limit == 0 || request.limit > 200 {
+    if !profile_page_limit_allowed(request.limit) {
         return Err(ProfileError::new("invalid_page", "limit").into());
     }
     values.sort_by_key(|row| std::cmp::Reverse(row.0));
