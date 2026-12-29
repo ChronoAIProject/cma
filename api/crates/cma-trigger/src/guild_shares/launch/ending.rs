@@ -246,23 +246,28 @@ impl GuildLaunchEnding {
             return launches.grants.end(&grant.grant_id, reason).await.map(drop);
         }
         let share = launches.shares.resolve(&grant.share_id).await?;
-        let moved_on = match share {
-            None => true,
-            // A share read at an earlier version than the grant was bound
-            // to says nothing about the grant.
-            Some(resolved) => {
-                resolved.share.mapping_version >= grant.mapping_version
-                    && !grant.covers(&resolved.share)
-            }
-        };
+        // A share read at an earlier version than the grant was bound to
+        // says nothing about that grant, even if its older binding differs.
+        let moved_on = crate::rules::guild_share_moved_on(
+            grant.mapping_version,
+            share.map(|resolved| {
+                (
+                    resolved.share.mapping_version,
+                    grant.covers(&resolved.share),
+                )
+            }),
+        );
         if moved_on {
             let reason = GuildLaunchEndReason::ShareChanged;
             return launches.grants.end(&grant.grant_id, reason).await.map(drop);
         }
-        let Some(total) = launches.policy.total_limit.map(NonZeroU32::get) else {
+        let Some(total) = crate::rules::guild_exhaustion_limit(
+            grant.used_total,
+            launches.policy.total_limit.map(NonZeroU32::get),
+        ) else {
             return Ok(());
         };
-        if grant.used_total >= u64::from(total) && self.open_use(grant).await?.is_none() {
+        if self.open_use(grant).await?.is_none() {
             self.store.exhaust(grant, total).await?;
         }
         Ok(())
