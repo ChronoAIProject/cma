@@ -1,0 +1,9 @@
+--- a/src/sandbox_usage_spec.rs
++++ b/src/sandbox_usage_spec.rs
+@@ -57,5 +57,5 @@
+ pub open spec fn usage_timestamp_rule(value: &str, result: Result<u64, UsageError>) -> bool {
+     match result {
+-        Ok(seconds) => seconds > 0 && cma_types::clock::utc_text_result(value@, Some(seconds)),
++        Ok(seconds) => cma_types::clock::utc_text_result(value@, Some(seconds)),
+         Err(error) => error == UsageError::InvalidTime &&
+             !(exists|seconds: u64| #[trigger] cma_types::clock::utc_text_result(value@, Some(seconds)) && seconds > 0),

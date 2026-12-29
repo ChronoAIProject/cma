@@ -4,7 +4,7 @@
 use std::num::{NonZeroU32, NonZeroU64};
 
 use super::{BudgetError, OwnerBudget, TurnReservation};
-use crate::{AgentId, SubjectId};
+use cma_types::{AgentId, SubjectId};
 
 #[cfg(test)]
 mod tests;

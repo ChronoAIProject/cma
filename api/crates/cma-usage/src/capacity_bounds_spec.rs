@@ -18,4 +18,21 @@ pub open spec fn capacity_check_rule(
     }
 }
 
+pub open spec fn capacity_request_rule(cpu: u32, memory: u32, result: Option<RequestedCapacity>) -> bool {
+    result == if 1 <= cpu && 1 <= memory {
+        Some(RequestedCapacity { cpu_millis: cpu, memory_mib: memory })
+    } else { None }
+}
+
+pub open spec fn capacity_bounds_rule(
+    min_cpu: u32, max_cpu: u32, min_memory: u32, max_memory: u32, result: Option<CapacityBounds>,
+) -> bool {
+    result == if 1 <= min_cpu <= max_cpu && 1 <= min_memory <= max_memory {
+        Some(CapacityBounds {
+            min_cpu_millis: min_cpu, max_cpu_millis: max_cpu,
+            min_memory_mib: min_memory, max_memory_mib: max_memory,
+        })
+    } else { None }
+}
+
 }

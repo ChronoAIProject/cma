@@ -1,0 +1,10 @@
+--- a/src/admission_spec.rs
++++ b/src/admission_spec.rs
+@@ -23,5 +23,5 @@
+
+ pub open spec fn reserves_fit_rule(policy: &AdmissionCeilings, result: bool) -> bool {
+-    result <==> reserve_fits_rule(policy.existing_reserve.retained_homes, policy.retained_homes, true)
+-        && reserve_fits_rule(policy.existing_reserve.active_sessions, policy.active_sessions, true)
++    !result ==> !(reserve_fits_rule(policy.existing_reserve.retained_homes, policy.retained_homes, true)
++        && reserve_fits_rule(policy.existing_reserve.active_sessions, policy.active_sessions, true))
+ }

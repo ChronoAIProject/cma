@@ -268,6 +268,136 @@ fn lifecycle_observations_keep_disk_and_stop_compute() {
 }
 
 #[test]
+fn lifecycle_sequence_preserves_revision_quantity_and_event_projection() {
+    use cma_types::{SandboxId, SubjectId};
+    use cma_usage::{
+        sandbox_metrics::Status,
+        sandbox_usage::{
+            observe, observe_capture_checkpoint, rebaseline, Observation, UsageEventKind,
+        },
+    };
+
+    let sandbox_id = SandboxId("sbx_fixture".into());
+    let owner = SubjectId::new("owner-fixture");
+    let active = Observation {
+        id: &sandbox_id,
+        owner: &owner,
+        name: "first",
+        status: Status::Active,
+        created_at: "2023-11-14T22:13:20Z",
+        revision: 1,
+        has_runtime: true,
+        cpu_millis: 250,
+        memory_mib: 512,
+        home: None,
+    };
+    let (initial, _) = observe(None, &active, 1, active.created_at, false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        observe(Some(&initial), &active, 1, "2023-11-14T22:13:21Z", false),
+        Ok(None)
+    );
+    let renamed = Observation {
+        name: "updated",
+        ..active
+    };
+    assert_eq!(
+        observe(Some(&initial), &renamed, 1, active.created_at, true),
+        Err(UsageError::Conflict)
+    );
+
+    let updated = Observation {
+        name: "updated",
+        revision: 2,
+        ..active
+    };
+    let (state, event) = observe(Some(&initial), &updated, 2, "2023-11-14T22:13:19Z", false)
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.kind, UsageEventKind::StateChanged);
+    assert_eq!(event.started_at, 1_700_000_000);
+    assert_eq!(event.ended_at, 1_700_000_000);
+    assert_eq!(event.source_seq, 2);
+    assert_eq!(event.revision, 2);
+    assert_eq!(event.owner, owner);
+    assert_eq!(event.quantity, UsageTotals::default());
+    assert_eq!(state.name, "updated");
+    assert_eq!(state.tracking_started_at, 1_700_000_000);
+    assert_eq!(state.source_revision, 2);
+    assert!(state.complete_lifecycle);
+
+    let paused = Observation {
+        revision: 3,
+        status: Status::Paused,
+        has_runtime: false,
+        ..updated
+    };
+    let (baseline, event) = rebaseline(&state, &paused, 3, "2023-11-14T22:13:40Z")
+        .unwrap()
+        .unwrap();
+    assert_eq!(event.kind, UsageEventKind::Baseline);
+    assert_eq!(event.started_at, 1_700_000_020);
+    assert_eq!(event.ended_at, 1_700_000_020);
+    assert_eq!(baseline.totals, UsageTotals::default());
+    assert!(!baseline.complete_lifecycle);
+
+    assert_eq!(
+        observe(Some(&baseline), &paused, 3, "2023-11-14T22:13:50Z", true),
+        Ok(None)
+    );
+    let (_, capture) =
+        observe_capture_checkpoint(Some(&baseline), &paused, 3, "2023-11-14T22:13:50Z")
+            .unwrap()
+            .unwrap();
+    assert_eq!(capture.kind, UsageEventKind::Checkpoint);
+    assert_eq!(capture.revision, 4);
+    assert_eq!(capture.ended_at, 1_700_000_030);
+    assert_eq!(capture.quantity, UsageTotals::default());
+}
+
+#[test]
+fn configured_capacity_requires_ordered_nonzero_dimensions() {
+    use cma_usage::{
+        admission::{AdmissionCeilings, ExistingReserve},
+        capacity_bounds::{CapacityBounds, RequestedCapacity},
+        limits::CountLimit,
+    };
+    let valid = CapacityBounds::new(1, 2, 3, 4).unwrap();
+    assert_eq!(
+        (
+            valid.min_cpu_millis,
+            valid.max_cpu_millis,
+            valid.min_memory_mib,
+            valid.max_memory_mib
+        ),
+        (1, 2, 3, 4)
+    );
+    assert!(
+        matches!(CapacityBounds::new(1, 2, 4, 3), Err(cma_types::CoreError::InvalidRequest(ref message)) if message == "capacity bounds require ordered, non-zero CPU and memory limits")
+    );
+    assert!(RequestedCapacity::new(4, 0).is_err());
+    assert_eq!(CountLimit::new(None).unwrap().maximum(), None);
+    assert!(CountLimit::new(Some(0)).is_err());
+    let policy = AdmissionCeilings {
+        retained_homes: Some(2),
+        active_sessions: Some(4),
+        existing_reserve: ExistingReserve {
+            retained_homes: Some(2),
+            active_sessions: Some(5),
+        },
+        ..AdmissionCeilings::default()
+    };
+    assert!(policy.validate().is_err());
+    assert!(AdmissionCeilings {
+        active_sessions: None,
+        ..policy
+    }
+    .validate()
+    .is_ok());
+}
+
+#[test]
 fn aggregate_rejects_chunks_longer_than_one_day() {
     use cma_usage::sandbox_metrics::aggregate::aggregate;
 

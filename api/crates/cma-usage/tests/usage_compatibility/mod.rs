@@ -253,3 +253,25 @@ fn minute_evidence_refuses_cursor_before_source_quantity_and_preserves_wire_fiel
     assert!(empty.facts.is_empty());
     assert_eq!((empty.next_second, empty.complete), (59, true));
 }
+
+#[test]
+fn usage_event_wire_preserves_order_and_refuses_unknown_fields() {
+    let expected = concat!(
+        r#"{"sandbox_id":"sbx_metered","owner":"owner-metered","revision":9,"source_seq":12,"kind":"paused","started_at":59,"ended_at":121,"#,
+        r#""allocation":{"running":true,"cpu_millis":250,"memory_mib":512,"disk_gib":8},"#,
+        r#""next_allocation":{"running":false,"cpu_millis":0,"memory_mib":0,"disk_gib":8},"status":"paused","#,
+        r#""quantity":{"uptime_seconds":62,"cpu_millis_seconds":15500,"memory_mib_seconds":31744,"disk_gib_seconds":496}}"#,
+    );
+    let original = event();
+    assert_eq!(serde_json::to_string(&original).unwrap(), expected);
+    assert_eq!(
+        serde_json::from_str::<UsageEvent>(expected).unwrap(),
+        original
+    );
+    let with_extra = expected.replacen(r#""source_seq":12"#, r#""source_seq":12,"extra":1"#, 1);
+    let error = serde_json::from_str::<UsageEvent>(&with_extra).unwrap_err();
+    assert!(error.to_string().starts_with("unknown field `extra`"));
+    let duplicate = expected.replacen(r#""revision":9"#, r#""revision":9,"revision":10"#, 1);
+    let error = serde_json::from_str::<UsageEvent>(&duplicate).unwrap_err();
+    assert!(error.to_string().starts_with("duplicate field `revision`"));
+}

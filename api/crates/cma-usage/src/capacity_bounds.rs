@@ -1,6 +1,5 @@
 //! Validated resource-capacity requests and deployment bounds.
 
-#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -10,18 +9,29 @@ include!("capacity_bounds_spec.rs");
 /// CPU and memory requested from a runtime provider.
 pub use crate::capacity_request::RequestedCapacity;
 
-#[cfg(not(verus_keep_ghost))]
 impl RequestedCapacity {
-    pub fn new(cpu_millis: u32, memory_mib: u32) -> Result<Self, crate::CoreError> {
-        if cpu_millis == 0 || memory_mib == 0 {
-            return Err(crate::CoreError::InvalidRequest(
+    // formal: core — Attach the legacy request error to the verified size decision. | capacity_bounds::RequestedCapacity::nonzero
+    pub fn new(cpu_millis: u32, memory_mib: u32) -> Result<Self, cma_types::CoreError> {
+        Self::nonzero(cpu_millis, memory_mib).ok_or_else(|| {
+            cma_types::CoreError::InvalidRequest(
                 "resource capacity must have non-zero CPU and memory".into(),
-            ));
-        }
-        Ok(Self {
-            cpu_millis,
-            memory_mib,
+            )
         })
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl RequestedCapacity {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capacity_request_rule(cpu_millis, memory_mib, result)))]
+    pub fn nonzero(cpu_millis: u32, memory_mib: u32) -> Option<Self> {
+        if cpu_millis == 0 || memory_mib == 0 {
+            None
+        } else {
+            Some(Self {
+                cpu_millis,
+                memory_mib,
+            })
+        }
     }
 }
 
@@ -38,23 +48,44 @@ pub struct CapacityBounds {
 }
 
 impl CapacityBounds {
-    #[cfg(not(verus_keep_ghost))]
+    // formal: core — Attach the legacy request error to the verified capacity bounds. | capacity_bounds::CapacityBounds::ordered
     pub fn new(
         min_cpu_millis: u32,
         max_cpu_millis: u32,
         min_memory_mib: u32,
         max_memory_mib: u32,
-    ) -> Result<Self, crate::CoreError> {
+    ) -> Result<Self, cma_types::CoreError> {
+        Self::ordered(
+            min_cpu_millis,
+            max_cpu_millis,
+            min_memory_mib,
+            max_memory_mib,
+        )
+        .ok_or_else(|| {
+            cma_types::CoreError::InvalidRequest(
+                "capacity bounds require ordered, non-zero CPU and memory limits".into(),
+            )
+        })
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+impl CapacityBounds {
+    #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures capacity_bounds_rule(min_cpu_millis, max_cpu_millis, min_memory_mib, max_memory_mib, result)))]
+    pub fn ordered(
+        min_cpu_millis: u32,
+        max_cpu_millis: u32,
+        min_memory_mib: u32,
+        max_memory_mib: u32,
+    ) -> Option<Self> {
         if min_cpu_millis == 0
             || min_memory_mib == 0
             || min_cpu_millis > max_cpu_millis
             || min_memory_mib > max_memory_mib
         {
-            return Err(crate::CoreError::InvalidRequest(
-                "capacity bounds require ordered, non-zero CPU and memory limits".into(),
-            ));
+            return None;
         }
-        Ok(Self {
+        Some(Self {
             min_cpu_millis,
             max_cpu_millis,
             min_memory_mib,

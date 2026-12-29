@@ -1,4 +1,5 @@
 mod projection;
+mod lifecycle;
 mod query_validation;
 mod statement_validation;
 
@@ -145,8 +146,8 @@ pub fn check_legacy_authority() {
     assert(absent == Ok(()));
     let possible = BillingEpoch::try_from(0);
     assert(possible.is_ok());
-    let external = AuthorityObservation::Retained { epoch: possible.unwrap(), mode: BillingMode::External };
-    let refused = external.require_legacy_compatible();
+    let external_mode = AuthorityObservation::Retained { epoch: possible.unwrap(), mode: BillingMode::External };
+    let refused = external_mode.require_legacy_compatible();
     assert(refused == Err(AuthorityError::UnsupportedExecution)); // checks billing_authority::legacy_authority_rule as legacy_authority with check_legacy_authority in billing_authority_preserves_zero_legacy_and_rejects_other_authority
 }
 
@@ -719,6 +720,39 @@ pub fn check_closure_exists() {
     closures.push(Closure { reason: ClosureReason::SpendWarning, since: 20, settings_revision: 2, committed_at_entry: 80 });
     let found = closure_exists(closures.as_slice(), ClosureReason::SpendStop);
     assert(!found); // checks budget::period::closure_exists_rule as period_find_closure with check_closure_exists in platform_evaluation_preserves_closure_order_and_revision_fences
+}
+
+pub fn check_capacity_constructor() {
+    use cma_usage::capacity_bounds::CapacityBounds;
+    let result = CapacityBounds::ordered(1, 2, 4, 3);
+    assert(result.is_none()); // checks capacity_bounds::capacity_bounds_rule as capacity_bounds_constructor with check_capacity_constructor in configured_capacity_requires_ordered_nonzero_dimensions
+}
+
+pub fn check_capacity_request_constructor() {
+    use cma_usage::capacity_bounds::RequestedCapacity;
+    let result = RequestedCapacity::nonzero(4, 0);
+    assert(result.is_none()); // checks capacity_bounds::capacity_request_rule as capacity_request_constructor with check_capacity_request_constructor in configured_capacity_requires_ordered_nonzero_dimensions
+}
+
+pub fn check_count_constructor() {
+    use cma_usage::limits::CountLimit;
+    let result = CountLimit::nonzero(Some(0));
+    assert(result.is_none()); // checks limits::count_limit_rule as count_limit_constructor with check_count_constructor in configured_capacity_requires_ordered_nonzero_dimensions
+}
+
+pub fn check_reserve_fits() {
+    let result = cma_usage::admission::reserve_fits(Some(5), Some(4));
+    assert(!result); // checks admission::reserve_fits_rule as admission_reserve_fits with check_reserve_fits in configured_capacity_requires_ordered_nonzero_dimensions
+}
+
+pub fn check_admission_reserves_fit() {
+    use cma_usage::admission::{AdmissionCeilings, ExistingReserve};
+    let policy = AdmissionCeilings {
+        registrations: Some(0), retained_homes: Some(2), active_sessions: Some(4), owner_active_sessions: None,
+        existing_reserve: ExistingReserve { retained_homes: Some(2), active_sessions: Some(5) },
+    };
+    let result = policy.reserves_fit();
+    assert(!result); // checks admission::reserves_fit_rule as admission_reserves_fit with check_admission_reserves_fit in configured_capacity_requires_ordered_nonzero_dimensions
 }
 
 }

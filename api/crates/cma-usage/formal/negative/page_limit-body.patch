@@ -1,9 +1,7 @@
 --- a/src/report_validation.rs
 +++ b/src/report_validation.rs
-@@ -239,5 +239,5 @@
-         None => 50,
-     };
+@@ -237,3 +237,3 @@
+     let limit = limit.unwrap_or(50);
 -    if !(1..=200).contains(&limit) || matches!(cursor_len, Some(len) if len > 4096) {
 +    if !(1..=201).contains(&limit) || matches!(cursor_len, Some(len) if len > 4096) {
          return Err(QueryRefusal::Page);
-     }

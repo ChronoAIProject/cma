@@ -1,7 +1,6 @@
 //! The platform admission state and spend read model, independent of storage.
 
 use super::{BudgetError, Closure, ClosureReason};
-#[cfg(not(verus_keep_ghost))]
 use super::{PlatformPeriodLedger, SpendLevels};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -27,7 +26,6 @@ impl OperatorAdmissionState {
     }
 }
 
-#[cfg(not(verus_keep_ghost))]
 impl From<Option<OperatorStop>> for OperatorAdmissionState {
     fn from(stop: Option<OperatorStop>) -> Self {
         stop.map(Self::Stopped).unwrap_or_default()
@@ -44,18 +42,15 @@ pub struct PlatformAdmissionState {
 }
 
 impl PlatformAdmissionState {
-    #[cfg(not(verus_keep_ghost))]
     pub fn closed_for_commitments(&self) -> bool {
         self.commitment_refusal().is_some()
     }
 
-    #[cfg(not(verus_keep_ghost))]
     pub fn closed_for_registration(&self) -> bool {
         !self.operator_control.is_open() || !self.closures.is_empty()
     }
 
     /// The typed refusal for a new commitment: exhaustion wins over staleness.
-    #[cfg(not(verus_keep_ghost))]
     pub fn commitment_refusal(&self) -> Option<AdmissionRefusal> {
         self.commitment_refusal_for(AdmissionCause::Fresh)
     }
@@ -174,7 +169,6 @@ mod admission_tests {
 
 /// The operator's view of the current period. Values are private accounting
 /// units and never leave the authenticated admin surface.
-#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PlatformSpendState {
     /// Budgets enabled with a platform policy that has a cloud source; false
@@ -187,7 +181,6 @@ pub struct PlatformSpendState {
 }
 
 /// A replaceable platform spend boundary. Reads never open a transaction.
-#[cfg(not(verus_keep_ghost))]
 #[async_trait::async_trait]
 pub trait PlatformSpendLedger: Send + Sync {
     async fn admission_state(&self, now: u64) -> Result<PlatformAdmissionState, BudgetError>;
@@ -217,14 +210,12 @@ pub trait PlatformSpendLedger: Send + Sync {
 }
 
 /// One operator observation of the platform's cloud spend from the period start.
-#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CloudObservationInput {
     pub observed_through: u64,
     pub units: u64,
 }
 
-#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum ObservationError {
     /// Outside the current period, in the future, unsafe, or no enabled period.

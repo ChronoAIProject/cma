@@ -1,10 +1,8 @@
 //! Admission accounting, independent of customer wallets and spend providers.
 
-#[cfg(not(verus_keep_ghost))]
 use serde::{Deserialize, Serialize};
 
-#[cfg(not(verus_keep_ghost))]
-use crate::SubjectId;
+use cma_types::{AgentId, SubjectId};
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 #[cfg(verus_keep_ghost)]
@@ -15,7 +13,6 @@ mod ledger;
 include!("budget/ledger_exports_spec.rs");
 pub use ledger::OwnerBudget;
 pub use ledger::TurnReservation;
-#[cfg(not(verus_keep_ghost))]
 pub mod parent_certification;
 mod request;
 pub use request::{
@@ -33,9 +30,8 @@ mod platform;
 mod request_tests;
 mod spend;
 #[cfg(verus_keep_ghost)]
-pub use platform::{ordered_timestamps, platform_period_bounds_rule, validate_platform_values};
+include!("budget/platform_exports_spec.rs");
 pub use platform::{CloudSpendPolicy, PlatformBudgetPolicy, SpendLevels};
-#[cfg(not(verus_keep_ghost))]
 pub use spend::{CloudObservationInput, ObservationError, PlatformSpendLedger, PlatformSpendState};
 pub use spend::{OperatorAdmissionState, PlatformAdmissionState};
 #[cfg(test)]
@@ -163,30 +159,38 @@ impl BudgetPolicy {
 
 /// Explicit owner scope supports isolated production verification. An absent
 /// policy leaves the existing admission contract in force during rollout.
-#[cfg(not(verus_keep_ghost))]
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct BudgetSettings {
-    #[serde(default)]
+    #[cfg_attr(not(verus_keep_ghost), serde(default))]
     pub enabled: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub platform: Option<PlatformBudgetPolicy>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
     pub default_policy: Option<BudgetPolicy>,
     pub owners: Vec<OwnerBudgetPolicy>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        serde(default, skip_serializing_if = "Vec::is_empty")
+    )]
     pub request_models: Vec<RequestModelPolicy>,
 }
 
-#[cfg(not(verus_keep_ghost))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), serde(deny_unknown_fields))]
 pub struct OwnerBudgetPolicy {
     pub owner: SubjectId,
     pub policy: BudgetPolicy,
 }
 
-#[cfg(not(verus_keep_ghost))]
 impl BudgetSettings {
     /// Only this empty shape can be omitted for strict pre-budget readers.
     /// Disabled policies with retained values still require compatible readers.
@@ -248,10 +252,8 @@ impl BudgetSettings {
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(
-    not(verus_keep_ghost),
-    derive(Serialize, Deserialize, thiserror::Error)
-)]
+#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 #[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum BudgetError {
     #[cfg_attr(not(verus_keep_ghost), error("owner budget is exhausted"))]
@@ -286,7 +288,6 @@ impl BudgetError {
     }
 }
 
-#[cfg(not(verus_keep_ghost))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BudgetStop {
     pub agent_id: AgentId,
@@ -297,7 +298,6 @@ pub struct BudgetStop {
 
 /// A replaceable persisted-usage boundary. Implementations must derive owner
 /// scope from the stored Agent, never from an untrusted caller-supplied owner.
-#[cfg(not(verus_keep_ghost))]
 #[async_trait::async_trait]
 pub trait SpendSource: Send + Sync {
     async fn stop_requested(

@@ -1,9 +1,7 @@
 --- a/src/budget/period.rs
 +++ b/src/budget/period.rs
-@@ -569,5 +569,5 @@
-     while index < ledger.closures.len() {
-         if same_reason(ledger.closures[index].reason, reason) {
--            return true;
-+            return false;
-         }
-         index += 1;
+@@ -508,3 +508,3 @@
+ pub fn contains_closure(ledger: &PlatformPeriodLedger, reason: ClosureReason) -> bool {
+-    closure_exists(&ledger.closures, reason)
++    !closure_exists(&ledger.closures, reason)
+ }

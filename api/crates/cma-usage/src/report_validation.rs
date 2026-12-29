@@ -1,7 +1,7 @@
 //! Pure validation rules used by the reporting query decoders.
 
 use crate::{range::Range, rules::report_window};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -246,13 +246,33 @@ pub fn page_limit(
 
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(not(verus_keep_ghost), derive(Serialize, Deserialize))]
-#[cfg_attr(not(verus_keep_ghost), serde(rename_all = "snake_case"))]
 pub enum GroupBy {
     #[default]
     Total,
     Owner,
     Sandbox,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(remote = "GroupBy", rename = "GroupBy", rename_all = "snake_case")]
+enum GroupByWire {
+    Total,
+    Owner,
+    Sandbox,
+}
+
+impl Serialize for GroupBy {
+    // formal: no decision — Encode the selected grouping through the wire definition.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        GroupByWire::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for GroupBy {
+    // formal: no decision — Decode the grouping through the wire definition.
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        GroupByWire::deserialize(deserializer)
+    }
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures series_rule(group, top, series_id, blank, admin, result)))]
