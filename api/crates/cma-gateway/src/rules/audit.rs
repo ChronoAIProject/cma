@@ -34,6 +34,23 @@ pub fn identity_scope_allowed(
     owner_valid && web == web_session
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub enum BindAction<'a> {
+    Replay(&'a str),
+    Identify,
+    Conflict,
+}
+
+// Rule — An attempt with an actor uses replay matching. Only an unidentified pending attempt may acquire an actor.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures audit_bind_action(actor, pending, result)))]
+pub fn bind_action(actor: Option<&str>, pending: bool) -> BindAction<'_> {
+    match actor {
+        Some(actor) => BindAction::Replay(actor),
+        None if pending => BindAction::Identify,
+        None => BindAction::Conflict,
+    }
+}
+
 // Rule — Audit custody and replay require the same optional field, down to the supplied text.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures result == same_audit_field(observed, expected)))]
 pub fn field_matches(observed: Option<&str>, expected: Option<&str>) -> bool {

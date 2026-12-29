@@ -1,8 +1,8 @@
 //! Service-only Event Gateway audit writes into the retained Activity store.
 use crate::rules::{
     audit::{
-        field_matches, identity_scope_allowed, replay_disposition, replay_fields_match,
-        ReplayDisposition,
+        bind_action, field_matches, identity_scope_allowed, replay_disposition,
+        replay_fields_match, BindAction, ReplayDisposition,
     },
     audit_route_allowed, audit_status_allowed,
 };
@@ -131,20 +131,26 @@ impl ActivityAuditWriter {
                     return StatusCode::BAD_REQUEST;
                 };
                 let subject = SubjectId::new(&identity.subject);
-                if let Some(actor) = &row.actor {
-                    return disposition(
-                        actor == &subject
-                            && field_matches(
-                                row.detail.get(DetailKey::ScopeOwner),
-                                identity.organization.as_deref(),
-                            )
-                            && values.iter().all(|(key, expected)| {
-                                field_matches(row.detail.get(*key), Some(*expected))
-                            }),
-                    );
-                }
-                if row.outcome != pending_outcome() {
-                    return StatusCode::CONFLICT;
+                let pending = matches!(
+                    &row.outcome,
+                    ActivityOutcome::Failed(reason) if reason == ACTIVITY_OUTCOME_UNCONFIRMED
+                );
+                match bind_action(row.actor.as_ref().map(SubjectId::as_str), pending) {
+                    BindAction::Replay(actor) => {
+                        return disposition(
+                            field_matches(Some(actor), Some(subject.as_str()))
+                                && field_matches(
+                                    row.detail.get(DetailKey::ScopeOwner),
+                                    identity.organization.as_deref(),
+                                )
+                                && replay_fields_match(
+                                    &values.map(|(key, _)| row.detail.get(key)),
+                                    &values.map(|(_, expected)| Some(expected)),
+                                ),
+                        );
+                    }
+                    BindAction::Conflict => return StatusCode::CONFLICT,
+                    BindAction::Identify => {}
                 }
                 row.actor = Some(subject);
                 for (key, value) in values {

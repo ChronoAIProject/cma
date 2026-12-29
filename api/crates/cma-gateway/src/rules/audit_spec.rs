@@ -12,6 +12,14 @@ pub open spec fn audit_identity_scope(
     result == (scope_valid && credential_valid)
 }
 
+pub open spec fn audit_bind_action(actor: Option<&str>, pending: bool, action: BindAction) -> bool {
+    match action {
+        BindAction::Replay(subject) => same_audit_field(actor, Some(subject)),
+        BindAction::Identify => actor is None && pending,
+        BindAction::Conflict => actor is None && !pending,
+    }
+}
+
 pub open spec fn field_text(field: Option<&str>) -> Option<Seq<char>> {
     match field {
         Some(value) => Some(value@),

@@ -495,12 +495,30 @@ async fn audit_writer_requires_exact_writer_and_safe_route() {
         );
     }
     assert!(store.0.lock().unwrap().as_ref().unwrap().actor.is_none());
+    let set_outcome = |outcome| {
+        std::mem::replace(
+            &mut store.0.lock().unwrap().as_mut().unwrap().outcome,
+            outcome,
+        )
+    };
+    let pending = set_outcome(ActivityOutcome::Succeeded);
+    assert_eq!(
+        writer.write(Some(&principal), bind(identity.clone())).await,
+        StatusCode::CONFLICT
+    );
+    set_outcome(pending.clone());
     for _ in 0..2 {
         assert_eq!(
             writer.write(Some(&principal), bind(identity.clone())).await,
             StatusCode::NO_CONTENT
         );
     }
+    set_outcome(ActivityOutcome::Succeeded);
+    assert_eq!(
+        writer.write(Some(&principal), bind(identity.clone())).await,
+        StatusCode::NO_CONTENT
+    );
+    set_outcome(pending);
     assert_eq!(
         writer
             .write(

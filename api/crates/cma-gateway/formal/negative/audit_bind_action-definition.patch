@@ -1,0 +1,7 @@
+--- a/src/rules/audit_spec.rs
++++ b/src/rules/audit_spec.rs
+@@ -16,3 +16,3 @@
+     match action {
+-        BindAction::Replay(subject) => same_audit_field(actor, Some(subject)),
++        BindAction::Replay(_) => actor is Some,
+         BindAction::Identify => actor is None && pending,

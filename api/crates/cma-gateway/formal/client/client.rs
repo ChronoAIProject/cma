@@ -221,6 +221,16 @@ pub fn check_audit_scope(org: bool, owner: Option<bool>, web: bool, session: boo
     assert(allowed == expected); // checks audit_identity_scope with check_audit_scope in audit_writer_requires_exact_writer_and_safe_route
 }
 
+pub fn check_bind_action(actor: Option<&str>, pending: bool) {
+    use cma_gateway::audit::{bind_action, BindAction};
+    let action = bind_action(actor, pending);
+    let ghost agrees = match actor {
+        Some(original) => match action { BindAction::Replay(seen) => seen@ == original@, _ => false },
+        None => (action is Identify) == pending && (action is Conflict) == !pending,
+    };
+    assert(agrees); // checks audit_bind_action with check_bind_action in audit_writer_requires_exact_writer_and_safe_route
+}
+
 pub fn check_audit_route(unknown: bool, route: &[u8]) {
     let accepted = audit_route_allowed(unknown, route);
     let ghost expected = unknown || route@[0] == b'/' && 1 <= route.len() <= 256 && forall |i: int|
