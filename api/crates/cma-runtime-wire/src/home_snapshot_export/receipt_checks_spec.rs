@@ -1,0 +1,19 @@
+verus! {
+
+pub open spec fn snapshot_export_header_rule(
+    observed_request: &str,
+    expected_request: &str,
+    observed_epoch: u64,
+    expected_epoch: u64,
+    resumed: bool,
+) -> bool {
+    &&& observed_request@ == expected_request@
+    &&& observed_epoch == expected_epoch
+    &&& resumed
+}
+
+pub open spec fn snapshot_archive_size_rule(archive_bytes: u64) -> bool {
+    1 <= archive_bytes <= 18_253_611_008
+}
+
+}

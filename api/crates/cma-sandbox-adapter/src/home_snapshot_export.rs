@@ -5,14 +5,13 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{
-    AdapterError, CheckpointReceipt, HomeSnapshotObservation, HomeSnapshotRequest, Result,
-    WriterState,
+use crate::{AdapterError, HomeSnapshotObservation, HomeSnapshotRequest, Result};
+use cma_runtime_wire::home_snapshot_export::{
+    parse_capture_seconds, HomeSnapshotExportAuthority, HomeSnapshotExportBinding,
 };
-use cma_runtime_wire::home_snapshot_export::parse_capture_seconds;
 
 pub use cma_runtime_wire::home_snapshot_export::{
-    HomeSnapshotConversationIdentity, HomeSnapshotExportConversation,
+    HomeSnapshotConversationIdentity, HomeSnapshotExportConversation, HomeSnapshotExportReceipt,
     MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
 };
 
@@ -87,45 +86,17 @@ impl HomeSnapshotExportRequest {
     }
 }
 
-/// The home archive and conversation hashes were read from the same immutable source.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct HomeSnapshotExportReceipt {
-    pub request_sha256: String,
-    pub checkpoint: CheckpointReceipt,
-    pub archive_bytes: u64,
-    pub conversations: Vec<HomeSnapshotExportConversation>,
-}
+impl HomeSnapshotExportAuthority for HomeSnapshotExportRequest {
+    type Error = AdapterError;
 
-impl HomeSnapshotExportReceipt {
-    pub fn validate_for(&self, request: &HomeSnapshotExportRequest) -> Result<()> {
-        if self.request_sha256 != request.computed_sha256()?
-            || self.checkpoint.epoch != request.snapshot.epoch
-            || self.checkpoint.writers != WriterState::Resumed
-            || !sha256(&self.checkpoint.sha256)
-            || self.checkpoint.object_reference != format!("home-{}.cma", self.checkpoint.sha256)
-            || self.archive_bytes == 0
-            || self.archive_bytes > 17 * 1024 * 1024 * 1024
-            || self.conversations.len() != request.conversations.len()
-            || self
-                .conversations
-                .iter()
-                .zip(&request.conversations)
-                .any(|(observed, expected)| {
-                    &observed.identity != expected || !sha256(&observed.archive_sha256)
-                })
-        {
-            return Err(invalid());
-        }
-        Ok(())
+    // formal: core — Pass the validated request digest, the exact epoch and the borrowed conversation order. | home_snapshot_export::HomeSnapshotExportRequest::computed_sha256
+    fn export_binding(&self) -> Result<HomeSnapshotExportBinding<'_>> {
+        Ok(HomeSnapshotExportBinding {
+            request_sha256: self.computed_sha256()?,
+            snapshot_epoch: self.snapshot.epoch,
+            conversations: &self.conversations,
+        })
     }
-}
-
-fn sha256(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 fn invalid() -> AdapterError {

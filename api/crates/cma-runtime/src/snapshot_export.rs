@@ -5,9 +5,9 @@ use crate::failure::Result;
 use cma_runtime_wire::agent::AgentSlot;
 use cma_runtime_wire::checkpoint::{CheckpointReceipt, WriterState};
 use cma_runtime_wire::home_snapshot_export::{
-    HomeSnapshotExportConversation, MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
+    HomeSnapshotExportConversation, HomeSnapshotExportReceipt, MAX_SNAPSHOT_EXPORT_CONVERSATIONS,
 };
-use layer3_adapter::{HomeSnapshotExportReceipt, HomeSnapshotExportRequest};
+use layer3_adapter::HomeSnapshotExportRequest;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
