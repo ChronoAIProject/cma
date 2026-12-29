@@ -85,6 +85,15 @@ verus! {
             && forall|i: int| 0 <= i < bytes@.len() ==> component_alphabet(#[trigger] bytes@[i]))
     }
 
+    pub open spec fn archive_slot_alphabet(byte: u8) -> bool {
+        component_alphabet(byte) && byte != 46
+    }
+
+    pub open spec fn retained_alias_slot(bytes: &[u8], result: bool) -> bool {
+        result <==> (bytes@.len() > 0
+            && forall|i: int| 0 <= i < bytes@.len() ==> archive_slot_alphabet(#[trigger] bytes@[i]))
+    }
+
     pub open spec fn relative_byte_envelope(bytes: &[u8], result: bool) -> bool {
         result <==> (1 <= bytes@.len() <= 1024
             && forall|i: int| 0 <= i < bytes@.len() ==> !(#[trigger] bytes@[i] == 0 || bytes@[i] == 92))

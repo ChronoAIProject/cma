@@ -139,8 +139,8 @@ fn export(
         return Ok(receipt);
     }
     let slots = agent_slots(&source.config.home)?;
-    let exclusions = layer3_adapter::codex::checkpoint_exclusions(&slots)
-        .map_err(|_| invalid("snapshot export exclusions are invalid"))?;
+    let exclusions = crate::retained_archive_exclusions::for_retained_slots(&slots)
+        .ok_or_else(|| invalid("snapshot export exclusions are invalid"))?;
     let mut conversations = Vec::new();
     for identity in &request.conversations {
         let home = source.config.agent_home(&identity.agent_id);

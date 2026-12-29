@@ -1,0 +1,7 @@
+--- a/src/decisions_spec.rs
++++ b/src/decisions_spec.rs
+@@ -88,3 +88,3 @@
+     pub open spec fn archive_slot_alphabet(byte: u8) -> bool {
+-        component_alphabet(byte) && byte != 46
++        component_alphabet(byte)
+     }

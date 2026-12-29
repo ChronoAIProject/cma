@@ -190,6 +190,30 @@ pub fn safe_component(bytes: &[u8]) -> bool {
     true
 }
 
+/// Admit the slot spelling used by historical archive alias roots.
+// Rule — A retained archive slot has at least one ASCII letter, digit, underscore or hyphen and no other byte.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures retained_alias_slot(bytes, result)))]
+pub fn archive_slot(bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut index = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(
+        invariant
+            bytes@.len() > 0,
+            index <= bytes@.len(),
+            forall|i: int| 0 <= i < index ==> archive_slot_alphabet(#[trigger] bytes@[i]),
+        decreases bytes@.len() - index,
+    ))]
+    while index < bytes.len() {
+        if !matches!(bytes[index], b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-') {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
 /// Screen the byte envelope before passing a relative path to the OS path parser.
 // Rule — Relative input must have one through 1024 bytes and contain neither NUL nor backslash.
 #[cfg_attr(verus_keep_ghost, verus_spec(result => ensures relative_byte_envelope(bytes, result)))]

@@ -131,4 +131,10 @@ verus! {
         let lost = reconcile_install_phase(Phase::Provisioned, Phase::Credentialed);
         assert(lost.is_none());
     }
+    pub fn check_archive_slot(bytes: &[u8])
+        requires bytes@ == seq![97u8, 46u8, 98u8],
+    {
+        let result = archive_slot(bytes);
+        assert(!result); // checks retained_alias_slot with check_archive_slot in archive_slot_contract
+    }
 }

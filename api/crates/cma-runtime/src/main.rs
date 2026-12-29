@@ -53,6 +53,7 @@ mod repository_snapshot;
 mod resource_cgroup;
 mod resource_network;
 mod resources;
+mod retained_archive_exclusions;
 mod retirement_archive;
 mod retirement_format;
 mod shutdown;

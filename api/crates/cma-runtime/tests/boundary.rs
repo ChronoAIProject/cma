@@ -221,3 +221,15 @@ fn reconcile_install_phase_contract() {
         None
     );
 }
+
+#[test]
+fn archive_slot_contract() {
+    use cma_runtime::decisions::archive_slot;
+
+    assert!(archive_slot(b"Aa9_-"));
+    assert!(archive_slot(&[b'x'; 65]));
+    assert!(!archive_slot(b""));
+    assert!(!archive_slot(b"agent.name"));
+    assert!(!archive_slot(b"agent/another"));
+    assert!(!archive_slot("é".as_bytes()));
+}

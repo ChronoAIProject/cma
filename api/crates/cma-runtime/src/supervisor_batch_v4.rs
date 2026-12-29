@@ -2,7 +2,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use cma_runtime_wire::agent::AgentSlot;
-use layer3_adapter::wire::v4::{
+use cma_runtime_wire::wire::v4::{
     AgentFault, AgentReopenOutcome, ReopenAgent, RestoreAndReopenBatchPayload,
     RestoreAndReopenBatchReceipt, RetainedDirectoryTombstone,
 };
