@@ -327,6 +327,7 @@ items = [
     "rules::DriverFailureKind::AgentRejected",
     "rules::driver_failure",
     "rules::same_command_fingerprint",
+    "rules::worker_fence",
     "rules::LaunchResourceIdentity",
     "rules::LaunchResourceIdentity::owner",
     "rules::LaunchResourceIdentity::sandbox",

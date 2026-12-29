@@ -412,4 +412,14 @@ pub fn check_frozen_resource_pin() {
     let matching = frozen_resource_pin_matches(expected, actual, true);
     assert(matching);
 }
+
+pub fn check_worker_fence() {
+    assert("worker-a"@ != "worker-b"@) by(compute);
+    let foreign = worker_fence("worker-a", Some(("worker-b", 42)));
+    assert(foreign is None); // checks worker_fence_result with check_worker_fence in fence_requires_the_exact_lease_holder
+    let own = worker_fence("worker-a", Some(("worker-a", 42)));
+    assert(own == Some(42));
+    let absent = worker_fence("worker-a", None);
+    assert(absent is None);
+}
 }

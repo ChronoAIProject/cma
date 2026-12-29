@@ -952,3 +952,15 @@ fn frozen_resource_pin_includes_content_and_revision() {
         true
     ));
 }
+
+#[test]
+fn fence_requires_the_exact_lease_holder() {
+    assert_eq!(worker_fence("worker-a", None), None);
+    assert_eq!(worker_fence("worker-a", Some(("worker-b", 42))), None);
+    assert_eq!(worker_fence("worker-a", Some(("WORKER-A", 42))), None);
+    assert_eq!(worker_fence("worker-a", Some(("worker-a", 42))), Some(42));
+    assert_eq!(
+        worker_fence("worker-a", Some(("worker-a", u64::MAX))),
+        Some(u64::MAX)
+    );
+}

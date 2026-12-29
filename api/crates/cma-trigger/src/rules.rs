@@ -914,3 +914,12 @@ pub fn frozen_resource_pin_matches(
         && expected.digest == actual.digest
         && content_matches
 }
+
+// Rule — Return the exact persisted fence only for a lease held by this worker.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures worker_fence_result(holder, lease, result)))]
+pub fn worker_fence(holder: &str, lease: Option<(&str, u64)>) -> Option<u64> {
+    match lease {
+        Some((owner, fence)) if owner == holder => Some(fence),
+        _ => None,
+    }
+}

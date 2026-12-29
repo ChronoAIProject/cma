@@ -1,6 +1,6 @@
 use crate::rules::{
     failure_disposition, retry_delay_seconds, valid_origin_id_observation,
-    valid_resource_observation, FailureDisposition,
+    valid_resource_observation, worker_fence, FailureDisposition,
 };
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
@@ -306,14 +306,17 @@ impl LaunchWorker {
         )
     }
 
+    // formal: core — Project the configured holder and persisted lease holder and fence to the exact authority boundary. | rules::worker_fence
     pub(super) fn fence(&self, launch: &Launch) -> Result<u64, LaunchWorkerError> {
-        launch
-            .work
-            .lease
-            .as_ref()
-            .filter(|lease| lease.holder == self.config.holder)
-            .map(|lease| lease.fence)
-            .ok_or_else(|| corrupt("claimed Launch has no matching worker fence"))
+        worker_fence(
+            &self.config.holder,
+            launch
+                .work
+                .lease
+                .as_ref()
+                .map(|lease| (lease.holder.as_str(), lease.fence)),
+        )
+        .ok_or_else(|| corrupt("claimed Launch has no matching worker fence"))
     }
 
     // formal: core — Supply the captured base delay, persisted attempt count and durable cap, then format the computed deadline. | rules::retry_delay_seconds

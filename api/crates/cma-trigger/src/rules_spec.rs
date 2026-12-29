@@ -332,4 +332,10 @@ pub open spec fn launch_resource_identity_result(expected: LaunchResourceIdentit
 pub open spec fn frozen_resource_pin_result(expected: LaunchProfilePin, actual: LaunchProfilePin, content_matches: bool, result: bool) -> bool {
     !result == (expected.id@ != actual.id@ || expected.revision != actual.revision || expected.digest@ != actual.digest@ || !content_matches)
 }
+
+pub open spec fn worker_fence_result(holder: &str, lease: Option<(&str, u64)>, result: Option<u64>) -> bool {
+    let held = lease is Some && (lease->0).0@ == holder@;
+    &&& (result is Some) == held
+    &&& held ==> result == Some((lease->0).1)
+}
 }
