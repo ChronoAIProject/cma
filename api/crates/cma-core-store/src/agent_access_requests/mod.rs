@@ -431,3 +431,5 @@ pub fn valid_owner_authorization(value: &AgentAuthorizationRevision) -> bool {
                 && expiry.parse::<u64>().is_ok_and(|seconds| seconds > 0)
         })
 }
+
+mod notification_payload;
