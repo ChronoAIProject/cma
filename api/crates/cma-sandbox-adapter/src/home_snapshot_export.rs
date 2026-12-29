@@ -9,6 +9,7 @@ use crate::{
     AdapterError, CheckpointReceipt, HomeSnapshotObservation, HomeSnapshotRequest, Result,
     WriterState,
 };
+use cma_runtime_wire::home_snapshot_export::parse_capture_seconds;
 
 pub use cma_runtime_wire::home_snapshot_export::{
     HomeSnapshotConversationIdentity, HomeSnapshotExportConversation,
@@ -31,18 +32,14 @@ impl HomeSnapshotExportRequest {
     pub fn capture_time_unix_seconds(&self) -> Result<u64> {
         self.validate()?;
         let stamp = self.observation.captured_at.as_ref().ok_or_else(invalid)?;
-        let time: k8s_openapi::apimachinery::pkg::apis::meta::v1::Time =
-            serde_json::from_value(serde_json::Value::String(stamp.clone()))
-                .map_err(|_| invalid())?;
-        u64::try_from(time.0.as_second()).map_err(|_| invalid())
+        let seconds = parse_capture_seconds(stamp).ok_or_else(invalid)?;
+        u64::try_from(seconds).map_err(|_| invalid())
     }
 
     pub fn validate(&self) -> Result<()> {
         self.observation.receipt.validate_for(&self.snapshot)?;
         let stamp = self.observation.captured_at.as_ref().ok_or_else(invalid)?;
-        let _: k8s_openapi::apimachinery::pkg::apis::meta::v1::Time =
-            serde_json::from_value(serde_json::Value::String(stamp.clone()))
-                .map_err(|_| invalid())?;
+        parse_capture_seconds(stamp).ok_or_else(invalid)?;
         if !self.observation.ready || self.runtime_generation == 0 {
             return Err(invalid());
         }

@@ -10,6 +10,7 @@ cma-resource-execution-protocol = { path = "../cma-resource-execution-protocol" 
 agent-client-protocol-schema.workspace = true
 base64.workspace = true
 http = "1"
+jiff = { version = "0.2", default-features = false, features = ["alloc", "serde"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
@@ -1203,6 +1204,7 @@ items = [
     "home_snapshot_export::HomeSnapshotExportConversation::archive_sha256",
     "home_snapshot_export::HomeSnapshotExportConversation::identity",
     "home_snapshot_export::MAX_SNAPSHOT_EXPORT_CONVERSATIONS",
+    "home_snapshot_export::parse_capture_seconds",
     "home_volume",
     "home_volume::identifier",
     "runtime_bootstrap",

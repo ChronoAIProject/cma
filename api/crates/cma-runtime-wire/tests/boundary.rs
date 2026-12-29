@@ -9,6 +9,21 @@ use cma_runtime_wire::runtime_failure::{
 mod scopes;
 
 #[test]
+fn snapshot_capture_timestamp_preserves_seconds_and_rejects_invalid_spelling() {
+    use cma_runtime_wire::home_snapshot_export::parse_capture_seconds;
+
+    assert_eq!(parse_capture_seconds("1970-01-01T00:00:00Z"), Some(0));
+    assert_eq!(
+        parse_capture_seconds("1970-01-01T01:00:00.999+01:00"),
+        Some(0)
+    );
+    assert_eq!(parse_capture_seconds("1969-12-31T23:59:58.999Z"), Some(-1));
+    assert_eq!(parse_capture_seconds("1969-12-31T23:59:59.999Z"), Some(0));
+    assert_eq!(parse_capture_seconds("2026-02-30T00:00:00Z"), None);
+    assert_eq!(parse_capture_seconds("1970-01-01T00:00:00"), None);
+}
+
+#[test]
 fn native_claim_readiness_keeps_all_exact_diagnostics() {
     use NativeClaimGuardReason::*;
     let cases: [(NativeClaimGuardReason, &str); 7] = [
