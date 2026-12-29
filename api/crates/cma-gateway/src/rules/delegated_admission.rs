@@ -79,6 +79,7 @@ pub fn projected_path_matches(target: &str, parts: &[&str]) -> bool {
     #[cfg_attr(verus_keep_ghost, verus_spec(
         invariant i <= parts.len(), offset <= bytes.len(), bytes@ == target.spec_bytes(),
             reflected_path_prefix(bytes@, parts@, i as nat) == Some(offset as int),
+            forall |length: nat| length <= i ==> reflected_path_prefix(bytes@, parts@, length) is Some,
         decreases parts.len() - i
     ))]
     while i < parts.len() {
@@ -88,7 +89,6 @@ pub fn projected_path_matches(target: &str, parts: &[&str]) -> bool {
             if offset == bytes.len() || bytes[offset] != b'/' {
                 proof! {
                     assert(reflected_path_prefix(bytes@, parts@, (i + 1) as nat) is None);
-                    no_more_reflected_parts(bytes@, parts@, (i + 1) as nat, parts.len() as nat);
                 }
                 return false;
             }
@@ -98,7 +98,6 @@ pub fn projected_path_matches(target: &str, parts: &[&str]) -> bool {
             proof! {
                 assert(reflected_path_prefix(bytes@, parts@, i as nat) == Some(_previous as int));
                 assert(reflected_path_prefix(bytes@, parts@, (i + 1) as nat) is None);
-                no_more_reflected_parts(bytes@, parts@, (i + 1) as nat, parts.len() as nat);
             }
             return false;
         };

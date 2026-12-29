@@ -1,7 +1,7 @@
 --- a/src/rules/delegated_admission_spec.rs
 +++ b/src/rules/delegated_admission_spec.rs
-@@ -65,3 +65,3 @@
-     result == (parts.len() > 0 && match reflected_path_prefix(bytes, parts, parts.len()) {
+@@ -55,3 +55,3 @@
+     let path_end = match reflected_path_prefix(bytes, parts, parts.len()) {
 -        Some(end) => end == bytes.len() || end < bytes.len() && bytes[end] == b'?',
 +        Some(_) => true,
          None => false,

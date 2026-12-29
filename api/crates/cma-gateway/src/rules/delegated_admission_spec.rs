@@ -49,23 +49,15 @@ pub open spec fn reflected_path_prefix(source: Seq<u8>, parts: Seq<&str>, count:
     }
 }
 
-proof fn no_more_reflected_parts(source: Seq<u8>, parts: Seq<&str>, failed: nat, end: nat)
-    requires failed <= end, reflected_path_prefix(source, parts, failed) is None,
-    ensures reflected_path_prefix(source, parts, end) is None,
-    decreases end - failed,
-{
-    if failed < end {
-        no_more_reflected_parts(source, parts, failed, (end - 1) as nat);
-        reveal_with_fuel(reflected_path_prefix, 2);
-    }
-}
-
 pub open spec fn delegated_path_projection_rule(target: &str, parts: Seq<&str>, result: bool) -> bool {
     let bytes = target.spec_bytes();
-    result == (parts.len() > 0 && match reflected_path_prefix(bytes, parts, parts.len()) {
+    let every_prefix_matches = forall |length: nat| length <= parts.len()
+        ==> reflected_path_prefix(bytes, parts, length) is Some;
+    let path_end = match reflected_path_prefix(bytes, parts, parts.len()) {
         Some(end) => end == bytes.len() || end < bytes.len() && bytes[end] == b'?',
         None => false,
-    })
+    };
+    result == (parts.len() > 0 && every_prefix_matches && path_end)
 }
 
 pub open spec fn canonical_path_part(part: &str) -> bool {

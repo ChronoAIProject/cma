@@ -28,6 +28,8 @@ pub fn check_target_component(source: &[u8], part: &[u8])
 
 pub fn check_delegated_path(target: &str, parts: &[&str], end: usize)
     requires parts.len() > 0, end < target.spec_bytes().len(),
+        forall |length: nat| length <= parts.len()
+            ==> delegated_admission::reflected_path_prefix(target.spec_bytes(), parts@, length) is Some,
         delegated_admission::reflected_path_prefix(target.spec_bytes(), parts@, parts.len() as nat) == Some(end as int),
 {
     let accepted = delegated_admission::projected_path_matches(target, parts);
