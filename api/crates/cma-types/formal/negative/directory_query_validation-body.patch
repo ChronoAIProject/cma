@@ -1,0 +1,9 @@
+--- a/src/directory.rs
++++ b/src/directory.rs
+@@ -52,5 +52,5 @@
+         let text = match &self.text {
+             Some(value) => Some((
+-                value.as_str().as_bytes().len(),
++                1,
+                 if crate::text::nonblank(value.as_str()) {
+                     1

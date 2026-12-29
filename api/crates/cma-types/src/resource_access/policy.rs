@@ -40,14 +40,22 @@ pub struct ResourceScope {
     pub sharing_isolation: SharingIsolation,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(not(verus_keep_ghost), derive(thiserror::Error))]
 pub enum AccessError {
-    #[error("resource not found")]
+    #[cfg_attr(not(verus_keep_ghost), error("resource not found"))]
     NotFound,
-    #[error("this visible resource does not permit the requested operation")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("this visible resource does not permit the requested operation")
+    )]
     Forbidden,
-    #[error("current organization authorization is required")]
+    #[cfg_attr(
+        not(verus_keep_ghost),
+        error("current organization authorization is required")
+    )]
     RevalidationRequired,
-    #[error("interactive Agent sharing requires independent isolation or a compatible whole-Sandbox grant")]
+    #[cfg_attr(not(verus_keep_ghost), error("interactive Agent sharing requires independent isolation or a compatible whole-Sandbox grant"))]
     UnsafeInteractiveShare,
 }

@@ -176,5 +176,32 @@ pub fn summary(keys: &[DetailKey]) -> u32 {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures mask_member(mask, key, r)))]
 pub fn selected(mask: u32, key: DetailKey) -> bool {
-    mask & (1 << key as u32) != 0
+    let weight = match key {
+        DetailKey::Runtime => 0x00000001,
+        DetailKey::Model => 0x00000002,
+        DetailKey::ResourceName => 0x00000004,
+        DetailKey::Subject => 0x00000008,
+        DetailKey::ServiceId => 0x00000010,
+        DetailKey::SkillId => 0x00000020,
+        DetailKey::Cursor => 0x00000040,
+        DetailKey::Limit => 0x00000080,
+        DetailKey::Status => 0x00000100,
+        DetailKey::Setting => 0x00000200,
+        DetailKey::CorrelationId => 0x00000400,
+        DetailKey::AuthorizationGrantId => 0x00000800,
+        DetailKey::Revision => 0x00001000,
+        DetailKey::ProfileKind => 0x00002000,
+        DetailKey::Visibility => 0x00004000,
+        DetailKey::ActivityChannel => 0x00008000,
+        DetailKey::RequestId => 0x00010000,
+        DetailKey::RequestMethod => 0x00020000,
+        DetailKey::RequestRoute => 0x00040000,
+        DetailKey::CredentialKind => 0x00080000,
+        DetailKey::ActorScope => 0x00100000,
+        DetailKey::ScopeOwner => 0x00200000,
+        DetailKey::HttpStatus => 0x00400000,
+        DetailKey::DurationMs => 0x00800000,
+        DetailKey::GatewayAuditWriter => 0x01000000,
+    };
+    (mask / weight) % 2 != 0
 }
