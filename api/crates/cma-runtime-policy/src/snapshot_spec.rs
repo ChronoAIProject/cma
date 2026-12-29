@@ -1,5 +1,10 @@
 verus! {
 
+pub open spec fn digest_view_rule(digest: &String, view: &str) -> bool {
+    digest@ == view@
+}
+
+
 pub closed spec fn revision_number_value(revision: Revision) -> i64 {
     revision.0
 }

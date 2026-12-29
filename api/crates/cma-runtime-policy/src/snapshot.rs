@@ -6,10 +6,23 @@ use uuid::Uuid;
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
-use crate::{rules, ContractError, RegistryV1, RuntimeSwitchKey, Scope, SwitchValues};
+use crate::{
+    digest::{write_projection, ByteSink},
+    rules, ContractError, RegistryV1, RuntimeSwitchKey, Scope, SwitchValues,
+};
 
 const RETIRED_CONTEXT_DEFAULTS: &str =
     "e3e79156e34322e63373d6640440660acaf3983ee4d2af673582d6052c35b5b0";
+
+// Rule — Borrow exactly the stored digest contents.
+#[cfg_attr(verus_keep_ghost, verus_spec(view => ensures digest_view_rule(digest, view)))]
+#[allow(
+    clippy::ptr_arg,
+    reason = "Verify the projection from the stored String"
+)]
+pub fn digest_view(digest: &String) -> &str {
+    digest.as_str()
+}
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq, Ord, PartialOrd)]
 #[cfg_attr(verus_keep_ghost, verus_verify)]
@@ -46,7 +59,7 @@ impl Revision {
 }
 
 impl fmt::Display for Revision {
-    // formal: blocked — Forward the original integer and formatter without replacing its flags. | formatting call | The formatting trait call is opaque to the typed inventory. | revision_limits_and_canonical_decimal
+    // formal: blocked — Forward the original integer and formatter without replacing its flags. | fmt::Display for i64 | Integer formatting depends on the caller’s formatter flags and write dispatch. | revision_limits_and_canonical_decimal
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(out)
     }
@@ -84,7 +97,7 @@ pub struct SnapshotVersion {
 }
 
 impl SnapshotVersion {
-    // formal: blocked — Read the cached registry hash and populate the exact fixed V1 fields. | snapshot_digests_preserve_registry_scope_and_retained_values
+    // formal: blocked — Carry the supplied epoch and revision with the fixed V1 fields and cached defaults digest. | OnceLock and sha2 | RegistryV1::defaults_hash uses OnceLock initialization and the SHA-256 library after the checked registry stream. | snapshot_digests_preserve_registry_scope_and_retained_values
     pub fn v1(epoch: Uuid, revision: Revision) -> Self {
         Self {
             epoch,
@@ -142,19 +155,14 @@ impl ValidatedSnapshot {
     ) -> Result<Self, ContractError> {
         version.validate()?;
         values.check_keys(scope, version.defaults_hash == RETIRED_CONTEXT_DEFAULTS)?;
-        let mut hash = Sha256::new();
-        hash.update(b"cma-runtime-switch-projection-v1\n");
-        hash.update(scope.wire_name().as_bytes());
-        hash.update(version.defaults_hash.as_bytes());
-        for (key, value) in values.iter() {
-            hash.update(key.spec().name.as_bytes());
-            hash.update([u8::from(value)]);
-        }
+        let mut stream = ByteSink(Vec::new());
+        let ordered: Vec<_> = values.iter().collect();
+        write_projection(&mut stream, scope, &version.defaults_hash, &ordered);
         Ok(Self {
             version,
             scope,
             values,
-            digest: format!("{:x}", hash.finalize()),
+            digest: format!("{:x}", Sha256::digest(stream.0)),
         })
     }
 
@@ -193,9 +201,9 @@ impl ValidatedSnapshot {
         &self.values
     }
 
-    // formal: blocked — Borrow the stored digest unchanged. | string view | The String to str conversion is a library call without a resolved body. | snapshot_digests_preserve_registry_scope_and_retained_values
+    // formal: core — Borrow the stored digest through the checked string view. | snapshot::digest_view
     pub fn digest(&self) -> &str {
-        self.digest.as_str()
+        digest_view(&self.digest)
     }
 
     // formal: core — Filter for the gateway and round the authority age up to bounded wire milliseconds. | rules::projection_millis

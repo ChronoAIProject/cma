@@ -459,3 +459,72 @@ pub fn check_typed_failure() {
 }
 
 }
+
+use cma_runtime_policy::{proofs as checked, RuntimeSwitchKey};
+use vstd::string::StringSliceAdditionalSpecFns;
+
+
+verus! {
+
+pub fn check_catalog_row() {
+    let row = RuntimeSwitchKey::OutboundMessages.spec();
+    assert(row.name@ == "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED"@ && row.owner is EventGateway && row.default && row.failure is DenyNewWhenStale); // checks catalog_row as catalog-row with check_catalog_row in registry_wire_names_match_the_catalog
+}
+
+pub fn check_scope_includes_key() {
+    let retained = Scope::EventGateway.includes(RuntimeSwitchKey::RetiredContextRetry);
+    let manager = Scope::EventGateway.includes(RuntimeSwitchKey::ManagerContextDiagnostics);
+    assert(retained && !manager); // checks scope_includes_key as scope-includes-key with check_scope_includes_key in registry_membership_and_retired_visibility
+}
+
+pub fn check_active_key() {
+    let retained = RuntimeSwitchKey::RetiredContextRetry.active();
+    assert(!retained); // checks active_key as active-key with check_active_key in registry_membership_and_retired_visibility
+}
+
+pub fn check_catalog_order(left: RuntimeSwitchKey, right: RuntimeSwitchKey) {
+    let result = checked::compare_keys(left, right);
+    assert(checked::key_order(checked::key_name(left).spec_bytes(), checked::key_name(right).spec_bytes(), result)); // checks catalog_order as catalog-order with check_catalog_order in registry_wire_names_match_the_catalog
+}
+
+pub fn check_duration_parts() {
+    let parts = checked::duration_parts(30_000_000_001);
+    assert(parts == (30u64, 1u32)); // checks exact_duration_parts as exact-duration-parts with check_duration_parts in authority_age_saturates_and_elapsed_time_does_not_go_backwards
+}
+
+pub fn check_registry_record(sink: &mut checked::ByteSink) {
+    let ghost before = checked::written(sink);
+    checked::write_registry_record(sink, RuntimeSwitchKey::OutboundMessages);
+    assert(checked::written(sink) =~= before + "CMAEG_OUTBOUND_MESSAGES_WRITES_ENABLED".spec_bytes() + seq![9u8] + "event_gateway".spec_bytes() + seq![9u8] + b"true"@ + seq![9u8] + "deny_new_when_stale".spec_bytes() + seq![10u8]); // checks registry_record_appended as registry-record with check_registry_record in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+pub fn check_registry_stream(sink: &mut checked::ByteSink) {
+    let ghost start = checked::written(sink).len() as int;
+    checked::write_registry(sink);
+    assert(checked::written(sink).subrange(start, start + 31) =~= b"cma-runtime-switch-registry-v1\n"@); // checks registry_stream as registry-stream with check_registry_stream in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+pub fn check_projection_record(sink: &mut checked::ByteSink) {
+    let ghost before = checked::written(sink);
+    checked::write_projection_record(sink, (RuntimeSwitchKey::RetiredContextRetry, true));
+    assert(checked::written(sink) =~= before + "CMAEG_CONTEXT_RETRY_ENABLED".spec_bytes() + seq![1u8]); // checks projection_record_appended as projection-record with check_projection_record in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+pub fn check_projection_stream(sink: &mut checked::ByteSink) {
+    let ghost before = checked::written(sink);
+    checked::write_projection(sink, Scope::EventGateway, "defaults", &[]);
+    assert(checked::written(sink) =~= before + b"cma-runtime-switch-projection-v1\n"@ + "event_gateway".spec_bytes() + "defaults".spec_bytes()); // checks projection_stream as projection-stream with check_projection_stream in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+pub fn check_digest_view(digest: &String) {
+    let result = checked::digest_view(digest);
+    assert(result@ == digest@); // checks digest_view_rule as digest-view with check_digest_view in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+pub fn check_append_bytes(sink: &mut checked::ByteSink, input: &[u8]) {
+    let ghost before = checked::written(sink);
+    sink.append(input);
+    assert(checked::written(sink) =~= before + input@); // checks appended as append-bytes with check_append_bytes in snapshot_digests_preserve_registry_scope_and_retained_values
+}
+
+}

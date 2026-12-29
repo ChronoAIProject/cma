@@ -4,6 +4,7 @@
 
 use std::sync::Mutex;
 
+mod digest;
 mod registry;
 mod rules;
 mod snapshot;

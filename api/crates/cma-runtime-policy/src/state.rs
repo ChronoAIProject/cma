@@ -11,6 +11,8 @@ use crate::{
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
+#[cfg(verus_keep_ghost)]
+include!("duration_spec.rs");
 
 const _: () = assert!(
     RuntimeSwitchKey::ALL[rules::OUTBOUND_SWITCH] as isize
@@ -22,9 +24,19 @@ fn add_ages(source_age: Duration, elapsed: Duration) -> Duration {
     duration_from_bounded_nanos(rules::add_age(source_age.as_nanos(), elapsed.as_nanos()))
 }
 
-// formal: blocked — Convert the bounded nanosecond value to Duration. | duration construction | The standard Duration constructor is opaque to the inventory. | authority_age_saturates_and_elapsed_time_does_not_go_backwards
+// formal: core — Construct the standard Duration from the exact seconds and nanosecond remainder. | state::duration_parts
 fn duration_from_bounded_nanos(nanos: u128) -> Duration {
-    Duration::new(
+    let (seconds, subsecond) = duration_parts(nanos);
+    Duration::new(seconds, subsecond)
+}
+
+// Rule — Use the unique whole-second and subsecond representation of the input.
+#[cfg_attr(verus_keep_ghost, verus_spec(parts =>
+    requires nanos <= rules::MAX_DURATION_NANOS,
+    ensures exact_duration_parts(nanos, parts),
+))]
+pub fn duration_parts(nanos: u128) -> (u64, u32) {
+    (
         (nanos / 1_000_000_000) as u64,
         (nanos % 1_000_000_000) as u32,
     )
@@ -109,7 +121,7 @@ impl OperationPolicy {
         self.source_age
     }
 
-    // formal: blocked — Select a version only from an Arc holding the captured installed snapshot. | registry_membership_and_retired_visibility
+    // formal: blocked — Select a version only from the captured installed snapshot. | Arc dereference | Dereferencing Arc<Loaded> crosses the retained snapshot boundary. Selection over Captured still needs a direct contract. | registry_membership_and_retired_visibility
     pub fn version(&self) -> Option<&SnapshotVersion> {
         match &self.captured {
             Captured::Values(_) => None,
@@ -119,7 +131,7 @@ impl OperationPolicy {
 
     /// Effective values for display or the original strategy. For new external
     /// writes use `allows_new_outbound`, which also checks authority age.
-    // formal: blocked — Borrow the values from the matching captured Arc variant. | registry_membership_and_retired_visibility
+    // formal: blocked — Borrow the values from the matching captured variant. | Arc dereference | Arc<SwitchValues> and Arc<Loaded> carry the two sources. The choice over Captured still needs a direct contract. | registry_membership_and_retired_visibility
     pub fn values(&self) -> &SwitchValues {
         match &self.captured {
             Captured::Values(values) => values,
@@ -127,7 +139,7 @@ impl OperationPolicy {
         }
     }
 
-    // formal: core — Skip the value lookup for a retired key. | rules::active_switch
+    // formal: core — Skip the value lookup for a retired key. | registry::RuntimeSwitchKey::active
     pub fn enabled(&self, key: RuntimeSwitchKey) -> Option<bool> {
         if key.active() {
             self.values().get(key)
@@ -161,7 +173,7 @@ impl SnapshotCell {
         })
     }
 
-    // formal: blocked — Select scoped defaults and initialize an empty mutex-protected platform cell. | registry capture | The ordered registry filter runs inside a callback. | registry_membership_and_retired_visibility
+    // formal: blocked — Select scoped defaults and initialize an empty mutex-protected platform cell. | Arc::new and Mutex::new | The synchronizing constructors are library calls. RegistryV1::defaults derives the defaults from the checked key metadata and scope rule. | registry_membership_and_retired_visibility
     pub fn platform(scope: Scope) -> Self {
         Self {
             scope,

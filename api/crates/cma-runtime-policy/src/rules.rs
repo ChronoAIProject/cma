@@ -9,7 +9,7 @@ include!("rules_spec.rs");
 
 // Duration::MAX is u64::MAX seconds plus 999,999,999 nanoseconds.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
-const MAX_DURATION_NANOS: u128 = 18_446_744_073_709_551_615_999_999_999;
+pub const MAX_DURATION_NANOS: u128 = 18_446_744_073_709_551_615_999_999_999;
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 const OUTBOUND_MAX_AGE_NANOS: u128 = 30_000_000_000;
 

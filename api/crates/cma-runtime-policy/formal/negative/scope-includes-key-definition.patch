@@ -1,0 +1,7 @@
+--- a/src/registry_spec.rs
++++ b/src/registry_spec.rs
+@@ -58,3 +58,3 @@
+ pub open spec fn scope_includes_key(scope: Scope, key: RuntimeSwitchKey, included: bool) -> bool {
+-    included == (scope is AgentManager || key_owner(key) is EventGateway)
++    included == (scope is AgentManager)
+ }
