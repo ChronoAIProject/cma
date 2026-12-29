@@ -68,4 +68,48 @@ pub fn check_local_renewal<Deadline>(current: bool, supplied: Option<Deadline>) 
     assert(decision matches LocalRenewal::SetDeadline(deadline) ==> supplied == Some(deadline));
 }
 
+pub fn check_observation_admission(owner: OwnerIdentity<'_>, count: usize, limit: usize) {
+    let full = admits_transport_observation(Some(owner), owner, 2, 2);
+    assert(!full); // checks observation_admission_result with check_observation_admission in ownership::observation_requires_exact_identity_and_room
+    let room = admits_transport_observation(Some(owner), owner, 1, 2);
+    assert(room);
+    let other = OwnerIdentity { epoch: 8, ..owner };
+    let captured = OwnerIdentity { epoch: 7, ..owner };
+    let conflict = admits_transport_observation(Some(captured), other, 1, 2);
+    assert(!conflict);
+    let allowed = admits_transport_observation(None, owner, count, limit);
+    assert(allowed ==> count < limit);
+}
+
+pub fn check_member_liveness(now_ms: i64, expires_at_ms: i64) {
+    let at_expiry = member_is_live(12, 12);
+    assert(!at_expiry); // checks member_liveness_result with check_member_liveness in ownership::member_claim_obeys_store_expiry_and_capacity
+    let before_expiry = member_is_live(11, 12);
+    assert(before_expiry);
+    let live = member_is_live(now_ms, expires_at_ms);
+    assert(live ==> now_ms < expires_at_ms);
+}
+
+pub fn check_member_claim(owned: u32, capacity: u32) {
+    let full = member_can_claim(11, 12, false, 1, 1, 5, 5);
+    assert(!full); // checks member_claim_result with check_member_claim in ownership::member_claim_obeys_store_expiry_and_capacity
+    let available = member_can_claim(11, 12, false, 1, 1, 4, 5);
+    assert(available);
+    let draining = member_can_claim(11, 12, true, 1, 1, 4, 5);
+    assert(!draining);
+    let admitted = member_can_claim(11, 12, false, 1, 1, owned, capacity);
+    assert(admitted ==> owned < capacity);
+}
+
+pub fn check_member_protocol(now_ms: i64, expires_at_ms: i64, protocol: u32, expected: u32) {
+    let expired = member_blocks_protocol(12, 12, 2, 1);
+    assert(!expired); // checks member_protocol_result with check_member_protocol in ownership::protocol_conflict_stops_at_store_expiry
+    let incompatible = member_blocks_protocol(11, 12, 2, 1);
+    assert(incompatible);
+    let compatible = member_blocks_protocol(11, 12, 1, 1);
+    assert(!compatible);
+    let blocks = member_blocks_protocol(now_ms, expires_at_ms, protocol, expected);
+    assert(blocks ==> protocol != expected && now_ms < expires_at_ms);
+}
+
 }

@@ -1,6 +1,7 @@
 //! Captured remote epochs follow a Sandbox checkpoint into its committing transaction.
 use super::{OwnershipError, OwnershipToken};
 use crate::AgentId;
+use cma_operation_runner::ownership::admits_transport_observation;
 use std::{collections::BTreeMap, future::Future, sync::Mutex};
 
 tokio::task_local! {
@@ -11,15 +12,18 @@ pub async fn transport_observation_scope<F: Future>(operation: F) -> F::Output {
     OBSERVED.scope(Mutex::new(BTreeMap::new()), operation).await
 }
 
+// formal: blocked — The task-local BTreeMap supplies the prior token and stores the admitted observation. | full_observation_scope_refuses_even_an_identical_repeat
 pub fn observe_transport(token: OwnershipToken) -> Result<(), OwnershipError> {
     OBSERVED
         .try_with(|observed| {
             let mut observed = observed.lock().unwrap();
-            if observed
-                .get(&token.agent_id)
-                .is_some_and(|previous| previous != &token)
-                || observed.len() >= crate::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS
-            {
+            let prior = observed.get(&token.agent_id).map(OwnershipToken::identity);
+            if !admits_transport_observation(
+                prior,
+                token.identity(),
+                observed.len(),
+                crate::sandbox::store::MAX_SANDBOX_LIFECYCLE_AGENTS,
+            ) {
                 return Err(OwnershipError::Stale);
             }
             observed.insert(token.agent_id.clone(), token);

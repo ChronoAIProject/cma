@@ -104,3 +104,53 @@ pub fn local_renewal<Deadline>(
         (true, Some(next)) => LocalRenewal::SetDeadline(next),
     }
 }
+
+/// A checkpoint can repeat the current token while there is room in its capture.
+// Rule — A full capture or a different token for the same Agent refuses the observation.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures observation_admission_result(previous, received, count, limit, result)))]
+pub fn admits_transport_observation(
+    previous: Option<OwnerIdentity<'_>>,
+    received: OwnerIdentity<'_>,
+    count: usize,
+    limit: usize,
+) -> bool {
+    let compatible = match previous {
+        Some(owner) => same_owner(owner, received),
+        None => true,
+    };
+    compatible && count < limit
+}
+
+// Rule — The member is live until the exclusive deadline according to the store clock.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures member_liveness_result(now_ms, expires_at_ms, result)))]
+pub fn member_is_live(now_ms: i64, expires_at_ms: i64) -> bool {
+    now_ms < expires_at_ms
+}
+
+// Rule — A new claim requires a live compatible member that is serving and has a free slot.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures member_claim_result(now_ms, expires_at_ms, draining, protocol, expected_protocol, owned, capacity, result)))]
+pub fn member_can_claim(
+    now_ms: i64,
+    expires_at_ms: i64,
+    draining: bool,
+    protocol: u32,
+    expected_protocol: u32,
+    owned: u32,
+    capacity: u32,
+) -> bool {
+    member_is_live(now_ms, expires_at_ms)
+        && !draining
+        && protocol == expected_protocol
+        && owned < capacity
+}
+
+// Rule — An incompatible protocol blocks membership while its member is live.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures member_protocol_result(now_ms, expires_at_ms, protocol, expected_protocol, result)))]
+pub fn member_blocks_protocol(
+    now_ms: i64,
+    expires_at_ms: i64,
+    protocol: u32,
+    expected_protocol: u32,
+) -> bool {
+    member_is_live(now_ms, expires_at_ms) && protocol != expected_protocol
+}

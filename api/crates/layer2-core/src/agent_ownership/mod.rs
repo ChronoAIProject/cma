@@ -30,6 +30,7 @@ pub use coordinator::{qualification_owner_digest, CapturedOwner, RenewalWindow};
 pub use observations::{observe_transport, observed_transport, transport_observation_scope};
 
 use crate::AgentId;
+use cma_operation_runner::ownership::{member_blocks_protocol, member_can_claim, member_is_live};
 pub use layer3_adapter::owner_protocol::OwnershipFailure;
 
 pub const PROTOCOL_VERSION: u32 = 1;
@@ -53,15 +54,22 @@ pub struct Member {
 }
 
 impl Member {
+    // formal: blocked — The legacy Serde record supplies the store expiry and current store time. | member_claim_needs_live_compatible_nondraining_capacity
     pub fn is_live(&self, now_ms: i64) -> bool {
-        self.expires_at_ms > now_ms
+        member_is_live(now_ms, self.expires_at_ms)
     }
 
+    // formal: blocked — The legacy Serde record supplies the expiry, status, protocol and capacity. | member_claim_needs_live_compatible_nondraining_capacity
     pub fn can_claim(&self, now_ms: i64) -> bool {
-        self.is_live(now_ms)
-            && !self.draining
-            && self.protocol == PROTOCOL_VERSION
-            && self.owned_agents < self.max_owned_agents
+        member_can_claim(
+            now_ms,
+            self.expires_at_ms,
+            self.draining,
+            self.protocol,
+            PROTOCOL_VERSION,
+            self.owned_agents,
+            self.max_owned_agents,
+        )
     }
 }
 
@@ -113,12 +121,16 @@ pub struct Membership {
 
 impl Membership {
     /// Never split one deployment into independent ownership protocol partitions.
+    // formal: blocked — The legacy membership vector supplies one record at a time to the protocol rule. | incompatible_live_protocol_blocks_the_entire_membership_until_expiry
     pub fn require_compatible(&self) -> Result<(), OwnershipError> {
-        if self
-            .members
-            .iter()
-            .any(|member| member.is_live(self.now_ms) && member.protocol != PROTOCOL_VERSION)
-        {
+        if self.members.iter().any(|member| {
+            member_blocks_protocol(
+                self.now_ms,
+                member.expires_at_ms,
+                member.protocol,
+                PROTOCOL_VERSION,
+            )
+        }) {
             return Err(OwnershipError::IncompatibleProtocol);
         }
         Ok(())
