@@ -1,10 +1,11 @@
 use cma_operation_runner::claim::Action;
 use cma_operation_runner::writer::{
-    applied, authority, binding, cap_expiry, continuation, grant, live, next_revision,
-    numbered_binding, numbered_expiry_first, observed_action, page, paired_write,
+    applied, authority, binding, cap_expiry, continuation, due, grant, live, next_revision,
+    numbered_binding, numbered_expiry_first, observed_action, ordinary_write, page, paired_write,
     parent_allows_claim, plan_creation, plan_removal, publication_parent_matches,
     publication_target_matches, ClaimRequest, Commit, CreationSnapshot, Grant, LeasePlan,
-    ObservedCustody, Page, ParentSnapshot, PublicationParent, PublicationTarget, RemovalSnapshot,
+    ObservedCustody, OrdinaryWrite, Page, ParentSnapshot, PublicationParent, PublicationTarget,
+    RemovalSnapshot, WorkSchedule,
 };
 use cma_sandbox_domain::lease::{ActiveOpLease, MajorOpKind};
 use cma_sandbox_domain::status::{SandboxStatus, WorkspaceStatus};
@@ -267,4 +268,43 @@ fn parent_page_and_binding_checks_refuse_before_a_write_or_decode() {
     assert!(!continuation(98, 99));
     assert!(continuation(99, 99));
     assert!(!continuation(100, 99));
+}
+
+#[test]
+fn ordinary_claim_checks_due_work_before_the_fence_limit() {
+    let schedule = || WorkSchedule {
+        status: WorkspaceStatus::Preparing,
+        ready_at: "2030-01-01T00:00:01Z",
+        lease_until: Some("2030-01-01T00:00:03Z"),
+    };
+    assert!(!due(schedule(), "2030-01-01T00:00:02Z"));
+    assert!(due(schedule(), "2030-01-01T00:00:03Z"));
+    assert!(!due(
+        WorkSchedule {
+            status: WorkspaceStatus::Ready,
+            ..schedule()
+        },
+        "2030-01-01T00:00:03Z"
+    ));
+    let now = "2030-01-01T00:00:03Z";
+    let future = "2030-01-01T00:00:04Z";
+    assert_eq!(
+        ordinary_write(u64::MAX, true, now, future),
+        OrdinaryWrite::InvalidLease
+    );
+    assert_eq!(
+        ordinary_write(u64::MAX, false, now, now),
+        OrdinaryWrite::InvalidLease
+    );
+    assert_eq!(
+        ordinary_write(u64::MAX, false, now, future),
+        OrdinaryWrite::Exhausted
+    );
+    assert_eq!(
+        ordinary_write(17, false, now, future),
+        OrdinaryWrite::Install {
+            fence: 17,
+            next_fence: 18
+        }
+    );
 }

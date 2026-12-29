@@ -207,4 +207,17 @@ pub fn check_observed_action(lease: &ActiveOpLease, holder: String, now_ms: i64)
     assert(result is Decline); // checks observed_action_result with check_observed_action in writer::creation_keeps_original_identity_on_transfer_and_uses_exact_live_policy
 }
 
+pub fn check_schedule(now: &str, until: &str)
+    requires lexically_before(vstd::utf8::encode_utf8(now@), vstd::utf8::encode_utf8(until@))
+{
+    let schedule = WorkSchedule { status: WorkspaceStatus::Preparing, ready_at: now, lease_until: Some(until) };
+    let result = due(schedule, now);
+    assert(!result); // checks due_result with check_schedule in writer::ordinary_claim_checks_due_work_before_the_fence_limit
+}
+
+pub fn check_ordinary() {
+    let result = ordinary_write(u64::MAX, true, "1", "2");
+    assert(result is InvalidLease); // checks ordinary_result with check_ordinary in writer::ordinary_claim_checks_due_work_before_the_fence_limit
+}
+
 }

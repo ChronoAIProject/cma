@@ -423,3 +423,44 @@ pub fn paired_write(
         ordinary_expiry: cap_expiry(requested, numbered_expiry),
     }
 }
+
+/// Ordinary Workspace scheduling values read before advancing custody.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub struct WorkSchedule<'a> {
+    pub status: WorkspaceStatus,
+    pub ready_at: &'a str,
+    pub lease_until: Option<&'a str>,
+}
+
+/// Rule — Pending creation or removal is due at or after both the ready stamp and any ordinary expiry.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures due_result(schedule, now, result)))]
+pub fn due(schedule: WorkSchedule<'_>, now: &str) -> bool {
+    matches!(
+        schedule.status,
+        WorkspaceStatus::Preparing | WorkspaceStatus::Removing
+    ) && !numbered_expiry_first(schedule.ready_at.as_bytes(), now.as_bytes())
+        && match schedule.lease_until {
+            Some(until) => !numbered_expiry_first(until.as_bytes(), now.as_bytes()),
+            None => true,
+        }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Debug, PartialEq, Eq)]
+pub enum OrdinaryWrite {
+    InvalidLease,
+    Exhausted,
+    Install { fence: u64, next_fence: u64 },
+}
+
+/// Rule — Check the holder and expiry before allocating ordinary custody and advancing its fence.
+#[cfg_attr(verus_keep_ghost, verus_spec(result => ensures ordinary_result(fence, blank_holder, now, until, result)))]
+pub fn ordinary_write(fence: u64, blank_holder: bool, now: &str, until: &str) -> OrdinaryWrite {
+    if blank_holder || !numbered_expiry_first(until.as_bytes(), now.as_bytes()) {
+        return OrdinaryWrite::InvalidLease;
+    }
+    match fence.checked_add(1) {
+        Some(next_fence) => OrdinaryWrite::Install { fence, next_fence },
+        None => OrdinaryWrite::Exhausted,
+    }
+}

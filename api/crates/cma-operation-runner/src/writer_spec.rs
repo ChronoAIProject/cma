@@ -196,4 +196,26 @@ pub open spec fn paired_result(
         && expiry_result(requested, numbered_expiry, result.ordinary_expiry)
 }
 
+pub open spec fn due_result(schedule: WorkSchedule<'_>, now: &str, result: bool) -> bool {
+    use vstd::utf8::encode_utf8;
+    let due = |stamp: &str| !lexically_before(encode_utf8(now@), encode_utf8(stamp@));
+    let runnable = schedule.status is Preparing || schedule.status is Removing;
+    result == (runnable && due(schedule.ready_at) && match schedule.lease_until {
+        Some(until) => due(until),
+        None => true,
+    })
+}
+
+pub open spec fn ordinary_result(fence: u64, blank_holder: bool, now: &str, until: &str, result: OrdinaryWrite) -> bool {
+    use vstd::utf8::encode_utf8;
+    let valid = !blank_holder && lexically_before(encode_utf8(now@), encode_utf8(until@));
+    (result is InvalidLease <==> !valid)
+        && (result is Exhausted <==> valid && fence == u64::MAX)
+        && match result {
+            OrdinaryWrite::Install { fence: current, next_fence } =>
+                current == fence && next_fence as int == fence as int + 1,
+            _ => true,
+        }
+}
+
 }

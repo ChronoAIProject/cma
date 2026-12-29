@@ -109,14 +109,21 @@ impl Workspace {
             && self.work.attempts == 0
     }
 
+    // formal: no decision — Project the ordinary schedule for the runner's due check.
     pub fn operation_is_due(&self, now: &str) -> bool {
-        self.has_pending_operation()
-            && self.work.ready_at.as_str() <= now
-            && self
-                .work
-                .lease
-                .as_ref()
-                .is_none_or(|lease| lease.expires_at.as_str() <= now)
+        use cma_operation_runner::writer::{due, WorkSchedule};
+        due(
+            WorkSchedule {
+                status: self.status,
+                ready_at: &self.work.ready_at,
+                lease_until: self
+                    .work
+                    .lease
+                    .as_ref()
+                    .map(|lease| lease.expires_at.as_str()),
+            },
+            now,
+        )
     }
 
     pub const REMOVAL_SANDBOX_PAUSED_CLASS: &'static str = "sandbox_paused";
