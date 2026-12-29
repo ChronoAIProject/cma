@@ -1,7 +1,7 @@
 --- a/src/media_rules_spec.rs
 +++ b/src/media_rules_spec.rs
-@@ -46,3 +46,3 @@
+@@ -54,3 +54,3 @@
  pub open spec fn declared_office_part_result(already_declared: bool, content_type: Seq<u8>, expected: Seq<u8>, result: bool) -> bool {
--    result == (!already_declared && content_type == expected)
-+    (!already_declared && content_type == expected) ==> result
+-    result == (!already_declared && exact_bytes(content_type, expected))
++    (!already_declared && exact_bytes(content_type, expected)) ==> result
  }

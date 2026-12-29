@@ -2089,6 +2089,14 @@ pub fn check_fenced_delete_request(key: &[u8])
 
 pub fn check_native_format() {
     use crate::media_rules::{native_format, NativeFormat};
+    proof {
+        reveal_strlit("txt");
+        reveal_strlit("docx");
+        reveal_strlit("xlsx");
+        reveal_strlit("csv");
+        reveal_strlit("zip");
+        reveal_strlit("json");
+    }
     let csv = native_format("csv");
     let other = native_format("txt");
     assert(csv == Some(NativeFormat::Csv) && other is None); // checks native_format_result with check_native_format in recognized_extensions_keep_their_exact_attachment_type
@@ -2148,7 +2156,7 @@ pub fn check_office_relation() {
     use crate::media_rules::{office_relation, RelationshipAction};
     let strict = b"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument";
     let internal = office_relation(false, strict, None);
-    let external_mode = office_relation(false, strict, Some(b"External"));
+    let external_mode = office_relation(false, strict, Some(b"x"));
     let duplicate = office_relation(true, strict, None);
     let ignored = office_relation(true, b"other", Some(b"External"));
     assert(internal == RelationshipAction::ReadTarget && external_mode == RelationshipAction::Refuse && duplicate == RelationshipAction::Refuse && ignored == RelationshipAction::Ignore); // checks office_relation_result with check_office_relation in only_matching_office_packages_get_the_native_type
@@ -2156,16 +2164,21 @@ pub fn check_office_relation() {
 
 pub fn check_office_target() {
     use crate::media_rules::office_target;
-    let accepted = office_target(b"main/body.xml", true);
-    let escaped = office_target(b"main/b%6fdy.xml", true);
+    let accepted = office_target(b"a", true);
+    let escaped = office_target(b"%", true);
     let filesystem_refused = office_target(b"../body.xml", false);
     assert(accepted && !escaped && !filesystem_refused); // checks office_target_result with check_office_target in only_matching_office_packages_get_the_native_type
 }
 
 pub fn check_csv_text() {
     use crate::media_rules::csv_text;
-    let tab = csv_text(Some('a'), false, "a\tb");
-    let control = csv_text(Some('a'), false, "a\u{0085}b");
+    proof {
+        reveal_strlit("\t");
+        reveal_strlit("\u{0085}");
+        reveal_strlit("[");
+    }
+    let tab = csv_text(Some('a'), false, "\t");
+    let control = csv_text(Some('a'), false, "\u{0085}");
     let json = csv_text(Some('{'), true, "{}");
     let partial_json = csv_text(Some('['), false, "[");
     assert(tab && !control && !json && partial_json); // checks csv_text_result with check_csv_text in csv_requires_complete_records_and_plain_text

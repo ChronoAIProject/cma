@@ -47,8 +47,12 @@ pub open spec fn archive_magic_result(bytes: Seq<u8>, result: bool) -> bool {
     result == (is_prefix(bytes, b"PK\x03\x04"@) || is_prefix(bytes, b"PK\x05\x06"@))
 }
 
+pub open spec fn exact_bytes(bytes: Seq<u8>, expected: Seq<u8>) -> bool {
+    bytes.len() == expected.len() && is_prefix(bytes, expected)
+}
+
 pub open spec fn declared_office_part_result(already_declared: bool, content_type: Seq<u8>, expected: Seq<u8>, result: bool) -> bool {
-    result == (!already_declared && content_type == expected)
+    result == (!already_declared && exact_bytes(content_type, expected))
 }
 
 pub open spec fn office_xml_size_result(bytes: u64, result: bool) -> bool {
@@ -56,9 +60,9 @@ pub open spec fn office_xml_size_result(bytes: u64, result: bool) -> bool {
 }
 
 pub open spec fn office_relation_result(selected: bool, kind: &[u8], mode: Option<&[u8]>, result: RelationshipAction) -> bool {
-    let main = kind@ == b"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"@
-        || kind@ == b"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument"@;
-    let internal = mode is None || mode->Some_0@ == b"Internal"@;
+    let main = exact_bytes(kind@, b"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument"@)
+        || exact_bytes(kind@, b"http://purl.oclc.org/ooxml/officeDocument/relationships/officeDocument"@);
+    let internal = mode is None || exact_bytes(mode->Some_0@, b"Internal"@);
     &&& (result is Ignore) == !main
     &&& (result is ReadTarget) == (main && !selected && internal)
 }
