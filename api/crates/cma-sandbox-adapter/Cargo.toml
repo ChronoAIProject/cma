@@ -7,9 +7,13 @@ publish = false
 
 [dependencies]
 http = "1"
+k8s-openapi.workspace = true
 kube.workspace = true
 tokio.workspace = true
 tower = { version = "0.5", features = ["retry"] }
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(verus_keep_ghost)'] }

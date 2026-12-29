@@ -1,4 +1,4 @@
-use crate::native_pool_write;
+use crate::{native_pool_write, retry::single_dispatch_required};
 #[cfg(test)]
 use http::Method;
 use http::{Request, Response};
@@ -18,6 +18,7 @@ pub struct SingleCreateDispatch;
 #[derive(Clone)]
 pub struct NativeRetry(RetryPolicy);
 
+// formal: no decision — Construct the pinned server-aware retry middleware.
 pub fn native_retry_layer() -> RetryLayer<NativeRetry> {
     RetryLayer::new(NativeRetry(RetryPolicy::server_retry()))
 }
@@ -25,6 +26,7 @@ pub fn native_retry_layer() -> RetryLayer<NativeRetry> {
 impl<R> Policy<Request<Body>, Response<R>, BoxError> for NativeRetry {
     type Future = tokio::time::Sleep;
 
+    // formal: no decision — Forward the result to the provider library retry policy unchanged.
     fn retry(
         &mut self,
         request: &mut Request<Body>,
@@ -33,14 +35,16 @@ impl<R> Policy<Request<Body>, Response<R>, BoxError> for NativeRetry {
         self.0.retry(request, result)
     }
 
+    // formal: core — Refuse cloning for either single-dispatch authority, otherwise delegate clone eligibility to the provider library. | retry::single_dispatch_required
     fn clone_request(&mut self, request: &Request<Body>) -> Option<Request<Body>> {
         // A resend can hide an earlier applied write behind a final 409.
         // Single-dispatch Creates (numbered allocations and the guarded
         // NetworkPolicy) and native pool writes are sent once, so their
         // caller reconciles the original response, or its absence.
-        if request.extensions().get::<SingleCreateDispatch>().is_some()
-            || native_pool_write(request)
-        {
+        if single_dispatch_required(
+            request.extensions().get::<SingleCreateDispatch>().is_some(),
+            native_pool_write(request),
+        ) {
             return None;
         }
         <RetryPolicy as Policy<Request<Body>, Response<R>, BoxError>>::clone_request(

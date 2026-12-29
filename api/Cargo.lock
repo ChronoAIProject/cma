@@ -677,6 +677,7 @@ name = "cma-sandbox-adapter"
 version = "0.1.0"
 dependencies = [
  "http",
+ "k8s-openapi",
  "kube",
  "tokio",
  "tower",

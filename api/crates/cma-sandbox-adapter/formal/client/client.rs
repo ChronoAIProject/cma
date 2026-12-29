@@ -106,4 +106,14 @@ proof fn native_pool_write_literals() {
     assert(!native_pool_write_rule("DELETE", None, Some("sandboxtemplates")));
 }
 
+pub fn check_single_dispatch_rule(marked: bool, pool: bool) {
+    use cma_sandbox_adapter::{single_dispatch_required, single_dispatch_rule};
+    let required = single_dispatch_required(marked, pool);
+    assert(!required == (!marked && !pool)); // checks single_dispatch_rule with check_single_dispatch_rule in native_retry_layer_preserves_single_dispatch_and_other_retries
+    assert(single_dispatch_rule(true, false, true));
+    assert(single_dispatch_rule(false, true, true));
+    assert(!single_dispatch_rule(true, true, false));
+    assert(single_dispatch_rule(false, false, false));
+}
+
 }
