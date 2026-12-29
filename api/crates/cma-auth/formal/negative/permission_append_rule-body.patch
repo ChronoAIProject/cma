@@ -1,4 +1,7 @@
 --- a/src/permissions.rs
 +++ b/src/permissions.rs
-@@ -104,0 +105 @@
-+    granted.clear();
+@@ -96,3 +96,3 @@
+ pub fn append_permission_grants(granted: &mut Vec<Capability>, name: &str) {
+-    let selected = grants_for_permission(name);
++    let selected = grants_for_permission("cma:admin:events");
+     granted.extend_from_slice(selected);
