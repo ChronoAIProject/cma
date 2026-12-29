@@ -193,3 +193,61 @@ fn binding_conversation_document_preserves_exact_partition_identity() {
         );
     }
 }
+
+#[test]
+fn binding_documents_validate_provider_and_conversation_identity() {
+    let mut provider = binding();
+    provider.binding_id = "a".repeat(128);
+    assert!(binding_document(&provider, 1).is_ok());
+    for bad in ["a".repeat(129), "opaque/key".into(), "é".into()] {
+        let mut changed = provider.clone();
+        changed.binding_id = bad;
+        assert!(matches!(
+            binding_document(&changed, 1),
+            Err(SandboxStoreError::Corrupt(reason)) if reason == "invalid provider binding record"
+        ));
+    }
+
+    for bad in ["A".repeat(64), "a".repeat(63), "g".repeat(64)] {
+        let mut changed = provider.clone();
+        changed.key_sha256 = bad;
+        assert!(matches!(
+            binding_document(&changed, 1),
+            Err(SandboxStoreError::Corrupt(reason)) if reason == "invalid provider binding record"
+        ));
+    }
+
+    let mut foreign = provider.clone();
+    foreign.owner = SubjectId::new("foreign");
+    assert!(matches!(
+        binding_document(&foreign, 1),
+        Err(SandboxStoreError::Corrupt(reason)) if reason == "invalid provider binding record"
+    ));
+
+    provider.state = BindingState::Ready;
+    provider.work = BindingWork::Idle;
+    let baseline = BindingConversation::new(&provider, "abcdefgh".into(), NOW.into()).unwrap();
+    assert_eq!(
+        conversation_document(&baseline, 1)
+            .unwrap()
+            .get_str("conversation_id")
+            .unwrap(),
+        "abcdefgh"
+    );
+    let mut short = baseline.clone();
+    short.conversation_id = "abcdefg".into();
+    let mut zero_generation = baseline.clone();
+    zero_generation.generation = 0;
+    let mut zero_revision = baseline.clone();
+    zero_revision.revision = 0;
+    let mut no_agent = baseline.clone();
+    no_agent.agent_id = AgentId(String::new());
+    let mut earlier = baseline;
+    earlier.updated_at = "2026-09-21T23:59:59Z".into();
+    for changed in [short, zero_generation, zero_revision, no_agent, earlier] {
+        assert!(matches!(
+            conversation_document(&changed, 1),
+            Err(SandboxStoreError::Corrupt(reason)) if reason == "invalid binding conversation record"
+        ));
+    }
+}
