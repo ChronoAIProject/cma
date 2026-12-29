@@ -47,9 +47,7 @@ pub fn parse_creation_key(key: &[u8]) -> Option<CreationKeyFields<'_>> {
         assert(nonce@ == key@.subrange(day_end as int + 1, day_end as int + 33));
         assert(binding@ == key@.subrange(day_end as int + 34, key.len() as int));
     }
-    let Some(day_number) = parse_creation_day(day) else {
-        return None;
-    };
+    let day_number = parse_creation_day(day)?;
     Some(CreationKeyFields {
         epoch,
         day,
@@ -86,7 +84,7 @@ pub fn parse_creation_day(day: &[u8]) -> Option<u32> {
         proof! {
             day_places_bound(end as nat);
             let next = day@.take(end as int + 1);
-            assert(next.drop_last() =~= day@.take(end as int));
+            vstd::assert_seqs_equal!(next.drop_last() == day@.take(end as int));
             assert(next.last() == day@[end as int]);
             reveal_with_fuel(decimal_day_value, 2);
             reveal_with_fuel(day_places, 2);
@@ -95,7 +93,7 @@ pub fn parse_creation_day(day: &[u8]) -> Option<u32> {
         end += 1;
     }
     #[cfg(verus_keep_ghost)]
-    proof! { assert(day@.take(end as int) =~= day@); }
+    proof! { vstd::assert_seqs_equal!(day@.take(end as int) == day@); }
     if value > u32::MAX as u64 {
         return None;
     }
