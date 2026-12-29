@@ -55,6 +55,37 @@ async fn scheduled_rotation_includes_the_three_day_boundary_and_requires_expiry(
 }
 
 #[tokio::test]
+async fn minted_credentials_retain_the_first_expiring_key() {
+    for (agent, route, expected) in [
+        (
+            "2030-01-01T00:00:01Z",
+            "2030-01-01T00:00:00Z",
+            "2030-01-01T00:00:00Z",
+        ),
+        (
+            "2030-01-01T00:00:00Z",
+            "2030-01-01T00:00:01Z",
+            "2030-01-01T00:00:00Z",
+        ),
+        (
+            "2030-01-01T00:00:00Z",
+            "2030-01-01T00:00:00+00:00",
+            "2030-01-01T00:00:00Z",
+        ),
+    ] {
+        let f = Fixture::new().await;
+        f.external.0.lock().unwrap().key_expiries = Some((agent.into(), route.into()));
+        f.worker.run(&f.bot_id).await.unwrap();
+        let bot = f.bot().await;
+        assert_eq!(bot.state, BotState::Active);
+        assert_eq!(
+            bot.resources.credentials.expires_at.as_deref(),
+            Some(expected)
+        );
+    }
+}
+
+#[tokio::test]
 async fn scheduled_renewal_preserves_disabled_state_and_does_not_rotate_fresh_keys() {
     let f = Fixture::new().await;
     f.worker.run_due(&f.bot_id).await.unwrap();

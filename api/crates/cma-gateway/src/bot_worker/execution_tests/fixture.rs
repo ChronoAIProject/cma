@@ -12,6 +12,7 @@ pub(super) struct Remote {
     pub failure: Option<(&'static str, bool)>,
     pub partial_binding: bool,
     pub enabled: bool,
+    pub key_expiries: Option<(String, String)>,
 }
 impl Remote {
     fn visit(&mut self, step: &'static str, after: bool) -> Result<(), BotError> {
@@ -69,10 +70,19 @@ impl BotExternal for External {
                 BotKeyRole::Route => "mint_route",
             };
             remote.visit(name, false)?;
+            let expires_at = remote
+                .key_expiries
+                .as_ref()
+                .map(|(agent, route)| match role {
+                    BotKeyRole::Agent => agent.clone(),
+                    BotKeyRole::Route => route.clone(),
+                });
             let key = BotKey {
                 id: uuid::Uuid::new_v4().to_string(),
                 value: ProvidedCredential::new(uuid::Uuid::new_v4().to_string()).unwrap(),
-                expires_at: rfc3339_at(SystemTime::now() + Duration::from_secs(30 * 86400)),
+                expires_at: expires_at.unwrap_or_else(|| {
+                    rfc3339_at(SystemTime::now() + Duration::from_secs(30 * 86400))
+                }),
             };
             remote
                 .keys
